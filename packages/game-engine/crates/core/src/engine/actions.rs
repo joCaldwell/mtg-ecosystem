@@ -565,9 +565,6 @@ impl RulesTxn {
         mut frame: Resolving,
         outcome: InstructionOutcome,
     ) -> Result<(), String> {
-        if frame.random_discard.is_some() {
-            return Err("cannot advance an unfinished random discard".into());
-        }
         frame.entrant_draw = None;
         frame.fight = None;
         frame.outcomes.push(outcome);
@@ -643,7 +640,6 @@ impl RulesTxn {
         self.validate_additional_cost_entry(self.entry(frame.stack_id)?)?;
         self.validate_condition_cache(frame)?;
         self.validate_target_facts(frame)?;
-        self.validate_random_discard_progress(frame)?;
         let entry = self.entry(frame.stack_id)?;
         let program = self.program_for(entry)?;
         if frame.entrant_draw.is_some() {

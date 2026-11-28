@@ -128,7 +128,7 @@ fn draw_instruction_settles_before_individual_draw_attempts() {
                     },
                 })
             );
-            assert_eq!(attempt.movement().is_some(), i < completed);
+            assert_eq!(attempt.zone_change().is_some(), i < completed);
             assert_eq!(
                 attempt.lineage.as_ref().map(|l| l.applied.len()),
                 (i >= completed && skip_empty).then_some(1)

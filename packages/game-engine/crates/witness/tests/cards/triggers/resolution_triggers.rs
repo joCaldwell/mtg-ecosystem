@@ -406,7 +406,7 @@ fn resolution_created_departure_collects_concession_exile() {
     assert_eq!(g.state.rules.stack[0].source, source);
     assert!(
         matches!(&g.state.rules.stack[0].kind, StackKind::Triggered {
-        witness: TriggerEventWitness::Moved { movement }, ..
+        witness: TriggerEventWitness::ZoneChange { change: movement, .. }, ..
     } if movement.previous == watched && movement.from == Zone::Battlefield
         && movement.destination == Zone::Exile)
     );

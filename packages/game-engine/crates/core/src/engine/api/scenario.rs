@@ -32,7 +32,8 @@ pub struct ScenarioConfig {
 pub struct ScenarioInitial {
     pub life: [Quantity; 4],
     pub turn_step: TurnStep,
-    pub libraries: Option<BTreeMap<PlayerId, Vec<CardId>>>,
+    /// Exact initial library membership and order for each seat.
+    pub libraries: BTreeMap<PlayerId, Vec<CardId>>,
     /// The seed of a private board's library shuffles (CR 701.24a). A board
     /// without one has no randomness, and a shuffle there faults.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -43,15 +44,32 @@ impl Default for ScenarioInitial {
         Self {
             life: std::array::from_fn(|_| Quantity::from(40)),
             turn_step: TurnStep::PostcombatMain,
-            libraries: None,
+            libraries: Self::library_orders([&[], &[], &[], &[]]),
             seed: None,
         }
+    }
+}
+impl ScenarioInitial {
+    pub(crate) fn library_orders(orders: [&[u32]; 4]) -> BTreeMap<PlayerId, Vec<CardId>> {
+        orders
+            .into_iter()
+            .enumerate()
+            .map(|(seat, cards)| {
+                (
+                    PlayerId(seat as u8),
+                    cards.iter().copied().map(CardId).collect(),
+                )
+            })
+            .collect()
     }
 }
 impl ScenarioConfig {
     pub fn turns_permanents() -> Self {
         Self {
-            initial: ScenarioInitial::default(),
+            initial: ScenarioInitial {
+                libraries: ScenarioInitial::library_orders([&[4], &[5], &[6], &[7]]),
+                ..ScenarioInitial::default()
+            },
             mode: Mode::Scenario,
             players: 4,
             profile: "four-seat-turns-permanents-v1".into(),

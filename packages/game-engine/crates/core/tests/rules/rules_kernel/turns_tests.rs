@@ -1009,8 +1009,12 @@ fn generic_cleanup_discard_and_ordered_library_draw_are_available() {
         let mut p = FixtureCatalog::Base.admit(ScenarioConfig::turns_permanents());
         for extra in 0..if cleanup { 5 } else { 1 } {
             let owner = PlayerId(if cleanup { 0 } else { 1 });
+            let id = CardId(8 + extra);
+            if !cleanup {
+                p.config.initial.libraries.get_mut(&owner).unwrap().push(id);
+            }
             p.config.cards.push(CardSetup {
-                id: CardId(8 + extra),
+                id,
                 oracle_id: FOREST.into(),
                 owner,
                 controller: owner,
@@ -1126,6 +1130,11 @@ fn flash_end_step_draw() {
         controller,
         zone: Zone::Library { owner: controller },
     }));
+    fixture
+        .config
+        .initial
+        .libraries
+        .insert(controller, (1..=4).chain(8..12).map(CardId).collect());
     fixture.profile_digest = digest(&fixture.config).unwrap();
 
     let mut game = Game::new(fixture);

@@ -184,7 +184,7 @@ impl RulesTxn {
                 resolution_triggers: Shared::default(),
                 resolution_trigger_clock: Default::default(),
                 next_trigger_id: 0,
-                libraries: prepared.config.initial_libraries().into(),
+                libraries: prepared.config.initial.libraries.clone().into(),
                 combat: vec![],
                 combat_declared: false,
                 combat_defenders: vec![],

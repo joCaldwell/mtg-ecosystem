@@ -1328,16 +1328,6 @@ impl PermittedHistoryTestkit for PermittedHistory {
     }
 }
 
-/// Crate-private `ScenarioConfig` methods that white-box test binaries call.
-pub trait ScenarioConfigTestkit {
-    fn initial_libraries(&self) -> BTreeMap<PlayerId, Vec<CardId>>;
-}
-impl ScenarioConfigTestkit for ScenarioConfig {
-    fn initial_libraries(&self) -> BTreeMap<PlayerId, Vec<CardId>> {
-        ScenarioConfig::initial_libraries(self)
-    }
-}
-
 /// Crate-private `SnapshotVerifier` methods that white-box test binaries call.
 pub trait SnapshotVerifierTestkit {
     fn verify_game(&mut self, game: Game, digest: String) -> Result<Game, String>;
@@ -1408,6 +1398,12 @@ impl ScenarioConfig {
         Self {
             initial: ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
+                libraries: ScenarioInitial::library_orders([
+                    &[14, 15],
+                    &[29, 30],
+                    &[40, 41],
+                    &[44, 45],
+                ]),
                 ..ScenarioInitial::default()
             },
             mode: Mode::Scenario,
@@ -1464,6 +1460,12 @@ impl ScenarioConfig {
         Self {
             initial: ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
+                libraries: ScenarioInitial::library_orders([
+                    &[14, 15],
+                    &[26, 27],
+                    &[32, 33],
+                    &[36, 37],
+                ]),
                 ..ScenarioInitial::default()
             },
             mode: Mode::Scenario,
@@ -1519,6 +1521,12 @@ impl ScenarioConfig {
         Self {
             initial: ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
+                libraries: ScenarioInitial::library_orders([
+                    &[12, 13],
+                    &[24, 25],
+                    &[29, 30],
+                    &[32, 33],
+                ]),
                 ..ScenarioInitial::default()
             },
             mode: Mode::Scenario,

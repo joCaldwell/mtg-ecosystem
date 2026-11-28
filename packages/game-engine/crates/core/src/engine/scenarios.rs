@@ -1,5 +1,6 @@
 //! Exact reviewed configurations, not arbitrary setup or deck admission.
 //! Setup facts are bound by the profile identity and complete config equality.
+//! Each seat's library order is part of that identity, including empty libraries.
 //! See docs/game-engine-catalogs.md and docs/game-engine-evidence.md for source/policy pins.
 use super::*;
 
@@ -41,6 +42,12 @@ impl ScenarioConfig {
         Self {
             initial: ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
+                libraries: ScenarioInitial::library_orders([
+                    &[15, 16],
+                    &[17, 18],
+                    &[19, 20],
+                    &[21, 22],
+                ]),
                 ..ScenarioInitial::default()
             },
             mode: Mode::Scenario,
@@ -62,6 +69,12 @@ impl ScenarioConfig {
         config
             .cards
             .retain(|card| !matches!(card.id, CardId(17) | CardId(18)));
+        config
+            .initial
+            .libraries
+            .get_mut(&PlayerId(1))
+            .unwrap()
+            .clear();
         config
     }
     pub fn mixed_mana() -> Self {
@@ -101,6 +114,12 @@ impl ScenarioConfig {
         Self {
             initial: ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
+                libraries: ScenarioInitial::library_orders([
+                    &[18, 19],
+                    &[20, 21],
+                    &[22, 23],
+                    &[24, 25],
+                ]),
                 ..ScenarioInitial::default()
             },
             mode: Mode::Scenario,
@@ -142,6 +161,12 @@ impl ScenarioConfig {
         Self {
             initial: ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
+                libraries: ScenarioInitial::library_orders([
+                    &[6, 7],
+                    &[8, 9],
+                    &[10, 11],
+                    &[12, 13],
+                ]),
                 ..ScenarioInitial::default()
             },
             mode: Mode::Scenario,
@@ -189,6 +214,12 @@ impl ScenarioConfig {
         Self {
             initial: ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
+                libraries: ScenarioInitial::library_orders([
+                    &[8, 9],
+                    &[10, 11],
+                    &[12, 13],
+                    &[14, 15],
+                ]),
                 ..ScenarioInitial::default()
             },
             mode: Mode::Scenario,
@@ -231,6 +262,7 @@ impl ScenarioConfig {
         Self {
             initial: ScenarioInitial {
                 turn_step: TurnStep::PrecombatMain,
+                libraries: ScenarioInitial::library_orders([&[13], &[10], &[11], &[12]]),
                 ..ScenarioInitial::default()
             },
             mode: Mode::Scenario,
@@ -293,12 +325,7 @@ impl ScenarioConfig {
             initial: ScenarioInitial {
                 life: [6, 2, 2, 2].map(Quantity::from),
                 turn_step: TurnStep::PrecombatMain,
-                libraries: Some(BTreeMap::from([
-                    (PlayerId(0), vec![CardId(6), CardId(4), CardId(5)]),
-                    (PlayerId(1), vec![CardId(10)]),
-                    (PlayerId(2), vec![CardId(16), CardId(15)]),
-                    (PlayerId(3), vec![CardId(26)]),
-                ])),
+                libraries: ScenarioInitial::library_orders([&[6, 4, 5], &[10], &[16, 15], &[26]]),
                 seed: None,
             },
             mode: Mode::Scenario,
@@ -359,44 +386,12 @@ impl ScenarioConfig {
     }
 
     pub(super) fn initial_library_sizes(&self) -> [u32; 4] {
-        if let Some(libraries) = &self.initial.libraries {
-            return std::array::from_fn(|seat| {
-                libraries
-                    .get(&PlayerId(seat as u8))
-                    .map_or(0, |cards| cards.len() as u32)
-            });
-        }
-        let mut sizes = [0; 4];
-        for card in &self.cards {
-            if let Zone::Library { owner } = card.zone
-                && let Some(size) = sizes.get_mut(owner.0 as usize)
-            {
-                *size += 1;
-            }
-        }
-        sizes
-    }
-
-    pub(crate) fn initial_libraries(&self) -> BTreeMap<PlayerId, Vec<CardId>> {
-        if let Some(libraries) = &self.initial.libraries {
-            return libraries.clone();
-        }
-        // Older exact configurations have at most one card in each library;
-        // iteration order therefore cannot choose their next draw. The new
-        // interactions configuration deliberately has four empty libraries.
-        (0..self.players)
-            .map(|seat| {
-                let owner = PlayerId(seat);
-                let cards = self
-                    .cards
-                    .iter()
-                    .filter(|card| card.zone == (Zone::Library { owner }))
-                    .map(|card| card.id)
-                    .collect::<Vec<_>>();
-
-                (owner, cards)
-            })
-            .collect()
+        std::array::from_fn(|seat| {
+            self.initial
+                .libraries
+                .get(&PlayerId(seat as u8))
+                .map_or(0, |cards| cards.len() as u32)
+        })
     }
 }
 
@@ -417,7 +412,7 @@ mod tests {
         ] {
             assert_eq!(config.initial_turn_step(), TurnStep::PrecombatMain);
             assert!(config.commanders.is_empty());
-            let libraries = config.initial_libraries();
+            let libraries = &config.initial.libraries;
             for seat in 0..4 {
                 let player = PlayerId(seat);
                 assert_eq!(
@@ -466,14 +461,26 @@ mod tests {
         let game = ScenarioConfig::combat_game();
         assert_eq!(game.cards.len(), 27);
         assert_eq!(
-            game.initial_libraries()[&PlayerId(0)],
+            game.initial.libraries[&PlayerId(0)],
             vec![CardId(6), CardId(4), CardId(5)]
         );
         assert_eq!(
-            game.initial_libraries()[&PlayerId(2)],
+            game.initial.libraries[&PlayerId(2)],
             vec![CardId(16), CardId(15)]
         );
         assert_eq!(ScenarioConfig::combat_interactions().cards.len(), 8);
+    }
+
+    #[test]
+    fn combat_admission_binds_the_reviewed_library_order() {
+        let mut config = ScenarioConfig::combat_game();
+        config
+            .initial
+            .libraries
+            .get_mut(&PlayerId(0))
+            .unwrap()
+            .swap(0, 1);
+        assert!(Prepared::admit(catalog(), config).is_err());
     }
 
     #[test]
@@ -499,6 +506,9 @@ mod tests {
                 },
                 |c| c.cards.push(c.cards[0].clone()),
                 |c| c.cards.reverse(),
+                |c| {
+                    c.initial.libraries.remove(&PlayerId(0));
+                },
             ];
             for mutation in mutations {
                 let mut changed = config.clone();

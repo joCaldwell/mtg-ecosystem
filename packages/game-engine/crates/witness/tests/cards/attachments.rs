@@ -205,7 +205,7 @@ fn bequeathal_leaves_before_its_dies_trigger_is_stacked() {
     };
     assert_eq!(pending.source, aura);
     assert!(
-        matches!(&pending.witness, TriggerEventWitness::Moved { movement } if movement.previous == host && movement.destination == graveyard)
+        matches!(&pending.witness, TriggerEventWitness::ZoneChange { change: movement, .. } if movement.previous == host && movement.destination == graveyard)
     );
     assert!(g.state.rules.stack.is_empty());
     checked(&g);

@@ -337,14 +337,17 @@ pub(super) fn physical_match_rosters(
 ) -> ScenarioConfig {
     let mut cards = Vec::with_capacity(400);
     let mut commanders = Vec::with_capacity(8);
+    let mut libraries = BTreeMap::new();
     for (seat, (designations, physical)) in decks.into_iter().enumerate() {
         let owner = PlayerId(seat as u8);
+        let mut library = Vec::with_capacity(physical.len());
         for (offset, oracle_id) in physical.iter().enumerate() {
             let id = CardId((seat * 100 + offset) as u32);
             let zone = if designations.contains(oracle_id) {
                 commanders.push(id);
                 Zone::Command { owner }
             } else {
+                library.push(id);
                 Zone::Library { owner }
             };
             cards.push(CardSetup {
@@ -355,10 +358,12 @@ pub(super) fn physical_match_rosters(
                 zone,
             });
         }
+        libraries.insert(owner, library);
     }
     ScenarioConfig {
         initial: ScenarioInitial {
             turn_step: TurnStep::Untap,
+            libraries,
             ..ScenarioInitial::default()
         },
         mode: Mode::CommanderMatch,

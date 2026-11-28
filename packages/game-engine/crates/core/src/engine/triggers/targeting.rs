@@ -285,7 +285,7 @@ impl RulesTxn {
                 draft.ability,
                 draft.controller,
                 None,
-                &draft.witness,
+                (&draft.witness, false),
             )?;
         }
         Ok(())

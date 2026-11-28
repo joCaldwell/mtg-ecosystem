@@ -550,6 +550,7 @@ fn haunted_fengraf_returns_a_creature_card_at_random() {
             u64::from(creatures.len() > 1),
             "{second}"
         );
+        assert_recoverable((&g).into());
     }
 }
 
@@ -561,7 +562,9 @@ fn make_a_wish_returns_two_cards_at_random() {
         &["Grizzly Bears", "Lightning Bolt", "Island"][..],
         &["Grizzly Bears", "Island"][..],
     ] {
-        let mut board = board(&[MAKE_A_WISH]).permanent_or_hand("Make a Wish", 0, 0, true);
+        let mut board = board(&[MAKE_A_WISH])
+            .seats(3)
+            .permanent_or_hand("Make a Wish", 0, 0, true);
         for _ in 0..4 {
             board = board.permanent_or_hand("Forest", 0, 0, false);
         }
@@ -575,10 +578,54 @@ fn make_a_wish_returns_two_cards_at_random() {
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
         Driver::pay(&mut g, &[1, 2, 3, 4]);
+        if graveyard.len() == 3 {
+            for _ in 0..4096 {
+                if matches!(g.state.rules.frame, Frame::SampleSearch { .. }) {
+                    break;
+                }
+                match g.advance(Budget::new(1)) {
+                    Advance::Suspended { .. } => {}
+                    Advance::AwaitingDecision(decision) if decision.reason == Reason::Priority => {
+                        Driver::pass(&mut g);
+                    }
+                    other => panic!("unexpected progress before sampling: {other:?}"),
+                }
+            }
+            assert!(matches!(g.state.rules.frame, Frame::SampleSearch { .. }));
+            assert!(observation(&g, 0).decision.is_none());
+            assert!(observation(&g, 1).decision.is_none());
+            checked(&g);
+
+            let mut forged: serde_json::Value = strict_read(&g.snapshot().unwrap()).unwrap();
+            let pool = forged["state"]["frame"]["sample"]["pool"]
+                .as_array_mut()
+                .unwrap();
+            assert_eq!(pool.len(), 3);
+            pool.swap(0, 1);
+            let forged: Snapshot = serde_json::from_value(forged).unwrap();
+            let mut branch = g.fork();
+            branch.state = forged.state;
+            assert_eq!(
+                branch.validate_state().unwrap_err(),
+                "snapshot search sample invariant"
+            );
+
+            let mut departed = g.fork();
+            departed.concede(PlayerId(0)).unwrap();
+            assert_eq!(Driver::request(&mut departed, 1).reason, Reason::Priority);
+            assert!(departed.state.rules.stack.is_empty());
+            assert!(!departed.trace().occurrences().any(|event| {
+                event.actual.movement.as_ref().is_some_and(|change| {
+                    (5..=7).contains(&change.previous.card.0) && change.destination == HAND
+                })
+            }));
+            assert_recoverable((&departed).into());
+        }
         settle(&mut g);
         let cards: Vec<u32> = (5..5 + graveyard.len() as u32).collect();
         assert_eq!(count_in(&g, &cards, HAND), 2, "{graveyard:?}");
         assert_eq!(zone(&g, 0), GRAVEYARD);
+        assert_recoverable((&g).into());
     }
 }
 
@@ -801,7 +848,6 @@ fn a_random_selection_rejects_a_forged_player_choice() {
     Driver::pay(&mut g, &[1, 2, 3]);
     for _ in 0..4096 {
         if let Frame::Resolve { frame } = &g.state.rules.frame
-            && frame.random_discard.is_none()
             && !g.state.rules.stack.is_empty()
         {
             let resolving = frame.clone();

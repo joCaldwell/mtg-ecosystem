@@ -478,7 +478,7 @@ fn assert_redirect(g: &mut Game, object: ObjectId, proposed_destination: Zone) {
         .actuals
         .iter()
         .find_map(|a| {
-            let movement = a.movement()?;
+            let movement = a.zone_change()?;
             (movement.previous == object).then_some((a, movement))
         })
         .expect("one published move for the replaced incarnation");
@@ -549,7 +549,7 @@ fn regeneration_replaces_destruction_before_unearth_redirects_the_move() {
                     .iter()
                     .any(|actual| {
                         actual
-                            .movement()
+                            .zone_change()
                             .is_some_and(|movement| movement.previous == zombie)
                     })
             );

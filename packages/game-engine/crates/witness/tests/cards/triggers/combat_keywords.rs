@@ -99,6 +99,30 @@ fn exalted_instances_each_pump_the_creature_attacking_alone() {
     assert_eq!(triggers_of(&g, ignoble), 1);
     assert_eq!(triggers_of(&g, cathedral), 1);
     assert_eq!(triggers_of(&g, noble), 0);
+    let mut forged: serde_json::Value = strict_read(&g.snapshot().unwrap()).unwrap();
+    let binding = &mut forged["state"]["stack"][0]["kind"]["binding"];
+    assert_eq!(
+        binding["object"]["object"],
+        serde_json::to_value(bears).unwrap()
+    );
+    assert_eq!(
+        binding
+            .as_object_mut()
+            .unwrap()
+            .remove("object_handles")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    let forged: Snapshot = serde_json::from_value(forged).unwrap();
+    let mut branch = g.fork();
+    branch.state = forged.state;
+    assert_eq!(
+        branch.validate_state().unwrap_err(),
+        "snapshot event object handles invariant"
+    );
     checked(&g);
     settle(&mut g);
     assert_eq!(power_toughness(&g, bears), pt(4, 4));

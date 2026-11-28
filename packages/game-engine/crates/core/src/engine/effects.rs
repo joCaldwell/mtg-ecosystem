@@ -1458,12 +1458,13 @@ impl RulesTxn {
     }
     /// CR 603.10: the exact incarnation the resolving trigger's event bound.
     pub(super) fn event_object_target(&self, frame: &Resolving) -> Result<ObjectId, String> {
-        Ok(self
-            .entry(frame.stack_id)?
+        self.entry(frame.stack_id)?
             .kind
-            .observed_object()?
-            .last_known
-            .object)
+            .event_binding()?
+            .object
+            .as_ref()
+            .map(|facts| facts.object)
+            .ok_or_else(|| "missing event object binding".into())
     }
 
     fn instruction_replacement(
