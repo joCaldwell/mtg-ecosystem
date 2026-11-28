@@ -5,12 +5,9 @@ use crate::engine::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProposedEvent {
-    Transform {
+    ChangeFace {
         object: ObjectId,
-    },
-    /// CR 702.37e, 708.8: a face-down permanent turns face up.
-    TurnFaceUp {
-        object: ObjectId,
+        change: mtg_contracts::kir::FaceChange,
     },
 
     FreezeLifeUntilNextTurn {
@@ -130,13 +127,10 @@ pub enum ProposedEvent {
         object: ObjectId,
         counters: Vec<CounterAmount>,
     },
-    RemoveLoreCounter {
+    /// Remove one or more kinds in strictly increasing kind order.
+    RemoveCounters {
         object: ObjectId,
-    },
-    /// CR 122.3, 704.5q: remove `amount` +1/+1 and `amount` -1/-1 counters.
-    AnnihilateCounters {
-        object: ObjectId,
-        amount: Quantity,
+        counters: Vec<CounterAmount>,
     },
     PayCounterCost {
         object: ObjectId,
@@ -218,9 +212,11 @@ pub enum ProposedEvent {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         to_command: bool,
     },
-    ClearDamage,
-    ConsumeDeathtouchWindow {
+    /// Clear damage facts on the specified incarnations. A state-based check
+    /// expires the since-check fact while leaving numeric damage marked.
+    ClearDamage {
         objects: Vec<ObjectId>,
+        marked: bool,
     },
     StateBasedGraveyard {
         object: ObjectId,

@@ -710,7 +710,7 @@ fn grim_affliction_proliferates_both_kinds_on_one_permanent() {
         matches!(placement.proposed, ProposedEvent::PutCounters { object, .. } if object == feeder)
     );
     assert!(
-        matches!(annihilation.proposed, ProposedEvent::AnnihilateCounters { object, .. } if object == feeder)
+        matches!(annihilation.proposed, ProposedEvent::RemoveCounters { object, .. } if object == feeder)
     );
     let changes = |occurrence: &OccurrenceResult| {
         occurrence

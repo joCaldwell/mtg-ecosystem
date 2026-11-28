@@ -126,11 +126,91 @@ impl RulesTxn {
             o.counter_count(&CounterKind::MinusOneMinusOne),
         );
         (o.present_on_battlefield() && amount > Quantity::zero()).then_some(
-            ProposedEvent::AnnihilateCounters {
+            ProposedEvent::RemoveCounters {
                 object: o.id,
-                amount,
+                counters: vec![
+                    CounterAmount {
+                        counter: CounterKind::PlusOnePlusOne,
+                        amount: amount.clone(),
+                    },
+                    CounterAmount {
+                        counter: CounterKind::MinusOneMinusOne,
+                        amount,
+                    },
+                ],
             },
         )
+    }
+
+    /// CR 122.1, 608.2b, 609.3: remove up to the named amount from the
+    /// legal battlefield target. No removal occurs once that kind is gone.
+    fn target_counter_removal(
+        &self,
+        frame: &Resolving,
+        slot: u32,
+        counter: &CounterKind,
+        amount: &Quantity,
+    ) -> Result<Option<ProposedEvent>, String> {
+        let entry = self.entry(frame.stack_id)?;
+        let recipient = self
+            .bound_object_target(entry, slot as usize)
+            .filter(|_| frame.legal_targets.get(slot as usize) == Some(&true))
+            .and_then(|object| self.current(*object).ok())
+            .filter(|row| row.present_on_battlefield());
+        Ok(recipient.and_then(|row| {
+            let amount = std::cmp::min(row.counter_count(counter), amount.clone());
+            (amount > Quantity::zero()).then(|| ProposedEvent::RemoveCounters {
+                object: row.id,
+                counters: vec![CounterAmount {
+                    counter: counter.clone(),
+                    amount,
+                }],
+            })
+        }))
+    }
+
+    pub(super) fn authorize_counter_removal(
+        &self,
+        cause: &BatchCause,
+        group: &EventGroup,
+    ) -> Result<(), String> {
+        let Frame::Resolve { frame } = &self.state.rules.frame else {
+            return Err("counter removal requires a resolving instruction".into());
+        };
+        self.validate_resolving(frame)?;
+        let instruction = self.counter_instruction(frame)?;
+        let kernel!(RemoveCounters { from: mtg_contracts::kir::Ref::Target { slot }, counter, amount } @ block) =
+            instruction
+        else {
+            return Err("missing counter removal instruction".into());
+        };
+        let EventGroup::Occurrence { proposed } = group else {
+            return Err("target counter removal requires one occurrence".into());
+        };
+        if *cause != self.instruction_cause(frame, *block)?
+            || self
+                .target_counter_removal(frame, *slot, counter, amount)?
+                .as_ref()
+                != Some(proposed)
+        {
+            return Err("counter removal must match its legal target and instruction".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn remove_counters_from_target(
+        &mut self,
+        frame: Resolving,
+        slot: u32,
+        counter: &CounterKind,
+        amount: &Quantity,
+        source_block: u32,
+    ) -> Result<(), String> {
+        let actual = self
+            .target_counter_removal(&frame, slot, counter, amount)?
+            .map(|proposal| self.commit(proposal, self.instruction_cause(&frame, source_block)?))
+            .transpose()?;
+        self.finish_instruction(frame, InstructionOutcome::Effect { actual })
     }
 
     pub(super) fn can_proliferate_player(&self, player: PlayerId) -> bool {

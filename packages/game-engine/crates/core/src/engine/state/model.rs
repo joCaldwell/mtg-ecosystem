@@ -144,6 +144,12 @@ pub struct CounterStack {
     pub timestamp: u64,
 }
 impl Object {
+    pub(in crate::engine) fn clear_damage(&mut self, marked: bool) -> Option<Quantity> {
+        self.deathtouch_damage = false;
+        (marked && self.marked_damage > Quantity::zero())
+            .then(|| std::mem::take(&mut self.marked_damage))
+    }
+
     /// CR 122.1: how many counters of `kind` this object has.
     pub fn counter_count(&self, kind: &mtg_contracts::kir::CounterKind) -> Quantity {
         if *kind == mtg_contracts::kir::CounterKind::PlusOnePlusOne {

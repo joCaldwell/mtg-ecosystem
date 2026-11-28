@@ -1272,9 +1272,10 @@ impl RulesTxn {
             Node::Do(Verb::Tap { what }) => present(what, &|o| !o.tapped)?,
             Node::Do(Verb::Untap { what }) => present(what, &|o| o.tapped)?,
             // CR 701.27c-f: the source can still turn over.
-            Node::Do(Verb::Transform { what: Ref::Source }) => {
-                self.source_transformable(self.entry(self.kernel_root()?.stack_id)?)?
-            }
+            Node::Do(Verb::ChangeFace {
+                what: Ref::Source,
+                change: mtg_contracts::kir::FaceChange::OtherPrintedFace,
+            }) => self.source_transformable(self.entry(self.kernel_root()?.stack_id)?)?,
             Node::Do(verb) if verb.is_evaluated() => self.evaluated_performable(task, verb)?,
             // Composition admits optional bodies of the verbs above only
             // (`compose::control::decided`); nested control decides its own

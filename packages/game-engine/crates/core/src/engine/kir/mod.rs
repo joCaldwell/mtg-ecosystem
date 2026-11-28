@@ -223,9 +223,11 @@ impl RulesTxn {
                 counter,
                 amount,
             } => self.give_counters(frame, &player, counter, &amount, source_block),
-            Verb::RemoveLoreCounter {
+            Verb::RemoveCounters {
                 from: Ref::Target { slot },
-            } => self.remove_lore_counter(frame, slot, source_block),
+                counter,
+                amount,
+            } => self.remove_counters_from_target(frame, slot, &counter, &amount, source_block),
             Verb::Populate { .. } => self.begin_keyword_choice(frame, ResolutionChoice::Populate),
             Verb::Proliferate { .. } => {
                 self.begin_keyword_choice(frame, ResolutionChoice::Proliferate)
@@ -259,9 +261,10 @@ impl RulesTxn {
                 };
                 self.finish_instruction(frame, InstructionOutcome::Effect { actual })
             }
-            Verb::Transform { what: Ref::Source } => {
-                self.kernel_transform_source(frame, source_block)
-            }
+            Verb::ChangeFace {
+                what: Ref::Source,
+                change: mtg_contracts::kir::FaceChange::OtherPrintedFace,
+            } => self.kernel_change_source_face(frame, source_block),
             Verb::Tap {
                 what: SetExpr::Matching { zone, filter },
             } => self.kernel_tap_set(frame, &zone, &filter, true, source_block),

@@ -508,7 +508,7 @@ fn saga_lore_removal_allows_a_chapter_to_trigger_again() {
     pass_until(&mut g, |g| {
         g.trace().records.iter().any(|record| {
             matches!(&record.record, EvidenceRecord::Batch { batch } if batch.occurrences.iter().any(|occurrence|
-                matches!(occurrence.proposed, ProposedEvent::RemoveLoreCounter { object } if object == saga)
+                matches!(occurrence.proposed, ProposedEvent::RemoveCounters { object, .. } if object == saga)
                     && occurrence.counter_changes.iter().any(|change|
                         change.counter == CounterKind::Lore && change.delta() == (-1).into())
             ))

@@ -384,8 +384,14 @@ fn indestructible_typed_nonlethal_deathtouch_lifelink_and_atomic_fault_control()
         )
         .is_err()
     );
-    g.commit(ProposedEvent::ClearDamage, BatchCause::StateBased)
-        .unwrap();
+    g.commit(
+        ProposedEvent::ClearDamage {
+            objects: vec![myr],
+            marked: true,
+        },
+        BatchCause::StateBased,
+    )
+    .unwrap();
     assert_eq!(g.current(myr).unwrap().marked_damage, Quantity::zero());
     assert!(!g.current(myr).unwrap().deathtouch_damage);
 }

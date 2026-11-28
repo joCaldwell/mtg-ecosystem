@@ -448,7 +448,7 @@ enum BatchAuthority<'a> {
     PlaceCounters,
     PlaceMainPhaseLore,
     PayCounters,
-    RemoveLoreCounter,
+    RemoveCounters,
     /// CR 614.1c, 614.12: the entry replacements chosen for each entrant
     /// of one entry batch, all read against the same prior state.
     BattlefieldEntry {
@@ -513,8 +513,7 @@ fn changes_control_inputs(event: &ProposedEvent) -> bool {
             | ProposedEvent::PutOnTopOwnerLibrary { .. }
             | ProposedEvent::EnterAttached { .. }
             | ProposedEvent::Attach { .. }
-            | ProposedEvent::Transform { .. }
-            | ProposedEvent::TurnFaceUp { .. }
+            | ProposedEvent::ChangeFace { .. }
             | ProposedEvent::ReversePermanentMana { .. }
             | ProposedEvent::CleanupEffects
     ) || matches!(event, ProposedEvent::CreateEffect { effect }
@@ -551,8 +550,7 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
         }
         ProposedEvent::PutCounters { object, .. }
         | ProposedEvent::PayCounterCost { object, .. }
-        | ProposedEvent::RemoveLoreCounter { object }
-        | ProposedEvent::AnnihilateCounters { object, .. } => {
+        | ProposedEvent::RemoveCounters { object, .. } => {
             // The complete, pure placement group is authorized once against
             // the common prior. Each final leaf writes only its incarnation.
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
@@ -639,7 +637,7 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
             keys.extend(game.top_library_card(*player).map(FactKey::Object));
             (keys.clone(), keys)
         }
-        ProposedEvent::ConsumeDeathtouchWindow { objects } => {
+        ProposedEvent::ClearDamage { objects, .. } => {
             let mut keys = BTreeSet::from([FactKey::AllDamage]);
             keys.extend(objects.iter().map(|o| FactKey::Object(o.card)));
             (keys.clone(), keys)
@@ -650,10 +648,6 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
         }
         ProposedEvent::PhaseOutControlled { .. } | ProposedEvent::PhaseOutTarget { .. } => {
             let keys = BTreeSet::from([FactKey::Effects, FactKey::Turn]);
-            (keys.clone(), keys)
-        }
-        ProposedEvent::ClearDamage => {
-            let keys = BTreeSet::from([FactKey::AllDamage]);
             (keys.clone(), keys)
         }
         ProposedEvent::Attach { object, target } => {
@@ -716,8 +710,7 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
         }
         ProposedEvent::Untap { object }
         | ProposedEvent::Tap { object }
-        | ProposedEvent::Transform { object }
-        | ProposedEvent::TurnFaceUp { object } => {
+        | ProposedEvent::ChangeFace { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
             (keys.clone(), keys)
         }
@@ -853,8 +846,7 @@ fn collect<'a>(
                             | ProposedEvent::FreezeLifeUntilNextTurn { .. }
                             | ProposedEvent::PhaseOutControlled { .. }
                             | ProposedEvent::PhaseOutTarget { .. }
-                            | ProposedEvent::ClearDamage
-                            | ProposedEvent::ConsumeDeathtouchWindow { .. }
+                            | ProposedEvent::ClearDamage { .. }
                             | ProposedEvent::TurnTransition { .. }
                             | ProposedEvent::DeclareAttackers { .. }
                             | ProposedEvent::DeclareBlockers { .. }
@@ -1080,8 +1072,7 @@ impl RulesTxn {
                 }
                 ProposedEvent::PutCounters { object, .. }
                 | ProposedEvent::PayCounterCost { object, .. }
-                | ProposedEvent::RemoveLoreCounter { object }
-                | ProposedEvent::AnnihilateCounters { object, .. } => {
+                | ProposedEvent::RemoveCounters { object, .. } => {
                     objects.insert(*object);
                 }
                 ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseSpellCopy { object } => {
@@ -1318,7 +1309,9 @@ impl RulesTxn {
                         objects.insert(object);
                     }
                 }
-                ProposedEvent::ConsumeDeathtouchWindow { objects: checked } => {
+                ProposedEvent::ClearDamage {
+                    objects: checked, ..
+                } => {
                     objects.extend(checked);
                 }
                 ProposedEvent::FreezeLifeUntilNextTurn { player } => {
@@ -1337,16 +1330,6 @@ impl RulesTxn {
                             .phase_out_controlled(self, *controller)?,
                     );
                 }
-                ProposedEvent::ClearDamage => {
-                    objects.extend(
-                        self.state
-                            .rules
-                            .objects
-                            .values()
-                            .filter(|o| o.marked_damage > Quantity::zero() || o.deathtouch_damage)
-                            .map(|o| o.id),
-                    );
-                }
                 ProposedEvent::EnterAttached { object, target } => {
                     objects.insert(*object);
                     objects.insert(*target);
@@ -1361,8 +1344,7 @@ impl RulesTxn {
                     objects.insert(*object);
                 }
                 ProposedEvent::Untap { object }
-                | ProposedEvent::Transform { object }
-                | ProposedEvent::TurnFaceUp { object }
+                | ProposedEvent::ChangeFace { object, .. }
                 | ProposedEvent::Tap { object }
                 | ProposedEvent::EnterTapped { object }
                 | ProposedEvent::Move { object, .. } => {
@@ -1785,12 +1767,13 @@ impl RulesTxn {
         {
             self.authorize_counter_batch(&cause, &group)?;
             BatchAuthority::PlaceCounters
-        } else if events
-            .iter()
-            .any(|event| matches!(event, ProposedEvent::RemoveLoreCounter { .. }))
+        } else if cause != BatchCause::StateBased
+            && events
+                .iter()
+                .any(|event| matches!(event, ProposedEvent::RemoveCounters { .. }))
         {
-            self.authorize_lore_removal(&cause, &group)?;
-            BatchAuthority::RemoveLoreCounter
+            self.authorize_counter_removal(&cause, &group)?;
+            BatchAuthority::RemoveCounters
         } else if events
             .iter()
             .any(|event| regeneration::creates_shield(event))
@@ -2740,38 +2723,22 @@ impl RulesTxn {
                 }
                 EventFacts::default()
             }
-            ProposedEvent::RemoveLoreCounter { object } => {
-                if !matches!(authority, BatchAuthority::RemoveLoreCounter) {
-                    return Err("lore removal requires direct resolution authority".into());
-                }
-                let recipient = self
-                    .rules_mut()
-                    .objects
-                    .get_mut(&object.card)
-                    .ok_or("missing lore recipient")?;
-                recipient
-                    .remove_counters(&mtg_contracts::kir::CounterKind::Lore, &Quantity::from(1));
-                EventFacts::default()
-            }
-            ProposedEvent::AnnihilateCounters { object, amount } => {
-                // CR 122.3, 704.5q: exactly the smaller of the two counts,
-                // only as a state-based action.
-                let o = self.current(*object)?;
-                let plus = o.plus_one_counters.clone();
-                let minus = o.counter_count(&mtg_contracts::kir::CounterKind::MinusOneMinusOne);
-                if !o.present_on_battlefield()
-                    || *amount <= Quantity::zero()
-                    || *amount != std::cmp::min(plus, minus)
+            ProposedEvent::RemoveCounters { object, counters } => {
+                // CR 122.3, 704.5q: the SBA can remove only the matching
+                // positive and negative P/T counters, in one occurrence.
+                if !matches!(authority, BatchAuthority::RemoveCounters)
+                    && Self::annihilation(self.current(*object)?).as_ref() != Some(proposed)
                 {
-                    return Err("invalid counter annihilation".into());
+                    return Err("invalid counter removal".into());
                 }
-                let o = self
+                let row = self
                     .rules_mut()
                     .objects
                     .get_mut(&object.card)
-                    .ok_or("missing annihilation object")?;
-                o.remove_counters(&mtg_contracts::kir::CounterKind::PlusOnePlusOne, amount);
-                o.remove_counters(&mtg_contracts::kir::CounterKind::MinusOneMinusOne, amount);
+                    .ok_or("missing counter removal recipient")?;
+                for counter in counters {
+                    row.remove_counters(&counter.counter, &counter.amount);
+                }
                 EventFacts::default()
             }
             event @ (ProposedEvent::CreateTokenCopy { .. }
@@ -3195,26 +3162,30 @@ impl RulesTxn {
                     EventFacts::default()
                 }
             }
-            ProposedEvent::ConsumeDeathtouchWindow { objects } => {
+            ProposedEvent::ClearDamage { objects, marked } => {
                 if objects.is_empty() || objects.windows(2).any(|pair| pair[0] >= pair[1]) {
-                    return Err("empty or noncanonical deathtouch window".into());
+                    return Err("empty or noncanonical damage clearing set".into());
                 }
-                // Exact checked incarnations only. Validate the whole set before writing.
                 for object in objects {
                     let o = self.current(*object)?;
-                    if o.zone != Zone::Battlefield || !o.deathtouch_damage {
-                        return Err("invalid checked deathtouch survivor".into());
+                    if o.zone != Zone::Battlefield || (!marked && !o.deathtouch_damage) {
+                        return Err("invalid damage clearing recipient".into());
                     }
                 }
+                let mut cleared_damage = Vec::new();
                 for object in objects {
-                    self.rules_mut()
+                    let row = self
+                        .rules_mut()
                         .objects
                         .get_mut(&object.card)
-                        .ok_or("missing checked deathtouch object")?
-                        .deathtouch_damage = false;
+                        .ok_or("missing damage clearing object")?;
+                    if let Some(amount) = row.clear_damage(*marked) {
+                        cleared_damage.push((*object, amount));
+                    }
                 }
                 EventFacts {
                     objects: objects.clone(),
+                    cleared_damage,
                     ..Default::default()
                 }
             }
@@ -3223,19 +3194,6 @@ impl RulesTxn {
             }
             ProposedEvent::PhaseOutTarget { object } => {
                 self.phase_out_permanents(phasing::PhaseSelection::Target(*object))?
-            }
-            ProposedEvent::ClearDamage => {
-                let mut previous = vec![];
-                for o in self.rules_mut().objects.values_mut() {
-                    o.deathtouch_damage = false;
-                    if o.marked_damage > Quantity::zero() {
-                        previous.push((o.id, std::mem::take(&mut o.marked_damage)));
-                    }
-                }
-                EventFacts {
-                    cleared_damage: previous,
-                    ..Default::default()
-                }
             }
             ProposedEvent::StateBasedGraveyard { object, reason } => {
                 let o = self.current(*object)?;
@@ -3415,61 +3373,51 @@ impl RulesTxn {
                     ..Default::default()
                 }
             }
-            // CR 701.27a, 712.18: the same object turns over; every effect
-            // that applied to it continues to apply.
-            ProposedEvent::Transform { object } => {
-                let o = self.current(*object)?;
+            // CR 701.27a, 708.8, 712.18: the same permanent changes face.
+            // CR 613.7f-g,m: both operations refresh its keyword timestamp.
+            ProposedEvent::ChangeFace { object, change } => {
+                use mtg_contracts::kir::FaceChange;
+                let prior = self.current(*object)?;
+                if !prior.present_on_battlefield() {
+                    return Err("face change requires a present permanent".into());
+                }
                 let definition = self.definition(object.card)?;
-                let next = o.transforms.checked_add(1).ok_or("transform count limit")?;
-                if !o.present_on_battlefield()
-                    || !definition.transforms()
-                    || definition
-                        .face(state::face_after(object.face, next))
-                        .is_none_or(|face| {
-                            matches!(
-                                face.characteristics.kind,
-                                CardKind::Instant | CardKind::Sorcery
-                            )
-                        })
-                {
-                    return Err("invalid transform event".into());
-                }
-                // CR 613.7g: transforming refreshes the permanent's timestamp.
-                let rank = self.apnap_rank(o.controller);
-                let timestamp = self.allocate_timestamp(entry_state)?;
-                let permanent = self
-                    .rules_mut()
-                    .objects
-                    .get_mut(&object.card)
-                    .ok_or("missing transforming object")?;
-                permanent.transforms = next;
-                permanent.keyword_timestamp = Some(timestamp);
-                permanent.keyword_rank = rank;
-                EventFacts {
-                    object: Some(*object),
-                    ..Default::default()
-                }
-            }
-            // CR 702.37e, 708.8: the same permanent turns face up; effects
-            // that applied to it still apply, and it does not enter. CR
-            // 702.37b: a megamorph cost paid this way adds a +1/+1 counter as
-            // it turns face up.
-            ProposedEvent::TurnFaceUp { object } => {
-                let o = self.current(*object)?;
-                let face_down = self
-                    .definition(object.card)?
-                    .face_down
-                    .as_ref()
-                    .ok_or("turning face up a card without morph")?;
-                if !o.present_on_battlefield() || !o.face_down || !object.face.is_front() {
-                    return Err("invalid turn face up event".into());
-                }
-                let counter = face_down.kind == FaceDownKind::Megamorph;
-                // CR 614.1e, 614.16: the megamorph counter is put by a
-                // replacement as the permanent is turned face up, so quantity
-                // replacements see it as it would exist face up. The
-                // permanent's own abilities do not yet function.
-                let application = if counter {
+                let (turns, megamorph) = match change {
+                    FaceChange::OtherPrintedFace => {
+                        let turns = prior
+                            .transforms
+                            .checked_add(1)
+                            .ok_or("face change count limit")?;
+                        if prior.face_down
+                            || !definition.transforms()
+                            || definition
+                                .face(state::face_after(object.face, turns))
+                                .is_none_or(|face| {
+                                    matches!(
+                                        face.characteristics.kind,
+                                        CardKind::Instant | CardKind::Sorcery
+                                    )
+                                })
+                        {
+                            return Err("invalid other printed face".into());
+                        }
+                        (turns, false)
+                    }
+                    FaceChange::RevealFront => {
+                        let morph = definition
+                            .face_down
+                            .as_ref()
+                            .ok_or("revealing a card without morph")?;
+                        if !prior.face_down || !object.face.is_front() {
+                            return Err("invalid turn face up event".into());
+                        }
+                        (prior.transforms, morph.kind == FaceDownKind::Megamorph)
+                    }
+                };
+                // CR 614.1e, 614.16, 702.37b: the megamorph counter is put
+                // as the permanent turns face up. The prospective face
+                // determines whether it is a creature.
+                let application = if megamorph {
                     let mut face_up = self.fork();
                     face_up
                         .rules_mut()
@@ -3477,12 +3425,11 @@ impl RulesTxn {
                         .get_mut(&object.card)
                         .ok_or("missing face-down object")?
                         .face_down = false;
-                    let creature = face_up.is_battlefield_creature(*object)?;
                     Some(self.replace_quantity(
                         replacement::QuantityMember::Counters {
                             holder: *object,
-                            controller: o.controller,
-                            creature,
+                            controller: prior.controller,
+                            creature: face_up.is_battlefield_creature(*object)?,
                             counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
                             shown: Some(*object),
                         },
@@ -3492,23 +3439,22 @@ impl RulesTxn {
                 } else {
                     None
                 };
-                // CR 613.7f, 613.7m: a new timestamp, ordered by APNAP.
-                let rank = self.apnap_rank(o.controller);
+                let rank = self.apnap_rank(prior.controller);
                 let timestamp = self.allocate_timestamp(entry_state)?;
-                let o = self
+                let permanent = self
                     .rules_mut()
                     .objects
                     .get_mut(&object.card)
-                    .ok_or("missing face-down object")?;
-                o.face_down = false;
-                o.keyword_timestamp = Some(timestamp);
-                o.keyword_rank = rank;
+                    .ok_or("missing face-change object")?;
+                permanent.transforms = turns;
+                permanent.face_down = false;
+                permanent.keyword_timestamp = Some(timestamp);
+                permanent.keyword_rank = rank;
                 if let Some(application) = application {
-                    o.plus_one_counters.add(&application.amount);
+                    permanent.plus_one_counters.add(&application.amount);
                     self.record_quantity(application);
                 }
-                // CR 506.4: a permanent that stops being a creature, such as
-                // a land or enchantment card with morph, is removed from combat.
+                // CR 506.4: a permanent that stops being a creature leaves combat.
                 if !self.is_battlefield_creature(*object)? {
                     self.remove_from_combat(*object);
                 }

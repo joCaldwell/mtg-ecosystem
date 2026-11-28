@@ -35,6 +35,15 @@ pub enum CombatProhibitionScope<T> {
     CreaturesWithoutFlying {},
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceChange {
+    /// CR 701.27, 712.18: expose the other printed face on the same object.
+    OtherPrintedFace,
+    /// CR 708.8: reveal the front face of a face-down permanent.
+    RevealFront,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Destination {
@@ -632,9 +641,11 @@ pub enum Verb {
         counter: CounterKind,
         amount: Amount,
     },
-    /// CR 122.1, 609.3: remove one lore counter from a legal target.
-    RemoveLoreCounter {
+    /// CR 122.1, 609.3: remove up to the specified count from a legal target.
+    RemoveCounters {
         from: Ref,
+        counter: CounterKind,
+        amount: Quantity,
     },
     /// CR 111.
     CreateTokens {
@@ -746,8 +757,9 @@ pub enum Verb {
         until: Until,
     },
     /// CR 701.27.
-    Transform {
+    ChangeFace {
         what: Ref,
+        change: FaceChange,
     },
     SetDesignation {
         player: PlayerExpr,

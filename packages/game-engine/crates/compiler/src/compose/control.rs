@@ -754,8 +754,9 @@ fn decided(node: &Node) -> bool {
         ),
         // CR 701.27c-f: the continuation checks the source can still
         // transform before offering the choice.
-        Node::Do(Verb::Transform {
+        Node::Do(Verb::ChangeFace {
             what: kir::Ref::Source,
+            change: kir::FaceChange::OtherPrintedFace,
         }) => true,
         Node::Do(Verb::PutCounters { on, .. }) => {
             matches!(

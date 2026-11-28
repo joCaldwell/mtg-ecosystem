@@ -107,13 +107,14 @@ pub(super) fn remove(
     count: &serde_json::Value,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
-    if counter.r#type != "lore"
-        || fixed_positive_amount(&typed(count, "amount")?)? != Quantity::from(1)
-    {
+    let amount = fixed_positive_amount(&typed(count, "amount")?)?;
+    if counter.r#type != "lore" || amount != Quantity::from(1) {
         return Err(step("remove-counters", "counter_kind_or_amount"));
     }
     let from = bind_permanent_target(cx.program, cx.slots, &object(from)?)?;
-    Ok(cx.act(Verb::RemoveLoreCounter {
+    Ok(cx.act(Verb::RemoveCounters {
         from: kir::Ref::Target { slot: from },
+        counter: kir::CounterKind::Lore,
+        amount,
     }))
 }

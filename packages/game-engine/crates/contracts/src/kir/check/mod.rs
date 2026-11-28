@@ -1039,9 +1039,13 @@ impl Walk<'_, '_> {
                 self.set(what)?;
                 self.destination(to)
             }
-            Verb::RemoveLoreCounter { from } => self
-                .expect(from, &[RefKind::Object], "lore removal target")
-                .map(|_| ()),
+            Verb::RemoveCounters { from, amount, .. } => {
+                if *amount <= Quantity::zero() {
+                    return kind("counter removal amount must be positive");
+                }
+                self.expect(from, &[RefKind::Object], "counter removal target")
+                    .map(|_| ())
+            }
             Verb::PutCounters {
                 on,
                 counter,
@@ -1217,7 +1221,9 @@ impl Walk<'_, '_> {
                 self.player(player)?;
                 self.set(what)
             }
-            Verb::Transform { what } => self.expect(what, &[RefKind::Object], "object").map(drop),
+            Verb::ChangeFace { what, .. } => {
+                self.expect(what, &[RefKind::Object], "object").map(drop)
+            }
             Verb::SetDesignation { player, .. } | Verb::Shuffle { player } => self.player(player),
             Verb::Builtin { .. } => Ok(()),
         }
@@ -1743,7 +1749,7 @@ impl Walk<'_, '_> {
             }
             Verb::Counter { .. } => unaudited("counter requires a direct instruction or payment"),
             Verb::Regenerate { .. } => unaudited("regeneration needs persistent provenance"),
-            Verb::RemoveLoreCounter { .. } => unaudited("lore removal needs a direct instruction"),
+            Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
             // The completed reorder is validated against its own fixed
             // amount at the resolving instruction's cursor.
             Verb::ReorderLibraryTop { .. } | Verb::LookChooseHand { .. } => {
@@ -1891,13 +1897,19 @@ impl Walk<'_, '_> {
             Verb::Move { what, to } => self.audit_move(what, to),
             Verb::Tap { what } => self.audit_tap(what),
             Verb::Untap { what } => self.audit_untap(what),
-            Verb::RemoveLoreCounter { from } => match from {
+            Verb::RemoveCounters {
+                from,
+                counter,
+                amount,
+            } => match from {
                 Ref::Target { slot }
-                    if matches!(
-                        self.domain(*slot)?,
-                        TargetDomain::BattlefieldPermanent
-                            | TargetDomain::ControlledBattlefieldPermanent
-                    ) =>
+                    if *counter == CounterKind::Lore
+                        && *amount == Quantity::from(1)
+                        && matches!(
+                            self.domain(*slot)?,
+                            TargetDomain::BattlefieldPermanent
+                                | TargetDomain::ControlledBattlefieldPermanent
+                        ) =>
                 {
                     Ok(Cell::RemoveLoreCounter)
                 }
@@ -1979,12 +1991,13 @@ impl Walk<'_, '_> {
             | Verb::Builtin { .. } => unaudited("verb"),
             // CR 701.27a,f: a permanent's own activated or triggered ability
             // transforms that permanent.
-            Verb::Transform { what: Ref::Source }
-                if matches!(self.env.context, Context::Activated | Context::Triggered) =>
-            {
+            Verb::ChangeFace {
+                what: Ref::Source,
+                change: FaceChange::OtherPrintedFace,
+            } if matches!(self.env.context, Context::Activated | Context::Triggered) => {
                 Ok(Cell::TransformSource)
             }
-            Verb::Transform { .. } => unaudited("transform operand"),
+            Verb::ChangeFace { .. } => unaudited("face change operand"),
         }
     }
 
@@ -2103,7 +2116,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         }
         Verb::Move { what, to } => move_zone::capabilities(what, to, out),
         Verb::Tap { what } => tap::tap_capabilities(what, out),
-        Verb::Transform { .. } => {
+        Verb::ChangeFace { .. } => {
             out.insert(Capability::TransformSourceV1);
         }
         Verb::Untap { what } => tap::untap_capabilities(what, out),
@@ -2111,9 +2124,13 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         Verb::PutCounters {
             counter, amount, ..
         } => counters::capabilities(counter, amount, out),
-        Verb::RemoveLoreCounter { .. } => {
+        Verb::RemoveCounters {
+            counter: CounterKind::Lore,
+            ..
+        } => {
             out.insert(Capability::SagaV1);
         }
+        Verb::RemoveCounters { .. } => {}
         Verb::ModifyUntil { what, change, .. } => modify::capabilities(what, change, out),
         Verb::GainControl { .. } => {
             out.insert(Capability::ResolvedControlV1);

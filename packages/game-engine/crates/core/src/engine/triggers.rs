@@ -1143,9 +1143,10 @@ impl RulesTxn {
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?,
-                ProposedEvent::TurnFaceUp { object } => {
-                    self.source_face_up_witness(*object)?.into_iter().collect()
-                }
+                ProposedEvent::ChangeFace {
+                    object,
+                    change: mtg_contracts::kir::FaceChange::RevealFront,
+                } => self.source_face_up_witness(*object)?.into_iter().collect(),
                 // CR 603.2b/503.1a/504.1/117.5: collect at the actual
                 // boundary; EnterStep still owns the normal draw/replacement.
                 // Stabilization/APNAP placement follows those entry actions.

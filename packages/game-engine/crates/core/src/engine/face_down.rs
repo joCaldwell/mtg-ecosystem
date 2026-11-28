@@ -251,8 +251,9 @@ impl RulesTxn {
                                 },
                             },
                             EventGroup::Occurrence {
-                                proposed: ProposedEvent::TurnFaceUp {
+                                proposed: ProposedEvent::ChangeFace {
                                     object: payment.object,
+                                    change: mtg_contracts::kir::FaceChange::RevealFront,
                                 },
                             },
                         ],

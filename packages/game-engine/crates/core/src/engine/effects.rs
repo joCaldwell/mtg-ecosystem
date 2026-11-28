@@ -2264,19 +2264,13 @@ impl RulesTxn {
                     .filter(|e| !e.survives_cleanup())
                     .map(|e| e.id)
                     .collect();
-                let previous = self
-                    .state
-                    .rules
-                    .objects
-                    .values()
-                    .filter(|o| o.marked_damage > Quantity::zero())
-                    .map(|o| (o.id, o.marked_damage.clone()))
-                    .collect();
                 self.rules_mut().effects.retain(|e| e.survives_cleanup());
-                for o in self.rules_mut().objects.values_mut() {
-                    o.marked_damage = Quantity::zero();
-                    o.deathtouch_damage = false;
-                }
+                let previous = self
+                    .rules_mut()
+                    .objects
+                    .values_mut()
+                    .filter_map(|o| o.clear_damage(true).map(|amount| (o.id, amount)))
+                    .collect();
                 Ok(EventFacts {
                     expired_effects: expired,
                     cleared_damage: previous,
