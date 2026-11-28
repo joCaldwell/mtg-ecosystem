@@ -858,12 +858,25 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
     let trigger = ability.get("trigger");
     // CR 107.3a, 601.2b, 602.2b: X in a spell's mana cost or an activated
     // ability's cost is announced as the spell or ability is put on the stack.
+    // CR 107.3m: an entering permanent's replacement effect or
+    // enters-the-battlefield trigger that refers to X uses the X of the spell
+    // that became it.
+    let entering = match kind {
+        "static" => ability
+            .get("effect")
+            .and_then(|e| e.str("static"))
+            .is_some_and(|s| ENTRY_STATICS.contains(&s)),
+        "triggered" => trigger.is_some_and(|t| {
+            t.str("trigger") == Some("enters") && t.get("what").is_some_and(Node::is_this)
+        }),
+        _ => false,
+    };
     let x_announced = match kind {
         "spell" => x_cost,
         "activated" => {
             matches!(ability.get("costs"), Some(Node::Arr(costs)) if costs.iter().any(x_symbol))
         }
-        _ => false,
+        _ => permanent && x_cost && entering,
     };
     let mut walker = Walker {
         kind,
@@ -1290,8 +1303,9 @@ impl Walker<'_> {
             }
         }
         // CR 118.12a: a cost in a condition is paid by the condition's
-        // player: "that player" pays as the named player; a player chosen as
-        // it resolves ("unless any player pays {2}") is not accounted.
+        // player: "that player" pays as the named player, "its controller"
+        // as the controller the condition evaluates; a player chosen as it
+        // resolves ("unless any player pays {2}") is not accounted.
         if field == Some("condition") && node.has("cost") {
             match node.get("who") {
                 Some(who @ Node::Obj(f)) if f.len() == 1 && who.str("player") == Some("you") => {}
@@ -1300,6 +1314,15 @@ impl Walker<'_> {
                         && matches!(who.str("player"), Some("that-player" | "they")) =>
                 {
                     self.payer = Some(self.that_player()?);
+                }
+                // "Unless its controller pays": the controller the
+                // condition evaluates is the payer.
+                Some(who @ Node::Obj(f))
+                    if f.len() == 2 && who.str("player") == Some("controller") && who.has("of") =>
+                {
+                    self.payer = Some(json!({
+                        "ref": "step-result", "step": format!("{path}/who"), "role": "selection"
+                    }));
                 }
                 _ => return Err(no("payer:condition")),
             }
