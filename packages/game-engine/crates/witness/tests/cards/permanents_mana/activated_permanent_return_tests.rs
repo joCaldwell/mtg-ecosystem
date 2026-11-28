@@ -293,7 +293,7 @@ fn activate(g: &mut Game, q: u64, target: ObjectId) -> StackId {
 }
 fn tap_once(g: &Game, source: ObjectId, ability: StackId) {
     if g.trace.mode == TraceMode::Detailed {
-        assert_eq!(g.events().iter().filter(|e|matches!(e,Event::Committed{actual:EventOutcome::TapStatus{object, tapped: true},..}if*object==source)).count(),1);
+        assert_eq!(g.events().iter().filter(|e|matches!(e,Event::Committed{actual:EventFacts { object: Some(object), tapped: Some(true), .. },..}if*object==source)).count(),1);
         assert!(
             g.events()
                 .iter()

@@ -68,15 +68,21 @@ fn ordered_reversal_restores_sources_and_exact_pool_shape() {
     );
     assert!(matches!(
         batch.result(&[0]),
-        Some(EventOutcome::ManaReversed {
-            removed_entry: false,
+        Some(EventFacts {
+            mana: Some(ManaChange {
+                removed_entry: Some(false),
+                ..
+            }),
             ..
         })
     ));
     assert!(matches!(
         batch.result(&[1]),
-        Some(EventOutcome::ManaReversed {
-            removed_entry: true,
+        Some(EventFacts {
+            mana: Some(ManaChange {
+                removed_entry: Some(true),
+                ..
+            }),
             ..
         })
     ));
@@ -122,9 +128,12 @@ fn absent_source_reversal_never_resurrects_departed_owned_objects() {
     assert_eq!(batch.before.players.len(), 1);
     assert!(matches!(
         batch.result(&[]),
-        Some(EventOutcome::ManaReversed {
-            source: None,
-            removed_entry: true,
+        Some(EventFacts {
+            mana: Some(ManaChange {
+                source: None,
+                removed_entry: Some(true),
+                ..
+            }),
             ..
         })
     ));

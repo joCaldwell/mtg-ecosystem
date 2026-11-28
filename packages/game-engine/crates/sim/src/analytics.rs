@@ -3,9 +3,9 @@ use crate::events::EventSink;
 use crate::policy::can_fund;
 use mtg_contracts::{CardKind, Catalog, Quantity, digest, kir};
 use mtg_core::{
-    Advance, BatchCause, Budget, CardId, DeckRole, Decklist, DynamicDeckEntry, Event, EventGroup,
-    EventOutcome, EvidenceRecord, Game, MoveOutcome, PlayerId, Prepared, QueryResult, QueryValue,
-    ReplayJournal, SetupOutcome, TraceMode, TurnStep, Zone,
+    Advance, BatchCause, Budget, CardId, DeckRole, Decklist, DynamicDeckEntry, Event, EventFacts,
+    EventGroup, EvidenceRecord, Game, LandPlayChange, MoveOutcome, PlayerId, Prepared, QueryResult,
+    QueryValue, ReplayJournal, SetupOutcome, TraceMode, TurnChange, TurnStep, Zone,
 };
 use mtg_core::{Answer, CardSetup, Observation, ScenarioConfig, StackId, TraceRecord};
 use serde::Serialize;
@@ -283,8 +283,9 @@ impl EventSink for AnalyticsSink<'_> {
                 let mut exiled_land = None;
                 for occurrence in &batch.occurrences {
                     match &occurrence.actual {
-                        EventOutcome::Setup {
-                            actual: SetupOutcome::Moved { player, moves, .. },
+                        EventFacts {
+                            setup: Some(SetupOutcome::Moved { player, moves, .. }),
+                            ..
                         } => {
                             let opening = &mut facts[seat(*player)].opening;
                             for moved in moves {
@@ -296,18 +297,23 @@ impl EventSink for AnalyticsSink<'_> {
                                 }
                             }
                         }
-                        EventOutcome::Setup {
-                            actual: SetupOutcome::Complete { .. },
+                        EventFacts {
+                            setup: Some(SetupOutcome::Complete { .. }),
+                            ..
                         } => {
                             self.opening_complete = true;
                             for row in facts.iter_mut() {
                                 row.in_hand.clone_from(&row.opening);
                             }
                         }
-                        EventOutcome::TurnTransitioned {
-                            previous,
-                            current,
-                            previous_owner,
+                        EventFacts {
+                            turn:
+                                Some(TurnChange {
+                                    previous,
+                                    current,
+                                    previous_owner,
+                                    ..
+                                }),
                             ..
                         } => {
                             if previous.step == TurnStep::Cleanup
@@ -325,7 +331,11 @@ impl EventSink for AnalyticsSink<'_> {
                             }
                             self.turn = current.number;
                         }
-                        EventOutcome::LandPlayCounted { player, .. } => {
+                        EventFacts {
+                            player: Some(player),
+                            land_plays: Some(LandPlayChange { .. }),
+                            ..
+                        } => {
                             let card = match batch.cause {
                                 BatchCause::LandPlay { source, .. } => Some(source.card),
                                 // The linked special action moves its land and
@@ -337,7 +347,10 @@ impl EventSink for AnalyticsSink<'_> {
                                 facts[seat(*player)].played_lands.insert(card);
                             }
                         }
-                        EventOutcome::Moved { movement } if self.opening_complete => {
+                        EventFacts {
+                            movement: Some(movement),
+                            ..
+                        } if self.opening_complete => {
                             if movement.from == Zone::Exile
                                 && movement.destination == Zone::Battlefield
                             {

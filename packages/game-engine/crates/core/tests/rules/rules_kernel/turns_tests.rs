@@ -172,7 +172,7 @@ fn complete_turn_loop_preserves_exact_permanents_draws_timing_and_replay() {
     assert!(!game.events().iter().any(|event| matches!(
         event,
         Event::Committed {
-            actual: EventOutcome::Moved { movement }, ..
+            actual: EventFacts { movement: Some(movement), .. }, ..
         } if movement.previous.card == CardId(2)
             && matches!(movement.destination, Zone::Graveyard { .. })
     )));

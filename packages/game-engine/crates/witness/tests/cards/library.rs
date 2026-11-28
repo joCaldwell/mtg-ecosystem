@@ -723,7 +723,8 @@ fn split_basic_land_search_reveals_and_routes_zero_one_or_two() {
                     .iter()
                     .filter_map(|e| match e {
                         Event::Committed {
-                            actual: EventOutcome::FoundRevealed { objects, .. },
+                            proposed: ProposedEvent::RevealFound { .. },
+                            actual: EventFacts { objects, .. },
                             ..
                         } => Some(objects.as_slice()),
                         _ => None,
@@ -1324,14 +1325,17 @@ fn armillary_sphere_reveals_found_lands_before_they_move() {
     let revealed = events
         .iter()
         .position(|e| {
-            matches!(e, Event::Committed { actual: EventOutcome::FoundRevealed { objects, .. }, .. }
+            matches!(e, Event::Committed {
+            proposed: ProposedEvent::RevealFound { .. },
+            actual: EventFacts { objects, .. },
+        }
                 if objects.iter().all(|o| o.incarnation == 0 && matches!(o.card, CardId(4) | CardId(5))))
         })
         .expect("found lands revealed in the library");
     let moved = events
         .iter()
         .position(|e| {
-            matches!(e, Event::Committed { actual: EventOutcome::Moved { movement }, .. }
+            matches!(e, Event::Committed { actual: EventFacts { movement: Some(movement), .. }, .. }
                 if movement.previous.card == CardId(4)
                     && movement.destination == Zone::Hand { owner: PlayerId(0) })
         })
@@ -1416,20 +1420,23 @@ fn looks_at_an_empty_library_are_still_events() {
             .iter()
             .filter(|e| match e {
                 Event::Committed {
+                    proposed: ProposedEvent::Scry { .. },
                     actual:
-                        EventOutcome::Scried {
-                            player,
-                            top,
-                            bottom,
+                        EventFacts {
+                            player: Some(player),
+                            library: Some(LibraryChange { top, bottom, .. }),
+                            ..
                         },
                     ..
                 } => *player == PlayerId(0) && top.is_empty() && bottom.is_empty(),
                 Event::Committed {
+                    proposed: ProposedEvent::Surveil { .. },
                     actual:
-                        EventOutcome::Surveilled {
-                            player,
-                            top,
+                        EventFacts {
                             movements,
+                            player: Some(player),
+                            library: Some(LibraryChange { top, .. }),
+                            ..
                         },
                     ..
                 } => *player == PlayerId(0) && top.is_empty() && movements.is_empty(),
@@ -1764,7 +1771,10 @@ fn time_of_need(commander: bool, seats: u8) -> Game {
 
 fn revealed_in_library(g: &Game, card: u32) -> bool {
     g.events().iter().any(|e| {
-        matches!(e, Event::Committed { actual: EventOutcome::FoundRevealed { objects, .. }, .. }
+        matches!(e, Event::Committed {
+            proposed: ProposedEvent::RevealFound { .. },
+            actual: EventFacts { objects, .. },
+        }
             if objects.iter().any(|o| o.card == CardId(card) && o.incarnation == 0))
     })
 }
@@ -1851,7 +1861,7 @@ fn time_of_need_reveals_a_commander_before_its_zone_choice() {
                 matches!(
                     e,
                     Event::Committed {
-                        actual: EventOutcome::FoundRevealed { .. },
+                        proposed: ProposedEvent::RevealFound { .. },
                         ..
                     }
                 )
@@ -1919,7 +1929,7 @@ fn a_revealed_search_onto_the_battlefield_reveals_in_the_library() {
             matches!(
                 e,
                 Event::Committed {
-                    actual: EventOutcome::FoundRevealed { .. },
+                    proposed: ProposedEvent::RevealFound { .. },
                     ..
                 }
             )
@@ -1928,7 +1938,7 @@ fn a_revealed_search_onto_the_battlefield_reveals_in_the_library() {
     let entry = events
         .iter()
         .position(|e| {
-            matches!(e, Event::Committed { actual: EventOutcome::Moved { movement }, .. }
+            matches!(e, Event::Committed { actual: EventFacts { movement: Some(movement), .. }, .. }
             if movement.previous == island && movement.destination == Zone::Battlefield)
         })
         .unwrap();
@@ -2130,7 +2140,7 @@ fn skyshroud_claim_collects_each_shockland_payment_before_one_entry() {
             batches.push(
                 g.events()
                     .iter()
-                    .position(|e| matches!(e, Event::Committed { actual: EventOutcome::Moved { movement }, .. }
+                    .position(|e| matches!(e, Event::Committed { actual: EventFacts { movement: Some(movement), .. }, .. }
                         if movement.previous.card == CardId(card) && movement.destination == Zone::Battlefield))
                     .unwrap(),
             );

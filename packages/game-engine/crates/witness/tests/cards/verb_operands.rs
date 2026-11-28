@@ -367,7 +367,11 @@ fn verb_operands_each_player_draws_in_apnap_order() {
         .iter()
         .filter_map(|event| match event {
             Event::Committed {
-                actual: EventOutcome::Moved { movement },
+                actual:
+                    EventFacts {
+                        movement: Some(movement),
+                        ..
+                    },
                 ..
             } => match (movement.from, movement.destination) {
                 (Zone::Library { .. }, Zone::Hand { owner }) => Some(owner.0),

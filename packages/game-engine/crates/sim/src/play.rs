@@ -153,7 +153,12 @@ pub fn run(
             game.drain_trace(&mut |record| {
                 if let mtg_core::EvidenceRecord::Event { event } = &record.record
                     && let mtg_core::Event::Committed {
-                        actual: mtg_core::EventOutcome::Lost { player, reason },
+                        actual:
+                            mtg_core::EventFacts {
+                                player: Some(player),
+                                loss: Some(reason),
+                                ..
+                            },
                         ..
                     } = event.as_ref()
                 {
@@ -431,7 +436,12 @@ fn losses(game: &Game) -> Vec<(PlayerId, mtg_core::PlayerLossReason)> {
         .iter()
         .filter_map(|event| match event {
             mtg_core::Event::Committed {
-                actual: mtg_core::EventOutcome::Lost { player, reason },
+                actual:
+                    mtg_core::EventFacts {
+                        player: Some(player),
+                        loss: Some(reason),
+                        ..
+                    },
                 ..
             } => Some((*player, *reason)),
             _ => None,

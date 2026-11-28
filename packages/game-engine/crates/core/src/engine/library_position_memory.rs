@@ -4,19 +4,17 @@ impl RulesTxn {
     pub(crate) fn update_library_position_memory(
         &mut self,
         event: &ProposedEvent,
-        actual: &EventOutcome,
+        actual: &EventFacts,
     ) {
         // A found card can leave from an unknown position. Publishing an
         // observed shift would disclose where the hidden selection was.
-        let disturbed_library = match actual {
-            EventOutcome::Moved { movement } | EventOutcome::EnteredAttached { movement, .. } => {
-                match movement.from {
-                    Zone::Library { owner } => Some(owner),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
+        let disturbed_library = actual
+            .movement
+            .as_ref()
+            .and_then(|movement| match movement.from {
+                Zone::Library { owner } => Some(owner),
+                _ => None,
+            });
         let objects = &self.state.rules.objects;
         for knowledge in &mut self.state.knowledge.visibility {
             knowledge.public_tucked_cards.retain(|id| {

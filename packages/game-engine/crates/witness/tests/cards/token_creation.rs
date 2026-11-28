@@ -230,7 +230,11 @@ fn krenko_counts_goblins_as_the_ability_resolves() {
                     return None;
                 };
                 batch.occurrences.iter().find_map(|occurrence| {
-                    if let EventOutcome::TokensCreated { objects, .. } = &occurrence.actual {
+                    if let EventFacts {
+                        creation: Some(TokenCreation { objects, .. }),
+                        ..
+                    } = &occurrence.actual
+                    {
                         Some(objects)
                     } else {
                         None

@@ -349,7 +349,7 @@ impl RulesTxn {
         token: &mtg_contracts::kir::TokenSpec,
         tapped: bool,
         cause: BatchCause,
-    ) -> Result<Option<EventOutcome>, String> {
+    ) -> Result<Option<EventFacts>, String> {
         if *count <= Quantity::zero() || !self.is_live(controller) {
             return Ok(None);
         }
@@ -432,7 +432,7 @@ impl RulesTxn {
         &mut self,
         event: &ProposedEvent,
         common: Option<&Self>,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         // Keep all tokens in one creation on the same prior and timestamp.
         let local;
         let entry = if matches!(
@@ -482,10 +482,16 @@ impl RulesTxn {
                         false,
                     )?);
                 }
-                Ok(EventOutcome::TokenCopied {
-                    objects,
-                    controller: *controller,
-                    original: *original,
+                Ok(EventFacts {
+                    creation: Some(TokenCreation {
+                        objects,
+                        controller: *controller,
+                        original: Some(*original),
+                        token: None,
+                        predefined: None,
+                        attacking: vec![],
+                    }),
+                    ..Default::default()
                 })
             }
             ProposedEvent::CreateEncoreTokens {
@@ -521,10 +527,16 @@ impl RulesTxn {
                     };
                     objects.push(self.enter_token(entry, card, *controller, identity, false)?);
                 }
-                Ok(EventOutcome::EncoreTokensCreated {
-                    objects,
-                    controller: *controller,
-                    original: *source,
+                Ok(EventFacts {
+                    creation: Some(TokenCreation {
+                        objects,
+                        controller: *controller,
+                        original: Some(*source),
+                        token: None,
+                        predefined: None,
+                        attacking: vec![],
+                    }),
+                    ..Default::default()
                 })
             }
             // CR 702.116a, 707.2, 608.2f: one token copy of the myriad
@@ -593,11 +605,16 @@ impl RulesTxn {
                     objects.push(object);
                     attacking.push(attacks);
                 }
-                Ok(EventOutcome::MyriadTokensCreated {
-                    objects,
-                    controller: *controller,
-                    original: *source,
-                    attacking,
+                Ok(EventFacts {
+                    creation: Some(TokenCreation {
+                        objects,
+                        controller: *controller,
+                        original: Some(*source),
+                        attacking,
+                        token: None,
+                        predefined: None,
+                    }),
+                    ..Default::default()
                 })
             }
             ProposedEvent::CreatePredefinedTokens {
@@ -627,10 +644,16 @@ impl RulesTxn {
                     };
                     objects.push(self.enter_token(entry, card, *controller, identity, *tapped)?);
                 }
-                Ok(EventOutcome::PredefinedTokensCreated {
-                    objects,
-                    controller: *controller,
-                    kind: *kind,
+                Ok(EventFacts {
+                    creation: Some(TokenCreation {
+                        objects,
+                        controller: *controller,
+                        predefined: Some(*kind),
+                        original: None,
+                        token: None,
+                        attacking: vec![],
+                    }),
+                    ..Default::default()
                 })
             }
             ProposedEvent::CreateCreatureTokens {
@@ -657,10 +680,16 @@ impl RulesTxn {
                     };
                     objects.push(self.enter_token(entry, card, *controller, identity, *tapped)?);
                 }
-                Ok(EventOutcome::TokensCreated {
-                    objects,
-                    controller: *controller,
-                    token: token.clone(),
+                Ok(EventFacts {
+                    creation: Some(TokenCreation {
+                        objects,
+                        controller: *controller,
+                        token: Some(token.clone()),
+                        original: None,
+                        predefined: None,
+                        attacking: vec![],
+                    }),
+                    ..Default::default()
                 })
             }
             ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseSpellCopy { object } => {
@@ -672,11 +701,9 @@ impl RulesTxn {
                 for library in self.rules_mut().libraries.values_mut() {
                     library.retain(|c| *c != object.card);
                 }
-                Ok(match event {
-                    ProposedEvent::CeaseSpellCopy { .. } => {
-                        EventOutcome::SpellCopyCeased { object: *object }
-                    }
-                    _ => EventOutcome::TokenCeased { object: *object },
+                Ok(EventFacts {
+                    object: Some(*object),
+                    ..Default::default()
                 })
             }
             _ => Err("unexpected token event".into()),

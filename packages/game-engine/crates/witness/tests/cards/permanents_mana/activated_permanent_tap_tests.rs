@@ -212,7 +212,7 @@ fn reject(g: &mut Game, r: &Decision<Rules>, player: PlayerId, response: Answer)
     assert_eq!(g.snapshot().unwrap(), before);
 }
 fn taps(g: &Game, target: ObjectId) -> usize {
-    g.events().iter().filter(|e|matches!(e,Event::Committed { actual:EventOutcome::TapStatus { object, tapped: true },.. } if *object == target)).count()
+    g.events().iter().filter(|e|matches!(e,Event::Committed { actual:EventFacts { object: Some(object), tapped: Some(true), .. },.. } if *object == target)).count()
 }
 fn completed(g: &Game, stack: StackId) {
     if g.trace.mode == TraceMode::Detailed {

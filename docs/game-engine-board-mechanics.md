@@ -45,7 +45,10 @@ hit each opponent simultaneously; its count, like life effects' counts, resolves
 once from a matching battlefield or graveyard set or the controller's hand size
 (CR 402.3, 608.2h). Protection from a color checks derived or last-known source
 colors for targeting, attachment, blocking and prevention. Commander combat
-history uses actual damage; drains credit simultaneous losses before SBAs.
+history uses published positive combat hits. Each hit freezes its source,
+invocation controller, recipient, assigned and settled quantity, and applied
+effect identities in order. A wholly prevented hit publishes no damage
+(CR 120.8). Drains credit simultaneous losses before SBAs.
 Each lifelink source proposes its own positive life gain. Life-gain quantity
 replacement settles that amount before it reaches the life balance or
 gain-history facets. A zero gain has no gain trigger or replacement (CR

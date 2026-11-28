@@ -56,7 +56,11 @@ impl RulesTxn {
                 ],
             },
         )?;
-        let Some(EventOutcome::Moved { movement }) = batch.result(&[0]) else {
+        let Some(EventFacts {
+            movement: Some(movement),
+            ..
+        }) = batch.result(&[0])
+        else {
             return Err("missing movement before library shuffle".into());
         };
         Ok(movement.clone())

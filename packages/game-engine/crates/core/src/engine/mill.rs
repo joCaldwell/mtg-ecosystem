@@ -20,7 +20,11 @@ impl RulesTxn {
                 },
                 before,
             )?;
-            let EventOutcome::Moved { movement } = actual else {
+            let EventFacts {
+                movement: Some(movement),
+                ..
+            } = actual
+            else {
                 return Err("library graveyard movement invariant".into());
             };
             movements.push(movement);
@@ -38,7 +42,7 @@ impl RulesTxn {
         count: &Quantity,
         cards: &[ObjectId],
         before: Option<&PreEventFacts>,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         if !self.is_live(player)
             || count <= &Quantity::zero()
             || self.library_prefix(player, count)? != cards
@@ -46,9 +50,10 @@ impl RulesTxn {
             return Err("invalid mill prefix".into());
         }
         let movements = self.move_library_cards_to_graveyard(player, cards, before)?;
-        Ok(EventOutcome::ZoneAction {
-            action: ZoneAction::Mill { player },
+        Ok(EventFacts {
             movements,
+            action: Some(ZoneAction::Mill { player }),
+            ..Default::default()
         })
     }
 }

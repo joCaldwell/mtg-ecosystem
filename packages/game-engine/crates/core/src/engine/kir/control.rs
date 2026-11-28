@@ -964,8 +964,10 @@ impl RulesTxn {
                                 proposed,
                                 self.instruction_cause(self.kernel_root()?, block)?
                             )?,
-                            EventOutcome::ZoneAction {
-                                action: ZoneAction::Sacrifice { .. } | ZoneAction::Discard { .. },
+                            EventFacts {
+                                action: Some(
+                                    ZoneAction::Sacrifice { .. } | ZoneAction::Discard { .. }
+                                ),
                                 ..
                             }
                         )

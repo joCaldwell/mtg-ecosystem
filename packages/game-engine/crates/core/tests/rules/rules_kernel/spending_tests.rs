@@ -70,7 +70,7 @@ fn player_selects_generic_colors_and_both_branches_recover_exactly() {
             replay.state_digest().unwrap()
         );
         assert!(branch.events().iter().any(|event| matches!(event,
-            Event::Committed { actual: EventOutcome::ManaPaidSelected { spending: actual, .. }, .. } if actual == &spending
+            Event::Committed { actual: EventFacts { mana: Some(ManaChange { spending: actual, .. }), .. }, .. } if actual == &spending
         )));
     }
     assert_eq!(g.mana(PlayerId(0), Color::B), Some(4.into()));
@@ -475,7 +475,7 @@ fn targeted_player_leaving_during_spending_preserves_payment_then_prevents_resol
             g.events()
                 .iter()
                 .filter(|e| matches!(e,
-                    Event::Committed { actual: EventOutcome::ManaPaidSelected { spending, .. }, .. }
+                    Event::Committed { actual: EventFacts { mana: Some(ManaChange { spending, .. }), .. }, .. }
                         if spending == &selection(1, 1)
                 ))
                 .count(),

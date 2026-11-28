@@ -103,7 +103,11 @@ fn simultaneous_deaths_share_lookback_observers_including_both_dying_artists() {
         );
     }
     for occurrence in receipt.occurrences {
-        let EventOutcome::Moved { movement } = &occurrence.actual else {
+        let EventFacts {
+            movement: Some(movement),
+            ..
+        } = &occurrence.actual
+        else {
             panic!("missing death movement")
         };
         assert!(

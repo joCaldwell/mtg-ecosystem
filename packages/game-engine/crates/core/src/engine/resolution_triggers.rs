@@ -381,7 +381,7 @@ impl RulesTxn {
                     Zone::Hand { owner },
                     self.instruction_cause(&frame, block)?,
                 )?;
-                Some(EventOutcome::Moved { movement })
+                Some(EventFacts { movement: Some(movement), ..Default::default() })
             }
             _ => None,
         };
@@ -433,7 +433,10 @@ impl RulesTxn {
                     return self.finish_instruction(
                         frame,
                         InstructionOutcome::Effect {
-                            actual: Some(EventOutcome::Moved { movement: actual }),
+                            actual: Some(EventFacts {
+                                movement: Some(actual),
+                                ..Default::default()
+                            }),
                         },
                     );
                 }
@@ -543,8 +546,9 @@ impl RulesTxn {
                     return self.finish_instruction(
                         frame,
                         InstructionOutcome::Effect {
-                            actual: capture.map(|capture| EventOutcome::Moved {
-                                movement: capture.actual,
+                            actual: capture.map(|capture| EventFacts {
+                                movement: Some(capture.actual),
+                                ..Default::default()
                             }),
                         },
                     );
@@ -552,8 +556,9 @@ impl RulesTxn {
             }
             _ => {}
         }
-        let actual = capture.as_ref().map(|capture| EventOutcome::Moved {
-            movement: capture.actual.clone(),
+        let actual = capture.as_ref().map(|capture| EventFacts {
+            movement: Some(capture.actual.clone()),
+            ..Default::default()
         });
         self.register_resolution_trigger(&frame, capture, watched)?;
         self.finish_instruction(frame, InstructionOutcome::Effect { actual })
@@ -679,7 +684,7 @@ impl RulesTxn {
         let [occurrence] = batch.occurrences.as_slice() else {
             return Err("reflexive payment must have one occurrence".into());
         };
-        if !matches!(&occurrence.actual, EventOutcome::ManaPaidSelected { player, cost: actual, .. }
+        if !matches!(&occurrence.actual, EventFacts { player: Some(player), mana: Some(ManaChange { cost: Some(actual), .. }), .. }
             if *player == controller && actual == cost)
         {
             return Err("reflexive trigger requires actual payment".into());
@@ -943,7 +948,7 @@ impl RulesTxn {
                     Zone::Exile,
                     self.instruction_cause(&frame, block)?,
                 )?;
-                Some(EventOutcome::Moved { movement })
+                Some(EventFacts { movement: Some(movement), ..Default::default() })
             }
             _ => None,
         };
@@ -986,7 +991,10 @@ impl RulesTxn {
                 Zone::Battlefield,
                 self.instruction_cause(&frame, block)?,
             )?;
-            Some(EventOutcome::Moved { movement })
+            Some(EventFacts {
+                movement: Some(movement),
+                ..Default::default()
+            })
         } else {
             None
         };

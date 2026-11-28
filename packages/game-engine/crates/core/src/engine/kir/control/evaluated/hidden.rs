@@ -306,9 +306,10 @@ impl RulesTxn {
         };
         let mut outcomes = Vec::new();
         for receipt in &batch.occurrences {
-            let EventOutcome::ZoneAction {
-                action: ZoneAction::Mill { player },
+            let EventFacts {
                 movements,
+                action: Some(ZoneAction::Mill { player }),
+                ..
             } = &receipt.actual
             else {
                 return Err("unexpected mill receipt".into());
@@ -369,7 +370,11 @@ mod tests {
             let [receipt] = batch.occurrences.as_slice() else {
                 panic!("one move receipt");
             };
-            let EventOutcome::Moved { movement } = &receipt.actual else {
+            let EventFacts {
+                movement: Some(movement),
+                ..
+            } = &receipt.actual
+            else {
                 panic!("unexpected receipt {receipt:?}");
             };
             let facts = game

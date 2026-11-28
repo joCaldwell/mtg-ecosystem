@@ -1669,7 +1669,7 @@ impl RulesTxn {
     pub(super) fn reverse_permanent_mana(
         &mut self,
         r: &PermanentManaUndo,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         if !self.is_live(r.player) {
             return Err("departed mana reversal payer".into());
         }
@@ -1780,9 +1780,10 @@ impl RulesTxn {
         self.rules_mut()
             .pending_triggers
             .retain(|t| !t.caused_by_any(&r.cost_events));
-        Ok(EventOutcome::PermanentManaReversed {
-            player: r.player,
-            source: r.source.object,
+        Ok(EventFacts {
+            player: Some(r.player),
+            object: Some(r.source.object),
+            ..Default::default()
         })
     }
     pub(super) fn revalidate_mana_departure(&mut self) -> Result<(), String> {

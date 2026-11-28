@@ -212,7 +212,7 @@ fn untaps(g: &Game, target: ObjectId) -> usize {
     g.events()
         .iter()
         .filter(|e| {
-            matches!(e,Event::Committed {actual:EventOutcome::TapStatus {object, tapped: false},..}
+            matches!(e,Event::Committed {actual:EventFacts { object: Some(object), tapped: Some(false), .. },..}
         if *object==target)
         })
         .count()

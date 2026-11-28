@@ -212,8 +212,21 @@ fn replacement_prevention_fog_prevents_combat_damage_this_turn() {
     ]);
     cast(&mut g, 0, vec![]);
     assert_eq!(g.state.rules.effects.len(), 1);
+    g.actual_journal = Some(Box::default());
     combat(&mut g, &[2, 3], &[], no_choice);
     assert_eq!(life(&g, P1), 40.into());
+    let journal = g.actual_journal.take().unwrap();
+    assert!(
+        journal
+            .actuals
+            .iter()
+            .all(|member| member.facet(FacetKind::Damage).is_none())
+    );
+    assert!(
+        g.state.rules.cast_history[1]
+            .combat_damage_sources
+            .is_empty()
+    );
     // The effect survives combat and is removed in this turn's cleanup.
     assert_eq!(g.state.rules.effects.len(), 1);
     for _ in 0..40 {
@@ -319,6 +332,10 @@ fn replacement_prevention_affected_player_orders_replacement_and_prevention() {
             ("Dictate of the Twin Gods", 0, bf()),
             ("Urza's Armor", 1, bf()),
         ]);
+        let bears = object(&g, 0);
+        let dictate = object(&g, 1);
+        let armor = object(&g, 2);
+        g.actual_journal = Some(Box::default());
         let choices = combat(&mut g, &[0], &[], |g, d| {
             assert_eq!(d.player, P1);
             assert_eq!(d.candidates.len(), 2);
@@ -334,6 +351,43 @@ fn replacement_prevention_affected_player_orders_replacement_and_prevention() {
         });
         assert_eq!(choices, 1);
         assert_eq!(life(&g, P1), (40 - lost).into());
+        let journal = g.actual_journal.take().unwrap();
+        let hits: Vec<_> = journal
+            .actuals
+            .iter()
+            .filter_map(|member| member.facet(FacetKind::Damage))
+            .collect();
+        let [
+            Facet::Damage {
+                kind,
+                hit,
+                assigned,
+                replacements,
+                ..
+            },
+        ] = hits.as_slice()
+        else {
+            panic!("expected one positive damage member");
+        };
+        assert_eq!(*kind, DamageKind::Combat);
+        assert_eq!(hit.source.object, bears);
+        assert_eq!(hit.amount, lost.into());
+        assert_eq!(*assigned, 2.into());
+        let sources: Vec<_> = replacements
+            .iter()
+            .map(|effect| match effect {
+                EffectKey::StaticAbility { source, .. } => *source,
+                _ => panic!("expected a static effect"),
+            })
+            .collect();
+        assert_eq!(
+            sources,
+            if double_first {
+                [dictate, armor]
+            } else {
+                [armor, dictate]
+            }
+        );
     }
 }
 
