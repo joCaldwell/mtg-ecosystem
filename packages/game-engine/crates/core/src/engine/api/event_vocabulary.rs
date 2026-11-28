@@ -97,10 +97,6 @@ pub enum ProposedEvent {
         object: ObjectId,
     },
 
-    ShuffleLibraryWord {
-        player: PlayerId,
-        index: u32,
-    },
     CreateTokenCopy {
         controller: PlayerId,
         source: ObjectId,
@@ -388,13 +384,6 @@ pub enum EventOutcome {
     LibraryShuffled {
         player: PlayerId,
         count: u64,
-    },
-    LibraryShuffledWord {
-        player: PlayerId,
-        index: u32,
-        word: u32,
-        selected: Option<u32>,
-        position: OpenStream,
     },
     /// CR 701.36a: the populated copies, more than one when a quantity
     /// replacement modified the creation (CR 614.1a).

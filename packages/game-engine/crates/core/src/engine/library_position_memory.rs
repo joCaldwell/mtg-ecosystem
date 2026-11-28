@@ -33,8 +33,7 @@ impl RulesTxn {
                 }
                 match event {
                     ProposedEvent::ShuffleLibrary { player }
-                    | ProposedEvent::ShuffleLibraryToTop { player, .. }
-                    | ProposedEvent::ShuffleLibraryWord { player, .. } => player != owner,
+                    | ProposedEvent::ShuffleLibraryToTop { player, .. } => player != owner,
 
                     // The unchanged tail keeps its known positions. Every
                     // permutation of the private prefix is possible to observers.

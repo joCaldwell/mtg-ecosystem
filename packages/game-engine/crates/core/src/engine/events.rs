@@ -595,7 +595,6 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
         }
         ProposedEvent::ShuffleLibrary { .. }
         | ProposedEvent::ShuffleLibraryToTop { .. }
-        | ProposedEvent::ShuffleLibraryWord { .. }
         | ProposedEvent::Setup { .. } => {
             let keys = BTreeSet::from([FactKey::Libraries, FactKey::Turn]);
             (keys.clone(), keys)
@@ -1046,12 +1045,9 @@ impl RulesTxn {
         let mut objects = BTreeSet::new();
         let mut players = BTreeSet::new();
         let mut turn = (effects_event
-            || events.iter().any(|e| {
-                matches!(
-                    e,
-                    ProposedEvent::Setup { .. } | ProposedEvent::ShuffleLibraryWord { .. }
-                )
-            }))
+            || events
+                .iter()
+                .any(|e| matches!(e, ProposedEvent::Setup { .. })))
         .then(|| TurnBefore {
             turn: self.state.rules.turn.clone(),
             owner: self.state.rules.turn_owner,
@@ -1125,8 +1121,7 @@ impl RulesTxn {
                     libraries.insert(*player);
                     objects.extend(found.iter().copied());
                 }
-                ProposedEvent::ShuffleLibrary { player }
-                | ProposedEvent::ShuffleLibraryWord { player, .. } => {
+                ProposedEvent::ShuffleLibrary { player } => {
                     libraries.insert(*player);
                 }
                 ProposedEvent::DestroyPermanent { object }
@@ -1560,12 +1555,10 @@ impl RulesTxn {
                 })
                 .then_some(self.state.rules.timestamps.next()),
             attachments,
-            match_state: if events.iter().any(|e| {
-                matches!(
-                    e,
-                    ProposedEvent::Setup { .. } | ProposedEvent::ShuffleLibraryWord { .. }
-                )
-            }) {
+            match_state: if events
+                .iter()
+                .any(|e| matches!(e, ProposedEvent::Setup { .. }))
+            {
                 self.state.rules.match_state.clone()
             } else {
                 None
@@ -2646,10 +2639,6 @@ impl RulesTxn {
                     authority,
                     entry_state,
                 )?
-            }
-
-            ProposedEvent::ShuffleLibraryWord { player, index } => {
-                self.apply_search_shuffle_word(*player, *index, None)?
             }
 
             ProposedEvent::GivePlayerCounters {
