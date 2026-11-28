@@ -87,6 +87,7 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                 .enumerate()
                 .all(|(n, c)| {
                     !c.identity.is_empty()
+                        && c.permanent_completion.is_none()
                         && mana_ok(&c.mana)
                         && (c.mana.generic > Quantity::zero() || !c.mana.colored.is_empty())
                         && !p.optional_additional_costs[..n]
@@ -922,46 +923,6 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         if a.restriction.is_some() {
             return cell("activated", "off_battlefield_restriction");
         }
-        // CR 702.141a: encore is exactly the reviewed graveyard ability of a
-        // single-faced creature card; its tokens copy that card.
-        let encore = a.program.instructions.iter().any(|i| {
-            matches!(
-                i,
-                Instruction::Kernel {
-                    node: kir::Node::Delayed {
-                        event: kir::DelayedEvent::NextEndStepAfterEncore,
-                        ..
-                    },
-                    ..
-                }
-            )
-        });
-        if encore
-            && (!a.is_encore()
-                || d.characteristics.kind != CardKind::Creature
-                || d.layout != FaceLayout::Single
-                || d.back_face.is_some())
-        {
-            return cell("activated", "encore");
-        }
-        // CR 614.1c, 614.12: the copies' own entry replacements would
-        // modify their simultaneous creation, which has no entry stage.
-        if encore
-            && d.static_abilities.iter().any(|s| {
-                matches!(
-                    s.effect,
-                    StaticEffect::EntersTapped
-                        | StaticEffect::PayLifeOrEnterTapped { .. }
-                        | StaticEffect::RevealOrEnterTapped { .. }
-                        | StaticEffect::EntersTappedIf { .. }
-                        | StaticEffect::EntersWithCounters { .. }
-                        | StaticEffect::EntersWithAnnouncedXCounters { .. }
-                        | StaticEffect::ChooseOnEntry { .. }
-                )
-            })
-        {
-            return cell("activated", "encore:entry-replacement");
-        }
         cost(d, a, &a.program)?;
         return program(&a.program, Context::Activated, None, false);
     }
@@ -1118,30 +1079,6 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     }
     if let Some(modal) = &a.modal {
         modal_shape(&a.program, modal, true)?;
-    }
-    // CR 702.116a: myriad is exactly the reviewed ability of a single-faced
-    // creature card; its tokens copy that card. CR 614.1c, 614.12: the
-    // copies' own entry replacements would modify their creation, which has
-    // no entry stage.
-    if a.names_myriad()
-        && (!a.is_myriad()
-            || kind != CardKind::Creature
-            || d.layout != FaceLayout::Single
-            || d.back_face.is_some()
-            || d.static_abilities.iter().any(|s| {
-                matches!(
-                    s.effect,
-                    StaticEffect::EntersTapped
-                        | StaticEffect::PayLifeOrEnterTapped { .. }
-                        | StaticEffect::RevealOrEnterTapped { .. }
-                        | StaticEffect::EntersTappedIf { .. }
-                        | StaticEffect::EntersWithCounters { .. }
-                        | StaticEffect::EntersWithAnnouncedXCounters { .. }
-                        | StaticEffect::ChooseOnEntry { .. }
-                )
-            }))
-    {
-        return cell("trigger", "myriad");
     }
     for p in a.programs() {
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
@@ -1821,6 +1758,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         None if evoke_triggers.is_empty() => {}
         Some(cost)
             if cost.identity == crate::EVOKE_COST
+                && cost.permanent_completion.is_none()
                 && matches!(
                     c.kind,
                     CardKind::Creature | CardKind::Artifact | CardKind::Enchantment
@@ -1840,8 +1778,20 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && !d.x_mana_cost
                 && c.hybrid_mana.is_empty()
                 && !cost.mana.generic.is_negative()
-                && !cost.mana.colored.contains(&Color::C) => {}
-        _ => return cell("keyword", "evoke"),
+                && !cost.mana.colored.contains(&Color::C)
+                && cost
+                    .permanent_completion
+                    .as_ref()
+                    .is_some_and(|completion| {
+                        completion.grant_haste
+                            && completion.delayed
+                                == kir::Node::delayed_permanent_move(
+                                    cost.source_block,
+                                    kir::DelayedEvent::NextEndStep,
+                                    kir::CapturedPermanentDestination::OwnersHand,
+                                )
+                    }) => {}
+        _ => return cell("keyword", "alternative-cost"),
     }
     // CR 702.30a: an echo trigger is exactly the keyword's own ability on a
     // permanent card, paying one fixed mana cost.

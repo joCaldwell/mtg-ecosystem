@@ -402,11 +402,11 @@ fn allocation_ranges(
 mod tests {
     use super::*;
     #[test]
-    fn myriad_defender_encodes_a_player_and_a_planeswalker() {
+    fn attack_destination_encodes_a_player_and_a_planeswalker() {
         let d = Decision {
-            id: DecisionToken("myriad".into()),
+            id: DecisionToken("attack-destination".into()),
             player: PlayerId(0),
-            reason: Reason::MyriadDefender,
+            reason: Reason::AttackDestination,
             candidates: vec![
                 Candidate::Player {
                     player: PlayerId(1),

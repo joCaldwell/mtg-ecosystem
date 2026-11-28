@@ -80,6 +80,8 @@ impl RulesTxn {
             Reason::ReplacementOrder { subject } => Reason::ReplacementOrder {
                 subject: subject.and_then(|o| object(o).ok()),
             },
+            Reason::AttackDestination => Reason::AttackDestination,
+            #[allow(deprecated)]
             Reason::MyriadDefender => Reason::MyriadDefender,
             Reason::DamageEffect { recipient } => Reason::DamageEffect {
                 recipient: self.player_entity(viewer, recipient)?,

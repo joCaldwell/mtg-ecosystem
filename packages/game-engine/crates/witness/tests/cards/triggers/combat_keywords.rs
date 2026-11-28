@@ -1,6 +1,6 @@
 //! Combat-triggered keywords lowered to their defining triggers, from exact
 //! frozen R5 source on private boards: CR 702.83 (exalted), 702.116
-//! (myriad), 702.105 (dethrone), 702.149 (training), 702.130 (afflict),
+//! (retired Myriad), 702.105 (dethrone), 702.149 (training), 702.130 (afflict),
 //! 702.23 (rampage), 702.121 (melee), 702.91 (battle cry) and 702.25
 //! (flanking).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -21,7 +21,6 @@ const DEPUTIZED_PROTESTER: &str = record!("09947592-1730-4c1c-bfa5-be53a68d6919"
 const ACCORDER_PALADIN: &str = record!("6891c8b7-7112-40dc-8b94-b84ad1885e5e");
 const BENALISH_CAVALRY: &str = record!("0bf619f9-4b19-404c-995f-f23a4b859dd4");
 const ALLEY_GRIFTERS: &str = record!("399af8ea-7a6f-4f43-bd39-dc29a6e75e06");
-const GARRUKS_UPRISING: &str = record!("3127ae9b-a7a7-43ec-89d7-688f8445b33d");
 const SUMALA_RUMBLERS: &str = record!("09189f67-b33f-4775-bfd5-862154da7526");
 const MARAXUS_OF_KELD: &str = record!("af4b67c5-53dc-4e4d-9ec4-fa51cc3cd49a");
 const SPEAKER_OF_THE_HEAVENS: &str = record!("e4bacf1b-0a45-4c73-857d-dffadb7e6fa5");
@@ -320,185 +319,19 @@ fn check_combat_actuals(doubled: bool) {
     assert_recoverable((&g).into());
 }
 
-/// The myriad token copies on the battlefield, with the player each attacks.
-fn myriad_tokens(g: &Game) -> Vec<(ObjectId, Option<PlayerId>)> {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Battlefield && g.state.rules.tokens.contains_key(&o.id.card))
-        .map(|o| {
-            (
-                o.id,
-                g.state
-                    .rules
-                    .combat
-                    .iter()
-                    .find(|a| a.attacker == o.id)
-                    .map(|a| a.defender),
-            )
-        })
-        .collect()
-}
-
-/// Four seats. Banshee of the Dread Choir attacks seat 1. Myriad offers a
-/// copy for each other opponent, seat 2 then seat 3 (never the defending
-/// player); accepting seat 2 and declining seat 3 creates one token copy,
-/// tapped and attacking seat 2 (CR 702.116a, 508.4). The token was never
-/// declared, so its own myriad does not trigger (CR 508.4). Both deal
-/// combat damage to their players; at end of combat the token is exiled.
 #[test]
-fn myriad_copies_attack_other_opponents_until_end_of_combat() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[BANSHEE_OF_THE_DREAD_CHOIR], TurnStep::BeginningCombat)
-                .seats(4)
-                .permanent_or_hand("Banshee of the Dread Choir", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let banshee = Driver::object(&g, 0);
-    let mut accept = std::collections::VecDeque::from([true, false]);
-    combat(&mut g, &[(banshee, PlayerId(1))], &mut accept, |g| {
-        !myriad_tokens(g).is_empty() && g.state.rules.stack.is_empty()
-    });
-    assert!(accept.is_empty(), "exactly two offers");
-    let [(token, Some(defender))] = myriad_tokens(&g)[..] else {
-        panic!("one attacking token: {:?}", myriad_tokens(&g));
-    };
-    assert_eq!(defender, PlayerId(2));
-    assert!(g.current(token).unwrap().tapped);
-    assert_eq!(
-        g.definition(token.card).unwrap().name,
-        "Banshee of the Dread Choir"
-    );
-    assert_eq!(g.state.rules.resolution_triggers.len(), 1);
-    checked(&g);
-    assert_recoverable((&g).into());
-    let life = |g: &Game, p: u8| g.state.rules.players[usize::from(p)].life.clone();
-    let before = [life(&g, 1), life(&g, 2), life(&g, 3)];
-    combat(&mut g, &[], &mut accept, |g| {
-        g.state.rules.turn.step == TurnStep::EndCombat && triggered(g)
-    });
-    let mut dealt = before.clone();
-    for (i, amount) in [4, 4, 0].into_iter().enumerate() {
-        dealt[i].subtract(&Quantity::from(amount));
-    }
-    assert_eq!([life(&g, 1), life(&g, 2), life(&g, 3)], dealt);
-    assert_eq!(myriad_tokens(&g).len(), 1);
-    checked(&g);
-    combat(&mut g, &[], &mut accept, |g| {
-        g.state.rules.turn.step == TurnStep::EndCombat && g.state.rules.stack.is_empty()
-    });
-    assert!(myriad_tokens(&g).is_empty(), "the token was exiled");
-    assert_eq!(g.current(banshee).unwrap().zone, Zone::Battlefield);
-    assert_recoverable((&g).into());
-}
-
-/// Scurry of Squirrels prints "Myriad, myriad": each instance triggers
-/// separately (CR 702.116b), so four seats and both accepted make two
-/// copies for each other opponent, and each instance's delayed trigger
-/// exiles its own two at end of combat.
-#[test]
-fn myriad_instances_each_create_and_exile_their_own_copies() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[SCURRY_OF_SQUIRRELS], TurnStep::BeginningCombat)
-                .seats(4)
-                .permanent_or_hand("Scurry of Squirrels", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let scurry = Driver::object(&g, 0);
-    assert_eq!(g.definition(CardId(0)).unwrap().triggered.len(), 3);
-    let mut accept = std::collections::VecDeque::from([true, true, true, true]);
-    combat(&mut g, &[(scurry, PlayerId(3))], &mut accept, |g| {
-        myriad_tokens(g).len() == 4 && g.state.rules.stack.is_empty()
-    });
-    let mut defenders: Vec<_> = myriad_tokens(&g).into_iter().map(|(_, d)| d).collect();
-    defenders.sort();
-    assert_eq!(
-        defenders,
-        [
-            Some(PlayerId(1)),
-            Some(PlayerId(1)),
-            Some(PlayerId(2)),
-            Some(PlayerId(2))
-        ]
-    );
-    assert_eq!(g.state.rules.resolution_triggers.len(), 2);
-    checked(&g);
-    combat(&mut g, &[], &mut accept, |g| {
-        g.state.rules.turn.step == TurnStep::EndCombat && g.state.rules.stack.len() == 2
-    });
-    checked(&g);
-    assert_recoverable((&g).into());
-    combat(&mut g, &[], &mut accept, |g| {
-        g.state.rules.turn.step == TurnStep::EndCombat && g.state.rules.stack.len() == 1
-    });
-    assert_eq!(myriad_tokens(&g).len(), 2, "one instance's copies exiled");
-    combat(&mut g, &[], &mut accept, |g| {
-        g.state.rules.turn.step == TurnStep::EndCombat && g.state.rules.stack.is_empty()
-    });
-    assert!(myriad_tokens(&g).is_empty());
-    assert_recoverable((&g).into());
-}
-
-/// Seats 2 and 3 have lost (CR 800.4a): the only opponent left is the
-/// defending player, so myriad offers nothing, creates nothing and creates
-/// no delayed trigger.
-#[test]
-fn myriad_offers_nothing_without_another_opponent() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[CALLER_OF_THE_PACK], TurnStep::BeginningCombat)
-                .life(PlayerId(2), Quantity::zero())
-                .life(PlayerId(3), Quantity::zero())
-                .permanent_or_hand("Caller of the Pack", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let caller = Driver::object(&g, 0);
-    let mut accept = std::collections::VecDeque::new();
-    combat(&mut g, &[(caller, PlayerId(1))], &mut accept, |g| {
-        g.state.rules.turn.step == TurnStep::DeclareBlockers
-    });
-    assert!(!g.is_live(PlayerId(2)) && !g.is_live(PlayerId(3)));
-    assert!(myriad_tokens(&g).is_empty());
-    assert!(g.state.rules.resolution_triggers.is_empty());
-    assert_recoverable((&g).into());
-}
-
-/// Myriad's copies enter in one event with no battlefield-entry stage, so a
-/// myriad card whose own entry replacement would modify that entry (CR
-/// 614.1c, 614.12) is rejected by name rather than lowered without it.
-#[test]
-fn myriad_rejects_entry_replacements_by_name() {
-    use mtg_contracts::kir::{Cell, definition_cells};
-    let [definition] = &compiled(&[BANSHEE_OF_THE_DREAD_CHOIR], true)[..] else {
-        unreachable!()
-    };
-    assert!(definition.triggered[0].is_myriad());
-    assert!(
-        definition_cells(definition)
-            .unwrap()
-            .contains(&Cell::Myriad)
-    );
-    for effect in [
-        StaticEffect::EntersTapped,
-        StaticEffect::EntersWithCounters {
-            kind: mtg_contracts::kir::CounterKind::PlusOnePlusOne,
-            per: None,
-            count: Quantity::from(1),
-        },
+fn retired_myriad_rejects_at_the_printed_block() {
+    for raw in [
+        BANSHEE_OF_THE_DREAD_CHOIR,
+        SCURRY_OF_SQUIRRELS,
+        SUMALA_RUMBLERS,
     ] {
-        let mut d = definition.clone();
-        d.static_abilities.push(StaticAbility {
-            functioning_zone: FunctioningZone::Battlefield,
-            effect,
-        });
-        let error = definition_cells(&d).unwrap_err();
-        assert!(format!("{error:?}").contains("myriad"), "{error:?}");
+        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        assert!(
+            matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason }
+                if path.contains(".lines[") && reason == "keyword:myriad"),
+            "{result:?}"
+        );
     }
 }
 
@@ -787,50 +620,6 @@ fn becomes_blocked_defending_player_discards() {
     assert_recoverable((&g).into());
 }
 
-/// Four seats. Sumala Rumblers (power = creatures you control) attacks with
-/// Grizzly Bears beside it and Garruk's Uprising out. Myriad's two accepted
-/// copies enter together (CR 608.2f, 702.116a), each seeing four creatures,
-/// so each is a 4-power creature entering and the Uprising triggers twice.
-/// Copies made one at a time would leave the first at 3 power.
-#[test]
-fn myriad_copies_enter_simultaneously() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(
-                &[SUMALA_RUMBLERS, GARRUKS_UPRISING],
-                TurnStep::BeginningCombat,
-            )
-            .seats(4)
-            .permanent_or_hand("Sumala Rumblers", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Garruk's Uprising", 0, 0, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let [rumblers, _, uprising] = [0, 1, 2].map(|i| Driver::object(&g, i));
-    let mut accept = std::collections::VecDeque::from([true, true]);
-    combat(&mut g, &[(rumblers, PlayerId(1))], &mut accept, |g| {
-        myriad_tokens(g).len() == 2 && !g.state.rules.pending_triggers.is_empty()
-            || myriad_tokens(g).len() == 2 && triggered(g)
-    });
-    let pending = g
-        .state
-        .rules
-        .pending_triggers
-        .iter()
-        .filter(|t| t.source == uprising)
-        .count()
-        + triggers_of(&g, uprising);
-    assert_eq!(pending, 2, "one draw trigger per 4-power copy");
-    for (token, _) in myriad_tokens(&g) {
-        assert_eq!(power_toughness(&g, token), pt(4, 4));
-    }
-    // CR 111.1: both copies count as tokens created this turn.
-    assert_eq!(g.state.rules.cast_history[0].tokens_created, 2);
-    checked(&g);
-    assert_recoverable((&g).into());
-}
-
 /// Apprentice Sharpshooter (1/4) attacks with Maraxus of Keld (power =
 /// untapped artifacts, creatures and lands you control) beside one Forest.
 /// Maraxus is 3 power before the declaration but 1 once both attackers have
@@ -914,91 +703,4 @@ fn melee_counts_players_and_not_their_planeswalkers() {
         assert_eq!(power_toughness(&g, protester), pt(2 + bonus, 1 + bonus));
         checked(&g);
     }
-}
-
-// CR 702.116a, 508.4: two accepted copies enter together. One attacks
-// Jace rather than his controller, and both leave at end of combat.
-#[test]
-fn myriad_copies_can_enter_attacking_a_planeswalker() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(
-                &[BANSHEE_OF_THE_DREAD_CHOIR, crate::planeswalker::JACE],
-                TurnStep::BeginningCombat,
-            )
-            .seats(4)
-            .permanent_or_hand("Banshee of the Dread Choir", 0, 0, false)
-            .permanent_or_hand("Jace Beleren", 2, 2, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let banshee = Driver::object(&g, 0);
-    let jace = Driver::object(&g, 1);
-    declare(&mut g, &[(banshee, PlayerId(1))]);
-    let accept = Candidate::Flag { flag: Flag::Accept };
-    let d = crate::evasion::until(&mut g, &Reason::OptionalEffect);
-    g.respond(d.player, d.id, d.pick_one(&accept).unwrap())
-        .unwrap();
-    let d = Driver::request(&mut g, u64::MAX);
-    assert_eq!(d.reason, Reason::MyriadDefender);
-    assert_eq!(
-        d.candidates,
-        vec![
-            Candidate::Player {
-                player: PlayerId(2)
-            },
-            Candidate::Object { object: jace }
-        ]
-    );
-    checked(&g);
-    g.respond(
-        d.player,
-        d.id,
-        d.pick_one(&Candidate::Object { object: jace }).unwrap(),
-    )
-    .unwrap();
-
-    let d = Driver::request(&mut g, u64::MAX);
-    assert_eq!(d.reason, Reason::OptionalEffect);
-    assert!(
-        myriad_tokens(&g).is_empty(),
-        "all copies enter after the choices"
-    );
-    checked(&g);
-    g.respond(d.player, d.id, d.pick_one(&accept).unwrap())
-        .unwrap();
-    let mut choices = std::collections::VecDeque::new();
-    combat(&mut g, &[], &mut choices, |g| {
-        myriad_tokens(g).len() == 2 && g.state.rules.stack.is_empty()
-    });
-    let tokens = myriad_tokens(&g);
-    for (token, defender) in &tokens {
-        assert!(g.current(*token).unwrap().tapped);
-        let attack = g
-            .state
-            .rules
-            .combat
-            .iter()
-            .find(|a| a.attacker == *token)
-            .unwrap();
-        assert_eq!(
-            attack.planeswalker,
-            (*defender == Some(PlayerId(2))).then_some(jace)
-        );
-    }
-    checked(&g);
-    combat(&mut g, &[], &mut choices, |g| {
-        g.state.rules.turn.step == TurnStep::EndCombat && triggered(g)
-    });
-    assert_eq!(
-        g.state.rules.objects[&jace.card].zone,
-        Zone::Graveyard { owner: PlayerId(2) }
-    );
-    assert_eq!(g.state.rules.players[2].life, 40.into());
-    assert_eq!(g.state.rules.players[3].life, 36.into());
-    combat(&mut g, &[], &mut choices, |g| {
-        g.state.rules.turn.step == TurnStep::EndCombat && g.state.rules.stack.is_empty()
-    });
-    assert!(myriad_tokens(&g).is_empty());
-    checked(&g);
 }

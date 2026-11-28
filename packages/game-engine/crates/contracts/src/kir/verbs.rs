@@ -515,23 +515,19 @@ pub enum DelayedEvent {
     /// the battlefield; the trigger exiles it at the next end step.
     #[serde(deserialize_with = "no_operands")]
     NextEndStepAfterUnearth,
-    /// CR 702.141a: for each opponent, create a token copy of the source
-    /// card that has haste and attacks that opponent this turn if able; the
-    /// trigger sacrifices those tokens at the next end step.
-    #[serde(deserialize_with = "no_operands")]
-    NextEndStepAfterEncore,
-    /// CR 702.109a: created by the engine as a spell whose dash cost was
-    /// paid resolves; it returns that permanent at the next end step. No
-    /// definition prints it.
-    #[serde(deserialize_with = "no_operands")]
-    NextEndStepAfterDash,
-    #[serde(deserialize_with = "no_operands")]
-    EndOfCombat,
     /// An ordinary event pattern, watched until `until` (CR 603.7c).
     Event {
         event: Box<TriggerCondition>,
         until: Until,
     },
+}
+
+/// CR 400.3: a permanent going to a hand goes to its owner's hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CapturedPermanentDestination {
+    Exile,
+    OwnersHand,
 }
 
 /// What a play permission allows (CR 601.3, 305.1).
@@ -730,25 +726,10 @@ pub enum Verb {
     },
     /// CR 603.7.
     ReturnCapturedExile {},
-    /// CR 702.84a, 603.7: exile the permanent the creating ability returned,
-    /// if it is still that object on the battlefield.
-    ExileCapturedReturn {},
-    /// CR 702.141a, 603.7: sacrifice the encore tokens the creating ability
-    /// created that the trigger's controller still controls.
-    SacrificeEncoreTokens {},
-    /// CR 702.109a, 603.7: return the permanent the dashed spell became to
-    /// its owner's hand, if it is still that object on the battlefield.
-    ReturnDashedToHand {},
-    /// CR 702.116a, 508.4: create one tapped and attacking token copy of the
-    /// source for the live opponent bound to `defender`, other than the defending
-    /// player of the source's attack. The ability's controller chooses that opponent
-    /// or a planeswalker that opponent controls for the token to attack.
-    CreateMyriadToken {
-        defender: PlayerExpr,
+    /// CR 603.7c: move the captured battlefield incarnation if it is still present.
+    MoveCapturedPermanent {
+        to: CapturedPermanentDestination,
     },
-    /// CR 702.116a, 603.7: exile the tokens the creating myriad ability made
-    /// that are still on the battlefield.
-    ExileMyriadTokens {},
     CreateDelayedTrigger {
         event: DelayedEvent,
         node: Box<Node>,

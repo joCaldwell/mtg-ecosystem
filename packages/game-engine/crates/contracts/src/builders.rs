@@ -164,19 +164,20 @@ impl SpellProgram {
     }
 }
 
-/// CR 702.109a, 603.7: the delayed trigger a resolving spell whose dash
-/// cost was paid creates: "return the permanent this spell becomes to its
-/// owner's hand at the beginning of the next end step". The dash keyword
-/// line `block` prints it.
 impl kir::Node {
-    pub fn dash_return(block: u32) -> Self {
+    /// CR 603.7: register a movement of the captured battlefield object.
+    pub fn delayed_permanent_move(
+        block: u32,
+        event: kir::DelayedEvent,
+        to: kir::CapturedPermanentDestination,
+    ) -> Self {
         let mut body = SpellProgram::instructions(SpellTiming::Instant);
         body.instructions.push(Instruction::Kernel {
             source_block: block,
-            node: kir::Node::Do(kir::Verb::ReturnDashedToHand {}),
+            node: kir::Node::Do(kir::Verb::MoveCapturedPermanent { to }),
         });
         kir::Node::Delayed {
-            event: kir::DelayedEvent::NextEndStepAfterDash,
+            event,
             program: Box::new(body),
         }
     }
@@ -264,19 +265,16 @@ impl ActivatedAbility {
     /// exile it instead of putting it anywhere else. Activate only as a
     /// sorcery." The keyword line `block` prints it.
     pub fn unearth(block: u32, cost: ManaCost) -> Self {
-        let mut body = SpellProgram::instructions(SpellTiming::Instant);
-        body.instructions.push(Instruction::Kernel {
-            source_block: block,
-            node: kir::Node::Do(kir::Verb::ExileCapturedReturn {}),
-        });
-        let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
-        program.instructions.push(Instruction::Kernel {
-            source_block: block,
-            node: kir::Node::Delayed {
-                event: kir::DelayedEvent::NextEndStepAfterUnearth,
-                program: Box::new(body),
+        let program = SpellProgram::instructions(SpellTiming::MainPhase).with_instructions([
+            Instruction::Kernel {
+                source_block: block,
+                node: kir::Node::delayed_permanent_move(
+                    block,
+                    kir::DelayedEvent::NextEndStepAfterUnearth,
+                    kir::CapturedPermanentDestination::Exile,
+                ),
             },
-        });
+        ]);
         Self {
             functioning_zone: FunctioningZone::Graveyard,
             x_mana_cost: false,
@@ -287,48 +285,6 @@ impl ActivatedAbility {
             modal: None,
             cost_changes: vec![],
         }
-    }
-
-    /// CR 702.141a: "Encore [cost]" means "[Cost], Exile this card from
-    /// your graveyard: For each opponent, create a token that's a copy of
-    /// this card that attacks that opponent this turn if able. The tokens
-    /// gain haste. Sacrifice them at the beginning of the next end step.
-    /// Activate only as a sorcery." The keyword line `block` prints it.
-    pub fn encore(block: u32, cost: ManaCost) -> Self {
-        let mut body = SpellProgram::instructions(SpellTiming::Instant);
-        body.instructions.push(Instruction::Kernel {
-            source_block: block,
-            node: kir::Node::Do(kir::Verb::SacrificeEncoreTokens {}),
-        });
-        let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
-        program.instructions.push(Instruction::Kernel {
-            source_block: block,
-            node: kir::Node::Delayed {
-                event: kir::DelayedEvent::NextEndStepAfterEncore,
-                program: Box::new(body),
-            },
-        });
-        Self {
-            functioning_zone: FunctioningZone::Graveyard,
-            x_mana_cost: false,
-            hybrid_mana: vec![],
-            restriction: None,
-            cost: ActivationCost::ExileSource { mana: cost },
-            program,
-            modal: None,
-            cost_changes: vec![],
-        }
-    }
-
-    /// CR 702.141a: this is exactly an encore ability.
-    pub fn is_encore(&self) -> bool {
-        let ActivationCost::ExileSource { mana } = &self.cost else {
-            return false;
-        };
-        let block = self.program.instructions.first().map(|i| match i {
-            Instruction::Kernel { source_block, .. } => *source_block,
-        });
-        block.is_some_and(|block| *self == Self::encore(block, mana.clone()))
     }
 
     /// CR 702.84a: this is exactly an unearth ability.
@@ -344,54 +300,6 @@ impl ActivatedAbility {
 }
 
 impl TriggeredAbility {
-    /// CR 702.116a: "Whenever this creature attacks, for each opponent other
-    /// than defending player, you may create a token that's a copy of this
-    /// creature that's tapped and attacking that player or a planeswalker
-    /// they control. If one or more tokens are created this way, exile the
-    /// tokens at end of combat."
-    pub fn myriad(block: u32) -> Self {
-        let kernel = |node| Instruction::Kernel {
-            source_block: block,
-            node,
-        };
-        let mut exile = SpellProgram::instructions(SpellTiming::Instant);
-        exile
-            .instructions
-            .push(kernel(kir::Node::Do(kir::Verb::ExileMyriadTokens {})));
-        let mut program = SpellProgram::instructions(SpellTiming::Instant);
-        program.instructions.push(kernel(kir::Node::ForEach {
-            var: 0,
-            over: kir::Domain::Players {
-                players: kir::PlayerExpr::EachOpponent,
-            },
-            body: Box::new(kir::Node::Optional {
-                chooser: kir::PlayerExpr::you(kir::Context::Triggered),
-                node: Box::new(kir::Node::Do(kir::Verb::CreateMyriadToken {
-                    defender: kir::PlayerExpr::Is {
-                        who: kir::Ref::BoundVar { id: 0 },
-                    },
-                })),
-            }),
-        }));
-        program.instructions.push(kernel(kir::Node::Delayed {
-            event: kir::DelayedEvent::EndOfCombat,
-            program: Box::new(exile),
-        }));
-        Self {
-            modal: None,
-            functioning_zone: FunctioningZone::Battlefield,
-            condition: TriggerCondition::Event {
-                pattern: kir::EventPattern::Attacks {
-                    attacker: kir::Pred::source(),
-                },
-                intervening_if: None,
-                once_each_turn: false,
-                your_turn: false,
-            },
-            program,
-        }
-    }
-
     /// CR 702.25a: "Whenever this creature becomes blocked by a creature
     /// without flanking, the blocking creature gets -1/-1 until end of turn."
     pub fn flanking(block: u32) -> Self {
@@ -436,51 +344,6 @@ impl TriggeredAbility {
             Instruction::Kernel { source_block, .. } => *source_block,
         });
         block.is_some_and(|block| *self == Self::flanking(block))
-    }
-
-    /// CR 702.116a: this is exactly a myriad ability.
-    pub fn is_myriad(&self) -> bool {
-        let block = self.program.instructions.first().map(|i| match i {
-            Instruction::Kernel { source_block, .. } => *source_block,
-        });
-        block.is_some_and(|block| *self == Self::myriad(block))
-    }
-
-    /// Whether any program of this ability names a myriad verb.
-    pub fn names_myriad(&self) -> bool {
-        fn names(node: &kir::Node) -> bool {
-            match node {
-                kir::Node::Do(
-                    kir::Verb::CreateMyriadToken { .. } | kir::Verb::ExileMyriadTokens {},
-                ) => true,
-                kir::Node::Do(_) => false,
-                kir::Node::Seq(nodes) => nodes.iter().any(names),
-                kir::Node::If {
-                    then, otherwise, ..
-                } => names(then) || otherwise.as_deref().is_some_and(names),
-                kir::Node::Optional { node, .. }
-                | kir::Node::UnlessPays { node, .. }
-                | kir::Node::IfPays { node, .. } => names(node),
-                kir::Node::ForEach { body, .. }
-                | kir::Node::Choose { body, .. }
-                | kir::Node::ChooseCreatureType { body, .. }
-                | kir::Node::RevealTop { body, .. } => names(body),
-                kir::Node::Delayed { program, .. } | kir::Node::Reflexive { program, .. } => {
-                    program.instructions.iter().any(|i| match i {
-                        Instruction::Kernel { node, .. } => names(node),
-                    })
-                }
-                kir::Node::ChooseObject { .. }
-                | kir::Node::TapTargets { .. }
-                | kir::Node::SacrificeForTappedReturn { .. }
-                | kir::Node::RemoveTargets { .. } => false,
-            }
-        }
-        self.programs().any(|p| {
-            p.instructions.iter().any(|i| match i {
-                Instruction::Kernel { node, .. } => names(node),
-            })
-        })
     }
 }
 

@@ -101,7 +101,7 @@ impl RulesTxn {
             attack_ready: false,
             deathtouch_damage: false,
             unearthed: false,
-            dashed: false,
+            spell_completion_haste: false,
         }
     }
 

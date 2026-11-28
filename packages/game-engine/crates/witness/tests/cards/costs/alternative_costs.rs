@@ -1,6 +1,6 @@
 //! Alternative-cost and graveyard keywords from exact frozen R5 source on
 //! private boards: evoke (CR 702.74a, 118.9, 601.2b/f-h), unearth (CR
-//! 702.84a, 603.7, 614.1a), encore (CR 702.141a, 508.1d), retrace (CR
+//! 702.84a, 603.7, 614.1a), retired Encore (CR 702.141a), retrace (CR
 //! 702.81a, 601.2h), dash (CR 702.109a) and escape (CR 702.138a). Every choice is checked for state validity and
 //! an exact snapshot round trip; finished resolutions replay from their
 //! journal.
@@ -25,6 +25,9 @@ const MENDING_TOUCH: &str = record!("e3172ac0-213c-4da4-8b7a-8f84bc237cde");
 const GOD_PHARAOHS_STATUE: &str = record!("183954d2-7b40-4c7e-adfa-d80191ab5ad6");
 const IMPULSIVE_PILFERER: &str = record!("7d9fc9e7-d80b-49c3-871c-ed25b3059ae8");
 const FLAME_JAB: &str = record!("05eccdee-84f8-42d5-b79c-36d081656915");
+const KOLAGHAN_STORMS_FURY: &str = record!("f6e160c1-b29f-4f3d-ab55-43ffe3ab4acf");
+const KOLAGHAN_SKIRMISHER: &str = record!("ade4ffa5-6609-44eb-8f1a-45e7203d90e3");
+const CLOUDSHIFT: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
 const MARDU_SCOUT: &str = record!("c18ab011-c5e0-4174-b623-d89e4d745ce6");
 const GLIMPSE_OF_FREEDOM: &str = record!("02d78e76-8151-4851-bb4e-e0a1fa98756f");
 
@@ -651,157 +654,6 @@ fn evoke_combines_with_locked_keyword_payments() {
     }
 }
 
-/// Impulsive Pilferer: "When this creature dies, create a Treasure token.
-/// Encore {3}{R}." With three opponents, encore exiles the graveyard card
-/// as its cost and creates three hasty token copies, each of which must
-/// attack its own opponent this turn (CR 702.141a, 508.1d): a declaration
-/// sending a token at another opponent, or omitting one, is illegal. A hand card
-/// offers no encore. With `bolted`, Lightning Bolt kills one token first;
-/// at the next end step the delayed trigger sacrifices the survivors only,
-/// and every copy's own dies trigger makes a Treasure (CR 603.7, 707.2).
-/// With `phased`, a phased-out copy is not sacrificed (CR 702.26b).
-#[test]
-fn impulsive_pilferer_encore_copies_attack_each_opponent_and_are_sacrificed() {
-    for (bolted, phased) in [(false, false), (true, false), (false, true)] {
-        let mut fixture = board(&[(IMPULSIVE_PILFERER, &[Cell::Encore])])
-            .card(
-                "Impulsive Pilferer",
-                0,
-                0,
-                Zone::Graveyard { owner: PlayerId(0) },
-            )
-            .permanent_or_hand("Impulsive Pilferer", 0, 0, true);
-        for _ in 0..4 {
-            fixture = fixture.permanent_or_hand("Mountain", 0, 0, false);
-        }
-        if bolted {
-            fixture = fixture
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false);
-        }
-        let mut g = Game::with_trace(
-            fixture.libraries("Island", 4).prepare(),
-            TraceMode::Detailed,
-        );
-        let encore = |g: &Game, card| Action::ActivateAbility {
-            object: Driver::object(g, card),
-            ability: 0,
-        };
-        let (from_graveyard, from_hand) = (encore(&g, 0), encore(&g, 1));
-        let offered = actions(&mut g);
-        assert!(offered.contains(&from_graveyard));
-        assert!(
-            !offered.contains(&from_hand),
-            "a hand card offers no encore"
-        );
-        Driver::action(&mut g, from_graveyard);
-        Driver::pay(&mut g, &[2, 3, 4, 5]);
-        assert_eq!(zone(&g, 0), Some(Zone::Exile), "the cost exiles the card");
-        resolve_all(&mut g);
-        let mut tokens: Vec<_> = g
-            .state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.id.card.0 >= 1 << 31 && o.zone == Zone::Battlefield)
-            .map(|o| o.id)
-            .collect();
-        tokens.sort();
-        assert_eq!(tokens.len(), 3, "one copy for each opponent");
-        for token in &tokens {
-            assert_eq!(g.state.rules.objects[&token.card].controller, PlayerId(0));
-            assert_eq!(
-                g.state.rules.tokens[&token.card].definition.name,
-                "Impulsive Pilferer"
-            );
-        }
-        if bolted {
-            Driver::cast(&mut g, CardId(6));
-            Driver::pick_object(&mut g, tokens[1]);
-            Driver::pay(&mut g, &[7]);
-            resolve_all(&mut g);
-            assert!(g.zone(tokens[1]).is_none(), "the bolted token ceased");
-        }
-        let living: Vec<_> = tokens
-            .iter()
-            .copied()
-            .filter(|t| g.zone(*t) == Some(Zone::Battlefield))
-            .collect();
-        let d = advance(&mut g, &[], |_, d| d.reason == Reason::Attackers);
-        // Each surviving token may attack only its own opponent, and must.
-        let seat = |token: &ObjectId| tokens.iter().position(|t| t == token).unwrap() as u8;
-        let defender = |token: &ObjectId| PlayerId(seat(token) + 1);
-        let other = |token: &ObjectId| PlayerId((seat(token) + 1) % 3 + 1);
-        let wrong = d.attack(living.iter().map(|t| (*t, other(t))).collect());
-        assert!(g.respond(d.player, d.id, wrong).is_err());
-        assert!(g.respond(d.player, d.id, d.attack(vec![])).is_err());
-        g.respond(
-            d.player,
-            d.id,
-            d.attack(living.iter().map(|t| (*t, defender(t))).collect()),
-        )
-        .unwrap();
-        checked(&g);
-        // Private fixture action: a phased-out copy is treated as though it
-        // does not exist, so the end-step trigger cannot sacrifice it (CR
-        // 702.26b).
-        if phased {
-            advance(&mut g, &[], |g, d| {
-                d.reason == Reason::Priority && g.state.rules.turn.step == TurnStep::PostcombatMain
-            });
-            g.phase_out_permanents(phasing::PhaseSelection::Target(tokens[2]))
-                .unwrap();
-        }
-        let sacrificed = if phased { &tokens[..2] } else { &tokens[..] };
-        let end = |g: &Game, d: &Decision<Rules>| {
-            d.reason == Reason::Priority
-                && g.state.rules.turn.step == TurnStep::End
-                && g.state.rules.stack.is_empty()
-                && sacrificed.iter().all(|t| g.zone(*t).is_none())
-        };
-        if phased {
-            advance_unchecked(&mut g, &[], end);
-        } else {
-            advance(&mut g, &[], end);
-        }
-        if phased {
-            // A private phasing action does not replay; validate only.
-            g.validate_state().unwrap();
-            assert_eq!(g.zone(tokens[2]), Some(Zone::Battlefield));
-            assert!(g.current(tokens[2]).unwrap().phased_out.is_some());
-        } else {
-            checked(&g);
-            assert_recoverable((&g).into());
-        }
-        for seat in [1, 3] {
-            assert_eq!(life(&g, seat), plus(&Quantity::from(40), -1), "seat {seat}");
-        }
-        assert_eq!(
-            life(&g, 2),
-            plus(&Quantity::from(40), if bolted { 0 } else { -1 }),
-        );
-        let treasures = g
-            .state
-            .rules
-            .objects
-            .values()
-            .filter(|o| {
-                o.zone == Zone::Battlefield
-                    && g.state
-                        .rules
-                        .tokens
-                        .get(&o.id.card)
-                        .is_some_and(|t| t.definition.characteristics.subtypes == ["Treasure"])
-            })
-            .count();
-        assert_eq!(
-            treasures,
-            if phased { 2 } else { 3 },
-            "each copy that died made a Treasure"
-        );
-    }
-}
-
 /// Flame Jab: "Flame Jab deals 1 damage to any target. Retrace." Without a
 /// land card in hand the graveyard card offers no cast. With one, the cast
 /// pays {R} and then discards a land card (a nonland card is not offered),
@@ -931,6 +783,120 @@ fn mardu_scout_dash_gives_haste_and_returns_it_at_end_step() {
             assert_eq!(life(&g, 1), Quantity::from(40));
             assert_eq!(g.zone(scout), Some(Zone::Battlefield), "it stays");
         }
+    }
+}
+
+/// Kolaghan Skirmisher's paid Dash captures its battlefield incarnation.
+/// Cloudshift returns the same physical card as a new object (CR 400.7,
+/// 603.7c). The delayed trigger leaves the new incarnation on the battlefield.
+#[test]
+fn dash_leaves_a_new_incarnation_on_the_battlefield() {
+    let mut g = Game::with_trace(
+        board(&[(KOLAGHAN_SKIRMISHER, &[Cell::Dash]), (CLOUDSHIFT, &[])])
+            .permanent_or_hand("Kolaghan Skirmisher", 0, 0, true)
+            .permanent_or_hand("Cloudshift", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .libraries("Island", 4)
+            .prepare(),
+        TraceMode::Detailed,
+    );
+    Driver::cast(&mut g, CardId(0));
+    let d = expect(&mut g, 0, Reason::AdditionalCosts);
+    assert!(
+        matches!(d.candidates.as_slice(), [Candidate::AdditionalCost { id, mana }]
+        if id == mtg_contracts::DASH_COST && mana.generic == Quantity::from(2))
+    );
+    g.respond(
+        d.player,
+        d.id,
+        Answer::Pick {
+            picks: vec![vec![0]],
+        },
+    )
+    .unwrap();
+    Driver::request(&mut g, u64::MAX);
+    Driver::pay(&mut g, &[2, 3, 4]);
+    resolve_all(&mut g);
+
+    let captured = Driver::object(&g, 0);
+    Driver::cast(&mut g, CardId(1));
+    let d = Driver::request(&mut g, u64::MAX);
+    g.respond(d.player, d.id, d.targets(vec![captured]))
+        .unwrap();
+    Driver::pay(&mut g, &[5]);
+    resolve_all(&mut g);
+    let successor = Driver::object(&g, 0);
+    assert_eq!(successor.incarnation, captured.incarnation + 2);
+
+    advance(&mut g, &[], |g, _| {
+        g.state.rules.turn.step == TurnStep::End && !g.state.rules.stack.is_empty()
+    });
+    resolve_all(&mut g);
+    assert_eq!(g.zone(successor), Some(Zone::Battlefield));
+    assert_eq!(g.zone(captured), None);
+}
+
+/// CR 903.9b: a dashed commander going to its owner's hand uses the
+/// ordinary replacement choice, even though a delayed trigger moves it.
+#[test]
+fn dash_return_respects_the_commander_replacement_choice() {
+    for choose_command_zone in [false, true] {
+        let mut g = Game::with_trace(
+            board(&[(KOLAGHAN_STORMS_FURY, &[Cell::Dash])])
+                .permanent_or_hand("Kolaghan, the Storm's Fury", 0, 0, true)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .commander(CardId(0))
+                .libraries("Island", 4)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        Driver::cast(&mut g, CardId(0));
+        let d = expect(&mut g, 0, Reason::AdditionalCosts);
+        g.respond(
+            d.player,
+            d.id,
+            Answer::Pick {
+                picks: vec![vec![0]],
+            },
+        )
+        .unwrap();
+        Driver::request(&mut g, u64::MAX);
+        Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
+        resolve_all(&mut g);
+
+        let d = advance(&mut g, &[], |_, request| {
+            matches!(request.reason, Reason::CommanderReturn { .. })
+        });
+        assert!(matches!(
+            d.reason,
+            Reason::CommanderReturn {
+                destination: Zone::Hand { .. },
+                ..
+            }
+        ));
+        assert_recoverable((&g).into());
+        let flag = if choose_command_zone {
+            Flag::CommandZone
+        } else {
+            Flag::Destination
+        };
+        let answer = d.pick_one(&Candidate::Flag { flag }).unwrap();
+        g.respond(d.player, d.id, answer).unwrap();
+        resolve_all(&mut g);
+        let owner = PlayerId(0);
+        let expected = if choose_command_zone {
+            Zone::Command { owner }
+        } else {
+            Zone::Hand { owner }
+        };
+        assert_eq!(zone(&g, 0), Some(expected));
     }
 }
 
@@ -1160,40 +1126,12 @@ fn dash_does_not_return_a_phased_out_permanent() {
     assert!(g.current(scout).unwrap().phased_out.is_some());
 }
 
-/// Encore creates its copies in one event with no battlefield-entry stage,
-/// so an encore card whose own entry replacement would modify that entry
-/// (CR 614.1c, 614.12) is rejected by name rather than lowered without it.
-/// The exact Impulsive Pilferer definition, given each admitted entry
-/// replacement in turn, fails the `Executes` surface check.
 #[test]
-fn encore_rejects_entry_replacements_by_name() {
-    let mtg_compiler::CompileResult::Lowered { definition } =
-        mtg_witness::compile(mtg_witness::R5_MANIFEST, IMPULSIVE_PILFERER)
-    else {
-        panic!("frozen encore witness failed");
-    };
+fn retired_encore_rejects_at_the_printed_block() {
+    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, IMPULSIVE_PILFERER);
     assert!(
-        definition_cells(&definition)
-            .unwrap()
-            .contains(&Cell::Encore)
+        matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason }
+            if path.contains(".lines[") && reason == "keyword:encore"),
+        "{result:?}"
     );
-    for effect in [
-        StaticEffect::EntersTapped,
-        StaticEffect::EntersWithCounters {
-            kind: mtg_contracts::kir::CounterKind::PlusOnePlusOne,
-            per: None,
-            count: Quantity::from(1),
-        },
-    ] {
-        let mut d = definition.as_ref().clone();
-        d.static_abilities.push(StaticAbility {
-            functioning_zone: FunctioningZone::Battlefield,
-            effect,
-        });
-        let error = definition_cells(&d).unwrap_err();
-        assert!(
-            format!("{error:?}").contains("encore:entry-replacement"),
-            "{error:?}"
-        );
-    }
 }

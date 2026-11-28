@@ -387,13 +387,14 @@ impl Strategy<'_> {
                     .ok_or("no creature type offered")?;
                 d.pick_one(d.candidate(pick)?)?
             }
-            (Reason::MyriadDefender, _) => {
+            #[allow(deprecated)]
+            (Reason::AttackDestination | Reason::MyriadDefender, _) => {
                 let defender = d
                     .candidates
                     .iter()
                     .find(|candidate| matches!(candidate, Candidate::Object { .. }))
                     .or_else(|| d.candidates.first())
-                    .ok_or("missing myriad defender")?;
+                    .ok_or("missing attack destination")?;
                 d.pick_one(defender)?
             }
             (Reason::GraveyardReplacementOrder { .. }, _) => flag(d, Flag::Accept)?,

@@ -102,22 +102,6 @@ pub enum ProposedEvent {
         source: ObjectId,
         original: ObjectId,
     },
-    /// CR 702.141a: one token copy of the encore card `source` for each
-    /// listed opponent, created at once.
-    CreateEncoreTokens {
-        controller: PlayerId,
-        source: ObjectId,
-        defenders: Vec<PlayerId>,
-    },
-    /// CR 702.116a, 508.4, 608.2f: one token copy of the myriad source
-    /// `source` for each accepted defender, tapped and attacking that player
-    /// or their chosen planeswalker, all created at once for `creator`.
-    CreateMyriadTokens {
-        controller: PlayerId,
-        source: ObjectId,
-        defenders: Vec<MyriadDefender>,
-        creator: StackId,
-    },
     CreatePredefinedTokens {
         controller: PlayerId,
         source: ObjectId,
@@ -325,11 +309,6 @@ pub enum InstructionOutcome {
     },
     CounterPrevented {
         target: StackId,
-    },
-    /// CR 702.116a, 608.2d: the controller accepted a myriad copy for this
-    /// opponent; the copies are created together afterwards (CR 608.2f).
-    MyriadAccepted {
-        defender: MyriadDefender,
     },
     SetMoved {
         movements: Vec<MoveOutcome>,

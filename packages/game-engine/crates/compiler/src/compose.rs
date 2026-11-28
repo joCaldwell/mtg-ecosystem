@@ -1254,6 +1254,17 @@ fn compose_face(
                 } => {
                     ability_word(&word, &result.lines[block].text)?;
                     let text = &result.lines[block].text;
+                    // CR 702.116a, 702.141a: the whole keyword needs a
+                    // simultaneous cohort with captured incarnations.
+                    if let Some(retired) = keywords
+                        .iter()
+                        .find(|keyword| matches!(keyword.keyword.as_str(), "myriad" | "encore"))
+                    {
+                        return Err(unsupported(
+                            &format!("faces[{part}].result.lines[{block}].ability"),
+                            format!("keyword:{}", retired.keyword),
+                        ));
+                    }
                     match keywords.as_slice() {
                         // CR 702.21a: each ward instance is its own
                         // triggered ability beside the listed keywords.
@@ -1385,7 +1396,7 @@ fn compose_face(
                             labels.triggered.push(label);
                         }
                         // CR 702.109a: dash is an alternative cost of a
-                        // creature spell; the engine creates its return.
+                        // creature spell with a captured end-step return.
                         [one] if one.keyword == mtg_contracts::DASH_COST => {
                             if spell_kind
                                 || definition.spell.is_none()
@@ -1405,20 +1416,6 @@ fn compose_face(
                             definition
                                 .activated
                                 .push(keywords::unearth(one, label, text)?);
-                            labels.activated.push(label);
-                        }
-                        // CR 702.141a: encore is a graveyard ability of a
-                        // creature card.
-                        [one] if one.keyword == "encore" => {
-                            if spell_kind
-                                || definition.spell.is_none()
-                                || definition.characteristics.kind != CardKind::Creature
-                            {
-                                return Err(unsupported("keyword", "keyword:encore:source"));
-                            }
-                            definition
-                                .activated
-                                .push(keywords::encore(one, label, text)?);
                             labels.activated.push(label);
                         }
                         // CR 702.30a: echo is a triggered ability of a permanent.
