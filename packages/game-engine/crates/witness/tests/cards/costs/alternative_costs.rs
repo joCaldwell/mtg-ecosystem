@@ -788,19 +788,24 @@ fn mardu_scout_dash_gives_haste_and_returns_it_at_end_step() {
 
 /// Kolaghan Skirmisher's paid Dash captures its battlefield incarnation.
 /// Cloudshift returns the same physical card as a new object (CR 400.7,
-/// 603.7c). The delayed trigger leaves the new incarnation on the battlefield.
+/// 603.7c). The new object loses haste and stays on the battlefield.
 #[test]
 fn dash_leaves_a_new_incarnation_on_the_battlefield() {
     let mut g = Game::with_trace(
-        board(&[(KOLAGHAN_SKIRMISHER, &[Cell::Dash]), (CLOUDSHIFT, &[])])
-            .permanent_or_hand("Kolaghan Skirmisher", 0, 0, true)
-            .permanent_or_hand("Cloudshift", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .libraries("Island", 4)
-            .prepare(),
+        board(&[
+            (KOLAGHAN_SKIRMISHER, &[Cell::Dash]),
+            (CLOUDSHIFT, &[]),
+            (MARDU_SCOUT, &[Cell::Dash]),
+        ])
+        .permanent_or_hand("Kolaghan Skirmisher", 0, 0, true)
+        .permanent_or_hand("Cloudshift", 0, 0, true)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Mardu Scout", 0, 0, false)
+        .libraries("Island", 4)
+        .prepare(),
         TraceMode::Detailed,
     );
     Driver::cast(&mut g, CardId(0));
@@ -831,12 +836,26 @@ fn dash_leaves_a_new_incarnation_on_the_battlefield() {
     let successor = Driver::object(&g, 0);
     assert_eq!(successor.incarnation, captured.incarnation + 2);
 
+    let scout = Driver::object(&g, 6);
+    let d = advance(&mut g, &[], |_, d| d.reason == Reason::Attackers);
+    assert!(
+        d.candidates.contains(&Candidate::Object { object: scout }),
+        "the Scout can attack"
+    );
+    assert!(
+        !d.candidates
+            .contains(&Candidate::Object { object: successor }),
+        "the blinked Skirmisher lost haste"
+    );
+    g.respond(d.player, d.id, d.attack(vec![])).unwrap();
     advance(&mut g, &[], |g, _| {
         g.state.rules.turn.step == TurnStep::End && !g.state.rules.stack.is_empty()
     });
+    checked(&g);
     resolve_all(&mut g);
     assert_eq!(g.zone(successor), Some(Zone::Battlefield));
     assert_eq!(g.zone(captured), None);
+    assert_recoverable((&g).into());
 }
 
 /// CR 903.9b: a dashed commander going to its owner's hand uses the
