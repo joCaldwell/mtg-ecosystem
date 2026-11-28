@@ -1,5 +1,10 @@
 //! The typed lowering mirror of archived AST blocks: complete shapes with
 //! unknown fields rejected. Lowerers consume these, never raw strings.
+//!
+//! The mirror decides no rejection. A step or trigger the complete typed AST
+//! holds in a shape no variant here holds decodes as `Unlowered` with only
+//! its name, and its single owner (the step or trigger lowerer) rejects it by
+//! that name. JSON outside the typed AST keeps the decode error.
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

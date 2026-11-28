@@ -425,6 +425,11 @@ impl RulesTxn {
         let entry = self.entry(frame.stack_id)?;
         let domain = self.program_for(entry)?.targets.get(slot as usize).map(|t| t.domain);
         if domain == Some(TargetDomain::BattlefieldCreature) {
+            // CR 608.2d: the audit admits "you may destroy" only on a
+            // permanent target, so a creature target never carries the choice.
+            if optional {
+                return Err("optional destroy of a creature target is outside the audit".into());
+            }
             let target = *entry
                 .targets
                 .get(slot as usize)

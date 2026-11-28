@@ -2583,3 +2583,107 @@ fn source_exclusion_requires_the_archive_source_referent() {
         }
     }
 }
+
+/// One R5 fixture and its R6 counterpart.
+macro_rules! both_cuts {
+    ($id:literal) => {
+        (
+            include_str!(concat!("../../../../tests/fixtures/phase1-r5/", $id, ".json")),
+            include_str!(concat!("../../../../tests/fixtures/phase1-r6/", $id, ".json")),
+        )
+    };
+}
+
+/// The lowering mirror decides no rejection: a shape the complete typed AST
+/// holds and the mirror does not reaches its single owner (the step
+/// lowerer, the trigger lowerer, the remove-counter cost or the loyalty
+/// cost) and rejects there by name, on both cuts. CR 107.3a, 107.7, 602.1a,
+/// 603.2, 606.4, 608.2c.
+#[test]
+fn unlowered_mirror_shapes_reject_at_their_owner_on_both_cuts() {
+    let code = |archive, raw: &str| {
+        let failure = lower(archive, raw).unwrap_err();
+        crate::coverage::reason_code(&failure.path, &failure.reason, &serde_json::Value::Null)
+    };
+    let (r5, r6) = (accepted_manifest(R5).unwrap(), accepted_manifest(R6).unwrap());
+    for ((old, new), expected) in [
+        // Archangel Elspeth: "becomes an artifact in addition to its other types".
+        (both_cuts!("0b2481d6-97a0-4f92-b7e5-3451863fd7fb"), "verb:become:shape"),
+        // Counterlash: cast a card from hand without paying.
+        (both_cuts!("16de96d0-a58e-42a7-9a13-45358542a246"), "verb:play-card:shape"),
+        // Exalted Angel: "Whenever this creature deals damage".
+        (both_cuts!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2"), "trigger:deals-damage:shape"),
+        // Sidisi, Brood Tyrant: creature cards put into your graveyard from your library.
+        (both_cuts!("3fad7072-21e3-446e-a28f-615038c8bfea"), "trigger:put-into-graveyard:shape"),
+        // Power Conduit: "Remove a counter from a permanent you control".
+        (
+            both_cuts!("2e358f7e-c282-4b92-8255-1436c99cda49"),
+            "cost:source_counter_removal_of_any_counter_kind",
+        ),
+        // Arcbound Javelineer: "Remove X +1/+1 counters from this creature".
+        (
+            both_cuts!("48e3f6dd-68ab-420a-ad4d-fe7ee39486d3"),
+            "cost:source_counter_removal_of_a_variable_count",
+        ),
+        // Ugin, the Spirit Dragon and Tezzeret the Seeker: [-X].
+        (both_cuts!("eecb3047-a563-441a-9175-200421981ac3"), "compose.cost:loyalty_cost_with_x"),
+        (both_cuts!("4aeafdf3-7828-4114-8c74-3bd46357caec"), "compose.cost:loyalty_cost_with_x"),
+    ] {
+        assert_eq!(code(r5, old), expected);
+        assert_eq!(code(r6, new), expected);
+    }
+    // Neighbours: the mirror's own shapes of the same effects still lower on
+    // both cuts (Spike Feeder, Jace Beleren, Alloy Animist, Goldvein Pick,
+    // Femeref Enchantress).
+    let spike = both_cuts!("5b147eab-39dd-4c2a-8f59-d778037788aa");
+    let jace = both_cuts!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
+    let animist = both_cuts!("4acacdd2-a736-43a2-ad67-891b9bd124f8");
+    for (old, new) in [
+        spike,
+        jace,
+        animist,
+        both_cuts!("c1624d10-8838-4af8-aea1-a96c0fe6fd6b"),
+        both_cuts!("8b983a46-580f-4a94-8ef3-5253e503148e"),
+    ] {
+        assert!(lower(r5, old).is_ok());
+        assert!(lower(r6, new).is_ok());
+    }
+    // One field past the mirror on a lowered card moves it to the owner's
+    // rejection, never to a lowering. (An X loyalty cost cannot be forged on
+    // Jace: the printed-number evidence check rejects it first, so Ugin and
+    // Tezzeret above are its witnesses.)
+    let ability = |row: &mut serde_json::Value, block: usize, edit: &dyn Fn(&mut serde_json::Value)| {
+        edit(&mut row["faces"][0]["result"]["abilities"][block]);
+        row["faces"][0]["result"]["lines"][block]["ability"] =
+            row["faces"][0]["result"]["abilities"][block].clone();
+    };
+    let variable = changed(spike.0, |row| {
+        ability(row, 2, &|a| a["costs"][0]["count"] = json!({"amount": "x"}))
+    });
+    assert_eq!(code(r5, &variable), "cost:source_counter_removal_of_a_variable_count");
+    let any_kind = changed(spike.0, |row| ability(row, 2, &|a| a["costs"][0]["counter"] = json!("any")));
+    assert_eq!(code(r5, &any_kind), "cost:source_counter_removal_of_any_counter_kind");
+    let in_addition = changed(animist.0, |row| {
+        ability(row, 0, &|a| a["effects"][0]["steps"][0]["spec"]["inAddition"] = json!("types"))
+    });
+    // CR 205.1b: the mirror holds "in addition to its other types", so the
+    // become lowerer, not the decoder, rejects it.
+    assert_eq!(code(r5, &in_addition), "verb:become:type_operation");
+}
+
+/// Only a shape the complete typed AST holds becomes an unlowered step or
+/// trigger; anything else keeps the mirror's decode error.
+#[test]
+fn mirror_fallback_requires_the_typed_ast() {
+    assert!(matches!(
+        serde_json::from_value::<Step>(json!({"effect": "ring-tempts", "who": {"player": "you"}})),
+        Ok(Step::Unlowered { effect }) if effect == "ring-tempts"
+    ));
+    assert!(serde_json::from_value::<Step>(json!({"effect": "ring-tempts", "who": {"player": "you"}, "bogus": 1})).is_err());
+    assert!(serde_json::from_value::<Step>(json!({"effect": "no-such-effect"})).is_err());
+    assert!(matches!(
+        serde_json::from_value::<SourceTrigger>(json!({"trigger": "deals-damage", "what": {"ref": "this", "noun": "creature"}})),
+        Ok(SourceTrigger::Unlowered { trigger }) if trigger == "deals-damage"
+    ));
+    assert!(serde_json::from_value::<SourceTrigger>(json!({"trigger": "no-such-trigger"})).is_err());
+}
