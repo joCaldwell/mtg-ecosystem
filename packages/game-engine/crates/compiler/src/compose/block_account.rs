@@ -534,7 +534,15 @@ const ENTRY_STATICS: &[&str] = &[
     "enters-with-counters",
     "entry-choice",
 ];
-const EVALUATED_OBJECTS: &[&str] = &["all", "commander", "each", "filter", "zone-cards"];
+const EVALUATED_OBJECTS: &[&str] = &[
+    "all",
+    "commander",
+    "each",
+    "filter",
+    "from-pool",
+    "library-cards",
+    "zone-cards",
+];
 const EVALUATED_PLAYERS: &[&str] = &[
     "a-player",
     "an-opponent",
@@ -1503,9 +1511,9 @@ impl Walker<'_> {
                 {
                     let card = node.get("filter").and_then(|f| f.str("cls")) == Some("card");
                     let named = self.antecedent(path, r == "it", card, r != "them")?;
-                    // CR 608.2c: "reveal a card from among them" selects
-                    // one of the instruction's objects.
-                    if path.ends_with("/fromAmong")
+                    // CR 608.2c: "reveal a card from among them" ("put one
+                    // of them") selects one of the instruction's objects.
+                    if (path.ends_with("/fromAmong") || path.ends_with("/pool"))
                         && named["role"] == "objects"
                         && let Some(step) = named["step"].as_str()
                     {
@@ -1785,7 +1793,13 @@ impl Walker<'_> {
                     if self.left {
                         return Err(no("pronoun:source-left"));
                     }
-                    (json!({"ref": "source"}), true)
+                    // An earlier sentence's instruction that acts on the
+                    // source makes it a pronoun's antecedent as much as the
+                    // event's object.
+                    let earlier = DIRECT.is_match(at)
+                        && sentence_of(at) != sentence_of(path)
+                        && !path.starts_with(&format!("{}/", sentence_of(at)));
+                    (json!({"ref": "source"}), !earlier)
                 }
                 // CR 109.2, 608.2h: "that card" is not the permanent a card
                 // became on the battlefield, but the card it was.
@@ -2343,6 +2357,7 @@ const FIELDS: &[&str] = &[
     "permission",
     "phase",
     "player",
+    "pool",
     "position",
     "power",
     "predefined",
@@ -2801,6 +2816,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "enchanted",
             "equipped",
             "filter",
+            "from-pool",
             "it",
             "rest",
             "self",
