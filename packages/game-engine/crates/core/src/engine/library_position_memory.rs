@@ -32,10 +32,8 @@ impl RulesTxn {
                     return false;
                 }
                 match event {
-                    ProposedEvent::FinishLibraryShuffle { player }
-                    | ProposedEvent::ShuffleLibrary { player }
-                    | ProposedEvent::ShuffleLibraryToTop { player, .. }
-                    | ProposedEvent::ShuffleLibraryWord { player, .. } => player != owner,
+                    ProposedEvent::ShuffleLibrary { player }
+                    | ProposedEvent::ShuffleLibraryToTop { player, .. } => player != owner,
 
                     // The unchanged tail keeps its known positions. Every
                     // permutation of the private prefix is possible to observers.
@@ -206,10 +204,9 @@ impl RulesTxn {
                 .get(&id.card)
                 .ok_or("missing hand card")?;
             let public = current.is_some_and(|o| {
-                self.replacement_reveals(id)
-                    || (!matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
-                        && o.hideaway.is_none()
-                        && !o.face_down)
+                !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
+                    && o.hideaway.is_none()
+                    && !o.face_down
             });
             departures.push((card.owner, public.then(|| card.oracle_id.clone())));
         }

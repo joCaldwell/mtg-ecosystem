@@ -2,10 +2,10 @@
 //! occurrence, written once at publication and read by history, trigger
 //! matching, delayed watchers and mana reversal. It records creation,
 //! battlefield entry, movement, counters, discard (including cycling),
-//! sacrifice, mill, life changes and tap status. Draws and the specialist
-//! damage transaction retain their receipt authorities.
+//! sacrifice, mill, life changes, tap status, draw instructions and draw
+//! attempts. The specialist damage transaction retains its receipt authority.
 //! The runtime invariants in `docs/game-engine-mechanics.md` own the
-//! contract. CR 111.1-2, 111.13, 119.2–10, 400.7, 508.1f, 603.2c, 603.6a,
+//! contract. CR 111.1-2, 111.13, 119.2–10, 121.2, 121.6, 400.7, 508.1f, 603.2c, 603.6a,
 //! 603.10a, 700.4, 701.9, 701.17, 701.21, 701.26, 702.29, 733.1:
 //! <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
 use super::*;
@@ -39,6 +39,8 @@ pub enum FacetKind {
     TapStatus,
     ZoneAction,
     Mill,
+    DrawInstruction,
+    Draw,
 }
 
 /// One facet of one event; it resolves against the published actuals, with
@@ -198,6 +200,15 @@ impl LifeChange {
     }
 }
 
+/// Settlement of one CR 121.2 attempt. Only a completed draw counts for
+/// draw triggers. A replaced draw may still have a movement facet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrawStatus {
+    Completed,
+    Replaced,
+    Failed,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Facet {
     /// A zone change. `prior` retains the complete row of a permanent that
@@ -210,6 +221,7 @@ pub enum Facet {
         to: Destination,
         successor: Option<ObjectId>,
         how: MoveKind,
+        redirect: Option<ZoneRedirect>,
     },
     /// CR 111.1-2: a token the creating player created. A resolving
     /// permanent-spell copy becomes a token without being created (CR 111.13).
@@ -238,6 +250,14 @@ pub enum Facet {
         player: PlayerId,
         count: usize,
     },
+    DrawInstruction {
+        player: PlayerId,
+        count: Quantity,
+    },
+    Draw {
+        player: PlayerId,
+        status: DrawStatus,
+    },
 }
 impl Facet {
     pub fn kind(&self) -> FacetKind {
@@ -250,6 +270,8 @@ impl Facet {
             Self::TapStatus { .. } => FacetKind::TapStatus,
             Self::ZoneAction(_) => FacetKind::ZoneAction,
             Self::Mill { .. } => FacetKind::Mill,
+            Self::DrawInstruction { .. } => FacetKind::DrawInstruction,
+            Self::Draw { .. } => FacetKind::Draw,
         }
     }
 }
@@ -288,6 +310,13 @@ impl Actual {
             || self.lineage.as_ref().is_some_and(|lineage| {
                 !lineage.applied.is_empty() || lineage.resolved_effect.is_some()
             })
+            || matches!(
+                self.facet(FacetKind::Moved),
+                Some(Facet::Moved {
+                    redirect: Some(_),
+                    ..
+                })
+            )
     }
     /// The entered incarnation, when this member entered the battlefield.
     pub fn entrant(&self) -> Option<ObjectId> {
@@ -321,12 +350,14 @@ impl Actual {
                 from,
                 to: Destination::Zone(destination),
                 successor: Some(successor),
+                redirect,
                 ..
             } => Some(MoveOutcome {
                 previous: *object,
                 successor: *successor,
                 from: *from,
                 destination: *destination,
+                redirect: redirect.clone(),
             }),
             _ => None,
         }
@@ -367,6 +398,8 @@ pub struct SeatDelta {
     pub life_gained: Quantity,
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     pub cycles: u32,
+    #[serde(default, skip_serializing_if = "state::is_zero_count")]
+    pub draws: u32,
 }
 impl SeatDelta {
     fn new(seat: PlayerId) -> Self {
@@ -381,6 +414,7 @@ impl SeatDelta {
             life_gains: 0,
             life_gained: Quantity::zero(),
             cycles: 0,
+            draws: 0,
         }
     }
     fn is_empty(&self) -> bool {
@@ -432,6 +466,7 @@ impl LedgerDelta {
                 (&mut into.tokens_created, row.tokens_created),
                 (&mut into.life_gains, row.life_gains),
                 (&mut into.cycles, row.cycles),
+                (&mut into.draws, row.draws),
             ] {
                 *a = a.checked_add(b).ok_or("turn history count limit")?;
             }
@@ -462,6 +497,10 @@ impl LedgerDelta {
                 .cycles
                 .checked_add(row.cycles)
                 .ok_or("turn history count limit")?;
+            h.draws = h
+                .draws
+                .checked_add(row.draws)
+                .ok_or("turn history count limit")?;
         }
         Ok(())
     }
@@ -480,6 +519,7 @@ impl LedgerDelta {
             h.life_gains -= row.life_gains;
             h.life_gained.subtract(&row.life_gained);
             h.cycles -= row.cycles;
+            h.draws -= row.draws;
         }
         Ok(())
     }
@@ -505,6 +545,7 @@ impl LedgerDelta {
                 || row.life_gained < q(row.life_gains)
                 || (row.life_gains == 0) != (row.life_gained == Quantity::zero())
                 || row.cycles > h.cycles
+                || row.draws > h.draws
             {
                 return Err("invalid ledger delta".into());
             }
@@ -853,6 +894,7 @@ impl RulesTxn {
                     to: Destination::LeftGame { owner: *owner },
                     successor: None,
                     how: MoveKind::Put,
+                    redirect: None,
                 }]);
             }
             actual => {
@@ -877,6 +919,7 @@ impl RulesTxn {
                         to: Destination::Zone(m.destination),
                         successor: Some(m.successor),
                         how,
+                        redirect: m.redirect.clone(),
                     }];
                     // CR 603.6a: a move onto the battlefield is an entry and
                     // never a creation, so a resolving permanent-spell copy
@@ -969,6 +1012,48 @@ impl RulesTxn {
             }
             _ => {}
         }
+        if let ProposedEvent::DrawInstruction { player, amount } = &occurrence.proposed {
+            let count = match occurrence.quantities.as_slice() {
+                [] => amount.clone(),
+                [application]
+                    if application.player == Some(*player) && application.original == *amount =>
+                {
+                    application.amount.clone()
+                }
+                _ => return Err("draw count differs from its replaced quantity".into()),
+            };
+            members.push(vec![Facet::DrawInstruction {
+                player: *player,
+                count,
+            }]);
+        }
+        if let ProposedEvent::DrawAttempt { player, .. } = occurrence.proposed {
+            match (&occurrence.actual, members.as_mut_slice()) {
+                (EventOutcome::Moved { movement }, [member]) => {
+                    let status = if movement.destination == (Zone::Hand { owner: player }) {
+                        DrawStatus::Completed
+                    } else {
+                        DrawStatus::Replaced
+                    };
+                    member.push(Facet::Draw { player, status });
+                }
+                (EventOutcome::NoMovement, []) => {
+                    let status = match occurrence.quantities.as_slice() {
+                        [] => DrawStatus::Failed,
+                        [application]
+                            if application.player == Some(player)
+                                && application.original == Quantity::from(1)
+                                && application.amount == Quantity::zero() =>
+                        {
+                            DrawStatus::Replaced
+                        }
+                        _ => return Err("draw attempt differs from its replacement".into()),
+                    };
+                    members.push(vec![Facet::Draw { player, status }]);
+                }
+                _ => return Err("draw actual settlement mismatch".into()),
+            }
+        }
         let group = group.cloned().or_else(|| {
             (counter_group || (existing_members != members.len() && members.len() > 1)).then(|| {
                 GroupId {
@@ -1003,6 +1088,24 @@ impl RulesTxn {
         occurrence: &OccurrenceResult,
         facets: &[Facet],
     ) -> Result<Option<Lineage>, String> {
+        if let Some(Facet::Moved {
+            to,
+            redirect: Some(redirect),
+            ..
+        }) = facets.iter().find(|f| f.kind() == FacetKind::Moved)
+        {
+            if *to != Destination::Zone(redirect.destination)
+                || redirect.proposed_destination == redirect.destination
+            {
+                return Err("zone-change replacement disagrees with the settled move".into());
+            }
+            return Ok(Some(Lineage {
+                proposal: occurrence.id.clone(),
+                original: Box::new(occurrence.proposed.clone()),
+                applied: vec![],
+                resolved_effect: redirect.effect,
+            }));
+        }
         if let EventOutcome::DestructionPrevented {
             replacement: Some(effect),
             ..
@@ -1016,7 +1119,25 @@ impl RulesTxn {
             }));
         }
         let application = facets.iter().find_map(|facet| match facet {
-            Facet::Created { .. } => occurrence.quantities.iter().find(|q| q.holder.is_none()),
+            Facet::Created { .. } => occurrence
+                .quantities
+                .iter()
+                .find(|q| q.holder.is_none() && q.player.is_none()),
+            Facet::DrawInstruction { player, .. } => occurrence
+                .quantities
+                .iter()
+                .find(|q| q.player == Some(*player)),
+            Facet::Draw {
+                player,
+                status: DrawStatus::Replaced,
+            } => occurrence
+                .quantities
+                .iter()
+                .find(|q| q.player == Some(*player)),
+            Facet::Life(change) if change.current > change.previous => occurrence
+                .quantities
+                .iter()
+                .find(|q| q.player == Some(change.player) && q.holder == change.source),
             Facet::Counters(change) => {
                 let CounterHolder::Permanent { object, .. } = change.holder else {
                     return None;
@@ -1036,6 +1157,11 @@ impl RulesTxn {
             && change.delta() != application.amount
         {
             return Err("counter change differs from its replaced quantity".into());
+        }
+        if let Some(Facet::Life(change)) = facets.iter().find(|f| f.kind() == FacetKind::Life)
+            && change.amount() != application.amount
+        {
+            return Err("life gain differs from its replaced quantity".into());
         }
         Ok(Some(Lineage {
             proposal: occurrence.id.clone(),
@@ -1097,6 +1223,13 @@ impl RulesTxn {
             {
                 LedgerDelta::count(&mut delta.seat(*player).cycles)?;
             }
+            if let Some(Facet::Draw {
+                player,
+                status: DrawStatus::Completed,
+            }) = actual.facet(FacetKind::Draw)
+            {
+                LedgerDelta::count(&mut delta.seat(*player).draws)?;
+            }
         }
         delta.seats.retain(|row| !row.is_empty());
         Ok(delta)
@@ -1152,7 +1285,7 @@ impl RulesTxn {
             self.reconcile_controllers()?;
         }
         // 4. Trigger matching and delayed watchers read the facets.
-        self.collect_triggers(cause, before, occurrences, &actuals)?;
+        self.collect_triggers(before, occurrences, &actuals)?;
         // 5. Bounded procedures and the resolving counter step bind the
         // members from this publication.
         if let Some(journal) = self.actual_journal.as_deref_mut() {

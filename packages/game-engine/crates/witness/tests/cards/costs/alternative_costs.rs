@@ -21,6 +21,7 @@ const MULLDRIFTER: &str = record!("24d0f5e7-0d9e-4b76-900e-a7274e80312d");
 const SHRIEKMAW: &str = record!("717bbb9d-0a5b-4979-a24b-9d54aac7657a");
 const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
 const GRIPTIDE: &str = record!("5a6bbc45-6cb8-40ff-9f7c-7b2c5713dd78");
+const MENDING_TOUCH: &str = record!("e3172ac0-213c-4da4-8b7a-8f84bc237cde");
 const GOD_PHARAOHS_STATUE: &str = record!("183954d2-7b40-4c7e-adfa-d80191ab5ad6");
 const IMPULSIVE_PILFERER: &str = record!("7d9fc9e7-d80b-49c3-871c-ed25b3059ae8");
 const FLAME_JAB: &str = record!("05eccdee-84f8-42d5-b79c-36d081656915");
@@ -321,11 +322,13 @@ fn dregscape_zombie_unearths_with_haste_and_is_exiled() {
         assert_eq!(g.zone(zombie), Some(Zone::Battlefield));
         let exile = Zone::Exile;
         if bolted {
+            g.actual_journal = Some(Box::default());
             Driver::cast(&mut g, CardId(3));
             Driver::pick_object(&mut g, zombie);
             Driver::pay(&mut g, &[4]);
             resolve_all(&mut g);
             assert_eq!(zone(&g, 0), Some(exile), "exiled instead of dying");
+            assert_redirect(&mut g, zombie, Zone::Graveyard { owner: PlayerId(0) });
         } else {
             // CR 702.10b: haste lets it attack the turn it returned.
             let d = advance(&mut g, &[], |_, d| d.reason == Reason::Attackers);
@@ -389,6 +392,7 @@ fn unearthed_creature_put_on_top_of_its_library_is_exiled_instead() {
     let zombie = Driver::object(&g, 0);
     assert_eq!(g.zone(zombie), Some(Zone::Battlefield));
     let library_before = g.state.rules.libraries[&PlayerId(0)].clone();
+    g.actual_journal = Some(Box::default());
     // Seat 0 passes; seat 1 casts Griptide at the unearthed Zombie.
     let d = expect(&mut g, 0, Reason::Priority);
     g.respond(
@@ -405,6 +409,7 @@ fn unearthed_creature_put_on_top_of_its_library_is_exiled_instead() {
     Driver::pay(&mut g, &[3, 4, 5, 6]);
     resolve_all(&mut g);
     assert_eq!(zone(&g, 0), Some(Zone::Exile));
+    assert_redirect(&mut g, zombie, Zone::Library { owner: PlayerId(0) });
     assert_eq!(
         g.state.rules.libraries[&PlayerId(0)],
         library_before,
@@ -412,6 +417,91 @@ fn unearthed_creature_put_on_top_of_its_library_is_exiled_instead() {
     );
     checked(&g);
     assert_recoverable((&g).into());
+}
+
+fn assert_redirect(g: &mut Game, object: ObjectId, proposed_destination: Zone) {
+    let journal = g.actual_journal.take().unwrap();
+    let (actual, movement) = journal
+        .actuals
+        .iter()
+        .find_map(|a| {
+            let movement = a.movement()?;
+            (movement.previous == object).then_some((a, movement))
+        })
+        .expect("one published move for the replaced incarnation");
+    assert_eq!(
+        movement.redirect,
+        Some(ZoneRedirect {
+            proposed_destination,
+            destination: Zone::Exile,
+            effect: None,
+        })
+    );
+    assert_eq!(movement.destination, Zone::Exile);
+    assert!(actual.lineage.is_some());
+    assert!(actual.produced_by_effect());
+}
+
+#[test]
+fn regeneration_replaces_destruction_before_unearth_redirects_the_move() {
+    let owner = PlayerId(0);
+    for regenerate in [false, true] {
+        let mut g = Game::with_trace(
+            board(&[(DREGSCAPE_ZOMBIE, &[Cell::Unearth]), (MENDING_TOUCH, &[])])
+                .card("Dregscape Zombie", 0, 0, Zone::Graveyard { owner })
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Mending Touch", 0, 0, true)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Murder", 0, 0, true)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .libraries("Island", 4)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        let grave = Driver::object(&g, 0);
+        Driver::action(
+            &mut g,
+            Action::ActivateAbility {
+                object: grave,
+                ability: 0,
+            },
+        );
+        Driver::pay(&mut g, &[1]);
+        resolve_all(&mut g);
+        let zombie = Driver::object(&g, 0);
+        if regenerate {
+            Driver::cast(&mut g, CardId(2));
+            Driver::pick_object(&mut g, zombie);
+            Driver::pay(&mut g, &[3]);
+            resolve_all(&mut g);
+        }
+        g.actual_journal = Some(Box::default());
+        Driver::cast(&mut g, CardId(4));
+        Driver::pick_object(&mut g, zombie);
+        Driver::pay(&mut g, &[5, 6, 7]);
+        resolve_all(&mut g);
+        if regenerate {
+            assert_eq!(g.zone(zombie), Some(Zone::Battlefield));
+            assert!(g.current(zombie).unwrap().tapped);
+            assert!(
+                !g.actual_journal
+                    .as_ref()
+                    .unwrap()
+                    .actuals
+                    .iter()
+                    .any(|actual| {
+                        actual
+                            .movement()
+                            .is_some_and(|movement| movement.previous == zombie)
+                    })
+            );
+        } else {
+            assert_redirect(&mut g, zombie, Zone::Graveyard { owner });
+        }
+        assert_recoverable((&g).into());
+    }
 }
 
 /// God-Pharaoh's Statue: "Spells your opponents cast cost {2} more to

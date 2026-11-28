@@ -70,7 +70,7 @@ pub(super) enum StepProgress {
         players: Vec<PlayerDrawAttempts>,
         at: usize,
         total: Quantity,
-        remaining: Quantity,
+        settled_counts: Vec<Option<Quantity>>,
         result: StepResult,
         last: Option<InstructionOutcome>,
     },
@@ -956,6 +956,7 @@ impl RulesTxn {
         amount: Quantity,
         result: StepResult,
     ) -> Result<(), String> {
+        let settled_counts = vec![None; players.len()];
         task.stage = Stage::Step(StepProgress::Sequence {
             players: players
                 .into_iter()
@@ -966,8 +967,8 @@ impl RulesTxn {
                 })
                 .collect(),
             at: 0,
-            remaining: amount.clone(),
             total: amount,
+            settled_counts,
             result,
             last: None,
         });
@@ -1010,10 +1011,26 @@ impl RulesTxn {
             .ok_or("missing draw player".into())
     }
 
-    pub(super) fn step_sequence(&mut self, task: Task) -> Result<(), String> {
+    pub(super) fn step_sequence(&mut self, mut task: Task) -> Result<(), String> {
         let player = Self::draw_player(&task)?;
         if !self.is_live(player) {
-            return self.draw_result(task, None, None, None, false);
+            return self.draw_result(task, None, None);
+        }
+        let cause = self.draw_cause(&task, player)?;
+        let Stage::Step(StepProgress::Sequence {
+            at,
+            total,
+            settled_counts,
+            ..
+        }) = &mut task.stage
+        else {
+            return Err("missing draw sequence".into());
+        };
+        if settled_counts[*at].is_none() {
+            // CR 121.2a, 121.6a: settle this player's count once, before
+            // inspecting the library or offering an individual replacement.
+            settled_counts[*at] =
+                Some(self.settle_draw_instruction(cause, player, total.clone())?);
         }
         let object = self
             .top_library_card(player)
@@ -1031,10 +1048,7 @@ impl RulesTxn {
             };
             return Ok(());
         }
-        match object {
-            Some(object) => self.commit_draw(task, Some((object, Zone::Hand { owner: player }))),
-            None => self.commit_draw(task, None),
-        }
+        self.commit_draw(task, false)
     }
 
     pub(in crate::engine) fn saved_draw_player(&self, link: FrameLink) -> Result<PlayerId, String> {
@@ -1047,94 +1061,86 @@ impl RulesTxn {
     pub(in crate::engine) fn finish_commander_draw(
         &mut self,
         link: FrameLink,
-        object: ObjectId,
-        destination: Option<Zone>,
+        to_command: Option<bool>,
     ) -> Result<(), String> {
         let Frame::Kernel { task } = self.saved_frame(link)?.clone() else {
             return Err("missing saved draw sequence".into());
         };
-        match destination {
-            Some(destination) => self.commit_draw(*task, Some((object, destination))),
-            None => self.draw_result(*task, None, None, None, false),
+        match to_command {
+            Some(to_command) => self.commit_draw(*task, to_command),
+            None => self.draw_result(*task, None, None),
         }
     }
 
-    // CR 121.2, 121.4: one batch per attempt. The caller also persists its
-    // projection and advances the sequence within this same RulesTxn.
-    fn commit_draw(
-        &mut self,
-        task: Task,
-        movement: Option<(ObjectId, Zone)>,
-    ) -> Result<(), String> {
-        let player = Self::draw_player(&task)?;
-        let step = self.step_instance(&task)?;
-        let (_, source_block) = self.node_at(&task)?;
-        let cause = BatchCause::InstructionDraw {
+    fn draw_cause(&self, task: &Task, player: PlayerId) -> Result<BatchCause, String> {
+        let step = self.step_instance(task)?;
+        let (_, source_block) = self.node_at(task)?;
+        Ok(BatchCause::InstructionDraw {
             stack_id: step.stack,
             source: self.entry(step.stack)?.source,
             cursor: step.instruction,
             player,
             source_block,
+        })
+    }
+
+    // CR 121.2, 121.4: one batch per attempt. The caller also persists its
+    // projection and advances the sequence within this same RulesTxn.
+    fn commit_draw(&mut self, task: Task, to_command: bool) -> Result<(), String> {
+        let player = Self::draw_player(&task)?;
+        let cause = self.draw_cause(&task, player)?;
+        let controller_before = self
+            .top_library_card(player)
+            .and_then(|card| self.object_id(card))
+            .map(|object| self.current(object).map(|prior| prior.controller))
+            .transpose()?;
+        let (_, journal) = self.with_actual_journal(|this| {
+            this.commit(ProposedEvent::DrawAttempt { player, to_command }, cause)
+        })?;
+        let [actual] = journal.actuals.as_slice() else {
+            return Err("unexpected draw actual count".into());
         };
-        let (proposed, controller_before) = match movement {
-            Some((object, destination)) => (
-                ProposedEvent::Move {
-                    object,
-                    destination,
-                },
-                Some(self.current(object)?.controller),
-            ),
-            None => (ProposedEvent::FailedDraw { player }, None),
-        };
-        let batch = self.commit_batch(cause, EventGroup::Occurrence { proposed })?;
-        let [receipt] = batch.occurrences.as_slice() else {
-            return Err("unexpected draw receipt count".into());
-        };
-        let movement = match &receipt.actual {
-            EventOutcome::Moved { movement } => Some(movement.clone()),
-            _ if movement.is_none() => None,
-            _ => return Err("unexpected draw movement receipt".into()),
-        };
-        self.draw_result(
-            task,
-            Some(receipt.id.clone()),
-            movement,
-            controller_before,
-            controller_before.is_none(),
-        )
+        self.draw_result(task, Some(actual), controller_before)
     }
 
     fn draw_result(
         &mut self,
         mut task: Task,
-        event: Option<OccurrenceId>,
-        movement: Option<MoveOutcome>,
+        actual: Option<&Actual>,
         controller_before: Option<PlayerId>,
-        failed_attempt: bool,
     ) -> Result<(), String> {
         let Stage::Step(StepProgress::Sequence {
             players,
             at,
-            total,
-            remaining,
+            settled_counts,
             result,
             last,
+            ..
         }) = &mut task.stage
         else {
             return Err("missing draw progress".into());
         };
         let player = players[*at].player;
         let one = Quantity::from(1);
-        if let Some(event) = event {
+        if let Some(actual) = actual {
+            let Some(Facet::Draw {
+                player: drawn_for,
+                status,
+            }) = actual.facet(FacetKind::Draw)
+            else {
+                return Err("missing draw settlement".into());
+            };
+            if *drawn_for != player {
+                return Err("draw settlement player changed".into());
+            }
+            let movement = actual.movement();
             players[*at].attempted.add(&one);
-            remaining.subtract(&one);
-            result.events.push(event);
-            if failed_attempt {
+            result.events.push(actual.id.occurrence.clone());
+            if *status == DrawStatus::Failed {
                 players[*at].failed.add(&one);
             }
-            if let Some(movement) = &movement
-                && movement.destination == (Zone::Hand { owner: player })
-            {
+            if *status == DrawStatus::Completed {
+                let movement = movement.as_ref().ok_or("missing completed draw movement")?;
                 result.amount.as_mut().expect("draw projection").add(&one);
                 result.objects.push(ResultObject {
                     prior: movement.previous,
@@ -1150,13 +1156,12 @@ impl RulesTxn {
             *last = Some(InstructionOutcome::Drawn {
                 player,
                 movement,
-                failed: failed_attempt,
+                failed: *status == DrawStatus::Failed,
             });
         } else {
-            *remaining = Quantity::zero();
             *last = Some(InstructionOutcome::PlayerActionSkipped { player });
         }
-        if *remaining == Quantity::zero() {
+        if actual.is_none() || settled_counts[*at].as_ref() == Some(&players[*at].attempted) {
             *at += 1;
             if *at == players.len() {
                 let (verb, _) = self.node_at(&task)?;
@@ -1176,7 +1181,9 @@ impl RulesTxn {
                 };
                 let outcome = if *player == PlayerExpr::EachPlayer {
                     InstructionOutcome::EachPlayerDrawAttempts { players }
-                } else if matches!(player, PlayerExpr::Is { .. }) && amount.as_fixed() == Some(&one)
+                } else if matches!(player, PlayerExpr::Is { .. })
+                    && amount.as_fixed() == Some(&one)
+                    && players.iter().all(|row| row.attempted <= one)
                 {
                     last.ok_or("missing single draw outcome")?
                 } else if let [row] = players.as_slice() {
@@ -1190,7 +1197,6 @@ impl RulesTxn {
                 };
                 return self.complete_evaluated(&task, Some(result), [outcome]);
             }
-            *remaining = total.clone();
         }
         self.install_kernel(task);
         Ok(())
@@ -1206,7 +1212,7 @@ impl RulesTxn {
             players,
             at,
             total,
-            remaining,
+            settled_counts,
             result,
             last,
         } = progress
@@ -1223,28 +1229,32 @@ impl RulesTxn {
         else {
             return Err("missing sequence signature".into());
         };
-        let row = players.get(*at).ok_or("invalid draw sequence position")?;
-        let mut total_at = row.attempted.clone();
-        total_at.add(remaining);
+        if *at >= players.len()
+            || settled_counts.len() != players.len()
+            || *total <= Quantity::zero()
+        {
+            return Err("invalid draw sequence position or count".into());
+        }
         let mut attempts = Quantity::zero();
         let mut unique = BTreeSet::new();
         for (index, row) in players.iter().enumerate() {
+            let count = settled_counts[index].as_ref();
             if row.attempted.is_negative()
                 || row.failed.is_negative()
                 || row.failed > row.attempted
-                || row.attempted > *total
+                || count.is_some_and(|count| count < total || &row.attempted > count)
+                || (count.is_none() && row.attempted != Quantity::zero())
                 || !unique.insert(row.player)
                 || !self.state.rules.original_seating.contains(&row.player)
-                || (index < *at && self.is_live(row.player) && row.attempted != *total)
-                || (index > *at && row.attempted != Quantity::zero())
+                || (index < *at && self.is_live(row.player) && count != Some(&row.attempted))
+                || (index == *at && count == Some(&row.attempted))
+                || (index > *at && count.is_some())
             {
                 return Err("invalid draw sequence prefix".into());
             }
             attempts.add(&row.attempted);
         }
-        if total_at != *total
-            || *remaining <= Quantity::zero()
-            || amount.as_fixed().is_some_and(|fixed| fixed != total)
+        if amount.as_fixed().is_some_and(|fixed| fixed != total)
             || (amount.is_announced_x()
                 && self.entry(self.kernel_root()?.stack_id)?.x.as_ref() != Some(total))
             || attempts != Quantity::from(result.events.len() as i64)
@@ -1313,7 +1323,7 @@ impl RulesTxn {
                         ..
                     },
             } => Some(*resume),
-            Frame::GraveyardGroup { tx } => match tx.finish {
+            Frame::ZoneChangeGroup { tx } => match tx.finish {
                 GroupFinish::Kernel { resume } => Some(resume),
                 _ => None,
             },

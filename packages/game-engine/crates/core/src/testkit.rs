@@ -365,7 +365,6 @@ pub trait GameTestkit {
     fn reconcile_controllers(&mut self) -> Result<(), String>;
     fn refresh_effect_handles(&mut self) -> Result<Vec<EffectKey>, String>;
     fn refresh_visibility(&mut self) -> Result<(), String>;
-    fn replacement_reveals(&self, object: ObjectId) -> bool;
     fn replay_to(
         prepared: Prepared,
         journal: &ReplayJournal,
@@ -633,7 +632,7 @@ impl GameTestkit for Game {
             .iter()
             .map(|o| self.occurrence_actuals(before, cause, None, o))
             .collect::<Result<Vec<_>, _>>()?;
-        RulesTxn::collect_triggers(self, cause, before, occurrences, &actuals)
+        RulesTxn::collect_triggers(self, before, occurrences, &actuals)
     }
     fn color_layer(
         &self,
@@ -1037,9 +1036,6 @@ impl GameTestkit for Game {
     }
     fn refresh_visibility(&mut self) -> Result<(), String> {
         RulesTxn::refresh_visibility(self)
-    }
-    fn replacement_reveals(&self, object: ObjectId) -> bool {
-        RulesTxn::replacement_reveals(self, object)
     }
     fn replay_to(
         prepared: Prepared,

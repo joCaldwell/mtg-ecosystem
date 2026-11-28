@@ -34,7 +34,7 @@ impl RulesTxn {
             Frame::BattlefieldEntry { entry } => self.battlefield_entry_step(*entry)?,
             Frame::ReplacementOrder { order } => self.replacement_order_step(*order)?,
             Frame::Kernel { task } => self.step_kernel_task(*task)?,
-            Frame::GraveyardGroup { tx } => self.graveyard_group_step(tx)?,
+            Frame::ZoneChangeGroup { tx } => self.zone_change_group_step(tx)?,
 
             Frame::ResolutionPayment { frame, payment } => {
                 self.resolution_payment_step(frame, payment)?
@@ -278,6 +278,7 @@ impl RulesTxn {
             Frame::Draw => {}
             Frame::Transition => self.transition_turn_step()?,
             Frame::EnterStep => self.enter_turn_step()?,
+            Frame::TurnDraw { player, remaining } => self.turn_draw_step(player, remaining)?,
             Frame::Fault { reason } => return Err(RuleError::invariant(reason)),
             Frame::Finished { .. } => {}
         }

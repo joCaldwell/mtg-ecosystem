@@ -193,10 +193,20 @@ pub enum CounterRecipients {
     Creatures,
 }
 
-/// The event a quantity replacement watches (CR 111.1, 122.6, 614.1a).
+/// The event a quantity replacement watches (CR 111.1, 121.2a, 122.6, 614.1a).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuantityEvent {
+    /// The number of cards the controller is instructed to draw. The hand
+    /// limit, when present, is checked before the individual draws.
+    DrawCards {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_hand_size: Option<u32>,
+    },
+    /// One draw the controller would attempt when their library is empty.
+    DrawFromEmptyLibrary,
+    /// Positive life a single source would cause the controller to gain.
+    GainLife,
     /// Tokens created under the static's controller's control.
     CreateTokens { origin: ReplacementOrigin },
     /// Counters put on a controlled permanent: one kind, or any kind when
@@ -1491,12 +1501,21 @@ impl crate::StaticAbility {
                             && condition.is_none()
                             && change.validate().is_ok()
                             && match event {
-                                QuantityEvent::CreateTokens { .. } => {
+                                QuantityEvent::DrawCards { .. } => {
+                                    matches!(change, crate::QuantityModification::Add { .. })
+                                }
+                                QuantityEvent::DrawFromEmptyLibrary => {
+                                    matches!(change, crate::QuantityModification::Skip)
+                                }
+                                QuantityEvent::CreateTokens { .. } | QuantityEvent::GainLife => {
                                     matches!(change, crate::QuantityModification::Multiply { .. })
                                 }
-                                QuantityEvent::PutCounters { counter, .. } => counter
-                                    .as_ref()
-                                    .is_none_or(|c| c.admitted() || *c == CounterKind::Loyalty),
+                                QuantityEvent::PutCounters { counter, .. } => {
+                                    !matches!(change, crate::QuantityModification::Skip)
+                                        && counter.as_ref().is_none_or(|c| {
+                                            c.admitted() || *c == CounterKind::Loyalty
+                                        })
+                                }
                             }
                     }
                 };

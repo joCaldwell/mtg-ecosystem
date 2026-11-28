@@ -45,7 +45,7 @@ pub use engine::{
     DamageOccurrence, DamageRecipient, DamageReplacementQualification, DamageResult,
     DamageTransactionBefore, DamageTransactionId, Decision, DecisionContext, DecisionInstruction,
     DecisionSource, DecisionSourceKind, DecisionToken, DeckEntry, DeckGapCode, DeckInspection,
-    DeckRole, Decklist, Destination, DynamicAdmissionError, DynamicAdmissionIdentity,
+    DeckRole, Decklist, Destination, DrawStatus, DynamicAdmissionError, DynamicAdmissionIdentity,
     DynamicDeckEntry, DynamicMatchConfig, DynamicPod, DynamicPodTemplate, EffectHandle, EffectId,
     EffectKey, EffectOrigin, EffectiveTriggerAbility, EntryCast, Event, EventGroup, EventId,
     EventOutcome, EvidenceRecord, ExternalInput, Facet, FacetKind, Feature, Flag, Game, Gate,
@@ -73,7 +73,7 @@ pub use engine::{
     VisibleEffect, VisibleEffectSource, VisibleEntityTarget, VisibleObject, VisiblePendingTrigger,
     VisiblePlayer, VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer, VisibleStackEntry,
     VisibleStackTarget, VisibleTarget, VisibleToken, VisibleTriggerAbility, VisibleTriggered, Work,
-    WorldProposal, Zone, ZoneAction, admit_dynamic_pod, distinct_payment_choices,
+    WorldProposal, Zone, ZoneAction, ZoneRedirect, admit_dynamic_pod, distinct_payment_choices,
     inspect_dynamic_deck, match_profile, payment_choice_minimum, policy_digest, validate_pod,
 };
 pub use engine::{CounterChange, CounterCost, CounterHolder};

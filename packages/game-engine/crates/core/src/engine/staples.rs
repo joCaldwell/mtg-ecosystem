@@ -120,64 +120,6 @@ impl RulesTxn {
         })
     }
 
-    pub(super) fn apply_search_shuffle_word(
-        &mut self,
-        player: PlayerId,
-        index: u32,
-        replacement_offset: Option<usize>,
-    ) -> Result<EventOutcome, String> {
-        let offset = if let Some(offset) = replacement_offset {
-            offset
-        } else {
-            return Err("shuffle continuation invariant".into());
-        };
-        let rules = self.rules_mut();
-        let library = rules
-            .libraries
-            .get_mut(&player)
-            .ok_or("missing search library")?;
-        if index == 0 || index as usize >= library.len().saturating_sub(offset) {
-            return Err("shuffle range".into());
-        }
-        // A tucked commander can bring the physical library to all 100 owned
-        // cards. The shared sampler uses that common bound, not setup's 99.
-        // A countered copy or a tucked token may share a library with all
-        // physical cards until the next SBA check (CR 704.5d/e).
-        let limit = if replacement_offset.is_some() {
-            capacities::OWNED_LIMIT + capacities::TOKEN_CAPACITY as usize
-        } else {
-            capacities::OWNED_LIMIT
-        };
-        if library.len() > limit {
-            return Err("shuffle library exceeds the physical-card sampler range".into());
-        }
-        let state = rules
-            .match_state
-            .as_mut()
-            .ok_or("missing trusted match randomness")?;
-        let stream = setup::stream_id(
-            setup::LIBRARY_SHUFFLE,
-            player,
-            state.library_shuffles[player.0 as usize],
-        )?;
-        let word = state.random.word(stream)?;
-        let position = OpenStream {
-            stream,
-            word: state.random.open.unwrap().word - 1,
-        };
-        let selected = setup::sample_bounded_word(word, index + 1);
-        if let Some(j) = selected {
-            library.swap(offset + index as usize, offset + j as usize);
-        }
-        Ok(EventOutcome::LibraryShuffledWord {
-            player,
-            index,
-            word,
-            selected,
-            position,
-        })
-    }
-
     pub(super) fn valid_staples_choice(
         &self,
         frame: &Resolving,

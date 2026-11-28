@@ -786,7 +786,6 @@ impl RulesTxn {
         }
         self.pay_sacrifice_cost(&stack, &cast.sacrifices)?;
         self.commit_chosen_payment(&stack, chosen)?;
-        self.finish_payment_shuffles(cast)?;
         let entry = self.rules_mut().stack.last_mut().ok_or("missing stack")?;
         entry.paid = Some(stack.total_cost.clone());
         entry.mana_uncounterable = uncounterable;

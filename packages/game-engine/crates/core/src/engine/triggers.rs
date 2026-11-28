@@ -1035,7 +1035,6 @@ impl RulesTxn {
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
     pub(crate) fn collect_triggers(
         &mut self,
-        cause: &BatchCause,
         before: &RulesTxn,
         occurrences: &[OccurrenceResult],
         actuals: &[Vec<Actual>],
@@ -1055,6 +1054,12 @@ impl RulesTxn {
             .cast_history
             .each_ref()
             .map(|row| row.cycles);
+        let mut draws_so_far = before
+            .state
+            .rules
+            .cast_history
+            .each_ref()
+            .map(|row| row.draws);
         for (occurrence, members) in occurrences.iter().zip(actuals) {
             if !self.state.rules.resolution_triggers.is_empty() {
                 self.collect_resolution_departure(before, &occurrence.id, members)?;
@@ -1194,26 +1199,25 @@ impl RulesTxn {
                     }]
                 }
 
-                // CR 121.1–2, 121.5, 903.9b: only a completed draw's
-                // library-to-hand move counts. Replacement moves and an
-                // unsuccessful attempt do not trigger.
-                EventOutcome::Moved { movement }
-                    if matches!(cause, BatchCause::DrawStep { player }
-                        | BatchCause::InstructionDraw { player, .. }
-                        if movement.from == (Zone::Library { owner: *player })
-                            && movement.destination == (Zone::Hand { owner: *player })) =>
-                {
-                    let Zone::Hand { owner: player } = movement.destination else {
-                        return Err("draw witness has no hand destination".into());
-                    };
-                    vec![TriggerEventWitness::CardDrawn {
-                        player,
-                        controller_at_match: player,
-                        nth: None,
-                    }]
-                }
                 _ => vec![],
             };
+            for member in members {
+                if let Some(Facet::Draw {
+                    player,
+                    status: DrawStatus::Completed,
+                }) = member.facet(FacetKind::Draw)
+                {
+                    let count = draws_so_far
+                        .get_mut(player.0 as usize)
+                        .ok_or("invalid turn history seat")?;
+                    *count = count.checked_add(1).ok_or("turn history count limit")?;
+                    witnesses.push(TriggerEventWitness::CardDrawn {
+                        player: *player,
+                        controller_at_match: *player,
+                        nth: Some(*count),
+                    });
+                }
+            }
             // Creation, entry and movement match their facets, never the
             // outcome or batch cause.
             witnesses.extend(members.iter().filter_map(Self::actual_witness));
@@ -1499,15 +1503,6 @@ impl RulesTxn {
             if let Some(count) = zone_count {
                 *count = count.checked_add(1).ok_or("turn history count limit")?;
             }
-        }
-        // CR 121.2: count the turn's completed draws.
-        if let TriggerEventWitness::CardDrawn { player, .. } = &witness {
-            let row = self
-                .rules_mut()
-                .cast_history
-                .get_mut(player.0 as usize)
-                .ok_or("invalid turn history seat")?;
-            row.draws = row.draws.checked_add(1).ok_or("turn history count limit")?;
         }
         let dies = witness.dies();
         let enters = witness.enters();
@@ -2227,9 +2222,7 @@ impl RulesTxn {
                     .count();
                 Some(u32::try_from(count).map_err(|_| "turn history count limit")?)
             }
-            (EventPattern::Draws { .. }, TriggerEventWitness::CardDrawn { player, .. }) => {
-                Some(row(*player)?.draws)
-            }
+            (EventPattern::Draws { .. }, TriggerEventWitness::CardDrawn { nth, .. }) => *nth,
             (EventPattern::GainsLife { .. }, TriggerEventWitness::LifeGained { nth, .. }) => *nth,
             (
                 EventPattern::Discards { cycled: true, .. },

@@ -1,5 +1,6 @@
-//! E2 replacement before commit: static quantity replacements of token
-//! creation and counter placement (CR 614.1a, 614.5, 614.6, 614.16, 616.1).
+//! Replacement before commit: static quantity replacements of draw
+//! instructions, life gains, token creation and counter placement (CR 119.10, 121.2a, 614.1a,
+//! 614.5, 614.6, 614.16, 616.1).
 //! The proposal (the instruction's count, a permanent's entry counters, a
 //! cost's loyalty) stays the original fact. Each leaf reads the live
 //! replacement instances on the common prior battlefield, applies each
@@ -26,6 +27,17 @@ use mtg_contracts::kir::{
 /// The member a quantity replacement may modify.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum QuantityMember<'a> {
+    DrawCards {
+        player: PlayerId,
+        hand_size: usize,
+    },
+    DrawFromEmptyLibrary {
+        player: PlayerId,
+    },
+    GainLife {
+        player: PlayerId,
+        source: Option<ObjectId>,
+    },
     /// CR 122.6: counters of one kind put on one permanent, or on a
     /// permanent as it enters. `holder` is the incarnation that will hold
     /// them; `shown` is the object its controller can see while choosing.
@@ -37,7 +49,9 @@ pub(super) enum QuantityMember<'a> {
         shown: Option<ObjectId>,
     },
     /// CR 111.1: the tokens one event creates under `controller`'s control.
-    Tokens { controller: PlayerId },
+    Tokens {
+        controller: PlayerId,
+    },
 }
 
 /// A pending CR 616.1 choice: which of `offered` applies next to `holder`'s
@@ -109,9 +123,11 @@ pub struct DeferredOrderInput {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuantityApplication {
-    /// The receiving incarnation; absent for a token creation.
+    /// The receiving incarnation for counters, or the source of a life gain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holder: Option<ObjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counter: Option<CounterKind>,
     pub original: Quantity,
@@ -142,6 +158,19 @@ fn applies(rule: &LiveRule<'_>, member: &QuantityMember<'_>, produced_by_effect:
     let origin =
         |origin: &ReplacementOrigin| *origin == ReplacementOrigin::Any || produced_by_effect;
     match (rule.event, member) {
+        (
+            QuantityEvent::DrawCards { max_hand_size },
+            QuantityMember::DrawCards { player, hand_size },
+        ) => {
+            *player == rule.controller
+                && max_hand_size.is_none_or(|limit| *hand_size <= limit as usize)
+        }
+        (QuantityEvent::GainLife, QuantityMember::GainLife { player, .. }) => {
+            *player == rule.controller
+        }
+        (QuantityEvent::DrawFromEmptyLibrary, QuantityMember::DrawFromEmptyLibrary { player }) => {
+            *player == rule.controller
+        }
         (QuantityEvent::CreateTokens { origin: o }, QuantityMember::Tokens { controller }) => {
             *controller == rule.controller && origin(o)
         }
@@ -250,7 +279,7 @@ impl RulesTxn {
                         ..
                     } = member
                     else {
-                        return Err("token quantity replacements must commute".into());
+                        return Err("non-counter quantity replacements must commute".into());
                     };
                     let offered: Vec<ReplacementKey> = eligible.iter().map(|r| r.key).collect();
                     let request = OrderRequest {
@@ -275,21 +304,57 @@ impl RulesTxn {
                 };
                 amount = chosen.change.apply(&amount);
                 applied.push(chosen.key);
+                if amount == Quantity::zero() {
+                    break;
+                }
             }
         }
-        let (holder, counter) = match member {
+        let (holder, counter, player) = match member {
             QuantityMember::Counters {
                 holder, counter, ..
-            } => (Some(holder), Some(counter.clone())),
-            QuantityMember::Tokens { .. } => (None, None),
+            } => (Some(holder), Some(counter.clone()), None),
+            QuantityMember::Tokens { .. } => (None, None, None),
+            QuantityMember::DrawCards { player, .. }
+            | QuantityMember::DrawFromEmptyLibrary { player } => (None, None, Some(player)),
+            QuantityMember::GainLife { player, source } => (source, None, Some(player)),
         };
         Ok(QuantityApplication {
             holder,
             counter,
+            player,
             original: original.clone(),
             amount,
             applied,
         })
+    }
+
+    /// CR 119.10: settle one source's positive gain against the prior and
+    /// commit it once, with its actual amount and replacement lineage.
+    pub(super) fn replace_life_gain(
+        &self,
+        player: PlayerId,
+        source: Option<ObjectId>,
+        amount: &Quantity,
+    ) -> Result<QuantityApplication, String> {
+        self.replace_quantity(QuantityMember::GainLife { player, source }, amount, false)
+    }
+
+    pub(super) fn apply_life_gain(
+        &mut self,
+        application: QuantityApplication,
+    ) -> Result<LifeChange, String> {
+        let player = application.player.ok_or("missing life gain recipient")?;
+        let life = &mut self.rules_mut().players[player.0 as usize].life;
+        let previous = life.clone();
+        life.add(&application.amount);
+        let change = LifeChange {
+            player,
+            previous,
+            current: life.clone(),
+            source: application.holder,
+        };
+        self.record_quantity(application);
+        Ok(change)
     }
 
     /// The recorded answer to `request`, or the error that suspends the
