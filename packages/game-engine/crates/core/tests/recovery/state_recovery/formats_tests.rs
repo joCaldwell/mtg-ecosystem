@@ -27,11 +27,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "0284fe689151098d46dcf76c6a2fe4e68f7a303d081d775d0b119928968f6a7f",
+    "2084381c3da4ba5ae8c173cbc48b722389b866688c94a74c670c2bcea443b4b2",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "5b782b19d71d4ad7028f6c67950af6064e94e2df97cb3c7844d271fafbf54cc9",
+    "f4ab1f7764a7f370674f4bc87f027ee9120c549caed139b3a3b9a98b2c19a9b5",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -763,6 +763,61 @@ fn activation_condition_shapes() -> Vec<Game> {
     vec![window, game]
 }
 
+/// CR 605.3b, 614.15: pause after a tap cost at conditional color selection.
+fn suspended_mana_replacements() -> impl Iterator<Item = Game> {
+    use mtg_contracts::{
+        ManaProduction, ManaReplacementCondition,
+        kir::{Atom, Cmp, Pred},
+    };
+    let controlled = mtg_contracts::kir::Cond::Compare {
+        left: Amount::Count {
+            set: SetExpr::battlefield(Pred(vec![Atom::ControlledBy {
+                player: PlayerExpr::you(Context::Activated),
+            }])),
+        },
+        cmp: Cmp::AtLeast,
+        right: Amount::fixed(1),
+    };
+    [
+        ManaReplacementCondition::LandPlayedThisTurn,
+        ManaReplacementCondition::Controlled {
+            condition: controlled,
+        },
+    ]
+    .into_iter()
+    .map(|condition| {
+        let mut catalog = FixtureCatalog::Witness.get().clone();
+        let lotus = catalog
+            .definitions
+            .iter_mut()
+            .find(|d| d.name == "Gilded Lotus")
+            .unwrap();
+        let production = &mut lotus.mana_abilities[0].production;
+        *production = ManaProduction::Instead {
+            condition,
+            original: Box::new(ManaProduction::AnyColor),
+            replacement: Box::new(production.clone()),
+        };
+        lotus.capabilities = lotus.requirements();
+        let prepared = Board::new(catalog, "snapshot-mana-replacement")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Gilded Lotus", 0, 0, false)
+            .prepare();
+        let mut game = Game::new(prepared);
+        let lotus = Driver::object(&game, 0);
+        let offer = Driver::request(&mut game, u64::MAX);
+        Driver::answer(&mut game, u64::MAX, offer.activate_mana(lotus));
+        assert!(matches!(
+            Driver::request(&mut game, u64::MAX).reason,
+            Reason::ManaColor { .. }
+        ));
+        let raw = game.snapshot().unwrap();
+        assert!(raw.contains(r#""mana":"instead""#));
+        Game::restore(game.prepared.as_ref().clone(), &raw).unwrap();
+        game
+    })
+}
+
 /// Substitute each measured variant in a saved resolution check to
 /// fingerprint its wire shape.
 fn intervening_comparison_shapes() -> impl Iterator<Item = String> {
@@ -1337,6 +1392,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain([granted_mana()])
         .chain(chosen_cost_shapes())
         .chain(activation_condition_shapes())
+        .chain(suspended_mana_replacements())
         .map(|g| g.snapshot().unwrap())
         .chain(library_entry_shapes())
         .chain(kernel_choice_shapes())

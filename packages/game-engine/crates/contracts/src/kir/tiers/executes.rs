@@ -1183,6 +1183,7 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
         ManaProduction::Choose { colors, amount } => {
             colors.len() >= 2 && distinct(colors) && *amount >= Quantity::from(1)
         }
+        ManaProduction::Instead { .. } => false,
     }
 }
 
@@ -1238,7 +1239,7 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
                         )
                     })
         })
-        || !mana_production_supported(&a.production)
+        || !(mana_production_supported(&a.production) || kir::mana_replacement(a))
         || matches!(a.production, ManaProduction::SourceChosenColor)
             && !d.static_abilities.iter().any(|a| {
                 matches!(

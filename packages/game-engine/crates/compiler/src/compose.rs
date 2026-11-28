@@ -17,6 +17,7 @@ use super::*;
 mod activation_restrictions;
 #[cfg(test)]
 mod antecedent_tests;
+mod conditional_mana;
 pub(crate) mod control;
 mod costs;
 pub(crate) use costs::chosen::lower as lower_chosen_object_cost;
@@ -1777,6 +1778,32 @@ fn compose_face(
                             &printed[block],
                             &resolution.segments(block)?,
                         );
+                    }
+                    if let Some(mana) = conditional_mana::lower(
+                        &effects,
+                        &costs,
+                        kind,
+                        block,
+                        &result.lines[block].text,
+                        &|path| {
+                            resolution.control_player(
+                                block,
+                                &printed[block],
+                                path,
+                                Context::Activated,
+                            )
+                        },
+                    )? {
+                        if spell_kind
+                            || restriction.is_some()
+                            || !cost_changes.is_empty()
+                            || kir::mana_ability_cells(&definition, &mana).is_err()
+                        {
+                            return Err(conditional_mana::reject());
+                        }
+                        labels.mana.push(label);
+                        definition.mana_abilities.push(mana);
+                        return Ok(());
                     }
                     let peeled = control::peel(&effects)?;
                     let core = parts(&peeled.sentences)?;

@@ -18,6 +18,7 @@ mod move_zone;
 mod sacrifice;
 mod tap;
 mod tokens;
+pub(crate) use mana::mana_replacement;
 pub use mana::{mana_ability_cells, mana_rider};
 
 // ---------------------------------------------------------------------------
