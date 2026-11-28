@@ -53,9 +53,7 @@ impl StackKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolutionChoice {
-    Object {},
-    Populate,
-    Proliferate,
+    Subjects {},
     OptionalEffect {
         player: PlayerId,
         target: ObjectId,
@@ -99,13 +97,13 @@ pub enum ResolutionChoice {
         selected: Vec<ObjectId>,
         source_block: u32,
     },
-    /// CR 701.22a: `player` looked at `looked` (top first), then chooses the
-    /// bottom cards, then the order of the top cards, then of the bottom.
-    Scry {
+    /// CR 701.22a, 701.25a: choose the departing cards, then order the
+    /// retained cards and, for the library bottom, the departing cards.
+    PartitionLibraryTop {
         player: PlayerId,
         looked: Vec<ObjectId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        bottom: Option<Vec<ObjectId>>,
+        selected: Option<Vec<ObjectId>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         top: Option<Vec<ObjectId>>,
         source_block: u32,
@@ -128,15 +126,6 @@ pub enum ResolutionChoice {
         /// revealed for each entry reveal, or `None` when declined.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         revealed: Vec<(ObjectId, Option<ObjectId>)>,
-        source_block: u32,
-    },
-    /// CR 701.25a: `player` looked at `looked`, then chooses the graveyard
-    /// cards, then the order of the rest on top.
-    Surveil {
-        player: PlayerId,
-        looked: Vec<ObjectId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        graveyard: Option<Vec<ObjectId>>,
         source_block: u32,
     },
 }
@@ -429,17 +418,13 @@ impl RulesTxn {
             return Ok(None);
         };
         Ok(match choice {
-            ResolutionChoice::Object {} => self.object_choice_request(frame)?,
-            ResolutionChoice::Populate | ResolutionChoice::Proliferate => {
-                self.keyword_action_request(frame, choice)?
-            }
+            ResolutionChoice::Subjects {} => self.subject_choice_request(frame)?,
             ResolutionChoice::Search { .. }
             | ResolutionChoice::SearchSplit { .. }
             | ResolutionChoice::ReorderLibraryTop { .. }
             | ResolutionChoice::LookChooseHand { .. }
             | ResolutionChoice::LookOrderBottom { .. }
-            | ResolutionChoice::Scry { .. }
-            | ResolutionChoice::Surveil { .. }
+            | ResolutionChoice::PartitionLibraryTop { .. }
             | ResolutionChoice::SearchEntry { .. } => self.library_request(frame, choice)?,
             ResolutionChoice::OptionalEffect { player, .. } if self.is_live(*player) => {
                 Some(self.pick_flags(
@@ -482,14 +467,8 @@ impl RulesTxn {
                 }
             }
             Frame::ResolutionChoice { frame, choice } => {
-                if matches!(choice, ResolutionChoice::Object {}) {
-                    return self.object_choice_step(frame);
-                }
-                if matches!(
-                    choice,
-                    ResolutionChoice::Populate | ResolutionChoice::Proliferate
-                ) {
-                    return self.keyword_action_step(frame, choice);
+                if matches!(choice, ResolutionChoice::Subjects {}) {
+                    return self.subject_choice_step(frame);
                 }
                 if let ResolutionChoice::OptionalEffect {
                     player,
@@ -506,8 +485,7 @@ impl RulesTxn {
                         | ResolutionChoice::ReorderLibraryTop { .. }
                         | ResolutionChoice::LookChooseHand { .. }
                         | ResolutionChoice::LookOrderBottom { .. }
-                        | ResolutionChoice::Scry { .. }
-                        | ResolutionChoice::Surveil { .. }
+                        | ResolutionChoice::PartitionLibraryTop { .. }
                         | ResolutionChoice::SearchEntry { .. }
                 ) {
                     return self.library_choice_step(frame, choice);
@@ -515,17 +493,14 @@ impl RulesTxn {
 
                 let Some(request) = self.actions_request()? else {
                     let outcome = match choice {
-                        ResolutionChoice::Object {}
-                        | ResolutionChoice::Populate
-                        | ResolutionChoice::Proliferate
+                        ResolutionChoice::Subjects {}
                         | ResolutionChoice::OptionalEffect { .. }
                         | ResolutionChoice::Search { .. }
                         | ResolutionChoice::SearchSplit { .. }
                         | ResolutionChoice::ReorderLibraryTop { .. }
                         | ResolutionChoice::LookChooseHand { .. }
                         | ResolutionChoice::LookOrderBottom { .. }
-                        | ResolutionChoice::Scry { .. }
-                        | ResolutionChoice::Surveil { .. }
+                        | ResolutionChoice::PartitionLibraryTop { .. }
                         | ResolutionChoice::SearchEntry { .. } => unreachable!(),
                         ResolutionChoice::TappedReturnPayment { player, .. } => {
                             InstructionOutcome::Sacrificed {
@@ -544,17 +519,14 @@ impl RulesTxn {
                     .take()
                     .ok_or("missing resolution choice")?;
                 let source_block = match choice {
-                    ResolutionChoice::Object {}
-                    | ResolutionChoice::Populate
-                    | ResolutionChoice::Proliferate
+                    ResolutionChoice::Subjects {}
                     | ResolutionChoice::OptionalEffect { .. }
                     | ResolutionChoice::Search { .. }
                     | ResolutionChoice::SearchSplit { .. }
                     | ResolutionChoice::ReorderLibraryTop { .. }
                     | ResolutionChoice::LookChooseHand { .. }
                     | ResolutionChoice::LookOrderBottom { .. }
-                    | ResolutionChoice::Scry { .. }
-                    | ResolutionChoice::Surveil { .. }
+                    | ResolutionChoice::PartitionLibraryTop { .. }
                     | ResolutionChoice::SearchEntry { .. } => unreachable!(),
                     ResolutionChoice::TappedReturnPayment { source_block, .. } => source_block,
                 };
@@ -702,6 +674,15 @@ impl RulesTxn {
             self.validate_library_reorder_outcome(frame, Some(instruction), outcome)?;
             self.validate_look_selection_outcome(frame, instruction, outcome)?;
             self.validate_counter_outcome(frame, outcome)?;
+            if matches!(
+                instruction.verb(),
+                Some(mtg_contracts::kir::Verb::Move {
+                    to: mtg_contracts::kir::Destination::BattlefieldWithEffects { .. },
+                    ..
+                })
+            ) {
+                Self::entry_move_outcome(entry, outcome)?;
+            }
         }
         if self
             .state
@@ -824,20 +805,18 @@ impl RulesTxn {
                         source_block: expected,
                     },
                 ) => source_block == expected && *player == self.entry(frame.stack_id)?.controller,
-                (ResolutionChoice::Object {}, _) => self.object_choice_spec(frame).is_ok(),
+                (ResolutionChoice::Subjects {}, _) => self.subject_choice_spec(frame).is_ok(),
                 (
                     ResolutionChoice::Search { .. }
                     | ResolutionChoice::SearchSplit { .. }
                     | ResolutionChoice::ReorderLibraryTop { .. }
                     | ResolutionChoice::LookChooseHand { .. }
                     | ResolutionChoice::LookOrderBottom { .. }
-                    | ResolutionChoice::Scry { .. }
-                    | ResolutionChoice::Surveil { .. }
+                    | ResolutionChoice::PartitionLibraryTop { .. }
                     | ResolutionChoice::SearchEntry { .. },
                     _,
                 ) => self.valid_library_choice(frame, choice)?,
-                (ResolutionChoice::Populate, kernel!(Populate { .. }))
-                | (ResolutionChoice::Proliferate, kernel!(Proliferate { .. })) => true,
+
                 _ => self.valid_staples_choice(frame, choice, instruction),
             };
             if !valid {

@@ -142,8 +142,8 @@ impl RulesTxn {
                         face_down: false,
                         marked_damage: Quantity::zero(),
                         deathtouch_damage: false,
-                        unearthed: false,
-                        spell_completion_haste: false,
+                        exile_on_leave: false,
+                        entry_haste: false,
                         attack_ready: c.zone == Zone::Battlefield,
                         id: ObjectId {
                             face: Default::default(),

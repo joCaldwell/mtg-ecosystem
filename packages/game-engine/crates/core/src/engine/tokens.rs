@@ -154,6 +154,23 @@ fn token_definition(source: &Definition, id: CardId, token: &CreatureToken) -> D
     d
 }
 impl RulesTxn {
+    pub(in crate::engine) fn is_controlled_creature_token(
+        &self,
+        player: PlayerId,
+        object: ObjectId,
+    ) -> Result<bool, String> {
+        Ok(self.is_battlefield_creature(object)?
+            && self.current(object).is_ok_and(|o| {
+                o.controller == player
+                    && self
+                        .state
+                        .rules
+                        .tokens
+                        .get(&object.card)
+                        .is_some_and(|t| t.is_token(o))
+            }))
+    }
+
     pub fn typed_fault(&self) -> Option<&RuleFault> {
         self.state.rules.typed_fault.as_ref()
     }
@@ -619,8 +636,14 @@ impl RulesTxn {
                                 .any(|program| {
                                     program.instructions.iter().any(|i| {
                                         matches!(
-                                            i.verb(),
-                                            Some(mtg_contracts::kir::Verb::Populate { .. })
+                                            i,
+                                            Instruction::Kernel {
+                                                node: mtg_contracts::kir::Node::ChooseSubjects {
+                                                    action: mtg_contracts::kir::SubjectChoiceAction::CopyToken,
+                                                    ..
+                                                },
+                                                ..
+                                            }
                                         )
                                     })
                                 })

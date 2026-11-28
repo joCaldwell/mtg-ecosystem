@@ -125,6 +125,7 @@ pub(super) fn delayed(
     Ok(Instruction::Kernel {
         node: Node::Delayed {
             event,
+            capture_from: None,
             program: Box::new(program),
         },
         source_block,
@@ -304,6 +305,7 @@ pub(super) fn departure(
     parent.instructions.push(Instruction::Kernel {
         node: Node::Delayed {
             event: DelayedEvent::TargetLeavesAfterExilingSource { slot },
+            capture_from: None,
             program: Box::new(program),
         },
         source_block,

@@ -171,7 +171,7 @@ fn setup_zero_budget_rejects_automatic_work_and_defers_bottom_hand_candidates() 
             break;
         }
         let Decision {
-            reason: Reason::Mulligan {
+            reason: Reason::OpeningHand {
                 mulligans_taken, ..
             },
             ..

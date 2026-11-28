@@ -5,12 +5,9 @@ use crate::engine::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProposedEvent {
-    Transform {
+    ChangeFace {
         object: ObjectId,
-    },
-    /// CR 702.37e, 708.8: a face-down permanent turns face up.
-    TurnFaceUp {
-        object: ObjectId,
+        change: mtg_contracts::kir::FaceChange,
     },
 
     FreezeLifeUntilNextTurn {
@@ -41,21 +38,13 @@ pub enum ProposedEvent {
         bottom: Vec<ObjectId>,
         random: bool,
     },
-    /// CR 701.22a: `looked` is the library's top; `top` goes back on top in
-    /// that order and `bottom` beneath the rest in that order.
-    Scry {
+    /// Settle both parts of an inspected library prefix in one occurrence.
+    PartitionLibraryTop {
         player: PlayerId,
         looked: Vec<ObjectId>,
         top: Vec<ObjectId>,
-        bottom: Vec<ObjectId>,
-    },
-    /// CR 701.25a: `graveyard` moves to its owner's graveyard and `top` goes
-    /// back on top in that order.
-    Surveil {
-        player: PlayerId,
-        looked: Vec<ObjectId>,
-        top: Vec<ObjectId>,
-        graveyard: Vec<ObjectId>,
+        selected: Vec<ObjectId>,
+        destination: mtg_contracts::kir::LibraryPartitionDestination,
     },
     /// CR 701.24a: a whole resolving shuffle of one library.
     ShuffleLibrary {
@@ -130,13 +119,10 @@ pub enum ProposedEvent {
         object: ObjectId,
         counters: Vec<CounterAmount>,
     },
-    RemoveLoreCounter {
+    /// Remove one or more kinds in strictly increasing kind order.
+    RemoveCounters {
         object: ObjectId,
-    },
-    /// CR 122.3, 704.5q: remove `amount` +1/+1 and `amount` -1/-1 counters.
-    AnnihilateCounters {
-        object: ObjectId,
-        amount: Quantity,
+        counters: Vec<CounterAmount>,
     },
     PayCounterCost {
         object: ObjectId,
@@ -218,9 +204,11 @@ pub enum ProposedEvent {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         to_command: bool,
     },
-    ClearDamage,
-    ConsumeDeathtouchWindow {
+    /// Clear damage facts on the specified incarnations. A state-based check
+    /// expires the since-check fact while leaving numeric damage marked.
+    ClearDamage {
         objects: Vec<ObjectId>,
+        marked: bool,
     },
     StateBasedGraveyard {
         object: ObjectId,
@@ -508,7 +496,7 @@ pub struct CounterAmount {
 /// CR 702.116a: an opponent, or a chosen planeswalker they control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct MyriadDefender {
+pub struct AttackDefender {
     pub player: PlayerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planeswalker: Option<ObjectId>,

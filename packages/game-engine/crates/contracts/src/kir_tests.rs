@@ -451,6 +451,7 @@ fn control_rejects_unsupported_operands_and_children() {
     for node in [
         Node::Delayed {
             event: DelayedEvent::NextEndStep,
+            capture_from: None,
             program: Box::new(crate::SpellProgram::instructions(
                 crate::SpellTiming::Instant,
             )),
@@ -1475,16 +1476,14 @@ fn library_cells_admit_own_library_searches_shuffles_and_looks() {
         (1, false, Cell::ScryController),
         (2, true, Cell::SurveilController),
     ] {
-        let node = Node::Do(if surveil {
-            Verb::Surveil {
-                player: you.clone(),
-                amount: Amount::fixed(amount),
-            }
-        } else {
-            Verb::Scry {
-                player: you.clone(),
-                amount: Amount::fixed(amount),
-            }
+        let node = Node::Do(Verb::PartitionLibraryTop {
+            player: you.clone(),
+            amount: Amount::fixed(amount),
+            destination: if surveil {
+                LibraryPartitionDestination::Graveyard
+            } else {
+                LibraryPartitionDestination::Bottom
+            },
         });
         assert_eq!(cells(&node, &spell(&[])), Ok(BTreeSet::from([cell])));
     }
@@ -1566,7 +1565,8 @@ fn library_cells_reject_other_libraries_destinations_and_filters() {
         ));
     }
     assert!(unaudited(
-        &Node::Do(Verb::Scry {
+        &Node::Do(Verb::PartitionLibraryTop {
+            destination: LibraryPartitionDestination::Bottom,
             player: PlayerExpr::target(0),
             amount: Amount::fixed(1),
         }),
@@ -1614,11 +1614,13 @@ fn library_cells_reject_other_libraries_destinations_and_filters() {
     // CR 701.22b: no zero or negative look; a search finds at least one.
     for node in [
         search(you.clone(), Pred(vec![]), 0, Destination::OwnerHand),
-        Node::Do(Verb::Scry {
+        Node::Do(Verb::PartitionLibraryTop {
+            destination: LibraryPartitionDestination::Bottom,
             player: you.clone(),
             amount: Amount::fixed(0),
         }),
-        Node::Do(Verb::Surveil {
+        Node::Do(Verb::PartitionLibraryTop {
+            destination: LibraryPartitionDestination::Graveyard,
             player: you,
             amount: Amount::fixed(-1),
         }),
@@ -1729,12 +1731,14 @@ fn intervening_counts_reject_nested_identity() {
 #[test]
 fn resolved_prevention_source_filters_reject_object_identity() {
     let prevent = |filter: Pred| {
-        Node::Do(Verb::PreventDamage {
-            prevention: ResolvedPrevention {
-                kind: DamageKindFilter::Combat,
-                shield: PreventionShield::All,
-                to: None,
-                by: Some(PreventionSources::Matching { filter }),
+        Node::Do(Verb::InstallReplacement {
+            rule: ReplacementRule::Damage {
+                prevention: ResolvedPrevention {
+                    kind: DamageKindFilter::Combat,
+                    shield: PreventionShield::All,
+                    to: None,
+                    by: Some(PreventionSources::Matching { filter }),
+                },
             },
             until: Until::EndOfTurn,
         })

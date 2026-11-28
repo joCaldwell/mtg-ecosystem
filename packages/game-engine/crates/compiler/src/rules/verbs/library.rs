@@ -32,10 +32,15 @@ pub(super) fn look(
         other => return Err(operand("amount", variant(other))),
     };
     let player = PlayerExpr::you(cx.context);
-    Ok(cx.act(if surveil {
-        Verb::Surveil { player, amount }
+    let destination = if surveil {
+        kir::LibraryPartitionDestination::Graveyard
     } else {
-        Verb::Scry { player, amount }
+        kir::LibraryPartitionDestination::Bottom
+    };
+    Ok(cx.act(Verb::PartitionLibraryTop {
+        player,
+        amount,
+        destination,
     }))
 }
 

@@ -243,13 +243,13 @@ impl RulesTxn {
                 }
             }
         }
-        // CR 702.84a, 611.2c: an unearthed incarnation gains haste for as
+        // CR 702.84a, 611.2c: the granted haste applies for as
         // long as it remains that object, from the moment it entered.
         // CR 702.109a: a spell can also grant haste on completion.
         if let Ok(o) = self.current(object)
             && o.id == object
             && o.zone == Zone::Battlefield
-            && (o.unearthed || o.spell_completion_haste)
+            && o.entry_haste
         {
             const HASTE: &[KeywordAbility] = &[KeywordAbility::Haste];
             let timestamp = o

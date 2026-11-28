@@ -125,7 +125,7 @@ fn prefix() -> (Directory, Worker, u8, String) {
         assert!(matches!(
             offered(&worker).decision,
             Some(Decision {
-                reason: Reason::Mulligan { .. },
+                reason: Reason::OpeningHand { .. },
                 ..
             })
         ));

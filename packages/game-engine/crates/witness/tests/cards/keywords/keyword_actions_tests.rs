@@ -363,7 +363,7 @@ fn populate_copies_the_chosen_token_including_flying_without_temporary_stats() {
 
     cast(&mut game, "Eyes in the Skies", 0);
     pay(&mut game, 0, &["Plains", "Plains", "Plains", "Plains"]);
-    let decision = choice(&mut game, Reason::Populate);
+    let decision = choice(&mut game, Reason::ResolveObjectChoice);
     let [Candidate::Object { object: first }] = decision.candidates.as_slice() else {
         panic!("expected only the newly created Bird: {decision:?}");
     };
@@ -381,7 +381,7 @@ fn populate_copies_the_chosen_token_including_flying_without_temporary_stats() {
 
     cast(&mut game, "Wake the Reflections", 0);
     pay(&mut game, 0, &["Plains"]);
-    let decision = choice(&mut game, Reason::Populate);
+    let decision = choice(&mut game, Reason::ResolveObjectChoice);
     assert_eq!(decision.candidates.len(), 2);
     pick(&mut game, &decision, &[Candidate::Object { object: first }]);
     empty_stack(&mut game);
@@ -457,7 +457,7 @@ fn proliferate_selects_permanents_and_players_and_adds_every_existing_kind() {
 
     cast(&mut game, "Contentious Plan", 0);
     pay(&mut game, 0, &["Island", "Island"]);
-    let decision = choice(&mut game, Reason::Proliferate);
+    let decision = choice(&mut game, Reason::ResolveEntityChoice);
     assert_eq!(
         decision.candidates,
         vec![
@@ -550,7 +550,7 @@ fn proliferating_the_tenth_poison_counter_causes_a_state_based_loss() {
     assert_eq!(game.state.rules.players[2].poison_counters, 9.into());
     cast(&mut game, "Contentious Plan", 0);
     pay(&mut game, 0, &["Island", "Island"]);
-    let decision = choice(&mut game, Reason::Proliferate);
+    let decision = choice(&mut game, Reason::ResolveEntityChoice);
     pick(
         &mut game,
         &decision,
@@ -654,7 +654,7 @@ fn proliferate_can_choose_an_unanimated_permanent_with_a_counter() {
         },
     );
     pay(&mut game, 0, &["Forest", "Forest", "Forest", "Forest"]);
-    let decision = choice(&mut game, Reason::Proliferate);
+    let decision = choice(&mut game, Reason::ResolveEntityChoice);
     assert_eq!(
         decision.candidates,
         vec![Candidate::Object { object: land }]
@@ -714,7 +714,7 @@ fn populate_copies_an_animated_clues_artifact_values() {
 
     cast(&mut game, "Wake the Reflections", 0);
     pay(&mut game, 0, &["Plains"]);
-    let decision = choice(&mut game, Reason::Populate);
+    let decision = choice(&mut game, Reason::ResolveObjectChoice);
     assert_eq!(
         decision.candidates,
         vec![Candidate::Object { object: original }]

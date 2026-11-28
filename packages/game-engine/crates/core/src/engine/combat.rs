@@ -1471,7 +1471,10 @@ impl RulesTxn {
             .collect::<Vec<_>>();
         if !objects.is_empty() {
             self.commit(
-                ProposedEvent::ConsumeDeathtouchWindow { objects },
+                ProposedEvent::ClearDamage {
+                    objects,
+                    marked: false,
+                },
                 BatchCause::DeathtouchCheck,
             )?;
         }

@@ -838,7 +838,10 @@ mod admission_and_host_tests {
         let Advance::AwaitingDecision(request) = game.advance(Budget::new(u64::MAX)) else {
             panic!("setup should request a mulligan")
         };
-        assert!(matches!(request.reason, mtg_core::Reason::Mulligan { .. }));
+        assert!(matches!(
+            request.reason,
+            mtg_core::Reason::OpeningHand { .. }
+        ));
         game.respond(
             request.player,
             request.id,

@@ -95,7 +95,7 @@ fn naturally_paid_cast_and_combat_histories_survive_store_ipc_and_recovery() {
         };
         let action = |action| request.pick_one(&Candidate::Action { action }).unwrap();
         let answer = match (&request.reason, &request.shape) {
-            (Reason::Mulligan { .. }, _) => request
+            (Reason::OpeningHand { .. }, _) => request
                 .pick_one(&Candidate::Flag { flag: Flag::Keep })
                 .unwrap(),
             (Reason::Priority, _) => {

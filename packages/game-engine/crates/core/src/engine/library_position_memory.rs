@@ -44,9 +44,7 @@ impl RulesTxn {
                     // bottom. Opponents cannot update positions from that count.
                     // Surveil reorders the kept cards secretly; positions of
                     // that library are forgotten conservatively in both.
-                    ProposedEvent::Scry { player, .. } | ProposedEvent::Surveil { player, .. } => {
-                        player != owner
-                    }
+                    ProposedEvent::PartitionLibraryTop { player, .. } => player != owner,
 
                     // The chooser sees the reordered prefix. Other viewers
                     // can still track the untouched tail through these actions,

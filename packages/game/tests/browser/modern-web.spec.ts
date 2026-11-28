@@ -18,7 +18,7 @@ test('route navigation names the view and moves focus without changing fixture d
 
 test('incomplete decisions expose an actionable error on confirmation, without per-key live announcements', async ({ page }) => {
   await page.goto('/fixtures/decisions');
-  const form = page.getByRole('form', { name: 'mulligan', exact: true });
+  const form = page.getByRole('form', { name: 'opening hand', exact: true });
   const captured = page.getByRole('region', { name: 'Captured foundation choice' });
   const confirmation = captured.getByRole('button', { name: 'Confirm local draft' });
   await confirmation.click();

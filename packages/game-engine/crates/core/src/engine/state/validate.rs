@@ -233,11 +233,11 @@ impl RulesTxn {
         {
             return Err("invalid upkeep control history".into());
         }
-        // CR 702.84a: only a battlefield incarnation is unearthed.
+        // CR 702.84a: only a battlefield incarnation is exile_on_leave.
         if s.rules
             .objects
             .values()
-            .any(|o| (o.unearthed || o.spell_completion_haste) && o.zone != Zone::Battlefield)
+            .any(|o| (o.exile_on_leave || o.entry_haste) && o.zone != Zone::Battlefield)
         {
             return Err("battlefield-only rule grant outside the battlefield".into());
         }

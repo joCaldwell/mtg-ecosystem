@@ -21,5 +21,8 @@ pub(super) fn lower(
     if optional {
         return Err(step("transform", "optional"));
     }
-    Ok(cx.act(Verb::Transform { what: Ref::Source }))
+    Ok(cx.act(Verb::ChangeFace {
+        what: Ref::Source,
+        change: kir::FaceChange::OtherPrintedFace,
+    }))
 }

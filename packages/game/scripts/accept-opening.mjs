@@ -46,7 +46,7 @@ async function nativeCase(name, work) {
   const log = fs.openSync(path.join(dir, 'host.log'), 'wx', 0o600);
   const host = spawn(binary, ['serve-client', registry, `127.0.0.1:${nativePort}`, bundle, bundleHash, presentation, presentationHash], { stdio: ['ignore', log, log] });
   try {
-    await waitFor(async () => { assert(host.exitCode === null, 'Host exited'); try { const r = await clients[0].resume(); return r.state.status === 'available' && r.state.observation.decision?.reason.reason === 'mulligan'; } catch { return false; } }, 'Native opening not ready');
+    await waitFor(async () => { assert(host.exitCode === null, 'Host exited'); try { const r = await clients[0].resume(); return r.state.status === 'available' && r.state.observation.decision?.reason.reason === 'opening_hand'; } catch { return false; } }, 'Native opening not ready');
     await work({ origin, files, seats, clients, dir });
     results.push({ case: name, status: 'passed', port: nativePort });
     console.log(JSON.stringify({ case: name, status: 'passed' }));
@@ -85,7 +85,7 @@ async function freshDecision(client, oldToken, kind) {
 }
 async function explicitSDKChoice(client, take) {
   const read = await client.resume();
-  assert(read.state.status === 'available' && read.state.observation.decision?.reason.reason === 'mulligan', 'SDK test seat must have a mulligan request');
+  assert(read.state.status === 'available' && read.state.observation.decision?.reason.reason === 'opening_hand', 'SDK test seat must have a mulligan request');
   const token = read.state.observation.decision.token;
   await client.submit({ protocol_version: 2, command_id: crypto.randomUUID().replaceAll('-', ''), expected_revision: read.next, command: { kind: 'decision', token, answer: { answer:'pick', picks:[[read.state.observation.decision.candidates.findIndex(c=>c.candidate==='flag' && c.flag===(take?'mulligan':'keep'))]] } } });
   return freshDecision(client, token);
@@ -140,7 +140,7 @@ for (const [browserName, launcher] of Object.entries({ chromium, firefox })) {
         const initial = await clients[0].resume(); const token = initial.state.observation.decision.token;
         await choose(pages[0], 'Take mulligan');
         for (let seat = 1; seat < 4; seat++) await choose(pages[seat], 'Keep hand', seat === 3);
-        let read = await freshDecision(clients[0], token, 'mulligan');
+        let read = await freshDecision(clients[0], token, 'opening_hand');
         for (let n = 1; n < 3; n++) {
           await expect(pages[0].getByText(`Mulligans taken: ${n}`, { exact: true })).toBeVisible();
           await choose(pages[0], 'Take mulligan');
@@ -163,7 +163,7 @@ for (const [browserName, launcher] of Object.entries({ chromium, firefox })) {
           const body = JSON.parse((await posted).postData());
           assert(JSON.stringify(body.command.response.objects) === JSON.stringify(expected), 'Bottom count/order differed from explicit choices');
           await countRecords(pages[0], 0);
-          read = await freshDecision(clients[0], bottom.token, 'mulligan');
+          read = await freshDecision(clients[0], bottom.token, 'opening_hand');
         }
         await expect(pages[0].getByText('Mulligans taken: 3', { exact: true })).toBeVisible();
         await choose(pages[0], 'Keep hand');
@@ -269,7 +269,7 @@ for (const [browserName, launcher] of Object.entries({ chromium, firefox })) {
         // another SDK takes a mulligan while original UI intent is delayed.
         await explicitSDKChoice(clients[0], true);
         for (let seat = 1; seat < 4; seat++) await explicitSDKChoice(clients[seat], false);
-        await freshDecision(clients[0], JSON.parse(originalBody).command.token, 'mulligan');
+        await freshDecision(clients[0], JSON.parse(originalBody).command.token, 'opening_hand');
         const focus = page.getByRole('button', { name: 'Jump to decision' }); await focus.focus();
         await delay(300); await expect(focus).toBeFocused();
         release();

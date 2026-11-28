@@ -104,11 +104,21 @@ pub enum Payment {
     DiscardArtifact {},
 }
 
-/// The instruction performed on a single public object selected at resolution.
+/// A public domain for a resolution choice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "domain", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ChoiceSubjects {
+    Objects { set: SetExpr },
+    CounterHolders,
+}
+
+/// The instruction performed on the selected subjects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ObjectChoiceAction {
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SubjectChoiceAction {
     ReturnToOwnerHand,
+    CopyToken,
+    AddExistingCounters { amount: u32 },
 }
 
 /// Control over verbs. A node is performed in written order (CR 608.2c).
@@ -158,10 +168,10 @@ pub enum Node {
         count: u32,
         body: Box<Node>,
     },
-    /// CR 608.2d: the controller chooses one object from the current public set.
-    ChooseObject {
-        from: SetExpr,
-        action: ObjectChoiceAction,
+    /// CR 608.2d: the controller chooses from the current public domain.
+    ChooseSubjects {
+        from: ChoiceSubjects,
+        action: SubjectChoiceAction,
     },
     /// CR 115.3, 608.2b, 701.26: tap or untap all legal announced members
     /// of the single "up to N" target occurrence simultaneously.
@@ -201,6 +211,10 @@ pub enum Node {
     /// CR 603.7: perform `node` when the delayed event next occurs.
     Delayed {
         event: DelayedEvent,
+        /// Index of a preceding instruction whose actual move supplies the
+        /// captured incarnation (CR 400.7, 603.7c).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        capture_from: Option<u32>,
         program: Box<SpellProgram>,
     },
     /// CR 603.12: paying this optional fixed cost creates a separate trigger.
@@ -287,7 +301,7 @@ impl Node {
             Self::Reflexive { .. } => true,
             Self::Do(_)
             | Self::Delayed { .. }
-            | Self::ChooseObject { .. }
+            | Self::ChooseSubjects { .. }
             | Self::TapTargets { .. }
             | Self::SacrificeForTappedReturn { .. }
             | Self::RemoveTargets { .. } => false,

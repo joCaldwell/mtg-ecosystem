@@ -20,6 +20,7 @@ macro_rules! record {
 const MULLDRIFTER: &str = record!("24d0f5e7-0d9e-4b76-900e-a7274e80312d");
 const SHRIEKMAW: &str = record!("717bbb9d-0a5b-4979-a24b-9d54aac7657a");
 const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
+const VITHIAN_STINGER: &str = record!("1c329131-bef2-41c6-823a-136c110ff0ad");
 const GRIPTIDE: &str = record!("5a6bbc45-6cb8-40ff-9f7c-7b2c5713dd78");
 const MENDING_TOUCH: &str = record!("e3172ac0-213c-4da4-8b7a-8f84bc237cde");
 const GOD_PHARAOHS_STATUE: &str = record!("183954d2-7b40-4c7e-adfa-d80191ab5ad6");
@@ -359,6 +360,63 @@ fn dregscape_zombie_unearths_with_haste_and_is_exiled() {
             assert_eq!(life(&g, 1), plus(&Quantity::from(40), -2), "it attacked");
         }
     }
+}
+
+/// Vithian Stinger can pay its tap cost on the turn its graveyard
+/// ability returns it (CR 302.6, 702.84a). Its captured end-step body
+/// still exiles that same incarnation after the tap ability resolves.
+#[test]
+fn vithian_stinger_can_tap_immediately_after_its_graveyard_move() {
+    let mut g = Game::with_trace(
+        board(&[(VITHIAN_STINGER, &[Cell::Unearth])])
+            .card(
+                "Vithian Stinger",
+                0,
+                0,
+                Zone::Graveyard { owner: PlayerId(0) },
+            )
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .libraries("Island", 4)
+            .prepare(),
+        TraceMode::Detailed,
+    );
+    let previous = Driver::object(&g, 0);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: previous,
+            ability: 1,
+        },
+    );
+    Driver::pay(&mut g, &[1, 2]);
+    resolve_all(&mut g);
+    let stinger = Driver::object(&g, 0);
+    assert_ne!(stinger, previous);
+    assert_eq!(g.zone(stinger), Some(Zone::Battlefield));
+    checked(&g);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: stinger,
+            ability: 0,
+        },
+    );
+    let decision = Driver::request(&mut g, u64::MAX);
+    let target = decision
+        .pick_one(&Candidate::Player {
+            player: PlayerId(1),
+        })
+        .unwrap();
+    g.respond(decision.player, decision.id, target).unwrap();
+    resolve_all(&mut g);
+    advance(&mut g, &[], |g, decision| {
+        decision.reason == Reason::Priority
+            && g.state.rules.turn.step == TurnStep::End
+            && zone(g, 0) == Some(Zone::Exile)
+    });
+    checked(&g);
+    assert_recoverable((&g).into());
 }
 
 /// Griptide: "Put target creature on top of its owner's library." An

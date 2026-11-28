@@ -408,8 +408,11 @@ impl Strategy<'_> {
             {
                 *target_slot == slot
             }
-            kernel!(Regenerate {
-                what: target_object!(target_slot)
+            kernel!(InstallReplacement {
+                rule: kir::ReplacementRule::Destruction {
+                    what: target_object!(target_slot)
+                },
+                ..
             }) => *target_slot == slot,
             kernel!(ModifyUntil {
                 what: target_object!(target_slot),

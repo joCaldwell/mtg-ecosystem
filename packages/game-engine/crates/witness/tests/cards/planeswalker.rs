@@ -509,7 +509,7 @@ fn planeswalker_loyalty_is_proliferated_once() {
     );
     Driver::cast(&mut g, CardId(1));
     Driver::pay(&mut g, &[2, 3]);
-    let d = until(&mut g, &Reason::Proliferate);
+    let d = until(&mut g, &Reason::ResolveEntityChoice);
     let jace = Driver::object(&g, 0);
     let answer = d.pick_one(&Candidate::Object { object: jace }).unwrap();
     g.respond(d.player, d.id, answer).unwrap();

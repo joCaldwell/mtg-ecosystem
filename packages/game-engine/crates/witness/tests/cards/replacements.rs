@@ -860,7 +860,7 @@ fn doubling_season_doubles_effects_but_not_a_loyalty_cost() {
     Driver::cast(&mut g, CardId(1));
     Driver::pay(&mut g, &[5, 6]);
     let d = until_choice(&mut g);
-    assert_eq!(d.reason, Reason::Proliferate);
+    assert_eq!(d.reason, Reason::ResolveEntityChoice);
     pick(&mut g, &d, &[jace]);
     until_choice(&mut g);
     assert_eq!(loyalty(&g, 0), Quantity::from(10));
@@ -907,7 +907,7 @@ fn a_choice_after_an_input_replays_that_input() {
         Driver::cast(&mut g, CardId(1));
         Driver::pay(&mut g, &[3, 4]);
         let d = until_choice(&mut g);
-        assert_eq!(d.reason, Reason::Proliferate);
+        assert_eq!(d.reason, Reason::ResolveEntityChoice);
         pick(&mut g, &d, &[bears]);
         let d = until_choice(&mut g);
         assert_eq!(
@@ -1205,7 +1205,7 @@ fn entry_counters_on_a_token_are_replaced() {
     for _ in 0..16 {
         let d = Driver::request(&mut g, u64::MAX);
         match d.reason {
-            Reason::Populate => pick(&mut g, &d, &[dog]),
+            Reason::ResolveObjectChoice => pick(&mut g, &d, &[dog]),
             Reason::Priority if g.state.rules.stack.is_empty() => break,
             Reason::Priority => Driver::pass(&mut g),
             _ => panic!("{d:?}"),

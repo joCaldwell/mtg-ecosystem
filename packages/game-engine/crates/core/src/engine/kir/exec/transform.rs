@@ -20,6 +20,7 @@ impl RulesTxn {
         };
         let definition = self.definition(entry.source.card)?;
         Ok(object.present_on_battlefield()
+            && !object.face_down
             && definition.transforms()
             && object.transforms == entry.source_transforms
             && definition.face(object.face().other()).is_some_and(|face| {
@@ -30,7 +31,7 @@ impl RulesTxn {
             }))
     }
 
-    pub(in crate::engine) fn kernel_transform_source(
+    pub(in crate::engine) fn kernel_change_source_face(
         &mut self,
         frame: Resolving,
         source_block: u32,
@@ -41,7 +42,10 @@ impl RulesTxn {
             self.commit_batch(
                 self.instruction_cause(&frame, source_block)?,
                 EventGroup::Occurrence {
-                    proposed: ProposedEvent::Transform { object },
+                    proposed: ProposedEvent::ChangeFace {
+                        object,
+                        change: mtg_contracts::kir::FaceChange::OtherPrintedFace,
+                    },
                 },
             )?;
         }

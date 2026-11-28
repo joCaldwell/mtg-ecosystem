@@ -304,7 +304,7 @@ fn real_state_wire_hash_and_owned_search_export_stay_complete_after_sharing() {
         };
         let response = match &request {
             Decision {
-                reason: Reason::Mulligan { .. },
+                reason: Reason::OpeningHand { .. },
                 ..
             } => request.select(Candidate::Flag { flag: Flag::Keep }),
             Decision {
@@ -579,7 +579,7 @@ fn reflexive_history_real_legal_firstwrites_keep_parent_siblings_and_partition_o
             Advance::Suspended { .. } => (),
             Advance::AwaitingDecision(request) => match request {
                 Decision {
-                    reason: Reason::Mulligan { .. },
+                    reason: Reason::OpeningHand { .. },
                     ..
                 } => {
                     root.respond(

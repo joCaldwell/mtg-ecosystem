@@ -15,7 +15,7 @@ export function LiveOpening({ draft, request, labels, enabled, onIntent }: {
   readonly onIntent: (intent: DecisionIntent) => void;
 }) {
   if (!request) return <p>Waiting for your next permitted decision.</p>;
-  if (request.reason.reason !== 'mulligan' && request.reason.reason !== 'bottom_opening') {
+  if (request.reason.reason !== 'opening_hand' && request.reason.reason !== 'bottom_opening') {
     const surface = decisionSurface(request, labels);
     return <div role="status"><h3>Opening actions complete or unavailable</h3><p>This build supports keeping, taking mulligans and ordering opening cards only.</p>
       <p>{request.reason.reason === 'priority' || request.reason.reason === 'mana' ? 'The action menu and payment choices are not yet enabled in this build.'

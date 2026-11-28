@@ -413,8 +413,8 @@ impl SampleBuildWork {
                     // and this must change before they are promoted to it.
                     face_down: false,
                     deathtouch_damage: false,
-                    unearthed: false,
-                    spell_completion_haste: false,
+                    exile_on_leave: false,
+                    entry_haste: false,
                     id: object,
                     zone: row.zone,
                     controller,

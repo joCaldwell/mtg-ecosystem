@@ -1,7 +1,8 @@
-//! CR 109.5, 400.7, 608.2c/h, 701.22a-d. Looking and same-zone ordering
+//! CR 109.5, 400.7, 608.2c/h, 701.22a-d, 701.25a-d. Looking and same-zone ordering
 //! never create successor incarnations or a priority window.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_contracts::kir::LibraryPartitionDestination;
 
 impl RulesTxn {
     /// CR 111.6–8, 121.1, 704.5d–e: a tucked token or spell copy can stay
@@ -22,7 +23,7 @@ impl RulesTxn {
         amount: &Quantity,
     ) -> Result<Vec<ObjectId>, String> {
         if amount.is_negative() {
-            return Err("negative scry amount".into());
+            return Err("negative library prefix amount".into());
         }
         let mut looked = vec![];
         for (index, card) in self
@@ -34,12 +35,14 @@ impl RulesTxn {
             .flatten()
             .enumerate()
         {
-            if Quantity::from(i64::try_from(index).map_err(|_| "scry index limit")?) >= *amount {
+            if Quantity::from(i64::try_from(index).map_err(|_| "library prefix index limit")?)
+                >= *amount
+            {
                 break;
             }
-            let object = self.object_id(*card).ok_or("missing scry library card")?;
+            let object = self.object_id(*card).ok_or("missing library prefix card")?;
             if self.current(object)?.zone != (Zone::Library { owner: player }) {
-                return Err("scry library zone invariant".into());
+                return Err("library prefix zone invariant".into());
             }
             looked.push(object);
         }
@@ -155,123 +158,68 @@ impl RulesTxn {
         })
     }
 
-    /// CR 701.22a: put `top` back on top in order and `bottom` beneath the
-    /// rest of the library in order.
-    pub(super) fn apply_scry(
+    /// CR 701.22a-d, 701.25a-d: settle both parts of the private prefix.
+    pub(super) fn apply_library_partition(
         &mut self,
         player: PlayerId,
         looked: &[ObjectId],
         top: &[ObjectId],
-        bottom: &[ObjectId],
-    ) -> Result<EventFacts, String> {
-        let amount = Quantity::from(i64::try_from(looked.len()).map_err(|_| "scry limit")?);
-        // CR 701.22d: an empty library still scries, with nothing looked at.
-        if !self.is_live(player)
-            || (looked.is_empty() && !self.library_is_empty(player))
-            || self.library_prefix(player, &amount)? != looked
-        {
-            return Err("invalid scry prefix".into());
-        }
-        Self::library_partition(looked, [top, bottom])?;
-        if looked.is_empty() {
-            return Ok(EventFacts {
-                player: Some(player),
-                library: Some(LibraryChange {
-                    top: vec![],
-                    bottom: vec![],
-                    ..Default::default()
-                }),
-                ..Default::default()
-            });
-        }
-        let library = self
-            .rules_mut()
-            .libraries
-            .get_mut(&player)
-            .ok_or("missing scry library")?;
-        let rest = library.split_off(looked.len());
-        *library = top
-            .iter()
-            .map(|o| o.card)
-            .chain(rest)
-            .chain(bottom.iter().map(|o| o.card))
-            .collect();
-        let sequence = self.state.knowledge.visibility[player.0 as usize]
-            .own_knowledge
-            .len();
-        let action = OwnKnowledgeAction::Scry {
-            top: self.remembered(top, &format!("memory-{sequence}-top"))?,
-            bottom: self.remembered(bottom, &format!("memory-{sequence}-bottom"))?,
-        };
-        self.remember_library_action(player, action)?;
-        Ok(EventFacts {
-            player: Some(player),
-            library: Some(LibraryChange {
-                top: top.to_vec(),
-                bottom: bottom.to_vec(),
-                ..Default::default()
-            }),
-            ..Default::default()
-        })
-    }
-
-    /// CR 701.25a: move `graveyard` to its owner's graveyard and put `top`
-    /// back on top in order.
-    pub(super) fn apply_surveil(
-        &mut self,
-        player: PlayerId,
-        looked: &[ObjectId],
-        top: &[ObjectId],
-        graveyard: &[ObjectId],
+        selected: &[ObjectId],
+        destination: LibraryPartitionDestination,
         before: Option<&PreEventFacts>,
     ) -> Result<EventFacts, String> {
-        let amount = Quantity::from(i64::try_from(looked.len()).map_err(|_| "surveil limit")?);
-        // CR 701.25d: an empty library still surveils, with nothing looked at.
+        let amount =
+            Quantity::from(i64::try_from(looked.len()).map_err(|_| "library prefix limit")?);
         if !self.is_live(player)
             || (looked.is_empty() && !self.library_is_empty(player))
             || self.library_prefix(player, &amount)? != looked
         {
-            return Err("invalid surveil prefix".into());
+            return Err("invalid partitioned library prefix".into());
         }
-        Self::library_partition(looked, [top, graveyard])?;
-        if looked.is_empty() {
-            return Ok(EventFacts {
-                movements: vec![],
-                player: Some(player),
-                library: Some(LibraryChange {
-                    top: vec![],
-                    ..Default::default()
-                }),
-                ..Default::default()
-            });
+        Self::library_partition(looked, [top, selected])?;
+        let to_graveyard = destination == LibraryPartitionDestination::Graveyard;
+        let mut movements = vec![];
+        let bottom = if to_graveyard { &[][..] } else { selected };
+        if !looked.is_empty() {
+            let library = self
+                .rules_mut()
+                .libraries
+                .get_mut(&player)
+                .ok_or("missing partitioned library")?;
+            let rest = library.split_off(looked.len());
+            // Leave graveyard-bound cards just below the retained prefix
+            // until the zone changes remove their exact incarnations.
+            let departing = if to_graveyard { selected } else { &[][..] };
+            *library = top
+                .iter()
+                .chain(departing)
+                .map(|object| object.card)
+                .chain(rest)
+                .chain(bottom.iter().map(|object| object.card))
+                .collect();
+            if to_graveyard {
+                movements = self.move_library_cards_to_graveyard(player, departing, before)?;
+            }
+            let sequence = self.state.knowledge.visibility[player.0 as usize]
+                .own_knowledge
+                .len();
+            let top = self.remembered(top, &format!("memory-{sequence}-top"))?;
+            let action = if to_graveyard {
+                OwnKnowledgeAction::Surveil { top }
+            } else {
+                OwnKnowledgeAction::Scry {
+                    top,
+                    bottom: self.remembered(bottom, &format!("memory-{sequence}-bottom"))?,
+                }
+            };
+            self.remember_library_action(player, action)?;
         }
-        // Put the kept cards back on top first; the moved cards leave from
-        // wherever they are, which changes no other position.
-        let library = self
-            .rules_mut()
-            .libraries
-            .get_mut(&player)
-            .ok_or("missing surveil library")?;
-        let rest = library.split_off(looked.len());
-        *library = top
-            .iter()
-            .chain(graveyard)
-            .map(|o| o.card)
-            .chain(rest)
-            .collect();
-        let movements = self.move_library_cards_to_graveyard(player, graveyard, before)?;
-        let sequence = self.state.knowledge.visibility[player.0 as usize]
-            .own_knowledge
-            .len();
-        let action = OwnKnowledgeAction::Surveil {
-            top: self.remembered(top, &format!("memory-{sequence}-top"))?,
-        };
-        self.remember_library_action(player, action)?;
         Ok(EventFacts {
             movements,
             player: Some(player),
             library: Some(LibraryChange {
                 top: top.to_vec(),
+                bottom: bottom.to_vec(),
                 ..Default::default()
             }),
             ..Default::default()

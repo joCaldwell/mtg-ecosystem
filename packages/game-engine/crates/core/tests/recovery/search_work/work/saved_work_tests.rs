@@ -30,7 +30,7 @@ fn match_root() -> Game {
         }
         let response = match request {
             Decision {
-                reason: Reason::Mulligan { .. },
+                reason: Reason::OpeningHand { .. },
                 ..
             } => request.select(Candidate::Flag { flag: Flag::Keep }),
             Decision {

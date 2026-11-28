@@ -50,6 +50,13 @@ pub(super) struct EntryModifiers {
     pub(super) accepted: Option<bool>,
     pub(super) attached_to: Option<ObjectId>,
     pub(super) resolving_spell: Option<StackId>,
+    pub(super) effects: EntryEffects,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct EntryEffects {
+    pub(super) haste: bool,
+    pub(super) exile_on_leave: bool,
 }
 
 #[derive(Clone)]
@@ -100,8 +107,8 @@ impl RulesTxn {
             marked_damage: Quantity::zero(),
             attack_ready: false,
             deathtouch_damage: false,
-            unearthed: false,
-            spell_completion_haste: false,
+            exile_on_leave: modifiers.effects.exile_on_leave,
+            entry_haste: modifiers.effects.haste,
         }
     }
 

@@ -317,7 +317,7 @@ impl RulesTxn {
                     };
                     self.pick_flags(
                         player,
-                        Reason::Mulligan {
+                        Reason::OpeningHand {
                             mulligans_taken: n,
                             bottom_if_mulligan: n,
                         },

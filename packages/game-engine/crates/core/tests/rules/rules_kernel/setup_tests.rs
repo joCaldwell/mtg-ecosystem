@@ -15,7 +15,7 @@ fn take_round(g: &mut Game, take: bool) {
         assert!(matches!(
             r,
             Decision {
-                reason: Reason::Mulligan { .. },
+                reason: Reason::OpeningHand { .. },
                 ..
             }
         ));
@@ -154,7 +154,7 @@ fn declarations_wait_for_all_free_paid_and_max_mulligans_use_ordered_bottoms() {
             assert!(matches!(
                 r,
                 Decision {
-                    reason: Reason::Mulligan {
+                    reason: Reason::OpeningHand {
                         mulligans_taken: 1,
                         bottom_if_mulligan: 1,
                         ..

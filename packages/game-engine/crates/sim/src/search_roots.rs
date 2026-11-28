@@ -112,7 +112,7 @@ fn choose(catalog: &Catalog, case: &RootCase, observation: &Observation) -> Resu
     let d = request;
     Ok(match (&d.reason, &d.shape) {
         (
-            Reason::Mulligan {
+            Reason::OpeningHand {
                 mulligans_taken, ..
             },
             _,
