@@ -11,7 +11,7 @@ pub(super) struct ShieldMember {
     pub(super) object: ObjectId,
     pub(super) affected: PlayerId,
     pub(super) shield: EffectId,
-    pub(super) regenerate: Option<bool>,
+    pub(super) regenerate: bool,
 }
 
 pub(super) fn creates_shield(event: &ProposedEvent) -> bool {
@@ -99,7 +99,7 @@ impl RulesTxn {
             return Ok(vec![]);
         }
         let mut members = vec![];
-        for event in graveyard_group::GraveyardGroup::leaves(group)? {
+        for event in zone_change::ZoneChangeGroup::leaves(group)? {
             let Some(object) = destruction_object(event) else {
                 continue;
             };
@@ -131,19 +131,13 @@ impl RulesTxn {
                 GroupFinish::StateBased { .. } => false,
                 _ => return Err("unsupported regeneration producer".into()),
             };
-            let owner = self.state.rules.cards[&object.card].owner;
-            let anger = self.anger_replaces_death(object, Zone::Graveyard { owner });
+            // CR 616.1g: regeneration replaces destruction before any
+            // replacement of the contained zone change can apply.
             members.push(ShieldMember {
                 object,
                 shield: *shield,
                 affected: current.controller,
-                regenerate: if forbidden {
-                    Some(false)
-                } else if anger {
-                    None
-                } else {
-                    Some(true)
-                },
+                regenerate: !forbidden,
             });
         }
         Ok(members)
@@ -171,10 +165,7 @@ impl RulesTxn {
             .iter()
             .find(|m| m.object == object && m.shield == shield)
             .ok_or("regeneration requires its prepared destruction wave")?;
-        if !member
-            .regenerate
-            .ok_or("unresolved destruction replacement")?
-        {
+        if !member.regenerate {
             return Ok(None);
         }
         if !prior.is_some_and(|facts| {

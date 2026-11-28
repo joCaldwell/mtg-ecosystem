@@ -120,7 +120,7 @@ impl RulesTxn {
                     }
                 }
         ) || matches!(frame, Frame::CounterPlacement { transaction } if transaction.kernel.is_some())
-            || matches!(frame, Frame::GraveyardGroup { tx } if matches!(tx.finish, GroupFinish::Kernel { .. }))
+            || matches!(frame, Frame::ZoneChangeGroup { tx } if matches!(tx.finish, GroupFinish::Kernel { .. }))
         {
             return match frames.first_mut() {
                 Some(Frame::Resolve { frame }) => Some(frame),
@@ -130,7 +130,7 @@ impl RulesTxn {
 
         match frame {
             Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => Some(frame),
-            Frame::GraveyardGroup { tx } => tx.finish.frame_mut(),
+            Frame::ZoneChangeGroup { tx } => tx.finish.frame_mut(),
             Frame::CounterPlacement { transaction } => Some(&mut transaction.frame),
             Frame::DamageEffects { transaction } => match &mut transaction.continuation {
                 DamageContinuation::Instruction { frame } => Some(frame),
@@ -440,7 +440,7 @@ impl RulesTxn {
             _ => return Err("not removal instruction".into()),
         };
         if matches!(&event, ProposedEvent::DestroyPermanent { .. }) {
-            return self.complete_graveyard_group(
+            return self.complete_zone_change_group(
                 self.instruction_cause(&frame, block)?,
                 EventGroup::Occurrence { proposed: event },
                 GroupFinish::Instruction {
@@ -513,7 +513,7 @@ impl RulesTxn {
             return Err("optional target instruction invariant".into());
         };
         if self.object_target_legal(entry, slot as usize, target)? {
-            return self.complete_graveyard_group(
+            return self.complete_zone_change_group(
                 self.instruction_cause(&frame, block)?,
                 EventGroup::Occurrence {
                     proposed: ProposedEvent::DestroyPermanent { object: target },

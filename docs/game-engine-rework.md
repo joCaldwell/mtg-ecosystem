@@ -85,7 +85,7 @@ The signed analysis, with every derivation and selector, is `generated/architect
 
 ## Carried forward from the first audits
 
-- **E3 first cut.** Discard/cycle, sacrifice, mill, life changes and tap/untap publish canonical facets through one history boundary. Draw sequencing and replacement, life-gain and zone replacement generalization, and specialist damage retirement remain open.
+- **E3 migration.** Discard/cycle, sacrifice, mill, life changes, tap/untap and draws publish canonical facets through one history boundary. Draw count, life-gain and zone-change replacements settle before commit. Specialist damage and the remaining receipt consumers still use `EventOutcome`.
 
 Specific targets from the first engine audits, each assigned to the stage that owns it. Paths are under `packages/game-engine/crates/`.
 

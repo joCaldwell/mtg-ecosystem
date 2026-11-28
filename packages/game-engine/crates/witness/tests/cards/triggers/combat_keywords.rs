@@ -171,14 +171,33 @@ fn combat(
 /// 702.20b, 702.15e). Only the first gain matches Cat Collector.
 #[test]
 fn combat_actuals_publish_taps_and_one_lifelink_gain_per_source() {
+    check_combat_actuals(false);
+}
+
+#[test]
+fn life_gain_quantity_replacement_applies_to_each_lifelink_source() {
+    check_combat_actuals(true);
+}
+
+fn check_combat_actuals(doubled: bool) {
+    let mut catalog = catalog_with(compiled(&[SPEAKER_OF_THE_HEAVENS, CAT_COLLECTOR], false));
+    if doubled {
+        crate::replacements::add_quantity_fixture(
+            &mut catalog,
+            mtg_contracts::kir::QuantityEvent::GainLife,
+            QuantityModification::Multiply {
+                factor: Quantity::from(2),
+            },
+        );
+    }
     let prepared = prepare(
-        board_with(
-            compiled(&[SPEAKER_OF_THE_HEAVENS, CAT_COLLECTOR], false),
-            TurnStep::BeginningCombat,
-        )
-        .permanent_or_hand("Speaker of the Heavens", 0, 0, false)
-        .permanent_or_hand("Vampire Nighthawk", 0, 0, false)
-        .permanent_or_hand("Cat Collector", 0, 0, false),
+        Board::new(catalog, "e3-lifelink-replacement")
+            .step(TurnStep::BeginningCombat)
+            .seats(2)
+            .permanent_or_hand("Speaker of the Heavens", 0, 0, false)
+            .permanent_or_hand("Vampire Nighthawk", 0, 0, false)
+            .permanent_or_hand("Cat Collector", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false),
     );
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let player = PlayerId(0);
@@ -218,13 +237,20 @@ fn combat_actuals_publish_taps_and_one_lifelink_gain_per_source() {
     };
     assert_eq!(first.group, second.group);
     assert!(first.group.is_some());
+    let factor = if doubled { 2 } else { 1 };
+    for member in [first, second] {
+        assert_eq!(
+            member.lineage.as_ref().map(|l| l.applied.len()),
+            doubled.then_some(1)
+        );
+    }
     assert_eq!(
         (
             speaker_gain.player,
             speaker_gain.source,
             speaker_gain.amount()
         ),
-        (player, Some(speaker), 1.into())
+        (player, Some(speaker), factor.into())
     );
     assert_eq!(
         (
@@ -232,7 +258,7 @@ fn combat_actuals_publish_taps_and_one_lifelink_gain_per_source() {
             nighthawk_gain.source,
             nighthawk_gain.amount()
         ),
-        (player, Some(nighthawk), 2.into())
+        (player, Some(nighthawk), (2 * factor).into())
     );
     let ledger = journal
         .ledger
@@ -240,7 +266,10 @@ fn combat_actuals_publish_taps_and_one_lifelink_gain_per_source() {
         .iter()
         .find(|row| row.seat == player)
         .unwrap();
-    assert_eq!((ledger.life_gains, &ledger.life_gained), (2, &3.into()));
+    assert_eq!(
+        (ledger.life_gains, &ledger.life_gained),
+        (2, &(3 * factor).into())
+    );
     assert_eq!(
         g.events()
             .iter()

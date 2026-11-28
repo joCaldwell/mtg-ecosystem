@@ -65,10 +65,9 @@ macro_rules! frame_walk {
                 Frame::Kernel { task: _ } => {}
                 // The replayed step's frame is its parent.
                 Frame::ReplacementOrder { order: _ } => {}
-                Frame::GraveyardGroup { tx } => match & $($mutability)? tx.finish {
+                Frame::ZoneChangeGroup { tx } => match & $($mutability)? tx.finish {
                     GroupFinish::Instruction { frame, result: _ } => visit($Held::Invocation(frame.stack_id)),
                     GroupFinish::Cleanup => {}
-                    GroupFinish::Payment { resume: _ } => {},
                     GroupFinish::Kernel { resume: _ } => {},
                     GroupFinish::StateBased {
                         resume: _,
@@ -136,7 +135,7 @@ macro_rules! frame_walk {
                         choices: _,
                         source_block: _,
                     } => visit($Held::Invocation(frame.stack_id)),
-                    CommanderContinuation::Draw { player: _ } => {}
+                    CommanderContinuation::Draw { .. } => {}
                     CommanderContinuation::StateBased { resume: _ } => {},
                     CommanderContinuation::StateBasedBatch {
                         remaining: _,
@@ -162,6 +161,7 @@ macro_rules! frame_walk {
                 }
                 | Frame::CleanupClear
                 | Frame::Draw
+                | Frame::TurnDraw { .. }
                 | Frame::BattlefieldEntry { entry: _ }
                 | Frame::Priority
                 | Frame::Transition
@@ -189,9 +189,9 @@ macro_rules! frame_parent {
             Self::ReplacementOrder { order } => Some(&$($mutable)? order.resume),
             Self::ManaSourceChoice { resume, .. } => Some(resume),
             Self::ManaAbility { activation } => Some(&$($mutable)? activation.resume),
-            Self::GraveyardGroup { tx } => match &$($mutable)? tx.finish {
+            Self::ZoneChangeGroup { tx } => match &$($mutable)? tx.finish {
                 GroupFinish::StateBased { resume, .. } => Some(resume),
-                GroupFinish::Payment { resume } | GroupFinish::Kernel { resume } => Some(resume),
+                GroupFinish::Kernel { resume } => Some(resume),
                 GroupFinish::Cleanup | GroupFinish::Instruction { .. } => None,
             },
             Self::CommanderReturn {
@@ -246,6 +246,7 @@ macro_rules! frame_parent {
             | Self::Discard { .. }
             | Self::CleanupClear
             | Self::Draw
+            | Self::TurnDraw { .. }
             | Self::Priority
             | Self::Transition
             | Self::EnterStep
@@ -311,7 +312,7 @@ impl Frame {
             | Frame::Targets { cast }
             | Frame::Mana { cast }
             | Frame::Payment { cast } => Some(cast),
-            Frame::GraveyardGroup { tx: _ }
+            Frame::ZoneChangeGroup { tx: _ }
             | Frame::ReplacementOrder { order: _ }
             | Frame::ManaSourceChoice {
                 player: _,
@@ -363,6 +364,7 @@ impl Frame {
                 changed: _,
             }
             | Frame::Draw
+            | Frame::TurnDraw { .. }
             | Frame::BattlefieldEntry { entry: _ }
             | Frame::Priority
             | Frame::Transition

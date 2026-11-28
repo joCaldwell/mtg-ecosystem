@@ -51,8 +51,8 @@ accepted-input replay with exact identity.
   reconciles control and zones, matches triggers and delayed watchers, and binds
   step results, in that order and with or without a listener; trace and views
   project afterwards. Creation, entry, movement, counters, discard, sacrifice,
-  mill, life changes and tap status use it. Draws and the specialist damage
-  transaction retain their receipt authorities.
+  mill, life changes, tap status and draws use it. The specialist damage
+  transaction retains its receipt authority.
   - *Origin and lineage.* The root is the cost of a spell, activation, mana
     ability, loyalty ability, resolution payment or entry, or else a resolving
     effect, turn-based, state-based, special action or other rule; it answers
@@ -75,7 +75,9 @@ accepted-input replay with exact identity.
     adds a predicate to the discard member (CR 702.29d). Milling publishes
     one action with its player and settled count, grouped with any card
     movements (CR 701.17). Life gain and loss both publish settled balances
-    (CR 119.2–10). Lifelink publishes one gain per source (CR 702.15e). Tap
+    (CR 119.2–10). Lifelink publishes one gain per source (CR 702.15e). A draw
+    instruction publishes its settled count, and each attempt publishes its
+    own completed, replaced or failed status (CR 121.2, 121.6). Tap
     status publishes changes including combat taps and regeneration. Entering
     tapped and removing a stun counter instead of untapping are separate events
     (CR 122.1d, 508.1f, 701.19a, 701.26).
@@ -85,15 +87,16 @@ accepted-input replay with exact identity.
     balances. Counter step results and migrated match witnesses come from the
     published members ([event witnesses](game-engine-board-mechanics.md#trigger-families-and-event-witnesses)).
     The reducer owns both the number and total amount of life gains and the
-    number of cycles. Draws still read their receipt and cause. The reducer
+    counts of cycles and completed draws. The reducer
     runs identically when nothing matches, in every trace mode, under
     `assert_recoverable`.
 - **Replacement before commit (E2 contract).** A replacement is proposed,
   matched, ordered, transformed and recomputed before one atomic commit; nothing
   is repaired after commit. `engine/replacement.rs` covers static token-creation
-  and counter-placement quantity replacements at every committing leaf:
+  and counter-placement quantity replacements:
   resolving placements and proliferate, entry counters, megamorph, loyalty
-  costs and every token creation. The proposed event stays the original fact,
+  costs and every token creation. The same quantity fold settles draw counts
+  and positive life gains. The proposed event stays the original fact,
   so instruction checks still validate it, and the live state is the common
   prior. [Battlefield entry](game-engine-board-mechanics.md#battlefield-entry-replacements)
   adds the prospective-entrant rules. Each step is one rule unit:
@@ -250,8 +253,13 @@ write. "Look at the top N, then put them back in any order" orders the clamped
 prefix, even one card (CR 701.20e); positions beyond it stay public. All of these
 finish before Commander SBAs; departure never redirects attempts.
 
-**Draw, discard and mill.** Counted draws are sequential unclamped attempts;
-each player finishes their draws before the next in APNAP order (CR 121.2c).
+**Draw, discard and mill.** A draw instruction settles count replacements
+before any individual attempt (CR 121.2a). The attempts run sequentially
+without clamping to library size. Each player finishes their draws before the
+next in APNAP order (CR 121.2c). A replacement can consume an attempt even
+from an empty library (CR 121.6). Only an unreplaced attempt from an empty
+library marks the player for a state-based loss, and only completed draws
+count toward draw history and triggers (CR 121.4, 704.5b).
 The discarding player chooses from their own hand; per-player choices occur in
 APNAP order, earlier choices staying private while others choose (CR 701.9a–b,
 101.4a). Random discard samples without replacement from the affected seat's

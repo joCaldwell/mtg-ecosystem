@@ -31,7 +31,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "e05c174f59d7b3cdf4d61507407bd218d416c871bde70c933c49fb30fb49f459",
+    "36b3cdbb58e88dda9738787a88071fc8e2b3257f34e46179bddaa1a18c3f1610",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1389,6 +1389,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_convoke(),
             saga_chapter(),
             suspended_commander_move(),
+            suspended_turn_draw(),
         ])
         .chain(suspended_replacement_order())
         .chain(mana_riders())
@@ -1401,6 +1402,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(kernel_choice_shapes())
         .chain(intervening_comparison_shapes())
         .chain([settled_action_shapes()])
+        .chain([zone_change_group_shape()])
         .chain([{
             let mut sample: Value =
                 serde_json::from_str(&mid_resolution().snapshot().unwrap()).unwrap();
@@ -1457,6 +1459,80 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     );
 }
 
+/// The turn draw saves the settled count before inspecting the top card.
+fn suspended_turn_draw() -> Game {
+    let mut catalog = FixtureCatalog::Base.get().clone();
+    let source = catalog
+        .definitions
+        .iter_mut()
+        .find(|definition| definition.name == "Grizzly Bears")
+        .unwrap();
+    source.source_labels = None;
+    source.static_abilities.push(StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: mtg_contracts::kir::StaticEffect::Rule {
+            rule: mtg_contracts::kir::StaticRule::ModifyQuantity {
+                event: mtg_contracts::kir::QuantityEvent::DrawCards {
+                    max_hand_size: Some(1),
+                },
+                change: mtg_contracts::QuantityModification::Add { amount: 1.into() },
+            },
+            condition: None,
+        },
+    });
+    source.capabilities = source.requirements();
+    let mut game = Game::with_trace(
+        Board::new(catalog, "snapshot-turn-draw")
+            .seats(2)
+            .step(TurnStep::Upkeep)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .libraries("Island", 4)
+            .prepare(),
+        TraceMode::Detailed,
+    );
+    for _ in 0..64 {
+        if let Frame::TurnDraw { player, remaining } = &game.state.rules.frame {
+            assert_eq!(*player, PlayerId(0));
+            assert_eq!(*remaining, 2.into());
+            return game;
+        }
+        match game.advance(Budget::new(1)) {
+            Advance::AwaitingDecision(_) => Driver::pass(&mut game),
+            Advance::Suspended { .. } => {}
+            stopped => panic!("turn draw stopped: {stopped:?}"),
+        }
+    }
+    panic!("expected a suspended turn draw instruction")
+}
+
+/// Fingerprint the retained proposal and its destruction shield.
+fn zone_change_group_shape() -> String {
+    let game = mid_resolution();
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let object = Driver::object(&game, 0);
+    let frame = serde_json::json!({
+        "stage": "zone_change_group",
+        "tx": {
+            "finish": {"completion": "kernel", "resume": FrameLink(0)},
+            "cause": BatchCause::StateBased,
+            "group": {
+                "group": "occurrence",
+                "proposed": ProposedEvent::DestroyPermanent { object },
+            },
+            "shields": [{
+                "object": object,
+                "affected": PlayerId(0),
+                "shield": EffectId(1),
+                "regenerate": true,
+            }],
+        },
+    });
+    let decoded: Frame = serde_json::from_value(frame.clone()).unwrap();
+    assert_eq!(frame, serde_json::to_value(decoded).unwrap());
+    sample["state"]["frame"] = frame;
+    serde_json::to_string(&sample).unwrap()
+}
+
 /// The bounded resolving outcome and detailed trace carry the same typed
 /// event receipts. Sample their shape without inventing a valid replay.
 fn settled_action_shapes() -> String {
@@ -1486,6 +1562,7 @@ fn settled_action_shapes() -> String {
             },
             from: hand,
             destination: graveyard,
+            redirect: None,
         }],
     };
     let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
@@ -1513,6 +1590,32 @@ fn settled_action_shapes() -> String {
             actual: EventOutcome::DestructionPrevented {
                 object,
                 replacement: Some(EffectId(1)),
+            },
+        },
+        Event::Committed {
+            proposed: ProposedEvent::DrawAttempt {
+                player,
+                to_command: false
+            },
+            actual: EventOutcome::NoMovement,
+        },
+        Event::Committed {
+            proposed: ProposedEvent::DestroyCreature { object },
+            actual: EventOutcome::Moved {
+                movement: MoveOutcome {
+                    previous: object,
+                    successor: ObjectId {
+                        incarnation: object.incarnation + 1,
+                        ..object
+                    },
+                    from: Zone::Battlefield,
+                    destination: Zone::Exile,
+                    redirect: Some(ZoneRedirect {
+                        proposed_destination: graveyard,
+                        destination: Zone::Exile,
+                        effect: Some(EffectId(1)),
+                    }),
+                },
             },
         },
     ]);

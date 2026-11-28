@@ -90,9 +90,6 @@ pub enum ProposedEvent {
     ReversePermanentMana {
         receipt: Box<PermanentManaUndo>,
     },
-    FinishLibraryShuffle {
-        player: PlayerId,
-    },
     DestroyPermanent {
         object: ObjectId,
     },
@@ -230,8 +227,16 @@ pub enum ProposedEvent {
         player: PlayerId,
         blocks: Vec<(ObjectId, ObjectId)>,
     },
-    FailedDraw {
+    /// CR 121.2a: settle the count before any of these draws are attempted.
+    DrawInstruction {
         player: PlayerId,
+        amount: Quantity,
+    },
+    /// CR 121.2, 121.4, 903.9b: attempt exactly one card draw.
+    DrawAttempt {
+        player: PlayerId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        to_command: bool,
     },
     ClearDamage,
     ConsumeDeathtouchWindow {
@@ -287,11 +292,22 @@ pub enum ProposedEvent {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ZoneRedirect {
+    pub proposed_destination: Zone,
+    pub destination: Zone,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<EffectId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MoveOutcome {
     pub previous: ObjectId,
     pub successor: ObjectId,
     pub from: Zone,
     pub destination: Zone,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect: Option<ZoneRedirect>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
@@ -477,9 +493,7 @@ pub enum EventOutcome {
         player: PlayerId,
         blocks: Vec<(ObjectId, ObjectId)>,
     },
-    DrawFailed {
-        player: PlayerId,
-    },
+    NoMovement,
     DeathtouchWindowConsumed {
         objects: Vec<ObjectId>,
     },
@@ -620,10 +634,6 @@ pub enum InstructionOutcome {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
-    GraveyardReplacementRevealed {
-        cause: BatchCause,
-        objects: Vec<ObjectId>,
-    },
     SpellCopied {
         cause: BatchCause,
         target: StackId,

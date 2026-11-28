@@ -7,23 +7,16 @@ impl RulesTxn {
         player: PlayerId,
         objects: &[ObjectId],
         before: Option<&PreEventFacts>,
-        replacement: Option<&BTreeMap<ObjectId, Zone>>,
     ) -> Result<Vec<MoveOutcome>, String> {
         let mut movements = Vec::with_capacity(objects.len());
         for object in objects {
             if self.current(*object)?.zone != (Zone::Library { owner: player }) {
                 return Err("library movement source invariant".into());
             }
-            let destination = replacement
-                .and_then(|proof| proof.get(object).copied())
-                .unwrap_or(Zone::Graveyard { owner: player });
-            if destination == (Zone::Library { owner: player }) {
-                continue;
-            }
             let actual = self.apply_occurrence_with_prior(
                 &ProposedEvent::Move {
                     object: *object,
-                    destination,
+                    destination: Zone::Graveyard { owner: player },
                 },
                 before,
             )?;
@@ -45,7 +38,6 @@ impl RulesTxn {
         count: &Quantity,
         cards: &[ObjectId],
         before: Option<&PreEventFacts>,
-        replacement: Option<&BTreeMap<ObjectId, Zone>>,
     ) -> Result<EventOutcome, String> {
         if !self.is_live(player)
             || count <= &Quantity::zero()
@@ -53,7 +45,7 @@ impl RulesTxn {
         {
             return Err("invalid mill prefix".into());
         }
-        let movements = self.move_library_cards_to_graveyard(player, cards, before, replacement)?;
+        let movements = self.move_library_cards_to_graveyard(player, cards, before)?;
         Ok(EventOutcome::ZoneAction {
             action: ZoneAction::Mill { player },
             movements,

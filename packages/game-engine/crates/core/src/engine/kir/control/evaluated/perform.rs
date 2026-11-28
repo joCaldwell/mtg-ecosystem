@@ -783,7 +783,7 @@ impl RulesTxn {
         let resume = self.save_frame(Frame::Kernel {
             task: Box::new(task),
         });
-        self.complete_graveyard_group(cause, group, GroupFinish::Kernel { resume })
+        self.complete_zone_change_group(cause, group, GroupFinish::Kernel { resume })
     }
 
     fn propose_kernel_move(

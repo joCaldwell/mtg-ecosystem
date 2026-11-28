@@ -46,6 +46,10 @@ once from a matching battlefield or graveyard set or the controller's hand size
 (CR 402.3, 608.2h). Protection from a color checks derived or last-known source
 colors for targeting, attachment, blocking and prevention. Commander combat
 history uses actual damage; drains credit simultaneous losses before SBAs.
+Each lifelink source proposes its own positive life gain. Life-gain quantity
+replacement settles that amount before it reaches the life balance or
+gain-history facets. A zero gain has no gain trigger or replacement (CR
+119.10, 702.15e).
 
 Replacement/prevention applies once per effect and member under
 affected-recipient choices and APNAP order (CR 616.1); the consumed prefix
@@ -78,14 +82,19 @@ Emblems and variable loyalty costs require separate lowering.
 **Removal.** Indestructible takes precedence over destruction. A regeneration
 shield protects one permanent incarnation until its next permitted destruction,
 zone change or cleanup; it taps the permanent, clears damage and removes it from
-combat (CR 701.19, 514.2), and the affected controller orders competing
-replacements. Exile, bounce, sacrifice, zero toughness, legend moves and
+combat (CR 701.19, 514.2). Exile, bounce, sacrifice, zero toughness, legend moves and
 departure stay distinct. Removal filters use all types (CR 205.2b), controllers
 and statuses; positive type lists are alternatives, exclusions reject any
 match, and sacrifice subtype lists are conjunctive. Compensation uses the exact
 target's last public appearance (tokens have mana value zero): its controller
 can create the printed token recipe or gain life equal to its power, negative
 as zero (CR 107.1b, 608.2h).
+
+The zone-change boundary evaluates destination replacements against the
+departing incarnation. Unearth and damage-marked exile redirects publish the
+proposed and settled destinations on the same movement. A competing
+regeneration shield replaces destruction before a replacement of the contained
+movement can apply (CR 614.1a, 616.1g, 701.19, 702.84a).
 
 **Returns.** Entry returns target at trigger placement; no legal target
 removes the trigger. One announced card from the controller's graveyard,

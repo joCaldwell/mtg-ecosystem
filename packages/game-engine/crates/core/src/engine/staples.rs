@@ -135,7 +135,7 @@ impl RulesTxn {
                 if frame.legal_targets.get(target_slot as usize) == Some(&true)
                     && self.is_battlefield_creature(target)?
                 {
-                    return self.complete_graveyard_group(
+                    return self.complete_zone_change_group(
                         self.instruction_cause(&frame, source_block)?,
                         EventGroup::Occurrence {
                             proposed: ProposedEvent::DestroyCreature { object: target },

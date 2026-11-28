@@ -164,6 +164,7 @@ fn row(seat: PlayerId) -> SeatDelta {
         life_gains: 0,
         life_gained: Quantity::zero(),
         cycles: 0,
+        draws: 0,
     }
 }
 
@@ -337,6 +338,7 @@ fn movement_retains_the_prior_row_with_or_without_a_listener() {
         to,
         successor: Some(successor),
         how,
+        redirect: None,
     }) = death.facet(FacetKind::Moved)
     else {
         panic!("a death is a movement")

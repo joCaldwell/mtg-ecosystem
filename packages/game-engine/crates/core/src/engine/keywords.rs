@@ -226,6 +226,7 @@ impl RulesTxn {
         actual: &[ActualDamage],
         // Assignment facts may predate control or grant changes.
         source_appearances: &BTreeMap<DamageId, ObjectBefore>,
+        gain_prior: &RulesTxn,
     ) -> Result<Vec<LifelinkGain>, String> {
         if source_appearances.len() != actual.len() {
             return Err("incomplete damage-time source appearances".into());
@@ -289,15 +290,14 @@ impl RulesTxn {
         }
         let mut results = vec![];
         for ((source, player), amount) in gains {
-            let life = &mut self.rules_mut().players[player.0 as usize].life;
-            let previous = life.clone();
-            life.add(&amount);
+            let application = gain_prior.replace_life_gain(player, Some(source), &amount)?;
+            let change = self.apply_life_gain(application)?;
             results.push(LifelinkGain {
                 source,
                 player,
-                amount,
-                previous,
-                current: life.clone(),
+                amount: change.amount(),
+                previous: change.previous,
+                current: change.current,
             });
         }
         Ok(results)

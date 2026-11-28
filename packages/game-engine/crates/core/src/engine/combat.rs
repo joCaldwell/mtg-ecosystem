@@ -922,7 +922,7 @@ impl RulesTxn {
                 let input = self.rules_mut().pending.take().ok_or("missing discard")?;
 
                 let objects = input.objects()?;
-                self.complete_graveyard_group(
+                self.complete_zone_change_group(
                     BatchCause::Cleanup,
                     EventGroup::Simultaneous {
                         occurrences: objects
@@ -1436,7 +1436,7 @@ impl RulesTxn {
             cleanup,
             changed: true,
         });
-        self.complete_graveyard_group(
+        self.complete_zone_change_group(
             BatchCause::StateBased,
             EventGroup::Simultaneous { occurrences },
             GroupFinish::StateBased {
