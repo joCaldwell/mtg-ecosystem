@@ -420,7 +420,8 @@ def compare(baseline, candidate):
         pool_deltas[pool] = delta
     guardrail_deltas = {}
     for key in ('kernel_cells', 'undeclared_or_decomposable_builtins', 'mirrored_shape_guards', 'routing_ladder_pairs',
-                'runtime_bridge_references', 'binder_dependent_definitions', 'binder_fields'):
+                'runtime_bridge_references', 'closed_group_node_references',
+                'binder_dependent_definitions', 'binder_fields'):
         old = before['guardrails'][key]['count']
         new = after['guardrails'][key]['count']
         if old is not None and new is not None:
@@ -533,6 +534,7 @@ def markdown(report):
                               ('Runtime bridge references', metrics['runtime_bridge_references']['count']),
                               *((family.replace('_', ' ').capitalize(), row['count'])
                                 for family, row in metrics['runtime_bridge_references']['families'].items()),
+                              ('Closed group node references', metrics['closed_group_node_references']['count']),
                               ('Binder-dependent definitions', display(metrics['binder_dependent_definitions']['count'])),
                               ('Binder fields', metrics['binder_fields']['count']),
                               *((f'Mechanic-named {group}', data['count'])
