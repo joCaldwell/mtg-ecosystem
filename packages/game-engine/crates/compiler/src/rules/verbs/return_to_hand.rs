@@ -107,7 +107,7 @@ pub(super) fn lower(
     {
         return Ok(Instruction::Kernel {
             node: kir::Node::ChooseObject {
-                from: SetExpr::battlefield(lower_filter(&selection.filter, cx.context)?),
+                from: SetExpr::battlefield(board_filter(&selection.filter, cx.context, false)?),
                 action: kir::ObjectChoiceAction::ReturnToOwnerHand,
             },
             source_block: cx.source_block,

@@ -154,7 +154,7 @@ impl Walk<'_, '_> {
                 self.audit_quantity(subtrahend)
             }
             Amount::OtherCastsManaValue { caster } if caster.is_you() => Ok(()),
-            amount => Self::audit_verb_amount(amount),
+            amount => self.audit_verb_amount(amount),
         }
     }
 
@@ -179,7 +179,7 @@ impl Walk<'_, '_> {
             } if self.evaluated_singleton(of) && filter.is_empty() => {
                 self.audit_evaluated_player(of)
             }
-            _ => Self::audit_verb_count(set),
+            _ => self.audit_verb_count(set),
         }
     }
 

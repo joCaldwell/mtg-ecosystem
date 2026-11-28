@@ -2549,3 +2549,37 @@ fn combat_keywords_lower_their_defining_triggers() {
         ));
     }
 }
+
+/// CR 109.1, 201.5: "other"/"another" excludes the source only when the
+/// archive resolves the mention to the source; a forged or missing referent
+/// is a located rejection, not a silent exclusion.
+#[test]
+fn source_exclusion_requires_the_archive_source_referent() {
+    const MOGG: &str = include_str!(
+        "../../../../tests/fixtures/phase1-r5/088a63d4-22d2-4061-8aef-2aa3fc348639.json"
+    );
+    const PILEDRIVER: &str = include_str!(
+        "../../../../tests/fixtures/phase1-r5/4d74d12b-1ffb-482f-8bac-635a8d4d32e9.json"
+    );
+    let archive = accepted_manifest(R5).unwrap();
+    for (raw, mention) in [
+        (MOGG, "/effects/0/steps/0/what/filter/other"),
+        (PILEDRIVER, "/effects/0/steps/0/forEach/other"),
+    ] {
+        assert!(lower(archive, raw).is_ok());
+        fn refs(row: &mut serde_json::Value) -> &mut Vec<serde_json::Value> {
+            row["resolution"]["faces"][0]["blocks"][1]["refs"]
+                .as_array_mut()
+                .unwrap()
+        }
+        let forged = changed(raw, |row| {
+            let entry = refs(row).iter_mut().find(|e| e["path"] == mention).unwrap();
+            entry["ref"] = json!({"ref":"event-object","role":"attacks"});
+        });
+        let dropped = changed(raw, |row| refs(row).retain(|e| e["path"] != mention));
+        for raw in [forged, dropped] {
+            let failure = lower(archive, &raw).unwrap_err();
+            assert_eq!(failure.reason, "ref:other:unproved:triggered", "{mention}");
+        }
+    }
+}

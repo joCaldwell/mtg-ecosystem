@@ -2,7 +2,9 @@
 use super::*;
 
 /// A signed P/T change until end of turn of a reviewed board set, the exact
-/// source or one announced creature: fixed, by announced X, or (CR 608.2h)
+/// source, one announced creature or the object a pronoun names (CR 608.2c:
+/// an announced target, the source, or the trigger's event object, such as
+/// "whenever this creature attacks, it gets ..."): fixed, by announced X, or (CR 608.2h)
 /// by a resolution count read once as the effect begins, either the
 /// sentence's bound X or "+1/+1 for each [filter]".
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -21,8 +23,13 @@ pub(super) fn lower(
         lower_reviewed_set(&what, cx.context)?
     } else if is_this_creature(&what) {
         kir::SetExpr::source()
-    } else if let Some(slot) = continuous::followup_target(cx, &what) {
-        SetExpr::target(slot)
+    } else if matches!(what, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
+        match antecedent::permanent(cx, &what)? {
+            Ref::Target { slot } => SetExpr::target(slot),
+            Ref::Source if cx.context != Context::Spell => SetExpr::source(),
+            object @ Ref::EventObject { .. } => SetExpr::One { object },
+            _ => return Err(operand("object", "pump:antecedent")),
+        }
     } else {
         kir::SetExpr::target(bind_creature_target(cx.program, cx.slots, &what)?)
     };
