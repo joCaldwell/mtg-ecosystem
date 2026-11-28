@@ -92,6 +92,14 @@ export type Candidate =
       color: Color;
     }
   | {
+      candidate: "creature_type";
+      kind: CreatureType;
+    }
+  | {
+      candidate: "mana_bundle";
+      symbols: Color[];
+    }
+  | {
       ability: ManaAbilityIdentity;
       candidate: "mana_ability";
     }
@@ -102,7 +110,14 @@ export type Candidate =
     }
   | {
       candidate: "modes";
+      /**
+       * Zero-based printed mode indices, with repeats.
+       */
+      chosen_modes?: number[];
       labels: string[];
+      /**
+       * Selection key within the modal declaration.
+       */
       mask: number;
     }
   | {
@@ -122,6 +137,13 @@ export type Candidate =
  * via the `definition` "Color".
  */
 export type Color = "W" | "U" | "B" | "R" | "G" | "C";
+/**
+ * A validated choice from CR 205.3m, serialized by its printed name.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "CreatureType".
+ */
+export type CreatureType = string;
 /**
  * The intrinsic ability for a basic land type, an index into this source's
  * printed mana abilities, or an index into the mana abilities battlefield
@@ -158,7 +180,7 @@ export type ExactQuantity = string;
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "HybridPayment".
  */
-export type HybridPayment = "pay_two_life" | Color;
+export type HybridPayment = "pay_two_life" | "pay_two_generic" | Color;
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "Flag".
@@ -187,6 +209,14 @@ export type Action =
   | {
       action: "cast_back_face";
       card: string;
+    }
+  | {
+      action: "cast_face_down";
+      card: string;
+    }
+  | {
+      action: "turn_face_up";
+      object: string;
     }
   | {
       action: "activate_mana";
@@ -243,6 +273,20 @@ export type Reason =
     }
   | {
       reason: "optional_effect";
+    }
+  | {
+      previous: [number, boolean][];
+      reason: "optional_resolution";
+    }
+  | {
+      reason: "attack_destination";
+    }
+  | {
+      /**
+       * @deprecated
+       * Deprecated. Use `attack_destination` for attack destination choices.
+       */
+      reason: "myriad_defender";
     }
   | {
       reason: "damage_effect";
@@ -330,6 +374,22 @@ export type Reason =
     }
   | {
       reason: "resolve_object_choice";
+    }
+  | {
+      reason: "choose_creature_type";
+    }
+  | {
+      reason: "search_split_battlefield";
+    }
+  | {
+      reason: "look_choose_hand";
+    }
+  | {
+      reason: "resolve_card_choice";
+    }
+  | {
+      reason: "replacement_order";
+      subject?: string | null;
     };
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -363,12 +423,17 @@ export type TargetDomain =
       };
     }
   | "blocking_battlefield_creature"
+  | {
+      graveyard_card: {
+        opponents_only: boolean;
+      };
+    }
   | "any_damage_target";
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "CardKind".
  */
-export type CardKind = "land" | "creature" | "instant" | "sorcery" | "enchantment" | "artifact";
+export type CardKind = "land" | "creature" | "instant" | "sorcery" | "enchantment" | "artifact" | "planeswalker";
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "CreaturePowerFilter".
@@ -381,6 +446,9 @@ export type CreaturePowerFilter =
   | {
       comparison: "at_most";
       value: ExactQuantity;
+    }
+  | {
+      comparison: "less_than_source";
     };
 /**
  * One conjunct of an object predicate. Card types, supertypes and subtypes
@@ -433,8 +501,17 @@ export type Atom =
       color: Color;
     }
   | {
+      atom: "source_chosen_color";
+    }
+  | {
+      atom: "source_chosen_creature_type";
+    }
+  | {
       atom: "controlled_by";
       player: PlayerExpr;
+    }
+  | {
+      atom: "controller_took_source_combat_damage";
     }
   | {
       atom: "owned_by";
@@ -480,6 +557,12 @@ export type Atom =
       atom: "mana_value";
       cmp: Cmp;
       value: Amount;
+    }
+  | {
+      atom: "counters";
+      cmp: Cmp;
+      counter: CounterKind | null;
+      value: ExactQuantity;
     }
   | {
       atom: "is";
@@ -555,6 +638,10 @@ export type Ref =
       step: number;
     }
   | {
+      ref: "cost_result";
+      role: StepRole;
+    }
+  | {
       id: number;
       ref: "bound_var";
     }
@@ -564,6 +651,12 @@ export type Ref =
     }
   | {
       ref: "announced_x";
+    }
+  | {
+      ref: "event_amount";
+    }
+  | {
+      ref: "event_stack_object";
     };
 /**
  * Whose "you" a controller reference means (CR 109.5). The role is fixed by
@@ -589,16 +682,19 @@ export type ControllerRole =
  * via the `definition` "EventObjectRole".
  */
 export type EventObjectRole =
-  | "entered"
-  | "died"
-  | "dealt_damage"
-  | "damaged"
-  | "cast_spell"
-  | "tapped_for_mana"
-  | "attacked"
-  | "blocked"
-  | "sacrificed"
-  | "left_battlefield";
+  | (
+      | "entered"
+      | "died"
+      | "dealt_damage"
+      | "damaged"
+      | "cast_spell"
+      | "tapped_for_mana"
+      | "attacked"
+      | "blocked"
+      | "sacrificed"
+      | "left_battlefield"
+    )
+  | "blocker";
 /**
  * The player an event reference names.
  *
@@ -655,7 +751,8 @@ export type KeywordAbility =
   | "shadow"
   | "horsemanship"
   | "fear"
-  | "skulk";
+  | "skulk"
+  | "flanking";
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "Cmp".
@@ -677,6 +774,11 @@ export type Amount =
   | {
       amount: "count";
       set: SetExpr;
+    }
+  | {
+      amount: "count_chosen_creature_type";
+      set: SetExpr;
+      var: number;
     }
   | {
       amount: "stat_of";
@@ -703,8 +805,45 @@ export type Amount =
       player: PlayerExpr;
     }
   | {
+      amount: "counters_on";
+      counter: CounterKind | null;
+      object: Ref;
+    }
+  | {
+      amount: "blockers_of";
+      beyond: number;
+      object: Ref;
+    }
+  | {
+      amount: "opponents_attacked";
+    }
+  | {
       amount: "other_casts_mana_value";
       caster: PlayerExpr;
+    }
+  | {
+      amount: "sum";
+      terms: Amount[];
+    }
+  | {
+      amount: "difference";
+      minuend: Amount;
+      subtrahend: Amount;
+    }
+  | {
+      amount: "half";
+      of: Amount;
+      round_up?: boolean;
+    }
+  | {
+      amount: "total";
+      set: SetExpr;
+      stat: Stat;
+    }
+  | {
+      amount: "distinct";
+      characteristic: DistinctCharacteristic;
+      set: SetExpr;
     };
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -723,6 +862,30 @@ export type SetExpr =
   | {
       pool: Ref;
       set: "pool";
+    }
+  | {
+      set: "targets";
+      slots: number[];
+    }
+  | {
+      set: "live_result";
+      step: number;
+      zone: ResultZone;
+    }
+  | {
+      except?: number | null;
+      filter: Pred;
+      set: "revealed";
+      var: number;
+    }
+  | {
+      /**
+       * The destination recorded by the action, even if the object later left it.
+       */
+      destination?: ZoneExpr | null;
+      filter: Pred;
+      set: "result";
+      step: number;
     };
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -754,10 +917,52 @@ export type ZoneExpr =
       zone: "stack";
     };
 /**
+ * The public destination whose exact successor a later instruction names.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ResultZone".
+ */
+export type ResultZone = "battlefield" | "exile";
+/**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "Stat".
  */
 export type Stat = "power" | "toughness" | "mana_value";
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "CounterKind".
+ */
+export type CounterKind =
+  | {
+      counter: "plus_one_plus_one";
+    }
+  | {
+      counter: "loyalty";
+    }
+  | {
+      counter: "minus_one_minus_one";
+    }
+  | {
+      counter: "keyword";
+      keyword: KeywordAbility;
+    }
+  | {
+      counter: "stun";
+    }
+  | {
+      counter: "lore";
+    }
+  | {
+      counter: "named";
+      name: string;
+    };
+/**
+ * The characteristic an [`Amount::Distinct`] counts the values of.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "DistinctCharacteristic".
+ */
+export type DistinctCharacteristic = "card_type" | "basic_land_type" | "color";
 /**
  * A conjunction of atoms. The empty predicate admits every object of the
  * zone it is evaluated in.
@@ -847,6 +1052,11 @@ export type Shape =
       total: ExactQuantity;
     }
   | {
+      groups: CombatDistribution[];
+      lethal: CombatLethal[];
+      shape: "combat_distribute";
+    }
+  | {
       max: ExactQuantity | null;
       min: ExactQuantity;
       shape: "number";
@@ -902,6 +1112,64 @@ export type SlotRole =
   | {
       index: number;
       role: "hybrid_symbol";
+    };
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ManaSpendRestriction".
+ */
+export type ManaSpendRestriction =
+  | (
+      | "activated_ability"
+      | "artifact_spell_or_artifact_ability"
+      | "artifact_ability"
+      | "colorless_spell"
+      | "colorless_eldrazi_spell_or_ability"
+      | "legendary_spell_uncounterable"
+      | "instant_or_sorcery_uncounterable"
+      | "colorless_spell_or_activated_ability"
+      | "creature_spell_or_battlefield_creature_ability"
+    )
+  | {
+      spell_type: {
+        kind: CardKind;
+      };
+    }
+  | {
+      spell_subtypes: {
+        /**
+         * @minItems 3
+         * @maxItems 3
+         */
+        any_of: [ManaSpellSubtype, ManaSpellSubtype, ManaSpellSubtype];
+      };
+    }
+  | {
+      creature_type: {
+        ability_sources: boolean;
+        on_spend?: ManaSpendRider | null;
+        selection: CreatureTypeSpend;
+      };
+    };
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ManaSpellSubtype".
+ */
+export type ManaSpellSubtype = "dwarf" | "equipment" | "saga";
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ManaSpendRider".
+ */
+export type ManaSpendRider = "uncounterable_spell";
+/**
+ * The checked link in printed abilities and the bound value in produced mana.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "CreatureTypeSpend".
+ */
+export type CreatureTypeSpend =
+  | ("source_choice" | "unchosen")
+  | {
+      chosen: CreatureType;
     };
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -997,11 +1265,13 @@ export type VisibleEffect =
     }
   | {
       effect: "set_characteristics";
-      expires_in_cleanup_of_turn: number;
+      expires_at_controller_next_turn: boolean;
+      expires_in_cleanup_of_turn: number | null;
       handle: string;
       origin: VisibleEffectSource;
       targets: VisibleTarget[];
       values: CharacteristicSet;
+      while_source_remains: boolean;
     }
   | {
       effect: "modify_power_toughness";
@@ -1013,10 +1283,16 @@ export type VisibleEffect =
       toughness: ExactQuantity;
     }
   | {
-      effect: "prevent_combat_damage";
+      by_filter?: Pred | null;
+      by_object?: VisibleTarget | null;
+      effect: "prevent_damage";
       expires_in_cleanup_of_turn: number;
       handle: string;
+      kind: DamageKindFilter;
       origin: VisibleEffectSource;
+      remaining?: ExactQuantity | null;
+      to_object?: VisibleTarget | null;
+      to_player?: number | null;
     }
   | {
       count: ExactQuantity;
@@ -1055,30 +1331,129 @@ export type CombatRequirement =
       | "cant_be_blocked"
       | "can_block_only_flying"
       | "attack_each_combat"
+      | "assign_combat_damage_with_toughness"
+      | "unlimited_blocks"
     )
+  | {
+      additional_blocks: number;
+    }
   | "attack_as_though_no_defender";
 /**
- * CR 712.8a,d-f and 715.4: a two-part card has its front (or normal)
- * characteristics until its back face (or Adventure) is chosen for the
- * stack or battlefield, or the permanent transforms.
- *
  * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "CardFace".
+ * via the `definition` "Change".
  */
-export type CardFace = "front" | "back";
+export type Change =
+  | {
+      change: "power_toughness";
+      power: Amount;
+      toughness: Amount;
+    }
+  | {
+      change: "power_toughness_x";
+      power: PumpDelta;
+      toughness: PumpDelta;
+    }
+  | {
+      change: "set_power_toughness";
+      power: Amount;
+      toughness: Amount;
+    }
+  | {
+      change: "add_keywords";
+      keywords: KeywordAbility[];
+    }
+  | {
+      change: "remove_keywords";
+      keywords: KeywordAbility[];
+    }
+  | {
+      change: "remove_all_abilities";
+      except_own_grants: boolean;
+    }
+  | {
+      change: "forbid_keywords";
+      keywords: KeywordAbility[];
+    }
+  | {
+      abilities: ManaAbility[];
+      change: "add_mana_abilities";
+    }
+  | {
+      change: "set_colors";
+      colors: Color[];
+    }
+  | {
+      change: "add_types";
+      kinds: CardKind[];
+    }
+  | {
+      change: "add_creature_subtypes";
+      subtypes: string[];
+    }
+  | {
+      change: "set_card_types";
+      kinds: CardKind[];
+    }
+  | {
+      change: "remove_card_types";
+      kinds: CardKind[];
+    }
+  | {
+      change: "set_creature_subtypes";
+      subtypes: string[];
+    }
+  | {
+      change: "set_land_subtypes";
+      subtypes: string[];
+    }
+  | {
+      change: "all_creature_types";
+    }
+  | {
+      change: "controller";
+      player: PlayerExpr;
+    };
 /**
- * How the two printed parts of one physical card relate (CR 712, 715).
- * <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
- *
  * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "FaceLayout".
+ * via the `definition` "PumpDelta".
  */
-export type FaceLayout = "single" | "modal_double_faced" | "transforming" | "adventurer";
+export type PumpDelta =
+  | {
+      delta: "fixed";
+      value: ExactQuantity;
+    }
+  | {
+      delta: "x";
+      negative: boolean;
+    }
+  | {
+      amount: Amount;
+      delta: "counted";
+      negative: boolean;
+    };
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ChosenCostFilter".
+ */
+export type ChosenCostFilter =
+  | ("any" | "artifact_or_creature")
+  | {
+      type: CardKind;
+    }
+  | {
+      subtype: string;
+    };
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "Cond".
  */
 export type Cond =
+  | {
+      cmp: Cmp;
+      cond: "turn_history";
+      fact: TurnFact;
+      value: ExactQuantity;
+    }
   | {
       cmp: Cmp;
       cond: "compare";
@@ -1115,12 +1490,83 @@ export type Cond =
       kind: CardKind;
     }
   | {
+      cond: "event_opponent_controls_more";
+      kind: CardKind;
+    }
+  | {
+      cmp: Cmp;
+      cond: "controller_creature_total_power";
+      value: ExactQuantity;
+    }
+  | {
+      cond: "controlled_since_last_upkeep";
+    }
+  | {
+      cmp: Cmp;
+      cond: "measured";
+      measure: Measure;
+      value: ExactQuantity;
+    }
+  | {
       cond: "not";
       condition: Cond;
     }
   | {
       cond: "all";
       conditions: Cond[];
+    };
+/**
+ * Exact measurements from the current turn (CR 601.2i, 508.1, 700.4).
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "TurnFact".
+ */
+export type TurnFact =
+  | (
+      | "attacked"
+      | "creature_died"
+      | "creature_died_under_your_control"
+      | "permanent_left_under_your_control"
+      | "spells_cast"
+      | "noncreature_spells_cast"
+      | "spells_cast_from_hand"
+      | "spells_cast_from_graveyard"
+      | "abilities_activated_from_graveyard"
+      | "cards_drawn"
+      | "life_gained"
+      | "artifacts_entered_under_your_control"
+      | "creatures_entered_under_your_control"
+      | "creatures_entered_under_opponents_control"
+      | "nonland_permanents_entered_under_your_control"
+    )
+  | "tokens_created"
+  | "instant_or_sorcery_spells_cast";
+/**
+ * A measurement read only as an activation begins (CR 602.5); its
+ * filters name no controller and contain only
+ * [`ActivationCondition::of`]'s admitted atoms.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "Measure".
+ */
+export type Measure =
+  | {
+      filter: Pred;
+      measure: "opponent_controls";
+    }
+  | {
+      filter: Pred;
+      measure: "shared_name";
+    }
+  | {
+      measure: "life_above_starting";
+    }
+  | {
+      filter: Pred;
+      measure: "total_power";
+    }
+  | {
+      measure: "source_entered_this_turn";
     };
 /**
  * CR 106.1, 106.4: the mana one resolving mana ability adds.
@@ -1134,7 +1580,21 @@ export type ManaProduction =
       symbols: Color[];
     }
   | {
+      color: Color;
+      factor: ExactQuantity;
+      filter: Pred;
+      mana: "counted";
+      zone: ZoneExpr;
+    }
+  | {
+      mana: "bundles";
+      options: Color[][];
+    }
+  | {
       mana: "any_color";
+    }
+  | {
+      mana: "source_chosen_color";
     }
   | {
       mana: "commander_color";
@@ -1145,9 +1605,18 @@ export type ManaProduction =
       mana: "choose";
     }
   | {
+      mana: "choose_devotion";
+    }
+  | {
       colors_only: boolean;
       controller: ManaLandController;
       mana: "lands_could_produce";
+    }
+  | {
+      condition: ManaReplacementCondition;
+      mana: "instead";
+      original: ManaProduction;
+      replacement: ManaProduction;
     };
 /**
  * Whose lands a "could produce" ability inspects, relative to the mana
@@ -1157,6 +1626,18 @@ export type ManaProduction =
  * via the `definition` "ManaLandController".
  */
 export type ManaLandController = "you" | "opponents";
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ManaReplacementCondition".
+ */
+export type ManaReplacementCondition =
+  | {
+      condition: Cond;
+      test: "controlled";
+    }
+  | {
+      test: "land_played_this_turn";
+    };
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "ManaActivationRestriction".
@@ -1206,6 +1687,21 @@ export type Node =
       };
     }
   | {
+      choose_creature_type: {
+        body: Node;
+        chooser: PlayerExpr;
+        var: number;
+      };
+    }
+  | {
+      reveal_top: {
+        body: Node;
+        count: number;
+        player: PlayerExpr;
+        var: number;
+      };
+    }
+  | {
       choose_object: {
         action: ObjectChoiceAction;
         from: SetExpr;
@@ -1215,12 +1711,19 @@ export type Node =
       tap_targets: {
         count: number;
         tap: boolean;
+        variable?: VariableTargetCount | null;
       };
     }
   | {
       remove_targets: {
         count: number;
         removal: GroupRemoval;
+        variable?: VariableTargetCount | null;
+      };
+    }
+  | {
+      sacrifice_for_tapped_return: {
+        count: number;
       };
     }
   | {
@@ -1325,6 +1828,10 @@ export type Verb =
       verb: "put_counters";
     }
   | {
+      from: Ref;
+      verb: "remove_lore_counter";
+    }
+  | {
       controller: PlayerExpr;
       count: Amount;
       /**
@@ -1340,7 +1847,10 @@ export type Verb =
       verb: "mill";
     }
   | {
-      amount: Amount;
+      /**
+       * Omitting the count discards the entire hand without a choice.
+       */
+      amount?: Amount | null;
       player: PlayerExpr;
       random?: boolean;
       verb: "discard";
@@ -1348,6 +1858,11 @@ export type Verb =
   | {
       count: Amount;
       filter: Pred;
+      /**
+       * CR 608.2h: only the highest-power members of each chooser's
+       * controlled set are eligible, including every tied member.
+       */
+      greatest_power?: boolean;
       player: PlayerExpr;
       verb: "sacrifice";
     }
@@ -1378,6 +1893,11 @@ export type Verb =
       what: SetExpr;
     }
   | {
+      amount: Amount;
+      player: PlayerExpr;
+      verb: "additional_land_plays";
+    }
+  | {
       to: Ref;
       verb: "attach";
       what: Ref;
@@ -1396,7 +1916,16 @@ export type Verb =
       verb: "restrict_combat";
     }
   | {
+      prevention: ResolvedPrevention;
+      until: Until;
+      verb: "prevent_damage";
+    }
+  | {
       verb: "return_captured_exile";
+    }
+  | {
+      to: CapturedPermanentDestination;
+      verb: "move_captured_permanent";
     }
   | {
       event: DelayedEvent;
@@ -1427,6 +1956,12 @@ export type Verb =
       amount: Amount;
       player: PlayerExpr;
       verb: "reorder_library_top";
+    }
+  | {
+      amount: Amount;
+      player: PlayerExpr;
+      selection?: LookSelection;
+      verb: "look_choose_hand";
     }
   | {
       amount: Amount;
@@ -1491,6 +2026,12 @@ export type Destination =
       to: "owner_library_bottom";
     }
   | {
+      to: "owner_library_shuffled";
+    }
+  | {
+      to: "one_tapped_rest_owner_hand";
+    }
+  | {
       to: "owner_graveyard";
     }
   | {
@@ -1505,21 +2046,6 @@ export type Destination =
  * via the `definition` "PlayerCounterKind".
  */
 export type PlayerCounterKind = "poison" | "energy";
-/**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "CounterKind".
- */
-export type CounterKind =
-  | {
-      counter: "plus_one_plus_one";
-    }
-  | {
-      counter: "minus_one_minus_one";
-    }
-  | {
-      counter: "named";
-      name: string;
-    };
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "TokenSpec".
@@ -1554,81 +2080,33 @@ export type ManaSpec =
       mana: "any_combination";
     };
 /**
+ * The zone of its chooser that a [`SearchSpec`] selects from (CR 400.1).
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "SelectionZone".
+ */
+export type SelectionZone = "library" | "hand" | "graveyard";
+/**
+ * Additional criteria for the cards found in one hidden library search
+ * (CR 608.2c, 701.23a–b, 701.23h).
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "SearchGroup".
+ */
+export type SearchGroup =
+  | "different_names"
+  | {
+      separate: {
+        slots: Pred[];
+      };
+    };
+/**
  * How long a continuous effect lasts (CR 611.2a-b).
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "Until".
  */
 export type Until = "end_of_combat" | "end_of_turn" | "controller_next_turn" | "source_leaves" | "indefinite";
-/**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "Change".
- */
-export type Change =
-  | {
-      change: "power_toughness";
-      power: Amount;
-      toughness: Amount;
-    }
-  | {
-      change: "power_toughness_x";
-      power: PumpDelta;
-      toughness: PumpDelta;
-    }
-  | {
-      change: "set_power_toughness";
-      power: Amount;
-      toughness: Amount;
-    }
-  | {
-      change: "add_keywords";
-      keywords: KeywordAbility[];
-    }
-  | {
-      change: "remove_keywords";
-      keywords: KeywordAbility[];
-    }
-  | {
-      abilities: ManaAbility[];
-      change: "add_mana_abilities";
-    }
-  | {
-      change: "set_colors";
-      colors: Color[];
-    }
-  | {
-      change: "add_types";
-      kinds: CardKind[];
-    }
-  | {
-      change: "add_creature_subtypes";
-      subtypes: string[];
-    }
-  | {
-      change: "all_creature_types";
-    }
-  | {
-      change: "controller";
-      player: PlayerExpr;
-    };
-/**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "PumpDelta".
- */
-export type PumpDelta =
-  | {
-      delta: "fixed";
-      value: ExactQuantity;
-    }
-  | {
-      delta: "x";
-      negative: boolean;
-    }
-  | {
-      amount: Amount;
-      delta: "counted";
-      negative: boolean;
-    };
 /**
  * CR 613.1: the layer a continuous change applies in.
  *
@@ -1656,6 +2134,50 @@ export type CombatProhibitionScope2 =
       scope: "creatures_without_flying";
     };
 /**
+ * CR 609.7a, 611.2c: the sources whose damage a resolved prevention
+ * prevents. `One` is an announced object, bound at resolution; `Matching`
+ * is read from the damage source when the damage would be dealt, since
+ * prevention modifies no characteristics.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "PreventionSources".
+ */
+export type PreventionSources =
+  | {
+      object: Ref;
+      sources: "one";
+    }
+  | {
+      filter: Pred;
+      sources: "matching";
+    };
+/**
+ * CR 120.2, 510.2: the damage a damage rule or prevention effect watches.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "DamageKindFilter".
+ */
+export type DamageKindFilter = "all" | "combat" | "noncombat";
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "PreventionShield".
+ */
+export type PreventionShield =
+  | {
+      shield: "all";
+    }
+  | {
+      amount: ExactQuantity;
+      shield: "next";
+    };
+/**
+ * CR 400.3: a permanent going to a hand goes to its owner's hand.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "CapturedPermanentDestination".
+ */
+export type CapturedPermanentDestination = "exile" | "owners_hand";
+/**
  * CR 603.7: when a delayed triggered ability triggers.
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -1681,7 +2203,7 @@ export type DelayedEvent =
       of: PlayerExpr;
     }
   | {
-      at: "end_of_combat";
+      at: "next_end_step_after_unearth";
     }
   | {
       at: "event";
@@ -1706,6 +2228,11 @@ export type TriggerCondition = {
      */
     once_each_turn?: boolean;
     pattern: EventPattern;
+    /**
+     * "[Event] during your turn": the event occurs while the ability's
+     * controller is the active player (CR 102.1, 500.1).
+     */
+    your_turn?: boolean;
   };
 };
 /**
@@ -1715,6 +2242,10 @@ export type TriggerCondition = {
  * via the `definition` "EventPattern".
  */
 export type EventPattern =
+  | {
+      event: "saga_chapter";
+      number: number;
+    }
   | {
       event: "enters";
       object: Pred;
@@ -1728,8 +2259,24 @@ export type EventPattern =
       object: Pred;
     }
   | {
+      event: "turned_face_up";
+      object: Pred;
+    }
+  | {
       attacker: Pred;
       event: "attacks";
+    }
+  | {
+      attacker: Pred;
+      event: "attacks_alone";
+    }
+  | {
+      attacker: Pred;
+      event: "attacks_with_greater_power";
+    }
+  | {
+      attacker: Pred;
+      event: "attacks_player_with_most_life";
     }
   | {
       attacker: Pred;
@@ -1740,6 +2287,11 @@ export type EventPattern =
       event: "cast";
       nth?: TurnOrdinal | null;
       spell: Pred;
+      /**
+       * CR 115.1, 601.2c: "a spell that targets a [filtered permanent]":
+       * some permanent the spell targets as it becomes cast matches.
+       */
+      target?: Pred;
       /**
        * CR 115.1, 601.2c: "a spell that targets this [permanent]": the
        * source is among the permanents the spell targets as it becomes
@@ -1769,12 +2321,24 @@ export type EventPattern =
       player: PlayerExpr;
     }
   | {
+      card?: Pred;
+      cycled?: boolean;
       event: "discards";
+      /**
+       * CR 603.2: with `cycled`, "cycle [a card] for the first time each
+       * turn" counts the event player's cycles this turn.
+       */
+      nth?: TurnOrdinal | null;
       player: PlayerExpr;
     }
   | {
       event: "leaves_battlefield";
       object: Pred;
+      /**
+       * "Leaves the battlefield without dying": not put into a graveyard
+       * from the battlefield (CR 700.4).
+       */
+      without_dying?: boolean;
     }
   | {
       blocker: Pred;
@@ -1783,6 +2347,16 @@ export type EventPattern =
   | {
       attacker: Pred;
       event: "becomes_blocked";
+    }
+  | {
+      attacker: Pred;
+      blocker: Pred;
+      event: "blocks_creature";
+    }
+  | {
+      attacker: Pred;
+      blocker: Pred;
+      event: "blocked_by_creature";
     }
   | {
       combat: boolean;
@@ -1867,6 +2441,13 @@ export type Domain =
  */
 export type ObjectChoiceAction = "return_to_owner_hand";
 /**
+ * CR 601.2b-c: the sole occurrence's cardinality at announcement.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "VariableTargetCount".
+ */
+export type VariableTargetCount = "any" | "exactly_x" | "up_to_x";
+/**
  * The simultaneous battlefield removal a counted target group performs.
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -1893,7 +2474,9 @@ export type Payment =
       mana: ManaCost;
     }
   | {
-      cost: "sacrifice_creature";
+      cost: "sacrifice";
+      count: number;
+      filter: Pred;
     }
   | {
       cost: "discard_artifact";
@@ -1926,6 +2509,42 @@ export type SpellResolution = "instructions" | "permanent";
  * via the `definition` "SpellTiming".
  */
 export type SpellTiming = "instant" | "main_phase";
+/**
+ * A CR 614.1c choice attached to one public battlefield incarnation.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "EntrySelection".
+ */
+export type EntrySelection =
+  | {
+      chosen: "color";
+      color: Color;
+    }
+  | {
+      chosen: "creature_type";
+      kind: CreatureType;
+    }
+  | {
+      chosen: "player";
+      player: number;
+    };
+/**
+ * CR 712.8a,d-f and 715.4: a two-part card has its front (or normal)
+ * characteristics until its back face (or Adventure) is chosen for the
+ * stack or battlefield, or the permanent transforms.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "CardFace".
+ */
+export type CardFace = "front" | "back";
+/**
+ * How the two printed parts of one physical card relate (CR 712, 715).
+ * <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "FaceLayout".
+ */
+export type FaceLayout = "single" | "modal_double_faced" | "transforming" | "adventurer" | "split";
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "CreatureRestriction".
@@ -2118,10 +2737,35 @@ export interface Gate {
   requires: [number, ExactQuantity][];
 }
 /**
+ * All buckets of a source are contiguous in the answer, in group order.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "CombatDistribution".
+ */
+export interface CombatDistribution {
+  recipients: number[];
+  source: number;
+  total: ExactQuantity;
+}
+/**
+ * A positive player allocation requires lethal damage on this blocker
+ * from the combined assignments of all attacking creatures.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "CombatLethal".
+ */
+export interface CombatLethal {
+  damage_buckets: number[];
+  deathtouch_buckets: number[];
+  player_bucket: number;
+  remaining: ExactQuantity;
+}
+/**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "ManaPool".
  */
 export interface ManaPool {
+  restricted?: RestrictedMana[];
   unrestricted: {
     B?: ExactQuantity;
     C?: ExactQuantity;
@@ -2130,6 +2774,15 @@ export interface ManaPool {
     U?: ExactQuantity;
     W?: ExactQuantity;
   };
+}
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "RestrictedMana".
+ */
+export interface RestrictedMana {
+  amount: ExactQuantity;
+  color: Color;
+  restriction: ManaSpendRestriction;
 }
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -2182,6 +2835,16 @@ export interface PermittedView {
   objects: VisibleObject[];
   players: VisiblePlayer[];
   priority: number | null;
+  /**
+   * CR 708.9: the face-down cards each departed owner revealed as they
+   * left the game, by owner and Oracle identity.
+   */
+  revealed_face_down?: RevealedFaceDown[];
+  /**
+   * CR 701.20a: library identities revealed while a spell resolves.
+   * A reveal gives neither a position nor an object handle.
+   */
+  revealed_library_cards?: [number, string][];
   sacrifice_choices?: [number, string][];
   setup?: VisibleSetup | null;
   stack: VisibleStackEntry[];
@@ -2198,6 +2861,8 @@ export interface VisibleAttacker {
   blocked: boolean;
   blockers: string[];
   defender: number;
+  defender_removed?: boolean;
+  planeswalker?: string | null;
 }
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -2258,10 +2923,18 @@ export interface CreatureStatModifier {
  */
 export interface CharacteristicSet {
   animation?: Animation | null;
+  /**
+   * CR 611.2d: read once for both base stats, then store the resulting values.
+   */
+  base_from?: Amount | null;
   base_power?: ExactQuantity | null;
   base_toughness?: ExactQuantity | null;
   colors?: Color[] | null;
   keywords?: KeywordAbility[];
+  /**
+   * A second, unconditional layer-4 operation on the captured recipient.
+   */
+  type_change?: Change | null;
 }
 /**
  * CR 205.1b: this permanent becomes a creature while retaining its
@@ -2274,6 +2947,252 @@ export interface Animation {
   add_artifact: boolean;
   creature_subtypes: string[];
   replace_creature_subtypes: boolean;
+}
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ManaAbility".
+ */
+export interface ManaAbility {
+  /**
+   * CR 118.3, 302.6, 605.3a: a chosen-object cost can pay both the
+   * source's tap symbol and one additional written tap.
+   */
+  chosen_cost?: ChosenObjectCost | null;
+  /**
+   * CR 602.5, 605.3a: "Activate only if"; one
+   * [`kir::ActivationCondition`] read as the activation begins.
+   */
+  condition?: Cond | null;
+  costs: PermanentActivationCosts;
+  /**
+   * CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana
+   * cost, in printed order, each announced as one of its colors before
+   * the nested payment.
+   */
+  hybrid_mana?: ColorHybridSymbol[];
+  production: ManaProduction;
+  restriction?: ManaActivationRestriction | null;
+  /**
+   * CR 605.1a, 605.3b: the ability's other printed instructions, Kernel
+   * nodes performed in order after the mana is added, while the ability
+   * resolves immediately and without the stack. A mana ability has no
+   * targets; [`kir::mana_rider`] admits each node.
+   */
+  riders?: Node[];
+  source_block: number;
+  spend_restriction?: ManaSpendRestriction | null;
+}
+/**
+ * CR 602.2b, 601.2g-h: one fixed chosen-object term paid after any mana.
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ChosenObjectCost".
+ */
+export interface ChosenObjectCost {
+  action: ChosenCostAction;
+  another: boolean;
+  count: number;
+  filter: ChosenCostFilter;
+  mana: ManaCost | null;
+  minimum_power?: number | null;
+  tap_source: boolean;
+}
+/**
+ * Finite permanent costs; costs are committed only after complete payment.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "PermanentActivationCosts".
+ */
+export interface PermanentActivationCosts {
+  mana?: ManaCost | null;
+  /**
+   * CR 118.3, 119.4: "Pay N life", paid only by a player whose life total
+   * is at least N; paying life is loss of life, never damage.
+   */
+  pay_life?: ExactQuantity | null;
+  remove_source_counters?: RemoveCounterCost | null;
+  sacrifice: boolean;
+  tap: boolean;
+}
+/**
+ * CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "RemoveCounterCost".
+ */
+export interface RemoveCounterCost {
+  amount: ExactQuantity;
+  kind: CounterKind;
+}
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ColorHybridSymbol".
+ */
+export interface ColorHybridSymbol {
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  colors: [HybridPayment, HybridPayment];
+}
+/**
+ * CR 111.3–4: precisely defined creature tokens, never copied card definitions.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "CreatureToken".
+ */
+export interface CreatureToken {
+  additional_types?: CardKind[];
+  /**
+   * CR 702.73a: the token has changeling.
+   */
+  all_creature_types?: boolean;
+  colors: Color[];
+  keywords: KeywordAbility[];
+  power: ExactQuantity;
+  subtypes: string[];
+  toughness: ExactQuantity;
+}
+/**
+ * CR 701.23: what a search looks for and where the found cards go. An
+ * empty filter is a search "simply for a quantity of cards": the searcher
+ * must find `maximum`, or as many as the library holds (CR 701.23d). With a
+ * stated quality they may find any number up to `maximum` (CR 701.23b). The
+ * found cards move together to `to`; `reveal` shows them first (CR 701.23e).
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "SearchSpec".
+ */
+export interface SearchSpec {
+  filter: Pred;
+  /**
+   * The searcher's zone the cards come from. Only a library choice is a
+   * search; a hand or graveyard choice is the instruction's own choice
+   * at resolution (CR 608.2c-d), which never fails to find.
+   */
+  from?: SelectionZone;
+  group?: SearchGroup | null;
+  maximum: Amount;
+  /**
+   * Hand and graveyard only: "may" or "up to", so the chooser may choose
+   * fewer than `maximum`, including none (CR 608.2d). Otherwise they
+   * choose as many matching cards as they can up to `maximum`.
+   */
+  optional?: boolean;
+  /**
+   * Graveyard only: the cards are selected at random among the matching
+   * cards rather than chosen (CR 608.2d), so no player decides.
+   */
+  random?: boolean;
+  reveal?: boolean;
+  to: Destination;
+}
+/**
+ * CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or
+ * ability creates. `to` names an announced recipient and `by` the damage
+ * source; absent parts match every recipient or source. `Next` is the
+ * CR 615.7 shield for exactly one recipient.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ResolvedPrevention".
+ */
+export interface ResolvedPrevention {
+  by?: PreventionSources | null;
+  kind: DamageKindFilter;
+  shield: PreventionShield;
+  to?: Ref | null;
+}
+/**
+ * CR 603.2: "your/their Nth [filtered] spell/card each turn", or with
+ * `any_player` "the Nth [filtered] spell of a turn": the event triggers only
+ * when it is the `nth` matching event of the current turn, counted from the
+ * turn's start whether or not the source was on the battlefield then.
+ * Events of the event's player count, or of every player with `any_player`.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "TurnOrdinal".
+ */
+export interface TurnOrdinal {
+  any_player?: boolean;
+  nth: number;
+}
+/**
+ * A bounded selection from a privately inspected library prefix (CR 608.2d,
+ * 701.20e). The complement goes to the bottom of that library (CR 401.4).
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "LookSelection".
+ */
+export interface LookSelection {
+  filter: Pred;
+  maximum: number;
+  optional: boolean;
+  random_bottom: boolean;
+  reveal: boolean;
+}
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "SpellProgram".
+ */
+export interface SpellProgram {
+  additional_sacrifice?: SacrificeFilter | null;
+  functioning_zone: FunctioningZone;
+  instructions: Instruction[];
+  optional_additional_costs?: OptionalAdditionalManaCost[];
+  /**
+   * CR 115.1d, 601.2c: the sole announced battlefield occurrence may be omitted.
+   */
+  optional_target?: boolean;
+  resolution: SpellResolution;
+  targets: TargetSpec[];
+  timing: SpellTiming;
+}
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "SacrificeFilter".
+ */
+export interface SacrificeFilter {
+  /**
+   * CR 105.2, 202.2: the listed color (at most one) is one of the
+   * permanent's colors.
+   */
+  colors?: Color[];
+  subtypes: string[];
+  /**
+   * CR 111.1: whether the permanent must (or must not) be a token.
+   */
+  token?: boolean | null;
+  /**
+   * A union of permanent types; empty means any permanent type.
+   */
+  types: CardKind[];
+}
+/**
+ * CR 702.33a/e: one source-bound optional fixed mana declaration. The
+ * identity names the exact archived keyword; conditions cannot link by position.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "OptionalAdditionalManaCost".
+ */
+export interface OptionalAdditionalManaCost {
+  identity: string;
+  mana: ManaCost;
+  /**
+   * An effect of resolving a permanent spell whose alternative cost was paid.
+   */
+  permanent_completion?: PermanentCompletion | null;
+  source_block: number;
+}
+/**
+ * CR 603.7c, 608.3: effects on the battlefield incarnation produced by the spell.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "PermanentCompletion".
+ */
+export interface PermanentCompletion {
+  delayed: Node;
+  grant_haste: boolean;
 }
 /**
  * A remembered public tuck. Position is one-based; memory gives no object
@@ -2297,7 +3216,13 @@ export interface VisibleObject {
   attack_ready: boolean;
   characteristics?: Characteristics | null;
   controller: number;
+  /**
+   * CR 122.1: the other counter kinds on this permanent, public like
+   * +1/+1 counters, in kind order.
+   */
+  counters?: VisibleCounter[];
   entered_this_turn?: boolean;
+  entry_selection?: EntrySelection | null;
   exiled_by?: string | null;
   face_down?: boolean;
   faces?: VisibleFaces | null;
@@ -2308,6 +3233,8 @@ export interface VisibleObject {
   granted_mana?: ManaAbility[];
   handle: string;
   keywords?: KeywordAbility[];
+  loyalty_counters?: ExactQuantity;
+  loyalty_used_this_turn?: boolean;
   mana_ability_used?: boolean | null;
   marked_damage: ExactQuantity;
   oracle_id: string;
@@ -2350,6 +3277,7 @@ export interface Characteristics {
    */
   kind: CardKind;
   legendary: boolean;
+  loyalty?: ExactQuantity | null;
   mana_cost: ManaCost;
   power: ExactQuantity | null;
   /**
@@ -2360,18 +3288,17 @@ export interface Characteristics {
   toughness: ExactQuantity | null;
 }
 /**
+ * CR 122.1: how many counters of one kind a permanent has.
+ *
  * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "ColorHybridSymbol".
+ * via the `definition` "VisibleCounter".
  */
-export interface ColorHybridSymbol {
-  /**
-   * @minItems 2
-   * @maxItems 2
-   */
-  colors: [HybridPayment, HybridPayment];
+export interface VisibleCounter {
+  count: ExactQuantity;
+  kind: CounterKind;
 }
 /**
- * The two printed parts of a double-faced or adventurer card. Available
+ * The printed parts of a double-faced, adventurer or split card. Available
  * only when the viewer can identify the card (CR 712.6-7).
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -2379,11 +3306,12 @@ export interface ColorHybridSymbol {
  */
 export interface VisibleFaces {
   /**
-   * The face up, or the Adventure while cast as one (CR 712.8, 715.3b).
+   * The selected face. A split card off the stack has both printed
+   * names and no single active half (CR 709.3b–4, 712.8, 715.3b).
    */
-  active_face: CardFace;
+  active_face: CardFace | null;
   /**
-   * The back face, or an adventurer's Adventure (CR 715.2).
+   * The back face, inset Adventure or right split half (CR 709.3, 715.2).
    */
   back_name: string;
   front_name: string;
@@ -2392,133 +3320,6 @@ export interface VisibleFaces {
    * CR 715.3d: exiled as a resolving Adventure; its controller may play it.
    */
   on_adventure?: boolean;
-}
-/**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "ManaAbility".
- */
-export interface ManaAbility {
-  /**
-   * CR 602.5, 605.3a: "Activate only if"; one
-   * [`kir::ActivationCondition`] read as the activation begins.
-   */
-  condition?: Cond | null;
-  costs: PermanentActivationCosts;
-  production: ManaProduction;
-  restriction?: ManaActivationRestriction | null;
-  /**
-   * CR 605.1a, 605.3b: the ability's other printed instructions, Kernel
-   * nodes performed in order after the mana is added, while the ability
-   * resolves immediately and without the stack. A mana ability has no
-   * targets; [`kir::mana_rider`] admits each node.
-   */
-  riders?: Node[];
-  source_block: number;
-}
-/**
- * Finite permanent costs; costs are committed only after complete payment.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "PermanentActivationCosts".
- */
-export interface PermanentActivationCosts {
-  mana?: ManaCost | null;
-  /**
-   * CR 118.3, 119.4: "Pay N life", paid only by a player whose life total
-   * is at least N; paying life is loss of life, never damage.
-   */
-  pay_life?: ExactQuantity | null;
-  remove_source_plus_one_counters?: ExactQuantity | null;
-  sacrifice: boolean;
-  tap: boolean;
-}
-/**
- * CR 111.3–4: precisely defined creature tokens, never copied card definitions.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "CreatureToken".
- */
-export interface CreatureToken {
-  additional_types?: CardKind[];
-  /**
-   * CR 702.73a: the token has changeling.
-   */
-  all_creature_types?: boolean;
-  colors: Color[];
-  keywords: KeywordAbility[];
-  power: ExactQuantity;
-  subtypes: string[];
-  toughness: ExactQuantity;
-}
-/**
- * CR 701.23: what a search looks for and where the found cards go. An
- * empty filter is a search "simply for a quantity of cards": the searcher
- * must find `maximum`, or as many as the library holds (CR 701.23d). With a
- * stated quality they may find any number up to `maximum` (CR 701.23b). The
- * found cards move together to `to`; `reveal` shows them first (CR 701.23e).
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "SearchSpec".
- */
-export interface SearchSpec {
-  filter: Pred;
-  maximum: Amount;
-  reveal?: boolean;
-  to: Destination;
-}
-/**
- * CR 603.2: "your/their Nth [filtered] spell/card each turn", or with
- * `any_player` "the Nth [filtered] spell of a turn": the event triggers only
- * when it is the `nth` matching event of the current turn, counted from the
- * turn's start whether or not the source was on the battlefield then.
- * Events of the event's player count, or of every player with `any_player`.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "TurnOrdinal".
- */
-export interface TurnOrdinal {
-  any_player?: boolean;
-  nth: number;
-}
-/**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "SpellProgram".
- */
-export interface SpellProgram {
-  additional_sacrifice?: SacrificeFilter | null;
-  functioning_zone: FunctioningZone;
-  instructions: Instruction[];
-  optional_additional_costs?: OptionalAdditionalManaCost[];
-  /**
-   * CR 115.1d, 601.2c: the sole announced battlefield occurrence may be omitted.
-   */
-  optional_target?: boolean;
-  resolution: SpellResolution;
-  targets: TargetSpec[];
-  timing: SpellTiming;
-}
-/**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "SacrificeFilter".
- */
-export interface SacrificeFilter {
-  subtypes: string[];
-  /**
-   * A union of permanent types; empty means any permanent type.
-   */
-  types: CardKind[];
-}
-/**
- * CR 702.33a/e: one source-bound optional fixed mana declaration. The
- * identity names the exact archived keyword; conditions cannot link by position.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "OptionalAdditionalManaCost".
- */
-export interface OptionalAdditionalManaCost {
-  identity: string;
-  mana: ManaCost;
-  source_block: number;
 }
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -2543,6 +3344,9 @@ export interface VisiblePlayer {
   library_shuffles?: number;
   life: ExactQuantity;
   life_frozen_until_next_turn?: boolean;
+  /**
+   * Unrestricted mana only; restricted units are in `restricted_mana`.
+   */
   mana: {
     B?: ExactQuantity;
     C?: ExactQuantity;
@@ -2553,7 +3357,25 @@ export interface VisiblePlayer {
   };
   player: number;
   poison_counters?: ExactQuantity;
+  /**
+   * CR 106.4a-b: players announce the mana left in their pools, so pools
+   * are public. CR 106.6: restricted units keep their canonical
+   * (restriction, color) buckets; the visible total is `mana` plus these.
+   */
+  restricted_mana?: RestrictedMana[];
   status: PlayerStatus;
+}
+/**
+ * CR 708.9: a face-down card revealed as its owner left the game, named by
+ * the viewer's handle for that spell or permanent just before it left.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "RevealedFaceDown".
+ */
+export interface RevealedFaceDown {
+  handle?: string | null;
+  oracle_id: string;
+  owner: number;
 }
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -2583,6 +3405,11 @@ export interface VisibleSetupPlayer {
 export interface VisibleStackEntry {
   ability?: VisibleAbility | null;
   cast_complete: boolean;
+  /**
+   * Zero-based indices in printed order, including each repeated choice.
+   * Absent until modes are announced.
+   */
+  chosen_modes?: number[] | null;
   controller: number;
   entity_targets?: VisibleEntityTarget[];
   /**
@@ -2594,7 +3421,8 @@ export interface VisibleStackEntry {
   hybrid_colors?: HybridPayment[];
   mana_value?: ExactQuantity | null;
   /**
-   * Bit zero is the first printed mode. Absent until modes are announced.
+   * Union of chosen modes. Bit zero is the first printed mode.
+   * Absent until modes are announced.
    */
   mode_mask?: number | null;
   player_targets?: number[];
