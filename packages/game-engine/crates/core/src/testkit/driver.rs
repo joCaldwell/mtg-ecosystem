@@ -63,6 +63,7 @@ impl Driver {
                 resolution: SpellResolution::Instructions,
                 functioning_zone: FunctioningZone::Stack,
                 optional_target: false,
+                variable_target_count: None,
                 targets: vec![TargetSpec {
                     slot: 0,
                     selection_id: "line:0:1".into(),

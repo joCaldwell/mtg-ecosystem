@@ -1745,7 +1745,7 @@ fn printed_may_unless_and_if_lower_to_kernel_control_nodes() {
     let sphere = composed(WOODEN_SPHERE);
     assert!(matches!(
         only_node(&sphere.triggered[0].program),
-        Node::IfPays { payer, payment: Payment::Generic { amount }, node }
+        Node::IfPays { payer, payment: Payment::Generic { amount }, node, .. }
             if payer.is_you()
                 && amount.as_fixed() == Some(&Quantity::from(1))
                 && matches!(&**node, Node::Do(Verb::GainLife { .. }))

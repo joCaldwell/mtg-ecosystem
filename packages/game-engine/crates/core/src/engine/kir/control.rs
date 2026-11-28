@@ -605,20 +605,28 @@ impl RulesTxn {
             return self.move_request(task);
         }
         if matches!(task.stage, Stage::Ask(AskKind::ObjectPayment { .. })) {
-            let candidates = self.object_payment_candidates(player, self.node_at(task)?.0)?;
+            let (node, _) = self.node_at(task)?;
+            let required = matches!(node, Node::IfPays { required: true, .. });
+            let decline = (!required).then_some(Candidate::Flag {
+                flag: Flag::Decline,
+            });
+            let candidates = self.object_payment_candidates(player, node)?;
             return Ok(Some(
                 self.pick(
                     player,
-                    Reason::OptionalEffect,
-                    std::iter::once(Candidate::Flag {
-                        flag: Flag::Decline,
-                    })
-                    .chain(
-                        candidates
-                            .into_iter()
-                            .map(|object| Candidate::Object { object }),
-                    )
-                    .collect(),
+                    if required {
+                        Reason::Sacrifice
+                    } else {
+                        Reason::OptionalEffect
+                    },
+                    decline
+                        .into_iter()
+                        .chain(
+                            candidates
+                                .into_iter()
+                                .map(|object| Candidate::Object { object }),
+                        )
+                        .collect(),
                     1,
                     1,
                 ),
@@ -940,11 +948,12 @@ impl RulesTxn {
         }
         if let Stage::Ask(AskKind::ObjectPayment { payer }) = task.stage {
             let input = self.rules_mut().pending.take();
+            let required = matches!(node, Node::IfPays { required: true, .. });
             let paid = if self.is_live(payer) && self.still_offered(&task)? {
                 match input.ok_or("missing object payment decision")?.one()? {
                     Candidate::Flag {
                         flag: Flag::Decline,
-                    } => false,
+                    } if !required => false,
                     Candidate::Object { object } => {
                         if !self
                             .object_payment_candidates(payer, &node)?
@@ -963,18 +972,13 @@ impl RulesTxn {
                                 player: payer,
                             }
                         };
-                        matches!(
-                            self.commit(
-                                proposed,
-                                self.instruction_cause(self.kernel_root()?, block)?
-                            )?,
-                            EventFacts {
-                                action: Some(
-                                    ZoneAction::Sacrifice { .. } | ZoneAction::Discard { .. }
-                                ),
-                                ..
-                            }
-                        )
+                        // CR 118.11–12: choosing a legal payment starts it.
+                        // Replacements of that action do not undo payment.
+                        self.commit(
+                            proposed,
+                            self.instruction_cause(self.kernel_root()?, block)?,
+                        )?;
+                        true
                     }
                     _ => return Err("invalid object payment decision".into()),
                 }
@@ -1276,11 +1280,7 @@ impl RulesTxn {
                     self.return_kernel(task.resume)?;
                 }
             }
-            Node::Delayed { .. }
-            | Node::ChooseSubjects { .. }
-            | Node::TapTargets { .. }
-            | Node::SacrificeForTappedReturn { .. }
-            | Node::RemoveTargets { .. } => {
+            Node::Delayed { .. } | Node::ChooseSubjects { .. } => {
                 return Err("unsupported kernel trigger control".into());
             }
         }

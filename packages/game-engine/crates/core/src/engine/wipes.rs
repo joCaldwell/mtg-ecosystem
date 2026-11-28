@@ -263,14 +263,6 @@ impl RulesTxn {
             .instructions
             .get(frame.cursor as usize);
         let valid_source = match instruction {
-            Some(Instruction::Kernel {
-                node:
-                    mtg_contracts::kir::Node::RemoveTargets {
-                        removal: mtg_contracts::kir::GroupRemoval::OwnerHand,
-                        ..
-                    },
-                source_block,
-            }) => *source_block == block,
             Some(
                 kernel!(MoveCapturedPermanent {
                 to: mtg_contracts::kir::CapturedPermanentDestination::OwnersHand,

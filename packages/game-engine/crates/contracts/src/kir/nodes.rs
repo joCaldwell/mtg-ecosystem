@@ -6,15 +6,7 @@ use crate::{ManaCost, SpellProgram};
 // Control
 // ---------------------------------------------------------------------------
 
-/// The simultaneous battlefield removal a counted target group performs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum GroupRemoval {
-    Destroy,
-    Exile,
-    OwnerHand,
-}
-
+/// Conditions evaluated against the current invocation and its results.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "cond", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Cond {
@@ -173,39 +165,19 @@ pub enum Node {
         from: ChoiceSubjects,
         action: SubjectChoiceAction,
     },
-    /// CR 115.3, 608.2b, 701.26: tap or untap all legal announced members
-    /// of the single "up to N" target occurrence simultaneously.
-    TapTargets {
-        count: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        variable: Option<VariableTargetCount>,
-        tap: bool,
-    },
-    /// CR 115.3, 608.2b, 701.8, 400.3: destroy, exile or return to owners'
-    /// hands every legal announced member of the single counted battlefield
-    /// target occurrence in one simultaneous event.
-    RemoveTargets {
-        count: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        variable: Option<VariableTargetCount>,
-        removal: GroupRemoval,
-    },
-    /// CR 118.12, 608.2b: sacrifice one controlled creature if able;
-    /// on doing so return the legal announced creature cards together.
-    SacrificeForTappedReturn {
-        count: u32,
-    },
     /// CR 118.12a: perform `node` unless `payer` pays.
     UnlessPays {
         payer: PlayerExpr,
         payment: Payment,
         node: Box<Node>,
     },
-    /// CR 118.12, 608.2c: "[payer] may pay [cost]. If they do, [node]":
-    /// perform `node` only if `payer` pays.
+    /// CR 118.12, 608.2c: perform `node` if `payer` starts to pay the cost.
     IfPays {
         payer: PlayerExpr,
         payment: Payment,
+        /// A player who can pay must start payment.
+        #[serde(default, skip_serializing_if = "is_false")]
+        required: bool,
         node: Box<Node>,
     },
     /// CR 603.7: perform `node` when the delayed event next occurs.
@@ -316,12 +288,7 @@ impl Node {
             | Self::UnlessPays { .. }
             | Self::IfPays { .. } => true,
             Self::Reflexive { .. } => true,
-            Self::Do(_)
-            | Self::Delayed { .. }
-            | Self::ChooseSubjects { .. }
-            | Self::TapTargets { .. }
-            | Self::SacrificeForTappedReturn { .. }
-            | Self::RemoveTargets { .. } => false,
+            Self::Do(_) | Self::Delayed { .. } | Self::ChooseSubjects { .. } => false,
         }
     }
 }

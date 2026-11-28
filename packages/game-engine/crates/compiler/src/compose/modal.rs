@@ -229,6 +229,9 @@ fn declaration(
                     selection.targets.extend_from_slice(&mode.targets);
                     selection.instructions.extend_from_slice(&mode.instructions);
                     selection.optional_target |= mode.optional_target;
+                    selection.variable_target_count = selection
+                        .variable_target_count
+                        .or(mode.variable_target_count);
                 }
                 selection
             };

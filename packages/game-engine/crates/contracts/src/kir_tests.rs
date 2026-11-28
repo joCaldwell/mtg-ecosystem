@@ -1305,6 +1305,7 @@ fn a_definition_earns_the_meet_over_its_surfaces_and_execution() {
             resolution: crate::SpellResolution::Instructions,
             functioning_zone: crate::FunctioningZone::Stack,
             optional_target: false,
+            variable_target_count: None,
             targets: vec![],
             instructions: vec![crate::Instruction::act(
                 Verb::GainLife {

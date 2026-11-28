@@ -321,6 +321,13 @@ the member, skip the verb or reject, CR 608.2b), accepted operand classes and
 added capabilities. Last-known information answers a read and never authorizes
 acting on a new incarnation (CR 400.7, 608.2h).
 
+One target occurrence can announce a variable number of distinct objects
+through cardinality metadata on its program (CR 115.3, 601.2b–c). Its set
+operand expands to the members still legal at resolution (CR 608.2b).
+Simultaneous tap, untap and movement use that set. A required resolution
+payment gates its body on starting the cost when possible, even if a
+replacement changes the payment's events (CR 118.11–12).
+
 Battlefield sets and permanent targets share counter-balance predicates over a
 specified counter kind or the total of all kinds on the current incarnation
 (CR 122.1); announced targets recheck them at resolution (CR 601.2c, 608.2b),

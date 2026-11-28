@@ -46,21 +46,29 @@ impl RulesTxn {
     /// Whether the step's members are graveyard cards rather than
     /// permanents, by the audited `what`.
     fn moves_graveyard_cards(&self, what: &SetExpr) -> Result<bool, String> {
+        let graveyard_target = |slot: usize| -> Result<bool, String> {
+            let entry = self.entry(self.kernel_root()?.stack_id)?;
+            let target = self
+                .program_for(entry)?
+                .targets
+                .get(slot)
+                .ok_or("missing move target")?;
+            Ok(matches!(
+                target.domain,
+                TargetDomain::OwnGraveyardCard
+                    | TargetDomain::OwnGraveyardCreatureCard
+                    | TargetDomain::GraveyardCard { .. }
+            ))
+        };
         Ok(match what {
             SetExpr::One {
                 object: Ref::Target { slot },
-            } => {
-                let entry = self.entry(self.kernel_root()?.stack_id)?;
-                matches!(
-                    self.program_for(entry)?
-                        .targets
-                        .get(*slot as usize)
-                        .ok_or("missing move target")?
-                        .domain,
-                    TargetDomain::OwnGraveyardCard
-                        | TargetDomain::OwnGraveyardCreatureCard
-                        | TargetDomain::GraveyardCard { .. }
-                )
+            } => return graveyard_target(*slot as usize),
+            SetExpr::Targets { slots } => {
+                let Some(slot) = slots.first() else {
+                    return Ok(false);
+                };
+                return graveyard_target(*slot as usize);
             }
             SetExpr::Matching { zone, .. } => {
                 matches!(zone, ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. })

@@ -48,11 +48,11 @@ pub(super) fn lower(
     ))
 }
 
-/// CR 601.2c, 608.2b-c, 118.12: the declaration and later reference are
-/// one occurrence; the intervening sacrifice is mandatory at resolution.
-pub(super) fn sacrifice_return(
+/// CR 601.2c, 608.2b-c, 118.12: the one declaration binds the chosen cards.
+/// The intervening sacrifice is a required resolution payment. Starting it
+/// releases the move of the legal announced cards.
+pub(super) fn declared_sacrifice_result(
     effects: &[serde_json::Value],
-    site: &control::Site<'_>,
     program: &mut SpellProgram,
     slots: &mut BTreeMap<String, u32>,
     source_block: u32,
@@ -84,14 +84,6 @@ pub(super) fn sacrifice_return(
             != json!({"steps":[{"effect":"move-zone","what":{"ref":"choice-result","number":"plural",
             "filter":{"cls":"card"},"which":"chosen","scope":"contextual"},"to":{"zone":"battlefield"},"tapped":true}],
             "condition":{"condition":"you-do"},"conditionKind":"if"})
-        || site
-            .resolution
-            .target_slot_at(site.index, "/effects/0/steps/0/what")?
-            != Some(0)
-        || site
-            .resolution
-            .target_slot_at(site.index, "/effects/2/steps/0/what")?
-            != Some(0)
     {
         return Ok(false);
     }
@@ -103,8 +95,26 @@ pub(super) fn sacrifice_return(
         };
         bind_target(program, slots, &id, TargetDomain::OwnGraveyardCreatureCard)?;
     }
+    let controller = kir::PlayerExpr::you(Context::Spell);
+    let moved = kir::Node::Do(kir::Verb::Move {
+        what: kir::SetExpr::Targets {
+            slots: (0..count).collect(),
+        },
+        to: kir::Destination::Battlefield {
+            controller: controller.clone(),
+            tapped: true,
+        },
+    });
     program.instructions.push(Instruction::Kernel {
-        node: kir::Node::SacrificeForTappedReturn { count },
+        node: kir::Node::IfPays {
+            payer: controller,
+            payment: kir::Payment::Sacrifice {
+                count: 1,
+                filter: kir::Pred::creatures(),
+            },
+            required: true,
+            node: Box::new(moved),
+        },
         source_block,
     });
     Ok(true)

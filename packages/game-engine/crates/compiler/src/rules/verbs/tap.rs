@@ -34,14 +34,11 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
         }));
     }
     if let Some(count) = bind_optional_target_group(cx.program, cx.slots, what)? {
-        return Ok(Instruction::Kernel {
-            node: kir::Node::TapTargets {
-                count,
-                variable: None,
-                tap: true,
+        return Ok(cx.act(Verb::Tap {
+            what: SetExpr::Targets {
+                slots: (0..count).collect(),
             },
-            source_block: cx.source_block,
-        });
+        }));
     }
     let slot = if is_creature_target(what) {
         bind_creature_target(cx.program, cx.slots, what)?
@@ -65,14 +62,11 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
         }));
     }
     if let Some(count) = bind_optional_target_group(cx.program, cx.slots, what)? {
-        return Ok(Instruction::Kernel {
-            node: kir::Node::TapTargets {
-                count,
-                variable: None,
-                tap: false,
+        return Ok(cx.act(Verb::Untap {
+            what: SetExpr::Targets {
+                slots: (0..count).collect(),
             },
-            source_block: cx.source_block,
-        });
+        }));
     }
     Ok(Instruction::untap_target(
         match continuous::followup_target(cx, what) {

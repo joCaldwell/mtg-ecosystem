@@ -433,17 +433,7 @@ impl RulesTxn {
             SetExpr::Pool { .. } => self.control_objects(task, set)?,
             // CR 608.2b: an unchosen or illegal member is simply not acted on.
             SetExpr::Targets { slots } => {
-                let mut objects = vec![];
-                let mut seen = BTreeSet::new();
-                for slot in slots {
-                    if let Resolved::Present(id) =
-                        self.evaluated_object(task, &Ref::Target { slot: *slot })?
-                        && seen.insert(id)
-                    {
-                        objects.push(id);
-                    }
-                }
-                objects
+                self.legal_kernel_object_targets(self.kernel_root()?, slots)?
             }
             SetExpr::LiveResult { step, zone } => return self.live_result(task, *step, *zone),
             SetExpr::Revealed {

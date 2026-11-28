@@ -1582,7 +1582,7 @@ fn compose_face(
                         );
                     }
                     let program = definition.spell.as_mut().expect("spell program");
-                    if !steps::sacrifice_return(&effects, &site, program, &mut slots, label)?
+                    if !steps::declared_sacrifice_result(&effects, program, &mut slots, label)?
                         && !steps::declared_shuffle(&effects, &site, program, &mut slots, label)?
                     {
                         let peeled = control::peel(&effects)?;
