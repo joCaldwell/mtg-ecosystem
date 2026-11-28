@@ -478,14 +478,51 @@ impl RulesTxn {
         Ok(!self.printed_mana_abilities(object)?.is_empty()
             || !self.granted_mana_abilities(object)?.is_empty())
     }
+    /// CR 614.15, 605.3b: read the current state after paying costs. CR 106.7
+    /// also uses this selection when asking what a land could produce now.
+    pub(super) fn active_mana_production<'a>(
+        &self,
+        player: PlayerId,
+        production: &'a ManaProduction,
+    ) -> Result<&'a ManaProduction, String> {
+        use mtg_contracts::{ManaReplacementCondition as Test, kir::ActivationCondition};
+        let ManaProduction::Instead {
+            condition,
+            original,
+            replacement,
+        } = production
+        else {
+            return Ok(production);
+        };
+        let replace = match condition {
+            Test::Controlled { condition } => {
+                let form = ActivationCondition::of(condition).map_err(|e| e.to_string())?;
+                // The controlled-permanent measurement uses the same derived
+                // predicate as counted mana, with no dependence on the source.
+                let ActivationCondition::Controlled { filter, .. } = &form else {
+                    return Err("unsupported mana replacement condition".into());
+                };
+                let count =
+                    self.mana_count(player, &mtg_contracts::kir::ZoneExpr::Battlefield, filter);
+                form.passes(&[u32::try_from(count).map_err(|_| "mana count exceeds object limit")?])
+            }
+            Test::LandPlayedThisTurn => {
+                // CR 305.3: only the active player can play a land.
+                let turn = &self.state.rules.turn;
+                self.state.rules.active == Some(player) && turn.lands_played > 0
+            }
+        };
+        Ok(if replace { replacement } else { original })
+    }
     pub(super) fn mana_colors(
         &self,
         player: PlayerId,
         production: &ManaProduction,
     ) -> Result<Vec<Color>, String> {
-        Ok(match production {
+        Ok(match self.active_mana_production(player, production)? {
             ManaProduction::Fixed { symbols } => symbols.clone(),
             ManaProduction::SourceChosenColor => return Err("unbound mana production".into()),
+            ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
             ManaProduction::Counted {
                 color,
                 filter,
@@ -1010,18 +1047,19 @@ impl RulesTxn {
                 self.activation_mana_use(a.source, None)?,
             ),
             ManaStage::Color => {
-                let candidates = match &a.ability.production {
-                    ManaProduction::Bundles { options } => options
-                        .iter()
-                        .cloned()
-                        .map(|symbols| Candidate::ManaBundle { symbols })
-                        .collect(),
-                    production => self
-                        .mana_colors(a.player, production)?
-                        .into_iter()
-                        .map(|color| Candidate::Color { color })
-                        .collect(),
-                };
+                let candidates =
+                    match self.active_mana_production(a.player, &a.ability.production)? {
+                        ManaProduction::Bundles { options } => options
+                            .iter()
+                            .cloned()
+                            .map(|symbols| Candidate::ManaBundle { symbols })
+                            .collect(),
+                        production => self
+                            .mana_colors(a.player, production)?
+                            .into_iter()
+                            .map(|color| Candidate::Color { color })
+                            .collect(),
+                    };
                 Ok(self.pick(
                     a.player,
                     Reason::ManaColor {
@@ -1216,7 +1254,7 @@ impl RulesTxn {
             self.rules_mut().mana_ability_uses.insert(k);
         }
         a.paid = Some(Box::new(receipt));
-        match &a.ability.production {
+        match self.active_mana_production(a.player, &a.ability.production)? {
             ManaProduction::Fixed { .. } | ManaProduction::Counted { .. } => {
                 self.resolve_mana_ability(a, None)
             }
@@ -1332,7 +1370,7 @@ impl RulesTxn {
         a: ManaActivation,
         color: Option<Color>,
     ) -> Result<(), String> {
-        let units = match &a.ability.production {
+        let units = match self.active_mana_production(a.player, &a.ability.production)? {
             ManaProduction::Counted {
                 color,
                 factor,
@@ -1366,6 +1404,7 @@ impl RulesTxn {
             ManaProduction::Choose { amount, .. } => {
                 color.into_iter().map(|c| (c, amount.clone())).collect()
             }
+            ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
             _ => color.into_iter().map(|c| (c, Quantity::from(1))).collect(),
         };
         self.produce_mana_units(a, units)

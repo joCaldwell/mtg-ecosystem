@@ -22,6 +22,7 @@ const BRAMBLESNAP: &str = record!("312ce96b-6abe-4f72-a205-9b27c885a5fe");
 const MINES: &str = record!("583cdebe-0195-45be-bd2e-5765f07cb902");
 const EVANGEL: &str = record!("4a2fea39-99d6-4766-9f2c-0a63925349cb");
 const INFESTATION: &str = record!("bdce1af0-3643-4e77-88f9-320206a191d4");
+const LEAFKIN: &str = record!("55eb9310-f24b-410b-850b-a7d0d5117946");
 
 fn reason(action: ChosenCostAction) -> Reason<Rules> {
     Reason::ChosenObjectCost { action }
@@ -317,6 +318,35 @@ fn source_tap_and_discard_pay_together() {
     assert_eq!(hand_size(&g, 0), 0);
     settle(&mut g);
     assert_eq!(hand_size(&g, 0), 1);
+}
+
+#[test]
+fn conditional_mana_funds_the_mana_portion_of_a_chosen_object_cost() {
+    for (bear_controller, payable) in [(0, true), (1, false)] {
+        let yard = Zone::Graveyard { owner: PlayerId(0) };
+        let prepared = board(&[(MINES, &[Cell::ChosenObjectCost]), (LEAFKIN, &[])])
+            .permanent_or_hand("Mines of Moria", 0, 0, false)
+            .permanent_or_hand("Leafkin Druid", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, bear_controller, false)
+            .card("Island", 0, 0, yard)
+            .card("Forest", 0, 0, yard)
+            .card("Plains", 0, 0, yard)
+            .prepare();
+        let mut game = Game::new(prepared);
+        let mine = Driver::object(&game, 0);
+        let activation = activate(mine, 0);
+        assert_eq!(actions(&mut game).contains(&activation), payable);
+        if payable {
+            Driver::action(&mut game, activation);
+            Driver::pay(&mut game, &[1, 2, 3]);
+            expect(&mut game, 0, reason(ChosenCostAction::ExileFromGraveyard));
+        }
+        assert_recoverable((&game).into());
+    }
 }
 
 #[test]

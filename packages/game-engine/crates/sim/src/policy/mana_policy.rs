@@ -2,7 +2,8 @@
 //! hidden hands, library order, receipts or query recovery data are consulted.
 use super::*;
 use mtg_contracts::{
-    KeywordAbility, ManaAbility, ManaLandController, ManaProduction, basic_land_color,
+    KeywordAbility, ManaAbility, ManaLandController, ManaProduction, ManaReplacementCondition,
+    basic_land_color,
 };
 use mtg_core::{ManaAbilityIdentity, PermittedView};
 use std::collections::BTreeSet;
@@ -466,9 +467,10 @@ fn production_colors(
     mana: &ManaProduction,
     controller: PlayerId,
 ) -> Vec<Color> {
-    match mana {
+    match active_production(view, controller, mana) {
         ManaProduction::Fixed { symbols } => symbols.clone(),
         ManaProduction::SourceChosenColor => vec![],
+        ManaProduction::Instead { .. } => vec![],
         ManaProduction::Counted { color, .. } => vec![*color],
         ManaProduction::Bundles { options } => options.iter().flatten().copied().collect(),
         ManaProduction::AnyColor => vec![Color::W, Color::U, Color::B, Color::R, Color::G],
@@ -488,6 +490,51 @@ fn production_colors(
             *colors_only,
         ),
     }
+}
+
+/// CR 614.15, 605.3b, 106.7: choose the branch from the controller's
+/// public board or current land-play count. Admitted tests ignore taps.
+pub(super) fn active_production<'a>(
+    view: &PermittedView,
+    controller: PlayerId,
+    production: &'a ManaProduction,
+) -> &'a ManaProduction {
+    use mtg_contracts::kir::ActivationCondition as Condition;
+    let ManaProduction::Instead {
+        condition,
+        original,
+        replacement,
+    } = production
+    else {
+        return production;
+    };
+    let replace = match condition {
+        ManaReplacementCondition::Controlled { condition } => {
+            let Ok(form) = Condition::of(condition) else {
+                return original;
+            };
+            let Condition::Controlled { filter, .. } = &form else {
+                return original;
+            };
+            let count = view
+                .objects
+                .iter()
+                .filter(|object| {
+                    mtg_core::query::matches_battlefield_pred(
+                        &mtg_core::query::in_view(view, object),
+                        controller,
+                        filter,
+                    )
+                    .is_yes()
+                })
+                .count();
+            u32::try_from(count).is_ok_and(|n| form.passes(&[n]))
+        }
+        ManaReplacementCondition::LandPlayedThisTurn => {
+            view.active == Some(controller) && view.turn.lands_played > 0
+        }
+    };
+    if replace { replacement } else { original }
 }
 
 fn names_land(player: PlayerId, lands: ManaLandController, land_controller: PlayerId) -> bool {
@@ -686,7 +733,7 @@ pub(super) fn plan_with_reservations(
             {
                 continue;
             }
-            let productions = match &ability.production {
+            let productions = match active_production(view, o.controller, &ability.production) {
                 ManaProduction::Bundles { options } => options
                     .iter()
                     .cloned()
@@ -1273,6 +1320,37 @@ mod tests {
         view.objects[2].tapped = true;
         let reserved = [&view.objects[1].handle];
         assert!(plan_with_reservations(&catalog, &view, &cost, None, &[], &reserved).is_none());
+    }
+
+    #[test]
+    fn conditional_mana_plan_quotes_only_the_current_branch() {
+        let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
+        let mtg_compiler::CompileResult::Lowered { definition } = mtg_compiler::compile(
+            include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
+            include_str!(
+                "../../../../tests/fixtures/phase1-r5/5f2be3c2-060a-43e1-b63b-9cd3c78ffcb0.json"
+            ),
+        ) else {
+            panic!("frozen Ilysian Caryatid must lower")
+        };
+        catalog.definitions.push(*definition);
+        let mut view = view();
+        view.objects.push(land(&catalog, "Ilysian Caryatid", 3));
+        let mut creature = land(&catalog, "Grizzly Bears", 2);
+        creature.characteristics.as_mut().unwrap().power = Some(4.into());
+        view.objects.push(creature);
+        let mut cost = ManaCost {
+            generic: 0.into(),
+            colored: vec![Color::U, Color::U],
+        };
+        assert!(plan_for(&catalog, &view, &cost, None).is_none());
+        view.objects[1].controller = PlayerId(3);
+        let plan = plan_for(&catalog, &view, &cost, None).expect("two mana of one color");
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].source, view.objects[0].handle);
+        assert_eq!(plan[0].color, Some(Color::U));
+        cost.colored[1] = Color::B;
+        assert!(plan_for(&catalog, &view, &cost, None).is_none());
     }
 
     #[test]
