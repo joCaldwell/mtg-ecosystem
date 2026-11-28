@@ -1,9 +1,16 @@
 //! One-shot triggered abilities owned by a resolving invocation.
+//!
+//! Step watchers cover the next end step, next turn's upkeep and a
+//! controller's upkeep. Departure watchers bind an exact incarnation.
+//! Reflexive watchers fire on the invocation's actual payment. A permanent
+//! spell's paid alternative cost can register a step watcher against the
+//! battlefield incarnation produced by resolution.
+//!
 //! CR 400.7e/j, 513.2, 603.6c, 603.7a–e, 603.12, 800.4a.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::tokens::TokenTemplate;
 use super::*;
-use mtg_contracts::kir::{DelayedEvent, Node};
+use mtg_contracts::kir::{CapturedPermanentDestination, DelayedEvent, Node};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -11,9 +18,8 @@ enum CreatorProgram {
     Spell {
         mode: Option<u8>,
     },
-    /// CR 702.109a: a resolved spell whose dash cost was paid; the row
-    /// carries the delayed trigger, which no program prints.
-    Dash,
+    /// The paid alternative cost supplies the trigger printed by this spell.
+    PermanentCompletion,
     Activated {
         index: u32,
     },
@@ -59,9 +65,6 @@ pub struct ResolutionTrigger {
     watched: Option<ObjectId>,
     firing: Option<Firing>,
     retired: bool,
-    /// CR 702.109a: the engine-created dash return (`CreatorProgram::Dash`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    dash_return: Option<Node>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,9 +79,6 @@ struct StepStamp {
 pub struct ResolutionTriggerClock {
     end: Option<StepStamp>,
     upkeep: [Option<StepStamp>; 4],
-    /// CR 511.1: the latest end of combat step.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    end_combat: Option<StepStamp>,
 }
 
 impl CreatorProgram {
@@ -108,7 +108,7 @@ impl CreatorProgram {
             Self::Triggered { index } => {
                 definition.triggered.get(index as usize).map(|a| &a.program)
             }
-            Self::Dash => None,
+            Self::PermanentCompletion => None,
         }
     }
 }
@@ -118,9 +118,7 @@ impl ResolutionTrigger {
         match event {
             DelayedEvent::NextEndStep
             | DelayedEvent::NextEndStepAfterExile { .. }
-            | DelayedEvent::NextEndStepAfterUnearth
-            | DelayedEvent::NextEndStepAfterEncore
-            | DelayedEvent::NextEndStepAfterDash => {
+            | DelayedEvent::NextEndStepAfterUnearth => {
                 let offset = u64::from(matches!(self.step, TurnStep::End | TurnStep::Cleanup));
                 step == TurnStep::End && self.turn.checked_add(offset) == Some(turn)
             }
@@ -129,14 +127,6 @@ impl ResolutionTrigger {
             }
             DelayedEvent::NextUpkeep { .. } => {
                 step == TurnStep::Upkeep && turn > self.turn && owner == self.controller
-            }
-            // CR 511.2, 603.7: "at end of combat" of the combat it was
-            // created in.
-            DelayedEvent::EndOfCombat => {
-                step == TurnStep::EndCombat
-                    && self.turn == turn
-                    && self.step.phase() == Phase::Combat
-                    && self.step != TurnStep::EndCombat
             }
             _ => false,
         }
@@ -150,48 +140,12 @@ impl ResolutionTrigger {
 }
 
 impl RulesTxn {
-    pub(super) fn validate_myriad_outcome(
-        &self,
-        frame: &Resolving,
-        outcome: &InstructionOutcome,
-    ) -> Result<(), String> {
-        match outcome {
-            InstructionOutcome::Kernel { outcomes } => {
-                for child in outcomes {
-                    self.validate_myriad_outcome(frame, child)?;
-                }
-            }
-            InstructionOutcome::MyriadAccepted { defender } => {
-                let entry = self.entry(frame.stack_id)?;
-                if !matches!(&entry.kind, StackKind::Triggered {
-                    witness: TriggerEventWitness::CreatureAttacked { defender_player_id, .. },
-                    ..
-                } if *defender_player_id != defender.player)
-                    || !self.state.rules.original_seating.contains(&defender.player)
-                    || defender.player == entry.controller
-                    || defender
-                        .planeswalker
-                        .is_some_and(|o| !self.state.rules.cards.contains_key(&o.card))
-                {
-                    return Err("snapshot invalid myriad defender".into());
-                }
-                // The accepted-input replay proves control, type and presence
-                // at the choice, including a defender that has since departed.
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
     fn resolution_trigger_node<'a>(
         &'a self,
         row: &'a ResolutionTrigger,
     ) -> Result<&'a Node, String> {
-        if row.creator_program == CreatorProgram::Dash {
-            return row
-                .dash_return
-                .as_ref()
-                .ok_or_else(|| "missing dash return".into());
+        if row.creator_program == CreatorProgram::PermanentCompletion {
+            return Ok(&self.permanent_completion(row.source)?.delayed);
         }
         let definition = self.face_definition(row.source.card, row.source_face)?;
         let program = row
@@ -274,7 +228,6 @@ impl RulesTxn {
             watched,
             firing: None,
             retired: false,
-            dash_return: None,
         };
         if self
             .rules_mut()
@@ -288,28 +241,26 @@ impl RulesTxn {
         Ok(())
     }
 
-    /// CR 702.109a, 603.7: a spell whose dash cost was paid resolved into
-    /// `movement`'s permanent: mark it (haste) and create the trigger that
-    /// returns it to its owner's hand at the next end step.
-    pub(super) fn register_dash_return(
+    fn permanent_completion(
+        &self,
+        source: ObjectId,
+    ) -> Result<&mtg_contracts::PermanentCompletion, String> {
+        self.copiable_definition(source)?
+            .alternative_cost
+            .as_ref()
+            .and_then(|cost| cost.permanent_completion.as_ref())
+            .ok_or_else(|| "missing alternative-cost completion".into())
+    }
+
+    /// CR 603.7c, 608.3: capture the battlefield incarnation produced by a
+    /// resolving permanent spell. Its paid cost supplies the registered body.
+    pub(super) fn register_permanent_completion(
         &mut self,
         creator: StackId,
         controller: PlayerId,
         source_facts: ObjectBefore,
         movement: MoveOutcome,
     ) -> Result<(), String> {
-        let block = self
-            .copiable_definition(source_facts.object)?
-            .alternative_cost
-            .as_ref()
-            .filter(|c| c.identity == mtg_contracts::DASH_COST)
-            .ok_or("dash return without a dash cost")?
-            .source_block;
-        self.rules_mut()
-            .objects
-            .get_mut(&movement.successor.card)
-            .ok_or("missing dashed permanent")?
-            .dashed = true;
         if !self.is_live(controller) {
             return Ok(());
         }
@@ -318,7 +269,7 @@ impl RulesTxn {
             source_face: source_facts.object.face,
             source_transforms: 0,
             controller,
-            creator_program: CreatorProgram::Dash,
+            creator_program: CreatorProgram::PermanentCompletion,
             cursor: 0,
             first_batch: self.state.rules.next_batch_id,
             turn: self.state.rules.turn.number,
@@ -331,7 +282,6 @@ impl RulesTxn {
             watched: None,
             firing: None,
             retired: false,
-            dash_return: Some(Node::dash_return(block)),
         };
         if self
             .rules_mut()
@@ -343,49 +293,6 @@ impl RulesTxn {
         }
         self.check_history_capacity()?;
         Ok(())
-    }
-
-    /// CR 702.109a, 603.7c: return the dashed permanent to its owner's hand
-    /// if it is still the object the spell became.
-    pub(super) fn execute_dash_return(
-        &mut self,
-        frame: Resolving,
-        block: u32,
-    ) -> Result<(), String> {
-        let entry = self.entry(frame.stack_id)?;
-        let StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Followup { creator },
-            ..
-        } = entry.kind
-        else {
-            return Err("dash return has no delayed invocation".into());
-        };
-        let row = self
-            .state
-            .rules
-            .resolution_triggers
-            .get(&creator)
-            .ok_or("missing dash return origin")?;
-        let target = row.capture.as_ref().map(|capture| capture.actual.successor);
-        let actual = match target {
-            Some(target)
-                // CR 702.26b: a phased-out permanent is treated as though
-                // it does not exist.
-                if self
-                    .current(target)
-                    .is_ok_and(|object| object.id == target && object.present_on_battlefield()) =>
-            {
-                let owner = self.state.rules.cards[&target.card].owner;
-                let movement = self.move_object_for(
-                    target,
-                    Zone::Hand { owner },
-                    self.instruction_cause(&frame, block)?,
-                )?;
-                Some(EventFacts { movement: Some(movement), ..Default::default() })
-            }
-            _ => None,
-        };
-        self.finish_instruction(frame, InstructionOutcome::Effect { actual })
     }
 
     pub(super) fn execute_delayed_trigger(
@@ -449,76 +356,6 @@ impl RulesTxn {
                     target: source,
                     actual,
                 });
-            }
-            // CR 702.141a, 707.2: one token copy of the encore card (its
-            // copiable values, though the cost exiled it) for each opponent
-            // alive now, all created at once.
-            DelayedEvent::NextEndStepAfterEncore => {
-                let entry = self.entry(frame.stack_id)?;
-                let (source, controller) = (entry.source, entry.controller);
-                let defenders: Vec<_> = (1..4)
-                    .map(|n| PlayerId((controller.0 + n) % 4))
-                    .filter(|p| self.is_live(*p))
-                    .collect();
-                if !defenders.is_empty() && self.is_live(controller) {
-                    let actual = self.commit(
-                        ProposedEvent::CreateEncoreTokens {
-                            controller,
-                            source,
-                            defenders,
-                        },
-                        self.instruction_cause(&frame, block)?,
-                    )?;
-                    self.register_resolution_trigger(&frame, None, None)?;
-                    return self.finish_instruction(
-                        frame,
-                        InstructionOutcome::Effect {
-                            actual: Some(actual),
-                        },
-                    );
-                }
-            }
-            // CR 702.116a, 608.2f: create the copies the controller accepted,
-            // all at once; "if one or more tokens are created this way",
-            // their delayed exile.
-            DelayedEvent::EndOfCombat => {
-                fn accepted(outcome: &InstructionOutcome, out: &mut Vec<MyriadDefender>) {
-                    match outcome {
-                        InstructionOutcome::MyriadAccepted { defender } => out.push(*defender),
-                        InstructionOutcome::Kernel { outcomes } => {
-                            outcomes.iter().for_each(|o| accepted(o, out));
-                        }
-                        _ => {}
-                    }
-                }
-                let entry = self.entry(frame.stack_id)?;
-                let (source, controller) = (entry.source, entry.controller);
-                let mut defenders = vec![];
-                frame
-                    .outcomes
-                    .iter()
-                    .for_each(|o| accepted(o, &mut defenders));
-                defenders.retain(|d| self.is_live(d.player) && d.player != controller);
-                if defenders.is_empty() || !self.is_live(controller) {
-                    return self
-                        .finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-                }
-                let actual = self.commit(
-                    ProposedEvent::CreateMyriadTokens {
-                        controller,
-                        source,
-                        defenders,
-                        creator: frame.stack_id,
-                    },
-                    self.instruction_cause(&frame, block)?,
-                )?;
-                self.register_resolution_trigger(&frame, None, None)?;
-                return self.finish_instruction(
-                    frame,
-                    InstructionOutcome::Effect {
-                        actual: Some(actual),
-                    },
-                );
             }
             DelayedEvent::TargetLeavesAfterExilingSource { slot } => {
                 watched = self.resolving_creature(&frame, slot)?;
@@ -717,7 +554,6 @@ impl RulesTxn {
         });
         match turn.step {
             TurnStep::End => self.rules_mut().resolution_trigger_clock.end = stamp,
-            TurnStep::EndCombat => self.rules_mut().resolution_trigger_clock.end_combat = stamp,
             TurnStep::Upkeep => {
                 self.rules_mut().resolution_trigger_clock.upkeep[owner.0 as usize] = stamp
             }
@@ -825,134 +661,49 @@ impl RulesTxn {
         Ok(false)
     }
 
-    /// CR 702.141a, 701.21a: the trigger's controller sacrifices the encore
-    /// tokens its creating ability made that they still control.
-    pub(super) fn execute_encore_sacrifice(
-        &mut self,
-        frame: Resolving,
-        block: u32,
-    ) -> Result<(), String> {
-        let entry = self.entry(frame.stack_id)?;
-        let StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Followup { creator },
-            ..
-        } = entry.kind
-        else {
-            return Err("encore sacrifice has no delayed invocation".into());
-        };
-        let controller = entry.controller;
-        let row = self
-            .state
-            .rules
-            .resolution_triggers
-            .get(&creator)
-            .ok_or("missing encore sacrifice origin")?;
-        let original = row.source;
-        let occurrences: Vec<_> = self
-            .state
-            .rules
-            .tokens
-            .iter()
-            .filter(|(_, t)| {
-                matches!(t.spec, TokenTemplate::EncoreCopy { encore_of, .. } if encore_of == original)
-            })
-            .filter_map(|(card, _)| self.state.rules.objects.get(card))
-            .filter(|o| o.present_on_battlefield() && o.controller == controller)
-            .map(|o| ProposedEvent::Sacrifice {
-                object: o.id,
-                player: controller,
-            })
-            .collect();
-        if occurrences.is_empty() || !self.is_live(controller) {
-            return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-        }
-        let group = if occurrences.len() == 1 {
-            EventGroup::Occurrence {
-                proposed: occurrences.into_iter().next().expect("one occurrence"),
-            }
-        } else {
-            EventGroup::Simultaneous { occurrences }
-        };
-        self.complete_zone_change_group(
-            self.instruction_cause(&frame, block)?,
-            group,
-            GroupFinish::Instruction {
-                frame,
-                result: GroupResult::Effect,
-            },
-        )
-    }
-
-    /// CR 702.116a, 603.7: exile every token the creating myriad ability
-    /// made that is still on the battlefield, whoever controls it, in one
-    /// simultaneous event. A phased-out token does not exist (CR 702.26b).
-    pub(super) fn execute_myriad_exile(
-        &mut self,
-        frame: Resolving,
-        block: u32,
-    ) -> Result<(), String> {
+    /// CR 603.7c, 702.26b: only the captured incarnation, while present.
+    pub(super) fn captured_battlefield_object(
+        &self,
+        frame: &Resolving,
+    ) -> Result<Option<ObjectId>, String> {
         let StackKind::Triggered {
             ability: EffectiveTriggerAbility::Followup { creator },
             ..
         } = self.entry(frame.stack_id)?.kind
         else {
-            return Err("myriad exile has no delayed invocation".into());
-        };
-        let objects: Vec<_> = self
-            .state
-            .rules
-            .tokens
-            .iter()
-            .filter(|(_, t)| {
-                matches!(t.spec, TokenTemplate::MyriadCopy { creator: c, .. } if c == creator)
-            })
-            .filter_map(|(card, _)| self.state.rules.objects.get(card))
-            .filter(|o| o.present_on_battlefield())
-            .map(|o| o.id)
-            .collect();
-        self.move_board_objects(frame, objects, wipes::SetMove::Exile, block, false)
-    }
-
-    /// CR 702.84a, 603.7c: exile the returned permanent if it is still the
-    /// object the creating ability returned.
-    pub(super) fn execute_captured_exile(
-        &mut self,
-        frame: Resolving,
-        block: u32,
-    ) -> Result<(), String> {
-        let entry = self.entry(frame.stack_id)?;
-        let StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Followup { creator },
-            ..
-        } = entry.kind
-        else {
-            return Err("captured exile has no delayed invocation".into());
+            return Err("captured permanent move has no delayed invocation".into());
         };
         let row = self
             .state
             .rules
             .resolution_triggers
             .get(&creator)
-            .ok_or("missing captured exile origin")?;
-        let target = row.capture.as_ref().map(|capture| capture.actual.successor);
-        let actual = match target {
-            Some(target)
-                // CR 702.26b: a phased-out permanent is treated as though
-                // it does not exist.
-                if self
-                    .current(target)
-                    .is_ok_and(|object| object.id == target && object.present_on_battlefield()) =>
-            {
-                let movement = self.move_object_for(
-                    target,
-                    Zone::Exile,
-                    self.instruction_cause(&frame, block)?,
-                )?;
-                Some(EventFacts { movement: Some(movement), ..Default::default() })
-            }
-            _ => None,
+            .ok_or("missing captured permanent move origin")?;
+        Ok(row
+            .capture
+            .as_ref()
+            .map(|capture| capture.actual.successor)
+            .filter(|target| {
+                self.current(*target)
+                    .is_ok_and(Object::present_on_battlefield)
+            }))
+    }
+
+    pub(super) fn execute_captured_permanent_move(
+        &mut self,
+        frame: Resolving,
+        to: CapturedPermanentDestination,
+        block: u32,
+    ) -> Result<(), String> {
+        let objects = self
+            .captured_battlefield_object(&frame)?
+            .into_iter()
+            .collect();
+        let action = match to {
+            CapturedPermanentDestination::Exile => wipes::SetMove::Exile,
+            CapturedPermanentDestination::OwnersHand => wipes::SetMove::Hand,
         };
-        self.finish_instruction(frame, InstructionOutcome::Effect { actual })
+        self.move_board_objects(frame, objects, action, block, false)
     }
 
     pub(super) fn execute_captured_return(
@@ -1110,12 +861,7 @@ impl RulesTxn {
         let rules = &self.state.rules;
         let clock = &rules.resolution_trigger_clock;
         let seated = |player| rules.original_seating.contains(&player);
-        for stamp in clock
-            .end
-            .iter()
-            .chain(clock.end_combat.iter())
-            .chain(clock.upkeep.iter().flatten())
-        {
+        for stamp in clock.end.iter().chain(clock.upkeep.iter().flatten()) {
             if stamp.batch >= rules.next_batch_id || stamp.turn > rules.turn.number {
                 return Err("resolution trigger step clock invariant".into());
             }
@@ -1155,21 +901,10 @@ impl RulesTxn {
                 return Err("resolution trigger origin invariant".into());
             }
             self.validate_fact_identity(&row.source_facts)?;
-            // CR 702.109a: only a resolved dash spell creates its own return.
-            if (row.creator_program == CreatorProgram::Dash) != row.dash_return.is_some()
-                || row.dash_return.as_ref().is_some_and(|node| {
-                    self.copiable_definition(row.source)
-                        .ok()
-                        .and_then(|d| d.alternative_cost.as_ref())
-                        .filter(|c| c.identity == mtg_contracts::DASH_COST)
-                        .is_none_or(|c| *node != Node::dash_return(c.source_block))
-                })
-            {
-                return Err("resolution trigger dash return invariant".into());
-            }
+            let from_completion = row.creator_program == CreatorProgram::PermanentCompletion;
             if matches!(
                 row.creator_program,
-                CreatorProgram::Spell { .. } | CreatorProgram::Dash
+                CreatorProgram::Spell { .. } | CreatorProgram::PermanentCompletion
             ) && (row.source_facts.zone != Zone::Stack
                 || row.source_facts.controller != row.controller)
             {
@@ -1205,22 +940,16 @@ impl RulesTxn {
                         };
                     if let Some(capture) = &row.capture {
                         let movement = &capture.actual;
-                        // CR 702.84a: unearth captures its own return.
-                        let landed = if matches!(
-                            event,
-                            DelayedEvent::NextEndStepAfterUnearth
-                                | DelayedEvent::NextEndStepAfterDash
-                        ) {
+                        let landed = if from_completion
+                            || matches!(event, DelayedEvent::NextEndStepAfterUnearth)
+                        {
                             Zone::Battlefield
                         } else {
                             Zone::Exile
                         };
                         let bound = match event {
-                            // CR 702.109a: the spell's own resolution.
-                            DelayedEvent::NextEndStepAfterDash => {
-                                movement.from == Zone::Stack
-                                    && capture.target == row.source
-                                    && row.creator_program == CreatorProgram::Dash
+                            DelayedEvent::NextEndStep if from_completion => {
+                                movement.from == Zone::Stack && capture.target == row.source
                             }
                             DelayedEvent::NextEndStepAfterUnearth => {
                                 movement.from
@@ -1269,13 +998,14 @@ impl RulesTxn {
                         {
                             return Err("resolution trigger captured incarnation invariant".into());
                         }
-                    } else if matches!(
-                        event,
-                        DelayedEvent::NextEndStepAfterExile { .. }
-                            | DelayedEvent::NextEndStepAfterUnearth
-                            | DelayedEvent::NextEndStepAfterDash
-                    ) {
-                        return Err("resolution trigger lacks exile movement".into());
+                    } else if from_completion
+                        || matches!(
+                            event,
+                            DelayedEvent::NextEndStepAfterExile { .. }
+                                | DelayedEvent::NextEndStepAfterUnearth
+                        )
+                    {
+                        return Err("resolution trigger lacks captured movement".into());
                     }
                     if leaves {
                         continue;
@@ -1284,9 +1014,7 @@ impl RulesTxn {
                     let due = match event {
                         DelayedEvent::NextEndStep
                         | DelayedEvent::NextEndStepAfterExile { .. }
-                        | DelayedEvent::NextEndStepAfterUnearth
-                        | DelayedEvent::NextEndStepAfterEncore
-                        | DelayedEvent::NextEndStepAfterDash => {
+                        | DelayedEvent::NextEndStepAfterUnearth => {
                             clock.end.as_ref().is_some_and(after)
                         }
                         DelayedEvent::NextTurnUpkeep => clock
@@ -1297,7 +1025,6 @@ impl RulesTxn {
                         DelayedEvent::NextUpkeep { .. } => clock.upkeep[row.controller.0 as usize]
                             .as_ref()
                             .is_some_and(after),
-                        DelayedEvent::EndOfCombat => clock.end_combat.as_ref().is_some_and(after),
                         _ => return Err("unsupported delayed trigger event".into()),
                     };
                     if let Some(firing) = &row.firing {
@@ -1314,7 +1041,6 @@ impl RulesTxn {
                         };
                         let last = match turn.step {
                             TurnStep::End => clock.end,
-                            TurnStep::EndCombat => clock.end_combat,
                             TurnStep::Upkeep if seated(*owner) => clock.upkeep[owner.0 as usize],
                             _ => None,
                         };

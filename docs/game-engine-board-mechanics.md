@@ -265,8 +265,8 @@ doubled. A loyalty cost under Doubling Season stays at its paid amount, while a
 resolving proliferate of it doubles; a planeswalker enters with twice its
 loyalty and a Saga with two lore counters, so chapters I and II each trigger.
 From one +1/+1 counter placed by an effect, Scales then Season gives four and
-Season then Scales three. A token creation multiplies each recipe, defender or
-opponent (populate, myriad, encore) and stays one creation per invocation.
+Season then Scales three. A token creation multiplies each recipe or copied token and stays one creation
+per invocation.
 Counters on each of several targets are one placement whose members each ask
 their own order.
 
@@ -360,11 +360,8 @@ fixed mana cost or "Pay N life"; other ward costs reject as `keyword:ward:cost`.
 Annihilator N makes the defending player sacrifice N permanents together, or all
 if fewer (CR 702.86). Mentor compares both powers at placement and resolution,
 using the mentor's last known power after it leaves (CR 702.134a–b, 608.2b);
-"whenever ... mentors" events (CR 702.134c) reject. Myriad (a single-faced creature card
-without entry replacements) offers a copy per other live opponent; each
-accepted copy attacks that opponent or a planeswalker they control, entering
-together tapped and attacking (CR 508.4, 608.2f) without having attacked, and
-the invocation's delayed trigger exiles them at end of combat. Undying/persist,
+"whenever ... mentors" events (CR 702.134c) reject. Myriad rejects as
+`keyword:myriad` at its printed block (CR 702.116a). Undying, persist,
 extort and other triggered keywords reject.
 
 Static guards can read the active player, public battlefield or graveyard
@@ -639,14 +636,12 @@ mana undo restores watchers of reversed sacrifices. Phased-out sources use the
 parent's last-known facts. Step watermarks and retired receipts prevent
 duplicate firings. These one-shot rows earn `Executes` (`ResolutionTriggerV1`).
 
-Two keyword rows extend this. Encore creates at once one copy of the card's
-copiable values per living opponent; each has haste and, that turn, may attack
-only that opponent and must if able, unless that player left or now controls it
-(CR 508.1d); at the next end step its controller sacrifices the copies they
-still control. A card whose own entry replacement would apply rejects (CR
-614.1c). A resolved dash spell's permanent (or its copy's) has haste and returns
-to its owner's hand at the next end step (CR 603.7, 702.109a, 702.141a).
-Phased-out permanents are skipped (CR 702.26b).
+A permanent spell's paid alternative cost may register a delayed body that
+captures the exact battlefield incarnation created on resolution. Dash uses
+that capture to return the object to its owner's hand at the next end step.
+Unearth uses the same captured-permanent movement body with exile as its
+destination. Both skip phased-out permanents (CR 603.7c, 702.26b, 702.84a,
+702.109a). Encore rejects as `keyword:encore` at its printed block (CR 702.141a).
 
 ### Printed choices, payments and conditions
 

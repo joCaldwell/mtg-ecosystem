@@ -456,13 +456,12 @@ Cost keywords with dedicated announcement or payment cells are `Executes`-only.
   that permanent at the next end step. The returned incarnation has haste and
   is exiled instead of leaving the battlefield for any other zone; a card
   that left the graveyard returns nothing (CR 400.7, 603.7, 614.1a, 702.84a).
-- **Encore** (single-faced creature, fixed mana) is a sorcery-speed graveyard
-  ability exiling the card as its cost (CR 702.141a); **Dash** (creature
-  without X or hybrid) is a fixed alternative mana cost announced like evoke
-  (CR 702.109a). Their copies, haste and returns follow
-  [delayed triggers](game-engine-board-mechanics.md#delayed-and-reflexive-triggers).
-  Rebound, cumulative upkeep, eternalize, embalm, madness and scavenge reject
-  as `keyword:<name>`.
+- **Dash** (creature without X or hybrid) is a fixed alternative mana cost
+  announced like evoke (CR 702.109a). The paid cost registers a
+  [delayed body](game-engine-board-mechanics.md#delayed-and-reflexive-triggers)
+  and grants haste to the permanent the spell becomes. Encore, rebound,
+  cumulative upkeep, eternalize, embalm, madness and scavenge reject as
+  `keyword:<name>`.
 - **Flashback** (instant/sorcery without X or hybrid) casts from its owner's
   graveyard at normal timing (CR 702.34a, 118.9) and is exiled instead of
   leaving the stack any other way; an abandoned cast returns it to the

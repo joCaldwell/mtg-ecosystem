@@ -25,6 +25,8 @@ test('generation is repeatable and rejects future, unconstrained and external-re
     assert(first['resume.d.ts'].includes('export interface SeatResume'));
     assert(first['routes.ts'].includes('get_resume'));
     assert(first['stream.d.ts'].includes('export interface Decision'));
+    assert.match(first['stream.d.ts'], /reason: "attack_destination"/);
+    assert.match(first['stream.d.ts'], /@deprecated[^*]*(?:\*[^/*][^*]*)*\*\/\s*reason: "myriad_defender"/);
     assert(first['command.d.ts'].includes('export type Answer'));
     const missingResume = structuredClone(source); delete missingResume.resume;
     const externalResume = structuredClone(source); externalResume.resume.properties.observation = { $ref: 'https://untrusted.example/observation.json' };

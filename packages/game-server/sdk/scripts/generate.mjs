@@ -76,6 +76,24 @@ function localOnly(value) {
   if ('prefixItems' in value) throw new Error('Expected Draft7 tuple schema');
   for (const child of Object.values(value)) localOnly(child);
 }
+// Inline tagged union members cannot carry their own declaration comment.
+function declarationSchema(schema) {
+  const output = structuredClone(schema);
+  function annotate(value) {
+    if (!value || typeof value !== 'object') return;
+    if (value.deprecated === true) {
+      const tags = Object.values(value.properties ?? {}).filter(property => typeof property?.const === 'string');
+      if (tags.length === 1) {
+        const [tag] = tags;
+        tag.deprecated = true;
+        tag.description ??= value.description;
+      }
+    }
+    for (const child of Object.values(value)) annotate(child);
+  }
+  annotate(output);
+  return output;
+}
 const generatorOptions = {
   bannerComment: '/* Generated from Rust mtg-server schema; do not edit. */',
   unknownAny: true, unreachableDefinitions: true,
@@ -85,7 +103,7 @@ for (const [key, title] of [['command', 'CommandEnvelope'], ['stream', 'StreamPa
   const schema = allSchemas[key];
   if (schema.$schema !== 'http://json-schema.org/draft-07/schema#') throw new Error(`Unexpected ${key} schema dialect`);
   localOnly(schema);
-  const declaration = await compile(schema, title, { ...generatorOptions, ...(key === 'presentation' ? { bannerComment: '/* Generated from offline producer presentation.schema.json; do not edit. */' } : {}) });
+  const declaration = await compile(declarationSchema(schema), title, { ...generatorOptions, ...(key === 'presentation' ? { bannerComment: '/* Generated from offline producer presentation.schema.json; do not edit. */' } : {}) });
   // An unsupported shape must fail generation, never silently become any/unknown.
   const ast = ts.createSourceFile(`${key}.d.ts`, declaration, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   function inspect(node) {

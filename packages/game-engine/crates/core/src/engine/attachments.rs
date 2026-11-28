@@ -245,11 +245,11 @@ impl RulesTxn {
         }
         // CR 702.84a, 611.2c: an unearthed incarnation gains haste for as
         // long as it remains that object, from the moment it entered.
-        // CR 702.141a: so does an encore token, and a dashed one.
+        // CR 702.109a: a spell can also grant haste on completion.
         if let Ok(o) = self.current(object)
             && o.id == object
             && o.zone == Zone::Battlefield
-            && (o.unearthed || o.dashed || self.encore_mark(object).is_some())
+            && (o.unearthed || o.spell_completion_haste)
         {
             const HASTE: &[KeywordAbility] = &[KeywordAbility::Haste];
             let timestamp = o

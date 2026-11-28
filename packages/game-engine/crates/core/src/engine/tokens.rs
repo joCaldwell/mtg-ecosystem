@@ -83,23 +83,8 @@ pub enum TokenTemplate {
     Predefined {
         kind: PredefinedToken,
     },
-    /// CR 702.141a: a token copy of the encore card `encore_of` (the
-    /// graveyard incarnation the ability exiled). It has haste and must
-    /// attack `attacks` during `turn` if able.
-    EncoreCopy {
-        encore_of: ObjectId,
-        attacks: PlayerId,
-        turn: u64,
-    },
     TokenCopy {
         original: ObjectId,
-    },
-    /// CR 702.116a: a token copy of the myriad source (the identity's
-    /// `source`) created by the invocation `creator`, tapped and attacking
-    /// `attacks`. That invocation's delayed trigger exiles it.
-    MyriadCopy {
-        attacks: PlayerId,
-        creator: StackId,
     },
     SpellCopy {
         original: ObjectId,
@@ -169,18 +154,6 @@ fn token_definition(source: &Definition, id: CardId, token: &CreatureToken) -> D
     d
 }
 impl RulesTxn {
-    /// CR 702.141a: the opponent an encore token must attack, and the turn
-    /// of that requirement, while it is this battlefield object.
-    pub(super) fn encore_mark(&self, object: ObjectId) -> Option<(PlayerId, u64)> {
-        let TokenTemplate::EncoreCopy { attacks, turn, .. } =
-            self.state.rules.tokens.get(&object.card)?.spec
-        else {
-            return None;
-        };
-        self.current(object)
-            .is_ok_and(|o| o.id == object && o.zone == Zone::Battlefield)
-            .then_some((attacks, turn))
-    }
     pub fn typed_fault(&self) -> Option<&RuleFault> {
         self.state.rules.typed_fault.as_ref()
     }
@@ -402,32 +375,6 @@ impl RulesTxn {
         Ok(total)
     }
 
-    /// The tokens created for each of `members` (one per opponent or
-    /// defender): only multiplications are admitted, so each member's
-    /// count is the replaced count of one (CR 614.1a, 702.116a, 702.141a).
-    fn created_each(
-        &mut self,
-        prior: &Self,
-        controller: PlayerId,
-        members: usize,
-    ) -> Result<usize, String> {
-        let members = u32::try_from(members).map_err(|_| "token count resource limit")?;
-        let each = prior
-            .replace_quantity(
-                replacement::QuantityMember::Tokens { controller },
-                &Quantity::from(1),
-                true,
-            )?
-            .amount
-            .to_u32()
-            .unwrap_or(u32::MAX);
-        let total = self.created_count(prior, controller, members)?;
-        if members.checked_mul(each) != Some(total) {
-            return Err("token quantity replacement does not scale per member".into());
-        }
-        Ok(each as usize)
-    }
-
     pub(super) fn apply_token_event(
         &mut self,
         event: &ProposedEvent,
@@ -490,129 +437,6 @@ impl RulesTxn {
                         token: None,
                         predefined: None,
                         attacking: vec![],
-                    }),
-                    ..Default::default()
-                })
-            }
-            ProposedEvent::CreateEncoreTokens {
-                controller,
-                source,
-                defenders,
-            } => {
-                if !self.is_live(*controller)
-                    || defenders.is_empty()
-                    || defenders
-                        .iter()
-                        .enumerate()
-                        .any(|(i, d)| *d == *controller || defenders[..i].contains(d))
-                    || self.state.rules.tokens.contains_key(&source.card)
-                {
-                    return Err("invalid encore token creation".into());
-                }
-                let entry = entry.ok_or("missing token entry prior")?;
-                let each = self.created_each(entry.0, *controller, defenders.len())?;
-                let original = self.copiable_definition(source)?.clone();
-                let turn = self.state.rules.turn.number;
-                let mut objects = vec![];
-                for defender in defenders.iter().flat_map(|d| std::iter::repeat_n(d, each)) {
-                    let card = self.next_token_card()?;
-                    let identity = TokenIdentity {
-                        source: *source,
-                        spec: TokenTemplate::EncoreCopy {
-                            encore_of: *source,
-                            attacks: *defender,
-                            turn,
-                        },
-                        definition: token_copy_definition(&original, card),
-                    };
-                    objects.push(self.enter_token(entry, card, *controller, identity, false)?);
-                }
-                Ok(EventFacts {
-                    creation: Some(TokenCreation {
-                        objects,
-                        controller: *controller,
-                        original: Some(*source),
-                        token: None,
-                        predefined: None,
-                        attacking: vec![],
-                    }),
-                    ..Default::default()
-                })
-            }
-            // CR 702.116a, 707.2, 608.2f: one token copy of the myriad
-            // source's copiable values for each accepted defender, all
-            // entering at once, tapped and attacking the selected defender.
-            // A missing or ineligible defender means the token enters without
-            // attacking (CR 506.3b, 508.4a).
-            ProposedEvent::CreateMyriadTokens {
-                controller,
-                source,
-                defenders,
-                creator,
-            } => {
-                if !self.is_live(*controller)
-                    || defenders.is_empty()
-                    || defenders.iter().enumerate().any(|(i, d)| {
-                        !self.is_live(d.player)
-                            || d.player == *controller
-                            || defenders[..i]
-                                .iter()
-                                .any(|earlier| earlier.player == d.player)
-                    })
-                {
-                    return Err("invalid myriad token creation".into());
-                }
-                let entry = entry.ok_or("missing token entry prior")?;
-                let each = self.created_each(entry.0, *controller, defenders.len())?;
-                let original = self.copiable_definition(source)?.clone();
-                let in_combat = self.state.rules.active == Some(*controller)
-                    && self.state.rules.turn.step.phase() == Phase::Combat;
-                let (mut objects, mut attacking) = (vec![], vec![]);
-                for defender in defenders.iter().flat_map(|d| std::iter::repeat_n(d, each)) {
-                    let card = self.next_token_card()?;
-                    let object = self.enter_token(
-                        entry,
-                        card,
-                        *controller,
-                        TokenIdentity {
-                            source: *source,
-                            spec: TokenTemplate::MyriadCopy {
-                                attacks: defender.player,
-                                creator: *creator,
-                            },
-                            definition: token_copy_definition(&original, card),
-                        },
-                        true,
-                    )?;
-                    let attacks = (in_combat
-                        && defender.planeswalker.is_none_or(|target| {
-                            self.is_battlefield_planeswalker(target)
-                                && self
-                                    .current(target)
-                                    .is_ok_and(|o| o.controller == defender.player)
-                        }))
-                    .then_some(*defender);
-                    if let Some(defender) = attacks {
-                        self.rules_mut().combat.push(combat::Attacker {
-                            planeswalker: defender.planeswalker,
-                            defender_removed: false,
-                            attacker: object,
-                            defender: defender.player,
-                            blocked: false,
-                            blockers: vec![],
-                        });
-                    }
-                    objects.push(object);
-                    attacking.push(attacks);
-                }
-                Ok(EventFacts {
-                    creation: Some(TokenCreation {
-                        objects,
-                        controller: *controller,
-                        original: Some(*source),
-                        attacking,
-                        token: None,
-                        predefined: None,
                     }),
                     ..Default::default()
                 })
@@ -804,37 +628,6 @@ impl RulesTxn {
                             return Err("snapshot token copy provenance invariant".into());
                         }
                         token_copy_definition(&prior.definition, *id)
-                    }
-                    // CR 702.141a: the encore ability's own resolution
-                    // copied this exact nontoken card for one opponent.
-                    TokenTemplate::EncoreCopy {
-                        encore_of,
-                        attacks,
-                        turn,
-                    } => {
-                        if *encore_of != t.source
-                            || !encore_of.face.is_front()
-                            || self.state.rules.tokens.contains_key(&encore_of.card)
-                            || attacks.0 >= 4
-                            || *attacks == self.state.rules.cards[id].owner
-                            || *turn > self.state.rules.turn.number
-                            || !source.activated.iter().any(ActivatedAbility::is_encore)
-                        {
-                            return Err("snapshot encore token provenance invariant".into());
-                        }
-                        token_copy_definition(source, *id)
-                    }
-                    // CR 702.116a: the myriad ability's own resolution copied
-                    // its source for one opponent.
-                    TokenTemplate::MyriadCopy { attacks, creator } => {
-                        if attacks.0 >= 4
-                            || *attacks == self.state.rules.cards[id].owner
-                            || creator.0 >= self.state.rules.next_stack_id
-                            || !source.triggered.iter().any(TriggeredAbility::is_myriad)
-                        {
-                            return Err("snapshot myriad token provenance invariant".into());
-                        }
-                        token_copy_definition(source, *id)
                     }
                     TokenTemplate::SpellCopy { .. } => {
                         return Err("unsupported spell copy source".into());

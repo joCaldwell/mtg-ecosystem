@@ -127,17 +127,8 @@ impl RulesTxn {
         if matches!(node, Node::Do(Verb::ReturnCapturedExile {})) {
             return self.execute_captured_return(frame, source_block);
         }
-        if matches!(node, Node::Do(Verb::ExileCapturedReturn {})) {
-            return self.execute_captured_exile(frame, source_block);
-        }
-        if matches!(node, Node::Do(Verb::ReturnDashedToHand {})) {
-            return self.execute_dash_return(frame, source_block);
-        }
-        if matches!(node, Node::Do(Verb::SacrificeEncoreTokens {})) {
-            return self.execute_encore_sacrifice(frame, source_block);
-        }
-        if matches!(node, Node::Do(Verb::ExileMyriadTokens {})) {
-            return self.execute_myriad_exile(frame, source_block);
+        if let Node::Do(Verb::MoveCapturedPermanent { to }) = node {
+            return self.execute_captured_permanent_move(frame, to, source_block);
         }
         if node.verb().is_some_and(Verb::is_evaluated) {
             return self.begin_kernel_control(frame);

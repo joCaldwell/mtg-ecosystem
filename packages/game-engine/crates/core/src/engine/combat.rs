@@ -263,22 +263,6 @@ impl RulesTxn {
             .combat_requirements(object, None)?
             .any(|rule| rule == CombatRequirement::AttackEachCombat))
     }
-    /// CR 508.1d, 702.141a: an encore token attacks its opponent this turn
-    /// if able. Attacking that player obeys every other admitted requirement
-    /// too, so the token may attack no other player while it can attack them.
-    /// A player who left, or who now controls the token, is no defender it
-    /// can attack, so no requirement remains (CR 506.2, 800.4a).
-    fn required_defender(&self, object: ObjectId) -> Result<Option<PlayerId>, String> {
-        let Some((defender, turn)) = self.encore_mark(object) else {
-            return Ok(None);
-        };
-        Ok((turn == self.state.rules.turn.number
-            && self.is_live(defender)
-            && self.current(object).is_ok_and(|o| o.controller != defender)
-            && self.attack_defender_permitted(object, defender, false)?)
-        .then_some(defender))
-    }
-
     fn hand(&self, player: PlayerId) -> Vec<ObjectId> {
         self.state
             .rules
@@ -459,11 +443,9 @@ impl RulesTxn {
                     let subject_index =
                         candidate_index(&mut candidates, Candidate::Object { object: subject });
                     let mut allowed = Vec::new();
-                    let required = if attacking {
-                        let required = self.required_defender(subject)?;
+                    if attacking {
                         for defender in self.live_players() {
                             if defender != player
-                                && required.is_none_or(|player| player == defender)
                                 && self.attack_defender_permitted(subject, defender, false)?
                             {
                                 allowed.push(candidate_index(
@@ -472,19 +454,16 @@ impl RulesTxn {
                                 ));
                             }
                         }
-                        if required.is_none() {
-                            for &(_, object, defender) in &walkers {
-                                if self.is_live(defender)
-                                    && self.attack_defender_permitted(subject, defender, true)?
-                                {
-                                    allowed.push(candidate_index(
-                                        &mut candidates,
-                                        Candidate::Object { object },
-                                    ));
-                                }
+                        for &(_, object, defender) in &walkers {
+                            if self.is_live(defender)
+                                && self.attack_defender_permitted(subject, defender, true)?
+                            {
+                                allowed.push(candidate_index(
+                                    &mut candidates,
+                                    Candidate::Object { object },
+                                ));
                             }
                         }
-                        required
                     } else {
                         for attack in &self.state.rules.combat {
                             if attack.defender == player
@@ -498,8 +477,7 @@ impl RulesTxn {
                                 ));
                             }
                         }
-                        None
-                    };
+                    }
                     slots.push(Slot {
                         role: if attacking {
                             SlotRole::AttackWith
@@ -508,9 +486,7 @@ impl RulesTxn {
                         },
                         subject: Some(subject_index),
                         min: u32::from(
-                            attacking
-                                && !allowed.is_empty()
-                                && (required.is_some() || self.must_attack(subject)?),
+                            attacking && !allowed.is_empty() && self.must_attack(subject)?,
                         ),
                         max: if attacking {
                             1
@@ -672,9 +648,6 @@ impl RulesTxn {
                             .current(target)
                             .is_ok_and(|target| target.controller != defender)
                 })
-                || self
-                    .required_defender(object)?
-                    .is_some_and(|required| required != defender || planeswalker.is_some())
             {
                 return Err("invalid complete attack declaration".into());
             }
@@ -683,9 +656,7 @@ impl RulesTxn {
         // attack one of the living defenders it may attack in the admitted
         // combat model, which has no restriction across creatures.
         for object in eligible {
-            if seen.contains(&object)
-                || (self.required_defender(object)?.is_none() && !self.must_attack(object)?)
-            {
+            if seen.contains(&object) || !self.must_attack(object)? {
                 continue;
             }
             for defender in self.live_players() {
