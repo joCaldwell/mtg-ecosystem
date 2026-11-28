@@ -211,6 +211,7 @@ impl RulesTxn {
             | Atom::Counters { .. }
             | Atom::SourceChosenColor {}
             | Atom::SourceChosenCreatureType {}
+            | Atom::CommanderOf { .. }
             | Atom::ControllerTookSourceCombatDamage {} => false,
         })
     }

@@ -514,12 +514,8 @@ impl RulesTxn {
             Cond::Satisfies { .. }
             | Cond::CastBy { .. }
             | Cond::TurnHistory { .. }
-            | Cond::ControlsOwnCommander { .. }
-            | Cond::OpponentControlsMore { .. }
-            | Cond::EventOpponentControlsMore { .. }
-            | Cond::ControllerCreatureTotalPower { .. }
-            | Cond::Measured { .. }
-            | Cond::ControlledSinceLastUpkeep {} => {
+            | Cond::AnyPlayer { .. }
+            | Cond::Measured { .. } => {
                 return Err("intervening condition in a resolving node".into());
             }
             Cond::CostPaid { identity } => self
@@ -700,12 +696,17 @@ impl RulesTxn {
         if Self::is_sacrifice_payment(node) {
             return self.controlled_creatures(player);
         }
+        let payment = match node {
+            Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => payment,
+            _ => return Err("missing resolution payment".into()),
+        };
+        let Payment::Discard { filter, .. } = payment else {
+            return Err("missing discard filter".into());
+        };
         let mut eligible = Vec::new();
         for card in self.action_hand(player) {
-            if self
-                .characteristics(card)?
-                .has_type(mtg_contracts::CardKind::Artifact)
-            {
+            let facts = self.object_facts(self.current(card)?);
+            if crate::query::matches_pred(&facts, player, filter) == crate::query::Tri::Yes {
                 eligible.push(card);
             }
         }
@@ -859,11 +860,7 @@ impl RulesTxn {
                     payment,
                     ..
                 },
-            ) if matches!(
-                payment,
-                Payment::Sacrifice { .. } | Payment::DiscardArtifact {}
-            ) =>
-            {
+            ) if matches!(payment, Payment::Sacrifice { .. } | Payment::Discard { .. }) => {
                 if self.control_players(task, named)? != [*payer] {
                     return Err("kernel object payment differs from its node".into());
                 }
@@ -1222,7 +1219,7 @@ impl RulesTxn {
                 match payment {
                     // Keep a private discard offer even with no matching card.
                     // CR 400.2: only the payer may see the eligible hand objects.
-                    Payment::Sacrifice { .. } | Payment::DiscardArtifact {} => {
+                    Payment::Sacrifice { .. } | Payment::Discard { .. } => {
                         task.stage = Stage::Ask(AskKind::ObjectPayment { payer: player });
                         self.install_kernel(task);
                     }
@@ -1347,9 +1344,7 @@ impl RulesTxn {
                         colored: vec![],
                     },
                     Payment::Mana { mana: cost } => cost.clone(),
-                    Payment::Life { .. }
-                    | Payment::Sacrifice { .. }
-                    | Payment::DiscardArtifact {} => {
+                    Payment::Life { .. } | Payment::Sacrifice { .. } | Payment::Discard { .. } => {
                         return Err("invalid kernel mana payment".into());
                     }
                 };

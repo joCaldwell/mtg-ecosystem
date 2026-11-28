@@ -55,6 +55,7 @@ fn no_operands<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<(), 
 
 mod activation;
 mod amount;
+mod board_comparison;
 mod check;
 mod events;
 mod nodes;
@@ -67,6 +68,7 @@ mod verbs;
 
 pub use activation::*;
 pub use amount::*;
+pub use board_comparison::*;
 pub use check::*;
 pub use events::*;
 pub use nodes::*;

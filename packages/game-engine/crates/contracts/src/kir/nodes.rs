@@ -43,26 +43,13 @@ pub enum Cond {
         object: Ref,
         caster: PlayerExpr,
     },
-    /// CR 903.3, 603.4: the ability controller controls a commander
-    /// designated for their own deck.
-    ControlsOwnCommander {},
-    /// CR 603.4, 102.3: some individual opponent controls more matching
-    /// permanents than the ability controller.
-    OpponentControlsMore {
-        kind: CardKind,
+    /// CR 102.2-102.3: some member of a player domain satisfies the
+    /// condition, with `var` referring to that individual player.
+    AnyPlayer {
+        var: u32,
+        players: PlayerExpr,
+        condition: Box<Cond>,
     },
-    /// CR 603.4: compare with the opponent identified by the trigger event.
-    EventOpponentControlsMore {
-        kind: CardKind,
-    },
-    /// CR 107.1b, 603.4: total signed power of creatures you control.
-    ControllerCreatureTotalPower {
-        cmp: Cmp,
-        value: Quantity,
-    },
-    /// CR 702.30a, 603.4: the source permanent came under the ability
-    /// controller's control since the beginning of that player's last upkeep.
-    ControlledSinceLastUpkeep {},
     /// CR 602.5: a measurement only an activation condition reads, compared
     /// with a fixed number ([`super::ActivationCondition`]).
     Measured {
@@ -93,7 +80,7 @@ pub enum Payment {
     Life { amount: Amount },
     Mana { mana: ManaCost },
     Sacrifice { count: u32, filter: Pred },
-    DiscardArtifact {},
+    Discard { count: u32, filter: Pred },
 }
 
 /// A public domain for a resolution choice.
@@ -241,46 +228,11 @@ impl Node {
         (crate::kir::target_slots(self) == std::collections::BTreeSet::from([slot])).then_some(slot)
     }
 
-    /// CR 608.2d: the verb, slot and regeneration prohibition of a "you may"
-    /// destroy of one announced target.
-    pub fn optional_target_destroy(&self) -> Option<(&Verb, u32, bool)> {
-        let Self::Optional { chooser, node } = self else {
-            return None;
-        };
-        match node.verb()? {
-            verb @ Verb::Destroy {
-                what:
-                    SetExpr::One {
-                        object: Ref::Target { slot },
-                    },
-                regeneration_forbidden,
-            } if chooser.is_you() => Some((verb, *slot, *regeneration_forbidden)),
-            _ => None,
-        }
-    }
-
-    /// The announced slot, optionality and regeneration rule of a destroy.
-    pub fn target_destroy(&self) -> Option<(u32, bool, bool)> {
-        if let Some((_, slot, regeneration_forbidden)) = self.optional_target_destroy() {
-            return Some((slot, true, regeneration_forbidden));
-        }
-        match self {
-            Self::Do(Verb::Destroy {
-                what:
-                    SetExpr::One {
-                        object: Ref::Target { slot },
-                    },
-                regeneration_forbidden,
-            }) => Some((*slot, false, *regeneration_forbidden)),
-            _ => None,
-        }
-    }
-
     pub(crate) fn uses_continuation(&self) -> bool {
         match self {
             Self::Seq(_) => true,
-            Self::Optional { .. } => self.optional_target_destroy().is_none(),
-            Self::If { .. }
+            Self::Optional { .. }
+            | Self::If { .. }
             | Self::ForEach { .. }
             | Self::Choose { .. }
             | Self::ChooseCreatureType { .. }

@@ -243,6 +243,7 @@ impl Walk<'_, '_> {
                 | Atom::NotKeyword { .. }
                 | Atom::ControlledBy { .. }
                 | Atom::OwnedBy { .. }
+                | Atom::CommanderOf { .. }
                 | Atom::IsNot { .. }
                 | Atom::Is { .. }
                 | Atom::Counters { .. }

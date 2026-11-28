@@ -54,12 +54,6 @@ impl StackKind {
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolutionChoice {
     Subjects {},
-    OptionalEffect {
-        player: PlayerId,
-        target: ObjectId,
-        source_block: u32,
-    },
-
     /// CR 701.23a: `player` chooses the found cards of the admitted search.
     Search {
         player: PlayerId,
@@ -422,14 +416,6 @@ impl RulesTxn {
             | ResolutionChoice::LookOrderBottom { .. }
             | ResolutionChoice::PartitionLibraryTop { .. }
             | ResolutionChoice::SearchEntry { .. } => self.library_request(frame, choice)?,
-            ResolutionChoice::OptionalEffect { player, .. } if self.is_live(*player) => {
-                Some(self.pick_flags(
-                    *player,
-                    Reason::OptionalEffect,
-                    &[Flag::Accept, Flag::Decline],
-                ))
-            }
-            _ => None,
         })
     }
 
@@ -459,14 +445,6 @@ impl RulesTxn {
             Frame::ResolutionChoice { frame, choice } => {
                 if matches!(choice, ResolutionChoice::Subjects {}) {
                     return self.subject_choice_step(frame);
-                }
-                if let ResolutionChoice::OptionalEffect {
-                    player,
-                    target,
-                    source_block,
-                } = choice
-                {
-                    return self.removal_choice_step(frame, player, target, source_block);
                 }
                 return self.library_choice_step(frame, choice);
             }
@@ -705,25 +683,17 @@ impl RulesTxn {
             )?;
         }
         if let Frame::ResolutionChoice { frame, choice } = &self.state.rules.frame {
-            let instruction = self
-                .program_for(self.entry(frame.stack_id)?)?
-                .instructions
-                .get(frame.cursor as usize)
-                .ok_or("snapshot missing choice instruction")?;
-            let valid = match (choice, instruction) {
-                (ResolutionChoice::Subjects {}, _) => self.subject_choice_spec(frame).is_ok(),
-                (
-                    ResolutionChoice::Search { .. }
-                    | ResolutionChoice::SearchSplit { .. }
-                    | ResolutionChoice::ReorderLibraryTop { .. }
-                    | ResolutionChoice::LookChooseHand { .. }
-                    | ResolutionChoice::LookOrderBottom { .. }
-                    | ResolutionChoice::PartitionLibraryTop { .. }
-                    | ResolutionChoice::SearchEntry { .. },
-                    _,
-                ) => self.valid_library_choice(frame, choice)?,
-
-                _ => self.valid_staples_choice(frame, choice, instruction),
+            let valid = match choice {
+                ResolutionChoice::Subjects {} => self.subject_choice_spec(frame).is_ok(),
+                ResolutionChoice::Search { .. }
+                | ResolutionChoice::SearchSplit { .. }
+                | ResolutionChoice::ReorderLibraryTop { .. }
+                | ResolutionChoice::LookChooseHand { .. }
+                | ResolutionChoice::LookOrderBottom { .. }
+                | ResolutionChoice::PartitionLibraryTop { .. }
+                | ResolutionChoice::SearchEntry { .. } => {
+                    self.valid_library_choice(frame, choice)?
+                }
             };
             if !valid {
                 return Err("snapshot resolution choice continuation invariant".into());

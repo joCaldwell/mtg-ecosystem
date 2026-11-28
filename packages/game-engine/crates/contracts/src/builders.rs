@@ -241,7 +241,14 @@ impl TriggeredAbility {
             functioning_zone: FunctioningZone::Battlefield,
             condition: TriggerCondition::Event {
                 pattern: kir::EventPattern::your_upkeep(),
-                intervening_if: Some(kir::Cond::ControlledSinceLastUpkeep {}),
+                intervening_if: Some(kir::Cond::Compare {
+                    left: kir::Amount::UpkeepsInControl {
+                        object: kir::Ref::Source,
+                        player: kir::PlayerExpr::you(Context::Triggered),
+                    },
+                    cmp: kir::Cmp::AtMost,
+                    right: kir::Amount::fixed(1),
+                }),
                 once_each_turn: false,
                 your_turn: false,
             },

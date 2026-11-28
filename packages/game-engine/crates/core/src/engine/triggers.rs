@@ -870,10 +870,12 @@ fn captures_event_object_handles(ability: &TriggeredAbility) -> bool {
 }
 
 impl TriggerEventWitness {
-    pub(super) fn permanent_count_opponent(&self) -> Option<PlayerId> {
-        match self {
-            Self::Entered { entrant, .. } => Some(entrant.controller),
-            Self::StepBegan { active, .. } => *active,
+    pub(super) fn comparison_player(&self, role: kir::EventPlayerRole) -> Option<PlayerId> {
+        match (self, role) {
+            (Self::Entered { entrant, .. }, kir::EventPlayerRole::ControllerOfEventObject) => {
+                Some(entrant.controller)
+            }
+            (Self::StepBegan { active, .. }, kir::EventPlayerRole::ActivePlayer) => *active,
             _ => None,
         }
     }

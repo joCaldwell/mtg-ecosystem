@@ -420,6 +420,7 @@ impl RulesTxn {
             | Atom::NotKeyword { .. }
             | Atom::Is { .. }
             | Atom::ControllerTookSourceCombatDamage {}
+            | Atom::CommanderOf { .. }
             | Atom::Counters { .. } => false,
         }
     }
@@ -735,12 +736,8 @@ impl RulesTxn {
             | Cond::Satisfies { .. }
             | Cond::CastBy { .. }
             | Cond::TurnHistory { .. }
-            | Cond::ControlsOwnCommander { .. }
-            | Cond::OpponentControlsMore { .. }
-            | Cond::EventOpponentControlsMore { .. }
-            | Cond::ControllerCreatureTotalPower { .. }
-            | Cond::Measured { .. }
-            | Cond::ControlledSinceLastUpkeep {} => false,
+            | Cond::AnyPlayer { .. }
+            | Cond::Measured { .. } => false,
         })
     }
 

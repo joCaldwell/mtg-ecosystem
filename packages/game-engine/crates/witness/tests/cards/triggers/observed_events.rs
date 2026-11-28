@@ -163,9 +163,9 @@ fn observed_events_guardian_rechecks_commander_at_resolution() {
         else {
             unreachable!();
         };
-        *match_condition = Some(InterveningCheck::ControlsOwnCommander {
+        *match_condition = Some(InterveningCheck::BattlefieldCount {
             controller: PlayerId(0),
-            commander: None,
+            count: 0,
             passed: true,
         });
         assert_forgery_rejected(&g, forged, "invalid trigger match condition proof");
@@ -437,7 +437,7 @@ fn observed_events_warhound_compares_each_opponents_lands_separately() {
             else {
                 unreachable!();
             };
-            let Some(InterveningCheck::OpponentControlsMore { own, .. }) = match_condition else {
+            let Some(InterveningCheck::BoardCountComparison { own, .. }) = match_condition else {
                 unreachable!();
             };
             *own = 3;
@@ -555,6 +555,7 @@ fn observed_events_keeper_compares_only_the_opponent_whose_step_began() {
             }
         );
         assert!(game.state.rules.tokens.is_empty());
+        assert_recoverable((&game).into());
     }
 }
 
@@ -578,7 +579,7 @@ fn observed_events_map_compares_only_the_entering_lands_controller() {
     drive(&mut game, &[], triggered);
     let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
     let StackKind::Triggered {
-        match_condition: Some(InterveningCheck::OpponentControlsMore { opponents, .. }),
+        match_condition: Some(InterveningCheck::BoardCountComparison { opponents, .. }),
         ..
     } = &mut forged.state.rules.stack.last_mut().unwrap().kind
     else {
@@ -630,6 +631,7 @@ fn observed_events_surrak_rechecks_total_creature_power() {
             }
         );
         checked(&game);
+        assert_recoverable((&game).into());
     }
 }
 
@@ -670,5 +672,113 @@ fn observed_events_butterbur_requires_no_food() {
             }
         );
         assert_eq!(game.state.rules.tokens.len(), 1);
+    }
+}
+
+#[test]
+fn optional_destruction_uses_the_announced_target() {
+    const SAGE: &str = record!("032ec6e2-6cc3-4a97-9cc7-3233f5e11904");
+    const SPIDER: &str = record!("056770e2-8ab7-424d-a2d8-7be6d6cc73f1");
+    const DRAKE: &str = record!("daebf011-ec85-4cbd-9445-02ac59675c58");
+    for (raw, source, target, mana, indestructible) in [
+        (SAGE, "Reclamation Sage", "Sol Ring", 3, false),
+        (SAGE, "Reclamation Sage", "Darksteel Relic", 3, true),
+        (SPIDER, "Stingerfling Spider", "Loyal Drake", 5, false),
+    ] {
+        let mut setup = board_with(compiled(&[raw, DRAKE], false), TurnStep::PrecombatMain)
+            .permanent_or_hand(source, 0, 0, true)
+            .permanent_or_hand(target, 1, 1, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false);
+        for _ in 0..mana {
+            setup = setup.permanent_or_hand("Forest", 0, 0, false);
+        }
+        let mut game = Game::with_trace(prepare(setup), TraceMode::Detailed);
+        let object = Driver::object(&game, 1);
+        Driver::cast(&mut game, CardId(0));
+        Driver::pay(&mut game, &(3..3 + mana).collect::<Vec<_>>());
+        drive(&mut game, &[], |game| {
+            game.pending_decision()
+                .unwrap()
+                .is_some_and(|decision| matches!(decision.reason, Reason::Targets { .. }))
+        });
+        Driver::pick_object(&mut game, object);
+        drive(&mut game, &[], |game| {
+            game.state.rules.stack.is_empty()
+                || game
+                    .pending_decision()
+                    .unwrap()
+                    .is_some_and(|decision| decision.reason == Reason::OptionalEffect)
+        });
+        if indestructible {
+            assert!(game.state.rules.stack.is_empty());
+            assert_eq!(game.zone(object), Some(Zone::Battlefield));
+        } else {
+            let offer = Driver::request(&mut game, u64::MAX);
+            assert_eq!(offer.reason, Reason::OptionalEffect);
+            assert_eq!(offer.player, PlayerId(0));
+            assert_recoverable((&game).into());
+            settle(&mut game);
+            assert_eq!(
+                game.state.rules.objects[&CardId(1)].zone,
+                Zone::Graveyard { owner: PlayerId(1) },
+            );
+        }
+        assert_eq!(game.zone(Driver::object(&game, 2)), Some(Zone::Battlefield));
+        assert_recoverable((&game).into());
+    }
+}
+
+#[test]
+fn loyal_drake_requires_a_commander_designated_for_its_controller() {
+    const DRAKE: &str = record!("daebf011-ec85-4cbd-9445-02ac59675c58");
+    for own_commander in [false, true] {
+        let owner = u8::from(!own_commander);
+        let mut game = Game::with_trace(
+            prepare(
+                board_with(compiled(&[DRAKE], false), TurnStep::PrecombatMain)
+                    .permanent_or_hand("Loyal Drake", 0, 0, false)
+                    .permanent_or_hand("Isamaru, Hound of Konda", owner, 0, false)
+                    .commander(CardId(1)),
+            ),
+            TraceMode::Detailed,
+        );
+        let drake = Driver::object(&game, 0);
+        let before = hand(&game, 0);
+        drive(&mut game, &[], |game| {
+            game.state.rules.turn.step == TurnStep::BeginningCombat
+        });
+        settle(&mut game);
+        assert_eq!(hand(&game, 0), before + usize::from(own_commander));
+        assert_eq!(
+            intervening(&game, drake).first(),
+            Some(&(true, own_commander))
+        );
+        assert_recoverable((&game).into());
+    }
+}
+
+#[test]
+fn owlbear_shepherd_reads_total_power_of_its_controllers_set() {
+    const OWLBEAR: &str = record!("e81035b5-d922-48f8-af20-0025da4721c6");
+    for enough_power in [false, true] {
+        let mut setup = board_with(compiled(&[OWLBEAR], false), TurnStep::PrecombatMain)
+            .permanent_or_hand("Owlbear Shepherd", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false);
+        for _ in 0..if enough_power { 4 } else { 3 } {
+            setup = setup.permanent_or_hand("Grizzly Bears", 0, 0, false);
+        }
+        let mut game = Game::with_trace(prepare(setup), TraceMode::Detailed);
+        let source = Driver::object(&game, 0);
+        let before = hand(&game, 0);
+        drive(&mut game, &[], |game| {
+            game.state.rules.turn.step == TurnStep::End
+        });
+        settle(&mut game);
+        assert_eq!(hand(&game, 0), before + usize::from(enough_power));
+        assert_eq!(
+            intervening(&game, source).first(),
+            Some(&(true, enough_power))
+        );
+        assert_recoverable((&game).into());
     }
 }

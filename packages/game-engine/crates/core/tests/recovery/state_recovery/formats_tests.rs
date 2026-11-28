@@ -28,11 +28,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "a622b03dd4ba1bd5471bca779776c5d850dae80fad3d7292ca639ba76f46ffe8",
+    "49543a161c1f818c5373045cda6af0f6b809c9c90b601dfa8395644e8ae7e744",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "e6e1b5e77a536cd5d3c826845f3ff41f70c5a275a2af349207738102b1a6685a",
+    "888fc9152afa6ff190a2a6a7f33897b908e9e96a9ecff40f47aac740f9fbdce2",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -870,7 +870,11 @@ fn intervening_comparison_shapes() -> impl Iterator<Item = String> {
         ControllerMeasurement::Life(5.into()),
         ControllerMeasurement::HandCount(7),
         ControllerMeasurement::GraveyardCount(3),
-        ControllerMeasurement::CreatureTotalPower(9.into()),
+        ControllerMeasurement::BattlefieldTotal(9.into()),
+        ControllerMeasurement::UpkeepsInControl {
+            since: Some(1),
+            upkeeps: 2,
+        },
     ]
     .into_iter()
     .map(move |observed| InterveningCheck::ControllerComparison {
@@ -879,16 +883,12 @@ fn intervening_comparison_shapes() -> impl Iterator<Item = String> {
         passed: true,
     })
     .chain([
-        InterveningCheck::ControlsOwnCommander {
+        InterveningCheck::BattlefieldCount {
             controller,
-            commander: Some(ObjectId {
-                card: CardId(7),
-                face: mtg_contracts::CardFace::Front,
-                incarnation: 2,
-            }),
+            count: 1,
             passed: true,
         },
-        InterveningCheck::OpponentControlsMore {
+        InterveningCheck::BoardCountComparison {
             controller,
             own: 2,
             opponents: vec![(PlayerId(1), 3), (PlayerId(2), 2)],

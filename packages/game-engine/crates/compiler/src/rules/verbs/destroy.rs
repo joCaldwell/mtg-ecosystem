@@ -34,11 +34,16 @@ pub(super) fn lower(
             cx.source_block,
         )),
         // CR 608.2d: "you may destroy target permanent".
-        (true, false) => Ok(Instruction::optional_destroy_target(
-            cx.context,
-            slot,
-            cx.source_block,
-        )),
+        (true, false) => Ok(Instruction::Kernel {
+            node: kir::Node::Optional {
+                chooser: PlayerExpr::you(cx.context),
+                node: Box::new(kir::Node::Do(Verb::Destroy {
+                    what: SetExpr::target(slot),
+                    regeneration_forbidden: false,
+                })),
+            },
+            source_block: cx.source_block,
+        }),
         (true, true) => Err(step("destroy", "optional_regeneration_forbidden")),
     }
 }

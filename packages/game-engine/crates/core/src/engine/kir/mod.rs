@@ -53,23 +53,6 @@ pub(super) enum Players {
 }
 
 impl RulesTxn {
-    /// The target domain of an instruction that destroys one announced
-    /// target, if it is one.
-    pub(super) fn target_destroy_domain(
-        &self,
-        entry: &StackInstance,
-        node: &Node,
-    ) -> Result<Option<TargetDomain>, String> {
-        let Some((slot, ..)) = node.target_destroy() else {
-            return Ok(None);
-        };
-        Ok(self
-            .program_for(entry)?
-            .targets
-            .get(slot as usize)
-            .map(|t| t.domain))
-    }
-
     pub(crate) fn execute_kernel(
         &mut self,
         frame: Resolving,
@@ -100,17 +83,8 @@ impl RulesTxn {
         if node.verb().is_some_and(Verb::is_evaluated) {
             return self.begin_kernel_control(frame);
         }
-        // CR 608.2b, 608.2d, 701.8: the direct optional destruction
-        // choice retains its target and invokes the common transaction.
-        match &node {
-            Node::Optional { .. } => {
-                let Some((_, slot, _)) = node.optional_target_destroy() else {
-                    return self.begin_kernel_control(frame);
-                };
-                return self.kernel_destroy_target(frame, slot, true, source_block);
-            }
-            Node::Do(_) => {}
-            _ => return self.begin_kernel_control(frame),
+        if !matches!(node, Node::Do(_)) {
+            return self.begin_kernel_control(frame);
         }
         if let Node::Do(Verb::InstallReplacement { rule, .. }) = &node {
             return self.install_replacement(frame, rule, source_block);

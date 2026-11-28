@@ -565,6 +565,9 @@ impl Walk<'_, '_> {
                 // CR 201.5: identity with a reference is an event pattern's
                 // comparison; a resolving set never names one object this way.
                 Atom::Is { .. } => return unaudited("identity atom outside an event pattern"),
+                Atom::CommanderOf { .. } => {
+                    return unaudited("commander designation outside a trigger predicate");
+                }
                 Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
                     return unaudited("linked static choice in resolving set");
                 }
@@ -744,8 +747,8 @@ impl Walk<'_, '_> {
             | Amount::OtherCastsManaValue { caster: player } => self.player(player),
             // CR 604.3: characteristic-defining values have no kernel reader.
             Amount::Distinct { .. } => kind("characteristic-defining amount outside its static"),
-            // CR 601.2f: a cost-determination total has no kernel reader.
-            Amount::Total { .. } => kind("cost total outside a cost change"),
+            Amount::Total { .. } => kind("total outside a cost change or trigger predicate"),
+            Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
         }
     }
 
@@ -948,14 +951,8 @@ impl Walk<'_, '_> {
             Cond::Satisfies { .. }
             | Cond::CastBy { .. }
             | Cond::TurnHistory { .. }
-            | Cond::ControlsOwnCommander { .. }
-            | Cond::OpponentControlsMore { .. }
-            | Cond::EventOpponentControlsMore { .. }
-            | Cond::ControllerCreatureTotalPower { .. }
-            | Cond::Measured { .. }
-            | Cond::ControlledSinceLastUpkeep {} => {
-                unaudited("intervening condition in a resolving node")
-            }
+            | Cond::AnyPlayer { .. }
+            | Cond::Measured { .. } => unaudited("intervening condition in a resolving node"),
         }
     }
 
@@ -1292,25 +1289,22 @@ impl Walk<'_, '_> {
                         return unaudited("optional choice on behalf of another player");
                     }
                 }
-                // CR 608.2d: "you may destroy target permanent", a choice the
-                // resolving frame offers at this instruction's cursor.
-                if let Some((verb, slot, regeneration_forbidden)) = node.optional_target_destroy() {
-                    self.operands(verb)?;
-                    if !self.scan {
-                        if in_control {
-                            return unaudited(
-                                "nested optional target destroy uses a different choice route",
-                            );
-                        }
-                        if regeneration_forbidden
-                            || self.domain(slot)? != TargetDomain::BattlefieldPermanent
-                        {
-                            return unaudited("optional destroy target domain");
-                        }
-                        verb_capabilities(verb, &mut self.out.capabilities);
-                        self.out.tiers = Tiers::EXECUTES;
+                // Keep the reviewed target domain for optional destruction.
+                if let Node::Do(Verb::Destroy {
+                    what:
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        },
+                    regeneration_forbidden,
+                }) = child.as_ref()
+                {
+                    if !self.scan
+                        && (in_control
+                            || *regeneration_forbidden
+                            || self.domain(*slot)? != TargetDomain::BattlefieldPermanent)
+                    {
+                        return unaudited("optional destroy target domain");
                     }
-                    return Ok(());
                 }
                 // CR 111.2, 608.2d: a controller may create a fixed recipe.
                 // Token recovery recognizes recipes at a direct optional
@@ -1498,11 +1492,15 @@ impl Walk<'_, '_> {
                     Payment::Sacrifice { count: 1, filter }
                         if payer.is_you() && *filter == Pred::creatures() => {}
                     Payment::Sacrifice { .. } => return unaudited("unsupported sacrifice payment"),
-                    Payment::DiscardArtifact {} => {
-                        if !payer.is_you() {
-                            return unaudited("object payment payer");
-                        }
-                    }
+                    Payment::Discard { count: 1, filter }
+                        if payer.is_you()
+                            && matches!(
+                                filter.0.as_slice(),
+                                [Atom::Type {
+                                    kind: CardKind::Artifact
+                                }]
+                            ) => {}
+                    Payment::Discard { .. } => return unaudited("unsupported discard payment"),
                 }
                 self.nested(body, true)
             }
@@ -2002,7 +2000,7 @@ impl Walk<'_, '_> {
                         .iter()
                         .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, read_x))?;
                 }
-                Atom::Blocking | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
+                Atom::Blocking | Atom::CommanderOf { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
                 | Atom::ControllerTookSourceCombatDamage {}
                 | Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
                     return unaudited("set filter atom");

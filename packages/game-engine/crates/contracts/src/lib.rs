@@ -947,25 +947,25 @@ impl Instruction {
             source_block,
         )
     }
-    /// CR 608.2d: "you may destroy" the target of `slot`.
-    pub fn optional_destroy_target(context: kir::Context, slot: u32, source_block: u32) -> Self {
-        Self::Kernel {
-            node: kir::Node::Optional {
-                chooser: kir::PlayerExpr::you(context),
-                node: Box::new(kir::Node::Do(kir::Verb::Destroy {
-                    what: kir::SetExpr::target(slot),
-                    regeneration_forbidden: false,
-                })),
-            },
-            source_block,
-        }
-    }
     /// The slot, optionality, regeneration prohibition and block of a destroy
     /// of one announced target.
     pub fn target_destroy(&self) -> Option<(u32, bool, bool, u32)> {
         let Self::Kernel { node, source_block } = self;
-        let (slot, optional, regeneration_forbidden) = node.target_destroy()?;
-        Some((slot, optional, regeneration_forbidden, *source_block))
+        let (body, optional) = match node {
+            kir::Node::Optional { chooser, node } if chooser.is_you() => (node.as_ref(), true),
+            _ => (node, false),
+        };
+        let kir::Verb::Destroy {
+            what:
+                kir::SetExpr::One {
+                    object: kir::Ref::Target { slot },
+                },
+            regeneration_forbidden,
+        } = body.verb()?
+        else {
+            return None;
+        };
+        Some((*slot, optional, *regeneration_forbidden, *source_block))
     }
     /// CR 400.3: move the target of `slot` to `to`.
     pub fn move_target(slot: u32, to: kir::Destination, source_block: u32) -> Self {

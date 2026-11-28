@@ -104,7 +104,9 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a String>) -> Result
     fn cond<'a>(c: &'a kir::Cond, out: &mut Vec<&'a String>) {
         match c {
             kir::Cond::CostPaid { identity } => out.push(identity),
-            kir::Cond::Not { condition } => cond(condition, out),
+            kir::Cond::Not { condition } | kir::Cond::AnyPlayer { condition, .. } => {
+                cond(condition, out)
+            }
             kir::Cond::All { conditions } => conditions.iter().for_each(|c| cond(c, out)),
             kir::Cond::Compare { .. }
             | kir::Cond::Exists { .. }
@@ -112,12 +114,7 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a String>) -> Result
             | kir::Cond::Satisfies { .. }
             | kir::Cond::CastBy { .. }
             | kir::Cond::TurnHistory { .. }
-            | kir::Cond::ControlsOwnCommander { .. }
-            | kir::Cond::OpponentControlsMore { .. }
-            | kir::Cond::EventOpponentControlsMore { .. }
-            | kir::Cond::ControllerCreatureTotalPower { .. }
-            | kir::Cond::Measured { .. }
-            | kir::Cond::ControlledSinceLastUpkeep {} => {}
+            | kir::Cond::Measured { .. } => {}
         }
     }
     match node {
@@ -1850,7 +1847,10 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     for t in &d.triggered {
         if matches!(
             t.condition.intervening_if(),
-            Some(kir::Cond::ControlledSinceLastUpkeep {})
+            Some(kir::Cond::Compare {
+                left: kir::Amount::UpkeepsInControl { .. },
+                ..
+            })
         ) {
             let echo = t.program.instructions.first().and_then(|i| match i {
                 Instruction::Kernel {

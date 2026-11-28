@@ -131,3 +131,45 @@ fn forged_controller_outside_the_seats_rejects_the_snapshot() {
     let snapshot = forged.snapshot().unwrap();
     assert!(Game::restore(forged.prepared.as_ref().clone(), &snapshot).is_err());
 }
+
+#[test]
+fn albino_troll_rechecks_the_control_interval_after_departure() {
+    const TROLL: &str = record!("02079e18-ac14-4255-95c4-741eb76c4799");
+    let mut game = Game::with_trace(
+        prepare(
+            board_with(compiled(&[TROLL], false), TurnStep::PrecombatMain)
+                .permanent_or_hand("Albino Troll", 0, 0, false)
+                .permanent_or_hand("Unsummon", 0, 0, true)
+                .permanent_or_hand("Island", 0, 0, false),
+        ),
+        TraceMode::Detailed,
+    );
+    let troll = Driver::object(&game, 0);
+    advance(&mut game, |game, decision| {
+        upkeep_of(game, 0, 5) && triggered(game) && decision.reason == Reason::Priority
+    });
+    Driver::cast(&mut game, CardId(1));
+    Driver::pick_object(&mut game, troll);
+    Driver::pay(&mut game, &[2]);
+    let offer = advance(&mut game, |_, decision| {
+        decision.reason == Reason::OptionalEffect
+    });
+    assert_eq!(intervening(&game, troll), [(true, true), (false, true)]);
+    assert_recoverable((&game).into());
+    game.respond(
+        offer.player,
+        offer.id,
+        offer
+            .pick_one(&Candidate::Flag {
+                flag: Flag::Decline,
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    settle(&mut game);
+    assert_eq!(
+        game.state.rules.objects[&CardId(0)].zone,
+        Zone::Hand { owner: PlayerId(0) }
+    );
+    assert_recoverable((&game).into());
+}
