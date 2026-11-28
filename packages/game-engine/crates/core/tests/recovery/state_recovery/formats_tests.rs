@@ -18,7 +18,8 @@
 //! seventh suspends a counted draw between attempts; an eighth suspends a
 //! proliferate on a replacement order, crosses a departure and commits
 //! its lineage; a ninth suspends an evaluated move on a commander owner's
-//! choice.
+//! choice. Damage settlement samples retain positive hits, resulting balances,
+//! replacement proofs and cancelled recipients.
 use super::*;
 use mtg_contracts::{canonical, sha256};
 use mtg_core::testkit::formats::*;
@@ -31,7 +32,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "36b3cdbb58e88dda9738787a88071fc8e2b3257f34e46179bddaa1a18c3f1610",
+    "c33c42340d2f48537db213efdab0cb8cdf2484c69111d8f876d53bb5afc1dea5",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -513,10 +514,16 @@ fn library_entry_shapes() -> Vec<String> {
     let mut frame = frame.clone();
     frame.cursor = 1;
     frame.outcomes = vec![InstructionOutcome::Effect {
-        actual: Some(EventOutcome::LibraryTopReordered {
-            player: PlayerId(0),
-            looked: vec![object],
-            top: vec![object],
+        actual: Some(EventFacts {
+            player: Some(PlayerId(0)),
+            library: Some(LibraryChange {
+                prefix: Some(LibraryPrefixChange::Top {
+                    looked: vec![object],
+                    top: vec![object],
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
         }),
     }];
     let mut completed = search.clone();
@@ -573,10 +580,16 @@ fn library_entry_shapes() -> Vec<String> {
     let mut bottomed = completed.clone();
     bottomed["state"]["rules"]["frame"]["frame"]["outcomes"][0] =
         serde_json::to_value(InstructionOutcome::Effect {
-            actual: Some(EventOutcome::LibraryPrefixBottomed {
-                player: PlayerId(0),
-                looked: vec![object],
-                bottom: vec![object],
+            actual: Some(EventFacts {
+                player: Some(PlayerId(0)),
+                library: Some(LibraryChange {
+                    prefix: Some(LibraryPrefixChange::Bottom {
+                        looked: vec![object],
+                        bottom: vec![object],
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
             }),
         })
         .unwrap();
@@ -1401,7 +1414,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(library_entry_shapes())
         .chain(kernel_choice_shapes())
         .chain(intervening_comparison_shapes())
-        .chain([settled_action_shapes()])
+        .chain([settled_action_shapes(), damage_settlement_shape()])
         .chain([zone_change_group_shape()])
         .chain([{
             let mut sample: Value =
@@ -1535,25 +1548,85 @@ fn zone_change_group_shape() -> String {
 
 /// The bounded resolving outcome and detailed trace carry the same typed
 /// event receipts. Sample their shape without inventing a valid replay.
+fn damage_settlement_shape() -> String {
+    let game = mid_resolution();
+    let object = Driver::object(&game, 0);
+    let player = PlayerId(1);
+    let recipient = DamageRecipient::Player { player };
+    let transaction = DamageTransactionId(1);
+    let damage = DamageId(0);
+    let effect = EffectKey::Resolved { id: EffectId(1) };
+    let trace = [
+        Event::Committed {
+            proposed: ProposedEvent::ApplyDamageEffect {
+                transaction,
+                damage,
+                effect: effect.clone(),
+            },
+            actual: EventFacts {
+                application: Some(Box::new(DamageApplication {
+                    qualification: None,
+                    damage,
+                    effect,
+                    before: 4.into(),
+                    after: 3.into(),
+                    prevented: 1.into(),
+                })),
+                ..Default::default()
+            },
+        },
+        Event::Committed {
+            proposed: ProposedEvent::CommitDamage { transaction },
+            actual: EventFacts {
+                damage: Some(DamageSettlement {
+                    transaction,
+                    hits: vec![ActualDamage {
+                        id: damage,
+                        source: game.object_before(object).unwrap(),
+                        controller: PlayerId(0),
+                        recipient,
+                        amount: 3.into(),
+                    }],
+                    results: vec![DamageResult {
+                        recipient,
+                        previous: 40.into(),
+                        current: 37.into(),
+                    }],
+                    commander_damage: vec![CommanderDamageResult {
+                        commander: object.card,
+                        recipient: player,
+                        amount: 3.into(),
+                        previous: 0.into(),
+                        current: 3.into(),
+                    }],
+                    cancelled: vec![DamageId(1)],
+                    life_gains: vec![],
+                }),
+                ..Default::default()
+            },
+        },
+    ];
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    sample["trace"]["events"] = serde_json::json!(trace);
+    serde_json::to_string(&sample).unwrap()
+}
+
 fn settled_action_shapes() -> String {
     let game = mid_resolution();
     let object = Driver::object(&game, 0);
     let player = PlayerId(0);
     let hand = Zone::Hand { owner: player };
     let graveyard = Zone::Graveyard { owner: player };
-    let life = EventOutcome::LifeChanged {
-        change: LifeChange {
+    let life = EventFacts {
+        life: Some(LifeChange {
             player,
             previous: 40.into(),
             current: 42.into(),
             source: None,
-        },
+        }),
+        ..Default::default()
     };
-    let discard = EventOutcome::ZoneAction {
-        action: ZoneAction::Discard {
-            player,
-            cycled: true,
-        },
+    let discard = EventFacts {
         movements: vec![MoveOutcome {
             previous: object,
             successor: ObjectId {
@@ -1564,6 +1637,11 @@ fn settled_action_shapes() -> String {
             destination: graveyard,
             redirect: None,
         }],
+        action: Some(ZoneAction::Discard {
+            player,
+            cycled: true,
+        }),
+        ..Default::default()
     };
     let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     sample["trace"]["events"] = serde_json::json!([
@@ -1580,16 +1658,19 @@ fn settled_action_shapes() -> String {
         },
         Event::Committed {
             proposed: ProposedEvent::Untap { object },
-            actual: EventOutcome::TapStatus {
-                object,
-                tapped: false
+            actual: EventFacts {
+                object: Some(object),
+                tapped: Some(false),
+                ..Default::default()
             }
         },
         Event::Committed {
             proposed: ProposedEvent::DestroyPermanent { object },
-            actual: EventOutcome::DestructionPrevented {
-                object,
+            actual: EventFacts {
+                object: Some(object),
                 replacement: Some(EffectId(1)),
+                prevented: true,
+                ..Default::default()
             },
         },
         Event::Committed {
@@ -1597,12 +1678,12 @@ fn settled_action_shapes() -> String {
                 player,
                 to_command: false
             },
-            actual: EventOutcome::NoMovement,
+            actual: EventFacts::default(),
         },
         Event::Committed {
             proposed: ProposedEvent::DestroyCreature { object },
-            actual: EventOutcome::Moved {
-                movement: MoveOutcome {
+            actual: EventFacts {
+                movement: Some(MoveOutcome {
                     previous: object,
                     successor: ObjectId {
                         incarnation: object.incarnation + 1,
@@ -1615,7 +1696,8 @@ fn settled_action_shapes() -> String {
                         destination: Zone::Exile,
                         effect: Some(EffectId(1)),
                     }),
-                },
+                }),
+                ..Default::default()
             },
         },
     ]);

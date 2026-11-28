@@ -305,7 +305,16 @@ impl RulesTxn {
             amount, selection, ..
         }) = instruction.verb()
         else {
-            return if matches!(result, Some(EventOutcome::LibraryPrefixBottomed { .. })) {
+            return if matches!(
+                result,
+                Some(EventFacts {
+                    library: Some(LibraryChange {
+                        prefix: Some(LibraryPrefixChange::Bottom { .. }),
+                        ..
+                    }),
+                    ..
+                })
+            ) {
                 Err("snapshot bottom placement on another instruction".into())
             } else {
                 Ok(())
@@ -314,10 +323,14 @@ impl RulesTxn {
         let player = self.entry(frame.stack_id)?.controller;
         let prefix_size = self.kernel_amount(frame, amount)?;
         let valid = match result {
-            Some(EventOutcome::LibraryPrefixBottomed {
-                player: actor,
-                looked,
-                bottom,
+            Some(EventFacts {
+                player: Some(actor),
+                library:
+                    Some(LibraryChange {
+                        prefix: Some(LibraryPrefixChange::Bottom { looked, bottom }),
+                        ..
+                    }),
+                ..
             }) => {
                 let count = Quantity::from(looked.len() as i64);
                 *actor == player
@@ -325,7 +338,10 @@ impl RulesTxn {
                     && (selection.optional || count < prefix_size)
                     && Self::same_cards(looked, bottom)
             }
-            Some(EventOutcome::Moved { movement }) => {
+            Some(EventFacts {
+                movement: Some(movement),
+                ..
+            }) => {
                 movement.from == (Zone::Library { owner: player })
                     && (movement.destination == (Zone::Hand { owner: player })
                         || (movement.destination == (Zone::Command { owner: player })

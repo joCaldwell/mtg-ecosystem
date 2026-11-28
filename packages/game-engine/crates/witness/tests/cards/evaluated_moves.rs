@@ -606,7 +606,7 @@ fn unsummon_skips_a_target_that_left_before_it_resolves() {
         .events()
         .iter()
         .filter(|e| {
-            matches!(e, Event::Committed { actual: EventOutcome::Moved { movement }, .. }
+            matches!(e, Event::Committed { actual: EventFacts { movement: Some(movement), .. }, .. }
             if movement.previous.card == CardId(2))
         })
         .count();

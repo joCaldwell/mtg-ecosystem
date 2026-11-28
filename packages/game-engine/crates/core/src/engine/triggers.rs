@@ -1074,50 +1074,7 @@ impl RulesTxn {
                     _ => None,
                 })
                 .peekable();
-            let mut witnesses = match &occurrence.actual {
-                // CR 120.4b/120.8, 510.2, 603.2c/g, 615.6: match actual
-                // positive members against their frozen pre-commit transaction.
-                // Aggregate life results are not damage occurrences. The combat
-                // source/player uniqueness invariant is enforced at preparation,
-                // and restore validation before any writes.
-                // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-                EventOutcome::DamageCommitted {
-                    transaction,
-                    actual,
-                    ..
-                } => {
-                    let tx = before.damage_transaction()?;
-                    if tx.id != *transaction {
-                        return Err("damage trigger transaction identity invariant".into());
-                    }
-                    let mut ids = BTreeSet::new();
-                    let mut witnesses = vec![];
-                    for d in actual {
-                        let entry = tx
-                            .entries
-                            .get(d.id.0 as usize)
-                            .filter(|e| e.id == d.id)
-                            .ok_or("damage trigger missing actual member")?;
-                        if !ids.insert(d.id)
-                            || d.amount <= Quantity::zero()
-                            || entry.source != d.source
-                            || entry.controller != d.controller
-                            || entry.recipient != d.recipient
-                            || entry.amount != d.amount
-                        {
-                            return Err("damage trigger actual member invariant".into());
-                        }
-                        if matches!(d.recipient, DamageRecipient::Player { .. }) {
-                            witnesses.push(TriggerEventWitness::DamageDealt {
-                                kind: tx.kind,
-                                transaction: tx.id,
-                                damage: Box::new(d.clone()),
-                                match_source: None,
-                            });
-                        }
-                    }
-                    witnesses
-                }
+            let mut witnesses = match &occurrence.proposed {
                 // CR 508.1f-m/508.2a-b/508.3a/508.4, 603.2c/g: only
                 // the completed, validated declaration is an attack event.
                 // Each member shares the real batch occurrence but freezes its
@@ -1125,7 +1082,8 @@ impl RulesTxn {
                 // attacking never fabricate occurrences. Capture pre-event
                 // attacker facts, not mutable later combat membership.
                 // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-                EventOutcome::AttackersDeclared { attacks } => {
+                ProposedEvent::DeclareAttackers { .. } => {
+                    let attacks = &occurrence.actual.attacks;
                     let mut witnesses = Vec::new();
                     // CR 508.1m, 603.10, 702.149a, 702.105a: training and
                     // dethrone read the completed declaration, with the
@@ -1170,7 +1128,7 @@ impl RulesTxn {
                 }
                 // CR 509.1h, 509.3g, 802.4: one declaration for each actual
                 // defending player. A previously blocked attacker stays blocked.
-                EventOutcome::BlockersDeclared { player, .. } => self
+                ProposedEvent::DeclareBlockers { player, .. } => self
                     .state
                     .rules
                     .combat
@@ -1185,15 +1143,15 @@ impl RulesTxn {
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?,
-                EventOutcome::TurnedFaceUp { object, .. } => {
+                ProposedEvent::TurnFaceUp { object } => {
                     self.source_face_up_witness(*object)?.into_iter().collect()
                 }
                 // CR 603.2b/503.1a/504.1/117.5: collect at the actual
                 // boundary; EnterStep still owns the normal draw/replacement.
                 // Stabilization/APNAP placement follows those entry actions.
-                EventOutcome::TurnTransitioned { current, owner, .. } => {
+                ProposedEvent::TurnTransition { next, owner } => {
                     vec![TriggerEventWitness::StepBegan {
-                        turn: current.clone(),
+                        turn: next.clone(),
                         owner: *owner,
                         active: self.state.rules.active,
                     }]
@@ -1201,6 +1159,25 @@ impl RulesTxn {
 
                 _ => vec![],
             };
+            for member in members {
+                // CR 120.4b, 120.8, 510.2, 603.2g, 615.6: only positive
+                // published hits witness damage dealt by a source.
+                if let Some(Facet::Damage {
+                    transaction,
+                    kind,
+                    hit,
+                    ..
+                }) = member.facet(FacetKind::Damage)
+                    && matches!(hit.recipient, DamageRecipient::Player { .. })
+                {
+                    witnesses.push(TriggerEventWitness::DamageDealt {
+                        kind: *kind,
+                        transaction: *transaction,
+                        damage: hit.clone(),
+                        match_source: None,
+                    });
+                }
+            }
             for member in members {
                 if let Some(Facet::Draw {
                     player,
@@ -1245,9 +1222,9 @@ impl RulesTxn {
             }
             // CR 509.3a, 509.3c: each declared blocker once, and each attacker
             // that was unblocked until this declaration, as they were before.
-            if let EventOutcome::BlockersDeclared { blocks, .. } = &occurrence.actual {
+            if !occurrence.actual.blocks.is_empty() {
                 let (mut blockers, mut attackers) = (BTreeSet::new(), BTreeSet::new());
-                for (blocker, attacker) in blocks {
+                for (blocker, attacker) in &occurrence.actual.blocks {
                     // CR 509.3b, 509.3d: every pair, from each side.
                     let (b, a) = (
                         Box::new(before.object_before(*blocker)?),
@@ -1290,22 +1267,15 @@ impl RulesTxn {
             }
             // CR 120.3, 603.2c: each permanent dealt positive damage by this
             // simultaneous event, once however many sources dealt it.
-            let damaged: Vec<(DamageKind, ObjectId, &Quantity)> = match &occurrence.actual {
-                EventOutcome::DamageCommitted { actual, .. } => {
-                    let kind = before.damage_transaction()?.kind;
-                    actual
-                        .iter()
-                        .filter(|d| d.amount > Quantity::zero())
-                        .filter_map(|d| match d.recipient {
-                            DamageRecipient::Permanent { object } => {
-                                Some((kind, object, &d.amount))
-                            }
-                            DamageRecipient::Player { .. } => None,
-                        })
-                        .collect()
+            let damaged = members.iter().filter_map(|member| {
+                let Some(Facet::Damage { kind, hit, .. }) = member.facet(FacetKind::Damage) else {
+                    return None;
+                };
+                match hit.recipient {
+                    DamageRecipient::Permanent { object } => Some((*kind, object, &hit.amount)),
+                    DamageRecipient::Player { .. } => None,
                 }
-                _ => vec![],
-            };
+            });
             let mut totals: Vec<(DamageKind, ObjectId, Quantity)> = Vec::new();
             for (kind, object, amount) in damaged {
                 match totals.iter_mut().find(|(_, seen, _)| *seen == object) {

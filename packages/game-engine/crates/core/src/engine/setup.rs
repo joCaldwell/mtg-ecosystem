@@ -584,7 +584,11 @@ impl RulesTxn {
                     object,
                     destination: Zone::Hand { owner: *player },
                 })?;
-                let EventOutcome::Moved { movement } = moved else {
+                let EventFacts {
+                    movement: Some(movement),
+                    ..
+                } = moved
+                else {
                     return Err("opening move result".into());
                 };
                 *remaining -= 1;
@@ -615,11 +619,13 @@ impl RulesTxn {
                 self.remember_opening_redraw(*player);
                 let mut moves = vec![];
                 for object in hand {
-                    let EventOutcome::Moved { movement } =
-                        self.apply_occurrence(&ProposedEvent::Move {
-                            object,
-                            destination: Zone::Library { owner: *player },
-                        })?
+                    let EventFacts {
+                        movement: Some(movement),
+                        ..
+                    } = self.apply_occurrence(&ProposedEvent::Move {
+                        object,
+                        destination: Zone::Library { owner: *player },
+                    })?
                     else {
                         return Err("opening return result".into());
                     };
@@ -677,11 +683,13 @@ impl RulesTxn {
                 self.remember_opening_bottom(*player, objects)?;
                 let mut moves = vec![];
                 for object in objects {
-                    let EventOutcome::Moved { movement } =
-                        self.apply_occurrence(&ProposedEvent::Move {
-                            object: *object,
-                            destination: Zone::Library { owner: *player },
-                        })?
+                    let EventFacts {
+                        movement: Some(movement),
+                        ..
+                    } = self.apply_occurrence(&ProposedEvent::Move {
+                        object: *object,
+                        destination: Zone::Library { owner: *player },
+                    })?
                     else {
                         return Err("opening bottom result".into());
                     };

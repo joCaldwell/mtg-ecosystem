@@ -246,7 +246,10 @@ fn indestructible_targeted_destruction_retains_both_kinds_and_destroys_control()
                         .filter(|e| matches!(
                             e,
                             Event::Committed {
-                                actual: EventOutcome::DestructionPrevented { .. },
+                                actual: EventFacts {
+                                    prevented: true,
+                                    ..
+                                },
                                 ..
                             }
                         ))

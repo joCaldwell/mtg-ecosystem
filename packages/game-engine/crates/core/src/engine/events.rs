@@ -379,7 +379,7 @@ pub struct OccurrenceResult {
     pub id: OccurrenceId,
     pub before: PreEventFacts,
     pub proposed: ProposedEvent,
-    pub actual: EventOutcome,
+    pub actual: EventFacts,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub counter_changes: Vec<CounterChange>,
     /// CR 614.5, 614.16: the members a quantity replacement modified, with
@@ -398,7 +398,7 @@ pub struct CommittedBatch {
     pub occurrences: Vec<OccurrenceResult>,
 }
 impl CommittedBatch {
-    pub fn result(&self, path: &[u32]) -> Option<&EventOutcome> {
+    pub fn result(&self, path: &[u32]) -> Option<&EventFacts> {
         self.occurrences
             .iter()
             .find(|r| r.id.path == path)
@@ -2029,9 +2029,10 @@ impl RulesTxn {
         // CR 702.29a, d, f: cycling (including typecycling) is a discard
         // paying the discarded card's own cycling cost.
         if let (
-            EventOutcome::ZoneAction {
-                action: ZoneAction::Discard { cycled, .. },
+            EventFacts {
                 movements,
+                action: Some(ZoneAction::Discard { cycled, .. }),
+                ..
             },
             BatchCause::AbilityActivation {
                 source, ability, ..
@@ -2055,10 +2056,13 @@ impl RulesTxn {
         let counter_changes =
             self.committed_counter_changes(prior, &id, cause, proposed, &actual)?;
         // Keep the pre-existing native flat trace as a compatibility view.
-        let event = match &actual {
-            EventOutcome::LeftGame { object, owner } => Event::ObjectLeftGame {
+        let event = match proposed {
+            ProposedEvent::LeaveGame {
+                object,
+                departing_owner,
+            } => Event::ObjectLeftGame {
                 object: *object,
-                owner: *owner,
+                owner: *departing_owner,
             },
             _ => Event::Committed {
                 proposed: proposed.clone(),
@@ -2080,7 +2084,7 @@ impl RulesTxn {
         &mut self,
         proposed: ProposedEvent,
         cause: BatchCause,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         let result = self.commit_batch(cause, EventGroup::Occurrence { proposed })?;
         result
             .result(&[])
@@ -2118,7 +2122,10 @@ impl RulesTxn {
             },
             cause,
         )? {
-            EventOutcome::Moved { movement } => Ok(movement),
+            EventFacts {
+                movement: Some(movement),
+                ..
+            } => Ok(movement),
             _ => Err("movement outcome invariant".into()),
         }
     }
@@ -2130,7 +2137,11 @@ impl RulesTxn {
     ) -> Result<MoveOutcome, String> {
         if matches!(destination, Zone::Library { .. }) {
             match self.commit(ProposedEvent::PutOnTopOwnerLibrary { object }, cause)? {
-                EventOutcome::LibraryTopMoved { movement, .. } => Ok(movement),
+                EventFacts {
+                    movement: Some(movement),
+                    library: Some(LibraryChange { .. }),
+                    ..
+                } => Ok(movement),
                 _ => Err("missing top-library movement outcome".into()),
             }
         } else {
@@ -2155,7 +2166,7 @@ impl RulesTxn {
         (intended, face_down_cast): (Option<(PlayerId, CardFace)>, bool),
         entry_state: Option<&Self>,
         modifiers: battlefield_entry::EntryModifiers,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<MoveOutcome, String> {
         let object = &object;
         let redirect = entry_state
             .unwrap_or(self)
@@ -2308,14 +2319,12 @@ impl RulesTxn {
                 _ => {}
             }
         }
-        Ok(EventOutcome::Moved {
-            movement: MoveOutcome {
-                previous: *object,
-                successor,
-                from: o.zone,
-                destination: *destination,
-                redirect,
-            },
+        Ok(MoveOutcome {
+            previous: *object,
+            successor,
+            from: o.zone,
+            destination: *destination,
+            redirect,
         })
     }
     fn destruction_is_prevented(
@@ -2348,7 +2357,7 @@ impl RulesTxn {
     pub(crate) fn apply_occurrence(
         &mut self,
         proposed: &ProposedEvent,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         self.apply_occurrence_with_prior(proposed, None)
     }
     // CR 611.3b, 613.1f, 702.12b, 704.3: simultaneous destruction
@@ -2359,7 +2368,7 @@ impl RulesTxn {
         &mut self,
         proposed: &ProposedEvent,
         before: Option<&PreEventFacts>,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         if matches!(
             proposed,
             ProposedEvent::PhaseOutControlled { .. }
@@ -2379,7 +2388,7 @@ impl RulesTxn {
         proposed: &ProposedEvent,
         before: Option<&PreEventFacts>,
         authority: BatchAuthority<'_>,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         self.apply_occurrence_with_entry_state(proposed, before, authority, None)
     }
 
@@ -2389,7 +2398,7 @@ impl RulesTxn {
         before: Option<&PreEventFacts>,
         authority: BatchAuthority<'_>,
         entry_state: Option<&Self>,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         let known_hand = self.known_hand_cards();
         let actual = self.apply_occurrence_leaf(proposed, before, authority, entry_state)?;
         self.forget_departed_hand_cards(known_hand)?;
@@ -2402,7 +2411,7 @@ impl RulesTxn {
         before: Option<&PreEventFacts>,
         authority: BatchAuthority<'_>,
         entry_state: Option<&Self>,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         let shields = match authority {
             BatchAuthority::ZoneChange(shields) => shields,
             _ => &[][..],
@@ -2456,7 +2465,7 @@ impl RulesTxn {
                     return Err("tapped entry outside owner's library, hand or graveyard".into());
                 }
                 // CR 614.1c: a forced tapped entry needs no entry payment.
-                self.apply_move(
+                EventFacts::moved(self.apply_move(
                     *object,
                     Zone::Battlefield,
                     (Some((owner, CardFace::Front)), false),
@@ -2465,7 +2474,7 @@ impl RulesTxn {
                         tapped: true,
                         ..Default::default()
                     },
-                )?
+                )?)
             }
             ProposedEvent::RevealFound { player, objects } => {
                 self.apply_found_reveal(*player, objects)?
@@ -2500,7 +2509,7 @@ impl RulesTxn {
                     }
                 }
                 let intended = entry.controller.map(|player| (player, object.face));
-                let EventOutcome::Moved { movement } = self.apply_move(
+                let movement = self.apply_move(
                     *object,
                     Zone::Battlefield,
                     (intended, false),
@@ -2511,10 +2520,7 @@ impl RulesTxn {
                         attached_to: Some(*target),
                         resolving_spell: authority.resolving_spell(*object),
                     },
-                )?
-                else {
-                    return Err("attached entry movement invariant".into());
-                };
+                )?;
                 if movement.destination != Zone::Battlefield {
                     return Err("unsupported replaced attached entry".into());
                 }
@@ -2523,10 +2529,14 @@ impl RulesTxn {
                     .current(movement.successor)?
                     .keyword_timestamp
                     .ok_or("missing attached entry timestamp")?;
-                EventOutcome::EnteredAttached {
-                    movement,
-                    target: *target,
-                    attachment_timestamp,
+                EventFacts {
+                    movement: Some(movement),
+                    attachment: Some(AttachmentChange {
+                        target: Some(*target),
+                        timestamp: Some(attachment_timestamp),
+                        previous: None,
+                    }),
+                    ..Default::default()
                 }
             }
             ProposedEvent::Attach { object, target } => {
@@ -2577,10 +2587,14 @@ impl RulesTxn {
                         o.keyword_rank = rank;
                     }
                 }
-                EventOutcome::AttachmentChanged {
-                    object: *object,
-                    previous,
-                    target: *target,
+                EventFacts {
+                    object: Some(*object),
+                    attachment: Some(AttachmentChange {
+                        previous,
+                        target: *target,
+                        timestamp: None,
+                    }),
+                    ..Default::default()
                 }
             }
             ProposedEvent::DestroyPermanent { object } => {
@@ -2593,9 +2607,11 @@ impl RulesTxn {
                 // CR 702.12b, 701.8b, 614.17c: a forbidden destruction
                 // never reaches Move or its death-to-exile replacement.
                 if self.destruction_is_prevented(*object, before)? {
-                    return Ok(EventOutcome::DestructionPrevented {
-                        object: *object,
+                    return Ok(EventFacts {
+                        object: Some(*object),
                         replacement: None,
+                        prevented: true,
+                        ..Default::default()
                     });
                 }
                 if let Some(actual) = self.replace_destruction(*object, shields, before)? {
@@ -2620,9 +2636,11 @@ impl RulesTxn {
                 // CR 702.12b, 701.8b, 614.17c: a forbidden destruction
                 // never reaches Move or its death-to-exile replacement.
                 if self.destruction_is_prevented(*object, before)? {
-                    return Ok(EventOutcome::DestructionPrevented {
-                        object: *object,
+                    return Ok(EventFacts {
+                        object: Some(*object),
                         replacement: None,
+                        prevented: true,
+                        ..Default::default()
                     });
                 }
                 if let Some(actual) = self.replace_destruction(*object, shields, before)? {
@@ -2652,7 +2670,7 @@ impl RulesTxn {
                 let recipient = &mut self.rules_mut().players[player.0 as usize];
                 recipient.poison_counters.add(poison);
                 recipient.energy_counters.add(energy);
-                EventOutcome::CounterAction
+                EventFacts::default()
             }
             ProposedEvent::PutCounters { object, counters } => {
                 if !matches!(
@@ -2705,7 +2723,7 @@ impl RulesTxn {
                 for application in placed {
                     self.record_quantity(application);
                 }
-                EventOutcome::CounterAction
+                EventFacts::default()
             }
             ProposedEvent::PayCounterCost { object, cost } => {
                 if !matches!(authority, BatchAuthority::PayCounters) {
@@ -2725,7 +2743,7 @@ impl RulesTxn {
                         self.stamp_loyalty_use(*object)?;
                     }
                 }
-                EventOutcome::CounterAction
+                EventFacts::default()
             }
             ProposedEvent::RemoveLoreCounter { object } => {
                 if !matches!(authority, BatchAuthority::RemoveLoreCounter) {
@@ -2738,7 +2756,7 @@ impl RulesTxn {
                     .ok_or("missing lore recipient")?;
                 recipient
                     .remove_counters(&mtg_contracts::kir::CounterKind::Lore, &Quantity::from(1));
-                EventOutcome::CounterAction
+                EventFacts::default()
             }
             ProposedEvent::AnnihilateCounters { object, amount } => {
                 // CR 122.3, 704.5q: exactly the smaller of the two counts,
@@ -2759,7 +2777,7 @@ impl RulesTxn {
                     .ok_or("missing annihilation object")?;
                 o.remove_counters(&mtg_contracts::kir::CounterKind::PlusOnePlusOne, amount);
                 o.remove_counters(&mtg_contracts::kir::CounterKind::MinusOneMinusOne, amount);
-                EventOutcome::CounterAction
+                EventFacts::default()
             }
             event @ (ProposedEvent::CreateTokenCopy { .. }
             | ProposedEvent::CreateEncoreTokens { .. }
@@ -2770,8 +2788,9 @@ impl RulesTxn {
             | ProposedEvent::CeaseSpellCopy { .. }) => {
                 self.apply_token_event(event, entry_state)?
             }
-            ProposedEvent::Setup { action } => EventOutcome::Setup {
-                actual: self.apply_setup_action(action)?,
+            ProposedEvent::Setup { action } => EventFacts {
+                setup: Some(self.apply_setup_action(action)?),
+                ..Default::default()
             },
             event @ (ProposedEvent::CreateEffect { .. }
             | ProposedEvent::ApplyDamageEffect { .. }
@@ -2782,7 +2801,10 @@ impl RulesTxn {
                     return Err("departed frozen life recipient".into());
                 }
                 self.rules_mut().players[player.0 as usize].life_frozen_until_next_turn = true;
-                EventOutcome::LifeFrozenUntilNextTurn { player: *player }
+                EventFacts {
+                    player: Some(*player),
+                    ..Default::default()
+                }
             }
             ProposedEvent::GainLife { player, amount }
             | ProposedEvent::LoseLife { player, amount } => {
@@ -2790,7 +2812,11 @@ impl RulesTxn {
                     return Err("invalid life change".into());
                 }
                 if self.state.rules.players[player.0 as usize].life_frozen_until_next_turn {
-                    return Ok(EventOutcome::LifeChangeProhibited { player: *player });
+                    return Ok(EventFacts {
+                        player: Some(*player),
+                        prevented: true,
+                        ..Default::default()
+                    });
                 }
                 let change = if matches!(proposed, ProposedEvent::GainLife { .. }) {
                     let application = entry_state
@@ -2807,7 +2833,10 @@ impl RulesTxn {
                         source: None,
                     }
                 };
-                EventOutcome::LifeChanged { change }
+                EventFacts {
+                    life: Some(change),
+                    ..Default::default()
+                }
             }
             ProposedEvent::CounterStackObject { target, .. } => {
                 if !matches!(authority, BatchAuthority::CounterStackObject) {
@@ -2825,7 +2854,15 @@ impl RulesTxn {
                     return Err("counter target is incomplete".into());
                 }
                 if self.spell_cannot_be_countered(entry)? {
-                    return Ok(EventOutcome::CounterPrevented { target: *target });
+                    return Ok(EventFacts {
+                        stack: Some(StackChange {
+                            target: *target,
+                            spell: false,
+                            source: None,
+                        }),
+                        prevented: true,
+                        ..Default::default()
+                    });
                 }
                 let spell = entry.kind.is_spell();
                 let source = entry.source;
@@ -2838,7 +2875,10 @@ impl RulesTxn {
                         .ok_or("missing countered spell physical card")?
                         .owner;
                     let destination = self.stack_departure(entry, Zone::Graveyard { owner });
-                    let EventOutcome::Moved { movement } = self.apply_occurrence_leaf(
+                    let EventFacts {
+                        movement: Some(movement),
+                        ..
+                    } = self.apply_occurrence_leaf(
                         &ProposedEvent::Move {
                             object: source,
                             destination,
@@ -2855,11 +2895,14 @@ impl RulesTxn {
                     None
                 };
                 self.rules_mut().stack.remove(index);
-                EventOutcome::StackObjectCountered {
-                    target: *target,
-                    source,
-                    spell,
+                EventFacts {
                     movement,
+                    stack: Some(StackChange {
+                        target: *target,
+                        source: Some(source),
+                        spell,
+                    }),
+                    ..Default::default()
                 }
             }
             ProposedEvent::PayManaSelected {
@@ -2883,11 +2926,15 @@ impl RulesTxn {
                 let payer = &mut self.rules_mut().players[player.0 as usize];
                 payer.mana = remaining;
                 payer.restricted_mana = buckets;
-                EventOutcome::ManaPaidSelected {
-                    player: *player,
-                    cost: cost.clone(),
-                    spending: spending.clone(),
-                    restricted: restricted.clone(),
+                EventFacts {
+                    player: Some(*player),
+                    mana: Some(ManaChange {
+                        cost: Some(cost.clone()),
+                        spending: spending.clone(),
+                        restricted: restricted.clone(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
                 }
             }
             ProposedEvent::Sacrifice { object, player } => {
@@ -2904,7 +2951,10 @@ impl RulesTxn {
                     .get(&object.card)
                     .ok_or("missing sacrificed card")?
                     .owner;
-                let EventOutcome::Moved { movement } = self.apply_occurrence_leaf(
+                let EventFacts {
+                    movement: Some(movement),
+                    ..
+                } = self.apply_occurrence_leaf(
                     &ProposedEvent::Move {
                         object: *object,
                         destination: Zone::Graveyard { owner },
@@ -2916,9 +2966,10 @@ impl RulesTxn {
                 else {
                     return Err("missing sacrifice movement".into());
                 };
-                EventOutcome::ZoneAction {
-                    action: ZoneAction::Sacrifice { player: *player },
+                EventFacts {
                     movements: vec![movement],
+                    action: Some(ZoneAction::Sacrifice { player: *player }),
+                    ..Default::default()
                 }
             }
             ProposedEvent::DiscardCard { object, player } => {
@@ -2927,7 +2978,10 @@ impl RulesTxn {
                 {
                     return Err("invalid discard event".into());
                 }
-                let EventOutcome::Moved { movement } = self.apply_occurrence_leaf(
+                let EventFacts {
+                    movement: Some(movement),
+                    ..
+                } = self.apply_occurrence_leaf(
                     &ProposedEvent::Move {
                         object: *object,
                         destination: Zone::Graveyard { owner: *player },
@@ -2939,12 +2993,13 @@ impl RulesTxn {
                 else {
                     return Err("missing discard movement".into());
                 };
-                EventOutcome::ZoneAction {
-                    action: ZoneAction::Discard {
+                EventFacts {
+                    movements: vec![movement],
+                    action: Some(ZoneAction::Discard {
                         player: *player,
                         cycled: false,
-                    },
-                    movements: vec![movement],
+                    }),
+                    ..Default::default()
                 }
             }
 
@@ -2963,7 +3018,10 @@ impl RulesTxn {
                     .get(&owner)
                     .and_then(|cards| cards.first())
                     .copied();
-                let EventOutcome::Moved { movement } = self.apply_occurrence_leaf(
+                let EventFacts {
+                    movement: Some(movement),
+                    ..
+                } = self.apply_occurrence_leaf(
                     &ProposedEvent::Move {
                         object: *object,
                         destination: Zone::Library { owner },
@@ -2986,9 +3044,13 @@ impl RulesTxn {
                     cards.retain(|card| *card != object.card);
                     cards.insert(0, object.card);
                 }
-                EventOutcome::LibraryTopMoved {
-                    movement,
-                    previous_top,
+                EventFacts {
+                    movement: Some(movement),
+                    library: Some(LibraryChange {
+                        previous_top,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
                 }
             }
             ProposedEvent::Lose { player, reason } => {
@@ -3017,9 +3079,10 @@ impl RulesTxn {
                     return Err("invalid state-based player loss".into());
                 }
                 self.rules_mut().losing_players.push(*player);
-                EventOutcome::Lost {
-                    player: *player,
-                    reason: *reason,
+                EventFacts {
+                    player: Some(*player),
+                    loss: Some(*reason),
+                    ..Default::default()
                 }
             }
             ProposedEvent::DeclareAttackers { attacks } => {
@@ -3054,8 +3117,9 @@ impl RulesTxn {
                         blockers: vec![],
                     })
                     .collect();
-                EventOutcome::AttackersDeclared {
+                EventFacts {
                     attacks: attacks.clone(),
+                    ..Default::default()
                 }
             }
             ProposedEvent::DeclareBlockers { player, blocks } => {
@@ -3071,9 +3135,10 @@ impl RulesTxn {
                     attacker.blockers.push(*b);
                     self.rules_mut().blocking_creatures.insert(*b);
                 }
-                EventOutcome::BlockersDeclared {
-                    player: *player,
+                EventFacts {
                     blocks: blocks.clone(),
+                    player: Some(*player),
+                    ..Default::default()
                 }
             }
             ProposedEvent::DrawInstruction { player, amount } => {
@@ -3096,7 +3161,7 @@ impl RulesTxn {
                     false,
                 )?;
                 self.record_quantity(application);
-                EventOutcome::NoMovement
+                EventFacts::default()
             }
             ProposedEvent::DrawAttempt { player, to_command } => {
                 if !self.is_live(*player) {
@@ -3112,7 +3177,13 @@ impl RulesTxn {
                     } else {
                         Zone::Hand { owner: *player }
                     };
-                    self.apply_move(object, destination, (None, false), None, Default::default())?
+                    EventFacts::moved(self.apply_move(
+                        object,
+                        destination,
+                        (None, false),
+                        None,
+                        Default::default(),
+                    )?)
                 } else {
                     if *to_command {
                         return Err("missing commander draw replacement".into());
@@ -3128,7 +3199,7 @@ impl RulesTxn {
                         self.rules_mut().players[player.0 as usize].failed_draw = true;
                     }
                     self.record_quantity(replacement);
-                    EventOutcome::NoMovement
+                    EventFacts::default()
                 }
             }
             ProposedEvent::ConsumeDeathtouchWindow { objects } => {
@@ -3149,8 +3220,9 @@ impl RulesTxn {
                         .ok_or("missing checked deathtouch object")?
                         .deathtouch_damage = false;
                 }
-                EventOutcome::DeathtouchWindowConsumed {
+                EventFacts {
                     objects: objects.clone(),
+                    ..Default::default()
                 }
             }
             ProposedEvent::PhaseOutControlled { controller } => {
@@ -3167,7 +3239,10 @@ impl RulesTxn {
                         previous.push((o.id, std::mem::take(&mut o.marked_damage)));
                     }
                 }
-                EventOutcome::DamageCleared { previous }
+                EventFacts {
+                    cleared_damage: previous,
+                    ..Default::default()
+                }
             }
             ProposedEvent::StateBasedGraveyard { object, reason } => {
                 let o = self.current(*object)?;
@@ -3213,7 +3288,10 @@ impl RulesTxn {
                 let destination = Zone::Graveyard {
                     owner: self.state.rules.cards[&object.card].owner,
                 };
-                let EventOutcome::Moved { movement } = self.apply_occurrence_leaf(
+                let EventFacts {
+                    movement: Some(movement),
+                    ..
+                } = self.apply_occurrence_leaf(
                     &ProposedEvent::Move {
                         object: *object,
                         destination,
@@ -3225,9 +3303,10 @@ impl RulesTxn {
                 else {
                     return Err("SBA movement".into());
                 };
-                EventOutcome::StateBasedMoved {
-                    movement,
-                    reason: *reason,
+                EventFacts {
+                    movement: Some(movement),
+                    creature_loss: Some(*reason),
+                    ..Default::default()
                 }
             }
             ProposedEvent::Untap { object } => {
@@ -3244,7 +3323,7 @@ impl RulesTxn {
                         .get_mut(&object.card)
                         .ok_or("missing untap object")?
                         .remove_counters(&stun, &Quantity::from(1));
-                    return Ok(EventOutcome::CounterAction);
+                    return Ok(EventFacts::default());
                 }
                 self.rules_mut()
                     .objects
@@ -3252,9 +3331,10 @@ impl RulesTxn {
                     .ok_or("missing untap object")?
                     .tapped = false;
                 self.mark_chosen_cost_untapped(*object);
-                EventOutcome::TapStatus {
-                    object: *object,
-                    tapped: false,
+                EventFacts {
+                    object: Some(*object),
+                    tapped: Some(false),
+                    ..Default::default()
                 }
             }
             ProposedEvent::ClearMana { player } => {
@@ -3264,10 +3344,14 @@ impl RulesTxn {
                 let p = &mut self.rules_mut().players[player.0 as usize];
                 let previous = std::mem::take(&mut p.mana);
                 let previous_restricted = std::mem::take(&mut p.restricted_mana);
-                EventOutcome::ManaCleared {
-                    player: *player,
-                    previous,
-                    previous_restricted,
+                EventFacts {
+                    player: Some(*player),
+                    mana: Some(ManaChange {
+                        previous,
+                        restricted: previous_restricted,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
                 }
             }
             ProposedEvent::LandPlayed { player } => {
@@ -3277,10 +3361,10 @@ impl RulesTxn {
                 let previous = self.state.rules.turn.lands_played;
                 let current = previous.checked_add(1).ok_or("land play resource limit")?;
                 self.rules_mut().turn.lands_played = current;
-                EventOutcome::LandPlayCounted {
-                    player: *player,
-                    previous,
-                    current,
+                EventFacts {
+                    player: Some(*player),
+                    land_plays: Some(LandPlayChange { previous, current }),
+                    ..Default::default()
                 }
             }
             ProposedEvent::TurnTransition { next, owner } => {
@@ -3327,12 +3411,15 @@ impl RulesTxn {
                 } else {
                     vec![]
                 };
-                EventOutcome::TurnTransitioned {
-                    phased_in,
-                    previous,
-                    current: next.clone(),
-                    previous_owner,
-                    owner: *owner,
+                EventFacts {
+                    turn: Some(TurnChange {
+                        phased_in,
+                        previous,
+                        current: next.clone(),
+                        previous_owner,
+                        owner: *owner,
+                    }),
+                    ..Default::default()
                 }
             }
             // CR 701.27a, 712.18: the same object turns over; every effect
@@ -3365,7 +3452,10 @@ impl RulesTxn {
                 permanent.transforms = next;
                 permanent.keyword_timestamp = Some(timestamp);
                 permanent.keyword_rank = rank;
-                EventOutcome::Transformed { object: *object }
+                EventFacts {
+                    object: Some(*object),
+                    ..Default::default()
+                }
             }
             // CR 702.37e, 708.8: the same permanent turns face up; effects
             // that applied to it still apply, and it does not enter. CR
@@ -3429,7 +3519,10 @@ impl RulesTxn {
                 if !self.is_battlefield_creature(*object)? {
                     self.remove_from_combat(*object);
                 }
-                EventOutcome::TurnedFaceUp { object: *object }
+                EventFacts {
+                    object: Some(*object),
+                    ..Default::default()
+                }
             }
             ProposedEvent::Tap { object } => {
                 let o = self.current(*object)?;
@@ -3441,9 +3534,10 @@ impl RulesTxn {
                     .get_mut(&object.card)
                     .ok_or("missing tap object")?
                     .tapped = true;
-                EventOutcome::TapStatus {
-                    object: *object,
-                    tapped: true,
+                EventFacts {
+                    object: Some(*object),
+                    tapped: Some(true),
+                    ..Default::default()
                 }
             }
             ProposedEvent::AddMana {
@@ -3501,11 +3595,15 @@ impl RulesTxn {
                 } else {
                     p.mana.entry(*color).or_default().add(amount);
                 }
-                EventOutcome::ManaAdded {
-                    player: *player,
-                    color: *color,
-                    amount: amount.clone(),
-                    restriction: *restriction,
+                EventFacts {
+                    player: Some(*player),
+                    mana: Some(ManaChange {
+                        color: Some(*color),
+                        amount: Some(amount.clone()),
+                        restriction: *restriction,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
                 }
             }
             ProposedEvent::PayMana { player, cost } => {
@@ -3518,9 +3616,13 @@ impl RulesTxn {
                     .get_mut(player.0 as usize)
                     .ok_or("missing payment player")?
                     .mana = pool;
-                EventOutcome::ManaPaid {
-                    player: *player,
-                    cost: cost.clone(),
+                EventFacts {
+                    player: Some(*player),
+                    mana: Some(ManaChange {
+                        cost: Some(cost.clone()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
                 }
             }
             ProposedEvent::ReversePermanentMana { receipt } => {
@@ -3573,12 +3675,16 @@ impl RulesTxn {
                         .ok_or("missing mana reversal source")?
                         .tapped = false;
                 }
-                EventOutcome::ManaReversed {
-                    player: *player,
-                    color: *color,
-                    amount: amount.clone(),
-                    source: *source,
-                    removed_entry,
+                EventFacts {
+                    player: Some(*player),
+                    mana: Some(ManaChange {
+                        color: Some(*color),
+                        amount: Some(amount.clone()),
+                        source: *source,
+                        removed_entry: Some(removed_entry),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
                 }
             }
             ProposedEvent::LeaveGame {
@@ -3607,9 +3713,10 @@ impl RulesTxn {
                     .activation_uses
                     .retain(|k| k.source != *object);
                 self.rules_mut().objects.remove(&object.card);
-                EventOutcome::LeftGame {
-                    object: *object,
-                    owner: *departing_owner,
+                EventFacts {
+                    object: Some(*object),
+                    player: Some(*departing_owner),
+                    ..Default::default()
                 }
             }
             ProposedEvent::Move {
@@ -3638,7 +3745,7 @@ impl RulesTxn {
                         ..
                     }
                 );
-                self.apply_move(
+                EventFacts::moved(self.apply_move(
                     *object,
                     *destination,
                     (intended, face_down),
@@ -3649,7 +3756,7 @@ impl RulesTxn {
                         resolving_spell: authority.resolving_spell(*object),
                         ..Default::default()
                     },
-                )?
+                )?)
             }
         };
         self.update_library_position_memory(proposed, &actual);

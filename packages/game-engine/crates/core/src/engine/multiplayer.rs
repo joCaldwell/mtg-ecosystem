@@ -626,7 +626,11 @@ impl RulesTxn {
             .occurrences
             .iter()
             .filter_map(|occurrence| match &occurrence.actual {
-                EventOutcome::Lost { player, reason } => Some((*player, *reason)),
+                EventFacts {
+                    player: Some(player),
+                    loss: Some(reason),
+                    ..
+                } => Some((*player, *reason)),
                 _ => None,
             })
             .collect();

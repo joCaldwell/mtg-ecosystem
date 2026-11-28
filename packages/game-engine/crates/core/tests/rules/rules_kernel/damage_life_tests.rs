@@ -54,8 +54,14 @@ fn damage_event_captures_consumed_source_and_actual_creature_marks() {
         .unwrap();
     assert_eq!(before.object, target);
     assert_eq!(before.marked_damage, Quantity::zero());
-    let Some(EventOutcome::DamageCommitted {
-        actual, results, ..
+    let Some(EventFacts {
+        damage:
+            Some(DamageSettlement {
+                hits: actual,
+                results,
+                ..
+            }),
+        ..
     }) = receipt.result(&[])
     else {
         panic!("missing typed damage outcome")
@@ -110,15 +116,15 @@ fn commander_noncombat_damage_and_life_changes_never_write_combat_history() {
     )
     .unwrap();
     assert!(
-        matches!(receipt.result(&[0]), Some(EventOutcome::DamageCommitted { results, commander_damage, .. })
+        matches!(receipt.result(&[0]), Some(EventFacts { damage: Some(DamageSettlement { results, commander_damage, .. }), .. })
             if matches!(results.as_slice(), [DamageResult { previous, current, .. }]
                 if *previous == 40.into() && *current == 37.into()) && commander_damage.is_empty())
     );
     assert!(
-        matches!(receipt.result(&[1]),Some(EventOutcome::LifeChanged { change: LifeChange { previous,current, .. } }) if *previous==37.into() && *current==33.into())
+        matches!(receipt.result(&[1]),Some(EventFacts { life: Some(LifeChange { previous,current, .. }), .. }) if *previous==37.into() && *current==33.into())
     );
     assert!(
-        matches!(receipt.result(&[2]),Some(EventOutcome::LifeChanged { change: LifeChange { previous,current, .. } }) if *previous==33.into() && *current==37.into())
+        matches!(receipt.result(&[2]),Some(EventFacts { life: Some(LifeChange { previous,current, .. }), .. }) if *previous==33.into() && *current==37.into())
     );
     assert_eq!(g.state.rules.commanders, ledger);
 }
@@ -151,10 +157,10 @@ fn ordered_life_events_measure_zero_then_recover_before_state_based_actions() {
         Quantity::zero()
     );
     assert!(
-        matches!(receipt.result(&[0]),Some(EventOutcome::LifeChanged { change: LifeChange { current, .. } }) if *current==Quantity::zero())
+        matches!(receipt.result(&[0]),Some(EventFacts { life: Some(LifeChange { current, .. }), .. }) if *current==Quantity::zero())
     );
     assert!(
-        matches!(receipt.result(&[1]),Some(EventOutcome::LifeChanged { change: LifeChange { previous,current, .. } }) if *previous==Quantity::zero() && *current==4.into())
+        matches!(receipt.result(&[1]),Some(EventFacts { life: Some(LifeChange { previous,current, .. }), .. }) if *previous==Quantity::zero() && *current==4.into())
     );
     assert_eq!(g.state.rules.players[0].life, 4.into());
     assert!(g.is_live(PlayerId(0)));
@@ -367,7 +373,7 @@ fn ordered_event_failure_rolls_back_prior_life_move_source_and_trace_writes() {
     )
     .unwrap();
     assert!(
-        matches!(receipt.result(&[1]), Some(EventOutcome::DamageCommitted { actual, .. })
+        matches!(receipt.result(&[1]), Some(EventFacts { damage: Some(DamageSettlement { hits: actual, .. }), .. })
         if actual[0].source.object == source && actual[0].amount == 1.into())
     );
     assert_eq!(g.state.rules.players[1].life, 39.into());

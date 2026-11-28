@@ -85,7 +85,7 @@ The signed analysis, with every derivation and selector, is `generated/architect
 
 ## Carried forward from the first audits
 
-- **E3 migration.** Discard/cycle, sacrifice, mill, life changes, tap/untap and draws publish canonical facets through one history boundary. Draw count, life-gain and zone-change replacements settle before commit. Specialist damage and the remaining receipt consumers still use `EventOutcome`.
+- **E3 complete.** Draw count, life-gain and zone-change replacements settle before commit. Discard/cycle, sacrifice, mill, life changes, tap/untap, draws and damage publish canonical facets through one history boundary. Native receipts carry settled facts keyed by the proposal. `EventOutcome` is deleted.
 - **Mirror sites and one-target ladder retired.** The lowering mirror decides no rejection: an AST-valid shape it does not hold reaches its single owner and rejects there by name, and one-target destroy, tap and untap dispatch once by node shape. Mirror sites 4 → 0, ladder pairs 2 → 0.
 - **Binder registry tranche 1.** Vanilla and parameterless-keyword cards take a Rust account proved from exact printed text in place of the binder resolution (934 definitions, 0 divergences); next: per-field step and trigger lowering, parameterized keyword lines, block accounts for structural references from R6 citations, the Rust antecedent rule for anaphora, then the binder-free R7 cut.
 

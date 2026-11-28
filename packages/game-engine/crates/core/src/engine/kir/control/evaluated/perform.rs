@@ -327,6 +327,7 @@ impl RulesTxn {
         &mut self,
         resume: FrameLink,
         batch: &CommittedBatch,
+        journal: &ActualJournal,
     ) -> Result<(), String> {
         let Frame::Kernel { task } = self.saved_frame(resume)?.clone() else {
             return Err("missing kernel damage task".into());
@@ -334,15 +335,15 @@ impl RulesTxn {
         let [receipt] = batch.occurrences.as_slice() else {
             return Err("unexpected kernel damage receipt".into());
         };
-        let EventOutcome::DamageCommitted { actual, .. } = &receipt.actual else {
-            return Err("unexpected kernel damage outcome".into());
-        };
         let mut result = StepResult {
             events: vec![receipt.id.clone()],
             amount: Some(Quantity::zero()),
             ..StepResult::default()
         };
-        for damage in actual.iter().filter(|d| d.amount > Quantity::zero()) {
+        for hit in &journal.actuals {
+            let Some(Facet::Damage { hit: damage, .. }) = hit.facet(FacetKind::Damage) else {
+                continue;
+            };
             result
                 .amount
                 .as_mut()
@@ -819,7 +820,12 @@ impl RulesTxn {
         let mut outcomes = Vec::new();
         let mut discarded = Vec::new();
         for receipt in batch.into_iter().flat_map(|batch| &batch.occurrences) {
-            let EventOutcome::ZoneAction { action, movements } = &receipt.actual else {
+            let EventFacts {
+                movements,
+                action: Some(action),
+                ..
+            } = &receipt.actual
+            else {
                 return Err("unexpected kernel movement receipt".into());
             };
             let [movement] = movements.as_slice() else {

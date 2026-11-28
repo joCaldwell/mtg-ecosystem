@@ -77,7 +77,11 @@ impl GroupFinish {
                         let mut movements = vec![];
                         let mut destroyed_creatures = 0;
                         for r in occurrences {
-                            if let EventOutcome::Moved { movement } = &r.actual {
+                            if let EventFacts {
+                                movement: Some(movement),
+                                ..
+                            } = &r.actual
+                            {
                                 if r.before.objects.iter().any(|o| {
                                     o.object == movement.previous
                                         && o.characteristics.has_type(CardKind::Creature)
@@ -94,9 +98,10 @@ impl GroupFinish {
                     }
                     GroupResult::Sacrifice { player } => {
                         let movement = match single {
-                            Some(EventOutcome::ZoneAction {
-                                action: ZoneAction::Sacrifice { player: actor },
+                            Some(EventFacts {
                                 movements,
+                                action: Some(ZoneAction::Sacrifice { player: actor }),
+                                ..
                             }) if *actor == player => {
                                 let [movement] = movements.as_slice() else {
                                     return Err("missing sacrificed permanent".into());

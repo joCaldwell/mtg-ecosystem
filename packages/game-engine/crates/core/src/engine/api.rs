@@ -3,6 +3,7 @@
 //!
 //! Public results keep their text errors; the rule machinery beneath
 //! (`state`, `frame`, `step`) reports `RuleError`.
+mod committed;
 mod decision;
 mod event_vocabulary;
 mod game;
@@ -13,6 +14,7 @@ mod snapshot;
 #[cfg(test)]
 mod tests;
 
+pub use committed::*;
 pub use decision::*;
 pub use event_vocabulary::*;
 pub use game::*;

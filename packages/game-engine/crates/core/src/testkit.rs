@@ -133,12 +133,12 @@ pub trait GameTestkit {
 
     fn announced_target_legality(&self, entry: &StackInstance) -> Vec<bool>;
     fn apply_departure(&mut self, player: PlayerId) -> Result<(), String>;
-    fn apply_occurrence(&mut self, proposed: &ProposedEvent) -> Result<EventOutcome, String>;
+    fn apply_occurrence(&mut self, proposed: &ProposedEvent) -> Result<EventFacts, String>;
     fn apply_occurrence_with_prior(
         &mut self,
         proposed: &ProposedEvent,
         before: Option<&PreEventFacts>,
-    ) -> Result<EventOutcome, String>;
+    ) -> Result<EventFacts, String>;
     fn attachment_sbas(&self, occurrences: &mut Vec<ProposedEvent>) -> Result<(), String>;
     fn attachment_target_type_valid(
         &self,
@@ -186,11 +186,7 @@ pub trait GameTestkit {
         object: ObjectId,
     ) -> Result<std::borrow::Cow<'_, Characteristics>, String>;
     fn combat_step(&mut self) -> Result<(), String>;
-    fn commit(
-        &mut self,
-        proposed: ProposedEvent,
-        cause: BatchCause,
-    ) -> Result<EventOutcome, String>;
+    fn commit(&mut self, proposed: ProposedEvent, cause: BatchCause) -> Result<EventFacts, String>;
     fn commit_batch(
         &mut self,
         cause: BatchCause,
@@ -338,7 +334,7 @@ pub trait GameTestkit {
         &mut self,
         previous_owner: PlayerId,
     ) -> Result<Vec<ObjectId>, String>;
-    fn phase_out_permanents(&mut self, selection: PhaseSelection) -> Result<EventOutcome, String>;
+    fn phase_out_permanents(&mut self, selection: PhaseSelection) -> Result<EventFacts, String>;
     fn player_entity(
         &self,
         viewer: PlayerId,
@@ -428,7 +424,7 @@ pub trait GameTestkit {
         source: ObjectId,
         ability: EffectiveTriggerAbility,
     ) -> Option<&str>;
-    fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventOutcome);
+    fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventFacts);
     fn valid_set_effect_targets(
         &self,
         e: &ResolvedEffect,
@@ -541,14 +537,14 @@ impl GameTestkit for Game {
     fn apply_departure(&mut self, player: PlayerId) -> Result<(), String> {
         RulesTxn::apply_departure(self, player)
     }
-    fn apply_occurrence(&mut self, proposed: &ProposedEvent) -> Result<EventOutcome, String> {
+    fn apply_occurrence(&mut self, proposed: &ProposedEvent) -> Result<EventFacts, String> {
         RulesTxn::apply_occurrence(self, proposed)
     }
     fn apply_occurrence_with_prior(
         &mut self,
         proposed: &ProposedEvent,
         before: Option<&PreEventFacts>,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         RulesTxn::apply_occurrence_with_prior(self, proposed, before)
     }
     fn attachment_sbas(&self, occurrences: &mut Vec<ProposedEvent>) -> Result<(), String> {
@@ -644,11 +640,7 @@ impl GameTestkit for Game {
         let frame = RulesTxn::working_frame(self);
         RulesTxn::combat_step(self, frame)
     }
-    fn commit(
-        &mut self,
-        proposed: ProposedEvent,
-        cause: BatchCause,
-    ) -> Result<EventOutcome, String> {
+    fn commit(&mut self, proposed: ProposedEvent, cause: BatchCause) -> Result<EventFacts, String> {
         RulesTxn::commit(self, proposed, cause)
     }
     fn commit_batch(
@@ -978,7 +970,7 @@ impl GameTestkit for Game {
     ) -> Result<Vec<ObjectId>, String> {
         RulesTxn::phase_in_for_next_untap(self, previous_owner)
     }
-    fn phase_out_permanents(&mut self, selection: PhaseSelection) -> Result<EventOutcome, String> {
+    fn phase_out_permanents(&mut self, selection: PhaseSelection) -> Result<EventFacts, String> {
         RulesTxn::phase_out_permanents(self, selection)
     }
     fn player_entity(
@@ -1150,7 +1142,7 @@ impl GameTestkit for Game {
     ) -> Option<&str> {
         RulesTxn::trigger_source_label(self, source, source.face, ability)
     }
-    fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventOutcome) {
+    fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventFacts) {
         RulesTxn::update_library_position_memory(self, event, actual)
     }
     fn valid_set_effect_targets(

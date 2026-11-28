@@ -206,7 +206,7 @@ fn current_rules_allow_nonlethal_split_and_simultaneous_multiplayer_losses() {
     assert_eq!(view.view.priority, Some(PlayerId(0)));
     if mode == TraceMode::Detailed {
         assert!(game.events().iter().any(|event| matches!(event,
-            Event::Committed { actual: EventOutcome::DamageCommitted { results, .. }, .. }
+            Event::Committed { actual: EventFacts { damage: Some(DamageSettlement { results, .. }), .. }, .. }
             if results.iter().any(|result| matches!(result.recipient, DamageRecipient::Permanent { object } if object.card == CardId(0))
                 && result.previous == Quantity::zero() && result.current == Quantity::from(4))
         )), "both blockers' simultaneous damage must accumulate against common pre-state");
@@ -407,7 +407,7 @@ fn damage_choice_validation_query_recovery_and_fork_isolation() {
     assert_eq!(branch.live_players(), vec![PlayerId(0), PlayerId(3)]);
     // The 2/0 split must destroy a blocker before its owner's departure removes it.
     assert!(branch.events().iter().any(|event| matches!(event,
-        Event::Committed { actual: EventOutcome::StateBasedMoved { movement, reason: CreatureLossReason::LethalDamage }, .. }
+        Event::Committed { actual: EventFacts { movement: Some(movement), creature_loss: Some(CreatureLossReason::LethalDamage), .. }, .. }
         if movement.previous.card == CardId(3) && movement.destination == (Zone::Graveyard { owner: PlayerId(1) })
     )));
     let QueryResult::Incomplete { work, .. } = game.player_decision_for(actor, Budget::new(0))
@@ -1118,7 +1118,7 @@ fn cleanup_departures_preserve_or_discard_pending_choices_and_recover() {
                 assert_eq!(small.active_player(), Some(PlayerId(0)));
                 assert!(
                     small.events().iter().all(|event| !matches!(event,
-                        Event::Committed { actual: EventOutcome::Moved { movement }, .. }
+                        Event::Committed { actual: EventFacts { movement: Some(movement), .. }, .. }
                         if movement.destination == (Zone::Graveyard { owner: PlayerId(3) })
                     )),
                     "departed chooser's accepted discard must not become ghost graveyard moves"
@@ -1180,7 +1180,7 @@ fn failed_draw_boundary(prepared: &Prepared) -> Game {
                         player: PlayerId(1),
                         ..
                     },
-                    actual: EventOutcome::NoMovement,
+                    actual: EventFacts { movement: None, .. },
                     ..
                 }
             )
@@ -1243,7 +1243,7 @@ fn departure_between_failed_draw_and_sba_has_no_duplicate_or_ghost_loss() {
                             player: PlayerId(1),
                             ..
                         },
-                        actual: EventOutcome::NoMovement,
+                        actual: EventFacts { movement: None, .. },
                         ..
                     }
                 ))
@@ -1257,9 +1257,10 @@ fn departure_between_failed_draw_and_sba_has_no_duplicate_or_ghost_loss() {
                 .filter(|event| matches!(
                     event,
                     Event::Committed {
-                        actual: EventOutcome::Lost {
-                            player: PlayerId(1),
-                            reason: PlayerLossReason::FailedDraw
+                        actual: EventFacts {
+                            player: Some(PlayerId(1)),
+                            loss: Some(PlayerLossReason::FailedDraw),
+                            ..
                         },
                         ..
                     }

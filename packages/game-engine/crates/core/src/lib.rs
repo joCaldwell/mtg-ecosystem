@@ -47,8 +47,8 @@ pub use engine::{
     DecisionSource, DecisionSourceKind, DecisionToken, DeckEntry, DeckGapCode, DeckInspection,
     DeckRole, Decklist, Destination, DrawStatus, DynamicAdmissionError, DynamicAdmissionIdentity,
     DynamicDeckEntry, DynamicMatchConfig, DynamicPod, DynamicPodTemplate, EffectHandle, EffectId,
-    EffectKey, EffectOrigin, EffectiveTriggerAbility, EntryCast, Event, EventGroup, EventId,
-    EventOutcome, EvidenceRecord, ExternalInput, Facet, FacetKind, Feature, Flag, Game, Gate,
+    EffectKey, EffectOrigin, EffectiveTriggerAbility, EntryCast, Event, EventFacts, EventGroup,
+    EventId, EvidenceRecord, ExternalInput, Facet, FacetKind, Feature, Flag, Game, Gate,
     GraveyardOrderOption, GroupId, History, HypotheticalCard, InputProcessingCause,
     InputProcessingFact, InterveningCheck, InterveningStage, JointRule, KnownHandMemory,
     KnownLibraryPosition, LedgerDelta, LibraryBefore, LifeChange, LifelinkGain, Lineage,
@@ -75,6 +75,10 @@ pub use engine::{
     VisibleStackTarget, VisibleTarget, VisibleToken, VisibleTriggerAbility, VisibleTriggered, Work,
     WorldProposal, Zone, ZoneAction, ZoneRedirect, admit_dynamic_pod, distinct_payment_choices,
     inspect_dynamic_deck, match_profile, payment_choice_minimum, policy_digest, validate_pod,
+};
+pub use engine::{
+    AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryPrefixChange,
+    ManaChange, StackChange, TokenCreation, TurnChange,
 };
 pub use engine::{CounterChange, CounterCost, CounterHolder};
 pub use mtg_view::combat_allocation_to_blockers;

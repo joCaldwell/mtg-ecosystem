@@ -157,7 +157,11 @@ fn actual_alpha(g: &Game) -> ActualDamage {
                 return None;
             };
             batch.occurrences.iter().find_map(|o| {
-                let EventOutcome::DamageCommitted { actual, .. } = &o.actual else {
+                let EventFacts {
+                    damage: Some(DamageSettlement { hits: actual, .. }),
+                    ..
+                } = &o.actual
+                else {
                     return None;
                 };
                 actual

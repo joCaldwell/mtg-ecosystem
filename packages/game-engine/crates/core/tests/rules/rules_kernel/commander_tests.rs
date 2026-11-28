@@ -431,8 +431,11 @@ fn commander_damage_uses_the_ledger_in_earliest_commander_catalog() {
             amount: Quantity::from(2),
         },
     ]);
-    let EventOutcome::DamageCommitted {
-        commander_damage, ..
+    let EventFacts {
+        damage: Some(DamageSettlement {
+            commander_damage, ..
+        }),
+        ..
     } = result.as_ref().unwrap().result(&[]).unwrap()
     else {
         panic!("damage outcome")

@@ -117,8 +117,8 @@ fn zero_toughness_and_lethal_damage_are_distinct_typed_state_based_moves() {
             .filter(|e| matches!(
                 e,
                 Event::Committed {
-                    actual: EventOutcome::StateBasedMoved {
-                        reason: CreatureLossReason::ZeroToughness,
+                    actual: EventFacts {
+                        creature_loss: Some(CreatureLossReason::ZeroToughness),
                         ..
                     },
                     ..
@@ -130,8 +130,8 @@ fn zero_toughness_and_lethal_damage_are_distinct_typed_state_based_moves() {
     assert!(!g.events().iter().any(|e| matches!(
         e,
         Event::Committed {
-            actual: EventOutcome::StateBasedMoved {
-                reason: CreatureLossReason::LethalDamage,
+            actual: EventFacts {
+                creature_loss: Some(CreatureLossReason::LethalDamage),
                 ..
             },
             ..
@@ -191,7 +191,7 @@ fn damage_aggregate_sums_shared_recipients_and_preserves_pre_state_facts() {
             .all(|o| o.marked_damage == Quantity::zero())
     );
     assert!(
-        matches!(batch.result(&[]),Some(EventOutcome::DamageCommitted {results,..}) if results.len()==2)
+        matches!(batch.result(&[]),Some(EventFacts { damage: Some(DamageSettlement { results, .. }), .. }) if results.len()==2)
     );
     g.stabilize().unwrap();
     g.advance(Budget::new(1));
@@ -310,7 +310,7 @@ fn cleanup_sba_exception_grants_priority_then_repeats_cleanup_and_clears_damage(
             .filter(|e| matches!(
                 e,
                 Event::Committed {
-                    actual: EventOutcome::EffectsCleaned { .. },
+                    proposed: ProposedEvent::CleanupEffects,
                     ..
                 }
             ))
@@ -383,7 +383,10 @@ fn zero_power_has_no_positive_damage_occurrence_and_empty_attack_skips_damage() 
     assert!(!g.events().iter().any(|e| matches!(
         e,
         Event::Committed {
-            actual: EventOutcome::DamageCommitted { .. },
+            actual: EventFacts {
+                damage: Some(DamageSettlement { .. }),
+                ..
+            },
             ..
         }
     )));
@@ -410,7 +413,10 @@ fn zero_power_has_no_positive_damage_occurrence_and_empty_attack_skips_damage() 
     assert!(!g.events().iter().any(|e| matches!(
         e,
         Event::Committed {
-            actual: EventOutcome::DamageCommitted { .. },
+            actual: EventFacts {
+                damage: Some(DamageSettlement { .. }),
+                ..
+            },
             ..
         }
     )));

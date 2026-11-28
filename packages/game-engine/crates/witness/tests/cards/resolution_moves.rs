@@ -717,7 +717,7 @@ fn kona_puts_an_aura_from_hand_onto_a_chosen_creature() {
     assert_eq!(entered.controller, PlayerId(0));
     assert_eq!(entered.attached_to, Some(bears));
     assert!(g.events().iter().any(|e| matches!(e,
-        Event::Committed { actual: EventOutcome::EnteredAttached { movement, target, .. }, .. }
+        Event::Committed { actual: EventFacts { movement: Some(movement), attachment: Some(AttachmentChange { target: Some(target), .. }), .. }, .. }
             if movement.previous == pacifism && movement.from == HAND && *target == bears)));
     assert_eq!(zone(&g, 2), HAND);
 }

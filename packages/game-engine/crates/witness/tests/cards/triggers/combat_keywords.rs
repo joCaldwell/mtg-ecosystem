@@ -213,6 +213,44 @@ fn check_combat_actuals(doubled: bool) {
         |g| g.state.rules.turn.step == TurnStep::EndCombat,
     );
     let journal = g.actual_journal.take().unwrap();
+    let hits: Vec<_> = journal
+        .actuals
+        .iter()
+        .filter_map(|member| match member.facet(FacetKind::Damage) {
+            Some(Facet::Damage {
+                kind,
+                hit,
+                assigned,
+                replacements,
+                ..
+            }) => {
+                assert_eq!(*kind, DamageKind::Combat);
+                assert_eq!(hit.controller, player);
+                assert_eq!(hit.recipient, DamageRecipient::Player { player: defender });
+                assert_eq!(assigned, &hit.amount);
+                assert!(replacements.is_empty());
+                Some((member.group.clone(), hit.source.object, hit.amount.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let [
+        (group, first_source, first_amount),
+        (other_group, second_source, second_amount),
+    ] = hits.as_slice()
+    else {
+        panic!("expected two combat damage members");
+    };
+    assert!(group.is_some());
+    assert_eq!(group, other_group);
+    assert_eq!(
+        (*first_source, first_amount, *second_source, second_amount),
+        (speaker, &1.into(), nighthawk, &2.into())
+    );
+    assert_eq!(
+        g.state.rules.cast_history[defender.0 as usize].combat_damage_sources,
+        std::collections::BTreeSet::from([speaker, nighthawk])
+    );
     let taps: Vec<_> = journal
         .actuals
         .iter()

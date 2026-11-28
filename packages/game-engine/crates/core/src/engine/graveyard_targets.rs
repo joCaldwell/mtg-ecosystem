@@ -107,7 +107,11 @@ impl RulesTxn {
                 EventGroup::Simultaneous { occurrences },
             )?;
             for occurrence in batch.occurrences {
-                let EventOutcome::Moved { movement } = occurrence.actual else {
+                let EventFacts {
+                    movement: Some(movement),
+                    ..
+                } = occurrence.actual
+                else {
                     return Err("missing tapped graveyard entry".into());
                 };
                 movements.push(movement);

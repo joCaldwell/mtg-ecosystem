@@ -230,7 +230,7 @@ impl RulesTxn {
     pub(crate) fn phase_out_permanents(
         &mut self,
         selection: PhaseSelection,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         let controller = match selection {
             PhaseSelection::Controlled(controller) => controller,
             PhaseSelection::Target(id) => self.current(id)?.controller,
@@ -253,9 +253,10 @@ impl RulesTxn {
             self.remove_from_combat(id);
             members.push((id, status));
         }
-        Ok(EventOutcome::PermanentsPhasedOut {
-            controller,
-            members,
+        Ok(EventFacts {
+            player: Some(controller),
+            phased: members,
+            ..Default::default()
         })
     }
 

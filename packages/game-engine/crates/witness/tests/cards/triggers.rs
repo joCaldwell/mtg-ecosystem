@@ -684,6 +684,7 @@ fn another_sources_spell_damage_triggers_an_identity_observer() {
         .permanent_or_hand("Mountain", 0, 0, false),
     );
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    g.actual_journal = Some(Box::default());
     let before = hand(&g, 0);
     let opponent = life(&g, 1);
     Driver::cast(&mut g, CardId(1));
@@ -699,6 +700,42 @@ fn another_sources_spell_damage_triggers_an_identity_observer() {
     checked(&g);
     settle(&mut g);
     assert_eq!(plus(&life(&g, 1), 3), opponent);
+    let journal = g.actual_journal.take().unwrap();
+    let hits: Vec<_> = journal
+        .actuals
+        .iter()
+        .filter_map(|member| member.facet(FacetKind::Damage))
+        .collect();
+    let [
+        Facet::Damage {
+            kind,
+            hit,
+            assigned,
+            replacements,
+            ..
+        },
+    ] = hits.as_slice()
+    else {
+        panic!("expected one spell damage member");
+    };
+    assert_eq!(*kind, DamageKind::Noncombat);
+    assert_eq!(hit.source.object.card, CardId(1));
+    assert_eq!(hit.source.zone, Zone::Stack);
+    assert_eq!(hit.controller, PlayerId(0));
+    assert_eq!(
+        hit.recipient,
+        DamageRecipient::Player {
+            player: PlayerId(1)
+        }
+    );
+    assert_eq!(hit.amount, 3.into());
+    assert_eq!(*assigned, 3.into());
+    assert!(replacements.is_empty());
+    assert!(
+        g.state.rules.cast_history[1]
+            .combat_damage_sources
+            .is_empty()
+    );
     // Bolt left the hand; the observer drew one card.
     assert_eq!(hand(&g, 0), before);
     assert_recoverable((&g).into());

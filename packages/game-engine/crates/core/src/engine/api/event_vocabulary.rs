@@ -306,238 +306,6 @@ pub struct MoveOutcome {
     pub redirect: Option<ZoneRedirect>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
-pub enum EventOutcome {
-    Transformed {
-        object: ObjectId,
-    },
-    TurnedFaceUp {
-        object: ObjectId,
-    },
-    LifeFrozenUntilNextTurn {
-        player: PlayerId,
-    },
-    LifeChangeProhibited {
-        player: PlayerId,
-    },
-    PermanentsPhasedOut {
-        /// Controller of the directly phased permanents at phase-out (CR 702.26a).
-        controller: PlayerId,
-        members: Vec<(ObjectId, PhaseReturn)>,
-    },
-    ZoneAction {
-        action: ZoneAction,
-        movements: Vec<MoveOutcome>,
-    },
-    LibraryTopReordered {
-        player: PlayerId,
-        looked: Vec<ObjectId>,
-        top: Vec<ObjectId>,
-    },
-    LibraryPrefixBottomed {
-        player: PlayerId,
-        looked: Vec<ObjectId>,
-        bottom: Vec<ObjectId>,
-    },
-    Scried {
-        player: PlayerId,
-        top: Vec<ObjectId>,
-        bottom: Vec<ObjectId>,
-    },
-    Surveilled {
-        player: PlayerId,
-        top: Vec<ObjectId>,
-        movements: Vec<MoveOutcome>,
-    },
-    FoundRevealed {
-        player: PlayerId,
-        objects: Vec<ObjectId>,
-    },
-
-    EnteredAttached {
-        movement: MoveOutcome,
-        target: ObjectId,
-        attachment_timestamp: u64,
-    },
-    DestructionPrevented {
-        object: ObjectId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        replacement: Option<EffectId>,
-    },
-    CounterPrevented {
-        target: StackId,
-    },
-    /// CR 702.116a, 608.2d: the controller accepted a myriad copy for this
-    /// opponent; the copies are created together afterwards (CR 608.2f).
-    MyriadAccepted {
-        defender: MyriadDefender,
-    },
-    AttachmentChanged {
-        object: ObjectId,
-        previous: Option<ObjectId>,
-        target: Option<ObjectId>,
-    },
-    PermanentManaReversed {
-        player: PlayerId,
-        source: ObjectId,
-    },
-    LibraryShuffled {
-        player: PlayerId,
-        count: u64,
-    },
-    /// CR 701.36a: the populated copies, more than one when a quantity
-    /// replacement modified the creation (CR 614.1a).
-    TokenCopied {
-        objects: Vec<ObjectId>,
-        controller: PlayerId,
-        original: ObjectId,
-    },
-    EncoreTokensCreated {
-        objects: Vec<ObjectId>,
-        controller: PlayerId,
-        original: ObjectId,
-    },
-    MyriadTokensCreated {
-        objects: Vec<ObjectId>,
-        controller: PlayerId,
-        original: ObjectId,
-        /// Each token's defender, or `None` when it entered without attacking
-        /// (CR 506.3b, 508.4a).
-        attacking: Vec<Option<MyriadDefender>>,
-    },
-    PredefinedTokensCreated {
-        objects: Vec<ObjectId>,
-        controller: PlayerId,
-        kind: mtg_contracts::PredefinedToken,
-    },
-    TokensCreated {
-        objects: Vec<ObjectId>,
-        controller: PlayerId,
-        token: Box<mtg_contracts::CreatureToken>,
-    },
-
-    /// The committed counter members live on the occurrence.
-    CounterAction,
-    TapStatus {
-        object: ObjectId,
-        tapped: bool,
-    },
-    SpellCopyCeased {
-        object: ObjectId,
-    },
-    TokenCeased {
-        object: ObjectId,
-    },
-    Setup {
-        actual: SetupOutcome,
-    },
-
-    EffectCreated {
-        effect: Box<ResolvedEffect>,
-    },
-    DamageEffectApplied {
-        application: Box<DamageApplication>,
-    },
-    DamageCommitted {
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        life_gains: Vec<LifelinkGain>,
-        transaction: DamageTransactionId,
-        actual: Vec<ActualDamage>,
-        results: Vec<DamageResult>,
-        commander_damage: Vec<CommanderDamageResult>,
-        cancelled: Vec<DamageId>,
-    },
-    EffectsCleaned {
-        expired: Vec<EffectId>,
-        previous: Vec<(ObjectId, Quantity)>,
-    },
-    LifeChanged {
-        change: LifeChange,
-    },
-    StackObjectCountered {
-        target: StackId,
-        source: ObjectId,
-        spell: bool,
-        movement: Option<MoveOutcome>,
-    },
-    ManaPaidSelected {
-        player: PlayerId,
-        cost: ManaCost,
-        spending: BTreeMap<Color, Quantity>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        restricted: Vec<RestrictedMana>,
-    },
-    LibraryTopMoved {
-        movement: MoveOutcome,
-        previous_top: Option<CardId>,
-    },
-    Lost {
-        player: PlayerId,
-        reason: PlayerLossReason,
-    },
-    AttackersDeclared {
-        attacks: Vec<(ObjectId, PlayerId, Option<ObjectId>)>,
-    },
-    BlockersDeclared {
-        player: PlayerId,
-        blocks: Vec<(ObjectId, ObjectId)>,
-    },
-    NoMovement,
-    DeathtouchWindowConsumed {
-        objects: Vec<ObjectId>,
-    },
-    DamageCleared {
-        previous: Vec<(ObjectId, Quantity)>,
-    },
-    StateBasedMoved {
-        movement: MoveOutcome,
-        reason: CreatureLossReason,
-    },
-    ManaCleared {
-        player: PlayerId,
-        previous: BTreeMap<Color, Quantity>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        previous_restricted: Vec<RestrictedMana>,
-    },
-    LandPlayCounted {
-        player: PlayerId,
-        previous: u32,
-        current: u32,
-    },
-    TurnTransitioned {
-        phased_in: Vec<ObjectId>,
-        previous: TurnState,
-        current: TurnState,
-        previous_owner: PlayerId,
-        owner: PlayerId,
-    },
-    ManaReversed {
-        player: PlayerId,
-        color: Color,
-        amount: Quantity,
-        source: Option<ObjectId>,
-        removed_entry: bool,
-    },
-    LeftGame {
-        object: ObjectId,
-        owner: PlayerId,
-    },
-    ManaAdded {
-        player: PlayerId,
-        color: Color,
-        amount: Quantity,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        restriction: Option<ManaSpendRestriction>,
-    },
-    ManaPaid {
-        player: PlayerId,
-        cost: ManaCost,
-    },
-    Moved {
-        movement: MoveOutcome,
-    },
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayerDrawAttempts {
     pub player: PlayerId,
@@ -568,13 +336,13 @@ pub enum InstructionOutcome {
         destroyed_creatures: usize,
     },
     Effect {
-        actual: Option<EventOutcome>,
+        actual: Option<EventFacts>,
     },
     Damage {
-        actual: Option<EventOutcome>,
+        actual: Option<EventFacts>,
     },
     Life {
-        actual: Option<EventOutcome>,
+        actual: Option<EventFacts>,
     },
     StackTargetIllegal {
         target: StackId,
@@ -715,7 +483,7 @@ pub enum Event {
     },
     Committed {
         proposed: ProposedEvent,
-        actual: EventOutcome,
+        actual: EventFacts,
     },
     SpellProposed {
         card: CardId,

@@ -341,10 +341,13 @@ mod tests {
             .unwrap();
         assert_eq!(
             landed,
-            EventOutcome::LandPlayCounted {
-                player: PlayerId(0),
-                previous: 0,
-                current: 1
+            EventFacts {
+                player: Some(PlayerId(0)),
+                land_plays: Some(LandPlayChange {
+                    previous: 0,
+                    current: 1
+                }),
+                ..Default::default()
             }
         );
         let batch = game.trace.records.iter().find_map(|record| {
@@ -487,9 +490,10 @@ mod tests {
         assert!(batch.before.objects[0].tapped);
         assert_eq!(
             batch.result(&[0]),
-            Some(&EventOutcome::TapStatus {
-                object,
-                tapped: false
+            Some(&EventFacts {
+                object: Some(object),
+                tapped: Some(false),
+                ..Default::default()
             })
         );
         assert!(!game.state.rules.objects[&CardId(0)].tapped);

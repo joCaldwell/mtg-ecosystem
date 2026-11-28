@@ -353,7 +353,11 @@ fn opponent_damage_private_collection_uses_observer_controller_and_frozen_restor
         };
         transaction.entries[0].controller = PlayerId(1);
         let mut occurrence = batch.occurrences[0].clone();
-        let EventOutcome::DamageCommitted { actual, .. } = &mut occurrence.actual else {
+        let EventFacts {
+            damage: Some(DamageSettlement { hits: actual, .. }),
+            ..
+        } = &mut occurrence.actual
+        else {
             panic!("missing damage outcome")
         };
         actual[0].controller = PlayerId(1);
@@ -441,9 +445,13 @@ fn opponent_damage_private_transaction_collection_checks_actual_member_proof() {
         "duplicate",
     ] {
         let mut changed = batch.occurrences.clone();
-        let EventOutcome::DamageCommitted {
-            transaction,
-            actual,
+        let EventFacts {
+            damage:
+                Some(DamageSettlement {
+                    transaction,
+                    hits: actual,
+                    ..
+                }),
             ..
         } = &mut changed[0].actual
         else {
@@ -473,7 +481,11 @@ fn opponent_damage_private_transaction_collection_checks_actual_member_proof() {
         assert_eq!(fork.state, state, "{field}");
     }
     let mut prevented = batch.occurrences;
-    let EventOutcome::DamageCommitted { actual, .. } = &mut prevented[0].actual else {
+    let EventFacts {
+        damage: Some(DamageSettlement { hits: actual, .. }),
+        ..
+    } = &mut prevented[0].actual
+    else {
         panic!("actual")
     };
     actual.clear();

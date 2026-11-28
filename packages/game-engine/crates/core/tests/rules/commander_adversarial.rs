@@ -648,7 +648,10 @@ fn actual_unblocked_commander_damage_faults_without_committing_partial_damage() 
     assert!(game.events().iter().any(|e| matches!(
         e,
         Event::Committed {
-            actual: EventOutcome::DamageCommitted { .. },
+            actual: EventFacts {
+                damage: Some(DamageSettlement { .. }),
+                ..
+            },
             ..
         }
     )));

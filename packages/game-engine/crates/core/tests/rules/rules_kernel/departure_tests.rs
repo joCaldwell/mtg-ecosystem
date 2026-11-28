@@ -291,7 +291,7 @@ fn owner_departure_removes_owned_objects_but_retains_physical_and_player_history
         !game
             .events()
             .iter()
-            .any(|e| matches!(e,Event::Committed{actual:EventOutcome::Moved{movement},..} if movement.previous==original))
+            .any(|e| matches!(e,Event::Committed{actual:EventFacts { movement: Some(movement), .. },..} if movement.previous==original))
     );
     assert_eq!(
         game.state.rules.players[1]
