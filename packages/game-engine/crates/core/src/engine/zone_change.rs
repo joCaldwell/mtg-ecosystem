@@ -166,15 +166,15 @@ impl ZoneChangeGroup {
                         let slot = *slot as usize;
                         let domain = game.program_for(entry)?.targets.get(slot).map(|t| t.domain);
                         let valid = frame.legal_targets.get(slot) == Some(&true);
-                        valid && leaves.iter().all(|leaf| match (result, domain, leaf) {
-                            (GroupResult::Effect, Some(TargetDomain::BattlefieldCreature), ProposedEvent::DestroyCreature { object }) => {
+                        valid && match (result, domain, leaves) {
+                            (GroupResult::Effect, Some(TargetDomain::BattlefieldCreature), [ProposedEvent::DestroyCreature { object }]) => {
                                 entry.targets.get(slot) == Some(object)
                             }
-                            (GroupResult::ActualEffect, Some(TargetDomain::BattlefieldPermanent), ProposedEvent::DestroyPermanent { object }) => {
+                            (GroupResult::ActualEffect, Some(TargetDomain::BattlefieldPermanent), [ProposedEvent::DestroyPermanent { object }]) => {
                                 game.bound_object_target(entry, slot) == Some(object)
                             }
                             _ => false,
-                        })
+                        }
                     }
                     Node::Do(Verb::Destroy { what: SetExpr::Matching { .. }, .. }) => {
                         *result == GroupResult::DestroySet && leaves.iter().all(|e| matches!(e, ProposedEvent::DestroyPermanent { .. }))
