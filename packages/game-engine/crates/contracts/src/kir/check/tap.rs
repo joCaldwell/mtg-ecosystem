@@ -1,4 +1,4 @@
-//! Tap and untap cells (CR 701.26).
+//! Tap and untap operands (CR 701.26).
 use super::*;
 
 impl Walk<'_, '_> {
@@ -16,24 +16,19 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    /// CR 701.26a, 608.2b: tap one announced permanent.
-    pub(super) fn audit_tap(&self, what: &SetExpr) -> Result<Cell, KirError> {
+    /// CR 701.26, 608.2b, 608.2h: read the same permanent operand for
+    /// either status change. A targeted-player filter uses the shared
+    /// status executor’s live query for that player’s creatures.
+    pub(super) fn check_tap_status(&self, what: &SetExpr) -> Result<(), KirError> {
+        TAP_STATUS_SUBJECTS.check_class(OperandClass::set(what))?;
         match what {
             SetExpr::One {
                 object: Ref::Source,
-            } => Ok(Cell::TapStatusSource),
+            } => Ok(()),
             SetExpr::One {
                 object: Ref::Target { slot },
-            } => match self.domain(*slot)? {
-                TargetDomain::BattlefieldPermanent
-                | TargetDomain::ControlledBattlefieldPermanent
-                | TargetDomain::BattlefieldCreature => Ok(Cell::TapTarget),
-                _ => unaudited("tap target domain"),
-            },
-            SetExpr::Targets { slots } => {
-                self.battlefield_target_set(slots)?;
-                Ok(Cell::TapSet)
-            }
+            } => self.battlefield_target_set(std::slice::from_ref(slot)),
+            SetExpr::Targets { slots } => self.battlefield_target_set(slots),
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
@@ -41,7 +36,7 @@ impl Walk<'_, '_> {
                     Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::Target { slot } } }]
                     if self.domain(*slot)? == TargetDomain::AnyPlayer) =>
             {
-                Ok(Cell::TapTargetPlayersCreatures)
+                Ok(())
             }
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
@@ -49,43 +44,8 @@ impl Walk<'_, '_> {
             } => Self::audited_filter(
                 &ZoneExpr::Battlefield,
                 &self.without_source_exclusion(filter)?,
-            )
-            .map(|()| Cell::TapSet),
-            _ => unaudited("verb"),
-        }
-    }
-
-    /// CR 701.26b, 608.2b: untap one announced permanent; CR 608.2h: untap
-    /// every land you control.
-    pub(super) fn audit_untap(&self, what: &SetExpr) -> Result<Cell, KirError> {
-        match what {
-            SetExpr::One {
-                object: Ref::Source,
-            } => Ok(Cell::TapStatusSource),
-            SetExpr::One {
-                object: Ref::Target { slot },
-            } => match self.domain(*slot)? {
-                TargetDomain::BattlefieldPermanent
-                | TargetDomain::ControlledBattlefieldPermanent
-                | TargetDomain::BattlefieldCreature => Ok(Cell::UntapTarget),
-                _ => unaudited("untap target domain"),
-            },
-            SetExpr::Targets { slots } => {
-                self.battlefield_target_set(slots)?;
-                Ok(Cell::UntapSet)
-            }
-            what if *what == SetExpr::lands_you_control(self.env.context) => {
-                Ok(Cell::UntapControllerLands)
-            }
-            SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                filter,
-            } => Self::audited_filter(
-                &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(filter)?,
-            )
-            .map(|()| Cell::UntapSet),
-            _ => unaudited("verb"),
+            ),
+            _ => unaudited("tap status needs a battlefield permanent set"),
         }
     }
 }

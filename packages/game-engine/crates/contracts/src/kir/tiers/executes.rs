@@ -1,10 +1,10 @@
-//! The `Executes` tier of the surfaces outside kernel cells: card shells,
+//! The `Executes` tier of the surfaces outside resolving instructions: card shells,
 //! keywords, target announcement, activation costs, trigger events, statics
 //! and mana abilities. A surface executes when the runtime has its executor in
 //! this context; one that does not is rejected under `cell:<surface>:<detail>`.
 //! A row is the complete decision for its surface; no row inspects sibling
-//! abilities, printed text, card names or profiles. Kernel cells are decided
-//! by [`kir::check`].
+//! abilities, printed text, card names or profiles. Resolving operands are checked by
+//! [`kir::check`].
 //!
 //! CR 113.1-113.3: a card's abilities are independent objects of four kinds.
 //! CR 602.1-602.2: an activated ability is its cost, targets and effect.
@@ -1502,7 +1502,7 @@ fn hybrid_symbol(symbol: &ColorHybridSymbol) -> bool {
 /// The surface rows alone: card shell, keywords, statics, mana abilities,
 /// activated and triggered abilities and the spell program. The public tier
 /// queries run these, so a definition whose surface no runtime executes
-/// earns no tier, however its capabilities and cells are reviewed.
+/// earns no tier, regardless of its capability and execution reviews.
 pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     let c = &d.characteristics;
     // CR 714.2, 714.3: admit printed single-faced Saga enchantments
@@ -2096,15 +2096,10 @@ mod tests {
                 .unwrap()
                 .admits(kir::ExecutionTier::Hosting)
         );
-        // CR 119.4: a stack activation's life payment executes, and its cell
-        // keeps the card at Executes until reviewed.
+        // CR 119.4: a stack activation's life payment has only earned Executes.
         let paid = tap(Some(1.into()));
         paid.validate().unwrap();
-        assert!(
-            kir::definition_cells(&paid)
-                .unwrap()
-                .contains(&kir::Cell::ActivationPayLife)
-        );
+
         let tiers = kir::definition_tiers(&paid).unwrap();
         assert!(tiers.admits(kir::ExecutionTier::Executes));
         assert!(!tiers.admits(kir::ExecutionTier::HeadlessQualified));
@@ -2112,13 +2107,13 @@ mod tests {
         // A zero life payment is no printed cost and earns no tier.
         let zero = tap(Some(0.into()));
         assert!(zero.validate().unwrap_err().contains("cell:cost:composite"));
-        assert!(kir::definition_cells(&zero).is_err());
+        assert!(kir::definition_tiers(&zero).is_err());
     }
 
-    /// The new mana shapes execute only: their cells start at Executes and
-    /// every rider outside `kir::mana_rider` rejects the mana row.
+    /// Additional mana choices, payments and riders have earned Executes.
+    /// A rider without an executor rejects the ability.
     #[test]
-    fn mana_ability_shapes_are_executes_only_cells() {
+    fn mana_ability_review_covers_its_production_costs_and_riders() {
         let mana =
             |production: ManaProduction, riders: Vec<kir::Node>, pay_life: Option<Quantity>| {
                 let mut d = with(|d| {
@@ -2151,7 +2146,10 @@ mod tests {
             None,
         );
         fixed.validate().unwrap();
-        assert!(kir::definition_cells(&fixed).unwrap().is_empty());
+        assert_eq!(
+            kir::mana_ability_tiers(&fixed.mana_abilities[0]).unwrap(),
+            kir::Tiers::ALL
+        );
         let damage = kir::Node::Do(Verb::Damage {
             source: kir::Ref::Source,
             to: kir::DamageTo::Ref {
@@ -2168,14 +2166,9 @@ mod tests {
             Some(1.into()),
         );
         pain.validate().unwrap();
-        let cells = kir::definition_cells(&pain).unwrap();
         assert_eq!(
-            cells,
-            BTreeSet::from([
-                kir::Cell::ManaChoose,
-                kir::Cell::ManaAbilityPayLife,
-                kir::Cell::ManaRiderDamageController
-            ])
+            kir::mana_ability_tiers(&pain.mana_abilities[0]).unwrap(),
+            kir::Tiers::EXECUTES
         );
         let tiers = kir::definition_tiers(&pain).unwrap();
         for tier in [

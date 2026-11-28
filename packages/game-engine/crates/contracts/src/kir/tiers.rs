@@ -1,22 +1,15 @@
 //! Derived capability tiers.
 //!
-//! Every audited kernel cell (a `(verb, operand kinds, context)` row of
-//! [`check`](super::check)) and every other reviewed runtime surface carries
-//! the tiers it has earned. A definition earns a tier only when every cell and
-//! surface it uses has earned it: its tiers are the meet over its cells. No
-//! card name, Oracle ID or profile appears here.
+//! A definition earns a tier only when all its capabilities and checked
+//! execution paths have earned it. The three reviews above Executes are
+//! independent. No card identity or profile participates in the decision.
 //!
 //! | Tier | Earned when | Admits to |
 //! | --- | --- | --- |
-//! | [`ExecutionTier::Executes`] | the cell has an interpreter arm and a rules test | headless pods; a runtime fault is `RulesFault` |
+//! | [`ExecutionTier::Executes`] | the operation has an interpreter arm and a rules test | headless pods |
 //! | [`ExecutionTier::HeadlessQualified`] | it ran in the pod parity corpus with state validation and snapshot round trips | analytics and paired runs |
-//! | [`ExecutionTier::Search`] | its hidden-information behaviour is reviewed for the sampler | `mtg_sim::search` |
-//! | [`ExecutionTier::Hosting`] | every decision it raises has source labels and a client control | `packages/game-server` |
-//!
-//! `Executes` is the floor: a cell exists only where it executes, and an
-//! admitted definition consists of such cells. The three reviews above it are
-//! independent of one another (a hosting review says nothing about hidden
-//! information), so a cell records each one it has passed.
+//! | [`ExecutionTier::Search`] | its hidden-information behavior is reviewed for the sampler | search |
+//! | [`ExecutionTier::Hosting`] | every decision it raises has source labels and a client control | hosting |
 use super::*;
 use crate::{ActivationCost, Capability, Definition, Instruction, SpellProgram, TriggerCondition};
 
@@ -25,7 +18,7 @@ pub(super) use executes::{mana_production_supported, validate_resolution_targets
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
 /// non-kernel surface has an executor ([`executes`]) and every kernel node
-/// occupies an audited cell ([`check`](super::check)).
+/// checks in its own context ([`check`](super::check)).
 pub(crate) fn executes(d: &Definition) -> Result<(), String> {
     executes::validate(d)
 }
@@ -40,7 +33,7 @@ pub enum ExecutionTier {
     Hosting,
 }
 
-/// The tiers a cell, surface or definition has earned. `Executes` is
+/// The tiers an executor, capability or definition has earned. `Executes` is
 /// implied by existence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Tiers {
@@ -94,320 +87,8 @@ impl Tiers {
     }
 }
 
-/// An audited kernel cell: the `(verb, operand kinds, context)` row
-/// [`check`](super::check) admitted a verb under. A row a wave opens is a new
-/// variant here and in [`cell_tiers`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Cell {
-    Evaluated(EvaluatedVerb),
-    // CR 119.3: life.
-    LifeController,
-    LifeTargetPlayer,
-    /// CR 119.3, 608.2c: the each-opponent drain pair.
-    // CR 121: draw.
-    DrawController,
-    /// CR 121.2, 608.2h: "draw a card for each [filter]", counted once.
-    DrawTargetPlayer,
-    // CR 120: damage.
-    DamageTarget,
-    DamageController,
-    // CR 701.8: destroy.
-    DestroyTargetPermanent,
-    DestroyTargetCreature,
-    /// CR 608.2d: "you may destroy target permanent".
-    OptionalTargetDestroy,
-    DestroyAllCreatures,
-    DestroySet,
-    // CR 400.3, 400.7: zone moves. The evaluator performs every move; these
-    // label the two shapes reviewed above `Executes`.
-    MoveTargetOwnerHand,
-    MoveTargetOwnerLibraryTop,
-    ShuffleResolvingSpell,
-    ChooseObjectOwnerHand,
-    GraveyardTargetWasCreature,
-    // CR 301.5 and 303.4: the attachment shell and its host.
-    Attachment,
-    CounterStackTarget,
-    RegenerateSource,
-    RegenerateTarget,
-    // CR 701.26: tap and untap.
-    TapTarget,
-    TapTargetGroup,
-    TapStatusSource,
-    /// CR 115.3, 608.2b: one simultaneous removal of a counted target group.
-    RemoveTargetGroup,
-    SacrificeForTappedReturn,
-    TapSet,
-    TapTargetPlayersCreatures,
-    UntapTarget,
-    UntapSet,
-    UntapControllerLands,
-    /// CR 701.27a,f: a permanent's ability transforms that permanent.
-    TransformSource,
-    // CR 701.21: sacrifice.
-    /// CR 702.86a, 508.5: an attack trigger's defending player sacrifices N
-    /// permanents of their choice, or every one they control if fewer.
-    /// CR 701.21a: the source's current controller, or the ability's
-    /// controller, sacrifices that exact permanent if they control it.
-    SacrificeTargetOpponent,
-    Fight,
-    Populate,
-    PlayerCounters,
-    Proliferate,
-    RemoveLoreCounter,
-    /// CR 111.1-111.4: the controller creates a positive fixed number of
-    /// plain creature tokens; every other creation is
-    /// `Evaluated(CreateTokens)`.
-    CreatureTokens,
-    // CR 122: counters.
-    PlusOneCountersSource,
-    PlusOneCountersTarget,
-    /// CR 122.1: counters of another kind on the same recipients.
-    KindCountersEventObject,
-    // CR 611.2c, 613: until end of turn.
-    PumpSource,
-    PumpTarget,
-    /// CR 603.10, 611.2c: the creature an attack event names.
-    /// CR 608.2h: a P/T change by a resolution count, read once.
-    CombatProhibitionUntilEndOfTurn,
-    /// CR 615.1, 611.2a: prevent all matching damage this turn.
-    PreventDamageThisTurn,
-    /// CR 615.7: prevent the next N damage to one announced recipient.
-    PreventionShield,
-    GainControl,
-    SetCharacteristics,
-    // CR 701.22-701.25: library search, shuffle, scry and surveil.
-    /// CR 701.23: the controller searches their library.
-    SearchController,
-    SearchLibraryTop,
-    SearchSplitBasicLands,
-    /// CR 608.2c-d, 402.3: the controller privately chooses matching cards
-    /// of their hand to put onto the battlefield.
-    ChooseHandCards,
-    /// CR 608.2c-d, 404.2: the controller chooses matching cards of their
-    /// graveyard to move.
-    ChooseGraveyardCards,
-    /// CR 608.2d: matching cards of the controller's graveyard selected at
-    /// random.
-    RandomGraveyardCards,
-    /// CR 701.23, 608.2h: a target's last-known controller searches theirs.
-    SearchTargetController,
-    /// CR 701.24a.
-    ShuffleController,
-    ShuffleTargetController,
-    /// CR 701.22a.
-    ReorderLibraryTop,
-    LookChooseHand,
-    ScryController,
-    /// CR 701.25a.
-    SurveilController,
-    /// CR 608.2c-d: a control node (sequence with a decision or result,
-    /// condition, choice, repetition, payment) run by the continuation.
-    Control,
-    ResolutionTrigger,
-    // CR 106, 605: mana abilities beyond the tap-only fixed, any-color and
-    // commander-color surface.
-    /// CR 106.1a: N mana of one color chosen from a printed list.
-    ManaChoose,
-    ManaCounted,
-    ManaChooseDevotion,
-    SpellManaCounted,
-    /// CR 106.6: restrictions and riders carried by mana until it is spent.
-    ManaSpendRestriction,
-    /// CR 106.7: one mana of a type some lands could produce.
-    ManaLandsCouldProduce,
-    /// CR 605.3a, 601.2g-h: a mana ability with a mana cost.
-    ManaAbilityManaCost,
-    /// CR 118.3, 119.4: a mana ability with a life payment.
-    ManaAbilityPayLife,
-    /// CR 605.3a: a source with more than one printed mana ability.
-    ManaAbilitySelection,
-    /// CR 605.1a, 120.3a: "[this] deals N damage to you" after adding mana.
-    ManaRiderDamageController,
-    /// CR 605.1a, 119.3: "you gain N life" after adding mana.
-    ManaRiderGainLifeController,
-    // CR 118, 601.2b/f-h: casting and activation costs beyond fixed mana.
-    /// CR 107.3a, 601.2b: a spell whose mana cost announces one X.
-    XManaCost,
-    /// CR 107.4e-f, 601.2f: two-color hybrid or Phyrexian cost symbols.
-    HybridManaCost,
-    /// CR 702.29a: cycling, a hand activation discarding its own source.
-    Cycling,
-    /// CR 702.29e-f: cycling pays for a qualified library search and shuffle.
-    Typecycling,
-    /// CR 602.5b-d: an activation's turn/step window or per-turn limit.
-    ActivationRestriction,
-    /// CR 113.6j, 602.2b, 701.13a: a graveyard activation exiling its source.
-    GraveyardExileSource,
-    /// CR 602.2b: fixed selections to discard, tap or exile as a cost.
-    ChosenObjectCost,
-    /// CR 119.4, 602.2b: a stack activation paying life.
-    ActivationPayLife,
-    /// CR 122.1, 602.2b: a stack activation removing +1/+1 counters from
-    /// its source.
-    ActivationRemoveCounters,
-    /// CR 701.21a: a sacrifice cost of several permanents, or of any one
-    /// permanent.
-    SacrificeCostChoice,
-    /// CR 602.2b: a chosen sacrifice paid with tapping the source.
-    SacrificeCostTap,
-    /// CR 109.1, 701.21a: "Sacrifice another ...", excluding the source.
-    SacrificeCostAnother,
-    /// CR 601.2b, 701.21a: a spell's additional sacrifice cost.
-    SpellAdditionalSacrifice,
-    /// CR 702.33a, d: a spell's kicker cost and the conditions reading it.
-    Kicker,
-    /// CR 702.27a: optional fixed mana and return to hand on resolution.
-    Buyback,
-    /// CR 702.34a: casting from the graveyard for the flashback cost, and
-    /// exile as the spell leaves the stack.
-    Flashback,
-    /// CR 702.37a-b, e, 708: casting face down for {3}, the face-down
-    /// characteristics and the turn-face-up special action.
-    FaceDownCast,
-    /// CR 702.81a: casting from the graveyard for the mana cost plus a
-    /// discarded land card.
-    Retrace,
-    /// CR 702.138a: casting from the graveyard for the escape mana while
-    /// exiling other graveyard cards.
-    Escape,
-    /// CR 702.66: exile graveyard cards for generic mana during spell payment.
-    Delve,
-    /// CR 702.51: tap creatures to pay colored or generic mana costs.
-    Convoke,
-    /// CR 702.126: tap artifacts to pay generic mana costs.
-    Improvise,
-    /// CR 702.74a, 118.9: the evoke alternative cost and the entering
-    /// permanent's sacrifice trigger reading it.
-    Evoke,
-    /// CR 702.30a: the echo upkeep trigger and the control history it reads.
-    Echo,
-    /// CR 702.84a: the graveyard return, haste, departure exile and the
-    /// end-step exile of the returned permanent.
-    Unearth,
-    /// CR 702.109a: the dash alternative cost, the haste it grants and the
-    /// end-step return of the permanent the spell became.
-    Dash,
-}
-
-/// The tiers each kernel cell has earned. A cell's tiers are those of the
-/// reviewed surfaces that name it (its verb's capabilities and the program
-/// surface `Definition::requirements` names it by); a cell named only by its
-/// program surface is fenced by that surface. A newly opened cell starts at
-/// [`Tiers::EXECUTES`].
-pub fn cell_tiers(cell: Cell) -> Tiers {
-    use Cell as C;
-    match cell {
-        C::LifeController
-        | C::LifeTargetPlayer
-        | C::DrawController
-        | C::SacrificeTargetOpponent
-        | C::PumpTarget
-        | C::PumpSource => Tiers::ALL,
-        C::DamageTarget
-        | C::DamageController
-        | C::MoveTargetOwnerHand
-        | C::MoveTargetOwnerLibraryTop
-        | C::Evaluated(EvaluatedVerb::Discard) => Tiers::SEARCH_HOSTING,
-        C::DrawTargetPlayer
-        | C::DestroyTargetCreature
-        | C::DestroyAllCreatures
-        | C::CreatureTokens
-        | C::PlusOneCountersSource
-        | C::PlusOneCountersTarget => Tiers::HOSTING,
-        C::Evaluated(_)
-        | C::DestroyTargetPermanent
-        | C::OptionalTargetDestroy
-        | C::DestroySet
-        | C::ChooseObjectOwnerHand
-        | C::GraveyardTargetWasCreature
-        | C::Attachment
-        | C::CounterStackTarget
-        | C::RegenerateSource
-        | C::RegenerateTarget
-        | C::TapTarget
-        | C::TapTargetGroup
-        | C::SacrificeForTappedReturn
-        | C::RemoveTargetGroup
-        | C::TapStatusSource
-        | C::TapTargetPlayersCreatures
-        | C::TapSet
-        | C::UntapTarget
-        | C::UntapSet
-        | C::UntapControllerLands
-        | C::TransformSource
-        | C::Fight
-        | C::Populate
-        | C::PlayerCounters
-        | C::Proliferate
-        | C::RemoveLoreCounter
-        | C::CombatProhibitionUntilEndOfTurn
-        | C::PreventDamageThisTurn
-        | C::PreventionShield
-        | C::GainControl
-        | C::SetCharacteristics
-        | C::SearchController
-        | C::SearchLibraryTop
-        | C::SearchSplitBasicLands
-        | C::ChooseHandCards
-        | C::ChooseGraveyardCards
-        | C::RandomGraveyardCards
-        | C::ShuffleResolvingSpell
-        | C::SearchTargetController
-        | C::ShuffleController
-        | C::ShuffleTargetController
-        | C::ReorderLibraryTop
-        | C::LookChooseHand
-        | C::ScryController
-        | C::SurveilController
-        | C::ResolutionTrigger
-        | C::Control
-        | C::ManaCounted
-        | C::ManaChooseDevotion
-        | C::SpellManaCounted
-        | C::ManaChoose
-        | C::ManaSpendRestriction
-        | C::ManaLandsCouldProduce
-        | C::ManaAbilityManaCost
-        | C::ManaAbilityPayLife
-        | C::ManaAbilitySelection
-        | C::ManaRiderDamageController
-        | C::ManaRiderGainLifeController
-        | C::XManaCost
-        | C::HybridManaCost
-        | C::Cycling
-        | C::Typecycling
-        | C::ActivationRestriction
-        | C::GraveyardExileSource
-        | C::ChosenObjectCost
-        | C::ActivationPayLife
-        | C::ActivationRemoveCounters
-        | C::SacrificeCostChoice
-        | C::SacrificeCostTap
-        | C::SacrificeCostAnother
-        | C::SpellAdditionalSacrifice
-        | C::Kicker
-        | C::Buyback
-        | C::Flashback
-        | C::FaceDownCast
-        | C::Retrace
-        | C::Escape
-        | C::Delve
-        | C::Convoke
-        | C::Improvise
-        | C::Evoke
-        | C::Echo
-        | C::Unearth
-        | C::Dash
-        | C::KindCountersEventObject => Tiers::EXECUTES,
-    }
-}
-
-/// The tiers each reviewed non-kernel surface has earned, by the capability
-/// that names it. Kernel verbs also name capabilities, so a kernel cell is
-/// fenced by both its own row in [`cell_tiers`] and these. Exhaustive: a new
-/// capability is reviewed here before any definition requires it.
+/// The tiers reviewed for each capability. The combined requirements of a
+/// definition also include the qualification of its checked executors.
 pub fn surface_tiers(capability: Capability) -> Tiers {
     use Capability as C;
     match capability {
@@ -597,12 +278,11 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
     }
 }
 
-/// The audited kernel cells of every program of a definition. A node that
-/// does not check, or a surface the runtime cannot execute, occupies no
-/// cell: its error is returned, so an invalid definition can never be read
-/// as one that earned a tier.
-pub fn definition_cells(d: &Definition) -> Result<BTreeSet<Cell>, KirError> {
-    let mut cells = BTreeSet::new();
+/// Review of a definition’s checked execution paths, independent of its
+/// declared capabilities. Every instruction still checks in its own context
+/// when another program or cast path already limits the result to Executes.
+fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
+    let mut tiers = Tiers::ALL;
     let mut add = |p: &SpellProgram,
                    context: Context,
                    event: Option<&TriggerCondition>,
@@ -619,7 +299,7 @@ pub fn definition_cells(d: &Definition) -> Result<BTreeSet<Cell>, KirError> {
             single_sacrifice_cost,
         };
         for Instruction::Kernel { node, .. } in &p.instructions {
-            cells.extend(check(node, &env)?.cells);
+            tiers = tiers.meet(check(node, &env)?.tiers);
         }
         Ok(())
     };
@@ -642,129 +322,77 @@ pub fn definition_cells(d: &Definition) -> Result<BTreeSet<Cell>, KirError> {
             add(p, Context::Triggered, Some(&a.condition), false, false)?;
         }
     }
+
     for a in &d.mana_abilities {
-        cells.extend(mana_ability_cells(d, a)?);
-        if a.condition.is_some() {
-            cells.insert(Cell::ActivationRestriction);
-        }
+        tiers = tiers.meet(mana_ability_tiers(a)?);
     }
-    // CR 113.10a, 605.3a: a granted mana ability carries its own production
-    // and cost cells, and its recipient may then have several to choose from.
+    // CR 113.10a, 605.3a: each granted mana ability is checked and the
+    // activation executor may offer a selection on the recipient.
     for s in &d.static_abilities {
         if let StaticEffect::Continuous { changes, .. } = &s.effect {
             for change in changes {
                 if let Change::AddManaAbilities { abilities } = change {
                     for a in abilities {
-                        cells.extend(mana_ability_cells(d, a)?);
+                        mana_ability_tiers(a)?;
                     }
-                    cells.insert(Cell::ManaAbilitySelection);
+                    tiers = Tiers::EXECUTES;
                 }
             }
         }
     }
-    // A surface with no executor (for example a life payment on a stack
-    // activation's composite cost) earns no tier, so no cell qualifies it.
     executes::surfaces(d).map_err(KirError::Unaudited)?;
-    if d.characteristics.is_attachment() {
-        cells.insert(Cell::Attachment);
+    if !reviewed_cast_and_activation_paths(d) {
+        tiers = Tiers::EXECUTES;
     }
-    if d.x_mana_cost {
-        cells.insert(Cell::XManaCost);
+    if let Some(back) = &d.back_face {
+        tiers = tiers.meet(definition_execution_tiers(back)?);
     }
-    if !d.characteristics.hybrid_mana.is_empty() {
-        cells.insert(Cell::HybridManaCost);
-    }
-    if d.improvise {
-        cells.insert(Cell::Improvise);
-    }
-    if d.convoke {
-        cells.insert(Cell::Convoke);
-    }
-    if d.delve {
-        cells.insert(Cell::Delve);
-    }
-    if d.flashback.is_some() {
-        cells.insert(Cell::Flashback);
-    }
-    if d.face_down.is_some() {
-        cells.insert(Cell::FaceDownCast);
-    }
-    if d.retrace {
-        cells.insert(Cell::Retrace);
-    }
-    if d.escape.is_some() {
-        cells.insert(Cell::Escape);
-    }
-    match d.alternative_cost.as_ref().map(|c| c.identity.as_str()) {
-        Some(crate::DASH_COST) => {
-            cells.insert(Cell::Dash);
-        }
-        Some(_) => {
-            cells.insert(Cell::Evoke);
-        }
-        None => {}
-    }
-    if d.triggered.iter().any(|t| {
-        matches!(
-            t.condition.intervening_if(),
-            Some(Cond::ControlledSinceLastUpkeep {})
-        )
-    }) {
-        cells.insert(Cell::Echo);
-    }
-    if let Some(p) = &d.spell {
-        if p.additional_sacrifice.is_some() {
-            cells.insert(Cell::SpellAdditionalSacrifice);
-        }
-        for cost in &p.optional_additional_costs {
-            cells.insert(if cost.identity == crate::BUYBACK_COST {
-                Cell::Buyback
-            } else {
-                Cell::Kicker
-            });
-        }
-    }
-    // CR 602.2b, 605.3a: both stack and mana abilities use the same
-    // source-cost preflight and journaled counter payment.
-    if d.mana_abilities
-        .iter()
-        .any(|a| a.costs.remove_source_counters.is_some())
-        || d.activated.iter().any(|a| {
-            matches!(&a.cost,
-            ActivationCost::Composite { costs } if costs.remove_source_counters.is_some())
+    Ok(tiers)
+}
+
+/// Qualification of the casting, payment and activation executors. The
+/// ordinary paths have been reviewed. Alternative announcements, optional
+/// payments and mana ability selection have only been qualified to execute.
+fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
+    !d.characteristics.is_attachment()
+        && !d.x_mana_cost
+        && d.characteristics.hybrid_mana.is_empty()
+        && !d.improvise
+        && !d.convoke
+        && !d.delve
+        && d.flashback.is_none()
+        && d.face_down.is_none()
+        && !d.retrace
+        && d.escape.is_none()
+        && d.alternative_cost.is_none()
+        && !d.triggered.iter().any(|t| {
+            matches!(
+                t.condition.intervening_if(),
+                Some(Cond::ControlledSinceLastUpkeep {})
+            )
         })
-    {
-        cells.insert(Cell::ActivationRemoveCounters);
-    }
-    if d.mana_abilities.iter().any(|a| a.chosen_cost.is_some()) {
-        cells.insert(Cell::ChosenObjectCost);
-    }
-    for a in &d.activated {
-        if a.x_mana_cost {
-            cells.insert(Cell::XManaCost);
-        }
-        if !a.hybrid_mana.is_empty() {
-            cells.insert(Cell::HybridManaCost);
-        }
-        if crate::cycling::typecycling_activation(a) {
-            cells.insert(Cell::Typecycling);
-        } else if crate::cycling::hand_discard_draw_activation(a) {
-            cells.insert(Cell::Cycling);
-        }
-        if a.restriction.is_some() {
-            cells.insert(Cell::ActivationRestriction);
-        }
-        if matches!(a.cost, ActivationCost::ExileSource { .. }) {
-            cells.insert(Cell::GraveyardExileSource);
-        }
-        match &a.cost {
-            ActivationCost::ChooseObjects(_) => {
-                cells.insert(Cell::ChosenObjectCost);
-            }
+        && d.spell.as_ref().is_none_or(|p| {
+            p.additional_sacrifice.is_none() && p.optional_additional_costs.is_empty()
+        })
+        && d.mana_abilities.len() <= 1
+        && d.mana_abilities.iter().all(|a| {
+            a.condition.is_none()
+                && a.costs.remove_source_counters.is_none()
+                && a.chosen_cost.is_none()
+        })
+        && d.activated.iter().all(reviewed_stack_activation)
+}
+
+fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
+    !a.x_mana_cost
+        && a.hybrid_mana.is_empty()
+        && a.restriction.is_none()
+        && !crate::cycling::typecycling_activation(a)
+        && !crate::cycling::hand_discard_draw_activation(a)
+        && match &a.cost {
+            ActivationCost::ChooseObjects(_) | ActivationCost::ExileSource { .. } => false,
             ActivationCost::Composite { costs } => {
-                if costs.pay_life.is_some() {
-                    cells.insert(Cell::ActivationPayLife);
-                }
+                costs.remove_source_counters.is_none() && costs.pay_life.is_none()
             }
             ActivationCost::SacrificePermanent {
                 count,
@@ -773,51 +401,35 @@ pub fn definition_cells(d: &Definition) -> Result<BTreeSet<Cell>, KirError> {
                 another,
                 ..
             } => {
-                if *count != 1 || (filter.types.is_empty() && filter.subtypes.is_empty()) {
-                    cells.insert(Cell::SacrificeCostChoice);
-                }
-                if *tap {
-                    cells.insert(Cell::SacrificeCostTap);
-                }
-                if *another {
-                    cells.insert(Cell::SacrificeCostAnother);
-                }
+                *count == 1
+                    && (!filter.types.is_empty() || !filter.subtypes.is_empty())
+                    && !tap
+                    && !another
             }
-            _ => {}
+            _ => true,
         }
-    }
-    if let Some(back) = &d.back_face {
-        cells.extend(definition_cells(back)?);
-    }
-    Ok(cells)
 }
 
-/// What keeps a definition below `tier`: the surfaces (by capability) and
-/// kernel cells that have not earned it. Both empty means the definition
-/// earns the tier, the meet over its cells. A node that does not check is
-/// an error, never a qualified cell.
+/// Surfaces that have yet to earn `tier` and whether a checked execution
+/// path also limits the definition. Invalid definitions return their error.
 pub fn unqualified(
     d: &Definition,
     tier: ExecutionTier,
-) -> Result<(Vec<Capability>, Vec<Cell>), KirError> {
+) -> Result<(Vec<Capability>, bool), KirError> {
     Ok((
         d.requirements()
             .into_iter()
             .filter(|c| !surface_tiers(*c).admits(tier))
             .collect(),
-        definition_cells(d)?
-            .into_iter()
-            .filter(|c| !cell_tiers(*c).admits(tier))
-            .collect(),
+        !definition_execution_tiers(d)?.admits(tier),
     ))
 }
 
-/// The tiers a definition has earned: the meet over its surfaces and cells,
-/// or the check error of a node that occupies no cell.
+/// The tiers a definition has earned, limited by all its capabilities and
+/// checked execution paths. An invalid definition earns no tier.
 pub fn definition_tiers(d: &Definition) -> Result<Tiers, KirError> {
     Ok(d.requirements()
         .into_iter()
         .map(surface_tiers)
-        .chain(definition_cells(d)?.into_iter().map(cell_tiers))
-        .fold(Tiers::ALL, Tiers::meet))
+        .fold(definition_execution_tiers(d)?, Tiers::meet))
 }

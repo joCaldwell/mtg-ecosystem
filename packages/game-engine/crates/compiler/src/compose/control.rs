@@ -32,8 +32,7 @@
 //! player, and any condition outside these rows reject under
 //! `compose.control:<detail>`. Dependent clauses outside the admitted
 //! resolution costs reject under `compose.control:you_do`. A destroy step
-//! keeps its own optional row
-//! (`Cell::OptionalTargetDestroy`).
+//! uses its checked optional-target procedure.
 //!
 //! Pinned Comprehensive Rules 2026-09-25:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt

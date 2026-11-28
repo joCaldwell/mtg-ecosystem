@@ -1,8 +1,7 @@
-//! Library cells: search, shuffle, scry and surveil (CR 701.22-701.25).
+//! Search, shuffle, scry and surveil (CR 701.22-701.25).
 //!
 //! A library is a hidden zone (CR 401.2). Only the player who searches,
-//! scries or surveils looks at its cards, and only these cells open a
-//! decision over them. Each player names its own library: "you", or the
+//! scries or surveils looks at its cards. Each player names its own library: "you", or the
 //! last-known controller of one filtered announced target (CR 608.2h), the
 //! player Path to Exile-style text calls "its controller".
 //!
@@ -11,7 +10,7 @@
 use super::*;
 
 impl Walk<'_, '_> {
-    /// The library a library cell acts on: the controller's own, or the
+    /// A library operation acts on the controller's or the
     /// last-known controller of a filtered target whose facts the frame
     /// captures (CR 608.2h). Returns true for the target controller.
     pub(super) fn library_player(&self, player: &PlayerExpr) -> Result<bool, KirError> {
@@ -64,7 +63,7 @@ impl Walk<'_, '_> {
         &self,
         player: &PlayerExpr,
         search: &SearchSpec,
-    ) -> Result<Cell, KirError> {
+    ) -> Result<(), KirError> {
         if search.from != SelectionZone::Library {
             return self.audit_selection(player, search);
         }
@@ -129,22 +128,18 @@ impl Walk<'_, '_> {
                         ]
                     ) =>
             {
-                return Ok(Cell::SearchSplitBasicLands);
+                return Ok(());
             }
             // CR 701.24b: this search includes the shuffle of everything
             // except its one found card, followed by positioning that card.
             Destination::OwnerLibraryTop
                 if !target_controller && search.maximum.as_fixed() == Some(&Quantity::from(1)) =>
             {
-                return Ok(Cell::SearchLibraryTop);
+                return Ok(());
             }
             _ => return unaudited("search destination"),
         }
-        Ok(if target_controller {
-            Cell::SearchTargetController
-        } else {
-            Cell::SearchController
-        })
+        Ok(())
     }
 
     /// CR 608.2c-d, 400.7: the controller chooses up to `maximum` cards of
@@ -153,7 +148,7 @@ impl Walk<'_, '_> {
     /// under its owner's control; a graveyard card onto the battlefield or
     /// into its owner's hand. Nothing is revealed, and only a "may" or "up
     /// to" choice may choose fewer than it can.
-    fn audit_selection(&self, player: &PlayerExpr, search: &SearchSpec) -> Result<Cell, KirError> {
+    fn audit_selection(&self, player: &PlayerExpr, search: &SearchSpec) -> Result<(), KirError> {
         if self.library_player(player)? || search.reveal || search.group.is_some() {
             return unaudited("resolution card choice player");
         }
@@ -166,10 +161,8 @@ impl Walk<'_, '_> {
             Self::library_card_filter(&search.filter)?;
             Self::fixed_at_least(&search.maximum, 1, "random selection maximum")?;
             return match &search.to {
-                Destination::OwnerHand => Ok(Cell::RandomGraveyardCards),
-                Destination::Battlefield { controller, .. } if controller == player => {
-                    Ok(Cell::RandomGraveyardCards)
-                }
+                Destination::OwnerHand => Ok(()),
+                Destination::Battlefield { controller, .. } if controller == player => Ok(()),
                 _ => unaudited("random card selection destination"),
             };
         }
@@ -183,38 +176,23 @@ impl Walk<'_, '_> {
             return kind("card choice maximum exceeds its bound");
         }
         match (search.from, &search.to) {
-            (SelectionZone::Hand, Destination::Battlefield { controller, .. })
-                if controller == player =>
-            {
-                Ok(Cell::ChooseHandCards)
-            }
-            (SelectionZone::Graveyard, Destination::Battlefield { controller, .. })
-                if controller == player =>
-            {
-                Ok(Cell::ChooseGraveyardCards)
-            }
-            (SelectionZone::Graveyard, Destination::OwnerHand) => Ok(Cell::ChooseGraveyardCards),
+            (
+                SelectionZone::Hand | SelectionZone::Graveyard,
+                Destination::Battlefield { controller, .. },
+            ) if controller == player => Ok(()),
+            (SelectionZone::Graveyard, Destination::OwnerHand) => Ok(()),
             _ => unaudited("resolution card choice destination"),
         }
     }
 
     /// CR 701.24a: a player shuffles their own library.
-    pub(super) fn audit_shuffle(&self, player: &PlayerExpr) -> Result<Cell, KirError> {
-        Ok(if self.library_player(player)? {
-            Cell::ShuffleTargetController
-        } else {
-            Cell::ShuffleController
-        })
+    pub(super) fn audit_shuffle(&self, player: &PlayerExpr) -> Result<(), KirError> {
+        self.library_player(player).map(drop)
     }
 
     /// CR 701.20e, 701.22a, 701.25a: the controller privately looks at a
     /// fixed positive number for an audited library procedure.
-    pub(super) fn audit_look(
-        &self,
-        player: &PlayerExpr,
-        amount: &Amount,
-        cell: Cell,
-    ) -> Result<Cell, KirError> {
+    pub(super) fn audit_look(&self, player: &PlayerExpr, amount: &Amount) -> Result<(), KirError> {
         if self.library_player(player)? {
             return unaudited("look player");
         }
@@ -222,7 +200,7 @@ impl Walk<'_, '_> {
         if amount.as_fixed().is_some_and(|n| n.to_u32().is_none()) {
             return kind("look amount exceeds the card bound");
         }
-        Ok(cell)
+        Ok(())
     }
 
     /// The printed characteristics of a library card the core evaluates:

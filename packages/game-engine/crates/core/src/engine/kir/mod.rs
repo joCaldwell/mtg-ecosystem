@@ -6,9 +6,9 @@
 //! other executor uses. It owns no rules of its own: it decides *which*
 //! players, objects and numbers a verb acts on, never what the action does.
 //!
-//! Only the cells `mtg_contracts::kir::check` audits are executed. Admission
-//! rejects everything else, so reaching an unaudited cell here is an invariant
-//! fault, not a rules outcome.
+//! Admission checks each operation and operand with
+//! `mtg_contracts::kir::check`. An unsupported operation at runtime is an
+//! invariant fault.
 //!
 //! CR 608.2b-c: legality of each target is the frame's resolution-start
 //! snapshot; an instruction whose only recipient is an illegal target does

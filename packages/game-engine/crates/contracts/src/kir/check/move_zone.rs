@@ -1,15 +1,12 @@
-//! Zone changes (CR 400.3, 400.7). One evaluated cell admits every reviewed
-//! combination of moved objects and destination; the evaluator performs it.
+//! Zone changes (CR 400.3, 400.7). The move signature checks the subject set and destination.
 //! Public graveyard sets can go to exile. Return to hand and battlefield
 //! entry from a set admit the mover's graveyard only. Foreign graveyard entry
 //! remains on the single-target path with its reviewed target constraints.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-const MOVED: Cell = Cell::Evaluated(EvaluatedVerb::Move);
-
 impl Walk<'_, '_> {
-    pub(super) fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Cell, KirError> {
+    pub(super) fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
         match (what, to) {
             (
                 SetExpr::One {
@@ -19,7 +16,7 @@ impl Walk<'_, '_> {
                     haste: true,
                     exile_on_leave: true,
                 },
-            ) if self.env.context == Context::Activated => Ok(Cell::Unearth),
+            ) if self.env.context == Context::Activated => Ok(Tiers::EXECUTES),
             // CR 400.7, 608.2h: the source's current battlefield incarnation
             // to its owner's hand or library top; a new object is unaffected.
             (
@@ -27,7 +24,7 @@ impl Walk<'_, '_> {
                     object: Ref::Source,
                 },
                 Destination::OwnerHand | Destination::OwnerLibraryTop,
-            ) if self.env.context != Context::Spell => Ok(MOVED),
+            ) if self.env.context != Context::Spell => Ok(Tiers::EXECUTES),
             // CR 608.2n, 701.24c: the resolving spell shuffles itself into
             // its owner's library as it leaves the stack.
             (
@@ -35,7 +32,7 @@ impl Walk<'_, '_> {
                     object: Ref::Source,
                 },
                 Destination::OwnerLibraryShuffled,
-            ) if self.env.context == Context::Spell => Ok(Cell::ShuffleResolvingSpell),
+            ) if self.env.context == Context::Spell => Ok(Tiers::EXECUTES),
             // CR 400.3, 400.7, 608.2b: one announced object to the
             // destination its domain was reviewed for.
             (
@@ -48,12 +45,12 @@ impl Walk<'_, '_> {
                 for &slot in slots {
                     self.audit_target_move(slot, to)?;
                 }
-                Ok(MOVED)
+                Ok(Tiers::EXECUTES)
             }
             (
                 SetExpr::LiveResult { .. } | SetExpr::Revealed { .. },
                 Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
-            ) => Ok(MOVED),
+            ) => Ok(Tiers::EXECUTES),
             (
                 SetExpr::LiveResult {
                     zone: ResultZone::Exile,
@@ -69,7 +66,7 @@ impl Walk<'_, '_> {
                     }
                 ) =>
             {
-                Ok(MOVED)
+                Ok(Tiers::EXECUTES)
             }
             // CR 404.1, 400.3: a matching card set in a denoted public
             // graveyard goes to exile or the cards' owners' hands.
@@ -80,7 +77,7 @@ impl Walk<'_, '_> {
                 },
                 Destination::Exile,
             ) if of.is_you() || self.player_target(of)?.is_some() => {
-                Self::library_card_filter(filter).map(|()| MOVED)
+                Self::library_card_filter(filter).map(|()| Tiers::EXECUTES)
             }
             (
                 SetExpr::Matching {
@@ -88,7 +85,7 @@ impl Walk<'_, '_> {
                     filter,
                 },
                 Destination::OwnerHand,
-            ) if of.is_you() => Self::library_card_filter(filter).map(|()| MOVED),
+            ) if of.is_you() => Self::library_card_filter(filter).map(|()| Tiers::EXECUTES),
             (
                 SetExpr::Matching {
                     zone: ZoneExpr::Graveyard { of },
@@ -96,7 +93,7 @@ impl Walk<'_, '_> {
                 },
                 Destination::Battlefield { controller, .. },
             ) if of.is_you() && *controller == PlayerExpr::you(self.env.context) => {
-                Self::library_card_filter(filter).map(|()| MOVED)
+                Self::library_card_filter(filter).map(|()| Tiers::EXECUTES)
             }
             // CR 400.3, 400.7: exile or return every matching permanent.
             (
@@ -110,14 +107,14 @@ impl Walk<'_, '_> {
                 &self.without_source_exclusion(filter)?,
                 true,
             )
-            .map(|()| MOVED),
+            .map(|()| Tiers::EXECUTES),
             (
                 SetExpr::Matching {
                     zone: ZoneExpr::Graveyards,
                     filter,
                 },
                 Destination::Exile,
-            ) => Self::library_card_filter(filter).map(|()| MOVED),
+            ) => Self::library_card_filter(filter).map(|()| Tiers::EXECUTES),
             _ => unaudited("verb"),
         }
     }
@@ -125,7 +122,7 @@ impl Walk<'_, '_> {
     /// CR 400.3, 110.2a: the destinations reviewed for each announced
     /// object domain. A card from a graveyard enters under its mover's
     /// control; a foreign card does so only for a plain creature filter.
-    fn audit_target_move(&self, slot: u32, to: &Destination) -> Result<Cell, KirError> {
+    fn audit_target_move(&self, slot: u32, to: &Destination) -> Result<Tiers, KirError> {
         let you = PlayerExpr::you(self.env.context);
         let graveyard = matches!(
             self.domain(slot)?,
@@ -142,11 +139,11 @@ impl Walk<'_, '_> {
                 | Destination::OwnerLibraryBottom
                 | Destination::Exile,
                 _,
-            ) if graveyard => Ok(MOVED),
+            ) if graveyard => Ok(Tiers::EXECUTES),
             (
                 Destination::Battlefield { controller, .. },
                 TargetDomain::OwnGraveyardCreatureCard | TargetDomain::OwnGraveyardCard,
-            ) if *controller == you => Ok(MOVED),
+            ) if *controller == you => Ok(Tiers::EXECUTES),
             (Destination::Battlefield { controller, .. }, TargetDomain::GraveyardCard { .. })
                 if *controller == you
                     && self.env.targets[slot as usize]
@@ -156,32 +153,32 @@ impl Walk<'_, '_> {
                             filter.types == [CardKind::Creature] && filter.predicate.is_none()
                         }) =>
             {
-                Ok(MOVED)
+                Ok(Tiers::EXECUTES)
             }
             (
                 Destination::Exile,
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
-            ) => Ok(MOVED),
+            ) => Ok(Tiers::EXECUTES),
             // The reviewed higher-tier shapes keep their tier labels.
             (
                 Destination::OwnerHand,
                 TargetDomain::BattlefieldCreature | TargetDomain::CreatureOrPlaneswalker,
-            ) => Ok(Cell::MoveTargetOwnerHand),
+            ) => Ok(Tiers::SEARCH_HOSTING),
             (
                 Destination::OwnerHand,
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
-            ) => Ok(MOVED),
+            ) => Ok(Tiers::EXECUTES),
             (Destination::OwnerLibraryTop, _) if self.creature_target(slot)? => {
-                Ok(Cell::MoveTargetOwnerLibraryTop)
+                Ok(Tiers::SEARCH_HOSTING)
             }
             (
                 Destination::OwnerLibraryTop | Destination::OwnerLibraryBottom,
                 TargetDomain::BattlefieldPermanent | TargetDomain::BattlefieldCreature,
-            ) => Ok(MOVED),
+            ) => Ok(Tiers::EXECUTES),
             (Destination::OwnerLibraryShuffled, TargetDomain::BattlefieldPermanent)
                 if self.env.context == Context::Spell && self.env.targets.len() == 1 =>
             {
-                Ok(MOVED)
+                Ok(Tiers::EXECUTES)
             }
             _ => unaudited("move target destination"),
         }

@@ -190,7 +190,8 @@ def rejection_phase(code, residuals):
     # A Rust reference/operand error after complete archive resolution is an
     # elaboration failure unless the producer explicitly tags its phase.
     if (code.startswith(('cell:', 'definition:', 'validation:'))
-            or any(marker in code for marker in ('kernel_cell_is_not_audited', 'kernel_operand_type',
+            or any(marker in code for marker in ('kernel_cell_is_not_audited',
+                                                'unsupported_kernel_operation', 'kernel_operand_type',
                                                 'kernel_count_over_a_filtered_hidden_zone'))):
         return 'check'
     return 'elaborate'

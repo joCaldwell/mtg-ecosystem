@@ -2,7 +2,7 @@
 //! protection and static keyword grants. CR 508.1c, 509.1b, 514.2, 611.2a/c,
 //! 611.3a, 613.1f, 613.11, 702.3b, 702.11b, 702.12b, 702.16a/b/g/h.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Cell, Tiers, definition_cells, definition_tiers};
+use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -177,22 +177,22 @@ fn target(object: ObjectId) -> TargetEntity {
 }
 
 #[test]
-fn resolved_continuous_shapes_have_cells_and_reject_ability_removal() {
-    for (raw, cell) in [
-        (ACT_OF_TREASON, Cell::GainControl),
-        (KEIGA, Cell::GainControl),
-        (INVOKE_THE_WINDS, Cell::GainControl),
-        (SOWER, Cell::GainControl),
-        (AURA_THIEF, Cell::GainControl),
-        (NATURAL_AFFINITY, Cell::SetCharacteristics),
-        (HYDROFORM, Cell::SetCharacteristics),
-        (DARKSTEEL_BRUTE, Cell::SetCharacteristics),
-        (CRIMSON_WISPS, Cell::SetCharacteristics),
-        (TURTLE_DUCK, Cell::SetCharacteristics),
-        (CELESTIAL_COLONNADE, Cell::SetCharacteristics),
-        (DEATH_WIND, Cell::SetCharacteristics),
+fn resolved_continuous_operations_lower_and_ability_removal_rejects() {
+    for raw in [
+        ACT_OF_TREASON,
+        KEIGA,
+        INVOKE_THE_WINDS,
+        SOWER,
+        AURA_THIEF,
+        NATURAL_AFFINITY,
+        HYDROFORM,
+        DARKSTEEL_BRUTE,
+        CRIMSON_WISPS,
+        TURTLE_DUCK,
+        CELESTIAL_COLONNADE,
+        DEATH_WIND,
     ] {
-        assert!(definition_cells(&lowered(raw)).unwrap().contains(&cell));
+        assert_eq!(definition_tiers(&lowered(raw)).unwrap(), Tiers::EXECUTES);
     }
     let result = mtg_witness::compile(
         mtg_witness::R5_MANIFEST,
@@ -223,11 +223,10 @@ fn cast_on(g: &mut Game, spell: u32, targets: &[TargetEntity], mana: &[u32]) {
 #[test]
 fn lane4_exact_fixed_and_announced_base_setters_and_quoted_boundary() {
     for raw in [SQUARE_UP, BIOMASS_MUTATION, MIRROR_ENTITY] {
-        assert!(
-            definition_cells(&lowered(raw))
-                .unwrap()
-                .contains(&Cell::SetCharacteristics)
-        );
+        assert!(crate::has_verb(&lowered(raw), |verb| matches!(
+            verb,
+            mtg_contracts::kir::Verb::SetCharacteristics { .. }
+        )));
     }
     assert!(matches!(
         mtg_witness::compile(mtg_witness::R5_MANIFEST, VEDALKEN_HUMILIATOR),
@@ -841,16 +840,9 @@ fn unblocked_damage(g: &mut Game, request: &Decision<Rules>, damage: i64) {
 }
 
 #[test]
-fn combat_prohibition_rows_lower_to_the_audited_cell() {
+fn combat_prohibitions_require_their_runtime_capability() {
     for raw in [FALTER, CROSSWAY_VAMPIRE, ROGUES_PASSAGE] {
         let definition = lowered(raw);
-        assert!(
-            definition_cells(&definition)
-                .unwrap()
-                .contains(&Cell::CombatProhibitionUntilEndOfTurn),
-            "{}",
-            definition.name
-        );
         assert!(
             definition
                 .capabilities

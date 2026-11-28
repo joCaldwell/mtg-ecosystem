@@ -1,16 +1,15 @@
-//! Mana ability cells (CR 106, 605).
+//! Immediate mana abilities (CR 106, 605).
 //!
 //! A mana ability resolves immediately, without the stack and without
 //! targets (CR 605.1a, 605.3b). Its production and costs are typed
 //! [`ManaAbility`](crate::ManaAbility) fields; the rest of its printed effect
-//! is a list of rider nodes, each admitted here under its own cell and
-//! performed by the mana activation executor after the mana is added.
+//! is a list of checked riders performed after the mana is added.
 //! A printed any-color ability may use the shared chosen-object cost for
 //! its tap symbol and a written tap of one untapped creature its activator
 //! controls (CR 302.6, 605.3a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use crate::{Definition, ManaAbility, ManaProduction, ManaReplacementCondition};
+use crate::{ManaAbility, ManaProduction, ManaReplacementCondition};
 
 fn controller(who: &Ref) -> bool {
     *who == Ref::controller(Context::Activated)
@@ -21,7 +20,7 @@ fn controller(who: &Ref) -> bool {
 /// need no target, event or announced value:
 /// - CR 120.3a, 120.2b: "[this] deals N damage to you", N >= 1;
 /// - CR 119.3: "you gain N life", N >= 1.
-pub fn mana_rider(node: &Node) -> Result<Cell, KirError> {
+pub fn mana_rider(node: &Node) -> Result<(), KirError> {
     let positive = |amount: &Amount| {
         amount
             .as_fixed()
@@ -32,24 +31,24 @@ pub fn mana_rider(node: &Node) -> Result<Cell, KirError> {
             source: Ref::Source,
             to: DamageTo::Ref { who },
             amount,
-        }) if controller(who) && positive(amount) => Ok(Cell::ManaRiderDamageController),
+        }) if controller(who) && positive(amount) => Ok(()),
         Node::Do(Verb::GainLife {
             player: PlayerExpr::Is { who },
             amount,
-        }) if controller(who) && positive(amount) => Ok(Cell::ManaRiderGainLifeController),
+        }) if controller(who) && positive(amount) => Ok(()),
         _ => unaudited("mana ability rider"),
     }
 }
 
-/// The cells a printed mana ability occupies beyond the reviewed tap-only
-/// fixed, any-color and commander-color surface (`PermanentManaV1`).
-pub fn mana_ability_cells(d: &Definition, a: &ManaAbility) -> Result<BTreeSet<Cell>, KirError> {
-    let mut cells = BTreeSet::new();
-    match &a.production {
+/// Check production and riders, then qualify the activation executor.
+/// Only the single-color and fixed-bundle production paths and their
+/// reviewed payment routes have earned the capability's higher tiers.
+pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
+    let reviewed_production = match &a.production {
         ManaProduction::Fixed { .. }
         | ManaProduction::AnyColor
         | ManaProduction::CommanderColor
-        | ManaProduction::SourceChosenColor => {}
+        | ManaProduction::SourceChosenColor => true,
         ManaProduction::Counted {
             zone,
             filter,
@@ -68,47 +67,33 @@ pub fn mana_ability_cells(d: &Definition, a: &ManaAbility) -> Result<BTreeSet<Ce
                 }
                 _ => return unaudited("counted mana zone"),
             }
-            cells.insert(Cell::ManaCounted);
-        }
-        ManaProduction::ChooseDevotion {} => {
-            cells.insert(Cell::ManaChooseDevotion);
-        }
-        ManaProduction::Choose { .. } | ManaProduction::Bundles { .. } => {
-            cells.insert(Cell::ManaChoose);
-        }
-        ManaProduction::LandsCouldProduce { .. } => {
-            cells.insert(Cell::ManaLandsCouldProduce);
+            false
         }
         ManaProduction::Instead { original, .. } => {
             if !mana_replacement(a) {
                 return unaudited("conditional mana production");
             }
-            if !matches!(original.as_ref(), ManaProduction::Fixed { .. }) {
-                cells.insert(Cell::ManaChoose);
-            }
+            matches!(original.as_ref(), ManaProduction::Fixed { .. })
         }
-    }
-    if a.spend_restriction.is_some() {
-        cells.insert(Cell::ManaSpendRestriction);
-    }
-    if a.costs.mana.is_some() || !a.hybrid_mana.is_empty() {
-        cells.insert(Cell::ManaAbilityManaCost);
-    }
-    if !a.hybrid_mana.is_empty() {
-        cells.insert(Cell::HybridManaCost);
-    }
-    if a.costs.pay_life.is_some() {
-        cells.insert(Cell::ManaAbilityPayLife);
-    }
-    // CR 605.3a: the player chooses which of the source's mana abilities to
-    // activate.
-    if d.mana_abilities.len() > 1 {
-        cells.insert(Cell::ManaAbilitySelection);
-    }
-    for rider in &a.riders {
-        cells.insert(mana_rider(rider)?);
-    }
-    Ok(cells)
+        ManaProduction::ChooseDevotion {}
+        | ManaProduction::Choose { .. }
+        | ManaProduction::Bundles { .. }
+        | ManaProduction::LandsCouldProduce { .. } => false,
+    };
+    a.riders.iter().try_for_each(mana_rider)?;
+    Ok(
+        if reviewed_production
+            && a.spend_restriction.is_none()
+            && a.costs.mana.is_none()
+            && a.hybrid_mana.is_empty()
+            && a.costs.pay_life.is_none()
+            && a.riders.is_empty()
+        {
+            Tiers::ALL
+        } else {
+            Tiers::EXECUTES
+        },
+    )
 }
 
 /// CR 614.15: a tap ability may replace its fixed bundle or its amount of

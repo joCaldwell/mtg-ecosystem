@@ -4,7 +4,7 @@
 //! Pinned CR 107.4e, 601.2b/g-h, 602.2b, 605.3a, 733.1:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Cell, Tiers, definition_cells, definition_tiers};
+use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_contracts::{ColorHybridSymbol, HybridPayment, ManaProduction};
 use mtg_core::ManaAbilityIdentity;
 
@@ -133,10 +133,7 @@ fn filter_lands_lower_their_hybrid_activation_cost() {
         assert!(
             matches!(&filter.production, ManaProduction::Bundles { options } if options.len() == 3)
         );
-        let cells = definition_cells(&d).unwrap();
-        assert!(
-            cells.contains(&Cell::HybridManaCost) && cells.contains(&Cell::ManaAbilityManaCost)
-        );
+        assert!(!filter.hybrid_mana.is_empty());
         assert_eq!(definition_tiers(&d).unwrap(), Tiers::EXECUTES);
     }
 }

@@ -6,7 +6,7 @@
 //! and the game then continues to the next step.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Cell, Tiers, definition_tiers};
+use mtg_contracts::kir::{Tiers, definition_tiers};
 
 macro_rules! record {
     ($id:literal) => {
@@ -147,16 +147,15 @@ fn folk_medicine_gains_one_life_for_each_creature_you_control() {
     assert_eq!(g.state.rules.players[0].life, expected);
 }
 
-/// The counted draw opens its own `Executes` cell; a count of the hand,
-/// which drawing itself changes, has no audited cell.
+/// A count of the hand a draw changes cannot supply its own quantity.
 #[test]
 fn a_counted_draw_counts_only_zones_drawing_cannot_change() {
     let d = lowered(KEEP_WATCH);
-    assert!(
-        mtg_contracts::kir::definition_cells(&d)
-            .unwrap()
-            .contains(&Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Draw))
-    );
+    assert!(crate::has_verb(
+        &d,
+        |verb| matches!(verb, mtg_contracts::kir::Verb::Draw { amount, .. }
+            if amount.as_fixed().is_none())
+    ));
     let mut forged = lowered(COLLECTIVE_UNCONSCIOUS);
     let program = forged.spell.as_mut().unwrap();
     let json = serde_json::to_string(&program.instructions).unwrap();
@@ -166,5 +165,5 @@ fn a_counted_draw_counts_only_zones_drawing_cannot_change() {
     );
     assert_ne!(hand, json);
     program.instructions = serde_json::from_str(&hand).unwrap();
-    assert!(mtg_contracts::kir::definition_cells(&forged).is_err());
+    assert!(mtg_contracts::kir::definition_tiers(&forged).is_err());
 }

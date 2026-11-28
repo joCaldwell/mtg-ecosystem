@@ -9,8 +9,7 @@
 //! state validity, a snapshot round trip and journal replay.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{
-    Amount, Atom, Cell, Change, CounterKind, EvaluatedVerb, Pred, Scope, SetExpr, StaticEffect,
-    ZoneExpr, definition_cells,
+    Amount, Atom, Change, CounterKind, Pred, Scope, SetExpr, StaticEffect, Verb, ZoneExpr,
 };
 use mtg_core::testkit::*;
 
@@ -138,9 +137,10 @@ fn tokens(g: &Game, player: PlayerId, name: &str) -> Vec<Object> {
 }
 
 fn evaluated_tokens(d: &Definition) -> bool {
-    definition_cells(d)
-        .unwrap()
-        .contains(&Cell::Evaluated(EvaluatedVerb::CreateTokens))
+    crate::has_verb(
+        d,
+        |verb| matches!(verb, Verb::CreateTokens { count, .. } if count.as_fixed().is_none()),
+    )
 }
 
 /// CR 608.2h, 613.4c: "This creature gets +1/+1 for each creature card in

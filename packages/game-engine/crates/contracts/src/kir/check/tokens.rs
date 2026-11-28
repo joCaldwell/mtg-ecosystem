@@ -1,4 +1,4 @@
-//! Token cells (CR 111).
+//! Token recipe and count (CR 111).
 use super::*;
 
 impl Walk<'_, '_> {
@@ -8,13 +8,13 @@ impl Walk<'_, '_> {
     /// number or a quantity the shared evaluator reads once as the step is
     /// performed (`audit_evaluated` has checked it); zero creates nothing.
     /// A positive fixed number of plain creature tokens for "you" keeps its
-    /// reviewed cell and tiers.
+    /// Hosting review.
     pub(super) fn audit_evaluated_tokens(
         &self,
         controller: &PlayerExpr,
         count: &Amount,
         token: &TokenSpec,
-    ) -> Result<Cell, KirError> {
+    ) -> Result<Tiers, KirError> {
         let you = matches!(
             controller,
             PlayerExpr::Is {
@@ -36,10 +36,10 @@ impl Walk<'_, '_> {
             if you
                 && matches!(token, TokenSpec::Creature { spec } if spec.additional_types.is_empty())
             {
-                return Ok(Cell::CreatureTokens);
+                return Ok(Tiers::HOSTING);
             }
         }
-        Ok(Cell::Evaluated(EvaluatedVerb::CreateTokens))
+        Ok(Tiers::EXECUTES)
     }
 }
 

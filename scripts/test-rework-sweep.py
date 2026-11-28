@@ -96,6 +96,8 @@ class SweepTests(unittest.TestCase):
             ('source.layout:layout_class', {'spans:block has no recorded source tokens'}, 'resolve'),
             ('cell:unsupported', {'resolution:incomplete-without-enumerated-residual'}, 'resolve'),
             ('composition:kernel_cell_is_not_audited_test', set(), 'check'),
+            ('composition:unsupported_kernel_operation_test', set(), 'check'),
+            ('compose.control:kir_unsupported_kernel_operation_test', set(), 'check'),
             ('ref:attached-to:triggered', set(), 'elaborate'),
             ('compose.effects:a_printed_number_is_absent_from_the_ast', set(), 'elaborate'),
             ('resolve:unbound', set(), 'resolve'),
@@ -325,6 +327,16 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(groups['interpreter stages']['count'], 1)
         self.assertIn('Fight', groups['Verb']['all_variants'])
         self.assertEqual(groups['EventOutcome']['names'], ['DeathtouchWindowConsumed'])
+
+    def test_rust_guardrails_accept_zero_cells_after_table_removal(self):
+        self.write_guardrail_sources(self.out)
+        (self.out / 'contracts/src/kir/tiers.rs').write_text('struct Tiers;')
+        with self.assertRaisesRegex(ValueError, 'cell references without declarations'):
+            guardrails(self.out)
+        (self.out / 'contracts/src/kir/check/mod.rs').write_text('fn check() {}')
+        expected = guardrails(self.out)['kernel_cells']
+        self.assertEqual(expected['count'], 0)
+        self.assertEqual(expected['names'], [])
 
     def test_binder_guardrails_distinguish_a_whole_card_from_a_claimed_block(self):
         archive = self.out / 'archive.jsonl'

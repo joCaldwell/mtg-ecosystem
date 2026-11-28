@@ -39,7 +39,7 @@ const TRACE_MODES: [TraceMode; 4] = [
     TraceMode::Detailed,
 ];
 
-fn grouped_board((r5, r6): (&str, &str), companions: &[(&str, &[Cell])]) -> Board {
+fn grouped_board((r5, r6): (&str, &str), companions: &[&str]) -> Board {
     let mut catalog = catalog(companions);
     let legacy = mtg_witness::compile(mtg_witness::R5_MANIFEST, r5);
     let printed = mtg_witness::compile(R6, r6);
@@ -150,7 +150,7 @@ fn grouped_search_allocates_distinct_cards_to_overlapping_qualities() {
     for mode in TRACE_MODES {
         for quantum in [1, u64::MAX] {
             let mut game = Game::with_trace(
-                grouped_board(KROSAN_VERGE, &[(TEMPLE_GARDEN, &[])])
+                grouped_board(KROSAN_VERGE, &[TEMPLE_GARDEN])
                     .permanent_or_hand("Krosan Verge", 0, 0, false)
                     .permanent_or_hand("Island", 0, 0, false)
                     .permanent_or_hand("Island", 0, 0, false)
@@ -248,7 +248,7 @@ fn grouped_search_filters_duplicate_names_and_allows_stopping() {
                     "Plains",
                     "Pacifism",
                     "Darksteel Mutation",
-                    &[(PACIFISM, &[][..]), (DARKSTEEL_MUTATION, &[][..])][..],
+                    &[PACIFISM, DARKSTEEL_MUTATION][..],
                     false,
                 ),
             ] {

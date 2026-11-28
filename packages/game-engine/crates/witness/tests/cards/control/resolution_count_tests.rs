@@ -7,7 +7,7 @@
 //! round trip and journal replay at every quantum.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Cell, definition_cells};
+use mtg_contracts::kir::{Change, Verb};
 
 macro_rules! record {
     ($id:literal) => {
@@ -174,11 +174,16 @@ fn overwhelming_stampede_reads_the_greatest_power_once() {
         mine: &["Grizzly Bears", "Colossal Dreadmaw"],
         theirs: &["Colossal Dreadmaw", "Grizzly Bears"],
     });
-    assert!(
-        definition_cells(&lowered(OVERWHELMING_STAMPEDE))
-            .unwrap()
-            .contains(&Cell::SetCharacteristics)
-    );
+    assert!(crate::has_verb(
+        &lowered(OVERWHELMING_STAMPEDE),
+        |verb| matches!(
+            verb,
+            Verb::ModifyUntil {
+                change: Change::PowerToughnessX { .. },
+                ..
+            }
+        )
+    ));
     cast(&mut g, &lands, None);
     resolve(&mut g);
     assert_eq!(stats(&g, 6), pt(8, 8));
@@ -274,15 +279,10 @@ fn sanguimancy_draws_and_loses_its_devotion() {
 
 /// Hellkite Igniter: "{1}{R}: This creature gets +X/+0 until end of turn,
 /// where X is the number of artifacts you control." The counted source
-/// change opens the counted P/T cell; no announced X is read.
+/// change uses a resolution count.
 #[test]
 fn hellkite_igniter_counts_artifacts_for_its_own_pump() {
     let d = lowered(HELLKITE_IGNITER);
-    assert!(
-        definition_cells(&d)
-            .unwrap()
-            .contains(&Cell::SetCharacteristics)
-    );
     let json = serde_json::to_string(&d.activated).unwrap();
     assert!(json.contains(r#""delta":"counted""#), "{json}");
     assert!(!json.contains("announced_x"), "{json}");

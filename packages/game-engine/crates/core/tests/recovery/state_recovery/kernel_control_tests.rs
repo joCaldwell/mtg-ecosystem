@@ -825,7 +825,7 @@ fn if_pays_scenario() -> Prepared {
     )
     .unwrap();
     // A payment node is control: it earns no tier above Executes.
-    assert!(derived.cells.contains(&mtg_contracts::kir::Cell::Control));
+    assert_eq!(derived.tiers, mtg_contracts::kir::Tiers::EXECUTES);
     program.instructions = vec![Instruction::Kernel {
         node,
         source_block: 0,

@@ -91,10 +91,10 @@ pub enum ProfileError {
         feature: Feature,
         capabilities: BTreeSet<Capability>,
     },
-    /// Every surface earned the tier but some kernel cell did not.
-    UnqualifiedCells {
+    /// All capabilities earned the tier, but one or more execution paths did not.
+    UnqualifiedExecution {
         feature: Feature,
-        cells: BTreeSet<kir::Cell>,
+        definitions: BTreeSet<String>,
     },
 }
 impl std::fmt::Display for ProfileError {
@@ -194,9 +194,8 @@ impl MatchProfile {
             .find(|b| b.oracle_id == id)
             .map(|b| b.name.as_str())
     }
-    /// A hosted or searched profile admits only definitions whose every
-    /// surface and kernel cell has earned that feature's tier
-    /// (`mtg_contracts::kir::tiers`).
+    /// A hosted or searched profile admits only definitions whose capabilities
+    /// and checked execution paths have earned that feature's tier.
     pub fn require_feature(&self, catalog: &Catalog, feature: Feature) -> Result<(), ProfileError> {
         if !match feature {
             Feature::Search => self.search,
@@ -206,12 +205,14 @@ impl MatchProfile {
         }
         let tier = feature.tier();
         let mut capabilities = BTreeSet::new();
-        let mut cells = BTreeSet::new();
+        let mut definitions = BTreeSet::new();
         for d in &catalog.definitions {
-            let (surfaces, kernel) = kir::unqualified(d, tier)
+            let (surfaces, unqualified_execution) = kir::unqualified(d, tier)
                 .map_err(|e| ProfileError::from(format!("{}: {e}", d.name)))?;
             capabilities.extend(surfaces);
-            cells.extend(kernel);
+            if unqualified_execution {
+                definitions.insert(d.name.clone());
+            }
         }
         if !capabilities.is_empty() {
             return Err(ProfileError::UnreviewedCapabilities {
@@ -219,8 +220,11 @@ impl MatchProfile {
                 capabilities,
             });
         }
-        if !cells.is_empty() {
-            return Err(ProfileError::UnqualifiedCells { feature, cells });
+        if !definitions.is_empty() {
+            return Err(ProfileError::UnqualifiedExecution {
+                feature,
+                definitions,
+            });
         }
         Ok(())
     }

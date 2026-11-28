@@ -1,4 +1,4 @@
-//! Destroy cells (CR 701.8).
+//! Destruction operands (CR 701.8).
 use super::*;
 
 impl Walk<'_, '_> {
@@ -6,22 +6,20 @@ impl Walk<'_, '_> {
         &self,
         what: &SetExpr,
         regeneration_forbidden: bool,
-    ) -> Result<Cell, KirError> {
+    ) -> Result<Tiers, KirError> {
         match what {
             // CR 701.8, 608.2b: destroy one announced permanent or creature.
             // CR 701.19c: forbidding regeneration is audited for a permanent.
             SetExpr::One {
                 object: Ref::Target { slot },
             } => match self.domain(*slot)? {
-                TargetDomain::BattlefieldPermanent => Ok(Cell::DestroyTargetPermanent),
-                TargetDomain::BattlefieldCreature if !regeneration_forbidden => {
-                    Ok(Cell::DestroyTargetCreature)
-                }
+                TargetDomain::BattlefieldPermanent => Ok(Tiers::EXECUTES),
+                TargetDomain::BattlefieldCreature if !regeneration_forbidden => Ok(Tiers::HOSTING),
                 _ => unaudited("destroy target domain"),
             },
             SetExpr::Targets { slots } if !regeneration_forbidden => {
                 self.battlefield_target_set(slots)?;
-                Ok(Cell::DestroySet)
+                Ok(Tiers::EXECUTES)
             }
             // CR 701.8, 608.2h: destroy every battlefield permanent that
             // satisfies the filter as the instruction is performed.
@@ -60,9 +58,9 @@ impl Walk<'_, '_> {
                     return unaudited("regeneration prohibition for this set");
                 }
                 Ok(if *filter == Pred::creatures() {
-                    Cell::DestroyAllCreatures
+                    Tiers::HOSTING
                 } else {
-                    Cell::DestroySet
+                    Tiers::EXECUTES
                 })
             }
             _ => unaudited("verb"),

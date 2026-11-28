@@ -116,15 +116,12 @@ fn land_choice(g: &mut Game) -> Decision<Rules> {
 #[test]
 fn bounce_lands_resolve_then_produce_both_printed_mana() {
     for (raw, name, colors) in BOUNCE_LANDS {
-        let prepared = board(&[
-            (raw, &[Cell::ChooseObjectOwnerHand], Tiers::EXECUTES),
-            (VOYAGING_SATYR, &[Cell::UntapTarget], Tiers::EXECUTES),
-        ])
-        .permanent_or_hand(name, 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Island", 1, 1, false)
-        .permanent_or_hand("Voyaging Satyr", 0, 0, false)
-        .prepare();
+        let prepared = board(&[(raw, Tiers::EXECUTES), (VOYAGING_SATYR, Tiers::EXECUTES)])
+            .permanent_or_hand(name, 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Island", 1, 1, false)
+            .permanent_or_hand("Voyaging Satyr", 0, 0, false)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         play_land(&mut g, 0);
         let d = land_choice(&mut g);
@@ -160,7 +157,7 @@ fn bounce_lands_resolve_then_produce_both_printed_mana() {
 #[test]
 fn bounce_land_can_return_itself_or_a_borrowed_land_to_its_owner() {
     let (raw, name, _) = BOUNCE_LANDS[1];
-    let prepared = board(&[(raw, &[Cell::ChooseObjectOwnerHand], Tiers::EXECUTES)])
+    let prepared = board(&[(raw, Tiers::EXECUTES)])
         .permanent_or_hand(name, 0, 0, true)
         .permanent_or_hand("Forest", 1, 0, false)
         .prepare();
@@ -182,17 +179,13 @@ fn bounce_land_can_return_itself_or_a_borrowed_land_to_its_owner() {
 
 #[test]
 fn chosen_commander_uses_its_owners_replacement_choice() {
-    let prepared = board(&[(
-        KOR_SKYFISHER,
-        &[Cell::ChooseObjectOwnerHand],
-        Tiers::EXECUTES,
-    )])
-    .permanent_or_hand("Kor Skyfisher", 0, 0, true)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Isamaru, Hound of Konda", 1, 0, false)
-    .commander(CardId(3))
-    .prepare();
+    let prepared = board(&[(KOR_SKYFISHER, Tiers::EXECUTES)])
+        .permanent_or_hand("Kor Skyfisher", 0, 0, true)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Isamaru, Hound of Konda", 1, 0, false)
+        .commander(CardId(3))
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2]);
@@ -220,7 +213,7 @@ fn chosen_commander_uses_its_owners_replacement_choice() {
 #[test]
 fn bounce_land_rejects_forged_saved_offers_and_reoffers_after_departure() {
     let (raw, name, _) = BOUNCE_LANDS[0];
-    let prepared = board(&[(raw, &[Cell::ChooseObjectOwnerHand], Tiers::EXECUTES)])
+    let prepared = board(&[(raw, Tiers::EXECUTES)])
         .seats(3)
         .permanent_or_hand(name, 0, 0, true)
         .permanent_or_hand("Forest", 1, 0, false)
@@ -305,21 +298,9 @@ fn bounce_land_rejects_forged_saved_offers_and_reoffers_after_departure() {
 #[test]
 fn graveyard_target_uses_exact_characteristics_and_enters_tapped() {
     let prepared = board(&[
-        (
-            HELPING_HAND,
-            &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-            Tiers::EXECUTES,
-        ),
-        (
-            NATURES_SPIRAL,
-            &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-            Tiers::EXECUTES,
-        ),
-        (
-            ODUNOS,
-            &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-            Tiers::EXECUTES,
-        ),
+        (HELPING_HAND, Tiers::EXECUTES),
+        (NATURES_SPIRAL, Tiers::EXECUTES),
+        (ODUNOS, Tiers::EXECUTES),
     ])
     .permanent_or_hand("Helping Hand", 0, 0, true)
     .permanent_or_hand("Plains", 0, 0, false)
@@ -354,16 +335,8 @@ fn graveyard_target_uses_exact_characteristics_and_enters_tapped() {
 #[test]
 fn graveyard_target_fails_after_the_selected_card_pays_an_exile_cost() {
     let prepared = board(&[
-        (
-            NATURES_SPIRAL,
-            &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-            Tiers::EXECUTES,
-        ),
-        (
-            ETERNAL_STUDENT,
-            &[Cell::GraveyardExileSource],
-            Tiers::EXECUTES,
-        ),
+        (NATURES_SPIRAL, Tiers::EXECUTES),
+        (ETERNAL_STUDENT, Tiers::EXECUTES),
     ])
     .permanent_or_hand("Nature's Spiral", 0, 0, true)
     .permanent_or_hand("Forest", 0, 0, false)
@@ -393,7 +366,7 @@ fn graveyard_target_fails_after_the_selected_card_pays_an_exile_cost() {
 
 #[test]
 fn property_target_rechecks_derived_power_on_resolution() {
-    let prepared = board(&[(STAND_UP, &[Cell::DestroyTargetPermanent], Tiers::EXECUTES)])
+    let prepared = board(&[(STAND_UP, Tiers::EXECUTES)])
         .permanent_or_hand("Stand Up for Yourself", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
@@ -421,7 +394,7 @@ fn property_target_rechecks_derived_power_on_resolution() {
 
 #[test]
 fn optional_announced_group_resolves_zero_or_surviving_targets() {
-    let prepared = board(&[(REPEL, &[Cell::TapTargetGroup], Tiers::EXECUTES)])
+    let prepared = board(&[(REPEL, Tiers::EXECUTES)])
         .permanent_or_hand("Repel the Darkness", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
@@ -470,7 +443,7 @@ fn optional_announced_group_resolves_zero_or_surviving_targets() {
 
 #[test]
 fn grouped_targets_are_announced_for_the_entry_trigger() {
-    let mut board = board(&[(PACKBEAST, &[Cell::TapTargetGroup], Tiers::EXECUTES)])
+    let mut board = board(&[(PACKBEAST, Tiers::EXECUTES)])
         .seats(3)
         .permanent_or_hand("Intrusive Packbeast", 0, 0, true);
     for _ in 0..5 {
@@ -520,22 +493,11 @@ fn grouped_targets_are_announced_for_the_entry_trigger() {
 
 #[test]
 fn it_reuses_the_certified_target_for_untap_and_keyword_grants() {
-    let prepared = board(&[
-        (
-            VINES,
-            &[Cell::PumpTarget, Cell::UntapTarget],
-            Tiers::EXECUTES,
-        ),
-        (
-            LIGHTFOOT,
-            &[Cell::PlusOneCountersTarget, Cell::SetCharacteristics],
-            Tiers::EXECUTES,
-        ),
-    ])
-    .permanent_or_hand("Vines of the Recluse", 0, 0, true)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Llanowar Elves", 0, 0, false)
-    .prepare();
+    let prepared = board(&[(VINES, Tiers::EXECUTES), (LIGHTFOOT, Tiers::EXECUTES)])
+        .permanent_or_hand("Vines of the Recluse", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Llanowar Elves", 0, 0, false)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let elf = Driver::object(&g, 2);
     Driver::action(&mut g, Action::ActivateMana { object: elf });

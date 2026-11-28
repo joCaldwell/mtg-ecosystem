@@ -11,7 +11,7 @@ const UNEARTH: &str = record!("4e0b647a-6e1a-421b-bca9-8d5e346bda80");
 
 #[test]
 fn untapped_target_becomes_illegal_after_tapping_for_mana() {
-    let prepared = board(&[(ASPHYXIATE, &[], Tiers::EXECUTES)])
+    let prepared = board(&[(ASPHYXIATE, Tiers::EXECUTES)])
         .permanent_or_hand("Asphyxiate", 0, 0, true)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)
@@ -34,8 +34,12 @@ fn untapped_target_becomes_illegal_after_tapping_for_mana() {
 #[test]
 fn another_excludes_source_from_castability_and_choice() {
     for with_target in [false, true] {
-        let mut setup = board(&[(FOLLOWER, &[Cell::UntapTarget], Tiers::EXECUTES)])
-            .permanent_or_hand("Kiora's Follower", 0, 0, false);
+        let mut setup = board(&[(FOLLOWER, Tiers::EXECUTES)]).permanent_or_hand(
+            "Kiora's Follower",
+            0,
+            0,
+            false,
+        );
         if with_target {
             setup = setup.permanent_or_hand("Forest", 0, 0, false);
         }
@@ -64,15 +68,12 @@ fn another_excludes_source_from_castability_and_choice() {
 
 #[test]
 fn elf_filter_offers_changeling_and_excludes_other_creatures() {
-    let prepared = board(&[
-        (LODGE, &[Cell::UntapTarget], Tiers::EXECUTES),
-        (AUTOMATON, &[], Tiers::HOSTING),
-    ])
-    .permanent_or_hand("Wirewood Lodge", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Universal Automaton", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 0, 0, false)
-    .prepare();
+    let prepared = board(&[(LODGE, Tiers::EXECUTES), (AUTOMATON, Tiers::HOSTING)])
+        .permanent_or_hand("Wirewood Lodge", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Universal Automaton", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     activate(&mut g, 0, 0);
     let d = targets(&mut g);
@@ -87,19 +88,15 @@ fn elf_filter_offers_changeling_and_excludes_other_creatures() {
 fn graveyard_filter_checks_owner_zone_and_printed_mana_value() {
     let own = Zone::Graveyard { owner: PlayerId(0) };
     let opposing = Zone::Graveyard { owner: PlayerId(1) };
-    let prepared = board(&[(
-        UNEARTH,
-        &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-        Tiers::EXECUTES,
-    )])
-    .permanent_or_hand("Unearth", 0, 0, true)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .card("Grizzly Bears", 0, 0, own)
-    .card("Grizzly Bears", 1, 1, opposing)
-    .permanent_or_hand("Grizzly Bears", 0, 0, false)
-    .card("Swamp", 0, 0, own)
-    .card("Colossal Dreadmaw", 0, 0, own)
-    .prepare();
+    let prepared = board(&[(UNEARTH, Tiers::EXECUTES)])
+        .permanent_or_hand("Unearth", 0, 0, true)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .card("Grizzly Bears", 0, 0, own)
+        .card("Grizzly Bears", 1, 1, opposing)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .card("Swamp", 0, 0, own)
+        .card("Colossal Dreadmaw", 0, 0, own)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let bears = Driver::object(&g, 2);
     Driver::cast(&mut g, CardId(0));

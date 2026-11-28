@@ -6,7 +6,7 @@
 //! enter (CR 603.2c). Every board is checked for state validity, a snapshot
 //! round trip and journal replay at every quantum.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Cell, definition_cells};
+use mtg_contracts::kir::{Amount, Verb};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -181,13 +181,16 @@ fn krenko_counts_goblins_as_the_ability_resolves() {
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .permanent_or_hand("Soul's Attendant", 0, 0, false),
         );
-        assert!(
-            definition_cells(g.copiable_definition(Driver::object(&g, 1)).unwrap())
-                .unwrap()
-                .contains(&Cell::Evaluated(
-                    mtg_contracts::kir::EvaluatedVerb::CreateTokens
-                ))
-        );
+        assert!(crate::has_verb(
+            g.copiable_definition(Driver::object(&g, 1)).unwrap(),
+            |verb| matches!(
+                verb,
+                Verb::CreateTokens {
+                    count: Amount::Count { .. },
+                    ..
+                }
+            ),
+        ));
         let krenko = Driver::object(&g, 1);
         Driver::action(
             &mut g,
