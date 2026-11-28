@@ -93,6 +93,9 @@ impl RulesTxn {
         if let Err(e) = self.classify_search_root(viewer) {
             return CaptureOutcome::Rejected(e);
         }
+        self.capture_admitted_root(viewer, budget)
+    }
+    pub(super) fn capture_admitted_root(&self, viewer: PlayerId, budget: Budget) -> CaptureOutcome {
         let query = match self.search_context(viewer, "capture-v1".into(), Budget::new(0)) {
             QueryResult::Incomplete { work, .. } => work,
             _ => return CaptureOutcome::Rejected(invariant("capture query initialization")),
@@ -146,6 +149,7 @@ impl RulesTxn {
                         .ok_or_else(|| invariant("capture pod"))?;
                     w.data = Some(Box::new(SearchCaptureData {
                         capture_version: crate::formats::CAPTURE_VERSION,
+                        projection: self.project_sampled_world(&context.observation)?,
                         profile: PublicSearchProfile {
                             reconstruction_schema: SEARCH_RECONSTRUCTION.into(),
                             information_policy: SEARCH_INFORMATION.into(),
@@ -190,6 +194,12 @@ impl RulesTxn {
                 ));
             }
             if let Some(object) = view.objects.get(w.object_cursor) {
+                if object.face_down || object.exiled_by.is_some() {
+                    return Err(SearchRejection::UnsupportedHistory(format!(
+                        "permitted_history[{}].objects[{}].visibility",
+                        w.history_cursor, w.object_cursor
+                    )));
+                }
                 w.object_cursor += 1;
                 if object.owner != w.viewer
                     && !matches!(object.zone, Zone::Hand { .. } | Zone::Library { .. })
@@ -283,6 +293,7 @@ pub fn capture_identity(
         data.capture_version,
         profile,
         &data.context.observation,
+        &data.projection,
         &data.own_knowledge,
         &data.known_bottom,
         &data.known_hands,

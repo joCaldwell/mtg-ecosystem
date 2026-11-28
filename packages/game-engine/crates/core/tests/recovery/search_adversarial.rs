@@ -344,6 +344,7 @@ fn capture_is_permitted_seed_free_and_budget_partitions_preserve_full_history() 
             data.capture_version,
             &data.profile,
             &data.context.observation,
+            &data.projection,
             &data.own_knowledge,
             &data.known_bottom,
             &data.known_hands,
@@ -391,6 +392,10 @@ fn capture_is_permitted_seed_free_and_budget_partitions_preserve_full_history() 
         a.data().profile.information_policy,
         "foundations-open-decklists-v1"
     );
+}
+
+pub(crate) fn root_with_public_lands() -> Game {
+    root(source_config(12), [0; 4], 2, &[]).1
 }
 
 #[test]
@@ -1143,7 +1148,7 @@ fn interchangeable_basic_copies_and_rng_labels_cannot_manufacture_eight_worlds()
 }
 
 #[test]
-fn completed_command_cast_preserves_public_tax_mana_and_newborn_readiness() {
+fn completed_command_cast_rejects_at_filtered_spell_history() {
     let (_, mut g) = root(source_config(11), [0; 4], 2, &[]);
     let view = observe(&g, PlayerId(0)).view;
     let commander = view
@@ -1206,12 +1211,8 @@ fn completed_command_cast_preserves_public_tax_mana_and_newborn_readiness() {
             submit(&mut g, selected_answer)
         };
     }
-    let c = capture(&g, 100_000);
-    let obj = c
-        .data()
-        .context
-        .observation
-        .view
+    let view = observe(&g, PlayerId(0)).view;
+    let obj = view
         .objects
         .iter()
         .find(|o| {
@@ -1221,11 +1222,7 @@ fn completed_command_cast_preserves_public_tax_mana_and_newborn_readiness() {
         })
         .unwrap();
     assert!(!obj.attack_ready);
-    let history = &c
-        .data()
-        .context
-        .observation
-        .view
+    let history = &view
         .commanders
         .iter()
         .find(|c| c.history.owner == PlayerId(0))
@@ -1235,12 +1232,21 @@ fn completed_command_cast_preserves_public_tax_mana_and_newborn_readiness() {
         history.command_casts[&PlayerId(0)],
         mtg_contracts::Quantity::from(1)
     );
-    let (sample, map) = build(&c, proposal(&c, false), 1);
-    assert_eq!(
-        map.mapped_observation(&sample_observe(&sample, PlayerId(0)))
-            .unwrap(),
-        c.data().context.observation
-    );
+    for quantum in [1, u64::MAX] {
+        let mut outcome = g.capture_search(PlayerId(0), Budget::new(quantum));
+        loop {
+            match outcome {
+                CaptureOutcome::Incomplete { work, .. } => {
+                    outcome = g.resume_search_capture(work, Budget::new(quantum));
+                }
+                CaptureOutcome::Rejected(SearchRejection::UnsupportedHistory(path)) => {
+                    assert_eq!(path, "cast_history[0].spells");
+                    break;
+                }
+                _ => panic!("expected located history rejection"),
+            }
+        }
+    }
 }
 
 fn root_after_failed_opponent_announcement() -> (Game, String) {

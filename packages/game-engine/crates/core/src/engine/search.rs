@@ -3,10 +3,16 @@
 //! the sealed P5 construction whitelist and fresh active precombat priority.
 use super::*;
 pub mod capture;
+mod projection;
 mod sample;
+#[cfg(feature = "testkit")]
+mod witness;
 mod world;
 pub use capture::*;
+pub use projection::SampledWorldProjection;
 pub use sample::*;
+#[cfg(feature = "testkit")]
+pub use witness::SearchWorldWitness;
 pub use world::*;
 
 pub const SEARCH_RECONSTRUCTION: &str = "foundations-fresh-precombat-v1";
@@ -84,6 +90,7 @@ pub struct SearchCaptureData {
     pub capture_version: u32,
     pub profile: PublicSearchProfile,
     pub context: CapturedSearchContext,
+    pub projection: SampledWorldProjection,
     pub own_knowledge: Vec<OwnKnowledgeAction>,
     pub known_bottom: Vec<RememberedCard>,
     pub known_hands: Vec<KnownHandMemory>,
