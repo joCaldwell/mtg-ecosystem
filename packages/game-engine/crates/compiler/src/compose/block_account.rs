@@ -9,13 +9,13 @@
 //!
 //! | AST reference | Account | Rules |
 //! | --- | --- | --- |
-//! | `this`/`self` | the source | CR 109.2, 201.5 |
+//! | `this`/`self` | the source | CR 201.5 |
 //! | `target`, `target-player`/`-opponent`, `any-target` | a target slot, one per distinct selection in printed order | CR 115.1, 601.2c |
-//! | a filter, `each`, `all`, zone cards, a commander; each/an opponent, a player, a controller or owner relation | an evaluated selection | CR 109.4, 608.2b |
+//! | a filter, `each`, `all`, zone cards, a commander; each/an opponent, a player, a controller or owner relation | an evaluated selection | CR 109.4, 608.2h |
 //! | `you`, and "you"/"your" in a control, owner, turn or phase relation | the block's controller | CR 109.5 |
-//! | every cost's payer; `{T}`'s source; a milled or discarded-hand cost's zone owner | the controller; the source | CR 117.3a, 118.1, 602.2 |
+//! | every cost's payer; `{T}`'s source; a milled or discarded-hand cost's zone owner | the controller; the source | CR 118.1, 601.2h, 602.2b |
 //! | an unprinted creator or recipient of tokens, counters or a zone move; your (next) turn | the controller | CR 109.5, 111.2 |
-//! | "other"/"another" | the source | CR 201.5 |
+//! | "other"/"another" | the source | CR 109.2, 201.5 |
 //! | "it"/"that" | the one target or source named before it | CR 608.2c |
 //!
 //! The controller role is the block's: a spell's controller, a static
@@ -31,8 +31,10 @@
 //! ability (CR 110.4), before any instruction or other named object, while
 //! the source has not left (CR 400.7); in a cost, only as a sacrifice
 //! cost's own exclusion. A pronoun's antecedent is the direct object of an
-//! earlier instruction, never a trigger's event object (CR 603.7c), an
-//! object a zone move made new (CR 400.7) or one named in an amount.
+//! earlier instruction, never a trigger's event object (CR 603.7c) or one
+//! named in an amount, and the account names none once an instruction or a
+//! cost has moved an object (CR 400.7) or an instruction has introduced
+//! objects no reference names (a token, milled or looked-at cards).
 //! "If you do"/"If you don't" follows exactly one optional instruction of
 //! the preceding sentence (CR 608.2c-d).
 //!
@@ -462,6 +464,10 @@ const NEW_OBJECT_MOVES: &[&str] = &[
     "sacrifice",
     "shuffle-into-library",
 ];
+/// Instructions that bring objects into the block no reference names: a
+/// created token, milled, scried or surveilled cards, a keyword action's
+/// tokens.
+const INTRODUCING: &[&str] = &["create-token", "keyword-action", "mill", "scry", "surveil"];
 const LEAVE_TRIGGERS: &[&str] = &[
     "dies",
     "enters-or-dies",
@@ -498,6 +504,8 @@ struct Walker<'a> {
     left: bool,
     named: Vec<(Named, String)>,
     moved_before: bool,
+    /// An instruction introduced an object no reference names.
+    introduced: bool,
     mentioned: bool,
     slots: Vec<String>,
     out: Vec<(String, Value)>,
@@ -600,6 +608,7 @@ fn refs(ability: &Node, permanent: bool) -> Proof<Vec<Value>> {
         }),
         named: vec![],
         moved_before: false,
+        introduced: false,
         mentioned: false,
         slots: vec![],
         out: vec![],
@@ -729,11 +738,19 @@ impl Walker<'_> {
                 "static-controller"
             });
         }
-        if node
-            .str("effect")
-            .is_some_and(|e| NEW_OBJECT_MOVES.contains(&e))
+        // CR 400.7: a moved object is a new object, including a source a
+        // cost moved.
+        let source_cost = node.str("cost").is_some_and(|c| ZONE_MOVES.contains(&c))
+            && node.get("what").is_some_and(Node::is_this);
+        if source_cost
+            || node
+                .str("effect")
+                .is_some_and(|e| NEW_OBJECT_MOVES.contains(&e))
         {
             self.moved_before = true;
+        }
+        if node.str("effect").is_some_and(|e| INTRODUCING.contains(&e)) {
+            self.introduced = true;
         }
         let in_trigger = path.starts_with("/trigger");
         let reference = node.str("ref");
@@ -880,7 +897,12 @@ impl Walker<'_> {
             [Named::Source] if source => json!({"ref": "source"}),
             _ => return Err(Decline),
         };
-        if path.contains("/amount") || self.left || self.moved_before || self.kind == "triggered" {
+        if path.contains("/amount")
+            || self.left
+            || self.moved_before
+            || self.introduced
+            || self.kind == "triggered"
+        {
             return Err(Decline);
         }
         Ok(entry)
@@ -1857,6 +1879,29 @@ mod tests {
         )
         .unwrap();
         assert!(refs(&one_optional, false).is_ok());
+        // A pronoun after a created token, or after a cost moved the
+        // source, names no earlier object (CR 400.7, 608.2c).
+        let after_token: Node = serde_json::from_str(
+            r#"{"kind": "spell", "effects": [
+                {"steps": [{"effect": "tap", "what": {"ref": "target", "selectionId": "t"}}]},
+                {"steps": [{"effect": "create-token"}]},
+                {"steps": [{"effect": "pump", "what": {"ref": "it"}}]}]}"#,
+        )
+        .unwrap();
+        assert!(refs(&after_token, false).is_err());
+        let without_token: Node = serde_json::from_str(
+            r#"{"kind": "spell", "effects": [
+                {"steps": [{"effect": "tap", "what": {"ref": "target", "selectionId": "t"}}]},
+                {"steps": [{"effect": "pump", "what": {"ref": "it"}}]}]}"#,
+        )
+        .unwrap();
+        assert!(refs(&without_token, false).is_ok());
+        let sacrificed: Node = serde_json::from_str(
+            r#"{"kind": "activated", "costs": [{"cost": "sacrifice", "what": {"ref": "this"}}],
+                "effects": [{"steps": [{"effect": "pump", "what": {"ref": "it"}}]}]}"#,
+        )
+        .unwrap();
+        assert!(refs(&sacrificed, true).is_err());
         // CR 113.10: a granted ability's references are its own.
         let granted: Node = serde_json::from_str(
             r#"{"kind": "static", "static": "grant", "abilities": [{"cost": "tap-self"}]}"#,
