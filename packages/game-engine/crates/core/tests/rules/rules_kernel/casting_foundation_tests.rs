@@ -95,8 +95,8 @@ fn m3_foundation_payment_receipt_defers_resumption_and_cannot_complete_twice() {
     assert_eq!(game.trace, trace);
     if mode == TraceMode::Detailed {
         assert_eq!(
-            game.events()
-                .iter()
+            game.trace()
+                .diagnostics()
                 .filter(|event| matches!(event, Event::SpellCast { .. }))
                 .count(),
             1
@@ -133,8 +133,8 @@ fn m3_foundation_forged_zero_payment_rejects_without_changing_printed_mana_value
     assert_eq!(game.stack_mana_value(game.top().unwrap()).unwrap(), value);
     assert_eq!(game.state.rules.frame, frame);
     assert_eq!(
-        game.events()
-            .iter()
+        game.trace()
+            .diagnostics()
             .filter(|event| matches!(event, Event::SpellCast { .. }))
             .count(),
         0

@@ -58,13 +58,13 @@ fn simultaneous_all_player_loss_is_draw_without_intermediate_winner() {
     assert_eq!(g.advance(Budget::new(1)), Advance::Draw);
     assert!(g.live_players().is_empty());
     assert!(
-        !g.events()
-            .iter()
+        !g.trace()
+            .diagnostics()
             .any(|e| matches!(e, Event::GameWon { .. }))
     );
     assert_eq!(
-        g.events()
-            .iter()
+        g.trace()
+            .diagnostics()
             .filter(|e| matches!(e, Event::GameDrawn))
             .count(),
         1
@@ -97,7 +97,7 @@ fn empty_library_requires_attempt_and_loss_preserves_surviving_turn_order() {
         g.live_players(),
         vec![PlayerId(0), PlayerId(2), PlayerId(3)]
     );
-    assert!(g.events().iter().any(|e|matches!(e,Event::PlayersLost {losses} if losses==&vec![(PlayerId(1),PlayerLossReason::FailedDraw)])));
+    assert!(g.trace().diagnostics().any(|e|matches!(e,Event::PlayersLost {losses} if losses==&vec![(PlayerId(1),PlayerLossReason::FailedDraw)])));
 }
 #[test]
 fn zero_toughness_and_lethal_damage_are_distinct_typed_state_based_moves() {
@@ -112,11 +112,11 @@ fn zero_toughness_and_lethal_damage_are_distinct_typed_state_based_moves() {
     g.stabilize().unwrap();
     g.advance(Budget::unlimited());
     assert_eq!(
-        g.events()
-            .iter()
+        g.trace()
+            .occurrences()
             .filter(|e| matches!(
                 e,
-                Event::Committed {
+                OccurrenceResult {
                     actual: EventFacts {
                         creature_loss: Some(CreatureLossReason::ZeroToughness),
                         ..
@@ -127,9 +127,9 @@ fn zero_toughness_and_lethal_damage_are_distinct_typed_state_based_moves() {
             .count(),
         6
     );
-    assert!(!g.events().iter().any(|e| matches!(
+    assert!(!g.trace().occurrences().any(|e| matches!(
         e,
-        Event::Committed {
+        OccurrenceResult {
             actual: EventFacts {
                 creature_loss: Some(CreatureLossReason::LethalDamage),
                 ..
@@ -311,11 +311,11 @@ fn cleanup_sba_exception_grants_priority_then_repeats_cleanup_and_clears_damage(
     assert_eq!(g.state.rules.turn.number, 2);
     assert_eq!(g.state.rules.turn.step, TurnStep::Upkeep);
     assert_eq!(
-        g.events()
-            .iter()
+        g.trace()
+            .occurrences()
             .filter(|e| matches!(
                 e,
-                Event::Committed {
+                OccurrenceResult {
                     proposed: ProposedEvent::CleanupEffects,
                     ..
                 }
@@ -386,9 +386,9 @@ fn zero_power_has_no_positive_damage_occurrence_and_empty_attack_skips_damage() 
     }
     g.advance(Budget::unlimited());
     assert_eq!(g.turn().step, TurnStep::EndCombat);
-    assert!(!g.events().iter().any(|e| matches!(
+    assert!(!g.trace().occurrences().any(|e| matches!(
         e,
-        Event::Committed {
+        OccurrenceResult {
             actual: EventFacts {
                 damage: Some(DamageSettlement { .. }),
                 ..
@@ -416,9 +416,9 @@ fn zero_power_has_no_positive_damage_occurrence_and_empty_attack_skips_damage() 
     g.state.rules.frame = Frame::Damage;
     g.advance(Budget::unlimited());
     assert_eq!(g.state.rules.players[1].life, Quantity::from(2));
-    assert!(!g.events().iter().any(|e| matches!(
+    assert!(!g.trace().occurrences().any(|e| matches!(
         e,
-        Event::Committed {
+        OccurrenceResult {
             actual: EventFacts {
                 damage: Some(DamageSettlement { .. }),
                 ..
@@ -505,7 +505,7 @@ fn simultaneous_losers_remove_all_owned_objects_before_control_restoration() {
     g.stabilize().unwrap();
     g.advance(Budget::new(1));
     assert_eq!(g.current(survivor).unwrap().controller, PlayerId(0));
-    assert!(!g.events().iter().any(|e| matches!(
+    assert!(!g.trace().diagnostics().any(|e| matches!(
         e,
         Event::ControlChanged {
             controller: PlayerId(2),
@@ -513,14 +513,24 @@ fn simultaneous_losers_remove_all_owned_objects_before_control_restoration() {
         }
     )));
     let last_removed = g
-        .events()
+        .trace()
+        .records
         .iter()
-        .rposition(|e| matches!(e, Event::ObjectLeftGame { .. }))
+        .rposition(|record| {
+            matches!(
+                &record.record,
+                EvidenceRecord::Batch { batch } if batch.occurrences.iter().any(|occurrence|
+                    matches!(occurrence.proposed, ProposedEvent::LeaveGame { .. })
+                )
+            )
+        })
         .unwrap();
     let first_control = g
-        .events()
-        .iter()
-        .position(|e| matches!(e, Event::ControlEffectEnded { .. }))
+        .trace().records.iter()
+        .position(|record| matches!(
+            &record.record,
+            EvidenceRecord::Event { event } if matches!(event.as_ref(), Event::ControlEffectEnded { .. })
+        ))
         .unwrap();
     assert!(last_removed < first_control);
 }
@@ -714,7 +724,7 @@ fn committed_player_losses_cannot_depart_a_player_twice() {
             .life,
         life
     );
-    let event_count = g.events().len();
+    let event_count = g.trace().records.len();
     assert!(g.finish_committed_player_losses(&batch).is_err());
-    assert_eq!(g.events().len(), event_count);
+    assert_eq!(g.trace().records.len(), event_count);
 }

@@ -135,8 +135,8 @@ fn mulldrifter_evoke_replaces_its_cost_and_sacrifices_it_on_entry() {
         // CR 603.4: the evoke clause is checked at match and, when it
         // passed, again on resolution.
         let checks: Vec<(bool, bool)> = g
-            .events()
-            .iter()
+            .trace()
+            .diagnostics()
             .filter_map(|e| match e {
                 Event::TriggerConditionChecked {
                     source,

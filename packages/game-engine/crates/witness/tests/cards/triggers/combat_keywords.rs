@@ -307,8 +307,8 @@ fn check_combat_actuals(doubled: bool) {
         (2, &(3 * factor).into())
     );
     assert_eq!(
-        g.events()
-            .iter()
+        g.trace()
+            .diagnostics()
             .filter(|e| {
                 matches!(e, Event::TriggerCollected { source, .. } if *source == collector)
             })

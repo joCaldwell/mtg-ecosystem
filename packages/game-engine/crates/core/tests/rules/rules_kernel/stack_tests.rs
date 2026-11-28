@@ -145,8 +145,8 @@ fn each_opponent_can_respond_and_each_top_requires_its_own_pass_round() {
         pass_round(&mut game, 0);
         assert!(game.state.rules.stack.is_empty());
         let completed = game
-            .events()
-            .iter()
+            .trace()
+            .diagnostics()
             .filter_map(|e| match e {
                 Event::SpellCompleted { stack_id, resolved } => Some((*stack_id, *resolved)),
                 _ => None,
@@ -193,8 +193,8 @@ fn four_entry_chain_is_lifo_and_recovery_preserves_all_lower_spells() {
     }
     assert!(full.state.rules.stack.is_empty());
     let complete = full
-        .events()
-        .iter()
+        .trace()
+        .diagnostics()
         .filter_map(|e| match e {
             Event::SpellCompleted { stack_id, resolved } => Some((*stack_id, *resolved)),
             _ => None,
@@ -236,7 +236,7 @@ fn unpaid_response_reversal_restores_prior_passes_and_keeps_lower_spell() {
     }
     let _ = Driver::settle(&mut game, u64::MAX);
     assert!(game.state.rules.stack.is_empty());
-    assert!(game.events().iter().any(|e| matches!(
+    assert!(game.trace().diagnostics().any(|e| matches!(
         e,
         Event::SpellCompleted {
             stack_id: StackId(0),
@@ -429,7 +429,7 @@ fn detached_top_resolution_continues_and_lower_spell_waits_for_new_passes() {
     );
     pass_round(&mut game, 0);
     assert!(game.state.rules.stack.is_empty());
-    assert!(game.events().iter().any(|e| matches!(
+    assert!(game.trace().diagnostics().any(|e| matches!(
         e,
         Event::SpellCompleted {
             stack_id: StackId(1),

@@ -456,10 +456,10 @@ fn run(case: ResponseCase, quantum: u64, mode: TraceMode) -> Game {
         assert!(g.current(royal).unwrap().tapped);
     }
     if mode == TraceMode::Detailed {
-        assert_eq!(g.events().iter().filter(|e|matches!(e,Event::Committed { actual:EventFacts { object: Some(object), tapped: Some(true), .. },.. } if *object==royal)).count(),1);
+        assert_eq!(g.trace().occurrences().filter(|e|matches!(e,OccurrenceResult { actual:EventFacts { object: Some(object), tapped: Some(true), .. },.. } if *object==royal)).count(),1);
         assert!(
-            g.events()
-                .iter()
+            g.trace()
+                .diagnostics()
                 .any(|e| matches!(e,Event::AbilityCompleted { stack_id } if *stack_id==ability))
         );
     }

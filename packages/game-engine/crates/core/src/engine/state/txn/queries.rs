@@ -26,9 +26,6 @@ impl Game {
     pub fn state_digest(&self) -> Result<String, String> {
         self.committed.state_digest()
     }
-    pub fn events(&self) -> &[Event] {
-        self.committed.events()
-    }
     pub fn config(&self) -> &ScenarioConfig {
         self.committed.config()
     }

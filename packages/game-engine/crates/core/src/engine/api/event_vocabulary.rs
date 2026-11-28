@@ -429,10 +429,6 @@ pub enum Event {
     PlayerDeparted {
         player: PlayerId,
     },
-    ObjectLeftGame {
-        object: ObjectId,
-        owner: PlayerId,
-    },
     ControlEffectEnded {
         effect_id: u32,
     },
@@ -447,10 +443,6 @@ pub enum Event {
     },
     GameWon {
         winner: PlayerId,
-    },
-    Committed {
-        proposed: ProposedEvent,
-        actual: EventFacts,
     },
     SpellProposed {
         card: CardId,

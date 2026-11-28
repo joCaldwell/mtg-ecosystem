@@ -111,8 +111,8 @@ fn simultaneous_deaths_share_lookback_observers_including_both_dying_artists() {
             panic!("missing death movement")
         };
         assert!(
-            g.events()
-                .iter()
+            g.trace()
+                .diagnostics()
                 .filter_map(|event| match event {
                     Event::TriggerCollected {
                         occurrence: id,
@@ -124,7 +124,7 @@ fn simultaneous_deaths_share_lookback_observers_including_both_dying_artists() {
                 })
                 .all(|subject| subject == movement.previous)
         );
-        assert_eq!(g.events().iter().filter(|event| matches!(event, Event::TriggerCollected { occurrence: id, .. } if *id == TriggerOccurrenceId::Batch(occurrence.id.clone()))).count(), 5);
+        assert_eq!(g.trace().diagnostics().filter(|event| matches!(event, Event::TriggerCollected { occurrence: id, .. } if *id == TriggerOccurrenceId::Batch(occurrence.id.clone()))).count(), 5);
     }
     g.validate_trigger_state().unwrap();
     // Ordered deaths use their respective before-event views: the first
@@ -144,8 +144,8 @@ fn enters_use_resulting_battlefield_and_other_excludes_exact_source() {
     g.commit_batch(BatchCause::Fixture, leaf(enter)).unwrap();
     let successor = g.object_id(CardId(4)).unwrap();
     assert!(
-        g.events()
-            .iter()
+        g.trace()
+            .diagnostics()
             .filter_map(|event| match event {
                 Event::TriggerCollected {
                     witness: subject, ..
@@ -204,8 +204,8 @@ fn nondeath_moves_and_noncreatures_do_not_emit_dies_triggers() {
         assert!(g.state.rules.pending_triggers.is_empty());
         assert_eq!(g.state.rules.next_trigger_id, 0);
         assert!(
-            !g.events()
-                .iter()
+            !g.trace()
+                .diagnostics()
                 .any(|e| matches!(e, Event::TriggerCollected { .. }))
         );
     }

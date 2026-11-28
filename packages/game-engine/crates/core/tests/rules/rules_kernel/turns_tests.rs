@@ -165,13 +165,13 @@ fn complete_turn_loop_preserves_exact_permanents_draws_timing_and_replay() {
     resolve_bears(&mut game);
     assert_eq!(game.object_id(CardId(2)).unwrap().incarnation, 2);
     assert!(
-        game.events()
-            .iter()
+        game.trace()
+            .diagnostics()
             .any(|event| matches!(event, Event::SpellCompleted { resolved: true, .. }))
     );
-    assert!(!game.events().iter().any(|event| matches!(
+    assert!(!game.trace().occurrences().any(|event| matches!(
         event,
-        Event::Committed {
+        OccurrenceResult {
             actual: EventFacts { movement: Some(movement), .. }, ..
         } if movement.previous.card == CardId(2)
             && matches!(movement.destination, Zone::Graveyard { .. })

@@ -1,3 +1,6 @@
+//! Trusted trace evidence consists of committed batches and diagnostic events.
+//! A batch carries its full occurrence lineage. Detailed retains these
+//! records, Stream drains them, Compact verifies them and Off discards them.
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,9 +39,34 @@ pub struct TraceEvidence {
     pub mode: TraceMode,
     pub verification: Option<TraceVerification>,
     pub records: History<TraceRecord>,
-    pub events: History<Event>,
 }
 impl TraceEvidence {
+    /// Borrow diagnostic records in publication order. Detailed traces retain
+    /// records here; Stream callers receive the same records through the drain.
+    pub fn diagnostics(&self) -> impl DoubleEndedIterator<Item = &Event> {
+        self.records
+            .iter()
+            .filter_map(|record| match &record.record {
+                EvidenceRecord::Event { event } => Some(event.as_ref()),
+                EvidenceRecord::Batch { .. } => None,
+            })
+    }
+
+    /// Borrow committed batches in publication order.
+    pub fn batches(&self) -> impl DoubleEndedIterator<Item = &CommittedBatch> {
+        self.records
+            .iter()
+            .filter_map(|record| match &record.record {
+                EvidenceRecord::Batch { batch } => Some(batch.as_ref()),
+                EvidenceRecord::Event { .. } => None,
+            })
+    }
+
+    /// Borrow the outcomes of each whole committed batch.
+    pub fn occurrences(&self) -> impl DoubleEndedIterator<Item = &OccurrenceResult> {
+        self.batches().flat_map(|batch| batch.occurrences.iter())
+    }
+
     pub(super) fn new(mode: TraceMode) -> Self {
         Self {
             mode,
@@ -47,7 +75,6 @@ impl TraceEvidence {
                 sha256: sha256(b"mtg-event-trace-v2"),
             }),
             records: History::default(),
-            events: History::default(),
         }
     }
 }
@@ -87,12 +114,8 @@ impl RulesTxn {
                 .map_err(|_| "trace input count resource limit")?,
             record,
         };
-        // Reserve exactly Detailed's retained payload in every trace mode so
-        // trace configuration cannot move the deterministic fault boundary.
-        let duplicate = match &entry.record {
-            EvidenceRecord::Event { event } => stored_history::payload_charge(event),
-            EvidenceRecord::Batch { .. } => 0,
-        };
+        // Charge Detailed's retained payload in every trace mode so trace
+        // configuration cannot move the deterministic fault boundary.
         // Trace v2 hashes the compact, typed serde encoding. Struct field
         // order belongs to this build and all map keys are deterministic.
         // Use the same encoding for the charge and the chain, without
@@ -117,15 +140,11 @@ impl RulesTxn {
             .state
             .rules
             .retained_auxiliary_charge
-            .saturating_add(charge)
-            .saturating_add(duplicate);
+            .saturating_add(charge);
         self.check_history_capacity()?;
         if self.trace.mode == TraceMode::Stream {
             self.stream_buffer.push(entry);
         } else if self.trace.mode == TraceMode::Detailed {
-            if let EvidenceRecord::Event { event } = &entry.record {
-                self.trace.events.push((**event).clone());
-            }
             self.trace.records.push(entry);
         }
         Ok(())

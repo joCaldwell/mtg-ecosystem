@@ -93,7 +93,7 @@ fn execution_budget_partitions_and_every_suspended_boundary_restore_exactly() {
             game = restored;
         }
         assert_eq!(expected.state, game.state);
-        assert_eq!(expected.events(), game.events());
+        assert_eq!(expected.trace().records, game.trace().records);
         if units == 1 {
             assert!(suspensions >= 2);
         }

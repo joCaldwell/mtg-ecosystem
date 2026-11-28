@@ -23,8 +23,8 @@ fn tokens(g: &Game, seat: u8) -> usize {
 
 /// Triggers collected so far from `source`.
 fn collected(g: &Game, source: ObjectId) -> usize {
-    g.events()
-        .iter()
+    g.trace()
+        .diagnostics()
         .filter(|e| matches!(e, Event::TriggerCollected { source: s, .. } if *s == source))
         .count()
 }
