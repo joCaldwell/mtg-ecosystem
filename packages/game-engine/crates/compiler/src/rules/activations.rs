@@ -138,7 +138,7 @@ fn collect_bundles(
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(super) fn counted_mana(
     mana: &SourceMana,
-    for_each: &serde_json::Value,
+    for_each: &ast::ObjectFilter,
     context: kir::Context,
 ) -> Result<(Color, kir::Amount), Failure> {
     if let SourceMana::Fixed { symbols } = mana
@@ -251,11 +251,11 @@ fn production(mana: &SourceMana, you: &PlayerSelector) -> Result<ManaProduction,
 /// CR 605.1a, 605.3b: an instruction after the AddMana step. The admitted
 /// rows read only the ability's source and controller: "[this] deals N
 /// damage to you" (CR 120.3a) and "you gain N life" (CR 119.3).
-fn rider(step: &Step, is_self: &dyn Fn(&str) -> bool) -> Result<kir::Node, Failure> {
+fn rider(effect: &ast::Effect, is_self: &dyn Fn(&str) -> bool) -> Result<kir::Node, Failure> {
     let controller = || kir::Ref::controller(Context::Activated);
-    let node = match step {
-        Step::Evaluated(effect) => {
-            if let ast::Effect::Damage(damage) = effect.as_ref()
+    let node = match effect {
+        ast::Effect::Damage(_) | ast::Effect::Variant99(_) => {
+            if let ast::Effect::Damage(damage) = effect
                 && let ast::EffectDamage {
                     optional: None,
                     decided_by: None,
@@ -286,7 +286,7 @@ fn rider(step: &Step, is_self: &dyn Fn(&str) -> bool) -> Result<kir::Node, Failu
                     },
                 }));
             }
-            let ast::Effect::Variant99(life) = effect.as_ref() else {
+            let ast::Effect::Variant99(life) = effect else {
                 return Err(unsupported("mana", "unsupported mana ability rider"));
             };
             let ast::EffectVariant99 {
@@ -427,7 +427,7 @@ pub(crate) fn lower_mana_ability(
     if !effects
         .iter()
         .flat_map(|s| &s.steps)
-        .any(|s| matches!(s, Step::AddMana { .. }))
+        .any(|s| matches!(s, ast::Effect::AddMana(_)))
     {
         return Ok(None);
     }
@@ -446,29 +446,27 @@ pub(crate) fn lower_mana_ability(
         selection_id: None,
         of: None,
     };
-    let chose_color = matches!(steps.peek(), Some(Step::ChooseValue { who, category })
-        if who == &you && category == "color");
+    // "Choose a color" by the controller, with nothing else printed.
+    let chose_color = matches!(steps.peek(), Some(choice @ ast::Effect::Color(color))
+        if choice.unread(&["category", "who"]).is_none()
+            && matches!(*color.who, ast::PlayerRef::You(_)));
     if chose_color {
         steps.next();
     }
     // CR 608.2c: the mana is added first, then the riders in printed order.
-    let Some(Step::AddMana {
-        who,
-        mana,
-        for_each,
-        spend_restriction,
-        riders: spend_riders,
-    }) = steps.next()
-    else {
+    let Some(add @ ast::Effect::AddMana(added)) = steps.next() else {
         return Err(unsupported("mana", "extra mana steps"));
     };
-    if *who != you {
+    super::verbs::reads_only(add, &["who", "mana", "forEach", "restriction", "riders"])?;
+    let mana: SourceMana = super::verbs::narrow(&added.mana, "add-mana", "mana")?;
+    let for_each = added.for_each.as_deref();
+    if !matches!(*added.who, ast::PlayerRef::You(_)) {
         return Err(unsupported("mana", "unsupported mana recipient"));
     }
     let production = if chose_color {
         use serde_json::json;
         let chosen = json!({"choice":"chosen-value","category":"color","which":"chosen"});
-        match mana {
+        match &mana {
             SourceMana::ChosenColor { amount, choice }
                 if for_each.is_none()
                     && *choice == chosen
@@ -482,7 +480,7 @@ pub(crate) fn lower_mana_ability(
             _ => return Err(unsupported("mana", "chosen color devotion")),
         }
     } else if let Some(for_each) = for_each {
-        let (color, amount) = counted_mana(mana, for_each, kir::Context::Activated)?;
+        let (color, amount) = counted_mana(&mana, for_each, kir::Context::Activated)?;
         let (factor, count) = match amount {
             kir::Amount::Times { factor, of } => (factor, *of),
             count => (Quantity::from(1), count),
@@ -500,13 +498,15 @@ pub(crate) fn lower_mana_ability(
             filter,
         }
     } else {
-        production(mana, &you)?
+        production(&mana, &you)?
     };
-    let spend_restriction =
-        lower_spend_restriction(spend_restriction.as_ref(), spend_riders.as_ref())?;
+    let spend_restriction = lower_spend_restriction(
+        added.restriction.as_deref().map(archived).as_ref(),
+        added.riders.as_ref().map(archived).as_ref(),
+    )?;
     let riders = steps
         .map(|step| {
-            if matches!(step, Step::AddMana { .. }) {
+            if matches!(step, ast::Effect::AddMana(_)) {
                 Err(unsupported("mana", "extra mana steps"))
             } else {
                 rider(step, is_self)

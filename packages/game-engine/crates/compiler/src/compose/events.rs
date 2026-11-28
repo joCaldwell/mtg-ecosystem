@@ -11,7 +11,17 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-pub(super) fn lower(card: &Card<'_>, trigger: &SourceTrigger) -> Option<EventPattern> {
+/// The typed trigger a reviewed form holds (`rules::triggers::reviewed_trigger`),
+/// with no explicit null in it.
+pub(super) fn held(raw: &serde_json::Value) -> Option<ast::Trigger> {
+    let trigger = serde_json::from_value::<ast::Trigger>(raw.clone()).ok()?;
+    (crate::operands::null_field(raw, "trigger").is_none() && reviewed_trigger(&trigger).is_ok())
+        .then_some(trigger)
+}
+
+/// `trigger` is a reviewed trigger (`held`).
+pub(super) fn lower(card: &Card<'_>, trigger: &ast::Trigger) -> Option<EventPattern> {
+    use ast::Trigger as T;
     use kir::AttachmentKind::{Enchanted, Equipped};
     // CR 301.5, 303.4: the creature the source is attached to.
     enum Host {
@@ -20,29 +30,35 @@ pub(super) fn lower(card: &Card<'_>, trigger: &SourceTrigger) -> Option<EventPat
         CombatDamageToPlayer,
     }
     use Host::{Attacks, CombatDamageToPlayer, Dies};
+    let object = |what: &ast::ObjectRef| narrow_trigger::<TriggerObject>(what, "", "what").ok();
     let host = match trigger {
-        SourceTrigger::Attacks {
-            what: SourceAttacker::Equipped { noun },
-        } => Some((Equipped, Attacks, noun)),
-        SourceTrigger::Attacks {
-            what: SourceAttacker::Enchanted { noun },
-        } => Some((Enchanted, Attacks, noun)),
-        SourceTrigger::Dies {
-            what: TriggerObject::Equipped { noun },
-        } => Some((Equipped, Dies, noun)),
-        SourceTrigger::Dies {
-            what: TriggerObject::Enchanted { noun },
-        } => Some((Enchanted, Dies, noun)),
-        SourceTrigger::DealsDamage {
-            what,
-            combat: Some(true),
-            to,
-            grouping: None,
-        } if to == "any" => match what {
-            SourceDamageObject::Equipped { noun } => Some((Equipped, CombatDamageToPlayer, noun)),
-            SourceDamageObject::Enchanted { noun } => Some((Enchanted, CombatDamageToPlayer, noun)),
+        T::Attacks(attack) => {
+            match narrow_trigger::<SourceAttacker>(&attack.what, "attacks", "what").ok() {
+                Some(SourceAttacker::Equipped { noun }) => Some((Equipped, Attacks, noun)),
+                Some(SourceAttacker::Enchanted { noun }) => Some((Enchanted, Attacks, noun)),
+                _ => None,
+            }
+        }
+        T::Dies(dies) => match object(&dies.what) {
+            Some(TriggerObject::Equipped { noun }) => Some((Equipped, Dies, noun)),
+            Some(TriggerObject::Enchanted { noun }) => Some((Enchanted, Dies, noun)),
             _ => None,
         },
+        T::DealsDamage(damage)
+            if damage.combat == Some(true)
+                && damage.grouping.is_none()
+                && damage.to.as_deref().map(archived) == Some(serde_json::json!("any")) =>
+        {
+            match narrow_trigger::<SourceDamageObject>(&damage.what, "deals-damage", "what").ok() {
+                Some(SourceDamageObject::Equipped { noun }) => {
+                    Some((Equipped, CombatDamageToPlayer, noun))
+                }
+                Some(SourceDamageObject::Enchanted { noun }) => {
+                    Some((Enchanted, CombatDamageToPlayer, noun))
+                }
+                _ => None,
+            }
+        }
         _ => None,
     };
     if let Some((attachment, event, noun)) = host {
@@ -61,34 +77,39 @@ pub(super) fn lower(card: &Card<'_>, trigger: &SourceTrigger) -> Option<EventPat
             },
         });
     }
-    match trigger {
-        SourceTrigger::Enters {
-            what: TriggerObject::This { noun },
-        } if card.is_self(noun)
+    let what = match trigger {
+        T::Enters(enters) => object(&enters.what),
+        T::Variant25(tapped) => object(&tapped.what),
+        T::Variant33(face_up) => object(&face_up.what),
+        _ => None,
+    };
+    match (trigger, what?) {
+        (T::Enters(_), TriggerObject::This { noun })
+            if card.is_self(&noun)
             // The shared lowerer already owns these two spellings.
             && !matches!(noun.as_str(), "creature" | "enchantment") =>
         {
             Some(EventPattern::self_enters())
         }
-        SourceTrigger::Enters {
-            what: TriggerObject::Filter { filter, count },
-        } if filter.types == ["land"]
-            && filter.control.as_deref() == Some("you")
-            && !filter.other
-            && !filter.non_token
-            && filter.non_subtypes.is_empty()
-            && filter.properties.is_none()
-            && fixed_one(count) =>
+        (T::Enters(_), TriggerObject::Filter { filter, count })
+            if filter.types == ["land"]
+                && filter.control.as_deref() == Some("you")
+                && !filter.other
+                && !filter.non_token
+                && filter.non_subtypes.is_empty()
+                && filter.properties.is_none()
+                && fixed_one(&count) =>
         {
             Some(EventPattern::controlled_land_enters())
         }
-        SourceTrigger::BecomesTapped {
-            what: TriggerObject::This { noun },
-        } if card.is_self(noun) => Some(EventPattern::self_becomes_tapped()),
+        // `held` admits only the becomes-tapped and turned-face-up forms.
+        (T::Variant25(_), TriggerObject::This { noun }) if card.is_self(&noun) => {
+            Some(EventPattern::self_becomes_tapped())
+        }
         // CR 702.37e, 708.8: "When this [permanent] is turned face up".
-        SourceTrigger::TurnedFaceUp {
-            what: TriggerObject::This { noun },
-        } if card.is_self(noun) => Some(EventPattern::self_turned_face_up()),
+        (T::Variant33(_), TriggerObject::This { noun }) if card.is_self(&noun) => {
+            Some(EventPattern::self_turned_face_up())
+        }
         _ => None,
     }
 }
@@ -108,24 +129,23 @@ pub(super) fn object_effect(
     {
         return Ok(None);
     }
-    let [
-        Step::Pump {
-            what,
-            power,
-            toughness,
-            duration,
-            for_each: None,
-        },
-    ] = sentence.steps.as_slice()
-    else {
+    let [pump @ ast::Effect::Pump(pumped)] = sentence.steps.as_slice() else {
         return Ok(None);
     };
-    if *what != serde_json::json!({"ref":"it"}) {
+    let Some(duration) = pumped.duration.as_deref() else {
+        return Ok(None);
+    };
+    let (Ok(duration), None) = (
+        serde_json::from_value::<SourceDuration>(archived(duration)),
+        pump.unread(&["what", "power", "toughness", "duration"]),
+    ) else {
+        return Ok(None);
+    };
+    if archived(&pumped.what) != serde_json::json!({"ref":"it"}) {
         return Ok(None);
     }
-    let reviewed = serde_json::from_value::<SourceTrigger>(trigger.clone())
-        .ok()
-        .and_then(|t| lower(card, &t));
+    let (power, toughness) = (&*pumped.power, &*pumped.toughness);
+    let reviewed = held(trigger).and_then(|t| lower(card, &t));
     let pattern = match reviewed {
         Some(pattern) => pattern,
         None => match general(card, trigger)? {
@@ -137,7 +157,7 @@ pub(super) fn object_effect(
         return Ok(None);
     }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    until_end_of_turn(duration)?;
+    until_end_of_turn(&duration)?;
     let instruction = Instruction::pump(
         kir::SetExpr::source(),
         signed_fixed(power)?,
@@ -423,18 +443,12 @@ pub(super) fn general(
                 second: Box::new(EventPattern::GainsLife { player, nth: None }),
             }));
         }
-        if let (
-            Some((Kind::Enters, object)),
-            Ok(SourceTrigger::Cast {
-                who,
-                what,
-                not_from,
-            }),
-        ) = (event(card, entry)?, serde_json::from_value(cast.clone()))
+        if let (Some((Kind::Enters, object)), Some(ast::Trigger::Cast(cast))) =
+            (event(card, entry)?, held(cast))
         {
             return Ok(Some(EventPattern::AnyOf {
                 first: Box::new(EventPattern::Enters { object }),
-                second: Box::new(cast_event(&who, &what, not_from.as_ref())?),
+                second: Box::new(cast_trigger(&cast)?),
             }));
         }
     }

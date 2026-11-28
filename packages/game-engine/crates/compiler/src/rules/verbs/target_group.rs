@@ -11,7 +11,6 @@
 //! and the spell is countered only when every chosen object is illegal.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use serde_json::json;
 
 /// The largest counted occurrence the reviewed group decision announces.
 const MAX_GROUP: u32 = 7;
@@ -35,101 +34,68 @@ impl Group {
     }
 }
 
-enum Field<'a> {
-    Json(&'a mut serde_json::Value),
-    Typed(&'a mut ast::ObjectRef),
-}
-
 /// The one object operand of a step that may hold a counted occurrence.
 /// Tap and untap keep their reviewed up-to batch node.
-fn field(step: &mut Step) -> Option<Field<'_>> {
+fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
     Some(match step {
-        Step::Destroy { what, .. }
-        | Step::Pump { what, .. }
-        | Step::GainAbilities { what, .. }
-        | Step::Regenerate { what }
-        | Step::Tap { what }
-        | Step::Untap { what } => Field::Json(what),
-        Step::Evaluated(effect) => match effect.as_mut() {
-            ast::Effect::PutCounters(counters) => Field::Typed(&mut counters.on),
-            ast::Effect::Exile(exile) => Field::Typed(&mut exile.what),
-            ast::Effect::ReturnToHand(movement) => Field::Typed(&mut movement.what),
-            ast::Effect::MoveZone(movement) => Field::Typed(&mut movement.what),
-            ast::Effect::Damage(damage) => match damage.to.as_mut() {
-                ast::DamageTarget::Object(to) => Field::Typed(&mut to.r#ref),
-                _ => return None,
-            },
+        ast::Effect::Destroy(destroy) => &mut destroy.what,
+        ast::Effect::Pump(pump) => &mut pump.what,
+        ast::Effect::GainAbilities(grant) => match grant.what.as_mut() {
+            ast::EffectGainAbilitiesWhat::ObjectRef(what) => what,
+            ast::EffectGainAbilitiesWhat::Recipient(_) => return None,
+        },
+        ast::Effect::Regenerate(regenerate) => &mut regenerate.what,
+        ast::Effect::Variant105(tap) => &mut tap.what,
+        ast::Effect::PutCounters(counters) => &mut counters.on,
+        ast::Effect::Exile(exile) => &mut exile.what,
+        ast::Effect::ReturnToHand(movement) => &mut movement.what,
+        ast::Effect::MoveZone(movement) => &mut movement.what,
+        ast::Effect::Damage(damage) => match damage.to.as_mut() {
+            ast::DamageTarget::Object(to) => &mut to.r#ref,
             _ => return None,
         },
-        Step::Cant { what, .. }
-        | Step::Become { what, .. }
-        | Step::GainControl { what, .. }
-        | Step::ModifyCharacteristics { what, .. } => Field::Typed(what),
+        ast::Effect::Cant(cant) => &mut cant.what,
+        ast::Effect::Become(becoming) => &mut becoming.what,
+        ast::Effect::GainControl(control) => &mut control.what,
+        ast::Effect::ModifyCharacteristics(modify) => &mut modify.what,
         _ => return None,
     })
 }
 
-fn group(field: &Field<'_>) -> Option<Group> {
-    let (count, up_to, selection) = match field {
-        Field::Json(value) => {
-            if value["ref"] != "target" || value["count"]["amount"] != "fixed" {
-                return None;
-            }
-            (
-                value["count"]["value"].as_u64()?,
-                value["upTo"] == true,
-                value["selectionId"].as_str()?.to_owned(),
-            )
-        }
-        Field::Typed(ast::ObjectRef::Target(target)) => {
-            let ast::Amount::Fixed(count) = &*target.count else {
-                return None;
-            };
-            (
-                u64::try_from(count.value).ok()?,
-                target.up_to == Some(true),
-                target.selection_id.clone()?,
-            )
-        }
-        Field::Typed(_) => return None,
+fn group(field: &ast::ObjectRef) -> Option<Group> {
+    let ast::ObjectRef::Target(target) = field else {
+        return None;
     };
-    let count = u32::try_from(count).ok().filter(|count| *count >= 2)?;
+    let ast::Amount::Fixed(count) = &*target.count else {
+        return None;
+    };
+    let count = u32::try_from(count.value)
+        .ok()
+        .filter(|count| *count >= 2)?;
     Some(Group {
         count,
-        up_to,
-        selection,
+        up_to: target.up_to == Some(true),
+        selection: target.selection_id.clone()?,
     })
 }
 
 /// Rewrite the operand as the occurrence's `index`th single target.
-fn member(field: Field<'_>, group: &Group, index: u32) -> Result<(), Failure> {
-    let identity = group.identity(index);
-    match field {
-        Field::Json(value) => {
-            let object = value
-                .as_object_mut()
-                .ok_or_else(|| operand("target", group.code()))?;
-            object.remove("upTo");
-            object.insert("count".into(), json!({"amount": "fixed", "value": 1}));
-            object.insert("selectionId".into(), identity.into());
-        }
-        Field::Typed(ast::ObjectRef::Target(target)) => {
-            target.up_to = None;
-            *target.count = serde_json::from_value(json!({"amount": "fixed", "value": 1}))
-                .map_err(|_| operand("target", group.code()))?;
-            target.selection_id = Some(identity);
-        }
-        Field::Typed(_) => return Err(operand("target", group.code())),
-    }
+fn member(field: &mut ast::ObjectRef, group: &Group, index: u32) -> Result<(), Failure> {
+    let ast::ObjectRef::Target(target) = field else {
+        return Err(operand("target", group.code()));
+    };
+    target.up_to = None;
+    *target.count = ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }));
+    target.selection_id = Some(group.identity(index));
     Ok(())
 }
 
 /// The occurrence a step's operand announces, with the step rewritten once
 /// per announced object. `None` leaves the step to its own lowerer.
-fn members(step: &Step) -> Option<(Group, Vec<Step>)> {
+fn members(step: &ast::Effect) -> Option<(Group, Vec<ast::Effect>)> {
     let mut probe = step.clone();
-    let group = group(&field(&mut probe)?)?;
-    if group.up_to && matches!(step, Step::Tap { .. } | Step::Untap { .. }) {
+    let group = group(field(&mut probe)?)?;
+    if group.up_to && matches!(step, ast::Effect::Variant105(_)) {
         return None;
     }
     let steps = (0..group.count)
@@ -144,29 +110,23 @@ fn members(step: &Step) -> Option<(Group, Vec<Step>)> {
 
 /// CR 115.3, 601.2b-c: one selection uses the announced X or the eligible
 /// object set. Only audited simultaneous battlefield actions are admitted.
-fn variable_batch(cx: &mut StepCx<'_>, step: &Step) -> Result<Option<Vec<Instruction>>, Failure> {
+fn variable_batch(
+    cx: &mut StepCx<'_>,
+    step: &ast::Effect,
+) -> Result<Option<Vec<Instruction>>, Failure> {
     use kir::VariableTargetCount::*;
     if !matches!(
         step,
-        Step::Tap { .. } | Step::Untap { .. } | Step::Destroy { .. }
-    ) && !matches!(
-        step.effect(),
-        Some(ast::Effect::Exile(_) | ast::Effect::ReturnToHand(_))
+        ast::Effect::Variant105(_)
+            | ast::Effect::Destroy(_)
+            | ast::Effect::Exile(_)
+            | ast::Effect::ReturnToHand(_)
     ) {
         return Ok(None);
     }
     let mut step = step.clone();
     let target = match field(&mut step) {
-        Some(Field::Json(value)) => {
-            if value["ref"] != "target" || value["count"]["amount"] == "fixed" {
-                return Ok(None);
-            }
-            let ast::ObjectRef::Target(target) = object(value)? else {
-                return Ok(None);
-            };
-            target
-        }
-        Some(Field::Typed(ast::ObjectRef::Target(target))) => target.clone(),
+        Some(ast::ObjectRef::Target(target)) => target.clone(),
         _ => return Ok(None),
     };
     let variable = match (&*target.count, target.up_to) {
@@ -210,7 +170,10 @@ fn variable_batch(cx: &mut StepCx<'_>, step: &Step) -> Result<Option<Vec<Instruc
 /// Lower one step whose operand is a counted occurrence, or `None` when it
 /// is not one. The group is the program's only target occurrence; a later
 /// step may name the same occurrence again (one selection identity).
-pub(super) fn lower(cx: &mut StepCx<'_>, step: &Step) -> Result<Option<Vec<Instruction>>, Failure> {
+pub(super) fn lower(
+    cx: &mut StepCx<'_>,
+    step: &ast::Effect,
+) -> Result<Option<Vec<Instruction>>, Failure> {
     let Some((group, steps)) = members(step) else {
         return variable_batch(cx, step);
     };
@@ -221,7 +184,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, step: &Step) -> Result<Option<Vec<Instr
     }
     // CR 608.2f, 603.2c: counters put on each of several targets are one
     // simultaneous placement event over the group's legal members.
-    let counters = matches!(step.effect(), Some(ast::Effect::PutCounters(_)));
+    let counters = matches!(step, ast::Effect::PutCounters(_));
     if group.count > MAX_GROUP {
         return Err(operand(
             "target",

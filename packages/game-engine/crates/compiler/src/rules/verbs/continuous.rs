@@ -50,12 +50,12 @@ pub(super) fn control(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
     what: &ast::ObjectRef,
-    duration: Option<&serde_json::Value>,
+    duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     let until = match duration {
         None => Until::Indefinite,
-        Some(raw) => match typed::<ast::Duration>(raw, "gain_control_duration")? {
+        Some(duration) => match duration {
             ast::Duration::EndOfTurn(_) => Until::EndOfTurn,
             ast::Duration::AsLongAs(d)
                 if cx.context != Context::Spell
@@ -67,7 +67,7 @@ pub(super) fn control(
             {
                 Until::SourceLeaves
             }
-            d => return Err(step("gain-control", &format!("duration:{}", variant(&d)))),
+            d => return Err(step("gain-control", &format!("duration:{}", variant(d)))),
         },
     };
     let controller = match who {
@@ -397,22 +397,22 @@ fn characteristic_duration(context: Context, duration: &ast::Duration) -> Result
 // turn. Playing the resulting lands remains a normal main-phase action.
 pub(super) fn land_plays(
     cx: &mut StepCx<'_>,
-    allowance: &serde_json::Value,
+    allowance: &ast::LandPlayAllowance,
     duration: &SourceDuration,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     if !matches!(duration.duration.as_str(), "this-turn" | "end-of-turn") {
         return Err(operand("land_play_duration", &duration.duration));
     }
-    let ast::LandPlayAllowance { who, additional } = typed(allowance, "land_play_allowance")?;
-    let ast::PlayerRef::You(_) = *who else {
-        return Err(operand("land_play_recipient", variant(&*who)));
+    let ast::LandPlayAllowance { who, additional } = allowance;
+    let ast::PlayerRef::You(_) = **who else {
+        return Err(operand("land_play_recipient", variant(&**who)));
     };
-    let ast::LandPlayAllowanceAdditional::Amount(amount) = *additional else {
+    let ast::LandPlayAllowanceAdditional::Amount(amount) = &**additional else {
         return Err(operand("land_play_allowance", "unlimited"));
     };
-    let ast::Amount::Fixed(count) = *amount else {
-        return Err(operand("land_play_allowance", variant(&*amount)));
+    let ast::Amount::Fixed(count) = &**amount else {
+        return Err(operand("land_play_allowance", variant(&**amount)));
     };
     if count.value <= 0 {
         return Err(operand("land_play_allowance", "nonpositive"));

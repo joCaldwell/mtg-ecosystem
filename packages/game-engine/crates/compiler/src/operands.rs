@@ -2362,11 +2362,11 @@ pub(crate) fn lower_count_with(
 /// destroyed this way"), rejects.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(crate) fn lower_for_each(
-    for_each: &serde_json::Value,
+    for_each: &ast::ObjectFilter,
     per_object: &ast::Amount,
     context: Context,
 ) -> Result<Amount, Failure> {
-    lower_each_filter(typed(for_each, "forEach")?, per_object, context)
+    lower_each_filter(for_each.clone(), per_object, context)
 }
 
 pub(crate) fn lower_each_filter(
@@ -2598,7 +2598,8 @@ pub(crate) fn until_end_of_turn(duration: &SourceDuration) -> Result<(), Failure
     }
 }
 
-/// Decode a printed object operand.
+/// Decode a printed object operand (test fixtures spell operands as JSON).
+#[cfg(test)]
 pub(crate) fn object(what: &serde_json::Value) -> Result<ast::ObjectRef, Failure> {
     typed(what, "object")
 }

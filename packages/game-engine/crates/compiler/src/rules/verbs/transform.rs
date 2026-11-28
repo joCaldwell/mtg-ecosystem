@@ -7,19 +7,15 @@ use super::*;
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
-    what: &serde_json::Value,
-    who: &PlayerSelector,
+    what: &ast::ObjectRef,
+    who: &ast::PlayerRef,
     optional: bool,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
-    if !matches!(
-        typed::<ast::PlayerRef>(who, "player")?,
-        ast::PlayerRef::You(_)
-    ) {
+    if !matches!(who, ast::PlayerRef::You(_)) {
         return Err(step("transform", "player"));
     }
-    let what = object(what)?;
-    if !is_this_permanent(&what) || !matches!(cx.context, Context::Activated | Context::Triggered) {
+    if !is_this_permanent(what) || !matches!(cx.context, Context::Activated | Context::Triggered) {
         return Err(step("transform", "operand"));
     }
     if optional {

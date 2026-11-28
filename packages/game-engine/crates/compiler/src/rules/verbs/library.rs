@@ -19,17 +19,17 @@ fn search_error(detail: &str) -> Failure {
 /// CR 701.22a, 701.25a: "scry N" / "surveil N" by the controller.
 pub(super) fn look(
     cx: &mut StepCx<'_>,
-    amount: &Value,
+    amount: &ast::Amount,
     surveil: bool,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     let effect = if surveil { "surveil" } else { "scry" };
-    let amount = match typed::<ast::Amount>(amount, "amount")? {
+    let amount = match amount {
         ast::Amount::Fixed(n) if n.value >= 1 && u32::try_from(n.value).is_ok() => {
             Amount::fixed(n.value)
         }
         ast::Amount::Fixed(_) => return Err(step(effect, "amount")),
-        other => return Err(operand("amount", variant(&other))),
+        other => return Err(operand("amount", variant(other))),
     };
     let player = PlayerExpr::you(cx.context);
     Ok(cx.act(if surveil {
@@ -42,12 +42,16 @@ pub(super) fn look(
 /// CR 401.2, 608.2c, 701.20e: one private look at your library's
 /// fixed-size prefix, followed immediately by returning that exact pool
 /// to the top in any order. R4 binds "them" to this look.
-pub(super) fn reorder_top(cx: &mut StepCx<'_>, steps: &[Step]) -> Result<Instruction, Failure> {
+pub(super) fn reorder_top(
+    cx: &mut StepCx<'_>,
+    steps: &[ast::Effect],
+) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     let reject = || step("look-at", "unlowered");
-    let [Step::LookAt { who, what }, movement, ..] = steps else {
+    let [look @ ast::Effect::LookAt(looked), movement, ..] = steps else {
         return Err(reject());
     };
+    reads_only(look, &["who", "what"])?;
     let Some(PlainMove {
         what: moved,
         to,
@@ -59,7 +63,7 @@ pub(super) fn reorder_top(cx: &mut StepCx<'_>, steps: &[Step]) -> Result<Instruc
     else {
         return Err(reject());
     };
-    if *who != json!({"player": "you"})
+    if !matches!(*looked.who, ast::PlayerRef::You(_))
         || !ast_is(moved, json!({"ref": "them"}))
         || !ast_is(
             to,
@@ -68,10 +72,11 @@ pub(super) fn reorder_top(cx: &mut StepCx<'_>, steps: &[Step]) -> Result<Instruc
     {
         return Err(reject());
     }
+    let what = archived(&looked.what);
     let Some(top) = what.get("top") else {
         return Err(reject());
     };
-    if *what != json!({"top": top, "of": {"zone": "library", "owner": "your"}}) {
+    if what != json!({"top": top, "of": {"zone": "library", "owner": "your"}}) {
         return Err(reject());
     }
     let amount = fixed_positive_amount(&typed::<ast::Amount>(top, "amount")?)?;
@@ -89,12 +94,16 @@ pub(super) fn look_choose_hand(
     context: Context,
 ) -> Result<Option<Verb>, Failure> {
     use crate::compose::private_look;
-    let [Step::LookAt { who, what }] = look.steps.as_slice() else {
+    let [look_step @ ast::Effect::LookAt(looked)] = look.steps.as_slice() else {
         return Ok(None);
     };
-    let [Step::Simultaneous { steps: members }] = movement.steps.as_slice() else {
+    let [group @ ast::Effect::Simultaneous(members)] = movement.steps.as_slice() else {
         return Ok(None);
     };
+    if look_step.unread(&["who", "what"]).is_some() || group.unread(&["steps"]).is_some() {
+        return Ok(None);
+    }
+    let members: Vec<Value> = members.steps.iter().map(archived).collect();
     if [look, movement].iter().any(|sentence| {
         sentence.condition.is_some()
             || sentence.condition_kind.is_some()
@@ -102,11 +111,11 @@ pub(super) fn look_choose_hand(
     }) {
         return Err(step("look-at", "qualified_sentence"));
     }
-    let amount = private_look::prefix(who, what)?;
+    let amount = private_look::prefix(&archived(&looked.who), &archived(&looked.what))?;
     Ok(Some(private_look::verb(
         context,
         amount,
-        private_look::mandatory(amount, members)?,
+        private_look::mandatory(amount, &members)?,
     )))
 }
 
@@ -114,22 +123,23 @@ pub(super) fn look_choose_hand(
 /// Returns its instructions and the number of printed steps it consumed.
 pub(super) fn search(
     cx: &mut StepCx<'_>,
-    steps: &[Step],
+    steps: &[ast::Effect],
 ) -> Result<(Vec<Instruction>, usize), Failure> {
     uncounted(cx)?;
-    let Some(Step::Search { who, zones, find }) = steps.first() else {
+    let Some(first @ ast::Effect::Search(searched)) = steps.first() else {
         return Err(search_error("shape"));
     };
-    let who_value = serde_json::to_value(who).map_err(|_| search_error("player"))?;
-    let player = searcher(cx, who)?;
+    reads_only(first, &["who", "zones", "for"])?;
+    let who_value = archived(&searched.who);
+    let player = searcher(cx, &searched.who)?;
     let you = player.is_you();
     // CR 701.23a: exactly the searcher's own library.
-    if *zones
+    if archived(&searched.zones)
         != json!({"selection": "all", "of": [{"zone": "library", "owner": if you { "your" } else { "their" }}]})
     {
         return Err(search_error("zones"));
     }
-    let (filter, maximum, up_to) = found(find)?;
+    let (filter, maximum, up_to) = found(&searched.r#for)?;
     // CR 701.23d: a search simply for a quantity must find that many.
     if up_to && filter.0.is_empty() {
         return Err(search_error("up_to_quantity"));
@@ -137,19 +147,21 @@ pub(super) fn search(
     // The rest of the run: an optional reveal, one move, one shuffle.
     let mut at = 1;
     let mut reveal = false;
-    if let Some(Step::Reveal { who, what }) = steps.get(at) {
-        if serde_json::to_value(who).ok().as_ref() != Some(&who_value)
-            || !typed::<ast::ObjectRef>(what, "object").is_ok_and(|what| pronoun(&what))
+    if let Some(revealing @ ast::Effect::Reveal(revealed)) = steps.get(at) {
+        if revealing.unread(&["who", "what"]).is_some()
+            || archived(&revealed.who) != who_value
+            || !pronoun(&revealed.what)
         {
             return Err(search_error("reveal"));
         }
         reveal = true;
         at += 1;
     }
-    if let [shuffle @ Step::Shuffle { .. }, movement, ..] = &steps[at..]
-        && movement
-            .effect()
-            .is_some_and(|e| matches!(e, ast::Effect::MoveZone(_)))
+    if let [
+        shuffle @ ast::Effect::Shuffle(_),
+        movement @ ast::Effect::MoveZone(_),
+        ..,
+    ] = &steps[at..]
     {
         if !you || maximum != 1 || !top_after_shuffle(movement, &who_value) {
             return Err(search_error("found_cards"));
@@ -179,11 +191,12 @@ pub(super) fn search(
         && up_to
         && maximum == 2
         && matches!(cx.context, Context::Spell | Context::Activated)
-        && matches!(steps.get(1), Some(Step::Reveal { what, .. })
-            if *what == json!({"ref":"them"})
-                || *what == json!({"ref":"that","filter":{"cls":"card"},"plural":true}))
-        && let Some(Step::Simultaneous { steps: members }) = steps.get(at)
-        && split_basic_lands(members)
+        && matches!(steps.get(1), Some(ast::Effect::Reveal(revealed))
+            if ast_is(&*revealed.what, json!({"ref":"them"}))
+                || ast_is(&*revealed.what, json!({"ref":"that","filter":{"cls":"card"},"plural":true})))
+        && let Some(group @ ast::Effect::Simultaneous(members)) = steps.get(at)
+        && group.unread(&["steps"]).is_none()
+        && split_basic_lands(&members.steps)
         && matches!(
             &filter.0[..],
             [
@@ -225,7 +238,7 @@ pub(super) fn search(
         tapped,
         controller: None,
         who: mover,
-    }) = steps.get(at).and_then(Step::plain_move)
+    }) = steps.get(at).and_then(StepRead::plain_move)
     else {
         return Err(search_error("found_cards"));
     };
@@ -258,8 +271,8 @@ pub(super) fn search(
     Ok((vec![search, shuffle], at + 1))
 }
 
-fn split_basic_lands(members: &[Value]) -> bool {
-    members
+fn split_basic_lands(members: &[ast::Effect]) -> bool {
+    members.iter().map(archived).collect::<Vec<_>>()
         == [
             json!({
                 "effect": "move-zone",
@@ -277,10 +290,11 @@ fn split_basic_lands(members: &[Value]) -> bool {
 }
 
 /// CR 701.24a: the mandatory shuffle of the library that was searched.
-fn validate_search_shuffle(shuffle: &Step, player: &Value) -> Result<(), Failure> {
-    if matches!(shuffle, Step::Shuffle { who, library, optional: None }
-        if serde_json::to_value(who).ok().as_ref() == Some(player)
-            && *library == json!({"zone": "library", "owner": player}))
+fn validate_search_shuffle(shuffle: &ast::Effect, player: &Value) -> Result<(), Failure> {
+    if matches!(shuffle, ast::Effect::Shuffle(shuffled)
+        if shuffle.unread(&["who", "library"]).is_none()
+            && archived(&shuffled.who) == *player
+            && archived(&shuffled.library) == json!({"zone": "library", "owner": player}))
     {
         Ok(())
     } else {
@@ -289,7 +303,7 @@ fn validate_search_shuffle(shuffle: &Step, player: &Value) -> Result<(), Failure
 }
 
 /// CR 701.24b: the found singleton stays outside the shuffle.
-fn top_after_shuffle(movement: &Step, player: &Value) -> bool {
+fn top_after_shuffle(movement: &ast::Effect, player: &Value) -> bool {
     matches!(movement.plain_move(), Some(PlainMove { what, to, order: None, tapped: None, controller: None, who: None })
         if (ast_is(what, json!({"ref": "it"}))
             || ast_is(what, json!({"ref": "that", "filter": {"cls": "card"}})))
@@ -299,15 +313,14 @@ fn top_after_shuffle(movement: &Step, player: &Value) -> bool {
 /// CR 701.24a: "shuffle your library", outside a search run.
 pub(super) fn shuffle(
     cx: &mut StepCx<'_>,
-    who: &PlayerSelector,
-    library: &Value,
-    optional: Option<bool>,
+    who: &ast::PlayerRef,
+    library: &ast::ZoneRef,
+    optional: bool,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
-    let player = typed::<ast::PlayerRef>(who, "player")?;
-    if !matches!(player, ast::PlayerRef::You(_))
-        || optional.is_some()
-        || *library != json!({"zone": "library", "owner": {"player": "you"}})
+    if !matches!(who, ast::PlayerRef::You(_))
+        || optional
+        || archived(library) != json!({"zone": "library", "owner": {"player": "you"}})
     {
         return Err(step("shuffle", "library"));
     }
@@ -320,9 +333,9 @@ pub(super) fn shuffle(
 /// permanent, into the physical object's owner's library.
 pub(super) fn shuffle_into(
     cx: &mut StepCx<'_>,
-    who: &PlayerSelector,
-    what: &[Value],
-    library: &Value,
+    who: &ast::PlayerRef,
+    what: &[ast::ObjectRef],
+    library: &ast::ZoneRef,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     let reject = || step("shuffle-into-library", "object_or_owner");
@@ -332,17 +345,17 @@ pub(super) fn shuffle_into(
     let [what] = what else {
         return Err(reject());
     };
-    let who = typed::<ast::PlayerRef>(who, "player")?;
+    let (what, library) = (archived(what), archived(library));
     let object = match who {
         ast::PlayerRef::You(_)
-            if *what == json!({"ref":"this","noun":"spell"})
-                && *library == json!({"zone":"library","owner":"its-owner"}) =>
+            if what == json!({"ref":"this","noun":"spell"})
+                && library == json!({"zone":"library","owner":"its-owner"}) =>
         {
             SetExpr::source()
         }
         ast::PlayerRef::Owner(owner)
-            if *what == json!({"ref":"it"})
-                && *library == json!({"zone":"library","owner":"their"}) =>
+            if what == json!({"ref":"it"})
+                && library == json!({"zone":"library","owner":"their"}) =>
         {
             let slot = bind_permanent_target(cx.program, cx.slots, &owner.of)?;
             if cx.program.optional_target {
@@ -360,27 +373,27 @@ pub(super) fn shuffle_into(
 
 /// "You", or "its controller": the last-known controller of the announced
 /// target the pronoun names (CR 608.2c, 608.2h).
-fn searcher(cx: &mut StepCx<'_>, who: &PlayerSelector) -> Result<PlayerExpr, Failure> {
-    match typed::<ast::PlayerRef>(who, "player")? {
+fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+    match who {
         ast::PlayerRef::You(_) => Ok(PlayerExpr::you(cx.context)),
         ast::PlayerRef::Controller(controller) => Ok(PlayerExpr::ControllerOf {
             object: antecedent::target(cx, &controller.of)?,
         }),
-        other => Err(operand("player", variant(&other))),
+        other => Err(operand("player", variant(other))),
     }
 }
 
 /// The found cards: a filter, a fixed positive count and "up to".
-fn found(find: &Value) -> Result<(kir::Pred, i64, bool), Failure> {
-    let ast::ObjectRef::Filter(found) = typed::<ast::ObjectRef>(find, "object")? else {
+fn found(find: &ast::ObjectRef) -> Result<(kir::Pred, i64, bool), Failure> {
+    let ast::ObjectRef::Filter(found) = find else {
         return Err(search_error("for"));
     };
     if found.group_constraints.is_some() || found.random.is_some() {
         return Err(search_error("for"));
     }
-    let maximum = match *found.count {
+    let maximum = match &*found.count {
         ast::Amount::Fixed(n) if n.value >= 1 && u32::try_from(n.value).is_ok() => n.value,
-        ref other => return Err(operand("amount", variant(other))),
+        other => return Err(operand("amount", variant(other))),
     };
     let up_to = match found.up_to {
         None => false,
