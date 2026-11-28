@@ -255,6 +255,75 @@ fn shared_capture_still_rejects_foreign_history_viewers_and_stale_or_foreign_wor
 }
 
 #[test]
+fn sampled_world_and_restore_retain_nonzero_turn_history() {
+    use crate::search_adversarial::{build, proposal, root_with_public_lands, sample_restore};
+
+    let root = root_with_public_lands();
+    let viewer = PlayerId(0);
+    let capture = complete(&root);
+    let rules = &root.state.rules;
+    assert!(rules.cast_history[0].draws > 0);
+    assert!(rules.players.iter().all(|player| player.upkeeps > 0));
+    let stamps = capture
+        .data()
+        .context
+        .observation
+        .view
+        .objects
+        .iter()
+        .filter(|object| object.zone == Zone::Battlefield)
+        .map(|object| {
+            let id = root.resolve_handle(viewer, &object.handle).unwrap();
+            let upkeep = root.object_before(id).unwrap().control_upkeeps;
+            (object.handle.clone(), upkeep)
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        stamps
+            .iter()
+            .any(|(_, upkeep)| upkeep.is_some_and(|n| n > 0))
+    );
+
+    for quantum in [1, u64::MAX] {
+        let (sample, map) = build(&capture, proposal(&capture, false), quantum);
+        let restored = sample_restore(&capture, &sample.snapshot().unwrap(), quantum).unwrap();
+        for world in [&sample, &restored] {
+            let game = world.test_game();
+            assert_eq!(game.state.rules.cast_history, rules.cast_history);
+            for (actual, expected) in game.state.rules.players.iter().zip(&rules.players) {
+                assert_eq!(actual.upkeeps, expected.upkeeps);
+            }
+            for (handle, upkeep) in &stamps {
+                let handle = map.object(handle).unwrap();
+                let id = game.resolve_handle(viewer, &handle).unwrap();
+                assert_eq!(game.object_before(id).unwrap().control_upkeeps, *upkeep);
+            }
+        }
+    }
+}
+
+#[test]
+fn combat_source_history_rejects_at_the_ledger_row() {
+    let mut game = crate::search_adversarial::root_with_public_lands();
+    let id = game
+        .state
+        .rules
+        .objects
+        .values()
+        .find(|object| object.zone == Zone::Battlefield)
+        .unwrap()
+        .id;
+    game.state.rules.cast_history[1]
+        .combat_damage_sources
+        .insert(id);
+    let outcome = game.capture_search(PlayerId(0), Budget::unlimited());
+    let CaptureOutcome::Rejected(SearchRejection::UnsupportedHistory(path)) = outcome else {
+        panic!("combat source identities should reject at capture");
+    };
+    assert_eq!(path, "cast_history[1].combat_damage_sources");
+}
+
+#[test]
 fn face_down_root_rejects_without_exporting_the_card_identity() {
     let mut game = crate::search_adversarial::root_with_public_lands();
     let object = game

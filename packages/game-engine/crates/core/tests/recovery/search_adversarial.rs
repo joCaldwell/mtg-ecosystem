@@ -201,7 +201,7 @@ fn take(pool: &mut BTreeMap<String, u32>, id: &str) {
 }
 /// A deterministic test constructor, deliberately separate from the production
 /// sampler. All arguments are permitted capture data; no actual Game is read.
-fn proposal(capture: &SearchCapture, reverse: bool) -> WorldProposal {
+pub(crate) fn proposal(capture: &SearchCapture, reverse: bool) -> WorldProposal {
     let data = capture.data();
     let view = &data.context.observation.view;
     let mut serial = 0u64;
@@ -282,7 +282,11 @@ fn proposal(capture: &SearchCapture, reverse: bool) -> WorldProposal {
         future_seed: [73; 32],
     }
 }
-fn build(c: &SearchCapture, p: WorldProposal, quantum: u64) -> (SampledGame, RootHandleMap) {
+pub(crate) fn build(
+    c: &SearchCapture,
+    p: WorldProposal,
+    quantum: u64,
+) -> (SampledGame, RootHandleMap) {
     let mut result = SampledGame::build(catalog().clone(), c, p, Budget::new(quantum));
     for _ in 0..1_000_000 {
         match result {
@@ -813,7 +817,7 @@ fn later_applied_redraw_keeps_memory_but_replaces_old_position_constraints() {
     );
 }
 
-fn sample_restore(
+pub(crate) fn sample_restore(
     c: &SearchCapture,
     json: &str,
     quantum: u64,

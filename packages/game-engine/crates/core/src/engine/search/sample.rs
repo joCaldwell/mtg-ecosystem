@@ -36,6 +36,11 @@ pub struct SampleRestoreWork {
     snapshot: Box<SampleSnapshot>,
 }
 impl SampledGame {
+    #[cfg(feature = "testkit")]
+    pub fn test_game(&self) -> &Game {
+        &self.game
+    }
+
     pub(super) fn from_origin(
         game: Game,
         capture: SearchCapture,
