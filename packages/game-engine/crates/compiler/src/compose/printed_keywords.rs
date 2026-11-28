@@ -14,7 +14,9 @@
 //! | ward with one life or discard cost (CR 702.21a, 118.1) | "Ward—[cost]." | "Ward—Pay 3 life.", "Ward—Discard a card." |
 //! | typecycling for one subtype or basic lands (CR 702.29e) | "[subtype]cycling" and cost | "Plainscycling {2}", "Basic landcycling {1}" |
 //! | affinity for one card type (CR 702.41a) | "affinity for [type]s" | "Affinity for artifacts" |
-//! | enchant one card type (CR 702.5a) | "enchant [type]" | "Enchant creature" |
+//! | affinity for a basic land type (CR 702.41a, 205.3i) | "affinity for [type]s" | "Affinity for Islands" |
+//! | enchant one card type, or permanent (CR 702.5a) | "enchant [type]" | "Enchant creature", "Enchant permanent" |
+//! | nonbasic landwalk (CR 702.14c) | "nonbasic landwalk" | "Nonbasic landwalk" |
 //!
 //! Any other cost, quality or further field is declined. Which
 //! keywords the card's rules support is the keyword lowerer's question, not
@@ -109,6 +111,13 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
             format!("{name} {count}")
         }
         // CR 702.14a: "[land type]walk" for one land subtype.
+        // CR 702.14c: "nonbasic landwalk".
+        (None, None, Some(filter), None)
+            if name == "landwalk"
+                && archived(filter) == json!({"types": ["land"], "nonSupertypes": ["basic"]}) =>
+        {
+            "nonbasic landwalk".to_owned()
+        }
         (None, None, Some(filter), None) if name == "landwalk" => {
             let filter = archived(filter);
             let [subtype] = filter.get("subtypes")?.as_array()?.as_slice() else {
@@ -140,6 +149,32 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         }
         // CR 702.41a: "affinity for [card type]s"; CR 702.5a: "enchant
         // [card type]".
+        // CR 702.5a: "enchant permanent".
+        (None, None, Some(filter), None)
+            if name == "enchant" && archived(filter) == json!({"cls": "permanent"}) =>
+        {
+            "enchant permanent".to_owned()
+        }
+        // CR 702.41a, 205.3i: "affinity for [basic land type]s"; Plains is
+        // its own plural.
+        (None, None, Some(filter), None)
+            if name == "affinity"
+                && archived(filter)
+                    .as_object()
+                    .is_some_and(|f| f.len() == 1 && f.contains_key("subtypes")) =>
+        {
+            let filter = archived(filter);
+            let [subtype] = filter.get("subtypes")?.as_array()?.as_slice() else {
+                return None;
+            };
+            match subtype.as_str()? {
+                "Plains" => "affinity for plains".to_owned(),
+                land @ ("Island" | "Swamp" | "Mountain" | "Forest") => {
+                    format!("affinity for {}s", land.to_lowercase())
+                }
+                _ => return None,
+            }
+        }
         (None, None, Some(filter), None) if matches!(name.as_str(), "affinity" | "enchant") => {
             let filter = archived(filter);
             let [kind] = filter.get("types")?.as_array()?.as_slice() else {
@@ -294,6 +329,39 @@ mod tests {
             one("affinity for artifacts")
         );
         assert_eq!(
+            read(json!({"keyword": "affinity", "filter": {"subtypes": ["Island"]}})),
+            one("affinity for islands")
+        );
+        assert_eq!(
+            read(json!({"keyword": "affinity", "filter": {"subtypes": ["Plains"]}})),
+            one("affinity for plains")
+        );
+        // Not a basic land type, and a second quality.
+        assert_eq!(
+            read(json!({"keyword": "affinity", "filter": {"subtypes": ["Faerie"]}})),
+            None
+        );
+        assert_eq!(
+            read(
+                json!({"keyword": "affinity", "filter": {"subtypes": ["Island"], "supertypes": ["snow"]}})
+            ),
+            None
+        );
+        assert_eq!(
+            read(json!({"keyword": "enchant", "filter": {"cls": "permanent"}})),
+            one("enchant permanent")
+        );
+        assert_eq!(
+            read(json!({"keyword": "enchant", "filter": {"cls": "permanent", "types": ["land"]}})),
+            None
+        );
+        assert_eq!(
+            read(
+                json!({"keyword": "landwalk", "filter": {"types": ["land"], "nonSupertypes": ["basic"]}})
+            ),
+            one("nonbasic landwalk")
+        );
+        assert_eq!(
             read(json!({"keyword": "enchant", "filter": {"types": ["creature"]}})),
             one("enchant creature")
         );
@@ -313,13 +381,14 @@ mod tests {
             ),
             one("ward—Discard a card.")
         );
-        // Neighbours decline: a non-mana cost, a number with a cost,
-        // a landwalk quality past one subtype, protection from three colors or
+        // Neighbours decline: a non-mana cost, affinity for a subtype that is
+        // not a basic land type, a number with a cost, a landwalk quality
+        // past one subtype, protection from three colors or
         // from a non-color quality.
         for instance in [
             json!({"keyword": "cycling", "cost": [{"cost": "pay-life",
                 "amount": {"amount": "fixed", "value": 2}}]}),
-            json!({"keyword": "affinity", "filter": {"subtypes": ["Plains"]}}),
+            json!({"keyword": "affinity", "filter": {"subtypes": ["Equipment"]}}),
             json!({"keyword": "enchant", "filter": {"types": ["creature"],
                 "control": "you"}}),
             json!({"keyword": "reinforce", "amount": 1,
