@@ -31,11 +31,19 @@ fi
 # CARGO_INCREMENTAL stays unset unless chosen: Cargo profiles make dev/test/quick
 # incremental and keep release (retained binaries) non-incremental.
 # https://doc.rust-lang.org/cargo/reference/profiles.html#incremental
-# Worktrees build concurrently, so bound each one's jobserver (rustc processes and
-# LLVM threads): a quarter of the CPUs, at least 4. Measured on 32 threads/30 GiB:
-# jobs 8 keeps a cold contracts/compiler test build near 5.8 GiB instead of 8.1 GiB
-# for ~7% more solo wall time. An explicit CARGO_BUILD_JOBS wins.
-if [ -z "${CARGO_BUILD_JOBS:-}" ]; then
+# Worktrees build concurrently. Unless CARGO_BUILD_JOBS or CARGO_MAKEFLAGS is
+# explicit, every build takes tokens from one machine-wide jobserver
+# (scripts/engine-jobserver.py), so a lone build uses most of the CPUs and
+# concurrent builds share them: total compiler jobs, and with them peak memory,
+# stay bounded. MTG_ENGINE_JOBSERVER=0, or a pool that cannot start, falls back
+# to a per-build bound of a quarter of the CPUs (at least 4). Measured on 32
+# threads/30 GiB: jobs 8 keeps a cold contracts/compiler test build near 5.8 GiB
+# instead of 8.1 GiB.
+if [ -z "${CARGO_BUILD_JOBS:-}" ] && [ -z "${CARGO_MAKEFLAGS:-}" ] && [ "${MTG_ENGINE_JOBSERVER:-1}" != 0 ] &&
+    engine_jobserver=$(python3 -B "$engine_root/scripts/engine-jobserver.py" ensure 2>/dev/null); then
+    CARGO_MAKEFLAGS=$engine_jobserver
+    export CARGO_MAKEFLAGS
+elif [ -z "${CARGO_BUILD_JOBS:-}" ] && [ -z "${CARGO_MAKEFLAGS:-}" ]; then
     engine_cpus=$(nproc 2>/dev/null || echo 4)
     CARGO_BUILD_JOBS=$((engine_cpus / 4))
     [ "$CARGO_BUILD_JOBS" -ge 4 ] || CARGO_BUILD_JOBS=4

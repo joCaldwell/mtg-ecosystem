@@ -39,7 +39,10 @@ requires a regular Cargo `CACHEDIR.TAG` and refuses a lock inside the target. An
 explicit `CARGO_TARGET_DIR` elsewhere, `generated/` and external evidence are never
 touched. Below **16 GiB free** (`ENGINE_CACHE_MIN_FREE_GIB`) it fails without
 deleting. Nothing may reference a file inside a target; copy any binary a receipt
-needs into `generated/` or the evidence store.
+needs into `generated/` or the evidence store. `generated/sweep-baselines/` is the
+exception that `rework-baseline.py` owns: reproducible per-commit sweep baselines
+(it keeps the six most recently used) and their shared Cargo target `.target/`;
+cite copied receipts, not a baseline path, in evidence.
 
 Cargo [local-source freshness](https://doc.rust-lang.org/stable/nightly-rustc/cargo/compiler/fingerprint/index.html)
 uses mtimes, so a target explicitly shared across worktree baselines can reuse

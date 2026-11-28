@@ -120,7 +120,7 @@ def status(root=ROOT, environ=None):
             'lock': str(lock), 'lock_state': lock_state(lock),
             'allocated_bytes': used, 'filesystem_free_bytes': free, 'maximum_bytes': maximum,
             'minimum_free_bytes': minimum, 'incremental': env.get('CARGO_INCREMENTAL', 'profile default'),
-            'build_jobs': env.get('CARGO_BUILD_JOBS', 'cargo default'),
+            'build_jobs': env.get('CARGO_BUILD_JOBS') or ('shared jobserver' if env.get('CARGO_MAKEFLAGS') else 'cargo default'),
             'errors': errors, 'policy': 'over budget, check evicts within this target under its lock; nothing outside it is touched'}
 
 

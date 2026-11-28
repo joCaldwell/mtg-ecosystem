@@ -148,8 +148,13 @@ including an explicit shared `CARGO_TARGET_DIR`, serialize. `check:engine*`,
 `engine:dev` and `play-deck.sh` own the lock internally and admit the cache under
 it: never acquire it twice. `engine:dev` accepts Cargo `check`, `build`, `test` or
 `clippy` arguments and adds `--features mtg-core/testkit` when the selection builds
-core. Unset `CARGO_BUILD_JOBS` defaults to a quarter of the CPUs (at least 4); on
-32 threads/30 GiB a cold test build then peaks near 6 GiB per worktree.
+core. With neither `CARGO_BUILD_JOBS` nor `CARGO_MAKEFLAGS` set, the launcher
+points every build at one machine-wide jobserver
+([engine-jobserver.py](../scripts/engine-jobserver.py): half the CPUs,
+refilled when idle), so a lone build uses the machine and concurrent worktrees share
+it; do not pin `CARGO_BUILD_JOBS` in lane briefs. `MTG_ENGINE_JOBSERVER=0` falls back
+to a quarter of the CPUs per build (at least 4; a cold test build then peaks near
+6 GiB). Full gates still run through the two machine-wide gate slots.
 
 ## Bound and publish a batch
 
@@ -221,7 +226,12 @@ detached HEAD under `generated/deck-play.*` (live journals in its
 also writes `report.json` and `summary.md`.
 [rework-sweep.py](../scripts/rework-sweep.py) compares fixed rework cohorts and
 source guardrails; the [catalog contract](game-engine-catalogs.md#verb-signatures)
-owns the Stage 1 reference differential.
+owns the Stage 1 reference differential. Do not rebuild a main baseline per lane:
+`sh scripts/engine-env.sh python3 -B scripts/rework-baseline.py ensure` prints the
+shared baseline for `origin/main` (simulator, tier scan, coverage, bulk IR and source
+export, built once per commit and archive under `generated/sweep-baselines/`), and
+`rework-baseline.py build OUT` builds this checkout's candidate pair. Build the
+candidate once, at the head that will be gated.
 
 ### Paired deck experiments
 
