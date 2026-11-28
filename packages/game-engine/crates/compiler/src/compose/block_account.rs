@@ -544,6 +544,8 @@ const EVALUATED_PLAYERS: &[&str] = &[
     "owner",
 ];
 const TARGET_PLAYERS: &[&str] = &["target-opponent", "target-player"];
+/// A quoted ability a static grants.
+static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/abilities/\d+/ability$").unwrap());
 /// The kinds of an ability block.
 const ABILITY_KINDS: &[&str] = &[
     "activated",
@@ -745,6 +747,8 @@ struct Walker<'a> {
     permanent_targets: Vec<usize>,
     /// The object of a "kicked" condition.
     kicked: Option<String>,
+    /// The accounted references of quoted abilities the block grants.
+    granted: Vec<(String, Value)>,
     slots: Vec<String>,
     out: Vec<(String, Value)>,
 }
@@ -939,6 +943,7 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
         subjects: vec![],
         permanent_targets: vec![],
         kicked: None,
+        granted: vec![],
         slots: vec![],
         out: vec![],
     };
@@ -958,6 +963,7 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
     {
         return Err(no("scope:granted-ability"));
     }
+    walker.out.append(&mut walker.granted);
     let mut out = walker.out;
     out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out
@@ -1110,6 +1116,52 @@ impl Walker<'_> {
         true
     }
 
+    /// The references of a quoted ability at `path`, granted by the static
+    /// at its parent: its controller, targets, relations, bound values and
+    /// selections are scoped to the ability; "this" is the object the grant
+    /// gives it to, scoped to the grant; evaluated selections, event objects
+    /// and instruction results need no scope.
+    fn quoted(&mut self, ability: &Node, path: &str) -> Proof<()> {
+        let grant = path.strip_suffix("/ability").unwrap_or(path);
+        for mut entry in refs(ability, true, false, &[])? {
+            let inner = entry["path"].as_str().unwrap_or_default().to_owned();
+            entry.as_object_mut().map(|e| e.remove("path"));
+            // The ability's own paths, in its references and scopes, are
+            // paths of the granting block.
+            for key in ["id", "step"] {
+                if let Some(at) = entry["ref"][key].as_str() {
+                    entry["ref"][key] = json!(format!("{path}{at}"));
+                }
+            }
+            if let Some(at) = entry["scope"].as_str() {
+                entry["scope"] = json!(format!("{path}{at}"));
+                self.granted.push((format!("{path}{inner}"), entry));
+                continue;
+            }
+            let scope = match entry["ref"]["ref"].as_str() {
+                Some("source") => Some(grant),
+                Some("controller" | "target" | "bound-var") => Some(path),
+                Some("step-result")
+                    if matches!(
+                        entry["ref"]["role"].as_str(),
+                        Some("selection" | "remainder")
+                    ) =>
+                {
+                    Some(path)
+                }
+                // CR 702.21a: ward's payer is of the ward trigger's event.
+                Some("event-player") if entry["ref"]["role"] == "becomes-target" => Some(path),
+                _ if entry.get("derived").is_some() => Some(path),
+                _ => None,
+            };
+            if let Some(scope) = scope {
+                entry["scope"] = json!(scope);
+            }
+            self.granted.push((format!("{path}{inner}"), entry));
+        }
+        Ok(())
+    }
+
     fn target(&mut self, node: &Node) -> Proof<usize> {
         let Some(id) = node.str("selectionId").filter(|id| !id.is_empty()) else {
             return Err(no("target:no-selection"));
@@ -1207,6 +1259,11 @@ impl Walker<'_> {
         if node.str("condition") == Some("kicked") {
             self.kicked = Some(format!("{path}/what"));
         }
+        // CR 113.10: an ability a static grants in quotes is accounted as
+        // its own block, scoped to it.
+        if field == Some("ability") && QUOTED.is_match(path) && node.str("kind").is_some() {
+            return self.quoted(node, path);
+        }
         // CR 113.10: a nested ability has its own scope; a prevention's
         // `kind` is the damage it prevents (CR 615.1), not an ability.
         if !path.is_empty() && node.str("kind").is_some_and(|k| ABILITY_KINDS.contains(&k)) {
@@ -1263,6 +1320,10 @@ impl Walker<'_> {
         {
             you = You::Prospective;
         }
+        // CR 109.5, 614.12: the permanents a static's entry replacement
+        // applies to are filtered from its controller's view; only what
+        // happens as one enters is its entering controller's.
+        let applies_to = you;
         if node
             .str("static")
             .is_some_and(|s| ENTRY_STATICS.contains(&s))
@@ -1555,9 +1616,16 @@ impl Walker<'_> {
             if cost == "mill" || (cost == "discard" && node.str("what") == Some("hand")) {
                 self.push(format!("{path}/zone-owner"), json!({"ref": payer}));
             }
-            if cost == "tap-self" {
+            // CR 107.5, 107.6: {T} and {Q} are this object's own.
+            if matches!(cost, "tap-self" | "untap-self") {
                 self.push(format!("{path}/source"), json!({"ref": {"ref": "source"}}));
             }
+        }
+        // CR 508.1: "whenever you attack" is its controller declaring
+        // attackers.
+        if node.str("trigger") == Some("you-attack") && !node.has("who") {
+            let you = controller(you)?;
+            self.push(format!("{path}/who"), json!({"ref": you}));
         }
         let your_turn = matches!(node.str("condition"), Some("your-turn" | "not-your-turn"))
             || node.str("duration") == Some("your-next-turn");
@@ -1574,6 +1642,11 @@ impl Walker<'_> {
             self.push(format!("{path}/who"), json!({"ref": you}));
         }
         for (key, child) in fields {
+            let you = if key == "what" && node.has("static") {
+                applies_to
+            } else {
+                you
+            };
             self.walk(child, &format!("{path}/{}", esc(key)), Some(key), you)?;
         }
         // CR 400.3: "its owner's hand" names the owner of the moved object.
@@ -1653,6 +1726,11 @@ impl Walker<'_> {
         static DIRECT: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"^/effects/\d+/steps/\d+(/steps/\d+)*/[A-Za-z]+$").unwrap()
         });
+        // An instruction's own operand, also of an instruction a delayed
+        // trigger of this block makes.
+        static OPERAND: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"^(/effects/\d+/steps/\d+(/steps/\d+)*)+/[A-Za-z]+$").unwrap()
+        });
         let mut candidates: Vec<(Value, bool)> = vec![];
         for (named, at) in &self.named {
             // An object's own description ("from among them") cannot name
@@ -1713,7 +1791,7 @@ impl Walker<'_> {
                 Named::Produced {
                     moved,
                     onto_battlefield: false,
-                } if !DIRECT.is_match(path) && !moved.is_empty() => match moved.as_slice() {
+                } if !OPERAND.is_match(path) && !moved.is_empty() => match moved.as_slice() {
                     [(Named::Target(slot), _)] => (json!({"ref": "target", "slot": slot}), false),
                     _ => return Err(no("pronoun:moved-object")),
                 },
@@ -2127,6 +2205,7 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
 const FIELDS: &[&str] = &[
     "a",
     "abilities",
+    "ability",
     "abilityKind",
     "action",
     "additional",
@@ -2517,7 +2596,7 @@ const VALUES: &[(&str, &[&str])] = &[
     ("family", &["creature", "land"]),
     ("frequency", &["each-combat"]),
     ("from", &["battlefield"]),
-    ("gained", &["keyword"]),
+    ("gained", &["keyword", "quoted"]),
     ("grouping", &["one-or-more"]),
     ("inAddition", &["types"]),
     (
