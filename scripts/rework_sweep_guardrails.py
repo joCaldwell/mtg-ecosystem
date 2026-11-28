@@ -5,8 +5,46 @@ equivalence. Keep names in the receipt so a change can be reviewed in source.
 """
 from collections import defaultdict
 import hashlib
+import json
 from pathlib import Path
 import re
+
+
+def binder_guardrails(archive, trace, supported):
+    """Measure the legacy archive fields and compile routes on the same cut."""
+    fields = set()
+    independent = set()
+    with archive.open('rb') as stream:
+        next(stream)  # Verified archive header.
+        for line in stream:
+            row = json.loads(line)
+            fields.update(row.keys() & {'binding', 'bindingSha256', 'resolution', 'resolutionSha256'})
+            if trace is None or row['oracleIdentity'] not in trace:
+                continue
+            record = trace[row['oracleIdentity']]
+            if 'binder_dependent' in record:
+                if record['binder_dependent'] is False:
+                    independent.add(row['oracleIdentity'])
+                continue
+            choices = record.get('source_choices', ())
+            if not choices:
+                continue
+            # The whole-card registry emits a source choice only after it
+            # takes over composition. Grouped search can also claim just
+            # one block and bypasses the old route only as a sole spell.
+            faces = row.get('faces', ())
+            if (any(choice['family'] != 'grouped-search' for choice in choices)
+                    or (len(faces) == 1 and len(faces[0]['result']['lines']) == 1
+                        and faces[0]['result']['abilities'][0]['kind'] == 'spell'
+                        and choices[0]['block'] == 0)):
+                independent.add(row['oracleIdentity'])
+    return {
+        'binder_fields': {'count': len(fields), 'names': sorted(fields)},
+        'binder_dependent_definitions': {
+            'count': len(supported - independent) if trace is not None else None,
+            'binder_independent': sorted(independent),
+        },
+    }
 
 
 # Ignore comments and literal contents when looking for Rust declarations and braces.
@@ -82,7 +120,7 @@ def guardrails(crates):
     mirror_sites = []
     fingerprint = hashlib.sha256()
     enum_names = {'Cell', 'KeywordAbility', 'BuiltinId', 'Verb', 'DelayedEvent',
-                  'ProposedEvent', 'EventOutcome', 'Reason'}
+                  'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Reason'}
     for path in sorted(crates.glob('*/src/**/*.rs')):
         name = path.relative_to(crates).as_posix()
         raw = path.read_bytes()
@@ -157,8 +195,9 @@ def guardrails(crates):
                       'Transform', 'Transformed', 'Scry', 'Scried', 'Surveil', 'Surveilled',
                       'Hybrid', 'Mulligan', 'Monarch', 'Initiative', 'Regenerate', 'Regenerated'))
     groups = {}
-    for enum in ('Verb', 'DelayedEvent', 'ProposedEvent', 'EventOutcome', 'Reason'):
-        groups[enum] = one_enum(enums, enum, optional=enum in {'DelayedEvent', 'ProposedEvent', 'EventOutcome'})
+    optional = {'DelayedEvent', 'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction'}
+    for enum in ('Verb', 'DelayedEvent', 'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Reason'):
+        groups[enum] = one_enum(enums, enum, optional=enum in optional)
     groups['interpreter stages'] = [f'{name}::{enum}::{variant}'
                                     for enum, declarations in enums.items() if enum.endswith('Stage')
                                     for name, members in declarations for variant in members]

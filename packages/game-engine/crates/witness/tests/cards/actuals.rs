@@ -161,6 +161,9 @@ fn row(seat: PlayerId) -> SeatDelta {
         creatures_entered: 0,
         nonlands_entered: 0,
         tokens_created: 0,
+        life_gains: 0,
+        life_gained: Quantity::zero(),
+        cycles: 0,
     }
 }
 
@@ -507,6 +510,10 @@ fn reversed_treasure(mode: TraceMode) -> (Game, ActualJournal) {
             .find(|a| a.departure().is_some())
             .unwrap();
         assert_eq!(departure.origin.root, Root::Cost(CostOf::ManaAbility));
+        assert_eq!(
+            departure.facet(FacetKind::ZoneAction),
+            Some(&Facet::ZoneAction(ZoneAction::Sacrifice { player: P0 })),
+        );
         assert!(receipt.cost_events.contains(&departure.id));
         // Korvold's sacrifice trigger waits on the departure.
         assert_eq!(triggers_from(&g, korvold), 1);

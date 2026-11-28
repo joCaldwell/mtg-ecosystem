@@ -956,6 +956,7 @@ fn compose(
     }
     let proved_source = !searches.is_empty();
     let r = &card.record;
+    crate::reference_trace::record_binder_dependency();
     let mut resolution =
         resolution::Resolution::read(r.resolution.as_deref(), r.resolution_sha256.as_deref())?;
     resolution.source_blocks(searches.keys().copied());

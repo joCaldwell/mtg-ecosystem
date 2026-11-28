@@ -928,10 +928,13 @@ impl RulesTxn {
                 for event in batch.occurrences {
                     result.events.push(event.id);
                     match &event.actual {
-                        EventOutcome::LifeGained { player, amount, .. }
-                        | EventOutcome::LifeLost { player, amount, .. } => {
-                            result.players.push(*player);
-                            result.amount.as_mut().expect("life projection").add(amount);
+                        EventOutcome::LifeChanged { change } => {
+                            result.players.push(change.player);
+                            result
+                                .amount
+                                .as_mut()
+                                .expect("life projection")
+                                .add(&change.amount());
                         }
                         EventOutcome::LifeChangeProhibited { .. } => {}
                         _ => return Err("unexpected life change receipt".into()),

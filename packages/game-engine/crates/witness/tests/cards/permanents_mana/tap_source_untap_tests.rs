@@ -458,8 +458,8 @@ fn tap_source_untap_self_target_pays_then_untaps_with_only_explicit_bounded_repe
             );
         }
         if mode == TraceMode::Detailed {
-            assert_eq!(g.events().iter().filter(|e| matches!(e, Event::Committed { actual: EventOutcome::Tapped { object }, .. } if *object == source)).count(), 2);
-            assert_eq!(g.events().iter().filter(|e| matches!(e, Event::Committed { actual: EventOutcome::Untapped { object }, .. } if *object == source)).count(), 2);
+            assert_eq!(g.events().iter().filter(|e| matches!(e, Event::Committed { actual: EventOutcome::TapStatus { object, tapped: true }, .. } if *object == source)).count(), 2);
+            assert_eq!(g.events().iter().filter(|e| matches!(e, Event::Committed { actual: EventOutcome::TapStatus { object, tapped: false }, .. } if *object == source)).count(), 2);
         }
         g
     });
