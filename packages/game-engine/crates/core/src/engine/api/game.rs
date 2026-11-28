@@ -28,7 +28,6 @@ testkit_fields! {
         // Private staging scope: nested event batches share the outer rollback.
         pub(in crate::engine) in_rule_step: bool,
         // Reconstructed from the admitted program and a saved node address.
-        pub(in crate::engine) kernel_leaf: Option<Arc<kir::LeafProgram>>,
         // Derived accelerator only, never state: what the last publication read.
         pub(in crate::engine) published: Option<Arc<publish::Published>>,
         // Open only while a bounded procedure records what it publishes.
@@ -168,12 +167,12 @@ impl RulesTxn {
                 retained_auxiliary_charge: 0,
                 typed_fault: None,
                 match_state: prepared
-                    .match_config
-                    .as_ref()
-                    .map(|config| {
+                    .match_start()
+                    .map(|(seed, starting_player)| {
                         MatchState::new(
-                            config,
-                            opening_library_sizes[config.starting_player.0 as usize],
+                            seed,
+                            starting_player,
+                            opening_library_sizes[starting_player.0 as usize],
                         )
                     })
                     .or_else(|| prepared.config.initial.seed.map(MatchState::scenario)),
@@ -184,7 +183,7 @@ impl RulesTxn {
                 resolution_triggers: Shared::default(),
                 resolution_trigger_clock: Default::default(),
                 next_trigger_id: 0,
-                libraries: prepared.config.initial_libraries().into(),
+                libraries: prepared.config.initial.libraries.clone().into(),
                 combat: vec![],
                 combat_declared: false,
                 combat_defenders: vec![],
@@ -260,19 +259,13 @@ impl RulesTxn {
             state_token: Arc::new(()),
             priority_cache: Default::default(),
             in_rule_step: false,
-            kernel_leaf: None,
             actual_journal: None,
             prospective_entry: None,
             replacement_answers: Arc::new([]),
             quantity_log: vec![],
             published: None,
         };
-        if let Some(starting) = game
-            .prepared
-            .match_config
-            .as_ref()
-            .map(|config| config.starting_player)
-        {
+        if let Some((_, starting)) = game.prepared.match_start() {
             let rules = game.rules_mut();
             rules.active = Some(starting);
             rules.turn_owner = starting;
@@ -298,7 +291,6 @@ impl RulesTxn {
             state_token: Arc::new(()),
             priority_cache: Default::default(),
             in_rule_step: false,
-            kernel_leaf: self.kernel_leaf.clone(),
             published: self.published.clone(),
             actual_journal: self.actual_journal.clone(),
             prospective_entry: self.prospective_entry.clone(),
@@ -312,9 +304,6 @@ impl RulesTxn {
     }
     pub fn state_digest(&self) -> Result<String, String> {
         state_digest::state_digest(&self.state)
-    }
-    pub fn events(&self) -> &[Event] {
-        self.trace.events.as_slice()
     }
     pub fn config(&self) -> &ScenarioConfig {
         self.prepared.config()

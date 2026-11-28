@@ -61,6 +61,10 @@ impl From<bool> for Tri {
 pub trait ObjectFacts {
     fn zone(&self) -> Zone;
     fn owner(&self) -> Option<PlayerId>;
+    /// CR 903.3: whether the card was designated for this player's deck.
+    fn commander_for(&self, _player: PlayerId) -> Tri {
+        Tri::Unknown
+    }
     fn controller(&self) -> PlayerId;
     fn phased_out(&self) -> bool;
     fn tapped(&self) -> bool;
@@ -293,6 +297,8 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
         Atom::Color { color } => known(object.current(), |c| c.colors.contains(color)),
         Atom::NotColor { color } => known(object.current(), |c| !c.colors.contains(color)),
         Atom::ControlledBy { player } => controlled_by(object, you, player),
+        Atom::CommanderOf { player } if player.is_you() => object.commander_for(you),
+        Atom::CommanderOf { .. } => Tri::Unknown,
         Atom::OwnedBy { player } => match (object.owner(), player) {
             (
                 Some(owner),

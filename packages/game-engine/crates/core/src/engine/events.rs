@@ -2089,21 +2089,6 @@ impl RulesTxn {
         };
         let counter_changes =
             self.committed_counter_changes(prior, &id, cause, proposed, &actual)?;
-        // Keep the pre-existing native flat trace as a compatibility view.
-        let event = match proposed {
-            ProposedEvent::LeaveGame {
-                object,
-                departing_owner,
-            } => Event::ObjectLeftGame {
-                object: *object,
-                owner: *departing_owner,
-            },
-            _ => Event::Committed {
-                proposed: proposed.clone(),
-                actual: actual.clone(),
-            },
-        };
-        self.record_event(event)?;
         out.push(OccurrenceResult {
             id,
             before,

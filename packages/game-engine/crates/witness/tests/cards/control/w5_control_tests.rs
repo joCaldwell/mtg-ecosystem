@@ -403,7 +403,7 @@ fn thirst_for_knowledge_offers_artifact_or_two_unrestricted_discards() {
             (offer.player, &offer.reason),
             (PlayerId(0), &Reason::OptionalEffect)
         );
-        checked(&g);
+        assert_recoverable((&g).into());
         let choice = if pay {
             Candidate::Object {
                 object: Driver::object(&g, 4),
@@ -440,6 +440,7 @@ fn thirst_for_knowledge_offers_artifact_or_two_unrestricted_discards() {
         }
         settle(&mut g);
         assert_eq!(hand(&g, 0), if pay { 3 } else { 2 });
+        assert_recoverable((&g).into());
     }
 }
 
@@ -644,4 +645,73 @@ fn emeria_angel_optional_creation() {
     );
     assert!(game.state.rules.tokens.is_empty());
     checked(&game);
+}
+
+#[test]
+fn alpharael_offers_only_the_filtered_discard_or_decline() {
+    const ALPHARAEL: &str = include_str!(concat!(
+        "../../../../../tests/fixtures/phase1-r5/",
+        "e4be4071-7910-460f-90f3-6c4d8cc9db65.json"
+    ));
+    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, ALPHARAEL);
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("Alpharael did not lower: {result:?}");
+    };
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog.definitions.push(*definition);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    for has_artifact in [false, true] {
+        let setup = Board::new(catalog.clone(), "alpharael-discard")
+            .step(TurnStep::PrecombatMain)
+            .seats(2)
+            .permanent_or_hand("Alpharael, Dreaming Acolyte", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand(
+                if has_artifact {
+                    "Darksteel Relic"
+                } else {
+                    "Forest"
+                },
+                0,
+                0,
+                true,
+            );
+        let mut game = Game::new(setup.libraries("Forest", 4).prepare());
+        Driver::cast(&mut game, CardId(0));
+        Driver::pay(&mut game, &[1, 2, 3]);
+        let offer = next_choice(&mut game);
+        assert_eq!(offer.reason, Reason::OptionalEffect);
+        let decline = Candidate::Flag {
+            flag: Flag::Decline,
+        };
+        let artifact = Candidate::Object {
+            object: Driver::object(&game, 4),
+        };
+        assert!(offer.index(&decline).is_some());
+        assert_eq!(offer.index(&artifact).is_some(), has_artifact);
+        assert_eq!(offer.candidates.len(), if has_artifact { 2 } else { 1 });
+        assert_recoverable((&game).into());
+        let choice = if has_artifact { &artifact } else { &decline };
+        game.respond(offer.player, offer.id, offer.pick_one(choice).unwrap())
+            .unwrap();
+        if !has_artifact {
+            let discard = next_choice(&mut game);
+            assert_ne!(discard.reason, Reason::OptionalEffect);
+            game.respond(
+                discard.player,
+                discard.id,
+                Answer::Pick {
+                    picks: vec![vec![0, 1]],
+                },
+            )
+            .unwrap();
+        }
+        settle(&mut game);
+        assert_eq!(hand(&game, 0), if has_artifact { 2 } else { 1 });
+        assert_recoverable((&game).into());
+    }
 }

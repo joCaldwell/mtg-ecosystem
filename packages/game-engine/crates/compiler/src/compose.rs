@@ -1585,7 +1585,7 @@ fn compose_face(
                         );
                     }
                     let program = definition.spell.as_mut().expect("spell program");
-                    if !steps::sacrifice_return(&effects, &site, program, &mut slots, label)?
+                    if !steps::declared_sacrifice_result(&effects, program, &mut slots, label)?
                         && !steps::declared_shuffle(&effects, &site, program, &mut slots, label)?
                     {
                         let peeled = control::peel(&effects)?;
@@ -1771,7 +1771,7 @@ fn compose_face(
                         if spell_kind
                             || restriction.is_some()
                             || !cost_changes.is_empty()
-                            || kir::mana_ability_cells(&definition, &mana).is_err()
+                            || kir::mana_ability_tiers(&mana).is_err()
                         {
                             return Err(conditional_mana::reject());
                         }

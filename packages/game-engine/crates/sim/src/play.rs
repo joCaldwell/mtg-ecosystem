@@ -151,18 +151,8 @@ pub fn run(
         if let Some(sink) = sink.as_deref_mut() {
             let mut result = Ok(());
             game.drain_trace(&mut |record| {
-                if let mtg_core::EvidenceRecord::Event { event } = &record.record
-                    && let mtg_core::Event::Committed {
-                        actual:
-                            mtg_core::EventFacts {
-                                player: Some(player),
-                                loss: Some(reason),
-                                ..
-                            },
-                        ..
-                    } = event.as_ref()
-                {
-                    stream_losses.push((*player, *reason));
+                if let mtg_core::EvidenceRecord::Batch { batch } = &record.record {
+                    stream_losses.extend(batch_losses(batch));
                 }
                 if result.is_ok() {
                     result = sink.record(record);
@@ -391,7 +381,7 @@ fn verify_replay(
     }
     let mut remaining = 4usize;
     let mut survivor_counts = vec![4];
-    for event in g.events() {
+    for event in g.trace().diagnostics() {
         if let mtg_core::Event::PlayersLost { losses } = event {
             remaining = remaining
                 .checked_sub(losses.len())
@@ -430,23 +420,16 @@ fn verify_terminal_result(game: &Game, e: &Evidence) -> Result<(), String> {
     Ok(())
 }
 fn losses(game: &Game) -> Vec<(PlayerId, mtg_core::PlayerLossReason)> {
-    // Detailed events contain each actual loss once. Batch trace records repeat
-    // those outcomes as transaction proofs and must not be counted again.
-    game.events()
+    game.trace().batches().flat_map(batch_losses).collect()
+}
+
+fn batch_losses(
+    batch: &mtg_core::CommittedBatch,
+) -> impl Iterator<Item = (PlayerId, mtg_core::PlayerLossReason)> {
+    batch
+        .occurrences
         .iter()
-        .filter_map(|event| match event {
-            mtg_core::Event::Committed {
-                actual:
-                    mtg_core::EventFacts {
-                        player: Some(player),
-                        loss: Some(reason),
-                        ..
-                    },
-                ..
-            } => Some((*player, *reason)),
-            _ => None,
-        })
-        .collect()
+        .filter_map(|occurrence| Some((occurrence.actual.player?, occurrence.actual.loss?)))
 }
 // Only newline-delimited, typed host records are executable. This is a recovery
 // format, never a player-facing observation or a general state import.

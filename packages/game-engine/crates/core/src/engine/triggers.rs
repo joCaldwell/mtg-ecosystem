@@ -1,3 +1,5 @@
+//! Event witnesses identify what happened. The trigger invocation's event
+//! binding owns the captured object, its frozen facts and its seat handles.
 use super::*;
 use crate::query::{self, ObjectFacts, Tri};
 use mtg_contracts::kir::{self, Atom, EventPattern, PlayerExpr, Pred, Ref};
@@ -258,15 +260,6 @@ testkit_fields! {
         pub(crate) target_facts: Vec<ObjectBefore>,
     }
 }
-/// The event subject's resolving binding (CR 400.7, 608.2h).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ObservedObject {
-    controller_at_match: PlayerId,
-    pub(super) last_known: Box<ObjectBefore>,
-    pub(super) handles: Vec<publish::StoredObjectHandle>,
-}
-
 /// The occurrence's player and object facts as the ability triggered.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -279,6 +272,9 @@ pub struct EventBinding {
     pub(super) amount: Option<Quantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) last_known: Option<Box<ObjectBefore>>,
+    /// Per-seat handles for a public event object used by the resolving body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) object_handles: Vec<publish::StoredObjectHandle>,
 }
 
 impl EventBinding {
@@ -333,6 +329,25 @@ impl EventBinding {
             }
             game.validate_fact_identity(facts)?;
         }
+        if !self.object_handles.is_empty()
+            && (self.object_handles.len() != 4
+                || self.object.as_ref().is_none_or(|facts| {
+                    Some(facts.object) != witness.subject()
+                        || facts.zone != Zone::Battlefield
+                        || !game
+                            .state
+                            .rules
+                            .original_seating
+                            .contains(&facts.controller)
+                        || !game
+                            .state
+                            .rules
+                            .original_seating
+                            .contains(&facts.default_controller)
+                }))
+        {
+            return Err("invalid event object handles".into());
+        }
         Ok(())
     }
 }
@@ -352,8 +367,6 @@ pub enum TriggerEventWitness {
     Entered {
         movement: Option<MoveOutcome>,
         entrant: Box<ObjectBefore>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        binding: Option<ObservedObject>,
     },
     /// Immutable damage-time facts, independent of departure-refreshed source
     /// LKI. The transaction identifies the original frozen damage group.
@@ -368,8 +381,6 @@ pub enum TriggerEventWitness {
     },
     CreatureAttacked {
         attacker: Box<ObjectBefore>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        binding: Option<ObservedObject>,
         defender_player_id: PlayerId,
         /// CR 506.5: the only creature declared as an attacker.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -450,10 +461,6 @@ pub enum TriggerEventWitness {
         attacker: Box<ObjectBefore>,
         blocker: Box<ObjectBefore>,
         controller_at_match: PlayerId,
-        /// CR 702.25a, 603.10: the blocker an effect names ("the blocking
-        /// creature"), bound when the ability triggers.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        binding: Option<ObservedObject>,
     },
     /// CR 120.3, 603.2c: a permanent dealt positive damage by one
     /// simultaneous damage event, as it was when the damage was dealt.
@@ -474,8 +481,9 @@ pub enum TriggerEventWitness {
     SpellCast {
         cast: Box<CastOccurrence>,
     },
-    Moved {
-        movement: MoveOutcome,
+    ZoneChange {
+        member: EventId,
+        change: MoveOutcome,
     },
     TokenEntered {
         object: ObjectId,
@@ -504,35 +512,11 @@ pub enum TriggerEventWitness {
     },
 }
 impl TriggerEventWitness {
-    pub(super) fn observed_object(&self) -> Option<&ObservedObject> {
-        match self {
-            Self::Entered { binding, .. }
-            | Self::CreatureAttacked { binding, .. }
-            | Self::BlockedByCreature { binding, .. } => binding.as_ref(),
-            _ => None,
-        }
-    }
-
-    pub(super) fn refresh_observed_object(&mut self, facts: &ObjectBefore) {
-        match self {
-            Self::Entered { binding, .. }
-            | Self::CreatureAttacked { binding, .. }
-            | Self::BlockedByCreature { binding, .. } => {
-                if let Some(binding) = binding
-                    && binding.last_known.object == facts.object
-                {
-                    *binding.last_known = facts.clone();
-                }
-            }
-            _ => {}
-        }
-    }
-
     pub fn subject(&self) -> Option<ObjectId> {
         match self {
             Self::Entered { entrant, .. } => Some(entrant.object),
             Self::BecameTarget { target, .. } => Some(target.object),
-            Self::Moved { movement: m } => Some(if m.destination == Zone::Battlefield {
+            Self::ZoneChange { change: m, .. } => Some(if m.destination == Zone::Battlefield {
                 m.successor
             } else {
                 m.previous
@@ -569,7 +553,7 @@ impl TriggerEventWitness {
         match self {
             Self::SpellCast { cast } => Some(cast.spell.object),
             Self::Discarded { movement, .. } => Some(movement.successor),
-            Self::Moved { movement } if !self.looks_back() => Some(movement.successor),
+            Self::ZoneChange { change, .. } if !self.looks_back() => Some(change.successor),
             _ => self.subject(),
         }
     }
@@ -639,16 +623,16 @@ impl TriggerEventWitness {
         self.leaves() || matches!(self, Self::Sacrificed { .. })
     }
     /// CR 603.6c: a zone change or a phased-in permanent leaving the game.
-    fn leaves(&self) -> bool {
+    pub(super) fn leaves(&self) -> bool {
         matches!(self, Self::PermanentLeftGame { .. })
-            || matches!(self, Self::Moved { movement: m } if m.from == Zone::Battlefield && m.destination != Zone::Battlefield)
+            || matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && m.destination != Zone::Battlefield)
     }
     fn dies(&self) -> bool {
-        matches!(self, Self::Moved { movement: m } if m.from == Zone::Battlefield && matches!(m.destination, Zone::Graveyard { .. }))
+        matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && matches!(m.destination, Zone::Graveyard { .. }))
     }
     fn enters(&self) -> bool {
         matches!(self, Self::TokenEntered { .. } | Self::Entered { .. })
-            || matches!(self, Self::Moved { movement: m } if m.destination == Zone::Battlefield && m.from != Zone::Battlefield)
+            || matches!(self, Self::ZoneChange { change: m, .. } if m.destination == Zone::Battlefield && m.from != Zone::Battlefield)
     }
 
     // CR 603.2c: the audited mixed alternatives cannot describe the same
@@ -868,9 +852,8 @@ pub(crate) fn binds_death_controller(ability: &TriggeredAbility) -> bool {
     *ability.condition.pattern() == EventPattern::opponent_creature_dies()
 }
 
-/// The entry evidence of an entering permanent whose characteristics a
-/// pattern read (CR 603.6a, 603.10).
-fn binds_legacy_observed_object(ability: &TriggeredAbility) -> bool {
+/// A resolving modifier can name a public object from the event (CR 603.10).
+fn captures_event_object_handles(ability: &TriggeredAbility) -> bool {
     ability.programs().any(|program| {
         program.instructions.iter().any(|i| {
             matches!(
@@ -887,10 +870,12 @@ fn binds_legacy_observed_object(ability: &TriggeredAbility) -> bool {
 }
 
 impl TriggerEventWitness {
-    pub(super) fn permanent_count_opponent(&self) -> Option<PlayerId> {
-        match self {
-            Self::Entered { entrant, .. } => Some(entrant.controller),
-            Self::StepBegan { active, .. } => *active,
+    pub(super) fn comparison_player(&self, role: kir::EventPlayerRole) -> Option<PlayerId> {
+        match (self, role) {
+            (Self::Entered { entrant, .. }, kir::EventPlayerRole::ControllerOfEventObject) => {
+                Some(entrant.controller)
+            }
+            (Self::StepBegan { active, .. }, kir::EventPlayerRole::ActivePlayer) => *active,
             _ => None,
         }
     }
@@ -922,15 +907,6 @@ impl StackKind {
             _ => Err("event binding outside a triggered invocation".into()),
         }
     }
-
-    pub(super) fn observed_object(&self) -> Result<&ObservedObject, String> {
-        match self {
-            Self::Triggered { witness, .. } => witness
-                .observed_object()
-                .ok_or("missing event object binding".into()),
-            _ => Err("event object outside a triggered invocation".into()),
-        }
-    }
 }
 
 fn entry_witness(
@@ -938,14 +914,13 @@ fn entry_witness(
     witness: &TriggerEventWitness,
 ) -> Result<TriggerEventWitness, String> {
     let movement = match witness {
-        TriggerEventWitness::Moved { movement } => Some(movement.clone()),
+        TriggerEventWitness::ZoneChange { change, .. } => Some(change.clone()),
         TriggerEventWitness::TokenEntered { .. } => None,
         _ => return Err("missing actual entry movement".into()),
     };
     Ok(TriggerEventWitness::Entered {
         movement,
         entrant: Box::new(entrant.clone()),
-        binding: None,
     })
 }
 
@@ -1006,16 +981,16 @@ impl RulesTxn {
     /// The witness a creation, entry or movement member offers matching:
     /// a zone change, a token entering without a move, or a permanent
     /// leaving the game (CR 603.6a, 603.6c, 111.13).
-    fn actual_witness(actual: &Actual) -> Option<TriggerEventWitness> {
-        if let Some(movement) = actual.movement() {
-            return Some(TriggerEventWitness::Moved { movement });
-        }
+    pub(super) fn actual_witness(actual: &Actual) -> Option<TriggerEventWitness> {
         match actual.facet(FacetKind::Moved) {
-            Some(Facet::Moved {
+            Some(Facet::Moved { change, .. }) => Some(TriggerEventWitness::ZoneChange {
+                member: actual.id.clone(),
+                change: change.clone(),
+            }),
+            Some(Facet::LeftGame {
                 object,
                 prior: Some(_),
-                from: Zone::Battlefield,
-                to: Destination::LeftGame { owner },
+                owner,
                 ..
             }) => Some(TriggerEventWitness::PermanentLeftGame {
                 object: *object,
@@ -1116,7 +1091,6 @@ impl RulesTxn {
                         }
                         witnesses.push(TriggerEventWitness::CreatureAttacked {
                             attacker: Box::new(prior),
-                            binding: None,
                             defender_player_id: *defender,
                             // CR 506.5: only the declaration's sole attacker.
                             alone: attacks.len() == 1,
@@ -1240,7 +1214,6 @@ impl RulesTxn {
                         controller_at_match: a.controller,
                         attacker: a,
                         blocker: b,
-                        binding: None,
                     });
                     if blockers.insert(*blocker) {
                         let facts = before.object_before(*blocker)?;
@@ -1322,7 +1295,10 @@ impl RulesTxn {
                         };
                         witnesses.push(TriggerEventWitness::Discarded {
                             player: *player,
-                            movement: member.movement().ok_or("missing discard movement")?,
+                            movement: member
+                                .zone_change()
+                                .ok_or("missing discard movement")?
+                                .clone(),
                             controller_at_match: *player,
                             cycled: *cycled,
                             card: None,
@@ -1573,7 +1549,7 @@ impl RulesTxn {
                         enters && {
                             let subject = subject.ok_or("missing entrant identity")?;
                             if pred.reads_characteristics()
-                                || binds_legacy_observed_object(definition)
+                                || captures_event_object_handles(definition)
                             {
                                 if entry_facts.is_none() {
                                     entry_facts = Some(observers.object_before(subject)?);
@@ -1948,6 +1924,7 @@ impl RulesTxn {
                             player: witness.binding_player(),
                             amount: witness.event_amount().cloned(),
                             last_known: None,
+                            object_handles: vec![],
                             object: damage_match_source
                                 .as_deref()
                                 .or_else(|| witness.bound_facts())
@@ -1962,12 +1939,6 @@ impl RulesTxn {
                                 .map(Box::new),
                         });
                     }
-                    let observed = if binds_legacy_observed_object(definition) {
-                        let object = subject.ok_or("missing bound event object")?;
-                        Some(observers.object_before(object)?)
-                    } else {
-                        None
-                    };
                     let intervening = choices::intervening(definition)?;
                     matched.push((
                         if binds_death_controller(definition) {
@@ -2011,7 +1982,7 @@ impl RulesTxn {
                             })
                             .transpose()?,
                         matched_witness,
-                        observed,
+                        captures_event_object_handles(definition),
                         use_key,
                     ));
                 }
@@ -2031,8 +2002,8 @@ impl RulesTxn {
             source_facts,
             ability,
             match_condition,
-            mut witness,
-            observed,
+            witness,
+            capture_handles,
             use_key,
         ) in matched
         {
@@ -2056,18 +2027,25 @@ impl RulesTxn {
             {
                 return Err("trigger limit already used".into());
             }
-            if let Some(facts) = observed {
-                let binding = match &mut witness {
-                    TriggerEventWitness::Entered { binding, .. }
-                    | TriggerEventWitness::CreatureAttacked { binding, .. }
-                    | TriggerEventWitness::BlockedByCreature { binding, .. } => binding,
-                    _ => return Err("bound event object has no typed witness".into()),
-                };
-                *binding = Some(ObservedObject {
-                    controller_at_match: source_facts.controller,
-                    handles: self.capture_trigger_source_handles(facts.object)?,
-                    last_known: Box::new(facts),
-                });
+            let mut binding = event_binding
+                .clone()
+                .ok_or("missing collected event binding")?;
+            if capture_handles {
+                let facts = binding
+                    .object
+                    .as_ref()
+                    .filter(|facts| facts.zone == Zone::Battlefield)
+                    .ok_or("missing public event object binding")?;
+                if !matches!(
+                    witness,
+                    TriggerEventWitness::Entered { .. }
+                        | TriggerEventWitness::CreatureAttacked { .. }
+                        | TriggerEventWitness::BlockedByCreature { .. }
+                ) || Some(facts.object) != witness.subject()
+                {
+                    return Err("bound event object has no typed witness".into());
+                }
+                binding.object_handles = self.capture_trigger_source_handles(facts.object)?;
             }
             self.enqueue_trigger(
                 ability,
@@ -2075,13 +2053,7 @@ impl RulesTxn {
                 source_facts,
                 death_controller,
                 match_condition,
-                (
-                    event.clone(),
-                    witness,
-                    event_binding
-                        .clone()
-                        .ok_or("missing collected event binding")?,
-                ),
+                (event.clone(), witness, binding),
             )?;
         }
         self.check_history_capacity()?;
@@ -2212,6 +2184,7 @@ impl RulesTxn {
             player: witness.binding_player(),
             amount: witness.event_amount().cloned(),
             last_known: None,
+            object_handles: vec![],
             object: witness
                 .bound_facts()
                 .cloned()
@@ -2716,7 +2689,7 @@ impl RulesTxn {
                             || controller != fact.owner))
                     || (!graveyard && fact.zone != Zone::Battlefield)
                     || (*definition.condition.pattern() == EventPattern::self_enters()
-                        && !binds_legacy_observed_object(&definition)
+                        && !captures_event_object_handles(&definition)
                         && fact.controller != controller)
             })
             || handles.len() != 4
@@ -2813,8 +2786,9 @@ impl RulesTxn {
         ability: EffectiveTriggerAbility,
         controller: PlayerId,
         death_controller: Option<PlayerId>,
-        witness: &TriggerEventWitness,
+        evidence: (&TriggerEventWitness, bool),
     ) -> Result<(), String> {
+        let (witness, has_object_handles) = evidence;
         let definition = self.effective_trigger(source, face, ability)?;
         let pattern = witness
             .branch(definition.condition.pattern())
@@ -2851,37 +2825,17 @@ impl RulesTxn {
         };
         // CR 603.10a: exactly the reviewed opponent-death row freezes the
         // dying creature's controller, pending or on the stack alike.
-        let binds_object = binds_legacy_observed_object(&definition);
-        match witness.observed_object() {
-            Some(binding) if binds_object => {
-                let facts = &binding.last_known;
-                if Some(facts.object) != witness.subject()
-                    || binding.controller_at_match != controller
-                    || facts.zone != Zone::Battlefield
-                    || !self
-                        .state
-                        .rules
-                        .original_seating
-                        .contains(&facts.controller)
-                    || !self
-                        .state
-                        .rules
-                        .original_seating
-                        .contains(&facts.default_controller)
-                    || binding.handles.len() != 4
-                    || self
-                        .state
-                        .rules
-                        .cards
-                        .get(&facts.object.card)
-                        .is_none_or(|card| card.owner != facts.owner)
-                {
-                    return Err("snapshot event object binding invariant".into());
-                }
-                self.validate_fact_identity(facts)?;
-            }
-            None if !binds_object => {}
-            _ => return Err("snapshot missing or unexpected event object binding".into()),
+        let binds_object = captures_event_object_handles(&definition);
+        if binds_object != has_object_handles
+            || (binds_object
+                && !matches!(
+                    witness,
+                    TriggerEventWitness::Entered { .. }
+                        | TriggerEventWitness::CreatureAttacked { .. }
+                        | TriggerEventWitness::BlockedByCreature { .. }
+                ))
+        {
+            return Err("snapshot event object handles invariant".into());
         }
         let binds = binds_death_controller(&definition);
         if death_controller.is_some() != binds
@@ -3409,7 +3363,7 @@ impl RulesTxn {
                             && holds(pred, Some(&frozen(entrant)), controller, entrant.object,
                                 &identity(entrant.object)))
             }
-            TriggerEventWitness::Moved { movement: m } => {
+            TriggerEventWitness::ZoneChange { change: m, .. } => {
                 let subject = if witness.enters() {
                     m.successor
                 } else {
@@ -3484,9 +3438,11 @@ impl RulesTxn {
                             && self.stack_entry_complete(entry)
                     })
             }
-            (TriggerOccurrenceId::Batch(id), TriggerEventWitness::LorePlaced { member, .. }) => {
-                member.occurrence == *id && id.batch < self.state.rules.next_batch_id
-            }
+            (
+                TriggerOccurrenceId::Batch(id),
+                TriggerEventWitness::LorePlaced { member, .. }
+                | TriggerEventWitness::ZoneChange { member, .. },
+            ) => member.occurrence == *id && id.batch < self.state.rules.next_batch_id,
             (TriggerOccurrenceId::Batch(id), w) => {
                 !matches!(
                     w,
@@ -3589,8 +3545,8 @@ impl RulesTxn {
                 event,
                 witness,
             )?;
-            if entry.death_controller.is_some() {
-                return Err("resolution trigger has death controller".into());
+            if entry.death_controller.is_some() || !binding.object_handles.is_empty() {
+                return Err("resolution trigger has intrinsic event facts".into());
             }
         } else {
             self.validate_trigger_witness(
@@ -3599,7 +3555,7 @@ impl RulesTxn {
                 *ability,
                 entry.controller,
                 entry.death_controller,
-                witness,
+                (witness, !binding.object_handles.is_empty()),
             )?;
         }
         if trigger_id.0 >= self.state.rules.next_trigger_id
@@ -3676,8 +3632,9 @@ impl RulesTxn {
                     &trigger.event,
                     &trigger.witness,
                 )?;
-                if trigger.death_controller.is_some() {
-                    return Err("resolution trigger has death controller".into());
+                if trigger.death_controller.is_some() || !trigger.binding.object_handles.is_empty()
+                {
+                    return Err("resolution trigger has intrinsic event facts".into());
                 }
             } else {
                 self.validate_trigger_witness(
@@ -3686,7 +3643,7 @@ impl RulesTxn {
                     trigger.ability,
                     trigger.controller,
                     trigger.death_controller,
-                    &trigger.witness,
+                    (&trigger.witness, !trigger.binding.object_handles.is_empty()),
                 )?;
             }
             Self::validate_trigger_occurrence(

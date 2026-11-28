@@ -6,8 +6,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{
-    Atom, AttachmentKind, Cell, Change, ExecutionTier, Pred, Scope, StaticEffect, definition_cells,
-    definition_tiers,
+    Atom, AttachmentKind, Change, ExecutionTier, Pred, Scope, StaticEffect, definition_tiers,
 };
 use mtg_contracts::{ManaProduction, strict_read};
 use mtg_core::ManaAbilityIdentity;
@@ -160,11 +159,6 @@ fn quoted_mana_grants_lower_with_distinct_recipients() {
     for name in ["Chromatic Lantern", "Gemhide Sliver", "Abundant Growth"] {
         let d = find(name);
         assert!(d.capabilities.contains(&Capability::GrantedManaAbilitiesV1));
-        assert!(
-            definition_cells(d)
-                .unwrap()
-                .contains(&Cell::ManaAbilitySelection)
-        );
         assert!(
             !definition_tiers(d)
                 .unwrap()

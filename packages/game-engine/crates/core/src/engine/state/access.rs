@@ -123,18 +123,6 @@ impl RulesTxn {
         &'a self,
         stack: &'a StackInstance,
     ) -> Result<&'a SpellProgram, RuleError> {
-        if let Some(leaf) = &self.kernel_leaf
-            && leaf.invocation == stack.id
-        {
-            return Ok(&leaf.program);
-        }
-        self.original_program_for(stack)
-    }
-
-    pub(in crate::engine) fn original_program_for(
-        &self,
-        stack: &StackInstance,
-    ) -> Result<&SpellProgram, RuleError> {
         let definition = self.stack_definition(stack)?;
         match &stack.kind {
             StackKind::Spell => {

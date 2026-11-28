@@ -168,7 +168,7 @@ class VecEnv:
         Raises:
             RuntimeError: a ``Batch`` lease is alive; no successful ``reset``;
                 a wrong length; a masked action (the message names the first
-                such index, and that game's ``info[:, 0]`` count increments);
+                such index and increments its active episode's rejected count);
                 or a game fault. Lease, length and mask errors leave every game
                 at its previous decision.
             TypeError: ``actions`` is not a one-dimensional int32 array.
@@ -229,7 +229,9 @@ class Batch:
 
     Episodes: when ``done[i] == 1``, row ``i`` already holds the next
     episode's opening decision with the finished episode's ``reward`` and
-    ``info``. ``reward`` is +1 for the winner and -1 for the other seats, and
+    ``info``. A rejected action at that opening decision is counted in the
+    next episode and reported on its next published row. ``reward`` is +1
+    for the winner and -1 for the other seats, and
     zero for a draw, a censored episode and every non-terminal row. ``info``
     columns count, per episode: 0 rejected masked actions, 1 cast reversals,
     2 censor class (0 natural outcome or live episode, 1 work, turn or

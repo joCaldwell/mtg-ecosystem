@@ -42,7 +42,7 @@ fn policy_answer(g: &mut Game, strategy: &mut Strategy<'_>, d: &Decision<Rules>)
 /// and the policy announces only the one opposing creature.
 #[test]
 fn the_policy_caps_exact_x_at_the_targets_it_would_choose() {
-    let mut b = board(&[(DREGS_OF_SORROW, &[Cell::RemoveTargetGroup], Tiers::EXECUTES)])
+    let mut b = board(&[(DREGS_OF_SORROW, Tiers::EXECUTES)])
         .permanent_or_hand("Dregs of Sorrow", 0, 0, true)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false);
@@ -88,12 +88,12 @@ fn the_policy_caps_exact_x_at_the_targets_it_would_choose() {
 #[test]
 fn the_policy_announces_the_mana_value_its_graveyard_target_needs() {
     for (lands, x, offset) in [(3, 2, 1), (7, 6, 2)] {
-        let mut b = board(&[(
-            STIR_THE_GRAVE,
-            &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-            Tiers::EXECUTES,
-        )])
-        .permanent_or_hand("Stir the Grave", 0, 0, true);
+        let mut b = board(&[(STIR_THE_GRAVE, Tiers::EXECUTES)]).permanent_or_hand(
+            "Stir the Grave",
+            0,
+            0,
+            true,
+        );
         for _ in 0..lands {
             b = b.permanent_or_hand("Swamp", 0, 0, false);
         }
@@ -145,7 +145,7 @@ fn the_policy_announces_the_mana_value_its_graveyard_target_needs() {
 /// policy answering a rules minimum above its own plan raises X to it.
 #[test]
 fn the_policy_answers_zero_targets_and_the_rules_minimum_x() {
-    let prepared = board(&[(BY_FORCE, &[Cell::RemoveTargetGroup], Tiers::EXECUTES)])
+    let prepared = board(&[(BY_FORCE, Tiers::EXECUTES)])
         .permanent_or_hand("By Force", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Sol Ring", 1, 1, false)
@@ -170,7 +170,7 @@ fn the_policy_answers_zero_targets_and_the_rules_minimum_x() {
     assert_eq!(zone(&g, 2), Zone::Battlefield);
 
     // One Swamp funds no X above 1, yet the graveyard sets the minimum at 2.
-    let prepared = board(&[(STIR_THE_GRAVE, &[], Tiers::EXECUTES)])
+    let prepared = board(&[(STIR_THE_GRAVE, Tiers::EXECUTES)])
         .permanent_or_hand("Stir the Grave", 0, 0, true)
         .permanent_or_hand("Swamp", 0, 0, false)
         .card(

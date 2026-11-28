@@ -9,7 +9,7 @@
 //! trip; every finished resolution replays from its journal.
 //! Pinned CR 110.2, 115.10, 400.7, 402.3, 404.2, 608.2c-d, 614.1c, 903.9b:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Cell, Tiers, definition_cells, definition_tiers};
+use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -40,23 +40,15 @@ const BREEDING_POOL: &str = record!("20283c4a-f1f0-42f0-bc08-6da87474426b");
 const SEED: [u8; 32] = [11; 32];
 
 /// A seeded two-seat main-phase board whose catalog adds `cards`, each
-/// compiled from frozen source to `Executes` and occupying the named cells.
-fn board(cards: &[(&str, &[Cell])]) -> Board {
+/// compiled from frozen source and qualified to `Executes`.
+fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &(raw, cells) in cards {
+    for &raw in cards {
         let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen resolution move witness failed: {result:?}");
         };
         assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        let occupied = definition_cells(&definition).unwrap();
-        for cell in cells {
-            assert!(
-                occupied.contains(cell),
-                "{} lacks {cell:?}: {occupied:?}",
-                definition.name
-            );
-        }
         catalog.definitions.push(*definition);
     }
     catalog
@@ -176,18 +168,15 @@ const GRAVEYARD: Zone = Zone::Graveyard { owner: PlayerId(0) };
 
 /// Growth Spiral with seat 0's hand card 3 named `hidden`; card 5 is drawn.
 fn growth_spiral(hidden: &str) -> Game {
-    let prepared = board(&[
-        (GROWTH_SPIRAL, &[Cell::ChooseHandCards]),
-        (BREEDING_POOL, &[]),
-    ])
-    .permanent_or_hand("Growth Spiral", 0, 0, true)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand(hidden, 0, 0, true)
-    .permanent_or_hand("Grizzly Bears", 0, 0, true)
-    .library_card("Grizzly Bears", 0)
-    .library_card("Island", 1)
-    .prepare();
+    let prepared = board(&[GROWTH_SPIRAL, BREEDING_POOL])
+        .permanent_or_hand("Growth Spiral", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand(hidden, 0, 0, true)
+        .permanent_or_hand("Grizzly Bears", 0, 0, true)
+        .library_card("Grizzly Bears", 0)
+        .library_card("Island", 1)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2]);
@@ -281,7 +270,7 @@ fn hand_choice_rejects_a_forged_chooser_and_skips_a_departure() {
 /// your hand onto the battlefield tapped."
 #[test]
 fn arboreal_grazer_puts_the_chosen_land_onto_the_battlefield_tapped() {
-    let prepared = board(&[(ARBOREAL_GRAZER, &[Cell::ChooseHandCards])])
+    let prepared = board(&[ARBOREAL_GRAZER])
         .permanent_or_hand("Arboreal Grazer", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, true)
@@ -302,7 +291,7 @@ fn arboreal_grazer_puts_the_chosen_land_onto_the_battlefield_tapped() {
 /// the battlefield." Only the creature card is offered.
 #[test]
 fn elvish_piper_offers_only_creature_cards() {
-    let prepared = board(&[(ELVISH_PIPER, &[Cell::ChooseHandCards])])
+    let prepared = board(&[ELVISH_PIPER])
         .permanent_or_hand("Elvish Piper", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Colossal Dreadmaw", 0, 0, true)
@@ -333,7 +322,7 @@ fn elvish_piper_offers_only_creature_cards() {
 #[test]
 fn grapple_with_the_past_returns_a_creature_or_land_after_milling() {
     for pick in [None, Some(4), Some(6)] {
-        let prepared = board(&[(GRAPPLE_WITH_THE_PAST, &[Cell::ChooseGraveyardCards])])
+        let prepared = board(&[GRAPPLE_WITH_THE_PAST])
             .permanent_or_hand("Grapple with the Past", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -390,7 +379,7 @@ fn inspiration_from_beyond_must_return_an_instant_or_sorcery() {
         (["Lightning Bolt", "Grizzly Bears", "Forest"], &[3][..]),
         (["Forest", "Grizzly Bears", "Island"], &[][..]),
     ] {
-        let mut board = board(&[(INSPIRATION_FROM_BEYOND, &[Cell::ChooseGraveyardCards])])
+        let mut board = board(&[INSPIRATION_FROM_BEYOND])
             .permanent_or_hand("Inspiration from Beyond", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false);
@@ -430,7 +419,7 @@ fn inspiration_from_beyond_must_return_an_instant_or_sorcery() {
 /// control; the sacrificed land itself is no creature card.
 #[test]
 fn port_of_karfell_returns_a_milled_creature_tapped() {
-    let prepared = board(&[(PORT_OF_KARFELL, &[Cell::ChooseGraveyardCards])])
+    let prepared = board(&[PORT_OF_KARFELL])
         .permanent_or_hand("Port of Karfell", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)
@@ -472,7 +461,7 @@ fn port_of_karfell_returns_a_milled_creature_tapped() {
 #[test]
 fn another_chance_returns_up_to_two_creature_cards() {
     for picks in [&[4, 6][..], &[5][..], &[][..]] {
-        let prepared = board(&[(ANOTHER_CHANCE, &[Cell::ChooseGraveyardCards])])
+        let prepared = board(&[ANOTHER_CHANCE])
             .permanent_or_hand("Another Chance", 0, 0, true)
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
@@ -531,7 +520,7 @@ fn count_in(g: &Game, cards: &[u32], zone: Zone) -> usize {
 #[test]
 fn haunted_fengraf_returns_a_creature_card_at_random() {
     for (second, creatures) in [("Typhoid Rats", &[4, 5][..]), ("Forest", &[4][..])] {
-        let prepared = board(&[(HAUNTED_FENGRAF, &[Cell::RandomGraveyardCards])])
+        let prepared = board(&[HAUNTED_FENGRAF])
             .permanent_or_hand("Haunted Fengraf", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -561,6 +550,7 @@ fn haunted_fengraf_returns_a_creature_card_at_random() {
             u64::from(creatures.len() > 1),
             "{second}"
         );
+        assert_recoverable((&g).into());
     }
 }
 
@@ -572,12 +562,9 @@ fn make_a_wish_returns_two_cards_at_random() {
         &["Grizzly Bears", "Lightning Bolt", "Island"][..],
         &["Grizzly Bears", "Island"][..],
     ] {
-        let mut board = board(&[(MAKE_A_WISH, &[Cell::RandomGraveyardCards])]).permanent_or_hand(
-            "Make a Wish",
-            0,
-            0,
-            true,
-        );
+        let mut board = board(&[MAKE_A_WISH])
+            .seats(3)
+            .permanent_or_hand("Make a Wish", 0, 0, true);
         for _ in 0..4 {
             board = board.permanent_or_hand("Forest", 0, 0, false);
         }
@@ -591,10 +578,54 @@ fn make_a_wish_returns_two_cards_at_random() {
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
         Driver::pay(&mut g, &[1, 2, 3, 4]);
+        if graveyard.len() == 3 {
+            for _ in 0..4096 {
+                if matches!(g.state.rules.frame, Frame::SampleSearch { .. }) {
+                    break;
+                }
+                match g.advance(Budget::new(1)) {
+                    Advance::Suspended { .. } => {}
+                    Advance::AwaitingDecision(decision) if decision.reason == Reason::Priority => {
+                        Driver::pass(&mut g);
+                    }
+                    other => panic!("unexpected progress before sampling: {other:?}"),
+                }
+            }
+            assert!(matches!(g.state.rules.frame, Frame::SampleSearch { .. }));
+            assert!(observation(&g, 0).decision.is_none());
+            assert!(observation(&g, 1).decision.is_none());
+            checked(&g);
+
+            let mut forged: serde_json::Value = strict_read(&g.snapshot().unwrap()).unwrap();
+            let pool = forged["state"]["frame"]["sample"]["pool"]
+                .as_array_mut()
+                .unwrap();
+            assert_eq!(pool.len(), 3);
+            pool.swap(0, 1);
+            let forged: Snapshot = serde_json::from_value(forged).unwrap();
+            let mut branch = g.fork();
+            branch.state = forged.state;
+            assert_eq!(
+                branch.validate_state().unwrap_err(),
+                "snapshot search sample invariant"
+            );
+
+            let mut departed = g.fork();
+            departed.concede(PlayerId(0)).unwrap();
+            assert_eq!(Driver::request(&mut departed, 1).reason, Reason::Priority);
+            assert!(departed.state.rules.stack.is_empty());
+            assert!(!departed.trace().occurrences().any(|event| {
+                event.actual.movement.as_ref().is_some_and(|change| {
+                    (5..=7).contains(&change.previous.card.0) && change.destination == HAND
+                })
+            }));
+            assert_recoverable((&departed).into());
+        }
         settle(&mut g);
         let cards: Vec<u32> = (5..5 + graveyard.len() as u32).collect();
         assert_eq!(count_in(&g, &cards, HAND), 2, "{graveyard:?}");
         assert_eq!(zone(&g, 0), GRAVEYARD);
+        assert_recoverable((&g).into());
     }
 }
 
@@ -604,21 +635,18 @@ fn make_a_wish_returns_two_cards_at_random() {
 /// from your graveyard to your hand") then returns one of the other two.
 #[test]
 fn tomb_tyrant_reanimates_a_random_zombie_whose_trigger_returns_another() {
-    let prepared = board(&[
-        (TOMB_TYRANT, &[Cell::RandomGraveyardCards]),
-        (GHOULRAISER, &[Cell::RandomGraveyardCards]),
-    ])
-    .permanent_or_hand("Tomb Tyrant", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .card("Ghoulraiser", 0, 0, GRAVEYARD)
-    .card("Ghoulraiser", 0, 0, GRAVEYARD)
-    .card("Ghoulraiser", 0, 0, GRAVEYARD)
-    .library_card("Island", 0)
-    .library_card("Island", 1)
-    .prepare();
+    let prepared = board(&[TOMB_TYRANT, GHOULRAISER])
+        .permanent_or_hand("Tomb Tyrant", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .card("Ghoulraiser", 0, 0, GRAVEYARD)
+        .card("Ghoulraiser", 0, 0, GRAVEYARD)
+        .card("Ghoulraiser", 0, 0, GRAVEYARD)
+        .library_card("Island", 0)
+        .library_card("Island", 1)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let tyrant = Driver::object(&g, 0);
     Driver::action(
@@ -653,7 +681,7 @@ fn tomb_tyrant_reanimates_a_random_zombie_whose_trigger_returns_another() {
 /// without targeting, already attached when it enters (CR 303.4f, 603.6a).
 #[test]
 fn kona_puts_an_aura_from_hand_onto_a_chosen_creature() {
-    let prepared = board(&[(KONA, &[Cell::ChooseHandCards]), (PACIFISM, &[])])
+    let prepared = board(&[KONA, PACIFISM])
         .step(TurnStep::BeginningCombat)
         .permanent_or_hand("Kona, Rescue Beastie", 0, 0, false)
         .permanent_or_hand("Pacifism", 0, 0, true)
@@ -716,8 +744,8 @@ fn kona_puts_an_aura_from_hand_onto_a_chosen_creature() {
     assert_ne!(entered.id, pacifism, "a new object (CR 400.7)");
     assert_eq!(entered.controller, PlayerId(0));
     assert_eq!(entered.attached_to, Some(bears));
-    assert!(g.events().iter().any(|e| matches!(e,
-        Event::Committed { actual: EventFacts { movement: Some(movement), attachment: Some(AttachmentChange { target: Some(target), .. }), .. }, .. }
+    assert!(g.trace().occurrences().any(|e| matches!(e,
+        OccurrenceResult { actual: EventFacts { movement: Some(movement), attachment: Some(AttachmentChange { target: Some(target), .. }), .. }, .. }
             if movement.previous == pacifism && movement.from == HAND && *target == bears)));
     assert_eq!(zone(&g, 2), HAND);
 }
@@ -797,7 +825,7 @@ fn a_chosen_aura_without_a_host_stays_in_hand() {
 /// creature cards fails validation.
 #[test]
 fn a_random_selection_rejects_a_forged_player_choice() {
-    let prepared = board(&[(HAUNTED_FENGRAF, &[Cell::RandomGraveyardCards])])
+    let prepared = board(&[HAUNTED_FENGRAF])
         .permanent_or_hand("Haunted Fengraf", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -820,7 +848,6 @@ fn a_random_selection_rejects_a_forged_player_choice() {
     Driver::pay(&mut g, &[1, 2, 3]);
     for _ in 0..4096 {
         if let Frame::Resolve { frame } = &g.state.rules.frame
-            && frame.random_discard.is_none()
             && !g.state.rules.stack.is_empty()
         {
             let resolving = frame.clone();
@@ -903,7 +930,7 @@ fn replace_found(value: &mut serde_json::Value, found: &serde_json::Value) -> us
 #[test]
 fn a_paused_random_selection_keeps_exactly_its_sampled_card() {
     for seed in 0..32u8 {
-        let mut catalog = board(&[(HAUNTED_FENGRAF, &[Cell::RandomGraveyardCards])]);
+        let mut catalog = board(&[HAUNTED_FENGRAF]);
         catalog = catalog.seed([seed; 32]);
         let prepared = catalog
             .permanent_or_hand("Haunted Fengraf", 0, 0, false)

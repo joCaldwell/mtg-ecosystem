@@ -1,4 +1,4 @@
-//! Draw cells (CR 121).
+//! Draw capabilities (CR 121).
 use super::*;
 
 pub(super) fn capabilities(player: &PlayerExpr, amount: &Amount, out: &mut BTreeSet<Capability>) {

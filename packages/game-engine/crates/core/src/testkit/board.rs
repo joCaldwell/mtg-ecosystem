@@ -65,6 +65,17 @@ impl Board {
 
     pub fn seats(mut self, players: u8) -> Self {
         self.config.players = players;
+        self.config
+            .initial
+            .libraries
+            .retain(|owner, _| owner.0 < players);
+        for seat in 0..players {
+            self.config
+                .initial
+                .libraries
+                .entry(PlayerId(seat))
+                .or_default();
+        }
         self
     }
 
@@ -79,8 +90,17 @@ impl Board {
     }
 
     pub fn card(mut self, name: &str, owner: u8, controller: u8, zone: Zone) -> Self {
+        let id = CardId(u32::try_from(self.config.cards.len()).unwrap());
+        if let Zone::Library { owner } = zone {
+            self.config
+                .initial
+                .libraries
+                .get_mut(&owner)
+                .expect("library seat")
+                .push(id);
+        }
         self.config.cards.push(CardSetup {
-            id: CardId(u32::try_from(self.config.cards.len()).unwrap()),
+            id,
             oracle_id: oracle_id(&self.catalog, name).into(),
             owner: PlayerId(owner),
             controller: PlayerId(controller),

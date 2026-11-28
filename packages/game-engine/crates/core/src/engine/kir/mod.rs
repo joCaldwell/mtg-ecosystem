@@ -6,9 +6,9 @@
 //! other executor uses. It owns no rules of its own: it decides *which*
 //! players, objects and numbers a verb acts on, never what the action does.
 //!
-//! Only the cells `mtg_contracts::kir::check` audits are executed. Admission
-//! rejects everything else, so reaching an unaudited cell here is an invariant
-//! fault, not a rules outcome.
+//! Admission checks each operation and operand with
+//! `mtg_contracts::kir::check`. An unsupported operation at runtime is an
+//! invariant fault.
 //!
 //! CR 608.2b-c: legality of each target is the frame's resolution-start
 //! snapshot; an instruction whose only recipient is an illegal target does
@@ -22,7 +22,7 @@ use mtg_contracts::kir::{
 mod control;
 mod exec;
 mod object_choice;
-pub use control::{LeafProgram, Task};
+pub use control::Task;
 
 /// CR 608.2h: an upper bound on a resolution count recorded when its step
 /// was performed. Later instructions of the same program may change the
@@ -53,67 +53,12 @@ pub(super) enum Players {
 }
 
 impl RulesTxn {
-    /// The target domain of an instruction that destroys one announced
-    /// target, if it is one.
-    pub(super) fn target_destroy_domain(
-        &self,
-        entry: &StackInstance,
-        instruction: &Instruction,
-    ) -> Result<Option<TargetDomain>, String> {
-        let Some((slot, ..)) = instruction.target_destroy() else {
-            return Ok(None);
-        };
-        Ok(self
-            .program_for(entry)?
-            .targets
-            .get(slot as usize)
-            .map(|t| t.domain))
-    }
-
     pub(crate) fn execute_kernel(
         &mut self,
         frame: Resolving,
         node: Node,
         source_block: u32,
     ) -> Result<(), String> {
-        if let Node::SacrificeForTappedReturn { .. } = node {
-            let player = self.entry(frame.stack_id)?.controller;
-            self.rules_mut().frame = Frame::ResolutionChoice {
-                frame,
-                choice: ResolutionChoice::TappedReturnPayment {
-                    player,
-                    source_block,
-                },
-            };
-            return Ok(());
-        }
-        if let Node::TapTargets { tap, .. } = node {
-            let objects = self
-                .entry(frame.stack_id)?
-                .targets
-                .iter()
-                .zip(&frame.legal_targets)
-                .filter_map(|(&object, &legal)| legal.then_some(object))
-                .collect();
-            return self.kernel_tap_objects(frame, objects, tap, source_block);
-        }
-        // CR 115.3, 608.2b: the legal announced members leave or are
-        // destroyed in one simultaneous event (CR 603.10a look-back).
-        if let Node::RemoveTargets { removal, .. } = node {
-            let objects = self
-                .entry(frame.stack_id)?
-                .targets
-                .iter()
-                .zip(&frame.legal_targets)
-                .filter_map(|(&object, &legal)| legal.then_some(object))
-                .collect();
-            let action = match removal {
-                mtg_contracts::kir::GroupRemoval::Destroy => wipes::SetMove::Destroy,
-                mtg_contracts::kir::GroupRemoval::Exile => wipes::SetMove::Exile,
-                mtg_contracts::kir::GroupRemoval::OwnerHand => wipes::SetMove::Hand,
-            };
-            return self.move_board_objects(frame, objects, action, source_block, false);
-        }
         if matches!(node, Node::ChooseSubjects { .. }) {
             self.rules_mut().frame = Frame::ResolutionChoice {
                 frame,
@@ -138,32 +83,8 @@ impl RulesTxn {
         if node.verb().is_some_and(Verb::is_evaluated) {
             return self.begin_kernel_control(frame);
         }
-        // CR 608.2b, 608.2d, 701.8, 701.26: a destroy of one announced
-        // target (optionally "you may") and a tap or untap of one object
-        // route here once, by node shape, to typed executors.
-        match &node {
-            Node::Optional { .. } => {
-                let Some((_, slot, _)) = node.optional_target_destroy() else {
-                    return self.begin_kernel_control(frame);
-                };
-                return self.kernel_destroy_target(frame, slot, true, source_block);
-            }
-            Node::Do(Verb::Destroy {
-                what: target_object!(slot),
-                ..
-            }) => return self.kernel_destroy_target(frame, *slot, false, source_block),
-            Node::Do(Verb::Destroy {
-                what: SetExpr::One { .. },
-                ..
-            }) => return Err("destroy of one object requires an announced target".into()),
-            Node::Do(Verb::Tap {
-                what: SetExpr::One { object },
-            }) => return self.kernel_tap_one(frame, *object, true, source_block),
-            Node::Do(Verb::Untap {
-                what: SetExpr::One { object },
-            }) => return self.kernel_tap_one(frame, *object, false, source_block),
-            Node::Do(_) => {}
-            _ => return self.begin_kernel_control(frame),
+        if !matches!(node, Node::Do(_)) {
+            return self.begin_kernel_control(frame);
         }
         if let Node::Do(Verb::InstallReplacement { rule, .. }) = &node {
             return self.install_replacement(frame, rule, source_block);
@@ -190,38 +111,11 @@ impl RulesTxn {
         // CR 701.22-701.25: library verbs and their private choices.
         if matches!(
             verb,
-            Verb::Search { .. }
-                | Verb::Shuffle { .. }
-                | Verb::ReorderLibraryTop { .. }
-                | Verb::LookChooseHand { .. }
-                | Verb::PartitionLibraryTop { .. }
+            Verb::ReorderLibraryTop { .. } | Verb::LookChooseHand { .. }
         ) {
             return self.kernel_library(frame, verb, source_block);
         }
         match verb {
-            Verb::Destroy {
-                what: SetExpr::Targets { slots },
-                ..
-            } => {
-                let objects = self.legal_kernel_object_targets(&frame, &slots)?;
-                self.move_board_objects(
-                    frame,
-                    objects,
-                    wipes::SetMove::Destroy,
-                    source_block,
-                    false,
-                )
-            }
-            ref action @ (Verb::Tap {
-                what: SetExpr::Targets { ref slots },
-            }
-            | Verb::Untap {
-                what: SetExpr::Targets { ref slots },
-            }) => {
-                let tap = matches!(action, Verb::Tap { .. });
-                let objects = self.legal_kernel_object_targets(&frame, slots)?;
-                self.kernel_tap_objects(frame, objects, tap, source_block)
-            }
             Verb::GiveCounters {
                 player,
                 counter,
@@ -235,7 +129,6 @@ impl RulesTxn {
             Verb::Fight { first, second } => {
                 self.execute_fight(frame, &first, &second, source_block)
             }
-            Verb::Counter { what } => self.execute_counter(frame, what, source_block),
             Verb::Attach {
                 what: Ref::Source,
                 to: Ref::Target { slot: 0 },
@@ -260,20 +153,6 @@ impl RulesTxn {
                 };
                 self.finish_instruction(frame, InstructionOutcome::Effect { actual })
             }
-            Verb::ChangeFace {
-                what: Ref::Source,
-                change: mtg_contracts::kir::FaceChange::OtherPrintedFace,
-            } => self.kernel_change_source_face(frame, source_block),
-            Verb::Tap {
-                what: SetExpr::Matching { zone, filter },
-            } => self.kernel_tap_set(frame, &zone, &filter, true, source_block),
-            Verb::Untap {
-                what: SetExpr::Matching { zone, filter },
-            } => self.kernel_tap_set(frame, &zone, &filter, false, source_block),
-            Verb::Destroy {
-                what: SetExpr::Matching { zone, filter },
-                ..
-            } => self.kernel_destroy_set(frame, &zone, &filter, source_block),
             Verb::Move {
                 what: SetExpr::One {
                     object: Ref::Source,
@@ -299,6 +178,17 @@ impl RulesTxn {
         slots: &[u32],
     ) -> Result<Vec<ObjectId>, String> {
         let entry = self.entry(frame.stack_id)?;
+        if self.program_for(entry)?.variable_target_count().is_some() {
+            if slots != [0] {
+                return Err("variable target set must read its sole occurrence".into());
+            }
+            return Ok(entry
+                .targets
+                .iter()
+                .zip(&frame.legal_targets)
+                .filter_map(|(&object, &legal)| legal.then_some(object))
+                .collect());
+        }
         let mut seen = std::collections::BTreeSet::new();
         Ok(slots
             .iter()

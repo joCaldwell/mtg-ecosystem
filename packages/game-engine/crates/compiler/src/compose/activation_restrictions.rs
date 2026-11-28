@@ -341,7 +341,11 @@ pub(super) fn condition(
                 return Err(reject());
             }
             let phrase = format!("an opponent controls more {} than you", kind.1);
-            (Cond::OpponentControlsMore { kind: kind.0 }, vec![phrase])
+            let comparison = kir::BoardCountComparison {
+                filter: Pred(vec![Atom::Type { kind: kind.0 }]),
+                player: kir::ComparedPlayer::Opponents { var: 0 },
+            };
+            (comparison.condition(Context::Activated), vec![phrase])
         }
         // CR 102.2-102.3, 109.5: "if an opponent controls N or more
         // [filter]", one opponent's permanents.

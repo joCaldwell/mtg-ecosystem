@@ -241,11 +241,11 @@ fn indestructible_targeted_destruction_retains_both_kinds_and_destroys_control()
             ));
             if g.trace.mode == TraceMode::Detailed {
                 assert_eq!(
-                    g.events()
-                        .iter()
+                    g.trace()
+                        .occurrences()
                         .filter(|e| matches!(
                             e,
-                            Event::Committed {
+                            OccurrenceResult {
                                 actual: EventFacts {
                                     prevented: true,
                                     ..

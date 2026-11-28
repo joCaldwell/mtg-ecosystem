@@ -1,6 +1,6 @@
 //! CR 301.5, 303.4, 608.2b, 613.7e, 701.3, 702.6/11/18, 704.5m/n and 800.4a.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Cell, Tiers, definition_cells, definition_tiers};
+use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
 fn game(cards: &[(&str, u8, bool)]) -> Game {
@@ -39,11 +39,6 @@ fn game_with(cards: &[(&str, u8, bool)], adapt: impl FnOnce(&mut Catalog)) -> Ga
         definition.validate().unwrap();
         assert!(definition.capabilities.contains(&Capability::AttachmentsV1));
         assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        assert!(
-            definition_cells(&definition)
-                .unwrap()
-                .contains(&Cell::Attachment)
-        );
         catalog.definitions.push(*definition);
     }
     catalog
@@ -210,7 +205,7 @@ fn bequeathal_leaves_before_its_dies_trigger_is_stacked() {
     };
     assert_eq!(pending.source, aura);
     assert!(
-        matches!(&pending.witness, TriggerEventWitness::Moved { movement } if movement.previous == host && movement.destination == graveyard)
+        matches!(&pending.witness, TriggerEventWitness::ZoneChange { change: movement, .. } if movement.previous == host && movement.destination == graveyard)
     );
     assert!(g.state.rules.stack.is_empty());
     checked(&g);

@@ -104,7 +104,7 @@ fn board() -> Board {
         catalog: Arc::new(catalog),
         profile_digest: digest(&config).unwrap(),
         config,
-        match_config: None,
+        match_source: None,
     };
     let mut game = Game::new(prepared);
     to_step(&mut game, 1, TurnStep::DeclareAttackers);

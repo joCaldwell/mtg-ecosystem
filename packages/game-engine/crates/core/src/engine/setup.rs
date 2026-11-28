@@ -171,10 +171,14 @@ impl MatchState {
         }
     }
 
-    pub(super) fn new(c: &MatchConfig, initial_library_size: u32) -> Self {
+    pub(super) fn new(
+        seed: [u8; 32],
+        starting_player: PlayerId,
+        initial_library_size: u32,
+    ) -> Self {
         Self {
             library_shuffles: [0; 4],
-            random: MatchRandom::new(c.seed),
+            random: MatchRandom::new(seed),
             setup: Some(OpeningSetup {
                 round: 0,
                 players: std::array::from_fn(|_| OpeningPlayer {
@@ -184,7 +188,7 @@ impl MatchState {
                 takers: vec![],
                 phase: SetupPhase::Shuffle {
                     players: (0..4)
-                        .map(|i| PlayerId((c.starting_player.0 + i) % 4))
+                        .map(|i| PlayerId((starting_player.0 + i) % 4))
                         .collect(),
                     index: initial_library_size.saturating_sub(1),
                     redraw: false,
@@ -346,12 +350,7 @@ impl RulesTxn {
     }
 
     fn setup_order(&self) -> Vec<PlayerId> {
-        let anchor = self
-            .prepared
-            .match_config
-            .as_ref()
-            .expect("match config")
-            .starting_player;
+        let (_, anchor) = self.prepared.match_start().expect("match start");
         (0..4)
             .map(|i| PlayerId((anchor.0 + i) % 4))
             .filter(|p| self.is_live(*p))
@@ -737,7 +736,7 @@ impl RulesTxn {
         self.normalize_setup()
     }
     pub(super) fn validate_match_state(&self) -> Result<(), String> {
-        match (&self.prepared.match_config, &self.state.rules.match_state) {
+        match (self.prepared.match_start(), &self.state.rules.match_state) {
             // A seeded private board always carries its library randomness.
             (None, None) if self.prepared.config.initial.seed.is_some() => {
                 Err("snapshot scenario seed without match randomness".into())
@@ -757,10 +756,10 @@ impl RulesTxn {
                     || s.random.open.is_some_and(|p| {
                         !s.valid_open_stream(p)
                             || !match &self.state.rules.frame {
-                                Frame::Resolve { frame } => frame
-                                    .random_discard
+                                Frame::SampleSearch { sample, .. } => sample
+                                    .progress
                                     .as_ref()
-                                    .is_some_and(|discard| discard.stream == p.stream),
+                                    .is_some_and(|progress| progress.stream == p.stream),
                                 Frame::Kernel { task } => task.random_stream() == Some(p.stream),
                                 Frame::Fault { .. } => true,
                                 _ => false,
@@ -771,9 +770,9 @@ impl RulesTxn {
                 }
                 Ok(())
             }
-            (Some(config), Some(s)) => {
+            (Some((seed, _)), Some(s)) => {
                 if s.random.version != 2
-                    || s.random.seed != config.seed
+                    || s.random.seed != seed
                     || s.random.table > ORDINAL_LIMIT
                     || s.library_shuffles
                         .iter()

@@ -69,8 +69,8 @@ fn player_selects_generic_colors_and_both_branches_recover_exactly() {
             branch.state_digest().unwrap(),
             replay.state_digest().unwrap()
         );
-        assert!(branch.events().iter().any(|event| matches!(event,
-            Event::Committed { actual: EventFacts { mana: Some(ManaChange { spending: actual, .. }), .. }, .. } if actual == &spending
+        assert!(branch.trace().occurrences().any(|event| matches!(event,
+            OccurrenceResult { actual: EventFacts { mana: Some(ManaChange { spending: actual, .. }), .. }, .. } if actual == &spending
         )));
     }
     assert_eq!(g.mana(PlayerId(0), Color::B), Some(4.into()));
@@ -465,25 +465,24 @@ fn targeted_player_leaving_during_spending_preserves_payment_then_prevents_resol
             );
         }
         assert_eq!(
-            g.events()
-                .iter()
+            g.trace()
+                .diagnostics()
                 .filter(|e| matches!(e, Event::SpellCast { stack_id } if *stack_id == stack.id))
                 .count(),
             1
         );
         assert_eq!(
-            g.events()
-                .iter()
+            g.trace().occurrences()
                 .filter(|e| matches!(e,
-                    Event::Committed { actual: EventFacts { mana: Some(ManaChange { spending, .. }), .. }, .. }
+                    OccurrenceResult { actual: EventFacts { mana: Some(ManaChange { spending, .. }), .. }, .. }
                         if spending == &selection(1, 1)
                 ))
                 .count(),
             1
         );
         assert!(
-            !g.events()
-                .iter()
+            !g.trace()
+                .diagnostics()
                 .any(|e| matches!(e, Event::CastReversed { .. }))
         );
         spending_recovery(&g);
@@ -507,10 +506,11 @@ fn targeted_player_leaving_during_spending_preserves_payment_then_prevents_resol
             g.zone(g.object_id(CardId(4)).unwrap()),
             Some(Zone::Graveyard { owner: PlayerId(0) })
         );
-        assert!(g.events().contains(&Event::SpellCompleted {
-            stack_id: stack.id,
-            resolved: false,
-        }));
+        assert!(g.trace().diagnostics().any(|event| event
+            == &Event::SpellCompleted {
+                stack_id: stack.id,
+                resolved: false,
+            }));
         assert_eq!(g.mana(PlayerId(0), Color::B), Some(0.into()));
         assert_eq!(g.mana(PlayerId(0), Color::G), Some(0.into()));
         for card in [2, 3] {
@@ -521,8 +521,8 @@ fn targeted_player_leaving_during_spending_preserves_payment_then_prevents_resol
             );
         }
         assert!(
-            !g.events()
-                .iter()
+            !g.trace()
+                .diagnostics()
                 .any(|e| matches!(e, Event::CastReversed { .. }))
         );
         spending_recovery(&g);

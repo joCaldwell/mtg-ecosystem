@@ -26,8 +26,6 @@ const CERTARCH: &str = record!("337533fb-2783-493c-856f-c41a83cca443");
 const TRAINEE: &str = record!("1d7d340d-fe6f-4314-97ba-e0bf36a4ef6c");
 const GHOST_TOWN: &str = record!("f2c861d3-b302-4e84-b647-099551007269");
 
-const CONDITIONED: &[Cell] = &[Cell::ActivationRestriction];
-
 fn mana(object: ObjectId) -> Action<Rules> {
     Action::ActivateMana { object }
 }
@@ -59,9 +57,12 @@ fn forge(g: &Game, counts: Option<Vec<u32>>) -> Game {
 #[test]
 fn temple_of_the_false_god_pays_only_with_five_lands() {
     for lands in [4u32, 5] {
-        let mut b = board(&[(TEMPLE, CONDITIONED), (TOME, CONDITIONED)])
-            .permanent_or_hand("Temple of the False God", 0, 0, false)
-            .permanent_or_hand("Fool's Tome", 0, 0, false);
+        let mut b = board(&[
+            (TEMPLE, Some(Tiers::EXECUTES)),
+            (TOME, Some(Tiers::EXECUTES)),
+        ])
+        .permanent_or_hand("Temple of the False God", 0, 0, false)
+        .permanent_or_hand("Fool's Tome", 0, 0, false);
         for _ in 1..lands {
             b = b.permanent_or_hand("Forest", 0, 0, false);
         }
@@ -99,10 +100,13 @@ fn temple_of_the_false_god_pays_only_with_five_lands() {
 /// that lost or gained evidence, is rejected (CR 602.5).
 #[test]
 fn forged_activation_condition_evidence_is_rejected() {
-    let mut b = board(&[(STADIUM, CONDITIONED), (TOME, CONDITIONED)])
-        .permanent_or_hand("Nomad Stadium", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Sol Ring", 0, 0, false);
+    let mut b = board(&[
+        (STADIUM, Some(Tiers::EXECUTES)),
+        (TOME, Some(Tiers::EXECUTES)),
+    ])
+    .permanent_or_hand("Nomad Stadium", 0, 0, false)
+    .permanent_or_hand("Plains", 0, 0, false)
+    .permanent_or_hand("Sol Ring", 0, 0, false);
     for _ in 0..7 {
         b = b.card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) });
     }
@@ -124,7 +128,7 @@ fn forged_activation_condition_evidence_is_rejected() {
     assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
 
     // Six cards in the graveyard: not offered, and never begun.
-    let mut b = board(&[(STADIUM, CONDITIONED)])
+    let mut b = board(&[(STADIUM, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Nomad Stadium", 0, 0, false)
         .permanent_or_hand("Plains", 0, 0, false);
     for _ in 0..6 {
@@ -148,9 +152,9 @@ fn printed_mana_choices_follow_their_conditions() {
     };
     for with in [false, true] {
         let mut b = board(&[
-            (SPIRE, CONDITIONED),
-            (VERGE, CONDITIONED),
-            (TOME, CONDITIONED),
+            (SPIRE, Some(Tiers::EXECUTES)),
+            (VERGE, Some(Tiers::EXECUTES)),
+            (TOME, Some(Tiers::EXECUTES)),
         ])
         .permanent_or_hand("Spire of Industry", 0, 0, false)
         .permanent_or_hand("Gloomlake Verge", 0, 0, false);
@@ -252,7 +256,8 @@ fn printed_mana_choices_follow_their_conditions() {
 #[test]
 fn mox_opal_counts_itself_among_three_artifacts() {
     for others in [1usize, 2] {
-        let mut b = board(&[(MOX_OPAL, CONDITIONED)]).permanent_or_hand("Mox Opal", 0, 0, false);
+        let mut b =
+            board(&[(MOX_OPAL, Some(Tiers::EXECUTES))]).permanent_or_hand("Mox Opal", 0, 0, false);
         for _ in 0..others {
             b = b.permanent_or_hand("Darksteel Relic", 0, 0, false);
         }
@@ -269,16 +274,19 @@ fn mox_opal_counts_itself_among_three_artifacts() {
 /// board, including a resolved pump on the source itself (CR 208.1, 613).
 #[test]
 fn stack_abilities_read_the_current_board() {
-    let prepared = board(&[(CERTARCH, CONDITIONED), (TRAINEE, CONDITIONED)])
-        .permanent_or_hand("Vedalken Certarch", 0, 0, false)
-        .permanent_or_hand("Greenhilt Trainee", 0, 0, false)
-        .permanent_or_hand("Sol Ring", 0, 0, false)
-        .permanent_or_hand("Darksteel Relic", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Giant Growth", 0, 0, true)
-        .permanent_or_hand("Darksteel Relic", 0, 0, true)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .prepare();
+    let prepared = board(&[
+        (CERTARCH, Some(Tiers::EXECUTES)),
+        (TRAINEE, Some(Tiers::EXECUTES)),
+    ])
+    .permanent_or_hand("Vedalken Certarch", 0, 0, false)
+    .permanent_or_hand("Greenhilt Trainee", 0, 0, false)
+    .permanent_or_hand("Sol Ring", 0, 0, false)
+    .permanent_or_hand("Darksteel Relic", 0, 0, false)
+    .permanent_or_hand("Forest", 0, 0, false)
+    .permanent_or_hand("Giant Growth", 0, 0, true)
+    .permanent_or_hand("Darksteel Relic", 0, 0, true)
+    .permanent_or_hand("Grizzly Bears", 1, 1, false)
+    .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let [certarch, trainee] = [0, 1].map(|i| Driver::object(&g, i));
     assert!(!actions(&mut g).contains(&activate(certarch, 0)));
@@ -309,7 +317,7 @@ fn stack_abilities_read_the_current_board() {
 /// it's not your turn." (CR 102.1)
 #[test]
 fn ghost_town_returns_only_on_another_players_turn() {
-    let prepared = board(&[(GHOST_TOWN, CONDITIONED)])
+    let prepared = board(&[(GHOST_TOWN, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Ghost Town", 0, 0, false)
         .permanent_or_hand("Ghost Town", 1, 1, false)
         .prepare();
@@ -394,13 +402,16 @@ fn play_spire(g: &mut Game, spire: ObjectId, before_color: impl Fn(&Game)) {
 /// held receipt and the suspended Spire activation both keep their evidence.
 #[test]
 fn resolution_payment_receipts_keep_condition_evidence() {
-    let prepared = board(&[(UNDERHANDED, CONDITIONED), (SPIRE, CONDITIONED)])
-        .permanent_or_hand("Underhanded Designs", 0, 0, false)
-        .permanent_or_hand("Spire of Industry", 0, 0, false)
-        .permanent_or_hand("Sol Ring", 0, 0, false)
-        .permanent_or_hand("Darksteel Relic", 0, 0, true)
-        .libraries("Forest", 3)
-        .prepare();
+    let prepared = board(&[
+        (UNDERHANDED, Some(Tiers::EXECUTES)),
+        (SPIRE, Some(Tiers::EXECUTES)),
+    ])
+    .permanent_or_hand("Underhanded Designs", 0, 0, false)
+    .permanent_or_hand("Spire of Industry", 0, 0, false)
+    .permanent_or_hand("Sol Ring", 0, 0, false)
+    .permanent_or_hand("Darksteel Relic", 0, 0, true)
+    .libraries("Forest", 3)
+    .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let spire = Driver::object(&g, 1);
     let relic = Driver::object(&g, 3);
@@ -434,7 +445,7 @@ fn resolution_payment_receipts_keep_condition_evidence() {
 /// Signet's own mana cost; the Signet activation holds that receipt.
 #[test]
 fn nested_mana_ability_receipts_keep_condition_evidence() {
-    let prepared = board(&[(SPIRE, CONDITIONED)])
+    let prepared = board(&[(SPIRE, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Izzet Signet", 0, 0, false)
         .permanent_or_hand("Spire of Industry", 0, 0, false)
         .prepare();

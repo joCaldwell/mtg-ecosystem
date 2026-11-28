@@ -52,12 +52,14 @@ LEXICAL_NOISE = re.compile(
     r'(?P<comment>//[^\n]*|/\*)|(?P<raw>(?:br|cr|r)(?P<hashes>\#*)".*?"(?P=hashes))'
     r'|(?P<string>"(?:\\.|[^"\\])*")|(?P<char>\'(?:\\.|[^\'\\\n])\')', re.S,
 )
+BUILTIN_PERMIT = re.compile(r'/// Non-decomposable \(CR \d+\.\d+[a-z]?\): \S.*')
 
 
 def rust_source(text):
     """Mask comments and literals without moving source offsets."""
     code = []
     strings = []
+    permits = []
     cursor = 0
     while match := LEXICAL_NOISE.search(text, cursor):
         code.append(text[cursor:match.start()])
@@ -72,10 +74,12 @@ def rust_source(text):
                 end += marker.end()
         if match['raw'] or match['string']:
             strings.append((match.start(), match[0]))
+        if match['comment'] and BUILTIN_PERMIT.fullmatch(match['comment']):
+            permits.append(match.start())
         code.append(re.sub(r'[^\n]', ' ', text[match.start():end]))
         cursor = end
     code.append(text[cursor:])
-    return ''.join(code), strings
+    return ''.join(code), strings, permits
 
 
 def body(source, start):
@@ -90,13 +94,13 @@ def body(source, start):
 
 
 def variants(contents):
-    """Read the initial identifier of each top-level enum member."""
+    """Read each enum member's identifier and the range that precedes it."""
     start = depth = 0
     for token in re.finditer(r'[][(){},]', contents + ','):
         if token[0] == ',' and depth == 0:
-            member = re.sub(r'#\[[^\]]*\]', '', contents[start:token.start()]).strip()
-            if match := re.match(r'\w+', member):
-                yield match[0]
+            member = contents[start:token.start()]
+            if match := re.match(r'\s*(?:#\[[^\]]*\]\s*)*(\w+)', member):
+                yield match[1], start, start + match.start(1)
             start = token.end()
         elif token[0] in '[({':
             depth += 1
@@ -113,34 +117,124 @@ def one_enum(enums, name, optional=False):
     return matches[0][1]
 
 
+RUNTIME_BRIDGES = {
+    'flat_commit_trace': re.compile(
+        r'\bEvent::(?:Committed|ObjectLeftGame)\b|\.\s*events\(\)|\bfn events\('
+        r'|\btrace(?:\(\))?\s*\.\s*events\b|\bevents:\s*History<Event>'
+    ),
+    'move_witness': re.compile(r'\.movement\(\)|\bTriggerEventWitness::Moved\b'),
+    'observed_object_capture': re.compile(
+        r'\b(?:ObservedObject|binds_legacy_observed_object)\b|\.observed_object\('
+    ),
+    'random_selection_cursor': re.compile(r'\brandom_discard_step\b|\brandom_search_spec\b|\bframe\.random_discard\b'),
+    'scenario_library_fallback': re.compile(r'if let Some\(libraries\) = &self\.initial\.libraries'),
+    'synthetic_leaf_program': re.compile(r'\b(?:LeafProgram|begin_kernel_leaf|rebuild_kernel_leaf)\b'),
+}
+
+_CLOSED_GROUP_NODES = re.compile(
+    r'\b(?:TapTargets|RemoveTargets|SacrificeForTappedReturn|TappedReturnPayment)\b'
+)
+
+# This inventory includes the event-bound comparison and commander test,
+# which can also use predicates and quantification. SacrificeCreature was
+# already folded into Payment::Sacrifice at the starting ref.
+CLOSED_KIR_VOCABULARY = {
+    'Cond': {'OpponentControlsMore', 'EventOpponentControlsMore',
+             'ControllerCreatureTotalPower', 'ControlledSinceLastUpkeep',
+             'ControlsOwnCommander'},
+    'Payment': {'SacrificeCreature', 'DiscardArtifact'},
+}
+
+
+def closed_kir_vocabulary(enums):
+    names = sorted(f'{enum}::{name}' for enum, closed in CLOSED_KIR_VOCABULARY.items()
+                   for name in one_enum(enums, enum, optional=True) if name in closed)
+    return {'count': len(names), 'names': names}
+
+
+def direct_kernel_routes(dispatch):
+    """Detect the direct form of the constructor/recognizer destroy route."""
+    helpers = sorted(set(re.findall(
+        r'\.\s*(optional_target_destroy|target_destroy)\s*\(\s*\)', dispatch)))
+    return {'count': len(helpers), 'recognizers': helpers}
+
+
+def closed_group_sites(sources):
+    """Count source lines naming the closed target and payment routes."""
+    sites = {
+        f'{name}:{code.count(chr(10), 0, match.start()) + 1}'
+        for name, code in sources.items()
+        if name.startswith(('contracts/src/', 'compiler/src/', 'core/src/'))
+        for match in _CLOSED_GROUP_NODES.finditer(code)
+    }
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
+def runtime_bridge_sites(crates, sources):
+    """List source and witness lines that name inventoried runtime bridges."""
+    sites = {family: set() for family in RUNTIME_BRIDGES}
+    for crate in ('core', 'sim', 'witness'):
+        for path in sorted((crates / crate).rglob('*.rs')):
+            if path.relative_to(crates / crate).parts[0] not in ('src', 'tests'):
+                continue
+            name = path.relative_to(crates).as_posix()
+            code = sources.get(name)
+            if code is None:
+                code, _, _ = rust_source(path.read_text())
+            for family, pattern in RUNTIME_BRIDGES.items():
+                sites[family].update(f'{name}:{code.count(chr(10), 0, m.start()) + 1}'
+                                     for m in pattern.finditer(code))
+            if name in ('core/src/engine/history.rs', 'core/tests/recovery/state_recovery/history/tests.rs'):
+                sites['flat_commit_trace'].update(
+                    f'{name}:{code.count(chr(10), 0, m.start()) + 1}'
+                    for m in re.finditer(r'\bflat:\s*OnceLock|\.flat\b|\bfn as_slice\b|\.as_slice\(\)', code)
+                )
+            if name == 'core/src/engine/api/event_vocabulary.rs':
+                sites['flat_commit_trace'].update(
+                    f'{name}:{code.count(chr(10), 0, m.start()) + 1}'
+                    for m in re.finditer(r'\b(?:Committed|ObjectLeftGame)\s*\{', code)
+                )
+    families = {family: {'count': len(lines), 'sites': sorted(lines)} for family, lines in sites.items()}
+    return {'count': sum(row['count'] for row in families.values()), 'families': families}
+
+
 def guardrails(crates):
     crates = Path(crates)
     sources = {}
     enums = defaultdict(list)
     mirror_sites = []
+    unpermitted_builtins = []
     fingerprint = hashlib.sha256()
     enum_names = {'Cell', 'KeywordAbility', 'BuiltinId', 'Verb', 'DelayedEvent',
-                  'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Reason'}
+                  'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Reason',
+                  *CLOSED_KIR_VOCABULARY}
     for path in sorted(crates.glob('*/src/**/*.rs')):
         name = path.relative_to(crates).as_posix()
         raw = path.read_bytes()
         fingerprint.update(name.encode() + b'\0' + hashlib.sha256(raw).digest())
-        code, strings = rust_source(raw.decode())
+        code, strings, permits = rust_source(raw.decode())
         sources[name] = code
         for match in re.finditer(r'\benum\s+(\w+)', code):
             enum = match[1]
             if enum in enum_names or (name.startswith('core/src/engine/kir/') and enum.endswith('Stage')):
-                enums[enum].append((name, list(variants(body(code, match.end())))))
+                opening = code.index('{', match.end()) + 1
+                members = list(variants(body(code, match.end())))
+                enums[enum].append((name, [member for member, _, _ in members]))
+                if enum == 'BuiltinId':
+                    unpermitted_builtins.extend(member for member, start, ident in members
+                                                if not any(opening + start <= offset < opening + ident
+                                                           for offset in permits))
         if name.startswith('compiler/src/'):
             mirror_sites.extend(f'{name}:{code.count(chr(10), 0, offset) + 1}'
                                 for offset, literal in strings if 'shape outside the lowering mirror' in literal)
 
-    declared_cells = one_enum(enums, 'Cell')
+    declared_cells = one_enum(enums, 'Cell', optional=True)
     check_sources = '\n'.join(code for name, code in sources.items()
                               if name.startswith('contracts/src/kir/check/'))
-    cells = sorted(set(declared_cells) & set(re.findall(r'\bCell::(\w+)', check_sources)))
-    if not cells:
-        raise ValueError('could not find audited cell references in kir::check')
+    cell_references = set(re.findall(r'\bCell::(\w+)', check_sources))
+    if cell_references - set(declared_cells):
+        raise ValueError('found audited kernel cell references without declarations')
+    cells = sorted(cell_references)
 
     kernel_path = 'core/src/engine/kir/mod.rs'
     kernel = sources.get(kernel_path)
@@ -159,7 +253,8 @@ def guardrails(crates):
     # A pair is one distinct downstream executor reached directly by the
     # ladder that re-recognizes the forwarded Instruction, either through
     # a contract helper or by pattern matching the shape again.
-    callees = set(re.findall(r'\bself\s*\.\s*(execute_\w+)\(', body(kernel, dispatch.end())))
+    dispatch_body = body(kernel, dispatch.end())
+    callees = set(re.findall(r'\bself\s*\.\s*(execute_\w+)\(', dispatch_body))
     recognizers = set(re.findall(r'\bfn (\w+)\(&self\)\s*->\s*(?:Option<|bool\b)',
                                  body(contracts, instruction.start())))
     for name, code in sources.items():
@@ -191,7 +286,8 @@ def guardrails(crates):
     # The E1 actuals migration must carry this scan over to canonical actuals
     # when it retires EventOutcome so the replacement variants stay visible.
     mechanics = set(one_enum(enums, 'KeywordAbility') + one_enum(enums, 'BuiltinId', optional=True))
-    mechanics.update(('Dash', 'Dashed', 'Encore', 'Unearth', 'Myriad', 'Saga', 'Lore', 'Stun', 'Populate',
+    mechanics.update(('Cascade', 'Demonstrate', 'Hideaway', 'Proliferate',
+                      'Dash', 'Dashed', 'Encore', 'Unearth', 'Myriad', 'Saga', 'Lore', 'Stun', 'Populate',
                       'Transform', 'Transformed', 'Scry', 'Scried', 'Surveil', 'Surveilled',
                       'Hybrid', 'Mulligan', 'Monarch', 'Initiative', 'Regenerate', 'Regenerated'))
     groups = {}
@@ -213,6 +309,14 @@ def guardrails(crates):
         'source_sha256': fingerprint.hexdigest(),
         'kernel_cells': {'count': len(cells), 'names': cells, 'declared_total': len(declared_cells),
                          'declared_without_check_reference': sorted(set(declared_cells) - set(cells))},
+        'undeclared_or_decomposable_builtins': {
+            'count': len(unpermitted_builtins),
+            'names': sorted(unpermitted_builtins),
+        },
+        'runtime_bridge_references': runtime_bridge_sites(crates, sources),
+        'closed_group_node_references': closed_group_sites(sources),
+        'closed_kir_vocabulary': closed_kir_vocabulary(enums),
+        'direct_kernel_routes': direct_kernel_routes(dispatch_body),
         'mirrored_shape_guards': {'count': len(mirror_sites), 'sites': mirror_sites},
         'routing_ladder_pairs': {'count': len(routes), 'pairs': sorted(routes, key=lambda row: row['executor'])},
         'mechanic_named_variants': {group: {'count': len(members), 'names': members,

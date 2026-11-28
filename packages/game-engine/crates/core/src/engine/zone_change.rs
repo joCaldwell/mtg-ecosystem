@@ -5,6 +5,7 @@
 //! 616.1g, 701.8, 701.19, 702.84a). The move records its original destination.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_contracts::kir::{Node, SetExpr, Verb};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "completion", rename_all = "snake_case", deny_unknown_fields)]
@@ -32,7 +33,6 @@ pub enum GroupResult {
     Effect,
     ActualEffect,
     DestroySet,
-    Sacrifice { player: PlayerId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,36 +95,6 @@ impl GroupFinish {
                             movements,
                             destroyed_creatures,
                         }
-                    }
-                    GroupResult::Sacrifice { player } => {
-                        let movement = match single {
-                            Some(EventFacts {
-                                movements,
-                                action: Some(ZoneAction::Sacrifice { player: actor }),
-                                ..
-                            }) if *actor == player => {
-                                let [movement] = movements.as_slice() else {
-                                    return Err("missing sacrificed permanent".into());
-                                };
-                                Some(movement.clone())
-                            }
-                            None if occurrences.is_empty() => None,
-                            _ => return Err("unexpected sacrifice result".into()),
-                        };
-                        if movement.is_some() {
-                            let entry = game.entry(frame.stack_id)?;
-                            if let Some(Instruction::Kernel {
-                                node: mtg_contracts::kir::Node::SacrificeForTappedReturn { .. },
-                                source_block,
-                            }) = game
-                                .program_for(entry)?
-                                .instructions
-                                .get(frame.cursor as usize)
-                            {
-                                return game.return_announced_creatures(frame, *source_block);
-                            }
-                        }
-                        InstructionOutcome::Sacrificed { player, movement }
                     }
                     GroupResult::ActualEffect => InstructionOutcome::Effect {
                         actual: single.cloned(),
@@ -190,24 +160,32 @@ impl ZoneChangeGroup {
             GroupFinish::Instruction { frame, result } => {
                 game.validate_resolving(frame)?;
                 let entry = game.entry(frame.stack_id)?;
-                let i = game.program_for(entry)?.instructions.get(frame.cursor as usize).ok_or("missing retained instruction")?;
-                let kind = match result {
-                    GroupResult::Effect => game.target_destroy_domain(entry, i)? == Some(TargetDomain::BattlefieldCreature),
-                    GroupResult::ActualEffect => game.target_destroy_domain(entry, i)? == Some(TargetDomain::BattlefieldPermanent),
-                    GroupResult::DestroySet => matches!(i, kernel!(Destroy {what: mtg_contracts::kir::SetExpr::Matching {..} | mtg_contracts::kir::SetExpr::Targets {..}, ..}) | Instruction::Kernel { node: mtg_contracts::kir::Node::RemoveTargets { removal: mtg_contracts::kir::GroupRemoval::Destroy, .. }, .. }),
-                    GroupResult::Sacrifice {player} if matches!(i, Instruction::Kernel { node: mtg_contracts::kir::Node::SacrificeForTappedReturn { .. }, .. }) => *player == entry.controller,
-                    GroupResult::Sacrifice {..} => false,
-                };
-                kind && self.cause == game.instruction_cause(frame,i.source_block())? && leaves.iter().all(|e| match (i,e) {
-                    (i,ProposedEvent::DestroyPermanent {object}) if i.target_destroy().is_some() => i.target_destroy().is_some_and(|(slot,..)| game.bound_object_target(entry,slot as usize) == Some(object) && frame.legal_targets.get(slot as usize) == Some(&true)),
-                    (i,ProposedEvent::DestroyCreature {object}) if i.target_destroy().is_some() => i.target_destroy().is_some_and(|(slot,..)| entry.targets.get(slot as usize) == Some(object) && frame.legal_targets.get(slot as usize) == Some(&true)),
-                    (kernel!(Destroy {what: mtg_contracts::kir::SetExpr::Matching {..}, ..}),ProposedEvent::DestroyPermanent {..}) => true,
-                    (kernel!(Destroy {what: mtg_contracts::kir::SetExpr::Targets { slots }, ..}), ProposedEvent::DestroyPermanent {object}) => game.legal_kernel_object_targets(frame, slots).is_ok_and(|targets| targets.contains(object)),
-                    // CR 608.2b: a group destroys only its legal announced members.
-                    (Instruction::Kernel { node: mtg_contracts::kir::Node::RemoveTargets { removal: mtg_contracts::kir::GroupRemoval::Destroy, .. }, .. },ProposedEvent::DestroyPermanent {object}) => entry.targets.iter().zip(&frame.legal_targets).any(|(target, legal)| target == object && *legal),
-                    (_,ProposedEvent::Sacrifice {player,..}) => matches!(result, GroupResult::Sacrifice {player:p} if p == player),
+                let (node, block) = game.resolving_node(frame)?;
+                let permitted = match node {
+                    Node::Do(Verb::Destroy { what: SetExpr::One { object: mtg_contracts::kir::Ref::Target { slot } }, .. }) => {
+                        let slot = *slot as usize;
+                        let domain = game.program_for(entry)?.targets.get(slot).map(|t| t.domain);
+                        let valid = frame.legal_targets.get(slot) == Some(&true);
+                        valid && match (result, domain, leaves) {
+                            (GroupResult::Effect, Some(TargetDomain::BattlefieldCreature), [ProposedEvent::DestroyCreature { object }]) => {
+                                entry.targets.get(slot) == Some(object)
+                            }
+                            (GroupResult::ActualEffect, Some(TargetDomain::BattlefieldPermanent), [ProposedEvent::DestroyPermanent { object }]) => {
+                                game.bound_object_target(entry, slot) == Some(object)
+                            }
+                            _ => false,
+                        }
+                    }
+                    Node::Do(Verb::Destroy { what: SetExpr::Matching { .. }, .. }) => {
+                        *result == GroupResult::DestroySet && leaves.iter().all(|e| matches!(e, ProposedEvent::DestroyPermanent { .. }))
+                    }
+                    Node::Do(Verb::Destroy { what: SetExpr::Targets { slots }, .. }) => {
+                        let targets = game.legal_kernel_object_targets(frame, slots)?;
+                        *result == GroupResult::DestroySet && leaves.iter().all(|e| matches!(e, ProposedEvent::DestroyPermanent { object } if targets.contains(object)))
+                    }
                     _ => false,
-                })
+                };
+                permitted && self.cause == game.instruction_cause(frame, block)?
             }
             GroupFinish::Cleanup => {
                 self.cause == BatchCause::Cleanup && leaves.iter().all(|e| {

@@ -22,8 +22,8 @@ before edits. [Core](../../docs/game-engine-mechanics.md) and [board](../../docs
   require it.
 - Profiles are admission data over shared rules/capacities; hosting, search and
   analytics need the derived [tier](../../docs/game-engine-mechanics.md#derived-capability-tiers).
-  New IR fields and cells require reviewing tier rows as well as exhaustive enum
-  variants.
+  New operations require reviewing their executor qualification and
+  capabilities as well as exhaustive enum variants.
 - Preserve identity, ownership/control, exact arithmetic, atomic events, budget
   suspension, privacy and recovery. Resource faults/truncation are not rules
   outcomes; queries never mint handles/history or mutate semantics.

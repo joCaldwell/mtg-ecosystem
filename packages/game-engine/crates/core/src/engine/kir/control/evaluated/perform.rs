@@ -272,11 +272,14 @@ impl RulesTxn {
                 StackKind::Spell => entry.effect_source_handles.clone(),
             });
         }
-        if let StackKind::Triggered { witness, .. } = &entry.kind
-            && let Some(observed) = witness.observed_object()
-            && observed.last_known.object == source.object
+        if let StackKind::Triggered { binding, .. } = &entry.kind
+            && !binding.object_handles.is_empty()
+            && binding
+                .object
+                .as_ref()
+                .is_some_and(|facts| facts.object == source.object)
         {
-            return Ok(observed.handles.clone());
+            return Ok(binding.object_handles.clone());
         }
         self.capture_trigger_source_handles(source.object)
     }

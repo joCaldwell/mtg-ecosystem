@@ -141,7 +141,7 @@ fn reject(g: &mut Game, r: &Decision<Rules>, target: ObjectId) {
 }
 fn completed(g: &Game, stack: StackId, resolved: bool) {
     if g.trace.mode == TraceMode::Detailed {
-        assert!(g.events().iter().any(|e|matches!(e,Event::SpellCompleted { stack_id,resolved:r } if *stack_id == stack && *r == resolved)));
+        assert!(g.trace().diagnostics().any(|e|matches!(e,Event::SpellCompleted { stack_id,resolved:r } if *stack_id == stack && *r == resolved)));
     }
 }
 

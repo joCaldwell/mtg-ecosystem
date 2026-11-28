@@ -16,6 +16,13 @@ pub enum EvaluatedVerb {
     /// CR 400.3, 400.7: a zone change.
     Move,
     AdditionalLandPlays,
+    TapStatus,
+    Counter,
+    Destroy,
+    ChangeFace,
+    Search,
+    Shuffle,
+    PartitionLibrary,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +33,7 @@ pub enum OperandClass {
     TargetRelation,
     EventPlayer,
     EventObject,
+    EventStackObject,
     /// CR 603.2, 608.2h: the number the triggering event carried ("that much").
     EventAmount,
     ObjectRelation,
@@ -46,6 +54,7 @@ impl OperandClass {
             Ref::Target { .. } => Self::Target,
             Ref::EventPlayer { .. } => Self::EventPlayer,
             Ref::EventObject { .. } => Self::EventObject,
+            Ref::EventStackObject => Self::EventStackObject,
             Ref::EventAmount => Self::EventAmount,
             Ref::BoundVar { .. } => Self::Bound,
             Ref::AnnouncedX => Self::AnnouncedX,
@@ -112,6 +121,7 @@ pub enum SlotRole {
 pub enum Sort {
     Player,
     Object,
+    StackObject,
     Set,
     Quantity,
 }
@@ -180,6 +190,37 @@ pub struct OperandSlot {
     pub use_: ObjectUse,
     pub absent: Absent,
 }
+
+impl OperandSlot {
+    pub(super) fn check_class(&self, class: Option<OperandClass>) -> Result<(), KirError> {
+        if class.is_some_and(|class| self.accepts.contains(&class)) {
+            Ok(())
+        } else {
+            Err(KirError::Unaudited(format!(
+                "unsupported {} operand",
+                self.field
+            )))
+        }
+    }
+}
+
+/// CR 701.26, 608.2b, 608.2h: tap and untap consume the same set of live
+/// permanents. The executor reads either a singleton, simultaneous targets
+/// or a battlefield query, with the same availability rules for both verbs.
+const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
+    field: "what",
+    role: SlotRole::Subject,
+    sort: Sort::Set,
+    accepts: &[
+        OperandClass::Source,
+        OperandClass::Target,
+        OperandClass::Measure,
+    ],
+    quantity: None,
+    read: ReadTime::StepStart,
+    use_: ObjectUse::ActOnLiveIncarnation,
+    absent: Absent::SkipMember,
+};
 
 pub struct VerbSignature {
     pub verb: EvaluatedVerb,
@@ -420,6 +461,56 @@ const MOVE: VerbSignature = VerbSignature {
     object_result_read: ObjectUse::ReadCurrentOrLastKnown,
     projections: &[StepRole::Amount, StepRole::Objects],
 };
+const TAP_STATUS: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::TapStatus,
+    slots: &[BATTLEFIELD_SUBJECTS],
+    distribution: Distribution::EachSimultaneous,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[],
+};
+const DESTROY: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Destroy,
+    ..TAP_STATUS
+};
+const CHANGE_FACE: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::ChangeFace,
+    slots: &[OperandSlot {
+        sort: Sort::Object,
+        accepts: &[OperandClass::Source],
+        ..BATTLEFIELD_SUBJECTS
+    }],
+    distribution: Distribution::Single,
+    ..TAP_STATUS
+};
+const COUNTER: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Counter,
+    slots: &[OperandSlot {
+        sort: Sort::StackObject,
+        accepts: &[OperandClass::Target, OperandClass::EventStackObject],
+        ..BATTLEFIELD_SUBJECTS
+    }],
+    ..CHANGE_FACE
+};
+const LIBRARY_ACTOR: OperandSlot = OperandSlot {
+    accepts: &[OperandClass::Controller, OperandClass::TargetRelation],
+    ..PLAYER_AMOUNT[0]
+};
+const SHUFFLE: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Shuffle,
+    slots: &[LIBRARY_ACTOR],
+    ..CHANGE_FACE
+};
+const SEARCH: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Search,
+    slots: &[LIBRARY_ACTOR, quantity(QuantityDomain::Positive)],
+    distribution: Distribution::CollectThenSimultaneous,
+    ..SHUFFLE
+};
+const PARTITION_LIBRARY: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::PartitionLibrary,
+    slots: SEARCH.slots,
+    ..SEARCH
+};
 const LAND_PLAYS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::AdditionalLandPlays,
     slots: &[
@@ -507,19 +598,53 @@ pub enum Evaluated<'a> {
         what: &'a SetExpr,
         to: &'a Destination,
     },
+    TapStatus {
+        what: &'a SetExpr,
+        tap: bool,
+    },
+    Destroy {
+        what: &'a SetExpr,
+        regeneration_forbidden: bool,
+    },
+    ChangeFace {
+        what: &'a Ref,
+        change: FaceChange,
+    },
+    Counter {
+        what: &'a Ref,
+    },
+    Shuffle {
+        player: &'a PlayerExpr,
+    },
+    Search {
+        player: &'a PlayerExpr,
+        search: &'a SearchSpec,
+    },
+    PartitionLibrary {
+        player: &'a PlayerExpr,
+        amount: &'a Amount,
+        destination: LibraryPartitionDestination,
+    },
 }
 
 impl<'a> Evaluated<'a> {
-    /// The quantity slot every evaluated verb has.
+    /// The quantity read at step start, when the verb names one.
     pub fn amount(&self) -> Option<&'a Amount> {
         match *self {
             Self::PlayerAmount { amount, .. }
             | Self::Damage { amount, .. }
             | Self::Counters { amount, .. }
             | Self::Sacrifice { count: amount, .. }
-            | Self::Tokens { count: amount, .. } => Some(amount),
+            | Self::Tokens { count: amount, .. }
+            | Self::PartitionLibrary { amount, .. } => Some(amount),
             Self::Discard { amount, .. } => amount,
-            Self::Move { .. } => None,
+            Self::Search { search, .. } => Some(&search.maximum),
+            Self::Move { .. }
+            | Self::TapStatus { .. }
+            | Self::Destroy { .. }
+            | Self::ChangeFace { .. }
+            | Self::Counter { .. }
+            | Self::Shuffle { .. } => None,
         }
     }
 
@@ -542,10 +667,24 @@ impl<'a> Evaluated<'a> {
     ) -> Vec<(&'static OperandSlot, Option<OperandClass>)> {
         let slot = |index: usize| &signature.slots[index];
         match *self {
-            Self::PlayerAmount { player, amount } => vec![
+            Self::PlayerAmount { player, amount }
+            | Self::PartitionLibrary { player, amount, .. }
+            | Self::Search {
+                player,
+                search: SearchSpec {
+                    maximum: amount, ..
+                },
+            } => vec![
                 (slot(0), OperandClass::player(player)),
                 (slot(1), OperandClass::amount(amount)),
             ],
+            Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
+            Self::TapStatus { what, .. } | Self::Destroy { what, .. } => {
+                vec![(slot(0), OperandClass::set(what))]
+            }
+            Self::ChangeFace { what, .. } | Self::Counter { what } => {
+                vec![(slot(0), OperandClass::reference(what))]
+            }
             Self::Discard { player, amount, .. } => {
                 let mut out = vec![(slot(0), OperandClass::player(player))];
                 if let Some(amount) = amount {
@@ -602,6 +741,47 @@ impl Verb {
             Self::AdditionalLandPlays { player, amount } => {
                 Some((&LAND_PLAYS, Evaluated::PlayerAmount { player, amount }))
             }
+            Self::Tap { what } | Self::Untap { what } => Some((
+                &TAP_STATUS,
+                Evaluated::TapStatus {
+                    what,
+                    tap: matches!(self, Self::Tap { .. }),
+                },
+            )),
+            Self::Destroy {
+                what,
+                regeneration_forbidden,
+            } => Some((
+                &DESTROY,
+                Evaluated::Destroy {
+                    what,
+                    regeneration_forbidden: *regeneration_forbidden,
+                },
+            )),
+            Self::ChangeFace { what, change } => Some((
+                &CHANGE_FACE,
+                Evaluated::ChangeFace {
+                    what,
+                    change: *change,
+                },
+            )),
+            Self::Counter { what } => Some((&COUNTER, Evaluated::Counter { what })),
+            Self::Shuffle { player } => Some((&SHUFFLE, Evaluated::Shuffle { player })),
+            Self::Search { player, search } => {
+                Some((&SEARCH, Evaluated::Search { player, search }))
+            }
+            Self::PartitionLibraryTop {
+                player,
+                amount,
+                destination,
+            } => Some((
+                &PARTITION_LIBRARY,
+                Evaluated::PartitionLibrary {
+                    player,
+                    amount,
+                    destination: *destination,
+                },
+            )),
             Self::Mill { player, amount } => {
                 Some((&MILL, Evaluated::PlayerAmount { player, amount }))
             }

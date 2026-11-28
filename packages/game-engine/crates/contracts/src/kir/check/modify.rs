@@ -1,4 +1,4 @@
-//! Until-end-of-turn modification cells (CR 611.2c, 613).
+//! Continuous effect and replacement operands (CR 611.2c, 613).
 use super::*;
 
 impl Walk<'_, '_> {
@@ -7,7 +7,7 @@ impl Walk<'_, '_> {
         what: &SetExpr,
         controller: &PlayerExpr,
         until: Until,
-    ) -> Result<Cell, KirError> {
+    ) -> Result<(), KirError> {
         if !matches!(
             until,
             Until::EndOfTurn | Until::Indefinite | Until::SourceLeaves
@@ -22,7 +22,7 @@ impl Walk<'_, '_> {
             return unaudited("gain control recipient");
         }
         self.audit_continuous_objects(what)?;
-        Ok(Cell::GainControl)
+        Ok(())
     }
 
     pub(super) fn audit_characteristic_set(
@@ -30,7 +30,7 @@ impl Walk<'_, '_> {
         what: &SetExpr,
         values: &CharacteristicSet,
         until: Until,
-    ) -> Result<Cell, KirError> {
+    ) -> Result<(), KirError> {
         if !matches!(
             until,
             Until::EndOfTurn | Until::ControllerNextTurn | Until::SourceLeaves
@@ -89,7 +89,7 @@ impl Walk<'_, '_> {
             self.audit_verb_amount(amount)?;
         }
         self.audit_continuous_objects(what)?;
-        Ok(Cell::SetCharacteristics)
+        Ok(())
     }
 
     fn audit_continuous_objects(&self, what: &SetExpr) -> Result<(), KirError> {
@@ -130,7 +130,7 @@ impl Walk<'_, '_> {
         &self,
         prevention: &ResolvedPrevention,
         until: Until,
-    ) -> Result<Cell, KirError> {
+    ) -> Result<(), KirError> {
         if until != Until::EndOfTurn {
             return unaudited("prevention duration");
         }
@@ -139,14 +139,14 @@ impl Walk<'_, '_> {
             DamageKindFilter::All | DamageKindFilter::Combat
         );
         match (&prevention.shield, &prevention.to, &prevention.by) {
-            (PreventionShield::All, None, None) if any_kind => Ok(Cell::PreventDamageThisTurn),
+            (PreventionShield::All, None, None) if any_kind => Ok(()),
             (PreventionShield::All, None, Some(PreventionSources::Matching { filter }))
                 if any_kind
                     && !filter.0.is_empty()
                     && damage_source_pred_valid(filter)
                     && !names_object(filter) =>
             {
-                Ok(Cell::PreventDamageThisTurn)
+                Ok(())
             }
             (
                 PreventionShield::All,
@@ -154,7 +154,7 @@ impl Walk<'_, '_> {
                 Some(PreventionSources::One {
                     object: Ref::Target { slot },
                 }),
-            ) if any_kind && self.creature_target(*slot)? => Ok(Cell::PreventDamageThisTurn),
+            ) if any_kind && self.creature_target(*slot)? => Ok(()),
             (PreventionShield::Next { amount }, Some(Ref::Target { slot }), None)
                 if prevention.kind == DamageKindFilter::All
                     && *amount > Quantity::zero()
@@ -163,7 +163,7 @@ impl Walk<'_, '_> {
                         TargetDomain::AnyDamageTarget | TargetDomain::BattlefieldCreature
                     ) =>
             {
-                Ok(Cell::PreventionShield)
+                Ok(())
             }
             _ => unaudited("prevention shape"),
         }
@@ -174,7 +174,7 @@ impl Walk<'_, '_> {
         affects: &CombatProhibitionScope<Ref>,
         restriction: CombatRequirement,
         until: Until,
-    ) -> Result<Cell, KirError> {
+    ) -> Result<(), KirError> {
         use CombatRequirement as R;
         if until != Until::EndOfTurn {
             return unaudited("combat prohibition duration");
@@ -185,9 +185,7 @@ impl Walk<'_, '_> {
                     target: Ref::Target { slot },
                 },
                 R::CantAttack | R::CantBlock | R::CantAttackOrBlock | R::CantBeBlocked,
-            ) if self.domain(*slot)? == TargetDomain::BattlefieldCreature => {
-                Ok(Cell::CombatProhibitionUntilEndOfTurn)
-            }
+            ) if self.domain(*slot)? == TargetDomain::BattlefieldCreature => Ok(()),
             // CR 508.1d, 609.4: "attacks this turn if able" and "can attack
             // this turn as though it didn't have defender" on one announced
             // creature or the ability's own source.
@@ -196,26 +194,24 @@ impl Walk<'_, '_> {
                     target: Ref::Target { slot },
                 },
                 R::AttackEachCombat,
-            ) if self.domain(*slot)? == TargetDomain::BattlefieldCreature => {
-                Ok(Cell::CombatProhibitionUntilEndOfTurn)
-            }
+            ) if self.domain(*slot)? == TargetDomain::BattlefieldCreature => Ok(()),
             (
                 CombatProhibitionScope::Target {
                     target: Ref::Target { slot },
                 },
                 R::AttackAsThoughNoDefender,
-            ) if self.creature_target(*slot)? => Ok(Cell::CombatProhibitionUntilEndOfTurn),
+            ) if self.creature_target(*slot)? => Ok(()),
             (
                 CombatProhibitionScope::Target {
                     target: Ref::Source,
                 },
                 R::AttackEachCombat | R::AttackAsThoughNoDefender,
-            ) => Ok(Cell::CombatProhibitionUntilEndOfTurn),
+            ) => Ok(()),
             (
                 CombatProhibitionScope::Creatures {}
                 | CombatProhibitionScope::CreaturesWithoutFlying {},
                 R::CantBlock,
-            ) => Ok(Cell::CombatProhibitionUntilEndOfTurn),
+            ) => Ok(()),
             _ => unaudited("combat prohibition recipient or action"),
         }
     }
@@ -226,7 +222,7 @@ impl Walk<'_, '_> {
         layer: Layer,
         change: &Change,
         until: Until,
-    ) -> Result<Cell, KirError> {
+    ) -> Result<Tiers, KirError> {
         match (layer, change, until) {
             // CR 611.2c, 613.4c, 514.2: a fixed signed P/T modification of
             // the exact source, one announced creature or a board-wide set
@@ -238,18 +234,18 @@ impl Walk<'_, '_> {
             ) if power.as_fixed().is_some() && toughness.as_fixed().is_some() => match what {
                 SetExpr::One {
                     object: Ref::Source,
-                } => Ok(Cell::PumpSource),
+                } => Ok(Tiers::ALL),
                 // CR 702.83a, 603.10: the creature an attack event names
                 // ("that creature"), bound to the exact declared incarnation.
                 SetExpr::One {
                     object: Ref::EventObject { .. },
-                } if !self.plain_leaf => Ok(Cell::SetCharacteristics),
+                } => Ok(Tiers::EXECUTES),
                 SetExpr::One {
                     object: Ref::Target { slot },
                 } => match self.domain(*slot)? {
                     TargetDomain::BlockingBattlefieldCreature
-                    | TargetDomain::ControlledBattlefieldCreature => Ok(Cell::PumpTarget),
-                    _ if self.creature_target(*slot)? => Ok(Cell::PumpTarget),
+                    | TargetDomain::ControlledBattlefieldCreature => Ok(Tiers::ALL),
+                    _ if self.creature_target(*slot)? => Ok(Tiers::ALL),
                     _ => unaudited("pump target domain"),
                 },
                 // CR 613.4c: a P/T change applies to creatures; the set is
@@ -268,7 +264,7 @@ impl Walk<'_, '_> {
                         &ZoneExpr::Battlefield,
                         &self.without_source_exclusion(filter)?,
                     )
-                    .map(|()| Cell::SetCharacteristics)
+                    .map(|()| Tiers::EXECUTES)
                 }
                 _ => unaudited("pump set"),
             },
@@ -303,15 +299,15 @@ impl Walk<'_, '_> {
                 match what {
                     SetExpr::One {
                         object: Ref::Source,
-                    } if self.env.context != Context::Spell => Ok(Cell::SetCharacteristics),
+                    } if self.env.context != Context::Spell => Ok(Tiers::EXECUTES),
                     // CR 603.2, 608.2c, 608.2h: the creature an attack event names,
                     // bound to the exact declared incarnation.
                     SetExpr::One {
                         object: Ref::EventObject { .. },
-                    } if !self.plain_leaf => Ok(Cell::SetCharacteristics),
+                    } => Ok(Tiers::EXECUTES),
                     SetExpr::One {
                         object: Ref::Target { slot },
-                    } if self.creature_target(*slot)? => Ok(Cell::SetCharacteristics),
+                    } if self.creature_target(*slot)? => Ok(Tiers::EXECUTES),
                     SetExpr::Matching {
                         zone: ZoneExpr::Battlefield,
                         filter,
@@ -323,7 +319,7 @@ impl Walk<'_, '_> {
                             &ZoneExpr::Battlefield,
                             &self.without_source_exclusion(filter)?,
                         )
-                        .map(|()| Cell::SetCharacteristics)
+                        .map(|()| Tiers::EXECUTES)
                     }
                     _ => unaudited("counted pump recipient"),
                 }
@@ -345,7 +341,7 @@ impl Walk<'_, '_> {
                     _ => false,
                 };
                 if valid {
-                    Ok(Cell::SetCharacteristics)
+                    Ok(Tiers::EXECUTES)
                 } else {
                     unaudited("announced X pump recipient")
                 }
@@ -357,7 +353,7 @@ impl Walk<'_, '_> {
                     && self.env.context == Context::Activated
                     && crate::supported_temporary_keywords(keywords) =>
             {
-                Ok(Cell::SetCharacteristics)
+                Ok(Tiers::EXECUTES)
             }
             (Layer::Ability, Change::AddKeywords { keywords }, Until::EndOfTurn)
                 if crate::supported_temporary_keywords(keywords) =>
@@ -365,7 +361,7 @@ impl Walk<'_, '_> {
                 match what {
                     SetExpr::One {
                         object: Ref::Target { slot },
-                    } if self.creature_target(*slot)? => Ok(Cell::SetCharacteristics),
+                    } if self.creature_target(*slot)? => Ok(Tiers::EXECUTES),
                     SetExpr::Matching {
                         zone: ZoneExpr::Battlefield,
                         filter,
@@ -374,7 +370,7 @@ impl Walk<'_, '_> {
                             &ZoneExpr::Battlefield,
                             &self.without_source_exclusion(filter)?,
                         )?;
-                        Ok(Cell::SetCharacteristics)
+                        Ok(Tiers::EXECUTES)
                     }
                     _ => unaudited("keyword grant targets"),
                 }

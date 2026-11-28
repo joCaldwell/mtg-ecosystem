@@ -509,14 +509,15 @@ fn complete_paid_cast_with_departed_target(game: &mut Game, announced: StackInst
         Some(Zone::Graveyard { owner: PlayerId(0) })
     );
     assert_eq!(game.mana(PlayerId(0), Color::U), Some(0.into()));
-    assert!(game.events().contains(&Event::SpellCompleted {
-        stack_id: announced.id,
-        resolved: false,
-    }));
+    assert!(game.trace().diagnostics().any(|event| event
+        == &Event::SpellCompleted {
+            stack_id: announced.id,
+            resolved: false,
+        }));
     assert!(
         !game
-            .events()
-            .iter()
+            .trace()
+            .diagnostics()
             .any(|event| matches!(event, Event::CastReversed { .. }))
     );
     let replay = Game::replay(game.prepared.as_ref().clone(), &game.replay_journal()).unwrap();

@@ -32,8 +32,7 @@
 //! player, and any condition outside these rows reject under
 //! `compose.control:<detail>`. Dependent clauses outside the admitted
 //! resolution costs reject under `compose.control:you_do`. A destroy step
-//! keeps its own optional row
-//! (`Cell::OptionalTargetDestroy`).
+//! uses its checked optional-target procedure.
 //!
 //! Pinned Comprehensive Rules 2026-09-25:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -463,6 +462,7 @@ impl Site<'_> {
                     Node::IfPays {
                         payer,
                         payment,
+                        required: false,
                         node,
                     }
                 }
@@ -838,7 +838,12 @@ fn payment(cost: &Value) -> Result<Payment, Failure> {
                     serde_json::json!({"types": ["artifact"], "cls": "card"}),
                 ) =>
         {
-            Ok(Payment::DiscardArtifact {})
+            Ok(Payment::Discard {
+                count: 1,
+                filter: kir::Pred(vec![kir::Atom::Type {
+                    kind: CardKind::Artifact,
+                }]),
+            })
         }
         Some(other) => Err(unsupported("compose.control", format!("payment:{other}"))),
         None => reject("payment_shape"),

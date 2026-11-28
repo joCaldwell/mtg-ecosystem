@@ -4,11 +4,10 @@
 //! One printed occurrence announces `count` distinct objects, or any number
 //! up to it. It lowers to `count` slots with one domain and filter; slot `k`
 //! is the archive selection identity with `/k` appended for `k > 0`, the
-//! shape `SpellProgram::target_group` recognizes. The step is lowered once
-//! per slot as if it named one target, so every resulting instruction is an
-//! independent leaf whose whole action applies to its own object: a leaf
-//! whose object was not chosen or is illegal at resolution does nothing,
-//! and the spell is countered only when every chosen object is illegal.
+//! shape `SpellProgram::target_group` recognizes. A variable occurrence
+//! keeps one slot and records its cardinality on the program. A simultaneous
+//! action uses the set of legal members. Order-free effects instead get one
+//! independent leaf per slot, after proving each leaf acts only on its member.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
@@ -35,7 +34,7 @@ impl Group {
 }
 
 /// The one object operand of a step that may hold a counted occurrence.
-/// Tap and untap keep their reviewed up-to batch node.
+/// Up-to tap and untap bind their exact filter in the tap lowerer.
 fn field(step: &mut ast::Effect) -> Option<&mut ast::ObjectRef> {
     Some(match step {
         ast::Effect::Destroy(destroy) => &mut destroy.what,
@@ -151,20 +150,9 @@ fn variable_batch(
         0,
     )?;
     let leaf = lower_step(cx, &step)?;
-    let mut instructions = batch(cx, 1, vec![leaf]);
-    let [Instruction::Kernel { node, .. }] = instructions.as_mut_slice() else {
-        unreachable!("one batch instruction");
-    };
-    match node {
-        kir::Node::TapTargets {
-            variable: count, ..
-        }
-        | kir::Node::RemoveTargets {
-            variable: count, ..
-        } => *count = Some(variable),
-        _ => return Err(operand("target", "count")),
-    }
-    Ok(Some(instructions))
+    let instruction = batch(cx, &[leaf]).ok_or_else(|| operand("target", "count"))?;
+    cx.program.variable_target_count = Some(variable);
+    Ok(Some(vec![instruction]))
 }
 
 /// Lower one step whose operand is a counted occurrence, or `None` when it
@@ -227,7 +215,7 @@ pub(super) fn lower(
     if counters {
         return Ok(Some(vec![placement(cx, &out)?]));
     }
-    Ok(Some(batch(cx, group.count, out)))
+    Ok(Some(batch(cx, &out).map_or(out, |batch| vec![batch])))
 }
 
 /// CR 608.2b, 608.2f: the per-member placements of one counted occurrence,
@@ -267,66 +255,43 @@ fn placement(cx: &StepCx<'_>, members: &[Instruction]) -> Result<Instruction, Fa
     })
 }
 
-/// CR 603.6a, 603.10a, 608.2b: battlefield removal and tap status change
-/// every legal member in one simultaneous event, so the per-member leaves of
-/// one step become the group's batch node. Other leaves stay per member.
-fn batch(cx: &StepCx<'_>, count: u32, leaves: Vec<Instruction>) -> Vec<Instruction> {
-    let battlefield = matches!(
+/// CR 603.6a, 603.10a, 608.2b: one checked effect over the entire
+/// occurrence acts simultaneously on its legal members.
+fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
+    if !matches!(
         cx.program.targets[0].domain,
         TargetDomain::BattlefieldCreature
             | TargetDomain::BattlefieldPermanent
             | TargetDomain::ControlledBattlefieldPermanent
-    );
-    let node = leaves.iter().try_fold(None, |kind, instruction| {
-        let Instruction::Kernel { node, .. } = instruction;
-        let this = match node.verb()? {
-            Verb::Tap { .. } => kir::Node::TapTargets {
-                count,
-                variable: None,
-                tap: true,
-            },
-            Verb::Untap { .. } => kir::Node::TapTargets {
-                count,
-                variable: None,
-                tap: false,
-            },
-            Verb::Destroy {
-                regeneration_forbidden: false,
-                ..
-            } => kir::Node::RemoveTargets {
-                count,
-                variable: None,
-                removal: kir::GroupRemoval::Destroy,
-            },
-            Verb::Move {
-                to: kir::Destination::Exile,
-                ..
-            } => kir::Node::RemoveTargets {
-                count,
-                variable: None,
-                removal: kir::GroupRemoval::Exile,
-            },
-            Verb::Move {
-                to: kir::Destination::OwnerHand,
-                ..
-            } => kir::Node::RemoveTargets {
-                count,
-                variable: None,
-                removal: kir::GroupRemoval::OwnerHand,
-            },
-            _ => return None,
-        };
-        match kind {
-            None => Some(Some(this)),
-            Some(kind) if kind == this => Some(Some(kind)),
-            Some(_) => None,
-        }
-    });
-    match node {
-        Some(Some(node)) if battlefield => vec![Instruction::Kernel {
-            node,
-            source_block: cx.source_block,
-        }],
-        _ => leaves,
+    ) {
+        return None;
     }
+    let what = || SetExpr::Targets {
+        slots: (0..leaves.len() as u32).collect(),
+    };
+    let effect = |leaf: &Instruction| match leaf.verb()? {
+        Verb::Tap { .. } => Some(Verb::Tap { what: what() }),
+        Verb::Untap { .. } => Some(Verb::Untap { what: what() }),
+        Verb::Destroy {
+            regeneration_forbidden: false,
+            ..
+        } => Some(Verb::Destroy {
+            what: what(),
+            regeneration_forbidden: false,
+        }),
+        Verb::Move {
+            to: to @ (Destination::Exile | Destination::OwnerHand),
+            ..
+        } => Some(Verb::Move {
+            what: what(),
+            to: to.clone(),
+        }),
+        _ => None,
+    };
+    let first = effect(leaves.first()?)?;
+    leaves
+        .iter()
+        .skip(1)
+        .all(|leaf| effect(leaf).as_ref() == Some(&first))
+        .then(|| cx.act(first))
 }

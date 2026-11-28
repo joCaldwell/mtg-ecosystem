@@ -6,7 +6,7 @@
 //! R5 source; spell "other" and unproved exclusions reject by name.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_compiler::CompileResult;
-use mtg_contracts::kir::{Cell, Tiers, definition_cells, definition_tiers};
+use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -33,20 +33,14 @@ const SIGIL: &str = record!("87b5d197-4400-47ff-89a7-9aeeb7c9a0b4");
 const IGNITION: &str = record!("f61680da-606e-4d16-b0a0-361aa5210901");
 
 /// A two-seat main-phase board whose catalog adds `cards`, each lowered
-/// from frozen source into `cell` with `Executes` and nothing above it.
-fn board(cards: &[(&str, Cell)]) -> Board {
+/// from frozen source with `Executes` qualification.
+fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &(raw, cell) in cards {
+    for &raw in cards {
         let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
         let CompileResult::Lowered { definition } = result else {
             panic!("source exclusion witness rejected: {result:?}");
         };
-        let occupied = definition_cells(&definition).unwrap();
-        assert!(
-            occupied.contains(&cell),
-            "{}: {occupied:?}",
-            definition.name
-        );
         assert_eq!(
             definition_tiers(&definition).unwrap(),
             Tiers::EXECUTES,
@@ -155,7 +149,7 @@ fn no_choice(_: &mut Game, d: &Decision<Rules>) {
 /// Every creature but the entering Mogg is tapped, on both sides.
 #[test]
 fn shrieking_mogg_taps_every_creature_but_itself() {
-    let board = board(&[(MOGG, Cell::TapSet)])
+    let board = board(&[MOGG])
         .permanent_or_hand("Shrieking Mogg", 0, 0, true)
         .permanent_or_hand("Llanowar Elves", 0, 0, false)
         .permanent_or_hand("Colossal Dreadmaw", 1, 1, false);
@@ -175,7 +169,7 @@ fn shrieking_mogg_taps_every_creature_but_itself() {
 #[test]
 fn novablast_wurm_destroys_every_other_creature() {
     let mut g = Game::new(
-        board(&[(NOVABLAST, Cell::DestroySet)])
+        board(&[NOVABLAST])
             .permanent_or_hand("Novablast Wurm", 0, 0, false)
             .permanent_or_hand("Llanowar Elves", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
@@ -192,7 +186,7 @@ fn novablast_wurm_destroys_every_other_creature() {
 /// trample". Both verbs read the one printed subject, excluding the Giant.
 #[test]
 fn earthshaker_giant_pumps_and_grants_only_its_other_creatures() {
-    let board = board(&[(EARTHSHAKER, Cell::SetCharacteristics)])
+    let board = board(&[EARTHSHAKER])
         .permanent_or_hand("Earthshaker Giant", 0, 0, true)
         .permanent_or_hand("Llanowar Elves", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false);
@@ -213,7 +207,7 @@ fn earthshaker_giant_pumps_and_grants_only_its_other_creatures() {
 #[test]
 fn syr_vondam_attack_pumps_only_its_other_creatures() {
     let mut g = Game::new(
-        board(&[(VONDAM, Cell::SetCharacteristics)])
+        board(&[VONDAM])
             .permanent_or_hand("Syr Vondam, the Lucent", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Llanowar Elves", 1, 1, false)
@@ -232,7 +226,7 @@ fn syr_vondam_attack_pumps_only_its_other_creatures() {
 /// hand." Only the controller's other creatures are offered.
 #[test]
 fn yaroks_wavecrasher_offers_only_another_creature_you_control() {
-    let board = board(&[(WAVECRASHER, Cell::ChooseObjectOwnerHand)])
+    let board = board(&[WAVECRASHER])
         .permanent_or_hand("Yarok's Wavecrasher", 0, 0, true)
         .permanent_or_hand("Llanowar Elves", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -277,7 +271,7 @@ fn yaroks_wavecrasher_offers_only_another_creature_you_control() {
 /// itself); beside another creature, that creature returns.
 #[test]
 fn havengul_skaab_never_returns_itself() {
-    let alone = board(&[(SKAAB, Cell::ChooseObjectOwnerHand)])
+    let alone = board(&[SKAAB])
         .permanent_or_hand("Havengul Skaab", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false);
     let mut g = Game::new(alone.prepare());
@@ -286,7 +280,7 @@ fn havengul_skaab_never_returns_itself() {
     assert_eq!(zone(&g, 1), Zone::Battlefield);
     checked(&g);
 
-    let paired = board(&[(SKAAB, Cell::ChooseObjectOwnerHand)])
+    let paired = board(&[SKAAB])
         .permanent_or_hand("Havengul Skaab", 0, 0, false)
         .permanent_or_hand("Llanowar Elves", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false);
@@ -312,7 +306,7 @@ fn havengul_skaab_never_returns_itself() {
 /// attacking Goblin." Two attack together: each counts only the other.
 #[test]
 fn goblin_piledriver_counts_only_other_attacking_goblins() {
-    let cards = [(PILEDRIVER, Cell::SetCharacteristics)];
+    let cards = [PILEDRIVER];
     let mut g = Game::new(
         board(&cards)
             .permanent_or_hand("Goblin Piledriver", 0, 0, false)
@@ -340,7 +334,7 @@ fn goblin_piledriver_counts_only_other_attacking_goblins() {
 #[test]
 fn kavu_mauler_counts_only_other_attacking_kavu() {
     let mut g = Game::new(
-        board(&[(MAULER, Cell::SetCharacteristics)])
+        board(&[MAULER])
             .permanent_or_hand("Kavu Mauler", 0, 0, false)
             .permanent_or_hand("Kavu Mauler", 0, 0, false)
             .permanent_or_hand("Kavu Mauler", 0, 0, false)
@@ -359,7 +353,7 @@ fn kavu_mauler_counts_only_other_attacking_kavu() {
 #[test]
 fn fervent_charge_pumps_each_attacking_creature_it_names() {
     let mut g = Game::new(
-        board(&[(FERVENT, Cell::SetCharacteristics)])
+        board(&[FERVENT])
             .permanent_or_hand("Fervent Charge", 0, 0, false)
             .permanent_or_hand("Llanowar Elves", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -378,7 +372,7 @@ fn fervent_charge_pumps_each_attacking_creature_it_names() {
 #[test]
 fn vile_deacon_pumps_itself_by_every_cleric() {
     let mut g = Game::new(
-        board(&[(DEACON, Cell::SetCharacteristics)])
+        board(&[DEACON])
             .permanent_or_hand("Vile Deacon", 0, 0, false)
             .permanent_or_hand("Soul's Attendant", 0, 0, false)
             .permanent_or_hand("Soul's Attendant", 1, 1, false)

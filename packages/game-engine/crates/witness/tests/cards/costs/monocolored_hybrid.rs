@@ -30,7 +30,7 @@ fn white_or_two() -> [Candidate<Rules>; 2] {
 }
 
 fn procession() -> Game {
-    let prepared = board(&[(SPECTRAL_PROCESSION, &[Cell::HybridManaCost])])
+    let prepared = board(&[(SPECTRAL_PROCESSION, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Spectral Procession", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
@@ -192,8 +192,8 @@ fn simulator_adds_announced_generic_before_cost_reductions() {
     use mtg_sim::policy::{Policy, Strategy};
     const PEARL_MEDALLION: &str = record!("19015380-1332-4960-8cc6-0732009525a2");
     let prepared = board(&[
-        (SPECTRAL_PROCESSION, &[Cell::HybridManaCost]),
-        (PEARL_MEDALLION, &[]),
+        (SPECTRAL_PROCESSION, Some(Tiers::EXECUTES)),
+        (PEARL_MEDALLION, None),
     ])
     .permanent_or_hand("Spectral Procession", 0, 0, true)
     .permanent_or_hand("Pearl Medallion", 0, 0, false)
@@ -281,8 +281,8 @@ fn simulator_convokes_a_quoted_hybrid_total() {
     const PEARL_MEDALLION: &str = record!("19015380-1332-4960-8cc6-0732009525a2");
     const MERROW_SKYSWIMMER: &str = record!("d709f396-021f-49eb-adb5-374aa790eaae");
     let mut board = board(&[
-        (MERROW_SKYSWIMMER, &[Cell::HybridManaCost, Cell::Convoke]),
-        (PEARL_MEDALLION, &[]),
+        (MERROW_SKYSWIMMER, Some(Tiers::EXECUTES)),
+        (PEARL_MEDALLION, None),
     ])
     .permanent_or_hand("Merrow Skyswimmer", 0, 0, true)
     .permanent_or_hand("Pearl Medallion", 0, 0, false);

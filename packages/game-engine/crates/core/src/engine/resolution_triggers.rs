@@ -398,7 +398,10 @@ impl RulesTxn {
             DelayedEvent::TargetLeavesAfterExilingSource { slot } => {
                 watched = self.resolving_creature(&frame, slot)?;
                 let StackKind::Triggered {
-                    witness: TriggerEventWitness::Moved { movement },
+                    witness:
+                        TriggerEventWitness::ZoneChange {
+                            change: movement, ..
+                        },
                     ..
                 } = &self.entry(frame.stack_id)?.kind
                 else {
@@ -462,29 +465,11 @@ impl RulesTxn {
         members: &[Actual],
     ) -> Result<(), String> {
         for actual in members {
-            let (object, witness) = match (actual.movement(), actual.facet(FacetKind::Moved)) {
-                (Some(m), _)
-                    if m.from == Zone::Battlefield && m.destination != Zone::Battlefield =>
-                {
-                    (m.previous, TriggerEventWitness::Moved { movement: m })
-                }
-                (
-                    None,
-                    Some(Facet::Moved {
-                        object,
-                        prior: Some(_),
-                        to: Destination::LeftGame { owner },
-                        ..
-                    }),
-                ) => (
-                    *object,
-                    TriggerEventWitness::PermanentLeftGame {
-                        object: *object,
-                        owner: *owner,
-                    },
-                ),
-                _ => continue,
+            let Some(witness) = Self::actual_witness(actual).filter(TriggerEventWitness::leaves)
+            else {
+                continue;
             };
+            let object = witness.subject().ok_or("missing departure subject")?;
             self.fire_departure_watchers(before, event, object, witness)?;
         }
         Ok(())
@@ -1132,8 +1117,12 @@ impl RulesTxn {
         }
         if let Some(fire) = &row.firing {
             let valid = match &fire.witness {
-                TriggerEventWitness::Moved { movement } => {
-                    movement.previous == watched
+                TriggerEventWitness::ZoneChange {
+                    member,
+                    change: movement,
+                } => {
+                    matches!(&fire.occurrence, TriggerOccurrenceId::Batch(id) if *id == member.occurrence)
+                        && movement.previous == watched
                         && movement.from == Zone::Battlefield
                         && movement.destination != Zone::Battlefield
                         && movement.previous.card == movement.successor.card

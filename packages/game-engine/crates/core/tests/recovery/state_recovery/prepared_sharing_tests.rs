@@ -21,7 +21,7 @@ fn old_deep_owned_fork(game: &Game) -> Game {
         committed: RulesTxn {
             opening_library_sizes: game.opening_library_sizes,
             prepared: Arc::new(Prepared {
-                match_config: game.prepared.match_config.clone(),
+                match_source: game.prepared.match_source.clone(),
                 catalog: Arc::clone(&game.prepared.catalog),
                 catalog_digest: game.prepared.catalog_digest.clone(),
                 config: game.prepared.config.clone(),
@@ -37,7 +37,6 @@ fn old_deep_owned_fork(game: &Game) -> Game {
             state_token: Arc::new(()),
             in_rule_step: false,
             // The deep fork owns nothing derived: its first publication is complete.
-            kernel_leaf: game.kernel_leaf.clone(),
             published: None,
             actual_journal: None,
             prospective_entry: None,
@@ -356,7 +355,7 @@ fn stream_delivery_belongs_to_one_executor_and_survives_undrained_snapshot() {
     let mut records = vec![];
     stream.drain_trace(&mut |r| records.push(r.clone()));
     assert!(!records.is_empty());
-    assert_eq!(records.as_slice(), detailed.trace().records.as_slice());
+    assert!(records.iter().eq(detailed.trace().records.iter()));
     assert_eq!(stream.trace().verification, detailed.trace().verification);
     assert_eq!(stream.snapshot().unwrap(), snapshot);
     stream.drain_trace(&mut |_| panic!("duplicate delivery"));
@@ -398,5 +397,5 @@ fn stream_delivers_committed_non_step_batches_in_order() {
     );
     let mut records = vec![];
     stream.drain_trace(&mut |r| records.push(r.clone()));
-    assert_eq!(records.as_slice(), detailed.trace().records.as_slice());
+    assert!(records.iter().eq(detailed.trace().records.iter()));
 }

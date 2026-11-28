@@ -571,6 +571,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
         | Atom::Counters { .. }
+        | Atom::CommanderOf { .. }
         | Atom::ControllerTookSourceCombatDamage {} => false,
     })
 }
@@ -659,6 +660,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::Counters { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
+        | Atom::CommanderOf { .. }
         | Atom::ControllerTookSourceCombatDamage {} => false,
     })
 }
@@ -711,6 +713,7 @@ fn cda_amount(amount: &Amount) -> bool {
         | Amount::OpponentsAttacked {}
         | Amount::Difference { .. }
         | Amount::Half { .. }
+        | Amount::UpkeepsInControl { .. }
         | Amount::OtherCastsManaValue { .. } => false,
     }
 }
@@ -791,12 +794,8 @@ fn condition_supported(condition: &Cond) -> bool {
         | Cond::Satisfies { .. }
         | Cond::CastBy { .. }
         | Cond::TurnHistory { .. }
-        | Cond::ControlsOwnCommander { .. }
-        | Cond::OpponentControlsMore { .. }
-        | Cond::EventOpponentControlsMore { .. }
-        | Cond::ControllerCreatureTotalPower { .. }
-        | Cond::Measured { .. }
-        | Cond::ControlledSinceLastUpkeep {} => false,
+        | Cond::AnyPlayer { .. }
+        | Cond::Measured { .. } => false,
     }
 }
 
@@ -835,6 +834,7 @@ fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::Counters { .. }
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
+        | Atom::CommanderOf { .. }
         | Atom::ControllerTookSourceCombatDamage {} => false,
     })
 }

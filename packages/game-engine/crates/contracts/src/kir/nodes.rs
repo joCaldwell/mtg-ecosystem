@@ -6,15 +6,7 @@ use crate::{ManaCost, SpellProgram};
 // Control
 // ---------------------------------------------------------------------------
 
-/// The simultaneous battlefield removal a counted target group performs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum GroupRemoval {
-    Destroy,
-    Exile,
-    OwnerHand,
-}
-
+/// Conditions evaluated against the current invocation and its results.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "cond", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Cond {
@@ -51,26 +43,13 @@ pub enum Cond {
         object: Ref,
         caster: PlayerExpr,
     },
-    /// CR 903.3, 603.4: the ability controller controls a commander
-    /// designated for their own deck.
-    ControlsOwnCommander {},
-    /// CR 603.4, 102.3: some individual opponent controls more matching
-    /// permanents than the ability controller.
-    OpponentControlsMore {
-        kind: CardKind,
+    /// CR 102.2-102.3: some member of a player domain satisfies the
+    /// condition, with `var` referring to that individual player.
+    AnyPlayer {
+        var: u32,
+        players: PlayerExpr,
+        condition: Box<Cond>,
     },
-    /// CR 603.4: compare with the opponent identified by the trigger event.
-    EventOpponentControlsMore {
-        kind: CardKind,
-    },
-    /// CR 107.1b, 603.4: total signed power of creatures you control.
-    ControllerCreatureTotalPower {
-        cmp: Cmp,
-        value: Quantity,
-    },
-    /// CR 702.30a, 603.4: the source permanent came under the ability
-    /// controller's control since the beginning of that player's last upkeep.
-    ControlledSinceLastUpkeep {},
     /// CR 602.5: a measurement only an activation condition reads, compared
     /// with a fixed number ([`super::ActivationCondition`]).
     Measured {
@@ -101,7 +80,7 @@ pub enum Payment {
     Life { amount: Amount },
     Mana { mana: ManaCost },
     Sacrifice { count: u32, filter: Pred },
-    DiscardArtifact {},
+    Discard { count: u32, filter: Pred },
 }
 
 /// A public domain for a resolution choice.
@@ -173,39 +152,19 @@ pub enum Node {
         from: ChoiceSubjects,
         action: SubjectChoiceAction,
     },
-    /// CR 115.3, 608.2b, 701.26: tap or untap all legal announced members
-    /// of the single "up to N" target occurrence simultaneously.
-    TapTargets {
-        count: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        variable: Option<VariableTargetCount>,
-        tap: bool,
-    },
-    /// CR 115.3, 608.2b, 701.8, 400.3: destroy, exile or return to owners'
-    /// hands every legal announced member of the single counted battlefield
-    /// target occurrence in one simultaneous event.
-    RemoveTargets {
-        count: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        variable: Option<VariableTargetCount>,
-        removal: GroupRemoval,
-    },
-    /// CR 118.12, 608.2b: sacrifice one controlled creature if able;
-    /// on doing so return the legal announced creature cards together.
-    SacrificeForTappedReturn {
-        count: u32,
-    },
     /// CR 118.12a: perform `node` unless `payer` pays.
     UnlessPays {
         payer: PlayerExpr,
         payment: Payment,
         node: Box<Node>,
     },
-    /// CR 118.12, 608.2c: "[payer] may pay [cost]. If they do, [node]":
-    /// perform `node` only if `payer` pays.
+    /// CR 118.12, 608.2c: perform `node` if `payer` starts to pay the cost.
     IfPays {
         payer: PlayerExpr,
         payment: Payment,
+        /// A player who can pay must start payment.
+        #[serde(default, skip_serializing_if = "is_false")]
+        required: bool,
         node: Box<Node>,
     },
     /// CR 603.7: perform `node` when the delayed event next occurs.
@@ -269,29 +228,11 @@ impl Node {
         (crate::kir::target_slots(self) == std::collections::BTreeSet::from([slot])).then_some(slot)
     }
 
-    /// CR 608.2d: the verb, slot and regeneration prohibition of a "you may"
-    /// destroy of one announced target.
-    pub fn optional_target_destroy(&self) -> Option<(&Verb, u32, bool)> {
-        let Self::Optional { chooser, node } = self else {
-            return None;
-        };
-        match node.verb()? {
-            verb @ Verb::Destroy {
-                what:
-                    SetExpr::One {
-                        object: Ref::Target { slot },
-                    },
-                regeneration_forbidden,
-            } if chooser.is_you() => Some((verb, *slot, *regeneration_forbidden)),
-            _ => None,
-        }
-    }
-
     pub(crate) fn uses_continuation(&self) -> bool {
         match self {
             Self::Seq(_) => true,
-            Self::Optional { .. } => self.optional_target_destroy().is_none(),
-            Self::If { .. }
+            Self::Optional { .. }
+            | Self::If { .. }
             | Self::ForEach { .. }
             | Self::Choose { .. }
             | Self::ChooseCreatureType { .. }
@@ -299,12 +240,7 @@ impl Node {
             | Self::UnlessPays { .. }
             | Self::IfPays { .. } => true,
             Self::Reflexive { .. } => true,
-            Self::Do(_)
-            | Self::Delayed { .. }
-            | Self::ChooseSubjects { .. }
-            | Self::TapTargets { .. }
-            | Self::SacrificeForTappedReturn { .. }
-            | Self::RemoveTargets { .. } => false,
+            Self::Do(_) | Self::Delayed { .. } | Self::ChooseSubjects { .. } => false,
         }
     }
 }

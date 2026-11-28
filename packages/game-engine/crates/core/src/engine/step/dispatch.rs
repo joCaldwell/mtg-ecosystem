@@ -14,9 +14,6 @@ impl RulesTxn {
         }
         // An invocation that left the stack stays owned only while the
         // installed frame still resumes it (CR 608.2m).
-        if self.kernel_leaf.is_some() {
-            self.resume_finished_kernel_leaf()?;
-        }
         self.retire_returned_frames()?;
         self.release_detached();
         self.retire_resolution_triggers();
@@ -198,6 +195,7 @@ impl RulesTxn {
             | Frame::PlayerTargets { .. }
             | Frame::StackTargets { .. }
             | Frame::ResolutionChoice { .. }) => self.actions_step(frame)?,
+            Frame::SampleSearch { frame, sample } => self.sample_search_step(frame, *sample)?,
             Frame::Resolve { frame } => {
                 let stack = self.entry(frame.stack_id)?.clone();
                 let program = self.program_for(&stack)?.clone();

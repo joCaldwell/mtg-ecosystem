@@ -99,7 +99,7 @@ pub(super) enum StepProgress {
         remaining: Vec<PlayerId>,
         chosen: Vec<(PlayerId, ObjectId)>,
         count: Quantity,
-        sampling: Option<crate::engine::random_discard::RandomDiscardProgress>,
+        sampling: Option<crate::engine::seat_sample::SeatSampleProgress>,
     },
     /// The chosen objects move in one simultaneous event.
     CommitMoves { chosen: Vec<(PlayerId, ObjectId)> },
@@ -433,15 +433,7 @@ impl RulesTxn {
             SetExpr::Pool { .. } => self.control_objects(task, set)?,
             // CR 608.2b: an unchosen or illegal member is simply not acted on.
             SetExpr::Targets { slots } => {
-                let mut objects = vec![];
-                for slot in slots {
-                    if let Resolved::Present(id) =
-                        self.evaluated_object(task, &Ref::Target { slot: *slot })?
-                    {
-                        objects.push(id);
-                    }
-                }
-                objects
+                self.legal_kernel_object_targets(self.kernel_root()?, slots)?
             }
             SetExpr::LiveResult { step, zone } => return self.live_result(task, *step, *zone),
             SetExpr::Revealed {
@@ -808,6 +800,32 @@ impl RulesTxn {
                 !self.counter_recipients(task, on, counter)?.is_empty()
             }
             Evaluated::Move { .. } => unreachable!("moves return early"),
+            Evaluated::TapStatus { what, tap } => {
+                matches!(self.evaluated_objects(task, what)?, Resolved::Present(objects) if
+                    objects.iter().any(|&id| self.current(id).is_ok_and(|object|
+                        object.present_on_battlefield() && object.tapped != tap)))
+            }
+            // CR 701.27c-f: the source can still turn over.
+            Evaluated::ChangeFace { .. } => {
+                self.source_transformable(self.entry(self.kernel_root()?.stack_id)?)?
+            }
+            Evaluated::Destroy { what, .. } => {
+                let Resolved::Present(objects) = self.evaluated_objects(task, what)? else {
+                    return Ok(false);
+                };
+                for object in objects {
+                    if self.zone(object) == Some(Zone::Battlefield)
+                        && !self.has_keyword(object, KeywordAbility::Indestructible)?
+                    {
+                        return Ok(true);
+                    }
+                }
+                false
+            }
+            Evaluated::Counter { .. }
+            | Evaluated::Search { .. }
+            | Evaluated::Shuffle { .. }
+            | Evaluated::PartitionLibrary { .. } => true,
             Evaluated::Sacrifice { player, .. } => {
                 let Resolved::Present(players) = self.evaluated_players(task, player)? else {
                     return Ok(false);
@@ -832,6 +850,18 @@ impl RulesTxn {
         let (signature, operands) = verb.evaluated().ok_or("missing verb signature")?;
         if let Evaluated::Move { what, to } = operands {
             return self.begin_move(task, what, to, block);
+        }
+        if matches!(
+            operands,
+            Evaluated::TapStatus { .. }
+                | Evaluated::ChangeFace { .. }
+                | Evaluated::Counter { .. }
+                | Evaluated::Destroy { .. }
+                | Evaluated::Search { .. }
+                | Evaluated::Shuffle { .. }
+                | Evaluated::PartitionLibrary { .. }
+        ) {
+            return self.evaluate_procedure(task, verb, operands, block);
         }
         let quantity = signature
             .slots
@@ -1137,7 +1167,7 @@ impl RulesTxn {
             if *drawn_for != player {
                 return Err("draw settlement player changed".into());
             }
-            let movement = actual.movement();
+            let movement = actual.zone_change().cloned();
             players[*at].attempted.add(&one);
             result.events.push(actual.id.occurrence.clone());
             if *status == DrawStatus::Failed {

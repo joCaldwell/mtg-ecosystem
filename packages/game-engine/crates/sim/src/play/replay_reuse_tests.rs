@@ -4,7 +4,7 @@ use super::*;
 fn retained(game: &Game, config: MatchConfig) -> Evidence {
     let mut remaining = 4usize;
     let mut survivor_counts = vec![4];
-    for event in game.events() {
+    for event in game.trace().diagnostics() {
         if let mtg_core::Event::PlayersLost { losses } = event {
             remaining -= losses.len();
             survivor_counts.push(remaining);
@@ -110,11 +110,13 @@ fn foundations_stream_delivers_every_record_through_terminal_triggers() {
         evidence.final_state_sha256,
         detailed.state_digest().unwrap()
     );
+    assert!(!evidence.losses.is_empty());
+    assert_eq!(evidence.losses, losses(&detailed));
     assert!(
         detailed
-            .events()
-            .iter()
+            .trace()
+            .diagnostics()
             .any(|e| matches!(e, Event::TriggerCollected { .. }))
     );
-    assert_eq!(sink.0.as_slice(), detailed.trace().records.as_slice());
+    assert!(sink.0.iter().eq(detailed.trace().records.iter()));
 }

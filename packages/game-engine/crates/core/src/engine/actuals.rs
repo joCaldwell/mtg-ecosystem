@@ -115,15 +115,6 @@ pub struct Lineage {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Destination {
-    Zone(Zone),
-    /// CR 800.4a: the object left the game with its departing owner.
-    LeftGame {
-        owner: PlayerId,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MoveKind {
     /// Put into the destination by an effect, cost, action or rule.
     Put,
@@ -213,17 +204,19 @@ pub enum DrawStatus {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Facet {
-    /// A zone change. `prior` retains the complete row of a permanent that
-    /// left the battlefield (CR 603.10a); `successor` is the new incarnation
-    /// (CR 400.7), absent when the object left the game.
+    /// A committed change of zone. Retain the same receipt as the
+    /// transaction, with pre-move facts for CR 603.10a lookback.
     Moved {
+        change: MoveOutcome,
+        prior: Option<Box<ObjectBefore>>,
+        how: MoveKind,
+    },
+    /// CR 800.4a: an object owned by a departing player leaves the game.
+    LeftGame {
         object: ObjectId,
         prior: Option<Box<ObjectBefore>>,
         from: Zone,
-        to: Destination,
-        successor: Option<ObjectId>,
-        how: MoveKind,
-        redirect: Option<ZoneRedirect>,
+        owner: PlayerId,
     },
     /// CR 111.1-2: a token the creating player created. A resolving
     /// permanent-spell copy becomes a token without being created (CR 111.13).
@@ -274,7 +267,7 @@ pub enum Facet {
 impl Facet {
     pub fn kind(&self) -> FacetKind {
         match self {
-            Self::Moved { .. } => FacetKind::Moved,
+            Self::Moved { .. } | Self::LeftGame { .. } => FacetKind::Moved,
             Self::Created { .. } => FacetKind::Created,
             Self::Entered { .. } => FacetKind::Entered,
             Self::Counters(_) => FacetKind::Counters,
@@ -325,10 +318,7 @@ impl Actual {
             })
             || matches!(
                 self.facet(FacetKind::Moved),
-                Some(Facet::Moved {
-                    redirect: Some(_),
-                    ..
-                })
+                Some(Facet::Moved { change, .. }) if change.redirect.is_some()
             )
     }
     /// The entered incarnation, when this member entered the battlefield.
@@ -343,35 +333,23 @@ impl Actual {
     pub fn departure(&self) -> Option<(&ObjectBefore, bool)> {
         match self.facet(FacetKind::Moved)? {
             Facet::Moved {
+                change,
                 prior: Some(prior),
-                from: Zone::Battlefield,
-                to,
                 ..
-            } if *to != Destination::Zone(Zone::Battlefield) => Some((
-                prior,
-                matches!(to, Destination::Zone(Zone::Graveyard { .. })),
-            )),
+            } if change.from == Zone::Battlefield && change.destination != Zone::Battlefield => {
+                Some((prior, matches!(change.destination, Zone::Graveyard { .. })))
+            }
+            Facet::LeftGame {
+                prior: Some(prior), ..
+            } => Some((prior, false)),
             _ => None,
         }
     }
-    /// The legacy zone-change view of the move, for readers of trigger
-    /// witnesses (`TriggerEventWitness::Moved`).
-    pub fn movement(&self) -> Option<MoveOutcome> {
+
+    /// Borrow the committed zone-change receipt of this member.
+    pub fn zone_change(&self) -> Option<&MoveOutcome> {
         match self.facet(FacetKind::Moved)? {
-            Facet::Moved {
-                object,
-                from,
-                to: Destination::Zone(destination),
-                successor: Some(successor),
-                redirect,
-                ..
-            } => Some(MoveOutcome {
-                previous: *object,
-                successor: *successor,
-                from: *from,
-                destination: *destination,
-                redirect: redirect.clone(),
-            }),
+            Facet::Moved { change, .. } => Some(change),
             _ => None,
         }
     }
@@ -869,19 +847,14 @@ impl RulesTxn {
         } = &occurrence.proposed
         {
             let current = before.current(*object)?;
-            members.push(vec![Facet::Moved {
+            members.push(vec![Facet::LeftGame {
                 object: *object,
                 prior: current
                     .present_on_battlefield()
                     .then(|| before.object_before(*object).map(Box::new))
                     .transpose()?,
                 from: current.zone,
-                to: Destination::LeftGame {
-                    owner: *departing_owner,
-                },
-                successor: None,
-                how: MoveKind::Put,
-                redirect: None,
+                owner: *departing_owner,
             }]);
         } else {
             for m in occurrence.actual.moves() {
@@ -899,13 +872,9 @@ impl RulesTxn {
                     _ => MoveKind::Put,
                 };
                 let mut facets = vec![Facet::Moved {
-                    object: m.previous,
+                    change: m.clone(),
                     prior,
-                    from: m.from,
-                    to: Destination::Zone(m.destination),
-                    successor: Some(m.successor),
                     how,
-                    redirect: m.redirect.clone(),
                 }];
                 // CR 603.6a: a move onto the battlefield is an entry and
                 // never a creation, so a resolving permanent-spell copy
@@ -1124,13 +1093,11 @@ impl RulesTxn {
         occurrence: &OccurrenceResult,
         facets: &[Facet],
     ) -> Result<Option<Lineage>, String> {
-        if let Some(Facet::Moved {
-            to,
-            redirect: Some(redirect),
-            ..
-        }) = facets.iter().find(|f| f.kind() == FacetKind::Moved)
+        if let Some(Facet::Moved { change, .. }) =
+            facets.iter().find(|f| f.kind() == FacetKind::Moved)
+            && let Some(redirect) = &change.redirect
         {
-            if *to != Destination::Zone(redirect.destination)
+            if change.destination != redirect.destination
                 || redirect.proposed_destination == redirect.destination
             {
                 return Err("zone-change replacement disagrees with the settled move".into());

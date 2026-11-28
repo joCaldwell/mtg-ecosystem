@@ -292,11 +292,19 @@ fn audit_forks_share_chunk_and_tail_entries_until_mutated() {
     assert_eq!(canonical(&original.state.audit).unwrap(), baseline);
     assert_eq!(
         canonical(&original.state.audit.journal).unwrap(),
-        canonical(&original.state.audit.journal.as_slice()).unwrap()
+        canonical(&original.state.audit.journal.iter().collect::<Vec<_>>()).unwrap()
     );
     assert_eq!(
         canonical(&original.state.audit.external_inputs).unwrap(),
-        canonical(&original.state.audit.external_inputs.as_slice()).unwrap()
+        canonical(
+            &original
+                .state
+                .audit
+                .external_inputs
+                .iter()
+                .collect::<Vec<_>>()
+        )
+        .unwrap()
     );
 }
 

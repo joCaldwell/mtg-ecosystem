@@ -75,7 +75,8 @@ fn complete_source_scenario_preserves_owner_and_incarnations() {
     assert_eq!(game.state.rules.objects[&CardId(1)].id.incarnation, 2);
     assert_eq!(game.mana(PlayerId(0), Color::U), Some(Quantity::zero()));
     assert_eq!(game.state.rules.priority, PlayerId(0));
-    assert_eq!(game.events().len(), 13);
+    assert_eq!(game.trace().batches().count(), 5);
+    assert_eq!(game.trace().diagnostics().count(), 7);
 }
 #[test]
 fn snapshot_fork_and_replay_agree_and_receipts_do_not_cross_executors() {
@@ -188,7 +189,7 @@ fn payment_reversal_retains_inputs_and_original_incarnation() {
     assert!(game.state.rules.stack.is_empty());
     assert_eq!(game.journal().len(), 3);
     assert!(matches!(
-        game.events().last(),
+        game.trace().diagnostics().last(),
         Some(Event::CastReversed { .. })
     ));
     let replay =
@@ -288,7 +289,7 @@ fn forest_intrinsic_is_derived_and_partial_multiblock_legality_keeps_other_block
         Zone::Hand { owner: PlayerId(1) }
     );
     assert!(matches!(
-        game.events().last(),
+        game.trace().diagnostics().last(),
         Some(Event::SpellCompleted { resolved: true, .. })
     ));
 }
@@ -331,7 +332,7 @@ fn stale_resolution_target_does_not_follow_physical_card() {
     let _ = game.advance(Budget::unlimited());
     assert_eq!(game.state.rules.objects[&CardId(2)].zone, Zone::Battlefield);
     assert!(matches!(
-        game.events().last(),
+        game.trace().diagnostics().last(),
         Some(Event::SpellCompleted {
             resolved: false,
             ..
@@ -358,7 +359,7 @@ fn synthetic_multiple_blocks_have_one_target_check_and_stack_frame() {
     let mut game = Game::new(p);
     cast(&mut game);
     complete(&mut game);
-    let target_moves=game.events().iter().filter(|e|matches!(e,Event::Committed{proposed:ProposedEvent::Move{object,..},..} if object.card==CardId(2))).count();
+    let target_moves=game.trace().occurrences().filter(|e|matches!(e,OccurrenceResult {proposed:ProposedEvent::Move{object,..},..} if object.card==CardId(2))).count();
     assert_eq!(target_moves, 1);
     assert_eq!(
         game.state.rules.objects[&CardId(2)].zone,

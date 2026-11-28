@@ -2,12 +2,13 @@
 use super::*;
 
 impl Walk<'_, '_> {
-    pub(super) fn audit_evaluated(&self, verb: &Verb) -> Result<Cell, KirError> {
-        let (signature, operands) = verb.evaluated().expect("evaluated verb");
+    pub(super) fn check_signature(
+        &self,
+        signature: &'static VerbSignature,
+        operands: Evaluated<'_>,
+    ) -> Result<Tiers, KirError> {
         for (slot, class) in operands.classes(signature) {
-            if class.is_none_or(|class| !slot.accepts.contains(&class)) {
-                return unaudited(format!("unsupported {} operand", slot.field));
-            }
+            slot.check_class(class)?;
         }
         if let Some(amount) = operands.amount() {
             self.audit_quantity(amount)?;
@@ -21,11 +22,11 @@ impl Walk<'_, '_> {
                 {
                     return unaudited("additional land-play allowance");
                 }
-                Ok(Cell::Evaluated(signature.verb))
+                Ok(Tiers::EXECUTES)
             }
             Evaluated::PlayerAmount { player, amount } => {
                 self.audit_evaluated_player(player)?;
-                Ok(self.player_amount_cell(signature.verb, player, amount)?)
+                self.player_amount_tiers(signature.verb, player, amount)
             }
             Evaluated::Discard {
                 player,
@@ -36,7 +37,7 @@ impl Walk<'_, '_> {
                 if random && amount.is_none() {
                     return kind("random discard requires a count");
                 }
-                Ok(Cell::Evaluated(signature.verb))
+                Ok(Tiers::SEARCH_HOSTING)
             }
             Evaluated::Damage { source, to, amount } => {
                 self.audit_evaluated_damage(source, to, amount)
@@ -59,6 +60,38 @@ impl Walk<'_, '_> {
                 ..
             } => self.audit_evaluated_tokens(controller, count, token),
             Evaluated::Move { what, to } => self.audit_move(what, to),
+            Evaluated::TapStatus { what, .. } => {
+                self.check_tap_status(what)?;
+                Ok(Tiers::EXECUTES)
+            }
+            Evaluated::Destroy {
+                what,
+                regeneration_forbidden,
+            } => self.audit_destroy(what, regeneration_forbidden),
+            Evaluated::Counter { what } => {
+                self.audit_counter(what)?;
+                Ok(Tiers::EXECUTES)
+            }
+            Evaluated::Shuffle { player } => {
+                self.audit_shuffle(player)?;
+                Ok(Tiers::EXECUTES)
+            }
+            Evaluated::Search { player, search } => {
+                self.audit_search(player, search)?;
+                Ok(Tiers::EXECUTES)
+            }
+            Evaluated::PartitionLibrary { player, amount, .. } => {
+                self.audit_look(player, amount)?;
+                Ok(Tiers::EXECUTES)
+            }
+            // CR 701.27a,f: a permanent's own ability transforms that permanent.
+            Evaluated::ChangeFace {
+                what: Ref::Source,
+                change: FaceChange::OtherPrintedFace,
+            } if matches!(self.env.context, Context::Activated | Context::Triggered) => {
+                Ok(Tiers::EXECUTES)
+            }
+            Evaluated::ChangeFace { .. } => unaudited("face change operand"),
         }
     }
 
@@ -241,12 +274,12 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    fn player_amount_cell(
+    fn player_amount_tiers(
         &self,
         verb: EvaluatedVerb,
         player: &PlayerExpr,
         amount: &Amount,
-    ) -> Result<Cell, KirError> {
+    ) -> Result<Tiers, KirError> {
         // CR 121.2: the old lowering emitted two single draws for a fixed
         // count of two. The sequence still commits each attempt on its own.
         if let Some(fixed) = amount.as_fixed() {
@@ -254,24 +287,24 @@ impl Walk<'_, '_> {
             match verb {
                 EvaluatedVerb::Draw if amount.is_reviewed_fixed_draw() => {
                     if player.is_you() {
-                        return Ok(Cell::DrawController);
+                        return Ok(Tiers::ALL);
                     }
                     if target {
-                        return Ok(Cell::DrawTargetPlayer);
+                        return Ok(Tiers::HOSTING);
                     }
                 }
                 EvaluatedVerb::GainLife | EvaluatedVerb::LoseLife if *fixed > Quantity::zero() => {
                     if player.is_you() {
-                        return Ok(Cell::LifeController);
+                        return Ok(Tiers::ALL);
                     }
                     if target {
-                        return Ok(Cell::LifeTargetPlayer);
+                        return Ok(Tiers::ALL);
                     }
                 }
                 _ => {}
             }
         }
-        Ok(Cell::Evaluated(verb))
+        Ok(Tiers::EXECUTES)
     }
 
     /// CR 120.1-120.3, 608.2b, 608.2h: the source deals damage to every
@@ -282,7 +315,7 @@ impl Walk<'_, '_> {
         source: &Ref,
         to: &DamageTo,
         amount: &Amount,
-    ) -> Result<Cell, KirError> {
+    ) -> Result<Tiers, KirError> {
         match source {
             Ref::Source | Ref::BoundVar { .. } => {}
             Ref::Target { slot } if self.creature_target(*slot)? => {}
@@ -325,7 +358,7 @@ impl Walk<'_, '_> {
                 && amount.as_fixed().is_some_and(|n| *n >= Quantity::from(1))
                 && self.reviewed_damage_target(*slot)?
             {
-                return Ok(Cell::DamageTarget);
+                return Ok(Tiers::SEARCH_HOSTING);
             }
             if matches!(
                 to,
@@ -337,13 +370,13 @@ impl Walk<'_, '_> {
                 }
             ) && amount.as_fixed().is_some_and(|n| *n >= Quantity::from(1))
             {
-                return Ok(Cell::DamageController);
+                return Ok(Tiers::SEARCH_HOSTING);
             }
         }
-        Ok(Cell::Evaluated(EvaluatedVerb::Damage))
+        Ok(Tiers::EXECUTES)
     }
 
-    /// The target domains the reviewed directed damage cell covers.
+    /// The target domains whose directed-damage path earned Search and Hosting.
     fn reviewed_damage_target(&self, slot: u32) -> Result<bool, KirError> {
         Ok(self.creature_target(slot)?
             || self.creature_or_planeswalker_filter(slot)?
@@ -441,7 +474,7 @@ impl Walk<'_, '_> {
         on: &SetExpr,
         counter: &CounterKind,
         amount: &Amount,
-    ) -> Result<Cell, KirError> {
+    ) -> Result<Tiers, KirError> {
         if !counter.admitted() {
             return unaudited("verb");
         }
@@ -495,7 +528,7 @@ impl Walk<'_, '_> {
         let fixed = amount.as_fixed().is_some_and(|n| *n >= Quantity::from(1));
         if *counter == CounterKind::PlusOnePlusOne && fixed {
             if *on == SetExpr::source() {
-                return Ok(Cell::PlusOneCountersSource);
+                return Ok(Tiers::HOSTING);
             }
             if let SetExpr::One {
                 object: Ref::Target { slot },
@@ -503,10 +536,10 @@ impl Walk<'_, '_> {
                 && (self.domain(*slot)? == TargetDomain::ControlledBattlefieldCreature
                     || self.creature_target(*slot)?)
             {
-                return Ok(Cell::PlusOneCountersTarget);
+                return Ok(Tiers::HOSTING);
             }
         }
-        Ok(Cell::Evaluated(EvaluatedVerb::PutCounters))
+        Ok(Tiers::EXECUTES)
     }
 
     /// CR 701.21a: one designated permanent, or each denoted player's choice
@@ -518,7 +551,7 @@ impl Walk<'_, '_> {
         count: &Amount,
         filter: &Pred,
         greatest_power: bool,
-    ) -> Result<Cell, KirError> {
+    ) -> Result<Tiers, KirError> {
         self.audit_evaluated_player(player)?;
         match count {
             Amount::Fixed { value } if *value >= Quantity::from(1) => {}
@@ -532,7 +565,7 @@ impl Walk<'_, '_> {
             if !matches!(object, Ref::Source | Ref::EventObject { .. }) {
                 return unaudited("designated sacrifice object");
             }
-            return Ok(Cell::Evaluated(EvaluatedVerb::Sacrifice));
+            return Ok(Tiers::EXECUTES);
         }
         for atom in &filter.0 {
             // Top-level source exclusion is evaluated by exact object ID.
@@ -548,9 +581,9 @@ impl Walk<'_, '_> {
                 Some(TargetDomain::OpponentPlayer | TargetDomain::AnyPlayer)
             )
         {
-            return Ok(Cell::SacrificeTargetOpponent);
+            return Ok(Tiers::ALL);
         }
-        Ok(Cell::Evaluated(EvaluatedVerb::Sacrifice))
+        Ok(Tiers::EXECUTES)
     }
 }
 

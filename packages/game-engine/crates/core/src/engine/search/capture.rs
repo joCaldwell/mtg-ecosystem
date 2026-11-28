@@ -22,8 +22,8 @@ pub struct CaptureWork {
 }
 impl RulesTxn {
     fn classify_search_root(&self, viewer: PlayerId) -> Result<(), SearchRejection> {
-        if !(self.prepared.config.mode == Mode::CommanderMatch)
-            || self.prepared.match_config.is_none()
+        if self.prepared.config.mode != Mode::CommanderMatch
+            || self.prepared.match_config().is_none()
         {
             return Err(unsupported(
                 "requires an admitted search-enabled Commander profile",
@@ -66,8 +66,7 @@ impl RulesTxn {
         // alone cannot extend the hidden-information reconstruction proof.
         if self
             .prepared
-            .match_config
-            .as_ref()
+            .match_config()
             .and_then(|c| match_profile(&c.profile))
             .is_none_or(|p| {
                 p.require_feature(&self.prepared.catalog, Feature::Search)
@@ -143,8 +142,7 @@ impl RulesTxn {
                 QueryResult::Complete(QueryValue::SearchContext(context)) => {
                     let config = self
                         .prepared
-                        .match_config
-                        .as_ref()
+                        .match_config()
                         .ok_or_else(|| invariant("capture pod"))?;
                     w.data = Some(Box::new(SearchCaptureData {
                         capture_version: crate::formats::CAPTURE_VERSION,

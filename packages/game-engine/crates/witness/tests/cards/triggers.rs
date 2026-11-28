@@ -173,8 +173,8 @@ fn plus(value: &Quantity, delta: i64) -> Quantity {
 
 /// The intervening checks recorded for `source`, in order, as passed flags.
 fn intervening(g: &Game, source: ObjectId) -> Vec<(bool, bool)> {
-    g.events()
-        .iter()
+    g.trace()
+        .diagnostics()
         .filter_map(|e| match e {
             Event::TriggerConditionChecked {
                 source: s,
@@ -890,7 +890,7 @@ fn lane_d_wellspring_uses_one_ability_for_entry_and_death() {
         &g.state.rules.stack[0].kind,
         StackKind::Triggered {
             ability: EffectiveTriggerAbility::Intrinsic { index: 0 },
-            witness: TriggerEventWitness::Moved { movement },
+            witness: TriggerEventWitness::ZoneChange { change: movement, .. },
             ..
         } if movement.successor == source && movement.destination == Zone::Battlefield
     ));
@@ -906,7 +906,9 @@ fn lane_d_wellspring_uses_one_ability_for_entry_and_death() {
     });
     let StackKind::Triggered {
         ability: EffectiveTriggerAbility::Intrinsic { index: 0 },
-        witness: TriggerEventWitness::Moved { movement },
+        witness: TriggerEventWitness::ZoneChange {
+            change: movement, ..
+        },
         ..
     } = &g.state.rules.stack[1].kind
     else {
@@ -925,6 +927,17 @@ fn lane_d_wellspring_uses_one_ability_for_entry_and_death() {
     };
     assert_forgery_rejected(&g, forged, "no matching alternative");
 
+    let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
+    let StackKind::Triggered {
+        witness: TriggerEventWitness::ZoneChange { member, .. },
+        ..
+    } = &mut forged.state.rules.stack[1].kind
+    else {
+        unreachable!()
+    };
+    member.occurrence.path.push(0);
+    assert_forgery_rejected(&g, forged, "triggered invocation invariant");
+
     for (slot, different_path, error) in [
         (1, false, "duplicate trigger occurrence"),
         (1, true, "duplicate trigger movement"),
@@ -935,6 +948,7 @@ fn lane_d_wellspring_uses_one_ability_for_entry_and_death() {
         let StackKind::Triggered {
             trigger_id,
             event: TriggerOccurrenceId::Batch(occurrence),
+            witness: TriggerEventWitness::ZoneChange { member, .. },
             ..
         } = &mut duplicate.kind
         else {
@@ -946,6 +960,7 @@ fn lane_d_wellspring_uses_one_ability_for_entry_and_death() {
         forged.state.rules.next_stack_id += 1;
         if different_path {
             occurrence.path.push(0);
+            member.occurrence = occurrence.clone();
         }
         forged.state.rules.stack.push(duplicate);
         assert_forgery_rejected(&g, forged, error);

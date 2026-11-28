@@ -233,20 +233,19 @@ source on the resolving stack object. Under `contracts/src/kir/`, `refs.rs`
 defines the closed reference vocabulary, `PlayerExpr`/`SetExpr`/`Amount` build
 operands from references and `pred.rs` atoms, `verbs.rs` defines one game action
 per `Verb`, and `nodes.rs` composes them (`Do`, `Seq`, `If`, `Optional`,
-`ForEach`, `Choose`, `ChooseObject`, `TapTargets`, `RemoveTargets`,
-`UnlessPays`, `IfPays`, `Delayed`, `Reflexive`).
+`ForEach`, `Choose`, `ChooseSubjects`, `UnlessPays`, `IfPays`, `Delayed`,
+`Reflexive`).
 
-`kir::check(node, env)` is the one admission decision. It proves each reference
-is in scope and of the right kind for the context, targets and event; rejects a
-filtered count of a hand or library (CR 400.2); and admits a verb only in an
-audited cell: a `kir/check/*.rs` row naming the `kir::Cell` it admits, which the
-core interpreter (`core/src/engine/kir/exec/`) executes and recovers. A
-well-scoped node without a cell rejects as unaudited. Composition checks each
-program and derives required capabilities from the node and its operands; the
-JSON Schema describes wire structure only. The resolving frame resumes at an
-audited control node, with bindings and progress tied to its address in the
-admitted program. [Core](game-engine-mechanics.md) and [board](game-engine-board-mechanics.md)
-mechanics describe each family's behavior, including counted target groups and
+`kir::check(node, env)` is the one admission decision. It proves each
+reference is in scope and has the required sort, rejects a filtered count of a
+hand or library (CR 400.2), and checks operand classes against verb signatures.
+Native procedures check their typed operands and executor constraints in the
+same walk. Unsupported operands and contexts reject before execution. The walk
+derives required capabilities and qualification from the checked operations.
+JSON Schema describes wire structure. The resolving frame resumes at a
+checked node with bindings and progress tied to its address in the program.
+[Core](game-engine-mechanics.md) and [board](game-engine-board-mechanics.md)
+mechanics describe the executors, including counted target groups and
 sacrifice-for-return.
 
 - `Seq` follows written order. `If` supports `Compare`, `Exists`, `CostPaid`,
@@ -280,7 +279,7 @@ or active event player, a player target in a prefix of ordinary player slots,
 the recorded owner of the source or a singleton iteration object, or the
 controller a filtered target's frame captured (CR 608.2h); loops and life leaves
 can read each player or each opponent. Object stats and cast-history amounts
-stay outside control cells. Branches gated by an optional-cost condition
+are unsupported in control conditions. Branches gated by an optional-cost condition
 supply no targets until cost-dependent target declarations exist (CR 601.2c).
 
 Every branch and leaf must pass the checker. Draw, life gain or loss, damage,
@@ -300,8 +299,10 @@ capability and tested rules operation only where the algebra cannot express it.
 ### Verb signatures
 
 Draw, life, damage, permanent counter placement, sacrifice, discard, mill,
-token creation (`CreateTokens`), zone changes (`Move`) and temporary
-additional land plays use `kir::signatures`.
+token creation (`CreateTokens`), zone changes (`Move`), temporary additional
+land plays, search, shuffle, library partition, countering, tap, untap,
+destruction and face changes use `kir::signatures`. Native transactions
+that suspend inside a control node resume at the original checked KIR step.
 The resolving spell shuffling itself (CR 608.2n) and the resolution object
 choice stay outside it. `kir::Verb` remains the wire representation. Damage
 prevention and commit, counter placement and graveyard moves retain their
@@ -319,6 +320,13 @@ incarnation, event snapshot or current-or-last-known), absence behavior (skip
 the member, skip the verb or reject, CR 608.2b), accepted operand classes and
 added capabilities. Last-known information answers a read and never authorizes
 acting on a new incarnation (CR 400.7, 608.2h).
+
+One target occurrence can announce a variable number of distinct objects
+through cardinality metadata on its program (CR 115.3, 601.2b–c). Its set
+operand expands to the members still legal at resolution (CR 608.2b).
+Simultaneous tap, untap and movement use that set. A required resolution
+payment gates its body on starting the cost when possible, even if a
+replacement changes the payment's events (CR 118.11–12).
 
 Battlefield sets and permanent targets share counter-balance predicates over a
 specified counter kind or the total of all kinds on the current incarnation
@@ -400,10 +408,12 @@ sacrifices one selected permanent and exposes the paid object's last-known
 facts, the payer and the number paid. A sacrifice action exposes the actual
 number, objects and players through the ordinary step collector.
 
-**Tier preservation.** The 17 previously qualified higher-tier shapes in
-`kir::tiers` keep their legacy cells and tiers as labels the evaluator performs
-(a creature target to its owner's hand or library top among them); every other
-evaluator-admitted node is `Cell::Evaluated(verb)` at `Executes`.
+**Tier preservation.** The checker derives the reviews earned by the
+operation it proves, independent of the admission decision. An ordinary
+singleton draw by the controller and a move of a targeted creature to its
+owner's hand retain their existing reviews. Other operand forms can satisfy
+the same signature and start at `Executes`. The definition earns the meet
+of these reviews and its capability requirements.
 
 **Zone changes** read their members once as the step is performed: the
 source's or an announced object's same incarnation in its zone, or a matching
@@ -524,7 +534,7 @@ Adding a primitive touches the row that owns it, not every card:
 | --- | --- |
 | Cost term, self event, keyword or step shape that lowers to existing IR | One `compose/*.rs` table row and its test; a frozen fixture when it opens a new runtime path |
 | Existing instruction, target route or cost in another kind of stack object | One `contracts/src/kir/tiers/executes.rs` row, a witness in `witness/tests/permanents_mana/composition_tests.rs`, and the core fix if recovery assumed a shape |
-| New instruction | A [kernel](#kernel-ir) cell in `kir/check/` with its capability and `kir::Cell` (tier row at `Executes`), its executor under `core/src/engine/kir/exec/`, the `rules/verbs/` lowerer and a witness |
+| New instruction | A checked [kernel](#kernel-ir) signature or native procedure, its capabilities and executor qualification, the `rules/verbs/` lowerer and a witness |
 
 Capabilities, schema, labels and source blocks come from the shared assembly,
 never a per-card capability, schema branch or family validator.

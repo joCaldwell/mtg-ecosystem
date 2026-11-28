@@ -83,28 +83,7 @@ pub(super) fn movement_result(
     } else {
         index
     };
-    let batch = match &instructions[index] {
-        Instruction::Kernel {
-            node:
-                kir::Node::RemoveTargets {
-                    count,
-                    variable: None,
-                    removal: kir::GroupRemoval::Exile,
-                },
-            ..
-        } if *count > 1 => Some(Verb::Move {
-            what: SetExpr::Targets {
-                slots: (0..*count).collect(),
-            },
-            to: Destination::Exile,
-        }),
-        _ => None,
-    };
-    let Some((zone, what)) = batch
-        .as_ref()
-        .or_else(|| instructions[index].verb())
-        .and_then(family)
-    else {
+    let Some((zone, what)) = instructions[index].verb().and_then(family) else {
         return Ok(None);
     };
     let Some(plural) = movement_mention(object, zone) else {
@@ -129,9 +108,6 @@ pub(super) fn movement_result(
         } => Some(*slot),
         _ => None,
     };
-    if let Some(verb) = batch {
-        cx.program.instructions[index] = cx.act(verb);
-    }
     cx.result_from = Some(index);
     Ok(Some((SetExpr::LiveResult { step: 0, zone }, slot)))
 }

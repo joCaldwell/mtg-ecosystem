@@ -24,12 +24,7 @@ fn graveyard_target_order_uses_viewer_handles_in_both_hidden_worlds() {
         (["Unsummon", "Forest", "Giant Growth"], [2, 0]),
     ]
     .map(|(hand, spells)| {
-        let mut b = board(&[(
-            CREMATE,
-            &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-            Tiers::EXECUTES,
-        )])
-        .seats(4);
+        let mut b = board(&[(CREMATE, Tiers::EXECUTES)]).seats(4);
         for name in hand {
             b = b.permanent_or_hand(name, 0, 0, true);
         }
@@ -90,13 +85,9 @@ fn graveyard_target_order_uses_viewer_handles_in_both_hidden_worlds() {
 fn sun_titan_rechecks_own_permanent_and_resumes_its_entry_choice() {
     for aura in [false, true] {
         let mut b = board(&[
-            (
-                TITAN,
-                &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-                Tiers::EXECUTES,
-            ),
-            (PACIFISM, &[], Tiers::EXECUTES),
-            (TEMPLE_GARDEN, &[], Tiers::EXECUTES),
+            (TITAN, Tiers::EXECUTES),
+            (PACIFISM, Tiers::EXECUTES),
+            (TEMPLE_GARDEN, Tiers::EXECUTES),
         ])
         .permanent_or_hand("Sun Titan", 0, 0, true);
         for _ in 0..6 {
@@ -165,28 +156,14 @@ fn sun_titan_rechecks_own_permanent_and_resumes_its_entry_choice() {
 #[test]
 fn ooze_reads_the_exiled_incarnation_and_cremate_fizzles() {
     for (name, creature) in [("Forest", false), ("Grizzly Bears", true)] {
-        let prepared = board(&[
-            (
-                OOZE,
-                &[
-                    Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move),
-                    Cell::GraveyardTargetWasCreature,
-                ],
-                Tiers::EXECUTES,
-            ),
-            (
-                CREMATE,
-                &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-                Tiers::EXECUTES,
-            ),
-        ])
-        .permanent_or_hand("Scavenging Ooze", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Cremate", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .card(name, 1, 1, grave(1))
-        .library_card("Island", 0)
-        .prepare();
+        let prepared = board(&[(OOZE, Tiers::EXECUTES), (CREMATE, Tiers::EXECUTES)])
+            .permanent_or_hand("Scavenging Ooze", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Cremate", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .card(name, 1, 1, grave(1))
+            .library_card("Island", 0)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let card = Driver::object(&g, 4);
         Driver::cast(&mut g, CardId(2));
@@ -211,19 +188,15 @@ fn ooze_reads_the_exiled_incarnation_and_cremate_fizzles() {
 
 #[test]
 fn disposal_mummy_announces_only_opponents_graveyard_cards() {
-    let prepared = board(&[(
-        MUMMY,
-        &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-        Tiers::EXECUTES,
-    )])
-    .permanent_or_hand("Disposal Mummy", 0, 0, true)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .card("Forest", 0, 0, grave(0))
-    .card("Forest", 1, 1, grave(1))
-    .prepare();
+    let prepared = board(&[(MUMMY, Tiers::EXECUTES)])
+        .permanent_or_hand("Disposal Mummy", 0, 0, true)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .card("Forest", 0, 0, grave(0))
+        .card("Forest", 1, 1, grave(1))
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3, 4]);
@@ -238,19 +211,8 @@ fn disposal_mummy_announces_only_opponents_graveyard_cards() {
 #[test]
 fn victimize_announces_both_cards_before_the_mandatory_sacrifice() {
     for (can_sacrifice, exile_one) in [(false, false), (true, false), (true, true)] {
-        let mut b = board(&[
-            (
-                VICTIMIZE,
-                &[Cell::SacrificeForTappedReturn],
-                Tiers::EXECUTES,
-            ),
-            (
-                CREMATE,
-                &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-                Tiers::EXECUTES,
-            ),
-        ])
-        .permanent_or_hand("Victimize", 0, 0, true);
+        let mut b = board(&[(VICTIMIZE, Tiers::EXECUTES), (CREMATE, Tiers::EXECUTES)])
+            .permanent_or_hand("Victimize", 0, 0, true);
         for _ in 0..4 {
             b = b.permanent_or_hand("Swamp", 0, 0, false);
         }
@@ -280,6 +242,9 @@ fn victimize_announces_both_cards_before_the_mandatory_sacrifice() {
         if can_sacrifice {
             let d = pass_until_choice(&mut g);
             assert_eq!(d.reason, Reason::Sacrifice);
+            assert!(!d.candidates.contains(&Candidate::Flag {
+                flag: Flag::Decline
+            }));
             assert_recoverable((&g).into());
             let elf = Driver::object(&g, 9);
             Driver::pick_object(&mut g, elf);
@@ -303,26 +268,69 @@ fn victimize_announces_both_cards_before_the_mandatory_sacrifice() {
     }
 }
 
+/// CR 118.11–12, 702.84a: the sacrifice starts payment even when unearth
+/// replaces the card's move to the graveyard with exile.
+#[test]
+fn victimize_continues_after_an_unearthed_creature_pays() {
+    let stinger = record!("1c329131-bef2-41c6-823a-136c110ff0ad");
+    let mut b = board(&[(VICTIMIZE, Tiers::EXECUTES), (stinger, Tiers::EXECUTES)])
+        .permanent_or_hand("Victimize", 0, 0, true);
+    for _ in 0..3 {
+        b = b.permanent_or_hand("Swamp", 0, 0, false);
+    }
+    let prepared = b
+        .card("Vithian Stinger", 0, 0, grave(0))
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .card("Grizzly Bears", 0, 0, grave(0))
+        .card("Storm Crow", 0, 0, grave(0))
+        .prepare();
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    let object = Driver::object(&g, 4);
+    Driver::action(&mut g, Action::ActivateAbility { object, ability: 1 });
+    Driver::pay(&mut g, &[5, 6]);
+    settle(&mut g);
+    let stinger = Driver::object(&g, 4);
+    assert_eq!(g.zone(stinger), Some(Zone::Battlefield));
+    let cards = [Driver::object(&g, 7), Driver::object(&g, 8)];
+    Driver::cast(&mut g, CardId(0));
+    let d = targets(&mut g);
+    answer_targets(&mut g, &d, &cards);
+    Driver::pay(&mut g, &[1, 2, 3]);
+    assert_eq!(pass_until_choice(&mut g).reason, Reason::Sacrifice);
+    assert_recoverable((&g).into());
+    Driver::pick_object(&mut g, stinger);
+    settle(&mut g);
+    assert_eq!(zone(&g, 4), Zone::Exile);
+    for card in cards {
+        let next = g.current(Driver::object(&g, card.card.0)).unwrap();
+        assert_eq!(next.zone, Zone::Battlefield);
+        assert!(next.tapped);
+    }
+    let batch_ids: Vec<_> = g
+        .trace()
+        .occurrences()
+        .filter_map(|event| {
+            let moved = event.actual.movement.as_ref()?;
+            cards.contains(&moved.previous).then_some(event.id.batch)
+        })
+        .collect();
+    assert!(matches!(batch_ids.as_slice(), [first, second] if first == second));
+}
+
 #[test]
 fn naya_charm_uses_the_selected_modes_target() {
     let raw = record!("20cc0f3e-de69-4e5f-88b3-ae7e6c6b5996");
     for mask in [2, 4] {
-        let prepared = board(&[(
-            raw,
-            &[
-                Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move),
-                Cell::TapTargetPlayersCreatures,
-            ],
-            Tiers::EXECUTES,
-        )])
-        .permanent_or_hand("Naya Charm", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .card("Forest", 1, 1, grave(1))
-        .permanent_or_hand("Storm Crow", 1, 1, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .prepare();
+        let prepared = board(&[(raw, Tiers::EXECUTES)])
+            .permanent_or_hand("Naya Charm", 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .card("Forest", 1, 1, grave(1))
+            .permanent_or_hand("Storm Crow", 1, 1, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
         let d = Driver::request(&mut g, 1);
@@ -363,7 +371,7 @@ fn naya_charm_uses_the_selected_modes_target() {
 #[test]
 fn bombardment_announces_damage_before_paying_its_sacrifice() {
     let raw = record!("edad60c6-80de-4033-af1b-a703ac332983");
-    let prepared = board(&[(raw, &[Cell::DamageTarget], Tiers::EXECUTES)])
+    let prepared = board(&[(raw, Tiers::EXECUTES)])
         .permanent_or_hand("Goblin Bombardment", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .prepare();
@@ -392,12 +400,8 @@ const ASHEN_POWDER: &str = record!("d906965a-0f33-4d75-8abe-66f2cf4817b8");
 
 #[test]
 fn ashen_powder_returns_an_opponents_creature_under_the_spell_controllers_control() {
-    let mut b = board(&[(
-        ASHEN_POWDER,
-        &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-        Tiers::EXECUTES,
-    )])
-    .permanent_or_hand("Ashen Powder", 0, 0, true);
+    let mut b =
+        board(&[(ASHEN_POWDER, Tiers::EXECUTES)]).permanent_or_hand("Ashen Powder", 0, 0, true);
     for _ in 0..4 {
         b = b.permanent_or_hand("Swamp", 0, 0, false);
     }
@@ -444,17 +448,9 @@ const MORTUARY_MIRE: &str = record!("1b3fb20a-e090-4286-9c03-6b71c27c45be");
 #[test]
 fn moving_a_graveyard_target_to_the_library_and_back_breaks_the_earlier_target() {
     let prepared = board(&[
-        (
-            NOXIOUS_REVIVAL,
-            &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-            Tiers::EXECUTES,
-        ),
-        (DREAM_TWIST, &[], Tiers::EXECUTES),
-        (
-            CREMATE,
-            &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-            Tiers::EXECUTES,
-        ),
+        (NOXIOUS_REVIVAL, Tiers::EXECUTES),
+        (DREAM_TWIST, Tiers::EXECUTES),
+        (CREMATE, Tiers::EXECUTES),
     ])
     .permanent_or_hand("Cremate", 0, 0, true)
     .permanent_or_hand("Noxious Revival", 0, 0, true)
@@ -521,16 +517,12 @@ fn moving_a_graveyard_target_to_the_library_and_back_breaks_the_earlier_target()
 #[test]
 fn mortuary_mire_puts_its_announced_creature_on_top_only_if_accepted() {
     for flag in [Flag::Accept, Flag::Decline] {
-        let prepared = board(&[(
-            MORTUARY_MIRE,
-            &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-            Tiers::EXECUTES,
-        )])
-        .permanent_or_hand("Mortuary Mire", 0, 0, true)
-        .card("Grizzly Bears", 0, 0, grave(0))
-        .card("Grizzly Bears", 1, 1, grave(1))
-        .library_card("Forest", 0)
-        .prepare();
+        let prepared = board(&[(MORTUARY_MIRE, Tiers::EXECUTES)])
+            .permanent_or_hand("Mortuary Mire", 0, 0, true)
+            .card("Grizzly Bears", 0, 0, grave(0))
+            .card("Grizzly Bears", 1, 1, grave(1))
+            .library_card("Forest", 0)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let land = Driver::object(&g, 0);
         Driver::action(&mut g, Action::PlayLand { object: land });
@@ -563,19 +555,12 @@ const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 
 #[test]
 fn reanimate_uses_the_selected_graveyard_cards_mana_value() {
-    let prepared = board(&[(
-        REANIMATE,
-        &[
-            Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move),
-            Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::LoseLife),
-        ],
-        Tiers::EXECUTES,
-    )])
-    .permanent_or_hand("Reanimate", 0, 0, true)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .card("Grizzly Bears", 0, 0, grave(0))
-    .card("Colossal Dreadmaw", 1, 1, grave(1))
-    .prepare();
+    let prepared = board(&[(REANIMATE, Tiers::EXECUTES)])
+        .permanent_or_hand("Reanimate", 0, 0, true)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .card("Grizzly Bears", 0, 0, grave(0))
+        .card("Colossal Dreadmaw", 1, 1, grave(1))
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     let d = targets(&mut g);
@@ -606,17 +591,9 @@ const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
 fn reanimate_handles_zero_mana_value_and_an_illegal_target() {
     for (creature, disrupted) in [("Ornithopter", false), ("Grizzly Bears", true)] {
         let prepared = board(&[
-            (
-                REANIMATE,
-                &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::LoseLife)],
-                Tiers::EXECUTES,
-            ),
-            (ORNITHOPTER, &[], Tiers::HOSTING),
-            (
-                CREMATE,
-                &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-                Tiers::EXECUTES,
-            ),
+            (REANIMATE, Tiers::EXECUTES),
+            (ORNITHOPTER, Tiers::HOSTING),
+            (CREMATE, Tiers::EXECUTES),
         ])
         .permanent_or_hand("Reanimate", 0, 0, true)
         .permanent_or_hand("Swamp", 0, 0, false)
@@ -654,7 +631,6 @@ fn reanimate_handles_zero_mana_value_and_an_illegal_target() {
 fn reborn_hope_targets_a_multicolored_card_in_your_graveyard() {
     let prepared = board(&[(
         record!("683d8deb-2ab4-4c65-9a23-f4e733f06ba2"),
-        &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
         Tiers::EXECUTES,
     )])
     .permanent_or_hand("Reborn Hope", 0, 0, true)
@@ -681,7 +657,6 @@ fn reborn_hope_targets_a_multicolored_card_in_your_graveyard() {
 fn stir_the_grave_announces_x_before_filtering_creature_cards() {
     let prepared = board(&[(
         record!("296dcc57-5651-4cb1-b89c-fcdd3f5311bd"),
-        &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
         Tiers::EXECUTES,
     )])
     .permanent_or_hand("Stir the Grave", 0, 0, true)

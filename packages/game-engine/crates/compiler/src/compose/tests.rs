@@ -1383,23 +1383,42 @@ fn records_compile_without_the_binder_resolution() {
 }
 
 /// CR 701.22a, 701.23a, 701.24a: Read the Bones scries and Wayfarer's
-/// Bauble searches and shuffles through `Executes`-only library cells.
+/// Bauble searches and shuffles through their checked library procedures.
 #[test]
-fn library_procedures_lower_to_executes_only_cells() {
-    use kir::{Cell, Tiers, definition_cells, definition_tiers};
-    for (raw, cells) in [
-        (BONES, vec![Cell::ScryController]),
-        (
-            BAUBLE,
-            vec![Cell::SearchController, Cell::ShuffleController],
-        ),
-    ] {
+fn library_procedures_have_executes_only_qualification() {
+    use kir::{Tiers, definition_tiers};
+    for raw in [BONES, BAUBLE] {
         let CompileResult::Lowered { definition } = compile(R5, raw) else {
             panic!("library procedure did not lower");
         };
         assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        let occupied = definition_cells(&definition).unwrap();
-        assert!(cells.iter().all(|cell| occupied.contains(cell)));
+        let mut operations = (false, false, false);
+        for program in definition.spell_programs().chain(
+            definition
+                .activated
+                .iter()
+                .flat_map(ActivatedAbility::programs),
+        ) {
+            for Instruction::Kernel { node, .. } in &program.instructions {
+                kir::visit_verbs(node, &mut |verb| match verb {
+                    Verb::PartitionLibraryTop {
+                        destination: kir::LibraryPartitionDestination::Bottom,
+                        ..
+                    } => operations.0 = true,
+                    Verb::Search { .. } => operations.1 = true,
+                    Verb::Shuffle { .. } => operations.2 = true,
+                    _ => {}
+                });
+            }
+        }
+        assert_eq!(
+            operations,
+            if raw == BONES {
+                (true, false, false)
+            } else {
+                (false, true, true)
+            }
+        );
     }
 }
 
@@ -1495,9 +1514,9 @@ fn executes_only(definition: &Definition) {
         assert!(!tiers.admits(tier), "{} leaks {tier:?}", definition.name);
     }
     assert!(
-        kir::definition_cells(definition)
-            .unwrap()
-            .contains(&kir::Cell::Control)
+        definition
+            .requirements()
+            .contains(&Capability::KernelControlV1)
     );
 }
 
@@ -1533,7 +1552,7 @@ fn printed_may_unless_and_if_lower_to_kernel_control_nodes() {
     let sphere = composed(WOODEN_SPHERE);
     assert!(matches!(
         only_node(&sphere.triggered[0].program),
-        Node::IfPays { payer, payment: Payment::Generic { amount }, node }
+        Node::IfPays { payer, payment: Payment::Generic { amount }, node, .. }
             if payer.is_you()
                 && amount.as_fixed() == Some(&Quantity::from(1))
                 && matches!(&**node, Node::Do(Verb::GainLife { .. }))

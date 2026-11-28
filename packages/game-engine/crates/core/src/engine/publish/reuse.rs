@@ -88,6 +88,10 @@ impl Frame {
                     frame: _,
                     choice: _,
                 }
+                | Frame::SampleSearch {
+                    frame: _,
+                    sample: _,
+                }
                 | Frame::CommanderReturn {
                     object: _,
                     destination: _,

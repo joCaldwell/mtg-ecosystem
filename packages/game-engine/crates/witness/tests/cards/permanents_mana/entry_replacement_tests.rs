@@ -1,7 +1,7 @@
 //! CR 614.1c/614.12, 800.4a.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Tiers, definition_cells, definition_tiers};
+use mtg_contracts::kir::{Tiers, definition_tiers};
 
 fn catalog() -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -41,7 +41,6 @@ fn catalog() -> Catalog {
             panic!("entry replacement source did not lower: {compiled:?}");
         };
         definition.validate().unwrap();
-        definition_cells(&definition).unwrap();
         // The changeling hand card also earns higher tiers.
         let tiers = definition_tiers(&definition).unwrap();
         assert!(tiers == Tiers::EXECUTES || definition.name == "Woodland Changeling");

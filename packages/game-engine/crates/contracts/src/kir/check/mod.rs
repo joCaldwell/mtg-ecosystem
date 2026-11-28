@@ -1,5 +1,5 @@
-//! [`check`]: the single scope, type and audited-cell decision for a node,
-//! and the capabilities it derives.
+//! [`check`] proves that a node’s operands meet its executor’s contract.
+//! It derives the capabilities and execution tiers of each checked node.
 use super::*;
 use crate::{FunctioningZone, Instruction, SpellProgram, SpellResolution, SpellTiming};
 
@@ -19,7 +19,7 @@ mod sacrifice;
 mod tap;
 mod tokens;
 pub(crate) use mana::mana_replacement;
-pub use mana::{mana_ability_cells, mana_rider};
+pub use mana::{mana_ability_tiers, mana_rider};
 
 // ---------------------------------------------------------------------------
 // Checking
@@ -61,8 +61,7 @@ pub enum KirError {
     Type(String),
     /// CR 400.2: counting matching cards of a hidden zone would reveal them.
     HiddenCount,
-    /// Well formed, but no audited `(verb, operand kind, context)` cell
-    /// executes it.
+    /// Well formed, but outside the executor’s checked operand or context contract.
     Unaudited(String),
 }
 
@@ -72,7 +71,7 @@ impl fmt::Display for KirError {
             Self::Scope(detail) => write!(f, "kernel reference out of scope: {detail}"),
             Self::Type(detail) => write!(f, "kernel operand type: {detail}"),
             Self::HiddenCount => f.write_str("kernel count over a filtered hidden zone"),
-            Self::Unaudited(detail) => write!(f, "kernel cell is not audited: {detail}"),
+            Self::Unaudited(detail) => write!(f, "unsupported kernel operation: {detail}"),
         }
     }
 }
@@ -84,15 +83,27 @@ impl From<KirError> for String {
 }
 
 /// What a checked node needs from its surroundings, derived by the walk.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DerivedRequirements {
     pub capabilities: BTreeSet<Capability>,
     /// Target occurrences the node reads (CR 601.2c).
     pub target_slots: BTreeSet<u32>,
     pub event_player: bool,
     pub announced_x: bool,
-    /// The audited cells the node occupies, for its derived tiers.
-    pub cells: BTreeSet<Cell>,
+    /// The reviews earned by the executor and operands of the checked node.
+    pub tiers: Tiers,
+}
+
+impl Default for DerivedRequirements {
+    fn default() -> Self {
+        Self {
+            capabilities: BTreeSet::new(),
+            target_slots: BTreeSet::new(),
+            event_player: false,
+            announced_x: false,
+            tiers: Tiers::ALL,
+        }
+    }
 }
 
 /// The single scope-and-type checker for kernel nodes.
@@ -100,7 +111,6 @@ pub fn check(node: &Node, env: &Env<'_>) -> Result<DerivedRequirements, KirError
     let mut walk = Walk {
         env,
         scan: false,
-        plain_leaf: false,
         bound: vec![],
         steps: Vec::new(),
         direct_sequence_member: false,
@@ -109,7 +119,7 @@ pub fn check(node: &Node, env: &Env<'_>) -> Result<DerivedRequirements, KirError
     walk.node(node, false)?;
     if node.uses_continuation() {
         walk.out.capabilities.insert(Capability::KernelControlV1);
-        walk.out.cells.insert(Cell::Control);
+        walk.out.tiers = Tiers::EXECUTES;
     }
     Ok(walk.out)
 }
@@ -241,7 +251,6 @@ pub fn target_slots(node: &Node) -> BTreeSet<u32> {
     let mut walk = Walk {
         env: &env,
         scan: true,
-        plain_leaf: false,
         bound: vec![],
         steps: Vec::new(),
         direct_sequence_member: false,
@@ -273,8 +282,6 @@ struct Walk<'a, 'e> {
     env: &'a Env<'e>,
     /// Collect references only: no scope, kind or audit judgement.
     scan: bool,
-    /// An ordinary leaf executor reads the invocation, without task bindings.
-    plain_leaf: bool,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
     /// Completed steps of the innermost enclosing `Seq`.
@@ -329,14 +336,6 @@ impl Walk<'_, '_> {
 
     // The permanent filter is checked at both target boundaries (CR 601.2c,
     // 608.2b). A disjunction that includes another type cannot prove creature.
-    fn batch_target_count(&self, count: u32, variable: Option<VariableTargetCount>) -> bool {
-        match variable {
-            None => (2..=7).contains(&count),
-            Some(VariableTargetCount::Any) => count == 1,
-            Some(_) => count == 1 && (self.scan || self.env.announced_x),
-        }
-    }
-
     fn creature_target(&self, slot: u32) -> Result<bool, KirError> {
         let domain = self.domain(slot)?;
         Ok(domain == TargetDomain::BattlefieldCreature
@@ -460,7 +459,7 @@ impl Walk<'_, '_> {
                     StepRole::Amount => RefKind::Number,
                 }
             }
-            // No audited cell reads these yet. They are in the vocabulary so
+            // No resolving executor reads these yet. They are in the vocabulary so
             // the binder and the checker agree on scope before the first verb
             // that needs them is audited.
             Ref::AttachedTo => return unaudited("attached-to reference"),
@@ -481,19 +480,6 @@ impl Walk<'_, '_> {
             Ref::EnteringObject => return unaudited("entering-object reference"),
             Ref::LinkedPool { .. } => return unaudited("linked pool reference"),
         };
-        if self.plain_leaf {
-            match reference {
-                Ref::BoundVar { .. } | Ref::StepResult { .. } => {
-                    return unaudited(
-                        "ordinary kernel leaf reads a control binding or step result",
-                    );
-                }
-                Ref::Target { .. } if self.env.targets.len() != 1 => {
-                    return unaudited("nested leaf requires a single announced target");
-                }
-                _ => {}
-            }
-        }
         Ok(found)
     }
 
@@ -579,6 +565,9 @@ impl Walk<'_, '_> {
                 // CR 201.5: identity with a reference is an event pattern's
                 // comparison; a resolving set never names one object this way.
                 Atom::Is { .. } => return unaudited("identity atom outside an event pattern"),
+                Atom::CommanderOf { .. } => {
+                    return unaudited("commander designation outside a trigger predicate");
+                }
                 Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
                     return unaudited("linked static choice in resolving set");
                 }
@@ -620,9 +609,10 @@ impl Walk<'_, '_> {
                 self.pred(filter)
             }
             SetExpr::Pool { pool } => self.expect(pool, &[RefKind::Pool], "pool").map(drop),
-            // CR 115.3: at least two distinct slots of announced objects.
+            // CR 115.3: distinct announced slots. The program may bind one
+            // slot to a variable number of members.
             SetExpr::Targets { slots } => {
-                if slots.len() < 2 || slots.windows(2).any(|w| w[0] >= w[1]) {
+                if slots.is_empty() || slots.windows(2).any(|w| w[0] >= w[1]) {
                     return unaudited("target set slots");
                 }
                 slots.iter().try_for_each(|slot| {
@@ -639,10 +629,11 @@ impl Walk<'_, '_> {
                     &[RefKind::Pool],
                     "result",
                 )?;
-                if self.steps[*step as usize]
-                    .as_ref()
-                    .and_then(|producer| producer.result_zone)
-                    != Some(*zone)
+                if !self.scan
+                    && self.steps[*step as usize]
+                        .as_ref()
+                        .and_then(|producer| producer.result_zone)
+                        != Some(*zone)
                 {
                     return unaudited("live result destination");
                 }
@@ -756,8 +747,8 @@ impl Walk<'_, '_> {
             | Amount::OtherCastsManaValue { caster: player } => self.player(player),
             // CR 604.3: characteristic-defining values have no kernel reader.
             Amount::Distinct { .. } => kind("characteristic-defining amount outside its static"),
-            // CR 601.2f: a cost-determination total has no kernel reader.
-            Amount::Total { .. } => kind("cost total outside a cost change"),
+            Amount::Total { .. } => kind("total outside a cost change or trigger predicate"),
+            Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
         }
     }
 
@@ -944,7 +935,7 @@ impl Walk<'_, '_> {
                     "graveyard card type",
                 )?;
                 if !self.scan {
-                    self.out.cells.insert(Cell::GraveyardTargetWasCreature);
+                    self.out.tiers = Tiers::EXECUTES;
                 }
                 Ok(())
             }
@@ -960,14 +951,8 @@ impl Walk<'_, '_> {
             Cond::Satisfies { .. }
             | Cond::CastBy { .. }
             | Cond::TurnHistory { .. }
-            | Cond::ControlsOwnCommander { .. }
-            | Cond::OpponentControlsMore { .. }
-            | Cond::EventOpponentControlsMore { .. }
-            | Cond::ControllerCreatureTotalPower { .. }
-            | Cond::Measured { .. }
-            | Cond::ControlledSinceLastUpkeep {} => {
-                unaudited("intervening condition in a resolving node")
-            }
+            | Cond::AnyPlayer { .. }
+            | Cond::Measured { .. } => unaudited("intervening condition in a resolving node"),
         }
     }
 
@@ -1230,7 +1215,6 @@ impl Walk<'_, '_> {
                 self.expect(what, &[RefKind::Object], "object").map(drop)
             }
             Verb::SetDesignation { player, .. } | Verb::Shuffle { player } => self.player(player),
-            Verb::Builtin { .. } => Ok(()),
         }
     }
 
@@ -1245,19 +1229,12 @@ impl Walk<'_, '_> {
     fn node(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         match node {
             Node::Do(verb) => {
-                let enclosing_leaf =
-                    std::mem::replace(&mut self.plain_leaf, in_control && !verb.is_evaluated());
-                let operands = self.operands(verb);
-                self.plain_leaf = enclosing_leaf;
-                operands?;
+                self.operands(verb)?;
                 if !self.scan {
-                    let cell = self.audit(verb)?;
-                    self.out.cells.insert(cell);
+                    self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
                     if in_control {
-                        Self::audit_nested_leaf(verb)?;
+                        Self::audit_control_verb(verb)?;
                     }
-                }
-                if !self.scan {
                     verb_capabilities(verb, &mut self.out.capabilities);
                 }
                 Ok(())
@@ -1311,26 +1288,6 @@ impl Walk<'_, '_> {
                     if !self.scan && !chooser.is_you() && !own_draw {
                         return unaudited("optional choice on behalf of another player");
                     }
-                }
-                // CR 608.2d: "you may destroy target permanent", a choice the
-                // resolving frame offers at this instruction's cursor.
-                if let Some((verb, slot, regeneration_forbidden)) = node.optional_target_destroy() {
-                    self.operands(verb)?;
-                    if !self.scan {
-                        if in_control {
-                            return unaudited(
-                                "nested optional target destroy uses a different choice route",
-                            );
-                        }
-                        if regeneration_forbidden
-                            || self.domain(slot)? != TargetDomain::BattlefieldPermanent
-                        {
-                            return unaudited("optional destroy target domain");
-                        }
-                        verb_capabilities(verb, &mut self.out.capabilities);
-                        self.out.cells.insert(Cell::OptionalTargetDestroy);
-                    }
-                    return Ok(());
                 }
                 // CR 111.2, 608.2d: a controller may create a fixed recipe.
                 // Token recovery recognizes recipes at a direct optional
@@ -1432,90 +1389,6 @@ impl Walk<'_, '_> {
                 self.bound.pop();
                 result
             }
-            Node::TapTargets {
-                count, variable, ..
-            } => {
-                // CR 115.3, 601.2c, 608.2b: one occurrence, at most N distinct
-                // objects. The program admits these slots only as one group.
-                if !self.batch_target_count(*count, *variable) {
-                    return unaudited("tap target group bounds");
-                }
-                self.out.target_slots.extend(0..*count);
-                if !self.scan {
-                    if in_control
-                        || self.env.targets.len() != *count as usize
-                        || self.env.targets.iter().any(|t| {
-                            !matches!(
-                                t.domain,
-                                TargetDomain::BattlefieldCreature
-                                    | TargetDomain::BattlefieldPermanent
-                                    | TargetDomain::ControlledBattlefieldPermanent
-                            )
-                        })
-                    {
-                        return unaudited("tap target group");
-                    }
-                    self.out.cells.insert(Cell::TapTargetGroup);
-                    self.out
-                        .capabilities
-                        .insert(Capability::OptionalTargetGroupV1);
-                }
-                Ok(())
-            }
-            Node::SacrificeForTappedReturn { count } => {
-                if !(2..=7).contains(count) {
-                    return unaudited("sacrifice return group bounds");
-                }
-                self.out.target_slots.extend(0..*count);
-                if !self.scan {
-                    if in_control
-                        || self.env.context != Context::Spell
-                        || self.env.targets.len() != *count as usize
-                        || self
-                            .env
-                            .targets
-                            .iter()
-                            .any(|t| t.domain != TargetDomain::OwnGraveyardCreatureCard)
-                    {
-                        return unaudited("sacrifice return target group");
-                    }
-                    self.out.cells.insert(Cell::SacrificeForTappedReturn);
-                    self.out
-                        .capabilities
-                        .extend([Capability::SacrificeV1, Capability::GraveyardRecursionV1]);
-                }
-                Ok(())
-            }
-            Node::RemoveTargets {
-                count, variable, ..
-            } => {
-                // CR 115.3, 601.2c, 608.2b: one occurrence, exactly or at most N distinct
-                // objects. The program admits these slots only as one group.
-                if !self.batch_target_count(*count, *variable) {
-                    return unaudited("removal target group bounds");
-                }
-                self.out.target_slots.extend(0..*count);
-                if !self.scan {
-                    if in_control
-                        || self.env.targets.len() != *count as usize
-                        || self.env.targets.iter().any(|t| {
-                            !matches!(
-                                t.domain,
-                                TargetDomain::BattlefieldCreature
-                                    | TargetDomain::BattlefieldPermanent
-                                    | TargetDomain::ControlledBattlefieldPermanent
-                            )
-                        })
-                    {
-                        return unaudited("removal target group");
-                    }
-                    self.out.cells.insert(Cell::RemoveTargetGroup);
-                    self.out
-                        .capabilities
-                        .insert(Capability::TargetGroupRemovalV1);
-                }
-                Ok(())
-            }
             Node::ChooseSubjects { from, action } => {
                 if let ChoiceSubjects::Objects { set } = from {
                     self.control_set(set)?;
@@ -1529,7 +1402,7 @@ impl Walk<'_, '_> {
                 let controller = Atom::ControlledBy {
                     player: PlayerExpr::you(self.env.context),
                 };
-                let cell = match (from, action) {
+                match (from, action) {
                     (
                         ChoiceSubjects::Objects {
                             set:
@@ -1539,7 +1412,7 @@ impl Walk<'_, '_> {
                                 },
                         },
                         SubjectChoiceAction::ReturnToOwnerHand,
-                    ) if filter.0.contains(&controller) => Cell::ChooseObjectOwnerHand,
+                    ) if filter.0.contains(&controller) => {}
                     (
                         ChoiceSubjects::Objects {
                             set:
@@ -1554,17 +1427,14 @@ impl Walk<'_, '_> {
                         && filter.0.contains(&Atom::Type {
                             kind: CardKind::Creature,
                         })
-                        && filter.0.contains(&Atom::Token) =>
-                    {
-                        Cell::Populate
-                    }
+                        && filter.0.contains(&Atom::Token) => {}
                     (
                         ChoiceSubjects::CounterHolders,
                         SubjectChoiceAction::AddExistingCounters { amount: 1 },
-                    ) => Cell::Proliferate,
+                    ) => {}
                     _ => return unaudited("resolution subject choice"),
                 };
-                self.out.cells.insert(cell);
+                self.out.tiers = Tiers::EXECUTES;
                 self.out
                     .capabilities
                     .insert(subject_choice_capability(*action));
@@ -1581,14 +1451,20 @@ impl Walk<'_, '_> {
             Node::UnlessPays {
                 payer,
                 payment,
-                node,
+                node: body,
             }
             | Node::IfPays {
                 payer,
                 payment,
-                node,
+                node: body,
+                ..
             } => {
                 self.control_player(payer, true)?;
+                if matches!(node, Node::IfPays { required: true, .. })
+                    && !matches!(payment, Payment::Sacrifice { .. })
+                {
+                    return unaudited("unsupported required resolution payment");
+                }
                 match payment {
                     Payment::Generic { amount } | Payment::Life { amount } => {
                         self.nonnegative_control_amount(amount)?
@@ -1599,13 +1475,17 @@ impl Walk<'_, '_> {
                     Payment::Sacrifice { count: 1, filter }
                         if payer.is_you() && *filter == Pred::creatures() => {}
                     Payment::Sacrifice { .. } => return unaudited("unsupported sacrifice payment"),
-                    Payment::DiscardArtifact {} => {
-                        if !payer.is_you() {
-                            return unaudited("object payment payer");
-                        }
-                    }
+                    Payment::Discard { count: 1, filter }
+                        if payer.is_you()
+                            && matches!(
+                                filter.0.as_slice(),
+                                [Atom::Type {
+                                    kind: CardKind::Artifact
+                                }]
+                            ) => {}
+                    Payment::Discard { .. } => return unaudited("unsupported discard payment"),
                 }
-                self.nested(node, true)
+                self.nested(body, true)
             }
             Node::Delayed {
                 event,
@@ -1706,7 +1586,7 @@ impl Walk<'_, '_> {
         self.out
             .capabilities
             .insert(Capability::ResolutionTriggerV1);
-        self.out.cells.insert(Cell::ResolutionTrigger);
+        self.out.tiers = Tiers::EXECUTES;
     }
 
     fn resolution_trigger_child(
@@ -1733,7 +1613,7 @@ impl Walk<'_, '_> {
         {
             return unaudited("resolution trigger target use");
         }
-        self.out.cells.extend(admitted.cells);
+        self.out.tiers = self.out.tiers.meet(admitted.tiers);
         self.out.capabilities.extend(admitted.capabilities);
         Ok(())
     }
@@ -1765,7 +1645,7 @@ impl Walk<'_, '_> {
         unaudited("choice can suspend with stale candidates")
     }
 
-    fn audit_nested_leaf(verb: &Verb) -> Result<(), KirError> {
+    fn audit_control_verb(verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::Move {
                 to: Destination::OwnerLibraryShuffled,
@@ -1775,8 +1655,7 @@ impl Walk<'_, '_> {
                 to: Destination::BattlefieldWithEffects { .. },
                 ..
             } => unaudited("entry effects require a direct instruction"),
-            // These executors authenticate against top-level instructions
-            // after the temporary leaf program has been removed.
+            // This work needs a checked top-level owner for its durable result.
             Verb::CreateTokens { .. }
             | Verb::ModifyUntil { .. }
             | Verb::RestrictCombat { .. }
@@ -1789,18 +1668,18 @@ impl Walk<'_, '_> {
             Verb::Fight { .. } | Verb::GiveCounters { .. } => {
                 unaudited("keyword action needs a top-level instruction")
             }
-            Verb::Counter { .. } => unaudited("counter requires a direct instruction or payment"),
             Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
             // The completed reorder is validated against its own fixed
             // amount at the resolving instruction's cursor.
             Verb::ReorderLibraryTop { .. } | Verb::LookChooseHand { .. } => {
                 unaudited("library reorder needs a top-level instruction")
             }
-            // The seeded sampler reads its instruction at the cursor.
+            // The seeded sampler suspends the owning resolution instruction.
             Verb::Search { search, .. } if search.random => {
                 unaudited("random card selection needs a top-level instruction")
             }
-            _ => Ok(()),
+            _ if verb.is_evaluated() => Ok(()),
+            _ => unaudited("nested verb requires an evaluated signature"),
         }
     }
 
@@ -1907,12 +1786,13 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// The audited cell a well-scoped verb occupies. A cell is opened only
-    /// where the core interpreter executes exactly these operands in this
-    /// context and recovery re-derives the same facts; each verb's cells live
-    /// in its own module. Total over [`Verb`]: a verb with no module has no
-    /// audited cell.
-    fn audit(&self, verb: &Verb) -> Result<Cell, KirError> {
+    /// Check a scoped verb against its evaluator signature or a native
+    /// procedure’s operand and context requirements. Qualifying tiers are
+    /// attached only after those requirements are proved.
+    fn check_verb(&self, verb: &Verb) -> Result<Tiers, KirError> {
+        if let Some((signature, operands)) = verb.evaluated() {
+            return self.check_signature(signature, operands);
+        }
         match verb {
             Verb::GainLife { .. }
             | Verb::LoseLife { .. }
@@ -1923,18 +1803,18 @@ impl Walk<'_, '_> {
             | Verb::Mill { .. }
             | Verb::Discard { .. }
             | Verb::CreateTokens { .. }
-            | Verb::AdditionalLandPlays { .. } => self.audit_evaluated(verb),
-            Verb::Move { .. } if verb.is_evaluated() => self.audit_evaluated(verb),
+            | Verb::AdditionalLandPlays { .. }
+            | Verb::Destroy { .. }
+            | Verb::Counter { .. }
+            | Verb::Tap { .. }
+            | Verb::Untap { .. }
+            | Verb::Search { .. }
+            | Verb::Shuffle { .. }
+            | Verb::PartitionLibraryTop { .. }
+            | Verb::ChangeFace { .. } => unreachable!("evaluated verbs have signatures"),
             Verb::GiveCounters { player, amount, .. } => self.audit_player_counters(player, amount),
             Verb::Fight { first, second } => self.audit_fight(first, second),
-            Verb::Destroy {
-                what,
-                regeneration_forbidden,
-            } => self.audit_destroy(what, *regeneration_forbidden),
-            Verb::Counter { what } => self.audit_counter(what),
-            Verb::Move { what, to } => self.audit_move(what, to),
-            Verb::Tap { what } => self.audit_tap(what),
-            Verb::Untap { what } => self.audit_untap(what),
+            Verb::Move { what, to } => return self.audit_move(what, to),
             Verb::RemoveCounters {
                 from,
                 counter,
@@ -1949,7 +1829,7 @@ impl Walk<'_, '_> {
                                 | TargetDomain::ControlledBattlefieldPermanent
                         ) =>
                 {
-                    Ok(Cell::RemoveLoreCounter)
+                    Ok(())
                 }
                 _ => unaudited("lore counter removal recipient"),
             },
@@ -1958,7 +1838,7 @@ impl Walk<'_, '_> {
                 layer,
                 change,
                 until,
-            } => self.audit_modify(what, *layer, change, *until),
+            } => return self.audit_modify(what, *layer, change, *until),
             Verb::GainControl {
                 what,
                 controller,
@@ -1985,11 +1865,7 @@ impl Walk<'_, '_> {
                     unaudited("destruction replacement duration")
                 }
             },
-            Verb::Search { player, search } => self.audit_search(player, search),
-            Verb::Shuffle { player } => self.audit_shuffle(player),
-            Verb::ReorderLibraryTop { player, amount } => {
-                self.audit_look(player, amount, Cell::ReorderLibraryTop)
-            }
+            Verb::ReorderLibraryTop { player, amount } => self.audit_look(player, amount),
             Verb::LookChooseHand {
                 player,
                 amount,
@@ -2002,27 +1878,15 @@ impl Walk<'_, '_> {
                 {
                     return unaudited("private library selection bounds or reveal");
                 }
-                self.audit_look(player, amount, Cell::LookChooseHand)
+                self.audit_look(player, amount)
             }
-            Verb::PartitionLibraryTop {
-                player,
-                amount,
-                destination,
-            } => self.audit_look(
-                player,
-                amount,
-                match destination {
-                    LibraryPartitionDestination::Bottom => Cell::ScryController,
-                    LibraryPartitionDestination::Graveyard => Cell::SurveilController,
-                },
-            ),
             Verb::Attach {
                 what: Ref::Source,
                 to: Ref::Target { slot: 0 },
             } if self.env.context == Context::Activated
                 && self.domain(0)? == TargetDomain::ControlledBattlefieldCreature =>
             {
-                Ok(Cell::Attachment)
+                Ok(())
             }
             Verb::AddMana {
                 player,
@@ -2032,7 +1896,7 @@ impl Walk<'_, '_> {
                 && amount.is_resolution_count() =>
             {
                 self.audit_verb_amount(amount)?;
-                Ok(Cell::SpellManaCounted)
+                Ok(())
             }
             Verb::AddMana { .. }
             | Verb::CopyStackObject { .. }
@@ -2041,18 +1905,9 @@ impl Walk<'_, '_> {
             | Verb::MoveCapturedPermanent { .. }
             | Verb::CreateDelayedTrigger { .. }
             | Verb::PlayPermission { .. }
-            | Verb::SetDesignation { .. }
-            | Verb::Builtin { .. } => unaudited("verb"),
-            // CR 701.27a,f: a permanent's own activated or triggered ability
-            // transforms that permanent.
-            Verb::ChangeFace {
-                what: Ref::Source,
-                change: FaceChange::OtherPrintedFace,
-            } if matches!(self.env.context, Context::Activated | Context::Triggered) => {
-                Ok(Cell::TransformSource)
-            }
-            Verb::ChangeFace { .. } => unaudited("face change operand"),
-        }
+            | Verb::SetDesignation { .. } => unaudited("verb"),
+        }?;
+        Ok(Tiers::EXECUTES)
     }
 
     /// The atoms the core can evaluate for a set in this zone (CR 608.2h).
@@ -2128,7 +1983,7 @@ impl Walk<'_, '_> {
                         .iter()
                         .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, read_x))?;
                 }
-                Atom::Blocking | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
+                Atom::Blocking | Atom::CommanderOf { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
                 | Atom::ControllerTookSourceCombatDamage {}
                 | Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
                     return unaudited("set filter atom");
@@ -2263,8 +2118,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         | Verb::CreateDelayedTrigger { .. }
         | Verb::PlayPermission { .. }
         | Verb::SetDesignation { .. }
-        | Verb::Shuffle { .. }
-        | Verb::Builtin { .. } => {}
+        | Verb::Shuffle { .. } => {}
     }
 }
 
@@ -2274,15 +2128,6 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
     visit_verbs(node, &mut |verb| verb_capabilities(verb, &mut out));
     if matches!(node, Node::Delayed { .. } | Node::Reflexive { .. }) {
         out.insert(Capability::ResolutionTriggerV1);
-    }
-    if matches!(node, Node::TapTargets { .. }) {
-        out.insert(Capability::OptionalTargetGroupV1);
-    }
-    if matches!(node, Node::SacrificeForTappedReturn { .. }) {
-        out.extend([Capability::SacrificeV1, Capability::GraveyardRecursionV1]);
-    }
-    if matches!(node, Node::RemoveTargets { .. }) {
-        out.insert(Capability::TargetGroupRemovalV1);
     }
     if let Node::ChooseSubjects { action, .. } = node {
         out.insert(subject_choice_capability(*action));
@@ -2326,12 +2171,7 @@ pub fn visit_verbs<'a>(node: &'a Node, visit: &mut impl FnMut(&'a Verb)) {
         | Node::Choose { body, .. }
         | Node::ChooseCreatureType { body, .. }
         | Node::RevealTop { body, .. } => visit_verbs(body, visit),
-        Node::Delayed { .. }
-        | Node::Reflexive { .. }
-        | Node::ChooseSubjects { .. }
-        | Node::TapTargets { .. }
-        | Node::SacrificeForTappedReturn { .. }
-        | Node::RemoveTargets { .. } => {}
+        Node::Delayed { .. } | Node::Reflexive { .. } | Node::ChooseSubjects { .. } => {}
     }
 }
 

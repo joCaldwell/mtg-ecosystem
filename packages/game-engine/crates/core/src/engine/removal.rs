@@ -129,7 +129,9 @@ impl RulesTxn {
         }
 
         match frame {
-            Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => Some(frame),
+            Frame::Resolve { frame }
+            | Frame::ResolutionChoice { frame, .. }
+            | Frame::SampleSearch { frame, .. } => Some(frame),
             Frame::ZoneChangeGroup { tx } => tx.finish.frame_mut(),
             Frame::CounterPlacement { transaction } => Some(&mut transaction.frame),
             Frame::DamageEffects { transaction } => match &mut transaction.continuation {
@@ -407,15 +409,11 @@ impl RulesTxn {
         )
     }
 
-    /// CR 608.2b, 608.2d, 701.8a: destroy the announced target of `slot`,
-    /// "you may" when `optional`. A creature-target slot destroys the
-    /// object as a creature (CR 701.8); every other slot rechecks the
-    /// permanent target's legality and may offer the optional choice.
+    /// CR 608.2b, 701.8a: destroy the legal announced target of `slot`.
     pub(super) fn kernel_destroy_target(
         &mut self,
         frame: Resolving,
         slot: u32,
-        optional: bool,
         source_block: u32,
     ) -> Result<(), String> {
         let entry = self.entry(frame.stack_id)?;
@@ -425,11 +423,6 @@ impl RulesTxn {
             .get(slot as usize)
             .map(|t| t.domain);
         if domain == Some(TargetDomain::BattlefieldCreature) {
-            // CR 608.2d: the audit admits "you may destroy" only on a
-            // permanent target, so a creature target never carries the choice.
-            if optional {
-                return Err("optional destroy of a creature target is outside the audit".into());
-            }
             let target = *entry
                 .targets
                 .get(slot as usize)
@@ -458,9 +451,6 @@ impl RulesTxn {
         {
             return self.finish_instruction(frame, InstructionOutcome::IllegalTarget { target });
         }
-        if optional {
-            return self.offer_optional_target_effect(frame, target, source_block);
-        }
         self.complete_zone_change_group(
             self.instruction_cause(&frame, source_block)?,
             EventGroup::Occurrence {
@@ -471,74 +461,5 @@ impl RulesTxn {
                 result: GroupResult::ActualEffect,
             },
         )
-    }
-    fn offer_optional_target_effect(
-        &mut self,
-        frame: Resolving,
-        target: ObjectId,
-        source_block: u32,
-    ) -> Result<(), String> {
-        // CR603.5/800.4a: the invocation's controller decides during resolution.
-        let player = self.entry(frame.stack_id)?.controller;
-        if !self.is_live(player) {
-            return self
-                .finish_instruction(frame, InstructionOutcome::PlayerActionSkipped { player });
-        }
-        self.rules_mut().frame = Frame::ResolutionChoice {
-            choice: ResolutionChoice::OptionalEffect {
-                player,
-                target,
-                source_block,
-            },
-            frame,
-        };
-        Ok(())
-    }
-    pub(super) fn removal_choice_step(
-        &mut self,
-        frame: Resolving,
-        player: PlayerId,
-        target: ObjectId,
-        block: u32,
-    ) -> Result<(), String> {
-        if !self.is_live(player) {
-            self.rules_mut().pending = None;
-            return self
-                .finish_instruction(frame, InstructionOutcome::PlayerActionSkipped { player });
-        }
-        let input = self
-            .rules_mut()
-            .pending
-            .take()
-            .ok_or("missing optional effect answer")?;
-        let perform = input.flag(Flag::Accept)?;
-        if input.player != player {
-            return Err("wrong optional effect player".into());
-        }
-        if !perform {
-            return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-        }
-        let entry = self.entry(frame.stack_id)?;
-        let Some((slot, true, ..)) = self
-            .program_for(entry)?
-            .instructions
-            .get(frame.cursor as usize)
-            .and_then(Instruction::target_destroy)
-        else {
-            return Err("optional target instruction invariant".into());
-        };
-        if self.object_target_legal(entry, slot as usize, target)? {
-            return self.complete_zone_change_group(
-                self.instruction_cause(&frame, block)?,
-                EventGroup::Occurrence {
-                    proposed: ProposedEvent::DestroyPermanent { object: target },
-                },
-                GroupFinish::Instruction {
-                    frame,
-                    result: GroupResult::ActualEffect,
-                },
-            );
-        }
-        self.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
     }
 }

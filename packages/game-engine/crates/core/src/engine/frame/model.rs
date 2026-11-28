@@ -46,10 +46,12 @@ pub struct ManaActivationUndo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Resolving {
+    /// The evaluated step that owns this suspended procedure. Its address
+    /// names the original KIR node and its parent receives the actual result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) procedure: Option<FrameLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entrant_draw: Option<Box<ObjectBefore>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub random_discard: Option<random_discard::RandomDiscardProgress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fight: Option<Box<[ObjectBefore; 2]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -149,6 +151,11 @@ pub enum Frame {
     },
     SpendMana {
         cast: Casting,
+    },
+    /// CR 608.2d: sample the checked pool without offering a decision.
+    SampleSearch {
+        frame: Resolving,
+        sample: Box<seat_sample::SearchSample>,
     },
     ResolutionChoice {
         frame: Resolving,

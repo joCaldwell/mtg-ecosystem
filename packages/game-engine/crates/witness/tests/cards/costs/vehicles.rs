@@ -18,7 +18,7 @@ fn crew_checks_total_power_and_uses_the_stack() {
         &["Llanowar Elves", "Llanowar Elves"][..],
     ] {
         for sick_vehicle in [false, true] {
-            let mut b = board(&[(FERRY, &[Cell::ChosenObjectCost])]).permanent_or_hand(
+            let mut b = board(&[(FERRY, Some(Tiers::EXECUTES))]).permanent_or_hand(
                 "Skybox Ferry",
                 0,
                 0,

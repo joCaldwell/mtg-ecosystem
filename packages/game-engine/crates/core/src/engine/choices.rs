@@ -2,7 +2,8 @@
 //! CR 601.2b-c, 603.3d/603.4/603.10a and 608.2a-b, pinned official rules:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Atom, Cmp, ControllerMeasure, Intervening, Pred};
+use crate::query::{self, Tri};
+use mtg_contracts::kir::{Atom, Cmp, ComparedPlayer, ControllerMeasure, Intervening, Pred, Stat};
 #[cfg(feature = "testkit")]
 pub const SEEDS: &str = "dd3d4d96-1e88-49e1-8276-7f62c22ad91a";
 
@@ -41,26 +42,45 @@ pub enum ControllerMeasurement {
     Life(Quantity),
     HandCount(u32),
     GraveyardCount(u32),
-    CreatureTotalPower(Quantity),
+    BattlefieldTotal(Quantity),
+    UpkeepsInControl { since: Option<u64>, upkeeps: u64 },
 }
 
 impl ControllerMeasurement {
-    fn quantity(&self) -> Quantity {
-        match self {
-            Self::Life(value) | Self::CreatureTotalPower(value) => value.clone(),
+    fn quantity(&self) -> Option<Quantity> {
+        Some(match self {
+            Self::Life(value) | Self::BattlefieldTotal(value) => value.clone(),
             Self::HandCount(count) | Self::GraveyardCount(count) => {
                 Quantity::from(i64::from(*count))
             }
-        }
+            Self::UpkeepsInControl { since, upkeeps } => {
+                Quantity::from_u64(upkeeps.checked_sub((*since)?)?)
+            }
+        })
+    }
+
+    fn compares(&self, cmp: Cmp, value: &Quantity) -> bool {
+        self.quantity()
+            .is_some_and(|observed| compare(&observed, cmp, value))
     }
 
     fn validates(&self, measure: &ControllerMeasure, owned_limit: u32) -> bool {
         match (self, measure) {
-            (Self::Life(_), ControllerMeasure::Life) => true,
+            (Self::Life(_), ControllerMeasure::Life)
+            | (
+                Self::BattlefieldTotal(_),
+                ControllerMeasure::BattlefieldTotal {
+                    stat: Stat::Power, ..
+                },
+            ) => true,
             (Self::HandCount(count), ControllerMeasure::HandCount)
             | (Self::GraveyardCount(count), ControllerMeasure::GraveyardCount(_)) => {
                 *count <= owned_limit
             }
+            (
+                Self::UpkeepsInControl { since, upkeeps },
+                ControllerMeasure::UpkeepsInControl { .. },
+            ) => since.is_none_or(|since| since <= *upkeeps),
             _ => false,
         }
     }
@@ -87,12 +107,7 @@ pub enum InterveningCheck {
         controller: PlayerId,
         cast: Option<EntryCast>,
     },
-    ControlsOwnCommander {
-        controller: PlayerId,
-        commander: Option<ObjectId>,
-        passed: bool,
-    },
-    OpponentControlsMore {
+    BoardCountComparison {
         controller: PlayerId,
         own: u32,
         opponents: Vec<(PlayerId, u32)>,
@@ -133,22 +148,12 @@ pub enum InterveningCheck {
         minimum_power: Quantity,
         qualifying: Option<QualifyingCreature>,
     },
-    /// CR 702.30a: the controller's upkeep count when the source came
-    /// under that player's control (absent if another player controls it
-    /// or it never entered), and the controller's upkeep count now.
-    ControlledSinceLastUpkeep {
-        controller: PlayerId,
-        source: ObjectId,
-        since: Option<u64>,
-        upkeeps: u64,
-    },
 }
 impl InterveningCheck {
     pub fn passed(&self) -> bool {
         match self {
             Self::TurnHistory { passed, .. }
-            | Self::ControlsOwnCommander { passed, .. }
-            | Self::OpponentControlsMore { passed, .. }
+            | Self::BoardCountComparison { passed, .. }
             | Self::ControllerHandEmpty { passed, .. }
             | Self::ControllerComparison { passed, .. }
             | Self::SourceStatus { passed, .. }
@@ -159,10 +164,6 @@ impl InterveningCheck {
                 controller, cast, ..
             } => cast.is_some_and(|c| c.caster == *controller),
             Self::SourceCostPaid { cast, .. } => cast.is_some_and(|c| c.alternative_cost_paid),
-            // The last upkeep is the one before the current count.
-            Self::ControlledSinceLastUpkeep { since, upkeeps, .. } => {
-                since.is_some_and(|n| n.saturating_add(1) >= *upkeeps)
-            }
         }
     }
     fn validates(
@@ -219,17 +220,8 @@ impl InterveningCheck {
                     })
             }
             (
-                Intervening::ControlsOwnCommander,
-                Self::ControlsOwnCommander {
-                    controller: checked,
-                    commander,
-                    passed,
-                },
-            ) => *checked == controller && *passed == commander.is_some(),
-            (
-                Intervening::OpponentControlsMore { .. }
-                | Intervening::EventOpponentControlsMore { .. },
-                Self::OpponentControlsMore {
+                Intervening::BoardCountComparison(comparison),
+                Self::BoardCountComparison {
                     controller: checked,
                     own,
                     opponents,
@@ -237,14 +229,15 @@ impl InterveningCheck {
                 },
             ) => {
                 *checked == controller
-                    && (!matches!(condition, Intervening::EventOpponentControlsMore { .. })
-                        || witness.permanent_count_opponent().is_some_and(|actor| {
-                            opponents
-                                .as_slice()
-                                .first()
-                                .is_none_or(|(p, _)| *p == actor)
-                                && opponents.len() <= 1
-                        }))
+                    && match comparison.player {
+                        ComparedPlayer::Opponents { .. } => true,
+                        ComparedPlayer::Event(role) => {
+                            witness.comparison_player(role).is_some_and(|actor| {
+                                opponents.len() <= 1
+                                    && opponents.first().is_none_or(|(p, _)| *p == actor)
+                            })
+                        }
+                    }
                     && opponents.len() <= 3
                     && opponents.iter().all(|(p, _)| p.0 < 4 && *p != controller)
                     && opponents.windows(2).all(|pair| pair[0].0 < pair[1].0)
@@ -259,14 +252,6 @@ impl InterveningCheck {
                 },
             ) => *c == controller && *hand_count <= card_bound && *passed == (*hand_count == 0),
             (
-                Intervening::ControllerCreatureTotalPower { cmp, value },
-                Self::ControllerComparison {
-                    controller: checked,
-                    observed: ControllerMeasurement::CreatureTotalPower(total),
-                    passed,
-                },
-            ) => *checked == controller && *passed == compare(total, *cmp, value),
-            (
                 Intervening::ControllerComparison {
                     measure,
                     cmp,
@@ -280,7 +265,7 @@ impl InterveningCheck {
             ) => {
                 *checked == controller
                     && observed.validates(measure, card_bound)
-                    && *passed == compare(&observed.quantity(), *cmp, value)
+                    && *passed == observed.compares(*cmp, value)
             }
             (
                 Intervening::SourceTapped { tapped: wanted },
@@ -298,15 +283,6 @@ impl InterveningCheck {
                     && *expected == tap_status(*wanted)
                     && *passed == (*wanted == *tapped)
             }
-            (
-                Intervening::SourceControlledSinceLastUpkeep,
-                Self::ControlledSinceLastUpkeep {
-                    controller: c,
-                    source: s,
-                    since,
-                    upkeeps,
-                },
-            ) => *c == controller && *s == source && since.is_none_or(|n| n <= *upkeeps),
             (
                 Intervening::BattlefieldCount { cmp, value, .. },
                 Self::BattlefieldCount {
@@ -387,6 +363,25 @@ pub enum TriggerPlacementFailure {
 }
 
 impl RulesTxn {
+    /// A player-independent predicate, counted once for each controller.
+    pub(super) fn battlefield_counts(&self, filter: &Pred) -> [u32; 4] {
+        let mut counts = [0; 4];
+        for object in self
+            .state
+            .rules
+            .objects
+            .values()
+            .filter(|o| o.present_on_battlefield())
+        {
+            if query::matches_pred(&self.object_facts(object), object.controller, filter)
+                == Tri::Yes
+            {
+                counts[object.controller.0 as usize] += 1;
+            }
+        }
+        counts
+    }
+
     pub(super) fn bound_player_target<'a>(
         &self,
         entry: &'a StackInstance,
@@ -423,24 +418,22 @@ impl RulesTxn {
         actuals: &[Actual],
         witness: &TriggerEventWitness,
     ) -> Option<EntryCast> {
-        let TriggerEventWitness::Moved { movement } = witness else {
+        let TriggerEventWitness::ZoneChange { member, .. } = witness else {
             return None;
         };
-        let (stack_id, source, player) = actuals.iter().find_map(|actual| {
-            match (actual.facet(FacetKind::Moved)?, &actual.cause) {
-                (
-                    Facet::Moved {
-                        object,
-                        how: MoveKind::Resolved { stack_id },
-                        ..
-                    },
-                    BatchCause::SpellCompletion { player, .. },
-                ) if actual.movement().as_ref() == Some(movement) => {
-                    Some((stack_id, object, player))
-                }
-                _ => None,
-            }
-        })?;
+        let actual = actuals.iter().find(|actual| actual.id == *member)?;
+        let (
+            Some(Facet::Moved {
+                change,
+                how: MoveKind::Resolved { stack_id },
+                ..
+            }),
+            BatchCause::SpellCompletion { player, .. },
+        ) = (actual.facet(FacetKind::Moved), &actual.cause)
+        else {
+            return None;
+        };
+        let source = &change.previous;
         let spell = self.state.rules.stack.last()?;
         let alternative_cost_paid = self
             .offered_alternative_cost(spell)
@@ -452,11 +445,10 @@ impl RulesTxn {
                     .as_ref()
                     .is_some_and(|selected| selected.contains(&cost.identity))
             });
-        (movement.from == Zone::Stack
-            && movement.destination == Zone::Battlefield
-            && movement.previous == *source
-            && movement.successor.card == source.card
-            && source.incarnation.checked_add(1) == Some(movement.successor.incarnation)
+        (change.from == Zone::Stack
+            && change.destination == Zone::Battlefield
+            && change.successor.card == source.card
+            && source.incarnation.checked_add(1) == Some(change.successor.incarnation)
             && matches!(&self.state.rules.frame, Frame::Resolve { frame } if frame.stack_id == *stack_id && self.entry(frame.stack_id).is_ok_and(|entry| entry.source == *source))
             && spell.source == *source
             && spell.id == *stack_id
@@ -510,68 +502,16 @@ impl RulesTxn {
                 controller,
                 cast,
             },
-            // CR 603.4, 608.2h: the present source, or its last known
-            // information once it has left the battlefield.
-            Intervening::SourceControlledSinceLastUpkeep => {
-                let (holder, since) = match self.current(source) {
-                    Ok(o) if o.id == source && o.zone == Zone::Battlefield => {
-                        (o.controller, o.control_upkeeps)
-                    }
-                    _ => (last_known.controller, last_known.control_upkeeps),
-                };
-                InterveningCheck::ControlledSinceLastUpkeep {
-                    controller,
-                    source,
-                    since: since.filter(|_| holder == controller),
-                    upkeeps: self.state.rules.players[controller.0 as usize].upkeeps,
-                }
-            }
-            Intervening::ControlsOwnCommander => {
-                let commander = self
-                    .state
-                    .rules
-                    .objects
-                    .values()
-                    .find(|object| {
-                        object.present_on_battlefield()
-                            && object.controller == controller
-                            && self
-                                .state
-                                .rules
-                                .commanders
-                                .history(object.id.card)
-                                .is_some_and(|history| history.owner == controller)
-                    })
-                    .map(|object| object.id);
-                InterveningCheck::ControlsOwnCommander {
-                    controller,
-                    commander,
-                    passed: commander.is_some(),
-                }
-            }
-            Intervening::OpponentControlsMore { kind }
-            | Intervening::EventOpponentControlsMore { kind } => {
-                let actor = if matches!(condition, Intervening::EventOpponentControlsMore { .. }) {
-                    Some(
+            Intervening::BoardCountComparison(comparison) => {
+                let actor = match comparison.player {
+                    ComparedPlayer::Opponents { .. } => None,
+                    ComparedPlayer::Event(role) => Some(
                         witness
-                            .permanent_count_opponent()
+                            .comparison_player(role)
                             .ok_or("missing comparison opponent")?,
-                    )
-                } else {
-                    None
+                    ),
                 };
-                let mut counts = [0_u32; 4];
-                for object in self
-                    .state
-                    .rules
-                    .objects
-                    .values()
-                    .filter(|o| o.present_on_battlefield())
-                {
-                    if self.characteristics(object.id)?.has_type(*kind) {
-                        counts[object.controller.0 as usize] += 1;
-                    }
-                }
+                let counts = self.battlefield_counts(&comparison.filter);
                 let own = counts[controller.0 as usize];
                 let mut opponents = self
                     .opponents(controller)
@@ -580,7 +520,7 @@ impl RulesTxn {
                     .map(|p| (p, counts[p.0 as usize]))
                     .collect::<Vec<_>>();
                 opponents.sort_unstable();
-                InterveningCheck::OpponentControlsMore {
+                InterveningCheck::BoardCountComparison {
                     controller,
                     own,
                     passed: opponents.iter().any(|(_, count)| *count > own),
@@ -595,41 +535,64 @@ impl RulesTxn {
                     passed: hand_count == 0,
                 }
             }
-            Intervening::ControllerCreatureTotalPower { cmp, value } => {
-                let mut total = Quantity::zero();
-                for object in self
-                    .state
-                    .rules
-                    .objects
-                    .values()
-                    .filter(|o| o.present_on_battlefield() && o.controller == controller)
-                {
-                    let characteristics = self.characteristics(object.id)?;
-                    if characteristics.has_type(CardKind::Creature) {
-                        total.add(
-                            &characteristics
-                                .power
-                                .ok_or("missing battlefield creature power")?,
-                        );
-                    }
-                }
-                InterveningCheck::ControllerComparison {
-                    controller,
-                    passed: compare(&total, *cmp, value),
-                    observed: ControllerMeasurement::CreatureTotalPower(total),
-                }
-            }
             Intervening::ControllerComparison {
                 measure,
                 cmp,
                 value,
             } => {
                 let observed = match measure {
+                    // CR 608.2h, 702.30a: use the source's current control
+                    // interval or the interval at its departure.
+                    ControllerMeasure::UpkeepsInControl {
+                        object: mtg_contracts::kir::Ref::Source,
+                    } => {
+                        let (holder, since) = match self.current(source) {
+                            Ok(o) if o.zone == Zone::Battlefield => {
+                                (o.controller, o.control_upkeeps)
+                            }
+                            _ => (last_known.controller, last_known.control_upkeeps),
+                        };
+                        ControllerMeasurement::UpkeepsInControl {
+                            since: since.filter(|_| holder == controller),
+                            upkeeps: self.state.rules.players[controller.0 as usize].upkeeps,
+                        }
+                    }
+                    ControllerMeasure::UpkeepsInControl { .. } => {
+                        return Err("unadmitted control history operand".into());
+                    }
                     ControllerMeasure::Life => ControllerMeasurement::Life(
                         self.state.rules.players[controller.0 as usize].life.clone(),
                     ),
                     ControllerMeasure::HandCount => {
                         ControllerMeasurement::HandCount(self.trigger_hand_count(controller)?)
+                    }
+                    ControllerMeasure::BattlefieldTotal {
+                        filter,
+                        stat: Stat::Power,
+                    } => {
+                        let mut total = Quantity::zero();
+                        for object in self
+                            .state
+                            .rules
+                            .objects
+                            .values()
+                            .filter(|o| o.present_on_battlefield())
+                        {
+                            if query::matches_pred(&self.object_facts(object), controller, filter)
+                                == Tri::Yes
+                            {
+                                total.add(
+                                    &self
+                                        .characteristics(object.id)?
+                                        .power
+                                        .ok_or("missing battlefield creature power")?,
+                                );
+                            }
+                        }
+                        ControllerMeasurement::BattlefieldTotal(total)
+                    }
+                    ControllerMeasure::BattlefieldTotal { .. } => {
+                        return Err("unadmitted battlefield total".into());
                     }
                     ControllerMeasure::GraveyardCount(filter) => {
                         let count = self
@@ -647,7 +610,7 @@ impl RulesTxn {
                 };
                 InterveningCheck::ControllerComparison {
                     controller,
-                    passed: compare(&observed.quantity(), *cmp, value),
+                    passed: observed.compares(*cmp, value),
                     observed,
                 }
             }
@@ -850,13 +813,13 @@ impl RulesTxn {
             Some(
                 InterveningCheck::TurnHistory { passed: false, .. }
                 | InterveningCheck::ControllerComparison { passed: false, .. }
-                | InterveningCheck::ControlsOwnCommander { passed: false, .. }
-                | InterveningCheck::OpponentControlsMore { passed: false, .. },
+                | InterveningCheck::BattlefieldCount { passed: false, .. }
+                | InterveningCheck::BoardCountComparison { passed: false, .. },
             ) => true,
             Some(check @ InterveningCheck::ControlsGreatestManaValue { .. }) => !check.passed(),
             _ => false,
         };
-        if failed_comparison && (frame.cursor != 0 || frame.random_discard.is_some()) {
+        if failed_comparison && frame.cursor != 0 {
             return Err("snapshot progressed after failed intervening comparison".into());
         }
         match (expected, &frame.condition_check, &entry.kind) {
@@ -948,30 +911,11 @@ impl RulesTxn {
         ) = check
             && (cast.stack_id.0 >= self.state.rules.next_stack_id
                 || self.state.rules.tokens.contains_key(&cast.spell.card)
-                || !matches!(witness, TriggerEventWitness::Moved { movement } if movement.from == Zone::Stack
+                || !matches!(witness, TriggerEventWitness::ZoneChange { change: movement, .. } if movement.from == Zone::Stack
                     && movement.destination == Zone::Battlefield && movement.previous == cast.spell
                     && movement.successor == *entrant))
         {
             return Err("cast-entry condition does not identify its completed movement".into());
-        }
-        if let Some(InterveningCheck::ControlsOwnCommander {
-            commander: Some(object),
-            ..
-        }) = check
-            && (self
-                .state
-                .rules
-                .commanders
-                .history(object.card)
-                .is_none_or(|c| c.owner != controller)
-                || self
-                    .state
-                    .rules
-                    .objects
-                    .get(&object.card)
-                    .is_none_or(|current| current.id.incarnation < object.incarnation))
-        {
-            return Err("invalid intervening commander evidence".into());
         }
         let definition = self.effective_trigger(source, face, ability)?;
         let expected = intervening(&definition)?;

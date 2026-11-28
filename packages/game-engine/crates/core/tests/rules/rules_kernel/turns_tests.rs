@@ -165,13 +165,13 @@ fn complete_turn_loop_preserves_exact_permanents_draws_timing_and_replay() {
     resolve_bears(&mut game);
     assert_eq!(game.object_id(CardId(2)).unwrap().incarnation, 2);
     assert!(
-        game.events()
-            .iter()
+        game.trace()
+            .diagnostics()
             .any(|event| matches!(event, Event::SpellCompleted { resolved: true, .. }))
     );
-    assert!(!game.events().iter().any(|event| matches!(
+    assert!(!game.trace().occurrences().any(|event| matches!(
         event,
-        Event::Committed {
+        OccurrenceResult {
             actual: EventFacts { movement: Some(movement), .. }, ..
         } if movement.previous.card == CardId(2)
             && matches!(movement.destination, Zone::Graveyard { .. })
@@ -1009,8 +1009,12 @@ fn generic_cleanup_discard_and_ordered_library_draw_are_available() {
         let mut p = FixtureCatalog::Base.admit(ScenarioConfig::turns_permanents());
         for extra in 0..if cleanup { 5 } else { 1 } {
             let owner = PlayerId(if cleanup { 0 } else { 1 });
+            let id = CardId(8 + extra);
+            if !cleanup {
+                p.config.initial.libraries.get_mut(&owner).unwrap().push(id);
+            }
             p.config.cards.push(CardSetup {
-                id: CardId(8 + extra),
+                id,
                 oracle_id: FOREST.into(),
                 owner,
                 controller: owner,
@@ -1098,6 +1102,7 @@ fn flash_end_step_draw() {
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
             optional_target: false,
+            variable_target_count: None,
             targets: vec![],
             instructions: vec![Instruction::act(
                 mtg_contracts::kir::Verb::Draw {
@@ -1126,6 +1131,11 @@ fn flash_end_step_draw() {
         controller,
         zone: Zone::Library { owner: controller },
     }));
+    fixture
+        .config
+        .initial
+        .libraries
+        .insert(controller, (1..=4).chain(8..12).map(CardId).collect());
     fixture.profile_digest = digest(&fixture.config).unwrap();
 
     let mut game = Game::new(fixture);

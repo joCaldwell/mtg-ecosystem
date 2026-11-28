@@ -1,10 +1,10 @@
-//! The `Executes` tier of the surfaces outside kernel cells: card shells,
+//! The `Executes` tier of the surfaces outside resolving instructions: card shells,
 //! keywords, target announcement, activation costs, trigger events, statics
 //! and mana abilities. A surface executes when the runtime has its executor in
 //! this context; one that does not is rejected under `cell:<surface>:<detail>`.
 //! A row is the complete decision for its surface; no row inspects sibling
-//! abilities, printed text, card names or profiles. Kernel cells are decided
-//! by [`kir::check`].
+//! abilities, printed text, card names or profiles. Resolving operands are checked by
+//! [`kir::check`].
 //!
 //! CR 113.1-113.3: a card's abilities are independent objects of four kinds.
 //! CR 602.1-602.2: an activated ability is its cost, targets and effect.
@@ -104,7 +104,9 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a String>) -> Result
     fn cond<'a>(c: &'a kir::Cond, out: &mut Vec<&'a String>) {
         match c {
             kir::Cond::CostPaid { identity } => out.push(identity),
-            kir::Cond::Not { condition } => cond(condition, out),
+            kir::Cond::Not { condition } | kir::Cond::AnyPlayer { condition, .. } => {
+                cond(condition, out)
+            }
             kir::Cond::All { conditions } => conditions.iter().for_each(|c| cond(c, out)),
             kir::Cond::Compare { .. }
             | kir::Cond::Exists { .. }
@@ -112,20 +114,11 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a String>) -> Result
             | kir::Cond::Satisfies { .. }
             | kir::Cond::CastBy { .. }
             | kir::Cond::TurnHistory { .. }
-            | kir::Cond::ControlsOwnCommander { .. }
-            | kir::Cond::OpponentControlsMore { .. }
-            | kir::Cond::EventOpponentControlsMore { .. }
-            | kir::Cond::ControllerCreatureTotalPower { .. }
-            | kir::Cond::Measured { .. }
-            | kir::Cond::ControlledSinceLastUpkeep {} => {}
+            | kir::Cond::Measured { .. } => {}
         }
     }
     match node {
-        kir::Node::Do(_)
-        | kir::Node::ChooseSubjects { .. }
-        | kir::Node::TapTargets { .. }
-        | kir::Node::SacrificeForTappedReturn { .. }
-        | kir::Node::RemoveTargets { .. } => Ok(()),
+        kir::Node::Do(_) | kir::Node::ChooseSubjects { .. } => Ok(()),
         kir::Node::Seq(nodes) => nodes.iter().try_for_each(|n| cost_conditions(n, out)),
         kir::Node::If {
             condition,
@@ -237,6 +230,13 @@ fn validate_program(
             "mana_value_requires_own_graveyard_and_announced_x",
         );
     }
+    if matches!(
+        p.variable_target_count(),
+        Some(kir::VariableTargetCount::ExactlyX | kir::VariableTargetCount::UpToX)
+    ) && !announced_x
+    {
+        return cell("target", "variable_group_requires_announced_x");
+    }
     validate_target_bindings(p, Some(context), modal)?;
     let env = kir::Env {
         context,
@@ -344,7 +344,10 @@ fn group_leaf_shape(node: &kir::Node) -> Option<serde_json::Value> {
 }
 
 pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<(), String> {
-    if p.targets.iter().any(|t| {
+    if matches!(
+        p.variable_target_count(),
+        Some(kir::VariableTargetCount::ExactlyX | kir::VariableTargetCount::UpToX)
+    ) || p.targets.iter().any(|t| {
         t.chooser != Chooser::Controller
             || t.stage != EvaluationStage::Announcement
             || t.mana_value_at_most_announced_x()
@@ -395,6 +398,46 @@ fn skips_on_absent_target(node: &kir::Node) -> bool {
     kir::target_slots(&kir::Node::Do(verb)).is_empty()
 }
 
+/// CR 115.3, 608.2b: a batch consumes the entire occurrence once.
+fn batch_group_verb(verb: &Verb, count: usize) -> bool {
+    matches!(
+        verb,
+        Verb::Tap { what }
+        | Verb::Untap { what }
+        | Verb::Destroy { what, regeneration_forbidden: false }
+        | Verb::Move {
+            what,
+            to: kir::Destination::Exile | kir::Destination::OwnerHand
+                | kir::Destination::Battlefield { .. },
+        } if matches!(what, kir::SetExpr::Targets { slots } if
+            slots.iter().copied().eq(0..count as u32))
+    )
+}
+
+/// One verb consumes the occurrence as a set. Later steps can read its
+/// result. A resolution payment can guard the batch when it reads no targets.
+fn batch_group_node(node: &kir::Node, count: usize) -> bool {
+    match node {
+        kir::Node::Do(verb) => batch_group_verb(verb, count),
+        kir::Node::Seq(nodes) => {
+            let mut consumers = nodes
+                .iter()
+                .filter(|child| !kir::target_slots(child).is_empty());
+            consumers
+                .next()
+                .is_some_and(|child| batch_group_node(child, count))
+                && consumers.next().is_none()
+        }
+        kir::Node::IfPays {
+            payer,
+            payment: kir::Payment::Sacrifice { .. },
+            node: body,
+            ..
+        } if payer.is_you() => batch_group_node(body, count),
+        _ => false,
+    }
+}
+
 fn validate_target_bindings(
     p: &SpellProgram,
     context: Option<Context>,
@@ -406,15 +449,21 @@ fn validate_target_bindings(
     if p.targets.iter().any(|t| t.selection_id.contains('/')) && p.target_group().is_none() {
         return cell("target", "group_identity_outside_one_group");
     }
-    let variable = p.variable_target_count().is_some();
-    if variable {
-        if p.targets.len() != 1
-            || p.optional_target
-            || p.instructions
+    if p.variable_target_count().is_some() {
+        let mut targeted =
+            p.instructions
                 .iter()
-                .filter(|Instruction::Kernel { node, .. }| !kir::target_slots(node).is_empty())
-                .count()
-                != 1
+                .filter_map(|Instruction::Kernel { node, .. }| {
+                    (!kir::target_slots(node).is_empty()).then_some(node)
+                });
+        if !matches!(p.targets.as_slice(), [spec] if matches!(
+            spec.domain,
+            TargetDomain::BattlefieldCreature
+                | TargetDomain::BattlefieldPermanent
+                | TargetDomain::ControlledBattlefieldPermanent
+        )) || p.optional_target
+            || !matches!(targeted.next().and_then(kir::Node::verb), Some(verb) if batch_group_verb(verb, 1))
+            || targeted.next().is_some()
         {
             return cell("target", "variable_count_requires_one_batch_occurrence");
         }
@@ -446,10 +495,9 @@ fn validate_target_bindings(
                 | TargetDomain::OwnGraveyardCard
                 | TargetDomain::OwnGraveyardCreatureCard
         );
-        let batch = battlefield
-            && matches!(targeted.as_slice(),
-                [kir::Node::TapTargets { count: c, .. } | kir::Node::RemoveTargets { count: c, .. }]
-                    if *c as usize == count);
+        let batch = (battlefield || graveyard)
+            && (2..=7).contains(&count)
+            && matches!(targeted.as_slice(), [node] if batch_group_node(node, count));
         // Leaves come in runs of `count`: member `k` of a run reads slot `k`
         // and the run's leaves are one action up to that slot, so a leaf that
         // reads only some members cannot silently skip the rest.
@@ -483,16 +531,7 @@ fn validate_target_bindings(
             && matches!(targeted.as_slice(),
                 [kir::Node::Do(kir::Verb::PutCounters { on: kir::SetExpr::Targets { slots }, .. })]
                     if slots.iter().copied().eq(0..count as u32));
-        let sacrifice_return = !p.optional_target
-            && matches!(targeted.as_slice(),
-            [kir::Node::SacrificeForTappedReturn { count: c }] if *c as usize == count);
-        let linked_batch = battlefield
-            && matches!(targeted.as_slice(), [kir::Node::Seq(nodes)] if matches!(
-                nodes.first().and_then(kir::Node::verb),
-                Some(kir::Verb::Move { what: kir::SetExpr::Targets { slots }, to: kir::Destination::Exile })
-                    if slots.iter().copied().eq(0..count as u32)
-            ));
-        if !(batch || leaves || placement || sacrifice_return || linked_batch) {
+        if !(batch || leaves || placement) {
             return cell("target", "group_requires_batch_or_order_free_leaves");
         }
     } else if p.targets.len() > 1 && p.optional_target {
@@ -518,21 +557,6 @@ fn validate_target_bindings(
                 }))
     {
         return cell("target", "up_to_one_requires_independent_object_leaves");
-    }
-    if !variable
-        && p.target_group().is_none()
-        && p.instructions
-            .iter()
-            .any(|Instruction::Kernel { node, .. }| {
-                matches!(
-                    node,
-                    kir::Node::TapTargets { .. }
-                        | kir::Node::RemoveTargets { .. }
-                        | kir::Node::SacrificeForTappedReturn { .. }
-                )
-            })
-    {
-        return cell("target", "batch_node_requires_one_target_group");
     }
     // CR 109.2, 201.5: "another" excludes the ability's own source. With a
     // second occurrence it would instead name a different target, so it is
@@ -1502,7 +1526,7 @@ fn hybrid_symbol(symbol: &ColorHybridSymbol) -> bool {
 /// The surface rows alone: card shell, keywords, statics, mana abilities,
 /// activated and triggered abilities and the spell program. The public tier
 /// queries run these, so a definition whose surface no runtime executes
-/// earns no tier, however its capabilities and cells are reviewed.
+/// earns no tier, regardless of its capability and execution reviews.
 pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     let c = &d.characteristics;
     // CR 714.2, 714.3: admit printed single-faced Saga enchantments
@@ -1578,6 +1602,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             && p.timing == cast_timing
             && p.resolution == SpellResolution::Permanent
             && !p.optional_target
+            && p.variable_target_count().is_none()
             && (if c.subtypes == ["Aura"] {
                 enchant_target(&p.targets)
             } else {
@@ -1822,7 +1847,10 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     for t in &d.triggered {
         if matches!(
             t.condition.intervening_if(),
-            Some(kir::Cond::ControlledSinceLastUpkeep {})
+            Some(kir::Cond::Compare {
+                left: kir::Amount::UpkeepsInControl { .. },
+                ..
+            })
         ) {
             let echo = t.program.instructions.first().and_then(|i| match i {
                 Instruction::Kernel {
@@ -1933,6 +1961,7 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
         || base.functioning_zone != FunctioningZone::Stack
         || base.resolution != SpellResolution::Instructions
         || !base.targets.is_empty()
+        || base.variable_target_count().is_some()
         || !base.instructions.is_empty()
         || base.additional_sacrifice.is_some()
         || !base.optional_additional_costs.is_empty()
@@ -2096,15 +2125,10 @@ mod tests {
                 .unwrap()
                 .admits(kir::ExecutionTier::Hosting)
         );
-        // CR 119.4: a stack activation's life payment executes, and its cell
-        // keeps the card at Executes until reviewed.
+        // CR 119.4: a stack activation's life payment has only earned Executes.
         let paid = tap(Some(1.into()));
         paid.validate().unwrap();
-        assert!(
-            kir::definition_cells(&paid)
-                .unwrap()
-                .contains(&kir::Cell::ActivationPayLife)
-        );
+
         let tiers = kir::definition_tiers(&paid).unwrap();
         assert!(tiers.admits(kir::ExecutionTier::Executes));
         assert!(!tiers.admits(kir::ExecutionTier::HeadlessQualified));
@@ -2112,13 +2136,13 @@ mod tests {
         // A zero life payment is no printed cost and earns no tier.
         let zero = tap(Some(0.into()));
         assert!(zero.validate().unwrap_err().contains("cell:cost:composite"));
-        assert!(kir::definition_cells(&zero).is_err());
+        assert!(kir::definition_tiers(&zero).is_err());
     }
 
-    /// The new mana shapes execute only: their cells start at Executes and
-    /// every rider outside `kir::mana_rider` rejects the mana row.
+    /// Additional mana choices, payments and riders have earned Executes.
+    /// A rider without an executor rejects the ability.
     #[test]
-    fn mana_ability_shapes_are_executes_only_cells() {
+    fn mana_ability_review_covers_its_production_costs_and_riders() {
         let mana =
             |production: ManaProduction, riders: Vec<kir::Node>, pay_life: Option<Quantity>| {
                 let mut d = with(|d| {
@@ -2151,7 +2175,10 @@ mod tests {
             None,
         );
         fixed.validate().unwrap();
-        assert!(kir::definition_cells(&fixed).unwrap().is_empty());
+        assert_eq!(
+            kir::mana_ability_tiers(&fixed.mana_abilities[0]).unwrap(),
+            kir::Tiers::ALL
+        );
         let damage = kir::Node::Do(Verb::Damage {
             source: kir::Ref::Source,
             to: kir::DamageTo::Ref {
@@ -2168,14 +2195,9 @@ mod tests {
             Some(1.into()),
         );
         pain.validate().unwrap();
-        let cells = kir::definition_cells(&pain).unwrap();
         assert_eq!(
-            cells,
-            BTreeSet::from([
-                kir::Cell::ManaChoose,
-                kir::Cell::ManaAbilityPayLife,
-                kir::Cell::ManaRiderDamageController
-            ])
+            kir::mana_ability_tiers(&pain.mana_abilities[0]).unwrap(),
+            kir::Tiers::EXECUTES
         );
         let tiers = kir::definition_tiers(&pain).unwrap();
         for tier in [
@@ -2349,6 +2371,7 @@ mod tests {
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
             optional_target: false,
+            variable_target_count: None,
             targets,
             instructions,
         }
@@ -2508,17 +2531,31 @@ mod tests {
             (0..n).map(|slot| Instruction::act(verb(slot), 0)).collect()
         };
         let creatures = group(TargetDomain::BattlefieldCreature, 2);
-        let batch = Instruction::Kernel {
-            node: kir::Node::RemoveTargets {
-                count: 2,
-                variable: None,
-                removal: kir::GroupRemoval::Destroy,
+        let batch = Instruction::act(
+            Verb::Destroy {
+                what: kir::SetExpr::Targets { slots: vec![0, 1] },
+                regeneration_forbidden: false,
             },
-            source_block: 0,
-        };
+            0,
+        );
         let p = program(vec![batch.clone()], creatures.clone());
         assert_eq!(p.target_group(), Some(2));
         super::program(&p, Context::Spell, None, false).unwrap();
+        let mut reused = p;
+        reused.instructions = vec![Instruction::Kernel {
+            node: kir::Node::Seq(vec![
+                kir::Node::Do(batch.verb().unwrap().clone()),
+                kir::Node::Do(Verb::Tap {
+                    what: kir::SetExpr::Targets { slots: vec![0, 1] },
+                }),
+            ]),
+            source_block: 0,
+        }];
+        assert!(
+            super::program(&reused, Context::Spell, None, false)
+                .unwrap_err()
+                .contains("group_requires_batch_or_order_free_leaves")
+        );
         let destroy = |slot| Verb::Destroy {
             what: kir::SetExpr::target(slot),
             regeneration_forbidden: false,
@@ -2576,7 +2613,7 @@ mod tests {
             )
             .is_err()
         );
-        // A group identity outside one whole group, and a batch without one.
+        // A group identity cannot be split across different occurrences.
         let mut split = creatures.clone();
         split[1].selection_id = "line:0:9/1".into();
         assert!(
@@ -2588,9 +2625,31 @@ mod tests {
             )
             .is_err()
         );
-        let mut other = creatures;
-        other[1].selection_id = "line:0:9".into();
-        assert!(super::program(&program(vec![batch], other), Context::Spell, None, false).is_err());
+        let mut variable = program(
+            vec![Instruction::act(destroy(0), 0)],
+            vec![creatures[0].clone()],
+        );
+        variable.variable_target_count = Some(kir::VariableTargetCount::ExactlyX);
+        assert!(
+            super::program(&variable, Context::Spell, None, false)
+                .unwrap_err()
+                .contains("variable_group_requires_announced_x")
+        );
+        assert!(
+            super::program(&variable, Context::Spell, None, true)
+                .unwrap_err()
+                .contains("variable_count_requires_one_batch_occurrence")
+        );
+        variable.instructions = vec![Instruction::act(
+            Verb::Destroy {
+                what: kir::SetExpr::Targets { slots: vec![0] },
+                regeneration_forbidden: false,
+            },
+            0,
+        )];
+        super::program(&variable, Context::Spell, None, true).unwrap();
+        variable.targets.push(creatures[1].clone());
+        assert!(super::program(&variable, Context::Spell, None, true).is_err());
     }
 
     #[test]

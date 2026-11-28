@@ -119,32 +119,4 @@ impl RulesTxn {
             _ => self.is_battlefield_creature(object)? && self.targetable_by(object, controller)?,
         })
     }
-
-    pub(super) fn valid_staples_choice(
-        &self,
-        frame: &Resolving,
-        choice: &ResolutionChoice,
-        instruction: &Instruction,
-    ) -> bool {
-        let Ok(entry) = self.entry(frame.stack_id) else {
-            return false;
-        };
-        match (choice, instruction) {
-            (
-                ResolutionChoice::OptionalEffect {
-                    player,
-                    target,
-                    source_block,
-                },
-                i,
-            ) if i.target_destroy().is_some_and(|(_, optional, ..)| optional) => {
-                let (target_slot, _, _, b) = i.target_destroy().unwrap();
-                *player == entry.controller
-                    && *source_block == b
-                    && entry.targets.get(target_slot as usize) == Some(target)
-            }
-
-            _ => false,
-        }
-    }
 }

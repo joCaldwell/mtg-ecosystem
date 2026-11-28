@@ -38,9 +38,8 @@ pub enum ActivationCondition {
         cmp: Cmp,
         value: Quantity,
     },
-    /// "if an opponent controls more lands than you" (CR 102.2-102.3). Its
-    /// count is one when some opponent does, otherwise zero.
-    OpponentControlsMore { kind: CardKind },
+    /// A quantified comparison yields one if it holds, otherwise zero.
+    BoardCountComparison(BoardCountComparison),
     /// "if an opponent controls N or more [filter]" (CR 102.2-102.3, 109.5):
     /// the most phased-in matching permanents one opponent controls.
     OpponentControls { filter: Pred, value: Quantity },
@@ -209,7 +208,7 @@ impl ActivationCondition {
                 cmp: *cmp,
                 value: value.clone(),
             },
-            Self::OpponentControlsMore { kind } => Cond::OpponentControlsMore { kind: *kind },
+            Self::BoardCountComparison(comparison) => comparison.condition(Context::Activated),
             Self::OpponentControls { filter, value } => Cond::Measured {
                 measure: Measure::OpponentControls {
                     filter: filter.clone(),
@@ -322,9 +321,9 @@ impl ActivationCondition {
                 cmp: *cmp,
                 value: value.clone(),
             },
-            Cond::OpponentControlsMore {
-                kind: kind @ (CardKind::Land | CardKind::Creature),
-            } => Self::OpponentControlsMore { kind: *kind },
+            Cond::AnyPlayer { .. } => Self::BoardCountComparison(
+                BoardCountComparison::of(condition, Context::Activated).ok_or_else(unaudited)?,
+            ),
             Cond::Measured {
                 measure,
                 cmp: Cmp::AtLeast,
@@ -418,7 +417,7 @@ impl ActivationCondition {
             | Self::GraveyardCardTypes { value }
             | Self::LifeAboveStarting { value }
             | Self::TotalPower { value, .. } => value,
-            Self::OpponentControlsMore { .. }
+            Self::BoardCountComparison(_)
             | Self::Source { .. }
             | Self::SourceEnteredThisTurn
             | Self::All(_)
@@ -461,9 +460,7 @@ impl ActivationCondition {
                 *counts = rest;
                 holds(*first, Cmp::AtLeast, value)
             }
-            Self::OpponentControlsMore { .. }
-            | Self::Source { .. }
-            | Self::SourceEnteredThisTurn => {
+            Self::BoardCountComparison(_) | Self::Source { .. } | Self::SourceEnteredThisTurn => {
                 let (first, rest) = counts.split_first()?;
                 *counts = rest;
                 match first {

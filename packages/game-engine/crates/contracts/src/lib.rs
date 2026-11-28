@@ -947,33 +947,25 @@ impl Instruction {
             source_block,
         )
     }
-    /// CR 608.2d: "you may destroy" the target of `slot`.
-    pub fn optional_destroy_target(context: kir::Context, slot: u32, source_block: u32) -> Self {
-        Self::Kernel {
-            node: kir::Node::Optional {
-                chooser: kir::PlayerExpr::you(context),
-                node: Box::new(kir::Node::Do(kir::Verb::Destroy {
-                    what: kir::SetExpr::target(slot),
-                    regeneration_forbidden: false,
-                })),
-            },
-            source_block,
-        }
-    }
     /// The slot, optionality, regeneration prohibition and block of a destroy
     /// of one announced target.
     pub fn target_destroy(&self) -> Option<(u32, bool, bool, u32)> {
         let Self::Kernel { node, source_block } = self;
-        if let Some((_, slot, regeneration_forbidden)) = node.optional_target_destroy() {
-            return Some((slot, true, regeneration_forbidden, *source_block));
-        }
-        match node {
-            kir::Node::Do(kir::Verb::Destroy {
-                what: target_object!(slot),
-                regeneration_forbidden,
-            }) => Some((*slot, false, *regeneration_forbidden, *source_block)),
-            _ => None,
-        }
+        let (body, optional) = match node {
+            kir::Node::Optional { chooser, node } if chooser.is_you() => (node.as_ref(), true),
+            _ => (node, false),
+        };
+        let kir::Verb::Destroy {
+            what:
+                kir::SetExpr::One {
+                    object: kir::Ref::Target { slot },
+                },
+            regeneration_forbidden,
+        } = body.verb()?
+        else {
+            return None;
+        };
+        Some((*slot, optional, *regeneration_forbidden, *source_block))
     }
     /// CR 400.3: move the target of `slot` to `to`.
     pub fn move_target(slot: u32, to: kir::Destination, source_block: u32) -> Self {
@@ -1188,6 +1180,10 @@ pub struct SpellProgram {
     /// CR 115.1d, 601.2c: the sole announced battlefield occurrence may be omitted.
     #[serde(default, skip_serializing_if = "is_false")]
     pub optional_target: bool,
+    /// CR 115.3, 601.2b–c: cardinality of the sole announced occurrence.
+    /// Its one target specification applies to every distinct chosen member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variable_target_count: Option<kir::VariableTargetCount>,
     pub targets: Vec<TargetSpec>,
     pub instructions: Vec<Instruction>,
 }
@@ -2548,6 +2544,14 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
             Capability::OptionalTargetGroupV1
         } else {
             Capability::CountedTargetGroupV1
+        });
+    }
+    if let Some(count) = program.variable_target_count() {
+        set.insert(match count {
+            kir::VariableTargetCount::ExactlyX => Capability::CountedTargetGroupV1,
+            kir::VariableTargetCount::Any | kir::VariableTargetCount::UpToX => {
+                Capability::OptionalTargetGroupV1
+            }
         });
     }
     for target in &program.targets {

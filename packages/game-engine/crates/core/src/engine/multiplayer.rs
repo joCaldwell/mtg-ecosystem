@@ -194,7 +194,7 @@ impl RulesTxn {
         let legal_targets = self.announced_target_legality(&stack)?;
         self.rules_mut().frame = Frame::Resolve {
             frame: Resolving {
-                random_discard: None,
+                procedure: None,
                 entrant_draw: None,
                 fight: None,
                 target_facts: self.capture_target_facts(&stack, &legal_targets)?,
@@ -601,11 +601,13 @@ impl RulesTxn {
         {
             self.begin_resolution()?;
         }
-        if let Frame::Resolve { frame } = &self.state.rules.frame
-            && self.entry(frame.stack_id)?.player_targets.contains(&player)
-            && let Frame::Resolve { frame } = &mut self.rules_mut().frame
+        if let Frame::SampleSearch { frame, sample } = &self.state.rules.frame
+            && sample.player == player
         {
-            frame.random_discard = None;
+            // CR 800.4a: the owner's graveyard and unfinished random stream
+            // have left the game. Resume the caller without a move.
+            let frame = frame.clone();
+            self.finish_instruction(frame, InstructionOutcome::PlayerActionSkipped { player })?;
         }
         self.revalidate_commander_departure()?;
         self.revalidate_actions_departure()?;

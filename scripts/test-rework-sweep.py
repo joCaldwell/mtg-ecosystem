@@ -96,6 +96,8 @@ class SweepTests(unittest.TestCase):
             ('source.layout:layout_class', {'spans:block has no recorded source tokens'}, 'resolve'),
             ('cell:unsupported', {'resolution:incomplete-without-enumerated-residual'}, 'resolve'),
             ('composition:kernel_cell_is_not_audited_test', set(), 'check'),
+            ('composition:unsupported_kernel_operation_test', set(), 'check'),
+            ('compose.control:kir_unsupported_kernel_operation_test', set(), 'check'),
             ('ref:attached-to:triggered', set(), 'elaborate'),
             ('compose.effects:a_printed_number_is_absent_from_the_ast', set(), 'elaborate'),
             ('resolve:unbound', set(), 'resolve'),
@@ -236,7 +238,10 @@ class SweepTests(unittest.TestCase):
 
     def test_gains_and_losses_survive_an_equal_total_and_corpus_changes_fail(self):
         report = {'pools': {}, 'guardrails': {
-            **{key: {'count': 1} for key in ('kernel_cells', 'mirrored_shape_guards', 'routing_ladder_pairs',
+            **{key: {'count': 1} for key in ('kernel_cells', 'undeclared_or_decomposable_builtins',
+                                            'mirrored_shape_guards', 'routing_ladder_pairs',
+                                            'runtime_bridge_references', 'closed_group_node_references',
+                                            'closed_kir_vocabulary', 'direct_kernel_routes',
                                             'binder_dependent_definitions', 'binder_fields')},
             'mechanic_named_variants': {'Verb': {'count': 1, 'names': ['Dash']}},
         }}
@@ -325,6 +330,91 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(groups['interpreter stages']['count'], 1)
         self.assertIn('Fight', groups['Verb']['all_variants'])
         self.assertEqual(groups['EventOutcome']['names'], ['DeathtouchWindowConsumed'])
+
+    def test_rust_guardrails_accept_zero_cells_after_table_removal(self):
+        self.write_guardrail_sources(self.out)
+        (self.out / 'contracts/src/kir/tiers.rs').write_text('struct Tiers;')
+        with self.assertRaisesRegex(ValueError, 'cell references without declarations'):
+            guardrails(self.out)
+        (self.out / 'contracts/src/kir/check/mod.rs').write_text('fn check() {}')
+        expected = guardrails(self.out)['kernel_cells']
+        self.assertEqual(expected['count'], 0)
+        self.assertEqual(expected['names'], [])
+
+    def test_runtime_bridge_guardrail_counts_witnesses_and_ignores_comments(self):
+        self.write_guardrail_sources(self.out)
+        witness = self.out / 'witness/tests/cards.rs'
+        witness.parent.mkdir(parents=True)
+        witness.write_text(
+            '// Event::Committed\n'
+            'fn check() { game.events().iter().any(|e| matches!(e, Event::Committed { .. })); }\n'
+            'fn move_() { actual.movement(); }\n'
+        )
+        metric = guardrails(self.out)['runtime_bridge_references']
+        self.assertEqual(metric['count'], 2)
+        self.assertEqual(metric['families']['flat_commit_trace'],
+                         {'count': 1, 'sites': ['witness/tests/cards.rs:2']})
+        self.assertEqual(metric['families']['move_witness']['count'], 1)
+        witness.unlink()
+        self.assertEqual(guardrails(self.out)['runtime_bridge_references']['count'], 0)
+
+    def test_closed_group_reference_guardrail_counts_source_lines(self):
+        self.write_guardrail_sources(self.out)
+        path = self.out / 'contracts/src/kir/groups.rs'
+        path.write_text('enum Node { TapTargets, RemoveTargets }\n// TappedReturnPayment\n')
+        self.assertEqual(guardrails(self.out)['closed_group_node_references'],
+                         {'count': 1, 'sites': ['contracts/src/kir/groups.rs:1']})
+        path.unlink()
+        self.assertEqual(guardrails(self.out)['closed_group_node_references'],
+                         {'count': 0, 'sites': []})
+
+    def test_closed_vocabulary_and_direct_kernel_route_counts(self):
+        self.write_guardrail_sources(self.out)
+        nodes = self.out / 'contracts/src/kir/nodes.rs'
+        nodes.write_text('''
+            enum Cond { OpponentControlsMore { kind: CardKind }, Exists { set: SetExpr } }
+            enum Payment { Sacrifice {}, DiscardArtifact {} }
+        ''')
+        dispatch = self.out / 'core/src/engine/kir/mod.rs'
+        dispatch.write_text('''
+            fn execute_kernel() {
+                node.verb(); node.optional_target_destroy();
+                // node.target_destroy();
+            }
+        ''')
+        report = guardrails(self.out)
+        self.assertEqual(report['closed_kir_vocabulary'], {
+            'count': 2, 'names': ['Cond::OpponentControlsMore', 'Payment::DiscardArtifact'],
+        })
+        self.assertEqual(report['direct_kernel_routes'], {
+            'count': 1, 'recognizers': ['optional_target_destroy'],
+        })
+        dispatch.write_text('fn execute_kernel() { node.verb(); }')
+        nodes.unlink()
+        report = guardrails(self.out)
+        self.assertEqual(report['closed_kir_vocabulary']['count'], 0)
+        self.assertEqual(report['direct_kernel_routes']['count'], 0)
+
+    def test_builtin_permits_require_a_rule_and_rationale_on_the_variant(self):
+        self.write_guardrail_sources(self.out)
+        path = self.out / 'contracts/src/kir/verbs.rs'
+        source = path.read_text().replace('enum BuiltinId { Proliferate }', '''
+            enum BuiltinId {
+                /// CR 701.34a.
+                Proliferate,
+                /*
+                /// Non-decomposable (CR 702.85a): Decoy in a block comment.
+                */
+                Cascade,
+                /// Non-decomposable (CR 702.75a):
+                Hideaway,
+                /// Non-decomposable (CR 100.2a): Fixture explanation.
+                Declared,
+            }
+        ''')
+        path.write_text(source)
+        self.assertEqual(guardrails(self.out)['undeclared_or_decomposable_builtins'],
+                         {'count': 3, 'names': ['Cascade', 'Hideaway', 'Proliferate']})
 
     def test_binder_guardrails_distinguish_a_whole_card_from_a_claimed_block(self):
         archive = self.out / 'archive.jsonl'

@@ -201,18 +201,17 @@ fn resolve_to(g: &mut Game, quantum: u64, len: usize) {
 }
 fn resolved(g: &Game, stack: StackId, expected: bool) {
     assert!(
-        g.events()
-            .iter()
+        g.trace()
+            .diagnostics()
             .any(|e| matches!(e,Event::SpellCompleted {stack_id,resolved}
         if *stack_id==stack && *resolved==expected)),
         "completion {stack:?}={expected}"
     );
 }
 fn untaps(g: &Game, target: ObjectId) -> usize {
-    g.events()
-        .iter()
+    g.trace().occurrences()
         .filter(|e| {
-            matches!(e,Event::Committed {actual:EventFacts { object: Some(object), tapped: Some(false), .. },..}
+            matches!(e,OccurrenceResult {actual:EventFacts { object: Some(object), tapped: Some(false), .. },..}
         if *object==target)
         })
         .count()

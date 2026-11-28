@@ -1,7 +1,7 @@
 //! Frozen R5 zone changes performed by the shared evaluator.
 //! CR 110.2a, 400.3, 400.7, 401.4, 603.2, 608.2b-c, 608.2h, 701.24a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{self, Cell, EvaluatedVerb, definition_cells};
+use mtg_contracts::kir::{self, Verb};
 use mtg_contracts::{Definition, Instruction};
 use mtg_core::testkit::*;
 
@@ -48,8 +48,6 @@ const DISPLACE: &str = record!("334e2147-5944-4558-b2bc-2f2bfb96dfa5");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const HALLOWED_FOUNTAIN: &str = record!("f1750962-a87c-49f6-b731-02ae971ac6ea");
 
-const MOVED: Cell = Cell::Evaluated(EvaluatedVerb::Move);
-
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
@@ -69,14 +67,6 @@ fn board(cards: &[&str], seats: u8) -> Board {
 fn board_of(moves: Vec<Definition>, others: &[&str], seats: u8) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for definition in moves {
-        let cells = definition_cells(&definition).unwrap();
-        assert!(
-            cells.contains(&MOVED)
-                || cells.contains(&Cell::MoveTargetOwnerHand)
-                || cells.contains(&Cell::MoveTargetOwnerLibraryTop),
-            "{}: {cells:?}",
-            definition.name
-        );
         catalog.definitions.push(definition);
     }
     catalog
@@ -562,11 +552,10 @@ fn revealed_prefix_choice_binds_only_the_picked_member_and_its_remainder() {
         );
     }
     assert_eq!(library(&game, 0), [CardId(7)]);
-    assert!(
-        kir::definition_cells(&lowered(GRISLY_SALVAGE))
-            .unwrap()
-            .contains(&MOVED)
-    );
+    assert!(crate::has_verb(&lowered(GRISLY_SALVAGE), |verb| matches!(
+        verb,
+        Verb::Move { .. }
+    )));
     assert!(matches!(
         mtg_witness::compile(mtg_witness::R5_MANIFEST, RASHMI),
         mtg_compiler::CompileResult::Unsupported { .. }
@@ -603,10 +592,10 @@ fn unsummon_skips_a_target_that_left_before_it_resolves() {
     );
     // One movement of the bears: Boomerang's.
     let moves = g
-        .events()
-        .iter()
+        .trace()
+        .occurrences()
         .filter(|e| {
-            matches!(e, Event::Committed { actual: EventFacts { movement: Some(movement), .. }, .. }
+            matches!(e, OccurrenceResult { actual: EventFacts { movement: Some(movement), .. }, .. }
             if movement.previous.card == CardId(2))
         })
         .count();

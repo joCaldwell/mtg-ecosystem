@@ -168,6 +168,8 @@ export type SpellCostChange =
       };
     };
 /**
+ * Conditions evaluated against the current invocation and its results.
+ *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "Cond".
  */
@@ -207,23 +209,10 @@ export type Cond =
       object: Ref;
     }
   | {
-      cond: "controls_own_commander";
-    }
-  | {
-      cond: "opponent_controls_more";
-      kind: CardKind;
-    }
-  | {
-      cond: "event_opponent_controls_more";
-      kind: CardKind;
-    }
-  | {
-      cmp: Cmp;
-      cond: "controller_creature_total_power";
-      value: ExactQuantity;
-    }
-  | {
-      cond: "controlled_since_last_upkeep";
+      cond: "any_player";
+      condition: Cond;
+      players: PlayerExpr;
+      var: number;
     }
   | {
       cmp: Cmp;
@@ -351,6 +340,11 @@ export type Amount =
       amount: "total";
       set: SetExpr;
       stat: Stat;
+    }
+  | {
+      amount: "upkeeps_in_control";
+      object: Ref;
+      player: PlayerExpr;
     }
   | {
       amount: "distinct";
@@ -580,6 +574,10 @@ export type Atom =
     }
   | {
       atom: "owned_by";
+      player: PlayerExpr;
+    }
+  | {
+      atom: "commander_of";
       player: PlayerExpr;
     }
   | {
@@ -831,25 +829,6 @@ export type Node =
       };
     }
   | {
-      tap_targets: {
-        count: number;
-        tap: boolean;
-        variable?: VariableTargetCount | null;
-      };
-    }
-  | {
-      remove_targets: {
-        count: number;
-        removal: GroupRemoval;
-        variable?: VariableTargetCount | null;
-      };
-    }
-  | {
-      sacrifice_for_tapped_return: {
-        count: number;
-      };
-    }
-  | {
       unless_pays: {
         node: Node;
         payer: PlayerExpr;
@@ -861,6 +840,10 @@ export type Node =
         node: Node;
         payer: PlayerExpr;
         payment: Payment;
+        /**
+         * A player who can pay must start payment.
+         */
+        required?: boolean;
       };
     }
   | {
@@ -1094,10 +1077,6 @@ export type Verb =
   | {
       player: PlayerExpr;
       verb: "shuffle";
-    }
-  | {
-      id: BuiltinId;
-      verb: "builtin";
     };
 /**
  * Who or what damage is dealt to (CR 120.1-120.3).
@@ -1807,14 +1786,6 @@ export type Designation = "monarch" | "initiative" | "city_blessing" | "monstrou
  */
 export type LibraryPartitionDestination = "bottom" | "graveyard";
 /**
- * A whole reviewed procedure the algebra does not decompose. Each id names
- * one Comprehensive Rules keyword action, never a card.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "BuiltinId".
- */
-export type BuiltinId = "proliferate" | "cascade" | "demonstrate" | "hideaway";
-/**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "Domain".
  */
@@ -1859,20 +1830,6 @@ export type ChoiceSubjects =
       domain: "counter_holders";
     };
 /**
- * CR 601.2b-c: the sole occurrence's cardinality at announcement.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "VariableTargetCount".
- */
-export type VariableTargetCount = "any" | "exactly_x" | "up_to_x";
-/**
- * The simultaneous battlefield removal a counted target group performs.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "GroupRemoval".
- */
-export type GroupRemoval = "destroy" | "exile" | "owner_hand";
-/**
  * CR 118: what a player may pay during resolution.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
@@ -1897,7 +1854,9 @@ export type Payment =
       filter: Pred;
     }
   | {
-      cost: "discard_artifact";
+      cost: "discard";
+      count: number;
+      filter: Pred;
     };
 /**
  * Permanent resolution is distinct from an empty instruction program.
@@ -1972,6 +1931,13 @@ export type EvaluationStage = "announcement";
  * via the `definition` "SpellTiming".
  */
 export type SpellTiming = "instant" | "main_phase";
+/**
+ * CR 601.2b-c: the sole occurrence's cardinality at announcement.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "VariableTargetCount".
+ */
+export type VariableTargetCount = "any" | "exactly_x" | "up_to_x";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "ActivationWindow".
@@ -2776,6 +2742,11 @@ export interface SpellProgram {
   resolution: SpellResolution;
   targets: TargetSpec[];
   timing: SpellTiming;
+  /**
+   * CR 115.3, 601.2b–c: cardinality of the sole announced occurrence.
+   * Its one target specification applies to every distinct chosen member.
+   */
+  variable_target_count?: VariableTargetCount | null;
 }
 /**
  * CR 111.3–4: precisely defined creature tokens, never copied card definitions.

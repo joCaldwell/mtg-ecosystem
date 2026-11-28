@@ -263,10 +263,11 @@ fn queued_departures_finish_before_resolution_target_legality_is_captured() {
         Some(Zone::Graveyard { owner: PlayerId(0) })
     );
     if mode == TraceMode::Detailed {
-        assert!(game.events().contains(&Event::SpellCompleted {
-            stack_id: StackId(0),
-            resolved: false
-        }));
+        assert!(game.trace().diagnostics().any(|event| event
+            == &Event::SpellCompleted {
+                stack_id: StackId(0),
+                resolved: false
+            }));
     }
 
     let replay =
@@ -283,15 +284,14 @@ fn owner_departure_removes_owned_objects_but_retains_physical_and_player_history
     depart(&mut game, 1);
     assert!(game.object_id(CardId(2)).is_none());
     assert!(game.state.rules.cards.contains_key(&CardId(2)));
-    assert!(game.events().contains(&Event::ObjectLeftGame {
-        object: original,
-        owner: PlayerId(1)
-    }));
+    assert!(game.trace().occurrences().any(|occurrence| matches!(
+        occurrence.proposed,
+        ProposedEvent::LeaveGame { object, departing_owner: PlayerId(1) } if object == original
+    )));
     assert!(
         !game
-            .events()
-            .iter()
-            .any(|e| matches!(e,Event::Committed{actual:EventFacts { movement: Some(movement), .. },..} if movement.previous==original))
+            .trace().occurrences()
+            .any(|e| matches!(e,OccurrenceResult {actual:EventFacts { movement: Some(movement), .. },..} if movement.previous==original))
     );
     assert_eq!(
         game.state.rules.players[1]
@@ -482,8 +482,8 @@ fn target_departure_reverses_only_before_proposal_finishes() {
             assert!(game.state.rules.stack.is_empty());
             assert!(
                 !game
-                    .events()
-                    .iter()
+                    .trace()
+                    .diagnostics()
                     .any(|e| matches!(e, Event::SpellCast { .. }))
             );
         } else {
@@ -513,8 +513,8 @@ fn target_departure_reverses_only_before_proposal_finishes() {
             game.complete_test_mana();
             assert_eq!(game.mana(PlayerId(0), Color::U), Some(Quantity::zero()));
             assert!(
-                game.events()
-                    .iter()
+                game.trace()
+                    .diagnostics()
                     .any(|e| matches!(e, Event::SpellCast { .. }))
             );
             for _ in 0..8 {
@@ -590,8 +590,8 @@ fn source_departure_discards_casting_but_started_resolution_continues() {
                 Some(Zone::Hand { owner: PlayerId(1) })
             );
             assert!(
-                game.events()
-                    .iter()
+                game.trace()
+                    .diagnostics()
                     .any(|e| matches!(e, Event::SpellCompleted { resolved: true, .. }))
             );
             assert_eq!(game.state.rules.priority, PlayerId(1));
@@ -604,8 +604,8 @@ fn source_departure_discards_casting_but_started_resolution_continues() {
         assert!(game.object_id(CardId(1)).is_none());
         assert_eq!(game.active_player(), None);
         assert!(
-            game.events()
-                .iter()
+            game.trace()
+                .diagnostics()
                 .any(|e| matches!(e, Event::StackRemovedForDeparture { .. }))
         );
     }
@@ -640,14 +640,14 @@ fn target_departure_after_casting_uses_resolution_legality_and_preserves_passes(
     assert!(matches!(game.state.rules.frame, Frame::Resolve { .. }));
     let _ = game.advance(Budget::unlimited());
 
-    assert!(game.events().iter().any(|e| matches!(
+    assert!(game.trace().diagnostics().any(|e| matches!(
         e,
         Event::SpellCompleted {
             resolved: false,
             ..
         }
     )));
-    assert!(!game.events().iter().any(|e| matches!(
+    assert!(!game.trace().diagnostics().any(|e| matches!(
         e,
         Event::PriorityPassed {
             player: PlayerId(3)
@@ -690,8 +690,8 @@ fn mid_resolution_target_departure_keeps_captured_legality_but_skips_removed_obj
     let _ = game.advance(Budget::unlimited());
 
     assert!(
-        game.events()
-            .iter()
+        game.trace()
+            .diagnostics()
             .any(|e| matches!(e, Event::SpellCompleted { resolved: true, .. }))
     );
 }
@@ -893,9 +893,9 @@ fn queued_departure_budget_partitions_and_accepted_input_cancellation_restore_id
             }
         }
         assert_eq!(game.state, expected.state);
-        assert!(!game.events().iter().any(|e| matches!(
+        assert!(!game.trace().occurrences().any(|e| matches!(
             e,
-            Event::Committed {
+            OccurrenceResult {
                 proposed: ProposedEvent::Tap { .. },
                 ..
             }

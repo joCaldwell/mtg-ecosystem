@@ -11,8 +11,8 @@ const VIZIER: &str = record!("699fc7cf-1ad3-4c32-b3e4-49f9a2da4b26");
 const TITANBONES: &str = record!("510bccb1-61cd-49f1-a54a-80352653d1e3");
 
 fn collected(g: &Game, source: ObjectId) -> usize {
-    g.events()
-        .iter()
+    g.trace()
+        .diagnostics()
         .filter(|e| matches!(e, Event::TriggerCollected { source: s, .. } if *s == source))
         .count()
 }
@@ -85,7 +85,7 @@ fn discard_events_cycling_triggers_cycle_and_discard_observers_once() {
     assert!(
         matches!(actions.as_slice(), [(member, Facet::ZoneAction(ZoneAction::Discard {
         player: PlayerId(0), cycled: true
-    }))] if member.movement().is_some_and(|move_| move_.previous == cycled))
+    }))] if member.zone_change().is_some_and(|move_| move_.previous == cycled))
     );
     assert_eq!(
         journal

@@ -21,6 +21,10 @@ impl Quantity {
         Self(Small(0))
     }
 
+    pub fn from_u64(value: u64) -> Self {
+        i64::try_from(value).map_or_else(|_| Self::from_big(BigInt::from(value)), Self::from)
+    }
+
     /// The value as a `u32`, when it is one.
     pub fn to_u32(&self) -> Option<u32> {
         match &self.0 {

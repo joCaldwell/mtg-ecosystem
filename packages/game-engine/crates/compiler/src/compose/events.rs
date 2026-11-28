@@ -869,19 +869,33 @@ pub(super) fn intervening(
             "what": {"ref": "commander", "owner": you, "count": {"amount": "fixed", "value": 1}}
         })
     {
-        return Ok(kir::Intervening::ControlsOwnCommander);
+        let player = kir::PlayerExpr::you(Context::Triggered);
+        return Ok(kir::Intervening::BattlefieldCount {
+            filter: kir::Pred(vec![
+                kir::Atom::ControlledBy {
+                    player: player.clone(),
+                },
+                kir::Atom::CommanderOf { player },
+            ]),
+            cmp: kir::Cmp::AtLeast,
+            value: 1.into(),
+        });
     }
     for (printed, kind) in [("land", CardKind::Land), ("creature", CardKind::Creature)] {
-        for (player, candidate) in [
-            (
-                "an-opponent",
-                kir::Intervening::OpponentControlsMore { kind },
-            ),
+        for (player, actor) in [
+            ("an-opponent", kir::ComparedPlayer::Opponents { var: 0 }),
             (
                 "that-player",
-                kir::Intervening::EventOpponentControlsMore { kind },
+                kir::ComparedPlayer::Event(match pattern {
+                    EventPattern::StepBegins { .. } => kir::EventPlayerRole::ActivePlayer,
+                    _ => kir::EventPlayerRole::ControllerOfEventObject,
+                }),
             ),
         ] {
+            let candidate = kir::Intervening::BoardCountComparison(kir::BoardCountComparison {
+                filter: kir::Pred(vec![kir::Atom::Type { kind }]),
+                player: actor,
+            });
             if *condition
                 == serde_json::json!({
                     "condition": "control-count", "who": {"player": player},
@@ -904,7 +918,21 @@ pub(super) fn intervening(
     {
         let (cmp, value) =
             control::comparison(&condition["comparison"]).map_err(|_| unsupported_intervening())?;
-        let candidate = kir::Intervening::ControllerCreatureTotalPower { cmp, value };
+        let candidate = kir::Intervening::ControllerComparison {
+            measure: ControllerMeasure::BattlefieldTotal {
+                filter: kir::Pred(vec![
+                    kir::Atom::Type {
+                        kind: CardKind::Creature,
+                    },
+                    kir::Atom::ControlledBy {
+                        player: kir::PlayerExpr::you(Context::Triggered),
+                    },
+                ]),
+                stat: kir::Stat::Power,
+            },
+            cmp,
+            value,
+        };
         return candidate
             .admits(pattern)
             .then_some(candidate)

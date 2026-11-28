@@ -277,7 +277,7 @@ impl RulesTxn {
                 .actuals
                 .iter()
                 .filter_map(|actual| {
-                    let movement = actual.movement()?;
+                    let movement = actual.zone_change()?;
                     (movement.destination == (Zone::Hand { owner: player }))
                         .then_some(movement.successor)
                 })

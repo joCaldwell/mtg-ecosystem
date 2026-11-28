@@ -155,7 +155,7 @@ fn natural_commander_damage_counts_actual_hits_and_loses_at_next_sba() {
         assert_eq!(witnessed, vec![Quantity::from(18), Quantity::from(36)]);
         assert!(!g.is_live(PlayerId(2)));
         assert_eq!(g.state.rules.players[2].life, Quantity::from(4));
-        assert!(g.events().iter().any(|event|matches!(event,Event::PlayersLost {losses} if losses==&vec![(PlayerId(2),PlayerLossReason::CommanderDamage)])));
+        assert!(g.trace().diagnostics().any(|event|matches!(event,Event::PlayersLost {losses} if losses==&vec![(PlayerId(2),PlayerLossReason::CommanderDamage)])));
 
         Driver::request(&mut g, u64::MAX);
         let replay = Game::replay(g.prepared.as_ref().clone(), &g.replay_journal()).unwrap();
@@ -492,8 +492,8 @@ fn commander_and_life_loss_candidates_commit_one_simultaneous_wave() {
         }
     );
     let losses = g
-        .events()
-        .iter()
+        .trace()
+        .diagnostics()
         .find_map(|event| {
             if let Event::PlayersLost { losses } = event {
                 Some(losses)
@@ -528,8 +528,8 @@ fn commander_and_life_loss_candidates_commit_one_simultaneous_wave() {
         }]
     );
     assert_eq!(
-        g.events()
-            .iter()
+        g.trace()
+            .diagnostics()
             .filter(|event| matches!(event, Event::GameWon { .. }))
             .count(),
         1

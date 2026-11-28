@@ -28,11 +28,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "0f2ab740485320dabbbd05cb831cc50b2e3546caf0c6105885d151e9db67c15f",
+    "49543a161c1f818c5373045cda6af0f6b809c9c90b601dfa8395644e8ae7e744",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "0fe282869c1b2b0f6f09212e4fe78ad04743de09662b5ab3d83151a63b25ba7a",
+    "888fc9152afa6ff190a2a6a7f33897b908e9e96a9ecff40f47aac740f9fbdce2",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -870,7 +870,11 @@ fn intervening_comparison_shapes() -> impl Iterator<Item = String> {
         ControllerMeasurement::Life(5.into()),
         ControllerMeasurement::HandCount(7),
         ControllerMeasurement::GraveyardCount(3),
-        ControllerMeasurement::CreatureTotalPower(9.into()),
+        ControllerMeasurement::BattlefieldTotal(9.into()),
+        ControllerMeasurement::UpkeepsInControl {
+            since: Some(1),
+            upkeeps: 2,
+        },
     ]
     .into_iter()
     .map(move |observed| InterveningCheck::ControllerComparison {
@@ -879,16 +883,12 @@ fn intervening_comparison_shapes() -> impl Iterator<Item = String> {
         passed: true,
     })
     .chain([
-        InterveningCheck::ControlsOwnCommander {
+        InterveningCheck::BattlefieldCount {
             controller,
-            commander: Some(ObjectId {
-                card: CardId(7),
-                face: mtg_contracts::CardFace::Front,
-                incarnation: 2,
-            }),
+            count: 1,
             passed: true,
         },
-        InterveningCheck::OpponentControlsMore {
+        InterveningCheck::BoardCountComparison {
             controller,
             own: 2,
             opponents: vec![(PlayerId(1), 3), (PlayerId(2), 2)],
@@ -1542,7 +1542,8 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_proliferate(),
             super::kernel_control_tests::suspended_control(),
             super::kernel_control_tests::suspended_counted_draw(),
-            super::kernel_control_tests::suspended_creature_payment(),
+            super::kernel_control_tests::suspended_creature_payment(false),
+            super::kernel_control_tests::suspended_creature_payment(true),
             pending_stack_target(),
             suspended_delve(),
             suspended_convoke(),
@@ -1563,7 +1564,12 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(kernel_choice_shapes())
         .chain(intervening_comparison_shapes())
         .chain([settled_action_shapes(), damage_settlement_shape()])
-        .chain([zone_change_group_shape()])
+        .chain([
+            zone_change_group_shape(),
+            suspended_random_selection_shape(),
+            suspended_evaluated_procedure_shape(),
+            trigger_event_binding_shape(),
+        ])
         .chain([{
             let mut sample: Value =
                 serde_json::from_str(&mid_resolution().snapshot().unwrap()).unwrap();
@@ -1572,7 +1578,6 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
                 stack_id: StackId(1),
                 reason: TriggerPlacementFailure::NoModesChosen,
             };
-            sample["trace"]["events"] = serde_json::json!([event]);
             sample["trace"]["records"] = serde_json::json!([TraceRecord {
                 sequence: 1,
                 boundary: 1,
@@ -1666,6 +1671,77 @@ fn suspended_turn_draw() -> Game {
     panic!("expected a suspended turn draw instruction")
 }
 
+/// Fingerprint a retained zone change and the trigger's event-object binding.
+fn trigger_event_binding_shape() -> String {
+    let prepared = Board::new(FixtureCatalog::Match.get().clone(), "trigger-event-shape")
+        .permanent_or_hand("Blood Artist", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .prepare();
+    let mut game = Game::new(prepared);
+    let object = Driver::object(&game, 1);
+    game.commit_batch(
+        BatchCause::Fixture,
+        EventGroup::Occurrence {
+            proposed: ProposedEvent::Move {
+                object,
+                destination: Zone::Graveyard { owner: PlayerId(1) },
+            },
+        },
+    )
+    .unwrap();
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let row = &mut sample["state"]["pending_triggers"][0];
+    assert_eq!(row["witness"]["event"], "zone_change");
+    // The captured handles use the same per-seat representation as the
+    // source handles. Card witnesses exercise an actual handle capture.
+    let handles = row["source_handles"].clone();
+    assert_eq!(handles.as_array().unwrap().len(), 4);
+    row["binding"]["object_handles"] = handles;
+    serde_json::to_string(&sample).unwrap()
+}
+
+// Cover the private continuation shape even for a catalog without a
+// random-search fixture in this fingerprint suite.
+fn suspended_random_selection_shape() -> String {
+    let game = mid_resolution();
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let objects = [0, 1, 2].map(|card| Driver::object(&game, card));
+    let saved = sample["state"]["frames"][0]["frame"].clone();
+    let frame = serde_json::json!({
+        "stage": "sample_search",
+        "frame": saved,
+        "sample": {
+            "player": PlayerId(0),
+            "source_block": 0,
+            "pool": objects,
+            "count": Quantity::from(2),
+            "progress": { "stream": 5, "selected": [objects[0]] },
+        }
+    });
+    let decoded: Frame = serde_json::from_value(frame.clone()).unwrap();
+    assert_eq!(frame, serde_json::to_value(decoded).unwrap());
+    sample["state"]["frame"] = frame;
+    serde_json::to_string(&sample).unwrap()
+}
+
+/// A native procedure continues the checked step in its parent frame.
+/// Whole-card witnesses exercise the same link in valid snapshots.
+fn suspended_evaluated_procedure_shape() -> String {
+    let mut sample: Value = serde_json::from_str(&suspended_random_selection_shape()).unwrap();
+    let mut task = serde_json::to_value(&mid_resolution().state.rules.frame).unwrap();
+    task["task"]["stage"] = serde_json::json!({"stage": "await_procedure"});
+    let parent: Frame = serde_json::from_value(task.clone()).unwrap();
+    assert_eq!(task, serde_json::to_value(parent).unwrap());
+    let frames = sample["state"]["frames"].as_array_mut().unwrap();
+    let link = FrameLink(frames.len());
+    frames.push(task);
+    let frame = &mut sample["state"]["frame"];
+    frame["frame"]["procedure"] = serde_json::to_value(link).unwrap();
+    let child: Frame = serde_json::from_value(frame.clone()).unwrap();
+    assert_eq!(*frame, serde_json::to_value(child).unwrap());
+    serde_json::to_string(&sample).unwrap()
+}
+
 /// Fingerprint the retained proposal and its destruction shield.
 fn zone_change_group_shape() -> String {
     let game = mid_resolution();
@@ -1694,8 +1770,51 @@ fn zone_change_group_shape() -> String {
     serde_json::to_string(&sample).unwrap()
 }
 
-/// The bounded resolving outcome and detailed trace carry the same typed
-/// event receipts. Sample their shape without inventing a valid replay.
+/// Exercise receipt shapes independently of a legal replay.
+fn batch_shape(game: &Game, receipts: Vec<(ProposedEvent, EventFacts)>) -> TraceRecord {
+    let before = game.trace().batches().next().unwrap().before.clone();
+    let occurrences: Vec<_> = receipts
+        .into_iter()
+        .enumerate()
+        .map(|(index, (proposed, actual))| OccurrenceResult {
+            id: OccurrenceId {
+                batch: 0,
+                path: vec![index as u32],
+            },
+            before: before.clone(),
+            proposed,
+            actual,
+            counter_changes: vec![],
+            quantities: vec![],
+        })
+        .collect();
+    let group = EventGroup::Ordered {
+        children: occurrences
+            .iter()
+            .map(|occurrence| EventGroup::Occurrence {
+                proposed: occurrence.proposed.clone(),
+            })
+            .collect(),
+    };
+    TraceRecord {
+        sequence: 0,
+        boundary: 1,
+        decisions_seen: 1,
+        concessions_seen: 0,
+        record: EvidenceRecord::Batch {
+            batch: Box::new(CommittedBatch {
+                batch_id: 0,
+                cause: BatchCause::Fixture,
+                rules: vec![],
+                group,
+                before,
+                occurrences,
+            }),
+        },
+    }
+}
+
+/// The bounded resolving outcome and detailed trace carry the same typed receipts.
 fn damage_settlement_shape() -> String {
     let game = mid_resolution();
     let object = Driver::object(&game, 0);
@@ -1704,14 +1823,14 @@ fn damage_settlement_shape() -> String {
     let transaction = DamageTransactionId(1);
     let damage = DamageId(0);
     let effect = EffectKey::Resolved { id: EffectId(1) };
-    let trace = [
-        Event::Committed {
-            proposed: ProposedEvent::ApplyDamageEffect {
+    let receipts = vec![
+        (
+            ProposedEvent::ApplyDamageEffect {
                 transaction,
                 damage,
                 effect: effect.clone(),
             },
-            actual: EventFacts {
+            EventFacts {
                 application: Some(Box::new(DamageApplication {
                     qualification: None,
                     damage,
@@ -1722,10 +1841,10 @@ fn damage_settlement_shape() -> String {
                 })),
                 ..Default::default()
             },
-        },
-        Event::Committed {
-            proposed: ProposedEvent::CommitDamage { transaction },
-            actual: EventFacts {
+        ),
+        (
+            ProposedEvent::CommitDamage { transaction },
+            EventFacts {
                 damage: Some(DamageSettlement {
                     transaction,
                     hits: vec![ActualDamage {
@@ -1752,10 +1871,10 @@ fn damage_settlement_shape() -> String {
                 }),
                 ..Default::default()
             },
-        },
+        ),
     ];
     let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    sample["trace"]["events"] = serde_json::json!(trace);
+    sample["trace"]["records"] = serde_json::json!([batch_shape(&game, receipts)]);
     serde_json::to_string(&sample).unwrap()
 }
 
@@ -1792,63 +1911,66 @@ fn settled_action_shapes() -> String {
         ..Default::default()
     };
     let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    sample["trace"]["events"] = serde_json::json!([
-        Event::Committed {
-            proposed: ProposedEvent::GainLife {
-                player,
-                amount: 2.into()
-            },
-            actual: life.clone()
-        },
-        Event::Committed {
-            proposed: ProposedEvent::DiscardCard { object, player },
-            actual: discard.clone()
-        },
-        Event::Committed {
-            proposed: ProposedEvent::Untap { object },
-            actual: EventFacts {
-                object: Some(object),
-                tapped: Some(false),
-                ..Default::default()
-            }
-        },
-        Event::Committed {
-            proposed: ProposedEvent::DestroyPermanent { object },
-            actual: EventFacts {
-                object: Some(object),
-                replacement: Some(EffectId(1)),
-                prevented: true,
-                ..Default::default()
-            },
-        },
-        Event::Committed {
-            proposed: ProposedEvent::DrawAttempt {
-                player,
-                to_command: false
-            },
-            actual: EventFacts::default(),
-        },
-        Event::Committed {
-            proposed: ProposedEvent::DestroyCreature { object },
-            actual: EventFacts {
-                movement: Some(MoveOutcome {
-                    previous: object,
-                    successor: ObjectId {
-                        incarnation: object.incarnation + 1,
-                        ..object
-                    },
-                    from: Zone::Battlefield,
-                    destination: Zone::Exile,
-                    redirect: Some(ZoneRedirect {
-                        proposed_destination: graveyard,
+    sample["trace"]["records"] = serde_json::json!([batch_shape(
+        &game,
+        vec![
+            (
+                ProposedEvent::GainLife {
+                    player,
+                    amount: 2.into()
+                },
+                life.clone()
+            ),
+            (
+                ProposedEvent::DiscardCard { object, player },
+                discard.clone()
+            ),
+            (
+                ProposedEvent::Untap { object },
+                EventFacts {
+                    object: Some(object),
+                    tapped: Some(false),
+                    ..Default::default()
+                }
+            ),
+            (
+                ProposedEvent::DestroyPermanent { object },
+                EventFacts {
+                    object: Some(object),
+                    replacement: Some(EffectId(1)),
+                    prevented: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                ProposedEvent::DrawAttempt {
+                    player,
+                    to_command: false
+                },
+                EventFacts::default(),
+            ),
+            (
+                ProposedEvent::DestroyCreature { object },
+                EventFacts {
+                    movement: Some(MoveOutcome {
+                        previous: object,
+                        successor: ObjectId {
+                            incarnation: object.incarnation + 1,
+                            ..object
+                        },
+                        from: Zone::Battlefield,
                         destination: Zone::Exile,
-                        effect: Some(EffectId(1)),
+                        redirect: Some(ZoneRedirect {
+                            proposed_destination: graveyard,
+                            destination: Zone::Exile,
+                            effect: Some(EffectId(1)),
+                        }),
                     }),
-                }),
-                ..Default::default()
-            },
-        },
-    ]);
+                    ..Default::default()
+                },
+            ),
+        ]
+    )]);
     sample["state"]["frames"][0]["frame"]["outcomes"] = serde_json::json!([
         InstructionOutcome::Life { actual: Some(life) },
         InstructionOutcome::Effect {

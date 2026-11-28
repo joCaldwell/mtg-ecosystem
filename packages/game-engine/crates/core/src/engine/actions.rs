@@ -54,16 +54,6 @@ impl StackKind {
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolutionChoice {
     Subjects {},
-    OptionalEffect {
-        player: PlayerId,
-        target: ObjectId,
-        source_block: u32,
-    },
-
-    TappedReturnPayment {
-        player: PlayerId,
-        source_block: u32,
-    },
     /// CR 701.23a: `player` chooses the found cards of the admitted search.
     Search {
         player: PlayerId,
@@ -426,20 +416,6 @@ impl RulesTxn {
             | ResolutionChoice::LookOrderBottom { .. }
             | ResolutionChoice::PartitionLibraryTop { .. }
             | ResolutionChoice::SearchEntry { .. } => self.library_request(frame, choice)?,
-            ResolutionChoice::OptionalEffect { player, .. } if self.is_live(*player) => {
-                Some(self.pick_flags(
-                    *player,
-                    Reason::OptionalEffect,
-                    &[Flag::Accept, Flag::Decline],
-                ))
-            }
-            ResolutionChoice::TappedReturnPayment { player, .. } if self.is_live(*player) => {
-                let choices = self.controlled_creatures(*player)?;
-                (!choices.is_empty())
-                    .then(|| self.pick_objects(*player, Reason::Sacrifice, choices, 1))
-            }
-
-            _ => None,
         })
     }
 
@@ -470,91 +446,7 @@ impl RulesTxn {
                 if matches!(choice, ResolutionChoice::Subjects {}) {
                     return self.subject_choice_step(frame);
                 }
-                if let ResolutionChoice::OptionalEffect {
-                    player,
-                    target,
-                    source_block,
-                } = choice
-                {
-                    return self.removal_choice_step(frame, player, target, source_block);
-                }
-                if matches!(
-                    choice,
-                    ResolutionChoice::Search { .. }
-                        | ResolutionChoice::SearchSplit { .. }
-                        | ResolutionChoice::ReorderLibraryTop { .. }
-                        | ResolutionChoice::LookChooseHand { .. }
-                        | ResolutionChoice::LookOrderBottom { .. }
-                        | ResolutionChoice::PartitionLibraryTop { .. }
-                        | ResolutionChoice::SearchEntry { .. }
-                ) {
-                    return self.library_choice_step(frame, choice);
-                }
-
-                let Some(request) = self.actions_request()? else {
-                    let outcome = match choice {
-                        ResolutionChoice::Subjects {}
-                        | ResolutionChoice::OptionalEffect { .. }
-                        | ResolutionChoice::Search { .. }
-                        | ResolutionChoice::SearchSplit { .. }
-                        | ResolutionChoice::ReorderLibraryTop { .. }
-                        | ResolutionChoice::LookChooseHand { .. }
-                        | ResolutionChoice::LookOrderBottom { .. }
-                        | ResolutionChoice::PartitionLibraryTop { .. }
-                        | ResolutionChoice::SearchEntry { .. } => unreachable!(),
-                        ResolutionChoice::TappedReturnPayment { player, .. } => {
-                            InstructionOutcome::Sacrificed {
-                                player,
-                                movement: None,
-                            }
-                        }
-                    };
-                    self.rules_mut().pending = None;
-                    self.finish_instruction(frame, outcome)?;
-                    return Ok(());
-                };
-                let input = self
-                    .rules_mut()
-                    .pending
-                    .take()
-                    .ok_or("missing resolution choice")?;
-                let source_block = match choice {
-                    ResolutionChoice::Subjects {}
-                    | ResolutionChoice::OptionalEffect { .. }
-                    | ResolutionChoice::Search { .. }
-                    | ResolutionChoice::SearchSplit { .. }
-                    | ResolutionChoice::ReorderLibraryTop { .. }
-                    | ResolutionChoice::LookChooseHand { .. }
-                    | ResolutionChoice::LookOrderBottom { .. }
-                    | ResolutionChoice::PartitionLibraryTop { .. }
-                    | ResolutionChoice::SearchEntry { .. } => unreachable!(),
-                    ResolutionChoice::TappedReturnPayment { source_block, .. } => source_block,
-                };
-                let cause = BatchCause::Instruction {
-                    stack_id: frame.stack_id,
-                    player: self.entry(frame.stack_id)?.controller,
-                    source: self.entry(frame.stack_id)?.source,
-                    cursor: frame.cursor,
-                    source_block,
-                };
-                match choice {
-                    ResolutionChoice::TappedReturnPayment { .. } => {
-                        let player = request.player;
-                        let proposed = ProposedEvent::Sacrifice {
-                            player,
-                            object: input.object()?,
-                        };
-                        return self.complete_zone_change_group(
-                            cause,
-                            EventGroup::Occurrence { proposed },
-                            GroupFinish::Instruction {
-                                frame,
-                                result: GroupResult::Sacrifice { player },
-                            },
-                        );
-                    }
-                    _ => return Err("resolution response invariant".into()),
-                };
+                return self.library_choice_step(frame, choice);
             }
             _ => return Err("action frame invariant".into()),
         }
@@ -565,8 +457,8 @@ impl RulesTxn {
         mut frame: Resolving,
         outcome: InstructionOutcome,
     ) -> Result<(), String> {
-        if frame.random_discard.is_some() {
-            return Err("cannot advance an unfinished random discard".into());
+        if frame.procedure.is_some() {
+            return self.finish_evaluated_procedure(frame, outcome);
         }
         frame.entrant_draw = None;
         frame.fight = None;
@@ -638,12 +530,14 @@ impl RulesTxn {
         frame: &Resolving,
         children: &[StackId],
     ) -> Result<(), String> {
+        if frame.procedure.is_some() {
+            self.validate_procedure_owner(frame)?;
+        }
         self.validate_trigger_entry(self.entry(frame.stack_id)?)?;
         self.validate_cost_lock(self.entry(frame.stack_id)?)?;
         self.validate_additional_cost_entry(self.entry(frame.stack_id)?)?;
         self.validate_condition_cache(frame)?;
         self.validate_target_facts(frame)?;
-        self.validate_random_discard_progress(frame)?;
         let entry = self.entry(frame.stack_id)?;
         let program = self.program_for(entry)?;
         if frame.entrant_draw.is_some() {
@@ -789,35 +683,17 @@ impl RulesTxn {
             )?;
         }
         if let Frame::ResolutionChoice { frame, choice } = &self.state.rules.frame {
-            let instruction = self
-                .program_for(self.entry(frame.stack_id)?)?
-                .instructions
-                .get(frame.cursor as usize)
-                .ok_or("snapshot missing choice instruction")?;
-            let valid = match (choice, instruction) {
-                (
-                    ResolutionChoice::TappedReturnPayment {
-                        player,
-                        source_block,
-                    },
-                    Instruction::Kernel {
-                        node: mtg_contracts::kir::Node::SacrificeForTappedReturn { .. },
-                        source_block: expected,
-                    },
-                ) => source_block == expected && *player == self.entry(frame.stack_id)?.controller,
-                (ResolutionChoice::Subjects {}, _) => self.subject_choice_spec(frame).is_ok(),
-                (
-                    ResolutionChoice::Search { .. }
-                    | ResolutionChoice::SearchSplit { .. }
-                    | ResolutionChoice::ReorderLibraryTop { .. }
-                    | ResolutionChoice::LookChooseHand { .. }
-                    | ResolutionChoice::LookOrderBottom { .. }
-                    | ResolutionChoice::PartitionLibraryTop { .. }
-                    | ResolutionChoice::SearchEntry { .. },
-                    _,
-                ) => self.valid_library_choice(frame, choice)?,
-
-                _ => self.valid_staples_choice(frame, choice, instruction),
+            let valid = match choice {
+                ResolutionChoice::Subjects {} => self.subject_choice_spec(frame).is_ok(),
+                ResolutionChoice::Search { .. }
+                | ResolutionChoice::SearchSplit { .. }
+                | ResolutionChoice::ReorderLibraryTop { .. }
+                | ResolutionChoice::LookChooseHand { .. }
+                | ResolutionChoice::LookOrderBottom { .. }
+                | ResolutionChoice::PartitionLibraryTop { .. }
+                | ResolutionChoice::SearchEntry { .. } => {
+                    self.valid_library_choice(frame, choice)?
+                }
             };
             if !valid {
                 return Err("snapshot resolution choice continuation invariant".into());

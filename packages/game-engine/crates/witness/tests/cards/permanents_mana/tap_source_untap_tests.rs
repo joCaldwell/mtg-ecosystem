@@ -311,8 +311,8 @@ fn activate(g: &mut Game, q: u64, target: ObjectId) -> StackId {
 fn completed(g: &Game, ability: StackId) {
     if g.trace.mode == TraceMode::Detailed {
         assert!(
-            g.events()
-                .iter()
+            g.trace()
+                .diagnostics()
                 .any(|e| matches!(e,Event::AbilityCompleted{stack_id}if*stack_id==ability))
         );
     }
@@ -458,8 +458,8 @@ fn tap_source_untap_self_target_pays_then_untaps_with_only_explicit_bounded_repe
             );
         }
         if mode == TraceMode::Detailed {
-            assert_eq!(g.events().iter().filter(|e| matches!(e, Event::Committed { actual: EventFacts { object: Some(object), tapped: Some(true), .. }, .. } if *object == source)).count(), 2);
-            assert_eq!(g.events().iter().filter(|e| matches!(e, Event::Committed { actual: EventFacts { object: Some(object), tapped: Some(false), .. }, .. } if *object == source)).count(), 2);
+            assert_eq!(g.trace().occurrences().filter(|e| matches!(e, OccurrenceResult { actual: EventFacts { object: Some(object), tapped: Some(true), .. }, .. } if *object == source)).count(), 2);
+            assert_eq!(g.trace().occurrences().filter(|e| matches!(e, OccurrenceResult { actual: EventFacts { object: Some(object), tapped: Some(false), .. }, .. } if *object == source)).count(), 2);
         }
         g
     });

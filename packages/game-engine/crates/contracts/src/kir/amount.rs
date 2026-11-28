@@ -88,10 +88,18 @@ pub enum Amount {
     },
     /// CR 107.1, 208.1: the sum of `stat` over the objects of a set ("the
     /// total power of creatures you control"); zero when the set is empty.
-    /// Read only as a cost is determined (CR 601.2f, `kir::statics`).
+    /// Read as a cost is determined (CR 601.2f) or an intervening comparison
+    /// is checked (CR 603.4).
     Total {
         set: SetExpr,
         stat: Stat,
+    },
+    /// CR 500, 608.2h, 702.30a: the upkeep beginnings since `player`
+    /// began controlling this incarnation. Absent if that player does not
+    /// control it, using last known information once it leaves.
+    UpkeepsInControl {
+        object: Ref,
+        player: PlayerExpr,
     },
     /// CR 205.2a, 205.3i, 105.1: how many different card types, basic land
     /// types or colors the objects of a set have among them. Read only by a

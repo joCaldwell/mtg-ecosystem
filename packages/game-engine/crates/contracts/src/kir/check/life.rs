@@ -1,4 +1,4 @@
-//! Life cells (CR 119.3).
+//! Life change capabilities (CR 119.3).
 use super::*;
 
 pub(super) fn capabilities(gain: bool, player: &PlayerExpr, out: &mut BTreeSet<Capability>) {

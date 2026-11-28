@@ -419,7 +419,9 @@ def compare(baseline, candidate):
                  and value is not None and old[key] is not None}
         pool_deltas[pool] = delta
     guardrail_deltas = {}
-    for key in ('kernel_cells', 'mirrored_shape_guards', 'routing_ladder_pairs',
+    for key in ('kernel_cells', 'undeclared_or_decomposable_builtins', 'mirrored_shape_guards', 'routing_ladder_pairs',
+                'runtime_bridge_references', 'closed_group_node_references',
+                'closed_kir_vocabulary', 'direct_kernel_routes',
                 'binder_dependent_definitions', 'binder_fields'):
         old = before['guardrails'][key]['count']
         new = after['guardrails'][key]['count']
@@ -527,8 +529,15 @@ def markdown(report):
         metrics = run['guardrails']
         lines.extend([*table(['Rust guardrail', 'Count'],
                              [('Audited kernel cells', metrics['kernel_cells']['count']),
+                              ('Undeclared or decomposable builtins', metrics['undeclared_or_decomposable_builtins']['count']),
                               ('Compiler mirror rejection sites', metrics['mirrored_shape_guards']['count']),
                               ('Routing-ladder recognizer pairs', metrics['routing_ladder_pairs']['count']),
+                              ('Runtime bridge references', metrics['runtime_bridge_references']['count']),
+                              *((family.replace('_', ' ').capitalize(), row['count'])
+                                for family, row in metrics['runtime_bridge_references']['families'].items()),
+                              ('Closed group node references', metrics['closed_group_node_references']['count']),
+                              ('Closed special-case KIR vocabulary', metrics['closed_kir_vocabulary']['count']),
+                              ('Direct kernel constructor/recognizer pairs', metrics['direct_kernel_routes']['count']),
                               ('Binder-dependent definitions', display(metrics['binder_dependent_definitions']['count'])),
                               ('Binder fields', metrics['binder_fields']['count']),
                               *((f'Mechanic-named {group}', data['count'])
