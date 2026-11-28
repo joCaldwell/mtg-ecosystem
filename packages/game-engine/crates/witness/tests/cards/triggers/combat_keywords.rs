@@ -11,7 +11,6 @@ const NOBLE_HIERARCH: &str = record!("98aa9424-5912-4bd6-9300-b3972a31d8af");
 const CATHEDRAL_OF_WAR: &str = record!("5ff647e4-730a-498f-8f2c-5bd64d5a9780");
 const BANSHEE_OF_THE_DREAD_CHOIR: &str = record!("282b4dbf-ec00-48ba-8010-73bee489fa7a");
 const SCURRY_OF_SQUIRRELS: &str = record!("3beed054-a099-4887-b1bd-39cf9e514e94");
-const CALLER_OF_THE_PACK: &str = record!("3b6cbd2a-02ba-4afb-a081-0f25d830a8ee");
 const GRENZOS_CUTTHROAT: &str = record!("9a133991-8a7a-4bfd-b0ae-d76433450c03");
 const APPRENTICE_SHARPSHOOTER: &str = record!("40d6e1ff-995b-42fc-8146-8d5e5f1adcd9");
 const GRYFF_RIDER: &str = record!("e1ca5c24-bbd8-4eed-bb2b-17163f90e72b");
