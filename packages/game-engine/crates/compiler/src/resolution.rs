@@ -24,7 +24,6 @@ use serde_json::Value;
 pub(super) struct Resolution {
     card: CardResolution,
     face: usize,
-    spend_riders: BTreeSet<(usize, usize)>,
     control: BTreeMap<(usize, usize), ControlCoverage>,
     source_blocks: BTreeSet<usize>,
 }
@@ -35,8 +34,21 @@ struct ControlCoverage {
     steps: BTreeSet<String>,
 }
 
-const SPEND_RIDER_STEP: &str = "/effects/0/steps/0/riders/0/effects/0/steps/0";
-const SPEND_RIDER_REF: &str = "/effects/0/steps/0/riders/0/effects/0/steps/0/what";
+/// CR 106.6: the riders of a mana ability's spending restriction that the
+/// mana-rider lowerer reads whole, as one of its exact forms. Their "that
+/// spell" is fixed by the form, so they carry no reference entries.
+pub(super) fn closed_rider(ability: &Value) -> Option<&'static str> {
+    const RIDERS: &str = "/effects/0/steps/0/riders";
+    let step = ability.pointer("/effects/0/steps/0")?;
+    (ability["kind"] == "activated"
+        && step["effect"] == "add-mana"
+        && step.get("riders").is_some()
+        && matches!(
+            crate::rules::lower_spend_restriction(step.get("restriction"), step.get("riders")),
+            Ok(Some(_))
+        ))
+    .then_some(RIDERS)
+}
 
 fn draw_players_after_draw(ability: &Value, path: &str) -> bool {
     let Some((steps, suffix)) = path.rsplit_once("/steps/") else {
@@ -127,7 +139,6 @@ impl Resolution {
         Self {
             card,
             face: 0,
-            spend_riders: BTreeSet::new(),
             control: BTreeMap::new(),
             source_blocks: BTreeSet::new(),
         }
@@ -251,53 +262,6 @@ impl Resolution {
             .ok_or_else(|| unsupported("resolution", "face:unparsed"))
     }
 
-    // R5 left the referent of these exact CR 106.6 riders unresolved.
-    // The spend allocation binds it later, to the purchased spell. Require
-    // the complete rider AST and both exact residual sites before discharging
-    // the frozen diagnostics. Other references and steps still pass the gate.
-    pub(super) fn cover_spend_riders(&mut self, face: usize, raw: &str) -> Result<(), Failure> {
-        let printed: Value = decode(raw, "abilities")?;
-        let Some(printed) = printed.as_array() else {
-            // The ordinary composition guard owns malformed and null operands.
-            return Ok(());
-        };
-        let Some(blocks) = self.card.faces[face].blocks.as_ref() else {
-            return Ok(());
-        };
-        for (index, (ability, block)) in printed.iter().zip(blocks).enumerate() {
-            let Some(step) = ability.pointer("/effects/0/steps/0") else {
-                continue;
-            };
-            if ability["kind"] != "activated"
-                || step["effect"] != "add-mana"
-                || step.get("riders").is_none()
-                || crate::rules::lower_spend_restriction(
-                    step.get("restriction"),
-                    step.get("riders"),
-                )
-                .is_err()
-                || block.residuals
-                    != [
-                        "diagnostic:missing-antecedent",
-                        "ref:missing-antecedent",
-                        "step:cant",
-                    ]
-                || !block.refs.iter().any(|r| {
-                    matches!(r, RefEntry::Unresolved(u)
-                    if u.path == SPEND_RIDER_REF && u.unresolved == "missing-antecedent")
-                })
-                || !block.steps.iter().any(|entry| {
-                    matches!(entry, StepEntry::Unaccounted(u)
-                    if u.path == SPEND_RIDER_STEP && u.ast_effect.as_str() == "cant")
-                })
-            {
-                continue;
-            }
-            self.spend_riders.insert((face, index));
-        }
-        Ok(())
-    }
-
     /// Every reference resolved in the closed vocabulary, every step
     /// accounted for and every token attributed; otherwise the first exact
     /// residual (card-level first, then by block).
@@ -313,8 +277,7 @@ impl Resolution {
                         .flatten()
                         .enumerate()
                         .filter(move |(block, _)| {
-                            !self.spend_riders.contains(&(face, *block))
-                                && !self.control.contains_key(&(face, *block))
+                            !self.control.contains_key(&(face, *block))
                                 && !self.source_bound(face, *block)
                         })
                 })
@@ -361,13 +324,6 @@ impl Resolution {
                     }
                     RefEntry::Derived(d) => (&d.path, d.scope.as_deref(), Role::Unbound),
                     RefEntry::Evaluated(e) => (&e.path, e.scope.as_deref(), Role::Unbound),
-                    RefEntry::Unresolved(u)
-                        if u.path == SPEND_RIDER_REF
-                            && u.unresolved == "missing-antecedent"
-                            && self.spend_riders.contains(&(self.face, index)) =>
-                    {
-                        continue;
-                    }
                     RefEntry::Unresolved(u)
                         if self
                             .control
@@ -524,7 +480,9 @@ impl Resolution {
 
     /// CR 608.2c: every reference operand the AST prints (`{"ref":..}` or
     /// `{"player":..}`) carries its resolution entry; a deleted entry would
-    /// otherwise leave the lowerer reading the operand by shape alone.
+    /// otherwise leave the lowerer reading the operand by shape alone. A
+    /// spending rider the mana-rider lowerer reads whole is the exception
+    /// ([`closed_rider`]).
     pub(super) fn referenced(&self, abilities: &Value) -> Result<(), Failure> {
         for (index, block) in self.blocks()?.iter().enumerate() {
             if self.source_bound(self.face, index) {
@@ -533,7 +491,10 @@ impl Resolution {
             let resolved: BTreeSet<&str> = block.refs.iter().map(entry_path).collect();
             let mut operands = Vec::new();
             collect_operands(&abilities[index], String::new(), &mut operands);
-            if let Some(path) = operands.iter().find(|p| !resolved.contains(p.as_str())) {
+            let rider = closed_rider(&abilities[index]);
+            if let Some(path) = operands.iter().find(|p| {
+                !resolved.contains(p.as_str()) && !rider.is_some_and(|r| p.starts_with(r))
+            }) {
                 return Err(unsupported(
                     "resolution",
                     format!("unresolved reference operand {path}"),
@@ -724,9 +685,6 @@ impl Resolution {
                     return Err(mismatch("step", path));
                 }
                 if !accounted
-                    && !(path == SPEND_RIDER_STEP
-                        && effect == "cant"
-                        && self.spend_riders.contains(&(self.face, index)))
                     && !self
                         .control
                         .get(&(self.face, index))

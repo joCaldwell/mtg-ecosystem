@@ -11,6 +11,7 @@
 //! | protection from one or two colors (CR 702.16a) | "protection from [color]" | "Protection from black and from red" |
 //! | protection from each color (CR 702.16a, 105.1) | "protection from each color" | "Flying, protection from each color" |
 //! | a mana cost (CR 702.29a, 702.30a, 702.84a, 702.141a) | name and cost | "Cycling {2}", "Echo {1}{G}" |
+//! | ward with one life or discard cost (CR 702.21a, 118.1) | "Ward—[cost]." | "Ward—Pay 3 life.", "Ward—Discard a card." |
 //! | typecycling for one subtype or basic lands (CR 702.29e) | "[subtype]cycling" and cost | "Plainscycling {2}", "Basic landcycling {1}" |
 //! | affinity for one card type (CR 702.41a) | "affinity for [type]s" | "Affinity for artifacts" |
 //! | enchant one card type (CR 702.5a) | "enchant [type]" | "Enchant creature" |
@@ -91,6 +92,11 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
     else {
         return None;
     };
+    if let (Some(cost), None, None, None) = (cost, amount, from, filter)
+        && let Some(printed) = ward_cost(name, &archived(cost))
+    {
+        return Some(printed);
+    }
     let mana = match cost {
         None => None,
         Some(cost) => Some(mana_cost(&archived(cost))?),
@@ -173,6 +179,28 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         Some(mana) => format!("{printed} {mana}"),
         None => printed,
     })
+}
+
+/// CR 702.21a, 118.1: ward with one non-mana cost is printed after a dash,
+/// as the sentence "Ward—Pay 3 life." or "Ward—Discard a card."
+fn ward_cost(name: &str, cost: &serde_json::Value) -> Option<String> {
+    let [term] = cost.as_array()?.as_slice() else {
+        return None;
+    };
+    let life = term["amount"]["value"].as_u64();
+    let printed = if life.is_some_and(|n| {
+        *term == serde_json::json!({"cost": "pay-life", "amount": {"amount": "fixed", "value": n}})
+    }) {
+        format!("Pay {} life", life?)
+    } else if *term
+        == serde_json::json!({"cost": "discard", "what": {"ref": "filter",
+            "count": {"amount": "fixed", "value": 1}, "filter": {"cls": "card"}}})
+    {
+        "Discard a card".to_owned()
+    } else {
+        return None;
+    };
+    (name == "ward").then(|| format!("ward—{printed}."))
 }
 
 /// A cost of only mana symbols, printed as "{2}{W}".
@@ -273,6 +301,18 @@ mod tests {
             read(json!({"keyword": "protection", "from": [{"scope": "all-colors"}]})),
             one("protection from each color")
         );
+        assert_eq!(
+            read(json!({"keyword": "ward", "cost": [{"cost": "pay-life",
+                "amount": {"amount": "fixed", "value": 3}}]})),
+            one("ward—Pay 3 life.")
+        );
+        assert_eq!(
+            read(
+                json!({"keyword": "ward", "cost": [{"cost": "discard", "what": {"ref": "filter",
+                "count": {"amount": "fixed", "value": 1}, "filter": {"cls": "card"}}}]})
+            ),
+            one("ward—Discard a card.")
+        );
         // Neighbours decline: a non-mana cost, a number with a cost,
         // a landwalk quality past one subtype, protection from three colors or
         // from a non-color quality.
@@ -289,6 +329,10 @@ mod tests {
                 {"scope": "color", "color": "white"}, {"scope": "color", "color": "blue"},
                 {"scope": "color", "color": "black"}]}),
             json!({"keyword": "protection", "from": [{"scope": "everything"}]}),
+            json!({"keyword": "ward", "cost": [{"cost": "mana", "symbols": ["1"]},
+                {"cost": "pay-life", "amount": {"amount": "fixed", "value": 1}}]}),
+            json!({"keyword": "ward", "cost": [{"cost": "discard", "what": {"ref": "filter",
+                "count": {"amount": "fixed", "value": 2}, "filter": {"cls": "card"}}}]}),
         ] {
             assert_eq!(read(instance.clone()), None, "{instance}");
         }

@@ -47,7 +47,8 @@
 //! a cost through its colon (CR 602.1), a trigger condition through its
 //! first clause comma, past list commas and an intervening "if" (CR 603.1,
 //! 603.4), chapter numerals (CR 714.2b); one sentence per effect, with
-//! "Spend this mana only …" and "It can't be regenerated." completing the
+//! "Spend this mana only …", "If that mana is spent …", "It can't be
+//! regenerated." and an "… instead" self-replacement completing the
 //! sentence before them and activation or trigger limits belonging to the
 //! block's other fields; and one modal bullet per option (CR 700.2).
 //! Keyword lines must spell their keywords
@@ -110,12 +111,22 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<Vec<Val
     if abilities.len() != face.lines.len() || typed.len() != face.lines.len() {
         return Ok(Err(no("face:line-count")));
     }
+    let Ok(values) = decode::<Vec<Value>>(face.abilities.get(), "abilities") else {
+        return Ok(Err(no("face:abilities")));
+    };
     let permanent = permanent(&source.type_line);
     let entry_choices = entry_choices(&abilities);
     let mut blocks = Vec::with_capacity(abilities.len());
-    for (block, ((ability, typed), line)) in
-        abilities.iter().zip(&typed).zip(&face.lines).enumerate()
+    for (block, (((whole, typed), line), value)) in abilities
+        .iter()
+        .zip(&typed)
+        .zip(&face.lines)
+        .zip(&values)
+        .enumerate()
     {
+        let steps = steps(whole);
+        let pruned = without_closed_riders(whole, value);
+        let ability = pruned.as_ref().unwrap_or(whole);
         if let Some(field) = unadmitted(ability, None) {
             return Ok(Err(Decline(format!("vocabulary:{field}"))));
         }
@@ -133,7 +144,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<Vec<Val
             Ok(refs) => refs,
             Err(decline) => return Ok(Err(decline)),
         };
-        let spans = match spans(ability, &line.text) {
+        let spans = match spans(whole, &line.text) {
             Ok(spans) => spans,
             Err(decline) => return Ok(Err(decline)),
         };
@@ -144,13 +155,39 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<Vec<Val
         }
         blocks.push(json!({
             "refs": refs,
-            "steps": steps(ability),
+            "steps": steps,
             "spans": spans,
             "engineFeatures": [],
             "residuals": [],
         }));
     }
     Ok(Ok(blocks))
+}
+
+/// CR 106.6: a mana ability whose spending rider the mana-rider lowerer
+/// reads whole, as one of its exact forms ("that spell can't be
+/// countered"), without its references; the account reads the rest of the
+/// block. The rider's steps stay in the block's step map.
+fn without_closed_riders(ability: &Node, value: &Value) -> Option<Node> {
+    crate::resolution::closed_rider(value)?;
+    let mut pruned = ability.clone();
+    let Node::Obj(fields) = &mut pruned else {
+        return None;
+    };
+    let (_, Node::Arr(effects)) = fields.iter_mut().find(|(k, _)| k == "effects")? else {
+        return None;
+    };
+    let Node::Obj(effect) = effects.first_mut()? else {
+        return None;
+    };
+    let (_, Node::Arr(steps)) = effect.iter_mut().find(|(k, _)| k == "steps")? else {
+        return None;
+    };
+    let Node::Obj(step) = steps.first_mut()? else {
+        return None;
+    };
+    step.retain(|(k, _)| k != "riders");
+    Some(pruned)
 }
 
 /// A choice an instruction makes: its block, step and category.
@@ -229,6 +266,7 @@ fn permanent(type_line: &str) -> bool {
 }
 
 /// The archived AST in its printed field order.
+#[derive(Clone)]
 enum Node {
     Null,
     Bool(bool),
@@ -685,6 +723,8 @@ struct Walker<'a> {
     mentioned: bool,
     /// The trigger's subject is the source itself (CR 603.2).
     source_event: bool,
+    /// Instructions whose objects a later selection was drawn from.
+    refined: Vec<String>,
     slots: Vec<String>,
     out: Vec<(String, Value)>,
 }
@@ -849,6 +889,7 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
         source_moved: false,
         mentioned: false,
         source_event: false,
+        refined: vec![],
         slots: vec![],
         out: vec![],
     };
@@ -1171,10 +1212,35 @@ impl Walker<'_> {
                         .iter()
                         .all(|(k, _)| matches!(k.as_str(), "ref" | "noun" | "filter")) =>
                 {
-                    let named = self.antecedent(path)?;
+                    let named = self.antecedent(path, r == "it")?;
+                    // CR 608.2c: "reveal a card from among them" selects
+                    // one of the instruction's objects.
+                    if path.ends_with("/fromAmong")
+                        && named["role"] == "objects"
+                        && let Some(step) = named["step"].as_str()
+                    {
+                        self.refined.push(step.to_owned());
+                    }
                     names_source = named == json!({"ref": "source"})
                         || (self.source_event && named["ref"] == "event-object");
                     self.push(path.to_owned(), json!({"ref": named}));
+                }
+                // CR 608.2c: "the rest" are the objects of the one group a
+                // selection was drawn from that the selection left, as the
+                // remainder of the instruction that moves them.
+                "rest"
+                    if fields
+                        .iter()
+                        .all(|(k, _)| matches!(k.as_str(), "ref" | "noun" | "filter")) =>
+                {
+                    let [_] = self.refined.as_slice() else {
+                        return Err(no("rest:group"));
+                    };
+                    let step = step_of(path).ok_or_else(|| no("rest:step"))?;
+                    self.push(
+                        path.to_owned(),
+                        json!({"ref": {"ref": "step-result", "step": step, "role": "remainder"}}),
+                    );
                 }
                 r => return Err(Decline(format!("ref:{r}"))),
             }
@@ -1341,12 +1407,20 @@ impl Walker<'_> {
     /// instruction. The trigger's own source, and the source named by an
     /// instruction of a permanent's ability, are meant only when nothing
     /// else is named.
-    fn antecedent(&self, path: &str) -> Proof<Value> {
+    fn antecedent(&self, path: &str, singular: bool) -> Proof<Value> {
         static DIRECT: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"^/effects/\d+/steps/\d+(/steps/\d+)*/[A-Za-z]+$").unwrap()
         });
         let mut candidates: Vec<(Value, bool)> = vec![];
         for (named, at) in &self.named {
+            // An object's own description ("from among them") cannot name
+            // the object it describes.
+            if path
+                .strip_prefix(at.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+            {
+                continue;
+            }
             if matches!(named, Named::Target(_) | Named::Selection)
                 && (!DIRECT.is_match(at) || step_of(at) == step_of(path))
             {
@@ -1356,6 +1430,15 @@ impl Walker<'_> {
             // instructions after it, not its own sentence's definitions.
             if matches!(named, Named::Produced { .. }) && !after(at, path) {
                 continue;
+            }
+            // CR 608.2c: once one object is selected from among an
+            // instruction's objects, "it" names the selected object; any
+            // other pronoun could mean either.
+            if matches!(named, Named::Produced { .. }) && self.refined.contains(at) {
+                if singular {
+                    continue;
+                }
+                return Err(no("pronoun:refined-group"));
             }
             let candidate = match named {
                 Named::Target(slot) => (json!({"ref": "target", "slot": slot}), false),
@@ -1639,6 +1722,16 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
                 let sentence = &body[a..b];
                 if !kept.is_empty() && sentence.starts_with("Spend this mana only") {
                     folded.push((a, b, vec![format!("/effects/{}", kept.len() - 1)]));
+                } else if let Some(i) = kept.len().checked_sub(1).filter(|&i| {
+                    sentence.starts_with("If that mana is spent")
+                        && effects
+                            .get(i)
+                            .and_then(|e| e.get("steps"))
+                            .is_some_and(|s| matches!(s, Node::Arr(s) if s.first().is_some_and(|s| s.has("riders"))))
+                }) {
+                    // CR 106.6: "If that mana is spent on …" is the rider of
+                    // the mana the sentence before it adds.
+                    folded.push((a, b, vec![format!("/effects/{i}/steps/0/riders")]));
                 } else if !kept.is_empty()
                     && matches!(
                         sentence,
@@ -1828,6 +1921,7 @@ const FIELDS: &[&str] = &[
     "forEach",
     "frequency",
     "from",
+    "fromAmong",
     "gained",
     "groupConstraints",
     "grouping",
@@ -2259,7 +2353,7 @@ const VALUES: &[(&str, &[&str])] = &[
     ("optional", &["true"]),
     ("options", &["colors"]),
     ("orPlayer", &["true"]),
-    ("order", &["any"]),
+    ("order", &["any", "random"]),
     ("other", &["true"]),
     ("own", &["you"]),
     (
@@ -2319,6 +2413,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "equipped",
             "filter",
             "it",
+            "rest",
             "self",
             "target",
             "that",

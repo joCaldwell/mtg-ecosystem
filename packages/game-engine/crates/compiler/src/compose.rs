@@ -981,7 +981,6 @@ fn compose(
         return Err(invalid("resolution", "missing or duplicated resolved face"));
     }
     for (index, (_, face)) in card.faces.iter().enumerate() {
-        resolution.cover_spend_riders(index, face.abilities.get())?;
         resolution.cover_control(index, face.abilities.get())?;
         if face.abilities.get().contains("\"final-chapter-ability\"") {
             let abilities: Vec<serde_json::Value> = decode(face.abilities.get(), "abilities")?;
