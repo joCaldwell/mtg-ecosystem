@@ -1133,6 +1133,30 @@ impl Walker<'_> {
                 self.subjects.pop();
                 walked
             }
+            // CR 603.7, 603.12: a delayed or reflexive trigger is an ability
+            // of its own; the targets it chooses, its relations and bound
+            // values take its scope, which the account does not model. The
+            // enclosing ability's objects it names keep theirs.
+            Node::Obj(fields)
+                if matches!(
+                    node.str("effect"),
+                    Some("create-delayed-trigger" | "create-reflexive-trigger")
+                ) =>
+            {
+                let (before, slots) = (self.out.len(), self.slots.len());
+                self.object(node, fields, path, field, you)?;
+                let inner = format!("{path}/");
+                if self.slots.len() > slots
+                    || self.out[before..].iter().any(|(at, entry)| {
+                        at.starts_with(&inner)
+                            && (entry.get("derived").is_some()
+                                || entry["ref"]["ref"] == "bound-var")
+                    })
+                {
+                    return Err(no("scope:nested-ability"));
+                }
+                Ok(())
+            }
             Node::Obj(fields) => self.object(node, fields, path, field, you),
             Node::Arr(items) => {
                 for (i, item) in items.iter().enumerate() {
@@ -1354,7 +1378,8 @@ impl Walker<'_> {
                     }
                     self.push(path.to_owned(), json!({"ref": {"ref": "source"}}));
                 }
-                "target" => {
+                // CR 115.4: "any target" is a target.
+                "target" | "any-target" => {
                     let slot = self.target(node)?;
                     // CR 109.2: a description without "card" or a zone
                     // names a permanent on the battlefield.
@@ -1775,6 +1800,16 @@ impl Walker<'_> {
         }
         if COST.is_match(path) && !SACRIFICED.is_match(path) {
             return Err(no("other:cost"));
+        }
+        // CR 601.2c: "two other targets" are other than the instruction's
+        // first target, not the source.
+        if let Some(target) = path.strip_suffix("/other")
+            && self
+                .out
+                .iter()
+                .any(|(at, entry)| at == target && entry["ref"]["ref"] == "target")
+        {
+            return Err(no("other:target"));
         }
         self.push(path.to_owned(), json!({"ref": {"ref": "source"}}));
         Ok(())
@@ -2669,6 +2704,7 @@ const VALUES: &[(&str, &[&str])] = &[
         "ref",
         &[
             "all",
+            "any-target",
             "commander",
             "each",
             "enchanted",
