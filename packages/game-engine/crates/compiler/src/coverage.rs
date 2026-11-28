@@ -755,6 +755,9 @@ pub fn reference_trace(archive: &Path, out: &Path) -> Result<Value, CoverageErro
         if let Some(account) = trace.proved_account {
             line["proved_account"] = account;
         }
+        if let Some(reason) = trace.account_decline {
+            line["account_decline"] = reason.into();
+        }
         lines.push_str(
             &serde_json::to_string(&line).map_err(|e| CoverageError::Io {
                 reason: e.to_string(),
