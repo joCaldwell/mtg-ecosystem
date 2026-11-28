@@ -122,7 +122,7 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a String>) -> Result
     }
     match node {
         kir::Node::Do(_)
-        | kir::Node::ChooseObject { .. }
+        | kir::Node::ChooseSubjects { .. }
         | kir::Node::TapTargets { .. }
         | kir::Node::SacrificeForTappedReturn { .. }
         | kir::Node::RemoveTargets { .. } => Ok(()),
@@ -157,6 +157,16 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a String>) -> Result
         | kir::Node::RevealTop { body, .. } => cost_conditions(body, out),
         kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => Ok(()),
     }
+}
+
+fn is_entry_effect_move(instruction: &Instruction) -> bool {
+    matches!(
+        instruction.verb(),
+        Some(kir::Verb::Move {
+            to: kir::Destination::BattlefieldWithEffects { .. },
+            ..
+        })
+    )
 }
 
 /// One ordinary instruction program of any context.
@@ -274,6 +284,17 @@ fn validate_program(
             kir::Node::Delayed { program, .. } | kir::Node::Reflexive { program, .. } => program,
             _ => unreachable!(),
         };
+        if let kir::Node::Delayed {
+            capture_from: Some(producer),
+            ..
+        } = node
+            && (!matches!(p.instructions.get(*producer as usize),
+                Some(instruction) if is_entry_effect_move(instruction)
+                    && instruction.source_block() == *source_block)
+                || (*producer as usize).checked_add(1) != Some(*offset))
+        {
+            return cell("program", "delayed_capture_requires_preceding_move");
+        }
         if *offset + 1 != p.instructions.len()
             || body
                 .instructions
@@ -949,6 +970,9 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     }
     // CR 702.29a/e, 602.2a: cycling and typecycling use fixed mana and the
     // exact hand card, then draw one or search, reveal and shuffle.
+    if a.program.instructions.iter().any(is_entry_effect_move) {
+        return cell("activated", "entry_effect_move_requires_graveyard_source");
+    }
     if a.functioning_zone == FunctioningZone::Hand {
         if !hand_discard_activation(a) {
             return cell("activated", "hand");

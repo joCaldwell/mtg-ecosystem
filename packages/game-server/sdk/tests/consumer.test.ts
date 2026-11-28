@@ -46,7 +46,7 @@ function transport(pages, submit = body => json({ status: 'accepted', command_id
 test('finite public policy keeps, passes, declares empty combat and uses only first offered discard handles', () => {
   const choose=d=>foundationsPolicy(observation(2,d),2);
   assert.deepEqual(choose(priority(2)),{answer:'pick',picks:[[0]]});
-  for(const [reason,flag] of [['mulligan','keep'],['commander_return','command_zone']]){
+  for(const [reason,flag] of [['opening_hand','keep'],['commander_return','command_zone']]){
     assert.deepEqual(choose(pick(2,{reason},[{candidate:'flag',flag}],[slot([0])])),{answer:'pick',picks:[[0]]});
   }
   for(const reason of ['attackers','blockers'])assert.deepEqual(choose(pick(2,{reason},[],[slot([],0)])),{answer:'pick',picks:[[]]});

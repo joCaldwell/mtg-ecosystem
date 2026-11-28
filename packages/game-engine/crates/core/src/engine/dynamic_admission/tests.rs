@@ -188,9 +188,10 @@ fn dynamic_pair_runtime_preserves_split_ledger_union_and_mixed_opening_replay() 
         let response = match &request {
             Decision {
                 player,
-                reason: Reason::Mulligan {
-                    mulligans_taken, ..
-                },
+                reason:
+                    Reason::OpeningHand {
+                        mulligans_taken, ..
+                    },
                 ..
             } => Answer::Pick {
                 picks: vec![vec![u32::from(*player == caster && *mulligans_taken == 0)]],
@@ -436,7 +437,7 @@ fn deck_row_order_never_changes_admission_or_the_opening() {
             }
             let response = match &request {
                 Decision {
-                    reason: Reason::Mulligan { .. },
+                    reason: Reason::OpeningHand { .. },
                     ..
                 } => Answer::Pick {
                     picks: vec![vec![0]],

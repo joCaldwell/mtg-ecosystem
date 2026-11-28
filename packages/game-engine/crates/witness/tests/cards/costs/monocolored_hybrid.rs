@@ -82,7 +82,7 @@ fn monocolored_hybrid_counts_two_toward_mana_value() {
 fn procession_announces_white_or_two_per_symbol() {
     let mut g = procession();
     Driver::cast(&mut g, CardId(0));
-    let d = expect(&mut g, 0, Reason::HybridCost);
+    let d = expect(&mut g, 0, Reason::ManaCostChoices);
     assert_eq!(d.candidates, white_or_two());
     let picks = [
         HybridPayment::Mana(Color::W),
@@ -122,7 +122,7 @@ fn procession_announces_white_or_two_per_symbol() {
 fn unpayable_monocolored_hybrid_announcement_reverses_the_cast() {
     let mut g = procession();
     Driver::cast(&mut g, CardId(0));
-    let d = expect(&mut g, 0, Reason::HybridCost);
+    let d = expect(&mut g, 0, Reason::ManaCostChoices);
     let two = d
         .index(&Candidate::HybridPayment {
             payment: HybridPayment::PayTwoGeneric,
@@ -160,7 +160,7 @@ fn simulator_plans_monocolored_hybrid_payments() {
             break;
         }
         let answer = strategy.choose_with_game(&observation(&g, 0), &g).unwrap();
-        if let (Reason::HybridCost, Answer::Pick { picks }) = (&d.reason, &answer) {
+        if let (Reason::ManaCostChoices, Answer::Pick { picks }) = (&d.reason, &answer) {
             announced.extend(picks.iter().map(|p| d.candidates[p[0] as usize].clone()));
         }
         g.respond(d.player, d.id, answer).unwrap();
@@ -212,7 +212,7 @@ fn simulator_adds_announced_generic_before_cost_reductions() {
             break;
         }
         let answer = strategy.choose_with_game(&observation(&g, 0), &g).unwrap();
-        if let (Reason::HybridCost, Answer::Pick { picks }) = (&d.reason, &answer) {
+        if let (Reason::ManaCostChoices, Answer::Pick { picks }) = (&d.reason, &answer) {
             announced.extend(picks.iter().map(|p| d.candidates[p[0] as usize].clone()));
         }
         g.respond(d.player, d.id, answer).unwrap();
@@ -299,7 +299,7 @@ fn simulator_convokes_a_quoted_hybrid_total() {
             break;
         }
         let answer = strategy.choose_with_game(&observation(&g, 0), &g).unwrap();
-        if let (Reason::HybridCost, Answer::Pick { picks }) = (&d.reason, &answer) {
+        if let (Reason::ManaCostChoices, Answer::Pick { picks }) = (&d.reason, &answer) {
             announced.extend(picks.iter().map(|p| d.candidates[p[0] as usize].clone()));
         }
         g.respond(d.player, d.id, answer).unwrap();

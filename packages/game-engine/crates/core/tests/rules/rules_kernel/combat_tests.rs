@@ -223,7 +223,13 @@ fn overlapping_clear_damage_composition_and_invalid_aggregate_roll_back_atomical
         g.commit_batch(
             BatchCause::Combat,
             EventGroup::Simultaneous {
-                occurrences: vec![ProposedEvent::ClearDamage, damage.clone()]
+                occurrences: vec![
+                    ProposedEvent::ClearDamage {
+                        objects: vec![b],
+                        marked: true
+                    },
+                    damage.clone()
+                ]
             }
         )
         .is_err()

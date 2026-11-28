@@ -116,9 +116,7 @@ impl CreatorProgram {
 impl ResolutionTrigger {
     fn due(&self, event: &DelayedEvent, step: TurnStep, owner: PlayerId, turn: u64) -> bool {
         match event {
-            DelayedEvent::NextEndStep
-            | DelayedEvent::NextEndStepAfterExile { .. }
-            | DelayedEvent::NextEndStepAfterUnearth => {
+            DelayedEvent::NextEndStep | DelayedEvent::NextEndStepAfterExile { .. } => {
                 let offset = u64::from(matches!(self.step, TurnStep::End | TurnStep::Cleanup));
                 step == TurnStep::End && self.turn.checked_add(offset) == Some(turn)
             }
@@ -295,12 +293,92 @@ impl RulesTxn {
         Ok(())
     }
 
+    /// CR 400.7, 608.2h: resolve the move on the bound graveyard source.
+    /// The settled successor, if it entered, is available to later instructions.
+    pub(super) fn move_graveyard_source_to_battlefield(
+        &mut self,
+        frame: Resolving,
+        block: u32,
+    ) -> Result<(), String> {
+        let entry = self.entry(frame.stack_id)?;
+        let source = entry.source;
+        let actual = if self.current(source).is_ok_and(|object| {
+            object.zone
+                == (Zone::Graveyard {
+                    owner: entry.controller,
+                })
+        }) && !self.state.rules.tokens.contains_key(&source.card)
+        {
+            let movement = self.move_object_for(
+                source,
+                Zone::Battlefield,
+                self.instruction_cause(&frame, block)?,
+            )?;
+            Some(EventFacts {
+                movement: Some(movement),
+                ..Default::default()
+            })
+        } else {
+            None
+        };
+        self.finish_instruction(frame, InstructionOutcome::Effect { actual })
+    }
+
+    pub(super) fn entry_move_outcome<'a>(
+        entry: &StackInstance,
+        outcome: &'a InstructionOutcome,
+    ) -> Result<Option<&'a MoveOutcome>, String> {
+        match outcome {
+            InstructionOutcome::Effect { actual: None } => Ok(None),
+            InstructionOutcome::Effect {
+                actual:
+                    Some(EventFacts {
+                        movement: Some(movement),
+                        ..
+                    }),
+            } if movement.previous == entry.source
+                && movement.from
+                    == (Zone::Graveyard {
+                        owner: entry.controller,
+                    })
+                && movement.destination == Zone::Battlefield
+                && movement.redirect.is_none()
+                && movement.successor.card == movement.previous.card
+                && movement.successor.face.is_front()
+                && movement.previous.incarnation.checked_add(1)
+                    == Some(movement.successor.incarnation) =>
+            {
+                Ok(Some(movement))
+            }
+            _ => Err("invalid battlefield-entry movement outcome".into()),
+        }
+    }
+
     pub(super) fn execute_delayed_trigger(
         &mut self,
         frame: Resolving,
         event: &DelayedEvent,
+        capture_from: Option<u32>,
         block: u32,
     ) -> Result<(), String> {
+        if let Some(producer) = capture_from {
+            let outcome = frame
+                .outcomes
+                .get(producer as usize)
+                .ok_or("missing delayed capture outcome")?;
+            let entry = self.entry(frame.stack_id)?;
+            if let Some(actual) = Self::entry_move_outcome(entry, outcome)? {
+                self.register_resolution_trigger(
+                    &frame,
+                    Some(Capture {
+                        target: actual.previous,
+                        actual: actual.clone(),
+                    }),
+                    None,
+                )?;
+            }
+            return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
+        }
         let mut capture = None;
         let mut watched = None;
         match *event {
@@ -316,46 +394,6 @@ impl RulesTxn {
                     return self
                         .finish_instruction(frame, InstructionOutcome::Effect { actual: None });
                 }
-            }
-            // CR 702.84a, 400.7: return the exact graveyard card; a card that
-            // has left the graveyard is a new object, and nothing returns.
-            DelayedEvent::NextEndStepAfterUnearth => {
-                let entry = self.entry(frame.stack_id)?;
-                let (source, controller) = (entry.source, entry.controller);
-                let returnable = self.current(source).is_ok_and(|o| {
-                    o.id == source && o.zone == (Zone::Graveyard { owner: controller })
-                }) && !self.state.rules.tokens.contains_key(&source.card);
-                if !returnable {
-                    return self
-                        .finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-                }
-                let actual = self.move_object_for(
-                    source,
-                    Zone::Battlefield,
-                    self.instruction_cause(&frame, block)?,
-                )?;
-                if actual.destination != Zone::Battlefield
-                    || self.current(actual.successor).map(|o| o.id) != Ok(actual.successor)
-                {
-                    return self.finish_instruction(
-                        frame,
-                        InstructionOutcome::Effect {
-                            actual: Some(EventFacts {
-                                movement: Some(actual),
-                                ..Default::default()
-                            }),
-                        },
-                    );
-                }
-                self.rules_mut()
-                    .objects
-                    .get_mut(&actual.successor.card)
-                    .ok_or("missing unearthed permanent")?
-                    .unearthed = true;
-                capture = Some(Capture {
-                    target: source,
-                    actual,
-                });
             }
             DelayedEvent::TargetLeavesAfterExilingSource { slot } => {
                 watched = self.resolving_creature(&frame, slot)?;
@@ -926,7 +964,11 @@ impl RulesTxn {
                 return Err("duplicate or invalid resolution trigger firing".into());
             }
             match self.resolution_trigger_node(row)? {
-                Node::Delayed { event, .. } => {
+                Node::Delayed {
+                    event,
+                    capture_from,
+                    ..
+                } => {
                     let leaves =
                         if let DelayedEvent::TargetLeavesAfterExilingSource { slot } = event {
                             let watched = row.watched.ok_or("missing delayed departure subject")?;
@@ -940,9 +982,7 @@ impl RulesTxn {
                         };
                     if let Some(capture) = &row.capture {
                         let movement = &capture.actual;
-                        let landed = if from_completion
-                            || matches!(event, DelayedEvent::NextEndStepAfterUnearth)
-                        {
+                        let landed = if from_completion || capture_from.is_some() {
                             Zone::Battlefield
                         } else {
                             Zone::Exile
@@ -951,7 +991,7 @@ impl RulesTxn {
                             DelayedEvent::NextEndStep if from_completion => {
                                 movement.from == Zone::Stack && capture.target == row.source
                             }
-                            DelayedEvent::NextEndStepAfterUnearth => {
+                            DelayedEvent::NextEndStep if capture_from.is_some() => {
                                 movement.from
                                     == (Zone::Graveyard {
                                         owner: row.controller,
@@ -999,11 +1039,8 @@ impl RulesTxn {
                             return Err("resolution trigger captured incarnation invariant".into());
                         }
                     } else if from_completion
-                        || matches!(
-                            event,
-                            DelayedEvent::NextEndStepAfterExile { .. }
-                                | DelayedEvent::NextEndStepAfterUnearth
-                        )
+                        || capture_from.is_some()
+                        || matches!(event, DelayedEvent::NextEndStepAfterExile { .. })
                     {
                         return Err("resolution trigger lacks captured movement".into());
                     }
@@ -1012,9 +1049,7 @@ impl RulesTxn {
                     }
                     let after = |stamp: &StepStamp| stamp.batch >= row.first_batch;
                     let due = match event {
-                        DelayedEvent::NextEndStep
-                        | DelayedEvent::NextEndStepAfterExile { .. }
-                        | DelayedEvent::NextEndStepAfterUnearth => {
+                        DelayedEvent::NextEndStep | DelayedEvent::NextEndStepAfterExile { .. } => {
                             clock.end.as_ref().is_some_and(after)
                         }
                         DelayedEvent::NextTurnUpkeep => clock

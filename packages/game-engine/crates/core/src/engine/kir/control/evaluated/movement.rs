@@ -20,6 +20,9 @@ impl RulesTxn {
             | Destination::OwnerLibraryShuffled => Zone::Library { owner },
             Destination::OwnerGraveyard => Zone::Graveyard { owner },
             Destination::Battlefield { .. } => Zone::Battlefield,
+            Destination::BattlefieldWithEffects { .. } => {
+                return Err("entry effects require a direct instruction".into());
+            }
             Destination::OneTappedRestOwnerHand => {
                 return Err("search destination outside a search".into());
             }

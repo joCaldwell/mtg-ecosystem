@@ -453,8 +453,8 @@ impl RulesTxn {
                     let program = self.program_for(self.entry(frame.stack_id)?)?;
                     let Some(Instruction::Kernel {
                         node:
-                            mtg_contracts::kir::Node::ChooseObject {
-                                action: mtg_contracts::kir::ObjectChoiceAction::ReturnToOwnerHand,
+                            mtg_contracts::kir::Node::ChooseSubjects {
+                                action: mtg_contracts::kir::SubjectChoiceAction::ReturnToOwnerHand,
                                 ..
                             },
                         source_block: expected_block,

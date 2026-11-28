@@ -103,12 +103,14 @@ pub(super) fn lower(
         }),
         Some(_) => return Err(reject("by:choice")),
     };
-    Ok(cx.act(Verb::PreventDamage {
-        prevention: ResolvedPrevention {
-            kind: damage_kind(p.kind),
-            shield,
-            to,
-            by,
+    Ok(cx.act(Verb::InstallReplacement {
+        rule: kir::ReplacementRule::Damage {
+            prevention: ResolvedPrevention {
+                kind: damage_kind(p.kind),
+                shield,
+                to,
+                by,
+            },
         },
         until: kir::Until::EndOfTurn,
     }))

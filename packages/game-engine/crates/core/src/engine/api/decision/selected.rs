@@ -192,13 +192,15 @@ impl RulesTxn {
         // CR 608.2d, 800.4a: require the full public offer for a resolution
         // object choice. A departure that changes the offer discards the
         // accepted input and gives the chooser a fresh decision.
-        if matches!(
-            self.state.rules.frame,
-            Frame::ResolutionChoice {
-                choice: ResolutionChoice::Object {},
-                ..
-            }
-        ) && (!unchanged || original.id != pending.decision_id)
+        if let Frame::ResolutionChoice {
+            frame,
+            choice: ResolutionChoice::Subjects {},
+        } = &self.state.rules.frame
+            && matches!(
+                self.subject_choice_spec(frame)?.0,
+                mtg_contracts::kir::ChoiceSubjects::Objects { .. }
+            )
+            && (!unchanged || original.id != pending.decision_id)
         {
             return Err("resolution object choice offer changed".into());
         }
@@ -215,8 +217,7 @@ impl RulesTxn {
                         | ResolutionChoice::ReorderLibraryTop { .. }
                         | ResolutionChoice::LookChooseHand { .. }
                         | ResolutionChoice::LookOrderBottom { .. }
-                        | ResolutionChoice::Scry { .. }
-                        | ResolutionChoice::Surveil { .. }
+                        | ResolutionChoice::PartitionLibraryTop { .. }
                         | ResolutionChoice::SearchEntry { .. },
                     ..
                 } | Frame::CommanderReturn {

@@ -219,7 +219,7 @@ fn a_mill_destination_read_counts_only_matching_moved_cards() {
     );
     Driver::cast(&mut game, CardId(0));
     let request = Driver::request(&mut game, 1);
-    assert_eq!(request.reason, Reason::HybridCost);
+    assert_eq!(request.reason, Reason::ManaCostChoices);
     Driver::answer(
         &mut game,
         1,

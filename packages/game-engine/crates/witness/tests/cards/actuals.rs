@@ -729,7 +729,7 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
     let choice = (0..24)
         .find_map(|_| {
             let d = Driver::request(&mut g, 1);
-            if d.reason == Reason::Proliferate {
+            if d.reason == Reason::ResolveEntityChoice {
                 return Some(d);
             }
             assert_eq!(d.reason, Reason::Priority);

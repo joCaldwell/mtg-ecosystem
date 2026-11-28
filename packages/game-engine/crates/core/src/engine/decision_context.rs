@@ -397,7 +397,7 @@ impl RulesTxn {
             }
             (
                 _,
-                Reason::HybridCost
+                Reason::ManaCostChoices
                 | Reason::ChooseModes
                 | Reason::AnnounceX
                 | Reason::Targets { .. }

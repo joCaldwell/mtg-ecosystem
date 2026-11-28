@@ -111,6 +111,10 @@ function candidateFallback(c: Candidate): string {
       return flagLabels[c.flag];
     case 'color':
       return c.color;
+    case 'creature_type':
+      return c.kind;
+    case 'mana_bundle':
+      return c.symbols.join(' ');
     // Core renders one label per selected mode bit (CR 700.2).
     case 'modes':
       return c.labels.length ? c.labels.join(' + ') : 'Modes';
@@ -228,6 +232,8 @@ export function decisionSurface(
         total: shape.total,
         fields: shape.buckets.map((b, i) => ({ ...option(b.candidate), id: String(i), maximum: b.max })),
       });
+    case 'combat_distribute':
+      return { status: 'unsupported', title: base.title, reason: 'This table cannot assign grouped combat damage.' };
     case 'pay':
       if (shape.step.step === 'produce')
         return supported({
@@ -380,7 +386,7 @@ export function reorderDraft(draft: LocalDraft, id: string, offset: -1 | 1): Loc
 
 /** Returns only generated responses for explicitly implemented request branches.
  * No default values, guesses, implicit pass, or side effects. */
-function answerFor(control: LocalControl, draft: LocalDraft): Answer {
+function answerFor(control: LocalControl, draft: LocalDraft): Answer | null {
   const { shape } = control;
   switch (shape.shape) {
     case 'pick':
@@ -407,6 +413,8 @@ function answerFor(control: LocalControl, draft: LocalDraft): Answer {
       return { answer: 'order', order: draft.selected.map(Number) };
     case 'distribute':
       return { answer: 'distribute', amounts: shape.buckets.map((_, i) => draftValue(draft, String(i))) };
+    case 'combat_distribute':
+      return null;
     case 'pay': {
       if (shape.step.step === 'spend')
         return {
@@ -429,6 +437,7 @@ export function draftError(control: LocalControl, draft: LocalDraft): string | n
   if (issue) return issue;
   const { shape } = control;
   const answer = answerFor(control, draft);
+  if (!answer) return 'This table cannot confirm that decision.';
   if (shape.shape === 'pick' && answer.answer === 'pick') {
     for (const [i, slot] of shape.slots.entries()) {
       const picked = answer.picks[i]!;

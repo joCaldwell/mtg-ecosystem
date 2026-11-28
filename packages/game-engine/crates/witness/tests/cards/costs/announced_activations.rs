@@ -27,7 +27,7 @@ fn hybrid(payment: HybridPayment) -> Candidate<Rules> {
 
 /// Answers a hybrid announcement with one payment per printed symbol.
 fn announce(g: &mut Game, payments: &[HybridPayment]) {
-    let d = expect(g, 0, Reason::HybridCost);
+    let d = expect(g, 0, Reason::ManaCostChoices);
     let Shape::Pick { slots, .. } = &d.shape else {
         panic!("hybrid pick expected");
     };
@@ -55,7 +55,7 @@ fn locket(payments: &[HybridPayment]) -> Game {
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let source = Driver::object(&g, 0);
     Driver::action(&mut g, activate(source, 0));
-    let d = expect(&mut g, 0, Reason::HybridCost);
+    let d = expect(&mut g, 0, Reason::ManaCostChoices);
     let allowed = [
         hybrid(HybridPayment::Mana(Color::W)),
         hybrid(HybridPayment::Mana(Color::U)),
@@ -199,7 +199,7 @@ fn phyrexian_activation_pays_green_or_two_life() {
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let souleater = Driver::object(&g, 0);
         Driver::action(&mut g, activate(souleater, 0));
-        let d = expect(&mut g, 0, Reason::HybridCost);
+        let d = expect(&mut g, 0, Reason::ManaCostChoices);
         assert_eq!(
             d.candidates,
             [
@@ -301,7 +301,7 @@ fn develop(g: &mut Game) -> (Vec<Candidate<Rules>>, Option<Quantity>) {
         }
         let answer = strategy.choose_with_game(&observation(g, 0), g).unwrap();
         match (&d.reason, &answer) {
-            (Reason::HybridCost, Answer::Pick { picks }) => {
+            (Reason::ManaCostChoices, Answer::Pick { picks }) => {
                 hybrid.extend(picks.iter().map(|p| d.candidates[p[0] as usize].clone()));
             }
             (Reason::AnnounceX, Answer::Number { value }) => x = Some(value.clone()),

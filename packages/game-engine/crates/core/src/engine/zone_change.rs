@@ -215,7 +215,7 @@ impl ZoneChangeGroup {
                         if *player == game.state.rules.turn_owner && game.zone(*object) == Some(Zone::Hand { owner: *player }))
                 })
             }
-            GroupFinish::StateBased {resume,checked,..} => self.cause == BatchCause::StateBased && matches!(game.saved_frame(*resume)?, Frame::Stabilize {changed:true,..}) && checked.windows(2).all(|w| w[0] < w[1]) && leaves.iter().all(|e| matches!(e, ProposedEvent::StateBasedGraveyard {..} | ProposedEvent::Move {destination: Zone::Graveyard {..},..} | ProposedEvent::CeaseToken {..} | ProposedEvent::CeaseSpellCopy {..} | ProposedEvent::Attach {target:None,..} | ProposedEvent::Lose {..} | ProposedEvent::AnnihilateCounters {..} | ProposedEvent::Sacrifice {..})),
+            GroupFinish::StateBased {resume,checked,..} => self.cause == BatchCause::StateBased && matches!(game.saved_frame(*resume)?, Frame::Stabilize {changed:true,..}) && checked.windows(2).all(|w| w[0] < w[1]) && leaves.iter().all(|e| matches!(e, ProposedEvent::StateBasedGraveyard {..} | ProposedEvent::Move {destination: Zone::Graveyard {..},..} | ProposedEvent::CeaseToken {..} | ProposedEvent::CeaseSpellCopy {..} | ProposedEvent::Attach {target:None,..} | ProposedEvent::Lose {..} | ProposedEvent::RemoveCounters {..} | ProposedEvent::Sacrifice {..})),
         };
         if !producing {
             return Err("zone change group producer mismatch".into());
@@ -251,16 +251,18 @@ impl RulesTxn {
         } else {
             None
         };
-        let unearth = prior.unearthed
+        let exile_on_leave = prior.exile_on_leave
             && !matches!(
                 destination,
                 Zone::Battlefield | Zone::Exile | Zone::Command { .. }
             );
-        Ok((unearth || effect.is_some()).then_some(ZoneRedirect {
-            proposed_destination: destination,
-            destination: Zone::Exile,
-            effect,
-        }))
+        Ok(
+            (exile_on_leave || effect.is_some()).then_some(ZoneRedirect {
+                proposed_destination: destination,
+                destination: Zone::Exile,
+                effect,
+            }),
+        )
     }
 
     pub(super) fn complete_zone_change_group(
@@ -351,7 +353,7 @@ impl RulesTxn {
                         .is_ok_and(|o| self.cessation(o).as_ref() == Some(event))
                 }
                 ProposedEvent::Lose { player, .. } => self.is_live(*player),
-                ProposedEvent::AnnihilateCounters { object, .. } => self
+                ProposedEvent::RemoveCounters { object, .. } => self
                     .current(*object)
                     .is_ok_and(|o| Self::annihilation(o).as_ref() == Some(event)),
                 _ => return Err("unsupported retained zone change group leaf".into()),

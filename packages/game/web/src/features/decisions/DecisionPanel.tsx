@@ -28,7 +28,7 @@ export function DecisionPanel({ binding, request, labels, context, onComplete, l
   return <section className={`${styles.panel} ${live || embedded ? styles.livePanel : ''}`} aria-label="Local decision draft">
     <p className={styles.announcement} role="status">{state.announcement}</p>
     {!bound ? <><h2>Decision binding unavailable</h2><p>No draft can be completed for this seat or token.</p></>
-      : surface.status === 'supported' ? <LocalControls sharedHeading={(live || embedded) && request.reason.reason === 'mulligan'} quiet={live || embedded} validationKey={`${identity}:${fingerprint}`} control={surface.control} draft={draft} onChange={next => setState({ ...state, draft: next })}
+      : surface.status === 'supported' ? <LocalControls sharedHeading={(live || embedded) && request.reason.reason === 'opening_hand'} quiet={live || embedded} validationKey={`${identity}:${fingerprint}`} control={surface.control} draft={draft} onChange={next => setState({ ...state, draft: next })}
         confirmLabel={live ? 'Confirm choice' : embedded ? 'Confirm preview choice' : 'Confirm local draft'}
         readyText={live ? 'Ready to confirm. The table will check your choice.' : 'Draft shape complete. Core validation is still required.'}
         onComplete={() => { const response = completeDecision(request, labels, draft, context); if (response) onComplete({ binding: { ...binding }, response }); }} />

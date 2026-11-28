@@ -282,13 +282,6 @@ export type Reason =
       reason: "attack_destination";
     }
   | {
-      /**
-       * @deprecated
-       * Deprecated. Use `attack_destination` for attack destination choices.
-       */
-      reason: "myriad_defender";
-    }
-  | {
       reason: "damage_effect";
       recipient: PlayerTargetEntity;
     }
@@ -298,7 +291,7 @@ export type Reason =
   | {
       bottom_if_mulligan: number;
       mulligans_taken: number;
-      reason: "mulligan";
+      reason: "opening_hand";
     }
   | {
       reason: "bottom_opening";
@@ -331,7 +324,7 @@ export type Reason =
       reason: "choose_modes";
     }
   | {
-      reason: "hybrid_cost";
+      reason: "mana_cost_choices";
     }
   | {
       reason: "mana_ability";
@@ -352,10 +345,8 @@ export type Reason =
       reason: "search_library";
     }
   | {
-      reason: "scry_bottom";
-    }
-  | {
-      reason: "surveil_graveyard";
+      destination: LibraryPartitionDestination;
+      reason: "library_partition";
     }
   | {
       reason: "order_library_top";
@@ -367,13 +358,10 @@ export type Reason =
       reason: "entry_attachment";
     }
   | {
-      reason: "populate";
-    }
-  | {
-      reason: "proliferate";
-    }
-  | {
       reason: "resolve_object_choice";
+    }
+  | {
+      reason: "resolve_entity_choice";
     }
   | {
       reason: "choose_creature_type";
@@ -1029,6 +1017,11 @@ export type PlayerTargetEntity =
  * via the `definition` "ChosenCostAction".
  */
 export type ChosenCostAction = "discard" | "tap" | "exile_from_graveyard";
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "LibraryPartitionDestination".
+ */
+export type LibraryPartitionDestination = "bottom" | "graveyard";
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "Shape".
@@ -1702,9 +1695,9 @@ export type Node =
       };
     }
   | {
-      choose_object: {
-        action: ObjectChoiceAction;
-        from: SetExpr;
+      choose_subjects: {
+        action: SubjectChoiceAction;
+        from: ChoiceSubjects;
       };
     }
   | {
@@ -1742,6 +1735,11 @@ export type Node =
     }
   | {
       delayed: {
+        /**
+         * Index of a preceding instruction whose actual move supplies the
+         * captured incarnation (CR 400.7, 603.7c).
+         */
+        capture_from?: number | null;
         event: DelayedEvent;
         program: SpellProgram;
       };
@@ -1753,7 +1751,6 @@ export type Node =
       };
     };
 /**
- * One game action. A verb acts on every member of its operands as one
  * simultaneous event unless its rule says otherwise (CR 608.2c, 101.4).
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -1779,14 +1776,6 @@ export type Verb =
       first: Ref;
       second: Ref;
       verb: "fight";
-    }
-  | {
-      player: PlayerExpr;
-      verb: "populate";
-    }
-  | {
-      player: PlayerExpr;
-      verb: "proliferate";
     }
   | {
       amount: Amount;
@@ -1828,8 +1817,10 @@ export type Verb =
       verb: "put_counters";
     }
   | {
+      amount: ExactQuantity;
+      counter: CounterKind;
       from: Ref;
-      verb: "remove_lore_counter";
+      verb: "remove_counters";
     }
   | {
       controller: PlayerExpr;
@@ -1916,9 +1907,9 @@ export type Verb =
       verb: "restrict_combat";
     }
   | {
-      prevention: ResolvedPrevention;
+      rule: ReplacementRule;
       until: Until;
-      verb: "prevent_damage";
+      verb: "install_replacement";
     }
   | {
       verb: "return_captured_exile";
@@ -1944,7 +1935,8 @@ export type Verb =
       what: SetExpr;
     }
   | {
-      verb: "transform";
+      change: FaceChange;
+      verb: "change_face";
       what: Ref;
     }
   | {
@@ -1965,21 +1957,13 @@ export type Verb =
     }
   | {
       amount: Amount;
+      destination: LibraryPartitionDestination;
       player: PlayerExpr;
-      verb: "scry";
-    }
-  | {
-      amount: Amount;
-      player: PlayerExpr;
-      verb: "surveil";
+      verb: "partition_library_top";
     }
   | {
       player: PlayerExpr;
       verb: "shuffle";
-    }
-  | {
-      verb: "regenerate";
-      what: SetExpr;
     }
   | {
       id: BuiltinId;
@@ -2038,6 +2022,11 @@ export type Destination =
       controller: PlayerExpr;
       tapped?: boolean;
       to: "battlefield";
+    }
+  | {
+      exile_on_leave: boolean;
+      haste: boolean;
+      to: "battlefield_with_effects";
     };
 /**
  * Player counters for poison and energy (CR 107.14, 122.1f, 704.5c).
@@ -2134,6 +2123,22 @@ export type CombatProhibitionScope2 =
       scope: "creatures_without_flying";
     };
 /**
+ * One game action. A verb acts on every member of its operands as one
+ * A replacement effect installed by a resolving instruction.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ReplacementRule".
+ */
+export type ReplacementRule =
+  | {
+      event: "damage";
+      prevention: ResolvedPrevention;
+    }
+  | {
+      event: "destruction";
+      what: SetExpr;
+    };
+/**
  * CR 609.7a, 611.2c: the sources whose damage a resolved prevention
  * prevents. `One` is an announced object, bound at resolution; `Matching`
  * is read from the damage source when the damage would be dealt, since
@@ -2201,9 +2206,6 @@ export type DelayedEvent =
   | {
       at: "next_upkeep";
       of: PlayerExpr;
-    }
-  | {
-      at: "next_end_step_after_unearth";
     }
   | {
       at: "event";
@@ -2406,6 +2408,11 @@ export type BeginningStep =
  */
 export type Permission = "play" | "cast" | "cast_without_paying_mana_cost";
 /**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "FaceChange".
+ */
+export type FaceChange = "other_printed_face" | "reveal_front";
+/**
  * A designation a player or object carries (CR 700.6, 725, 726).
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -2434,12 +2441,36 @@ export type Domain =
       set: SetExpr;
     };
 /**
- * The instruction performed on a single public object selected at resolution.
+ * The instruction performed on the selected subjects.
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "ObjectChoiceAction".
+ * via the `definition` "SubjectChoiceAction".
  */
-export type ObjectChoiceAction = "return_to_owner_hand";
+export type SubjectChoiceAction =
+  | {
+      action: "return_to_owner_hand";
+    }
+  | {
+      action: "copy_token";
+    }
+  | {
+      action: "add_existing_counters";
+      amount: number;
+    };
+/**
+ * A public domain for a resolution choice.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ChoiceSubjects".
+ */
+export type ChoiceSubjects =
+  | {
+      domain: "objects";
+      set: SetExpr;
+    }
+  | {
+      domain: "counter_holders";
+    };
 /**
  * CR 601.2b-c: the sole occurrence's cardinality at announcement.
  *

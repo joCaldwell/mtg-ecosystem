@@ -224,7 +224,7 @@ fn saga_entry_precombat_proliferate_and_sacrifice() {
     Driver::pay(&mut g, &[1, 2, 3, 5]);
     let d = loop {
         let d = Driver::request(&mut g, 1);
-        if d.reason == Reason::Proliferate {
+        if d.reason == Reason::ResolveEntityChoice {
             break d;
         }
         assert_eq!(d.reason, Reason::Priority);
@@ -508,7 +508,7 @@ fn saga_lore_removal_allows_a_chapter_to_trigger_again() {
     pass_until(&mut g, |g| {
         g.trace().records.iter().any(|record| {
             matches!(&record.record, EvidenceRecord::Batch { batch } if batch.occurrences.iter().any(|occurrence|
-                matches!(occurrence.proposed, ProposedEvent::RemoveLoreCounter { object } if object == saga)
+                matches!(occurrence.proposed, ProposedEvent::RemoveCounters { object, .. } if object == saga)
                     && occurrence.counter_changes.iter().any(|change|
                         change.counter == CounterKind::Lore && change.delta() == (-1).into())
             ))

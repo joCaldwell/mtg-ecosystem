@@ -11,6 +11,15 @@ const MOVED: Cell = Cell::Evaluated(EvaluatedVerb::Move);
 impl Walk<'_, '_> {
     pub(super) fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Cell, KirError> {
         match (what, to) {
+            (
+                SetExpr::One {
+                    object: Ref::Source,
+                },
+                Destination::BattlefieldWithEffects {
+                    haste: true,
+                    exile_on_leave: true,
+                },
+            ) if self.env.context == Context::Activated => Ok(Cell::Unearth),
             // CR 400.7, 608.2h: the source's current battlefield incarnation
             // to its owner's hand or library top; a new object is unaffected.
             (
@@ -194,6 +203,9 @@ pub(super) fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<
             out.insert(Capability::BoardWipesV1);
         }
         SetExpr::One { .. } => {
+            if matches!(to, Destination::BattlefieldWithEffects { .. }) {
+                return;
+            }
             out.insert(match to {
                 Destination::OwnerHand => Capability::OwnerHandMoveV1,
                 Destination::OwnerLibraryTop => Capability::OwnerLibraryTopMoveV1,

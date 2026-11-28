@@ -77,7 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if !matches!(
                 o.decision,
                 Some(Decision {
-                    reason: Reason::Mulligan { .. },
+                    reason: Reason::OpeningHand { .. },
                     ..
                 })
             ) {

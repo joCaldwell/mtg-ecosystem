@@ -7,7 +7,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 mod grouped_search;
 
-use mtg_contracts::kir::{Cell, Tiers, definition_cells, definition_tiers};
+use mtg_contracts::kir::{
+    Cell, LibraryPartitionDestination, Tiers, definition_cells, definition_tiers,
+};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -19,6 +21,13 @@ macro_rules! record {
         ))
     };
 }
+
+const TO_BOTTOM: Reason<Rules> = Reason::LibraryPartition {
+    destination: LibraryPartitionDestination::Bottom,
+};
+const TO_GRAVEYARD: Reason<Rules> = Reason::LibraryPartition {
+    destination: LibraryPartitionDestination::Graveyard,
+};
 
 const RAMPANT_GROWTH: &str = record!("8539f295-5d58-4436-a73a-b9277c4c7795");
 const DEMONIC_TUTOR: &str = record!("82004860-e589-4e38-8d61-8c0210e4ea39");
@@ -530,7 +539,7 @@ fn opt_scries_one_then_draws() {
         let d = answer(
             &mut g,
             0,
-            Reason::ScryBottom,
+            TO_BOTTOM,
             &if bottom { vec![bears] } else { vec![] },
         );
         assert_eq!(d.candidates.len(), 1);
@@ -570,7 +579,7 @@ fn preordain_orders_top_and_bottom_cards() {
     // Both stay on top, Bolt first: Bolt is drawn, Bears remains on top.
     let mut g = setup();
     let [bears, bolt] = [Driver::object(&g, 2), Driver::object(&g, 3)];
-    let d = answer(&mut g, 0, Reason::ScryBottom, &[]);
+    let d = answer(&mut g, 0, TO_BOTTOM, &[]);
     assert_eq!(d.candidates.len(), 2);
     private_to(&mut g, 0, 2);
     answer(&mut g, 0, Reason::OrderLibraryTop, &[bolt, bears]);
@@ -583,7 +592,7 @@ fn preordain_orders_top_and_bottom_cards() {
 
     // Both to the bottom, Bears above Bolt: the Swamp is drawn.
     let mut g = setup();
-    answer(&mut g, 0, Reason::ScryBottom, &[bolt, bears]);
+    answer(&mut g, 0, TO_BOTTOM, &[bolt, bears]);
     answer(&mut g, 0, Reason::OrderLibraryBottom, &[bears, bolt]);
     settle(&mut g);
     assert_eq!(
@@ -594,7 +603,7 @@ fn preordain_orders_top_and_bottom_cards() {
 
     // One of each needs no order.
     let mut g = setup();
-    answer(&mut g, 0, Reason::ScryBottom, &[bears]);
+    answer(&mut g, 0, TO_BOTTOM, &[bears]);
     settle(&mut g);
     assert_eq!(library(&g, 0), vec![CardId(4), CardId(2)]);
 }
@@ -618,7 +627,7 @@ fn consider_surveils_into_the_graveyard_then_draws() {
         answer(
             &mut g,
             0,
-            Reason::SurveilGraveyard,
+            TO_GRAVEYARD,
             &if graveyard { vec![bears] } else { vec![] },
         );
         settle(&mut g);
@@ -1420,7 +1429,11 @@ fn looks_at_an_empty_library_are_still_events() {
             .iter()
             .filter(|e| match e {
                 Event::Committed {
-                    proposed: ProposedEvent::Scry { .. },
+                    proposed:
+                        ProposedEvent::PartitionLibraryTop {
+                            destination: LibraryPartitionDestination::Bottom,
+                            ..
+                        },
                     actual:
                         EventFacts {
                             player: Some(player),
@@ -1430,7 +1443,11 @@ fn looks_at_an_empty_library_are_still_events() {
                     ..
                 } => *player == PlayerId(0) && top.is_empty() && bottom.is_empty(),
                 Event::Committed {
-                    proposed: ProposedEvent::Surveil { .. },
+                    proposed:
+                        ProposedEvent::PartitionLibraryTop {
+                            destination: LibraryPartitionDestination::Graveyard,
+                            ..
+                        },
                     actual:
                         EventFacts {
                             movements,
@@ -1475,10 +1492,11 @@ fn library_state_rejects_forged_choices_and_lost_randomness() {
     let ResolutionChoice::Search { source_block, .. } = choice.clone() else {
         panic!("{choice:?}")
     };
-    let surveil = ResolutionChoice::Surveil {
+    let surveil = ResolutionChoice::PartitionLibraryTop {
         player: PlayerId(1),
         looked: vec![Driver::object(&g, 3)],
-        graveyard: None,
+        selected: None,
+        top: None,
         source_block,
     };
     // Queued concession, then after the departure itself.
@@ -1585,11 +1603,11 @@ fn departed_scry_rejects_impossible_looked_cards() {
     Driver::cast(&mut g, CardId(1));
     Driver::pay(&mut g, &[2]);
     let d = next_choice(&mut g);
-    assert_eq!((d.player, &d.reason), (PlayerId(1), &Reason::ScryBottom));
+    assert_eq!((d.player, &d.reason), (PlayerId(1), &TO_BOTTOM));
     let Frame::ResolutionChoice { choice, .. } = g.state.rules.frame.clone() else {
         panic!()
     };
-    let ResolutionChoice::Scry {
+    let ResolutionChoice::PartitionLibraryTop {
         looked,
         source_block,
         ..
@@ -1599,10 +1617,10 @@ fn departed_scry_rejects_impossible_looked_cards() {
     };
     let [own, other_own, theirs] = [3, 4, 5].map(|id| Driver::object(&g, id));
     assert_eq!(looked, vec![own]);
-    let forged = |looked: Vec<ObjectId>| ResolutionChoice::Scry {
+    let forged = |looked: Vec<ObjectId>| ResolutionChoice::PartitionLibraryTop {
         player: PlayerId(1),
         looked,
-        bottom: None,
+        selected: None,
         top: None,
         source_block,
     };
@@ -1646,11 +1664,11 @@ fn departed_scry_two_rejects_two_incarnations_of_one_card() {
     );
     Driver::pay(&mut g, &[2]);
     let d = next_choice(&mut g);
-    assert_eq!((d.player, &d.reason), (PlayerId(1), &Reason::ScryBottom));
+    assert_eq!((d.player, &d.reason), (PlayerId(1), &TO_BOTTOM));
     let Frame::ResolutionChoice { choice, .. } = g.state.rules.frame.clone() else {
         panic!()
     };
-    let ResolutionChoice::Scry {
+    let ResolutionChoice::PartitionLibraryTop {
         looked,
         source_block,
         ..
@@ -1665,10 +1683,10 @@ fn departed_scry_two_rejects_two_incarnations_of_one_card() {
         card: swamp.card,
         incarnation: swamp.incarnation + 1,
     };
-    let forged = ResolutionChoice::Scry {
+    let forged = ResolutionChoice::PartitionLibraryTop {
         player: PlayerId(1),
         looked: vec![swamp, later],
-        bottom: None,
+        selected: None,
         top: None,
         source_block,
     };

@@ -15,7 +15,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
 use crate::engine::battlefield_entry::EntryChoice;
-use mtg_contracts::kir::{Destination, Node, PlayerExpr, SearchGroup, SearchSpec, SelectionZone};
+use mtg_contracts::kir::{
+    Destination, LibraryPartitionDestination, Node, PlayerExpr, SearchGroup, SearchSpec,
+    SelectionZone,
+};
 mod look_selection;
 mod search_group;
 
@@ -195,8 +198,7 @@ impl RulesTxn {
             | Verb::Shuffle { player }
             | Verb::ReorderLibraryTop { player, .. }
             | Verb::LookChooseHand { player, .. }
-            | Verb::Scry { player, .. }
-            | Verb::Surveil { player, .. } => player.clone(),
+            | Verb::PartitionLibraryTop { player, .. } => player.clone(),
             _ => return Err("not a library verb".into()),
         };
         // CR 608.2d: sampled with the seeded match randomness; the sampler
@@ -275,46 +277,31 @@ impl RulesTxn {
                 };
                 Ok(())
             }
-            Verb::Scry { ref amount, .. } | Verb::Surveil { ref amount, .. } => {
+            Verb::PartitionLibraryTop { ref amount, .. } => {
                 let amount = self.kernel_amount(&frame, amount)?;
                 let looked = self.library_prefix(actor, &amount)?;
-                // CR 701.22b, d, 701.25c, d: a positive scry or surveil of
-                // an empty library is still that event, with nothing moved.
+                // CR 701.22b,d, 701.25c,d: a positive look at an empty
+                // library still completes the action.
                 if looked.is_empty() {
-                    let event = if matches!(verb, Verb::Scry { .. }) {
-                        ProposedEvent::Scry {
-                            player: actor,
-                            looked,
-                            top: vec![],
-                            bottom: vec![],
-                        }
-                    } else {
-                        ProposedEvent::Surveil {
-                            player: actor,
-                            looked,
-                            top: vec![],
-                            graveyard: vec![],
-                        }
-                    };
-                    return self.commit_look(frame, event, source_block);
+                    return self.commit_library_partition(
+                        frame,
+                        actor,
+                        looked,
+                        vec![],
+                        vec![],
+                        source_block,
+                    );
                 }
-                let choice = if matches!(verb, Verb::Scry { .. }) {
-                    ResolutionChoice::Scry {
+                self.rules_mut().frame = Frame::ResolutionChoice {
+                    frame,
+                    choice: ResolutionChoice::PartitionLibraryTop {
                         player: actor,
                         looked,
-                        bottom: None,
+                        selected: None,
                         top: None,
                         source_block,
-                    }
-                } else {
-                    ResolutionChoice::Surveil {
-                        player: actor,
-                        looked,
-                        graveyard: None,
-                        source_block,
-                    }
+                    },
                 };
-                self.rules_mut().frame = Frame::ResolutionChoice { frame, choice };
                 Ok(())
             }
             _ => Err("not a library verb".into()),
@@ -1260,58 +1247,26 @@ impl RulesTxn {
                 let rest = Self::rest(looked, selected);
                 Some(self.order(*player, Reason::OrderLibraryBottom, objects(&rest), rest.len() as u32))
             }
-            ResolutionChoice::Scry {
-                player,
-                looked,
-                bottom,
-                top,
-                ..
-            } if self.is_live(*player) => Some(match (bottom, top) {
+            ResolutionChoice::PartitionLibraryTop {
+                player, looked, selected, top, ..
+            } if self.is_live(*player) => Some(match (selected, top) {
                 (None, _) => self.pick(
                     *player,
-                    Reason::ScryBottom,
+                    Reason::LibraryPartition { destination: self.library_partition_destination(frame)? },
                     objects(looked),
                     0,
                     looked.len() as u32,
                 ),
-                (Some(bottom), None) => {
-                    let rest = Self::rest(looked, bottom);
-                    self.order(
-                        *player,
-                        Reason::OrderLibraryTop,
-                        objects(&rest),
-                        rest.len() as u32,
-                    )
+                (Some(selected), None) => {
+                    let rest = Self::rest(looked, selected);
+                    self.order(*player, Reason::OrderLibraryTop, objects(&rest), rest.len() as u32)
                 }
-                (Some(bottom), Some(_)) => self.order(
+                (Some(selected), Some(_)) => self.order(
                     *player,
                     Reason::OrderLibraryBottom,
-                    objects(bottom),
-                    bottom.len() as u32,
+                    objects(selected),
+                    selected.len() as u32,
                 ),
-            }),
-            ResolutionChoice::Surveil {
-                player,
-                looked,
-                graveyard,
-                ..
-            } if self.is_live(*player) => Some(match graveyard {
-                None => self.pick(
-                    *player,
-                    Reason::SurveilGraveyard,
-                    objects(looked),
-                    0,
-                    looked.len() as u32,
-                ),
-                Some(graveyard) => {
-                    let rest = Self::rest(looked, graveyard);
-                    self.order(
-                        *player,
-                        Reason::OrderLibraryTop,
-                        objects(&rest),
-                        rest.len() as u32,
-                    )
-                }
             }),
             _ => None,
         })
@@ -1340,8 +1295,7 @@ impl RulesTxn {
             | ResolutionChoice::ReorderLibraryTop { player, .. }
             | ResolutionChoice::LookChooseHand { player, .. }
             | ResolutionChoice::LookOrderBottom { player, .. }
-            | ResolutionChoice::Scry { player, .. }
-            | ResolutionChoice::Surveil { player, .. } => *player,
+            | ResolutionChoice::PartitionLibraryTop { player, .. } => *player,
             _ => return Err("not a library choice".into()),
         };
         if let ResolutionChoice::SearchEntry {
@@ -1473,80 +1427,69 @@ impl RulesTxn {
                 vec![],
                 source_block,
             ),
-            ResolutionChoice::Scry {
+            ResolutionChoice::PartitionLibraryTop {
                 looked,
-                bottom: None,
+                selected,
+                top,
                 source_block,
                 ..
-            } => self.advance_scry(frame, player, looked, chosen, None, source_block),
-            ResolutionChoice::Scry {
-                looked,
-                bottom: Some(bottom),
-                top: None,
-                source_block,
-                ..
-            } => self.advance_scry(frame, player, looked, bottom, Some(chosen), source_block),
-            ResolutionChoice::Scry {
-                looked,
-                top: Some(top),
-                source_block,
-                ..
-            } => self.commit_look(
-                frame,
-                ProposedEvent::Scry {
+            } => match (selected, top) {
+                (None, None) => self.advance_library_partition(
+                    frame,
                     player,
                     looked,
-                    top,
-                    bottom: chosen,
-                },
-                source_block,
-            ),
-            ResolutionChoice::Surveil {
-                looked,
-                graveyard: None,
-                source_block,
-                ..
-            } => self.advance_surveil(frame, player, looked, chosen, source_block),
-            ResolutionChoice::Surveil {
-                looked,
-                graveyard: Some(graveyard),
-                source_block,
-                ..
-            } => self.commit_look(
-                frame,
-                ProposedEvent::Surveil {
+                    chosen,
+                    None,
+                    source_block,
+                ),
+                (Some(selected), None) => self.advance_library_partition(
+                    frame,
                     player,
                     looked,
-                    top: chosen,
-                    graveyard,
-                },
-                source_block,
-            ),
+                    selected,
+                    Some(chosen),
+                    source_block,
+                ),
+                (Some(_), Some(top)) => {
+                    self.commit_library_partition(frame, player, looked, top, chosen, source_block)
+                }
+                (None, Some(_)) => Err("library order without a partition".into()),
+            },
             _ => Err("not a library choice".into()),
         }
     }
 
-    /// CR 701.22a: an order of one card or none needs no decision.
-    fn advance_scry(
+    fn library_partition_destination(
+        &self,
+        frame: &Resolving,
+    ) -> Result<LibraryPartitionDestination, String> {
+        match self.library_verb(frame)? {
+            (Verb::PartitionLibraryTop { destination, .. }, _) => Ok(destination),
+            _ => Err("missing library partition instruction".into()),
+        }
+    }
+
+    /// CR 701.22a, 701.25a: orders of one card or none need no decision.
+    fn advance_library_partition(
         &mut self,
         frame: Resolving,
         player: PlayerId,
         looked: Vec<ObjectId>,
-        bottom: Vec<ObjectId>,
+        selected: Vec<ObjectId>,
         top: Option<Vec<ObjectId>>,
         source_block: u32,
     ) -> Result<(), String> {
         let top = match top {
             Some(top) => top,
             None => {
-                let rest = Self::rest(&looked, &bottom);
+                let rest = Self::rest(&looked, &selected);
                 if rest.len() > 1 {
                     self.rules_mut().frame = Frame::ResolutionChoice {
                         frame,
-                        choice: ResolutionChoice::Scry {
+                        choice: ResolutionChoice::PartitionLibraryTop {
                             player,
                             looked,
-                            bottom: Some(bottom),
+                            selected: Some(selected),
                             top: None,
                             source_block,
                         },
@@ -1556,60 +1499,42 @@ impl RulesTxn {
                 rest
             }
         };
-        if bottom.len() > 1 {
+        if self.library_partition_destination(&frame)? == LibraryPartitionDestination::Bottom
+            && selected.len() > 1
+        {
             self.rules_mut().frame = Frame::ResolutionChoice {
                 frame,
-                choice: ResolutionChoice::Scry {
+                choice: ResolutionChoice::PartitionLibraryTop {
                     player,
                     looked,
-                    bottom: Some(bottom),
+                    selected: Some(selected),
                     top: Some(top),
                     source_block,
                 },
             };
             return Ok(());
         }
-        self.commit_look(
-            frame,
-            ProposedEvent::Scry {
-                player,
-                looked,
-                top,
-                bottom,
-            },
-            source_block,
-        )
+        self.commit_library_partition(frame, player, looked, top, selected, source_block)
     }
 
-    /// CR 701.25a: an order of one card or none needs no decision.
-    fn advance_surveil(
+    fn commit_library_partition(
         &mut self,
         frame: Resolving,
         player: PlayerId,
         looked: Vec<ObjectId>,
-        graveyard: Vec<ObjectId>,
+        top: Vec<ObjectId>,
+        selected: Vec<ObjectId>,
         source_block: u32,
     ) -> Result<(), String> {
-        let top = Self::rest(&looked, &graveyard);
-        if top.len() > 1 {
-            self.rules_mut().frame = Frame::ResolutionChoice {
-                frame,
-                choice: ResolutionChoice::Surveil {
-                    player,
-                    looked,
-                    graveyard: Some(graveyard),
-                    source_block,
-                },
-            };
-            return Ok(());
-        }
+        let destination = self.library_partition_destination(&frame)?;
         self.commit_look(
             frame,
-            ProposedEvent::Surveil {
+            ProposedEvent::PartitionLibraryTop {
                 player,
                 looked,
                 top,
-                graveyard,
+                selected,
+                destination,
             },
             source_block,
         )
@@ -1714,8 +1639,7 @@ impl RulesTxn {
             ResolutionChoice::ReorderLibraryTop { player, looked, .. }
             | ResolutionChoice::LookChooseHand { player, looked, .. }
             | ResolutionChoice::LookOrderBottom { player, looked, .. }
-            | ResolutionChoice::Scry { player, looked, .. }
-            | ResolutionChoice::Surveil { player, looked, .. } => {
+            | ResolutionChoice::PartitionLibraryTop { player, looked, .. } => {
                 *player == viewer && looked.contains(&object)
             }
             // The searcher still sees the found cards whose entry it decides.
@@ -1770,12 +1694,7 @@ impl RulesTxn {
                 source_block,
                 ..
             }
-            | ResolutionChoice::Scry {
-                player,
-                source_block,
-                ..
-            }
-            | ResolutionChoice::Surveil {
+            | ResolutionChoice::PartitionLibraryTop {
                 player,
                 source_block,
                 ..
@@ -1791,11 +1710,12 @@ impl RulesTxn {
             Verb::Search { player, .. }
             | Verb::ReorderLibraryTop { player, .. }
             | Verb::LookChooseHand { player, .. }
-            | Verb::Scry { player, .. }
-            | Verb::Surveil { player, .. } => match self.kernel_players(frame, player)? {
-                Players::One(player) => player,
-                _ => return Ok(false),
-            },
+            | Verb::PartitionLibraryTop { player, .. } => {
+                match self.kernel_players(frame, player)? {
+                    Players::One(player) => player,
+                    _ => return Ok(false),
+                }
+            }
             _ => return Ok(false),
         };
         if expected != player || source_block != block {
@@ -1871,38 +1791,32 @@ impl RulesTxn {
                     )?
             }
             (
-                ResolutionChoice::Scry {
+                ResolutionChoice::PartitionLibraryTop {
                     looked,
-                    bottom,
+                    selected,
                     top,
                     ..
                 },
-                Verb::Scry { amount, .. },
+                Verb::PartitionLibraryTop {
+                    amount,
+                    destination,
+                    ..
+                },
             ) => {
                 self.valid_looked(frame, player, looked, amount)?
-                    && match (bottom, top) {
+                    && match (selected, top) {
                         (None, None) => true,
-                        (Some(bottom), None) => {
-                            Self::subset(looked, bottom) && Self::rest(looked, bottom).len() > 1
+                        (Some(selected), None) => {
+                            Self::subset(looked, selected) && Self::rest(looked, selected).len() > 1
                         }
-                        (Some(bottom), Some(top)) => {
-                            bottom.len() > 1
-                                && Self::subset(looked, bottom)
-                                && Self::same_cards(&Self::rest(looked, bottom), top)
+                        (Some(selected), Some(top)) => {
+                            *destination == LibraryPartitionDestination::Bottom
+                                && selected.len() > 1
+                                && Self::subset(looked, selected)
+                                && Self::same_cards(&Self::rest(looked, selected), top)
                         }
                         (None, Some(_)) => false,
                     }
-            }
-            (
-                ResolutionChoice::Surveil {
-                    looked, graveyard, ..
-                },
-                Verb::Surveil { amount, .. },
-            ) => {
-                self.valid_looked(frame, player, looked, amount)?
-                    && graveyard.as_ref().is_none_or(|graveyard| {
-                        Self::subset(looked, graveyard) && Self::rest(looked, graveyard).len() > 1
-                    })
             }
             _ => false,
         };
@@ -1959,8 +1873,10 @@ impl RulesTxn {
                 ResolutionChoice::ReorderLibraryTop { looked, .. },
                 Verb::ReorderLibraryTop { amount, .. },
             )
-            | (ResolutionChoice::Scry { looked, .. }, Verb::Scry { amount, .. })
-            | (ResolutionChoice::Surveil { looked, .. }, Verb::Surveil { amount, .. }) => {
+            | (
+                ResolutionChoice::PartitionLibraryTop { looked, .. },
+                Verb::PartitionLibraryTop { amount, .. },
+            ) => {
                 let amount = self.kernel_amount(frame, amount)?;
                 self.library_prefix(player, &amount)? == *looked
             }

@@ -178,6 +178,7 @@ impl kir::Node {
         });
         kir::Node::Delayed {
             event,
+            capture_from: None,
             program: Box::new(body),
         }
     }
@@ -265,14 +266,31 @@ impl ActivatedAbility {
     /// exile it instead of putting it anywhere else. Activate only as a
     /// sorcery." The keyword line `block` prints it.
     pub fn unearth(block: u32, cost: ManaCost) -> Self {
+        let mut delayed = kir::Node::delayed_permanent_move(
+            block,
+            kir::DelayedEvent::NextEndStep,
+            kir::CapturedPermanentDestination::Exile,
+        );
+        let kir::Node::Delayed { capture_from, .. } = &mut delayed else {
+            unreachable!();
+        };
+        *capture_from = Some(0);
         let program = SpellProgram::instructions(SpellTiming::MainPhase).with_instructions([
+            Instruction::act(
+                kir::Verb::Move {
+                    what: kir::SetExpr::One {
+                        object: kir::Ref::Source,
+                    },
+                    to: kir::Destination::BattlefieldWithEffects {
+                        haste: true,
+                        exile_on_leave: true,
+                    },
+                },
+                block,
+            ),
             Instruction::Kernel {
                 source_block: block,
-                node: kir::Node::delayed_permanent_move(
-                    block,
-                    kir::DelayedEvent::NextEndStepAfterUnearth,
-                    kir::CapturedPermanentDestination::Exile,
-                ),
+                node: delayed,
             },
         ]);
         Self {

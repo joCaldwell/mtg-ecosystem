@@ -114,11 +114,14 @@ pub(super) fn remove(
     let ast::CostRemoveCountersCount::Amount(count) = count else {
         return Err(reject());
     };
-    if fixed_positive_amount(count)? != Quantity::from(1) {
+    let amount = fixed_positive_amount(count)?;
+    if amount != Quantity::from(1) {
         return Err(reject());
     }
     let from = bind_permanent_target(cx.program, cx.slots, from)?;
-    Ok(cx.act(Verb::RemoveLoreCounter {
+    Ok(cx.act(Verb::RemoveCounters {
         from: kir::Ref::Target { slot: from },
+        counter: kir::CounterKind::Lore,
+        amount,
     }))
 }

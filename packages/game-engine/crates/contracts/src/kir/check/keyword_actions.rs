@@ -15,12 +15,4 @@ impl Walk<'_, '_> {
             unaudited("fight participants")
         }
     }
-
-    pub(super) fn audit_keyword_player(player: &PlayerExpr, cell: Cell) -> Result<Cell, KirError> {
-        if player.is_you() {
-            Ok(cell)
-        } else {
-            unaudited("keyword action player")
-        }
-    }
 }

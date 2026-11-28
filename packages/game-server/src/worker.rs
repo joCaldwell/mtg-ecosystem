@@ -1646,7 +1646,7 @@ mod tests {
     }
     fn keep(worker: &Worker, id: u64) -> (u8, CommandEnvelope) {
         let (seat, r) = decision(worker);
-        assert!(matches!(r.reason, mtg_core::Reason::Mulligan { .. }));
+        assert!(matches!(r.reason, mtg_core::Reason::OpeningHand { .. }));
         (
             seat,
             request(

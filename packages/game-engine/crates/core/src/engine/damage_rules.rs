@@ -494,18 +494,6 @@ impl RulesTxn {
         }
     }
 
-    pub(in crate::engine) fn kernel_prevent_damage(
-        &mut self,
-        frame: Resolving,
-        prevention: &ResolvedPrevention,
-        source_block: u32,
-    ) -> Result<(), String> {
-        match self.prevention_kind(&frame, prevention)? {
-            Some(kind) => self.commit_resolved_effect(frame, kind, source_block),
-            None => self.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
-        }
-    }
-
     /// CR 615.7: committed damage reduces each shield by what it prevented;
     /// a shield reduced to 0 is used up.
     pub(super) fn consume_prevention_shields(

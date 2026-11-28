@@ -385,7 +385,7 @@ fn play(
         };
         if opening.is_none()
             && let Some(slot) = case.paired_focal
-            && matches!(request.reason, mtg_core::Reason::Mulligan { .. })
+            && matches!(request.reason, mtg_core::Reason::OpeningHand { .. })
         {
             let owner = PlayerId(((slot + case.rotation) % 4) as u8);
             opening = Some(

@@ -258,7 +258,7 @@ fn hybrid_and_phyrexian_symbols_are_announced_and_paid() {
     .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
-    let d = expect(&mut g, 0, Reason::HybridCost);
+    let d = expect(&mut g, 0, Reason::ManaCostChoices);
     let offered: Vec<_> = d.candidates.clone();
     assert_eq!(
         offered,
@@ -274,7 +274,7 @@ fn hybrid_and_phyrexian_symbols_are_announced_and_paid() {
     pick(
         &mut g,
         0,
-        Reason::HybridCost,
+        Reason::ManaCostChoices,
         &[Candidate::HybridPayment {
             payment: HybridPayment::Mana(Color::W),
         }],
@@ -300,7 +300,7 @@ fn hybrid_and_phyrexian_symbols_are_announced_and_paid() {
         pick(
             &mut g,
             0,
-            Reason::HybridCost,
+            Reason::ManaCostChoices,
             &[Candidate::HybridPayment { payment }],
         );
         let lands: &[u32] = if payment == HybridPayment::PayTwoLife {
@@ -778,7 +778,7 @@ fn corrosive_gale_announces_its_phyrexian_symbol_before_x() {
     pick(
         &mut g,
         0,
-        Reason::HybridCost,
+        Reason::ManaCostChoices,
         &[Candidate::HybridPayment {
             payment: HybridPayment::PayTwoLife,
         }],
@@ -922,14 +922,14 @@ fn corrosive_gale_survives_a_concession_during_its_announcement() {
             pick(
                 &mut g,
                 0,
-                Reason::HybridCost,
+                Reason::ManaCostChoices,
                 &[Candidate::HybridPayment {
                     payment: HybridPayment::Mana(Color::G),
                 }],
             );
             expect(&mut g, 0, Reason::AnnounceX);
         } else {
-            expect(&mut g, 0, Reason::HybridCost);
+            expect(&mut g, 0, Reason::ManaCostChoices);
         }
         finish_by_concession(&mut g);
         let entry = g.state.rules.stack.last().unwrap();
@@ -1004,7 +1004,7 @@ fn corrosive_gale_locked_after_concession_keeps_its_announcements() {
     pick(
         &mut g,
         0,
-        Reason::HybridCost,
+        Reason::ManaCostChoices,
         &[Candidate::HybridPayment {
             payment: HybridPayment::PayTwoLife,
         }],

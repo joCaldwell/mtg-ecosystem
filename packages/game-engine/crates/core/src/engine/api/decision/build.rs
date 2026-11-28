@@ -38,8 +38,7 @@ impl RulesTxn {
         if matches!(
             reason,
             Reason::LookChooseHand
-                | Reason::ScryBottom
-                | Reason::SurveilGraveyard
+                | Reason::LibraryPartition { .. }
                 | Reason::OrderLibraryTop
                 | Reason::OrderLibraryBottom
         ) {
@@ -473,7 +472,7 @@ impl RulesTxn {
         }
         self.decision(
             player,
-            Reason::HybridCost,
+            Reason::ManaCostChoices,
             candidates,
             Shape::Pick {
                 slots,

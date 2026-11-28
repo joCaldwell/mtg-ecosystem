@@ -547,17 +547,22 @@ impl RulesTxn {
         let resume = self.replacement_resume(order.resume)?;
         self.rules_mut().frame = resume.clone();
         // A departure can invalidate an accepted proposal from the original
-        // frame. Reissue that choice if one still exists. Proliferate's
-        // already-selected group replays for just its surviving members.
+        // frame. Keep accepted counter allocations for surviving members.
+        let keeps_surviving_selection = if let Frame::ResolutionChoice {
+            frame,
+            choice: ResolutionChoice::Subjects {},
+        } = &resume
+        {
+            matches!(
+                self.subject_choice_spec(frame)?.1,
+                mtg_contracts::kir::SubjectChoiceAction::AddExistingCounters { .. }
+            )
+        } else {
+            false
+        };
         if order.request.is_none()
             && let Some(input) = &order.deferred
-            && !matches!(
-                resume,
-                Frame::ResolutionChoice {
-                    choice: ResolutionChoice::Proliferate,
-                    ..
-                }
-            )
+            && !keeps_surviving_selection
             && self.frame_decision()?.is_some()
             && self.validate_pending(&input.input).is_err()
         {

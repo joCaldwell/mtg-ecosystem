@@ -395,7 +395,7 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
       namedCards += count;
     }
     if (pauseCase) {
-      check(current().decision?.reason.reason === "mulligan" && sent.size === 0, "pause_opening_withheld");
+      check(current().decision?.reason.reason === "opening_hand" && sent.size === 0, "pause_opening_withheld");
       await until(() => recordState === "interrupted" && recordPauseCode === "human_timeout", "actual_human_timeout", 35_000);
       await inspectPauseUI();
       await until(async () => {

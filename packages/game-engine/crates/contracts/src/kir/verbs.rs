@@ -35,6 +35,22 @@ pub enum CombatProhibitionScope<T> {
     CreaturesWithoutFlying {},
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceChange {
+    /// CR 701.27, 712.18: expose the other printed face on the same object.
+    OtherPrintedFace,
+    /// CR 708.8: reveal the front face of a face-down permanent.
+    RevealFront,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryPartitionDestination {
+    Bottom,
+    Graveyard,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Destination {
@@ -62,6 +78,8 @@ pub enum Destination {
         #[serde(default, skip_serializing_if = "is_false")]
         tapped: bool,
     },
+    /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
+    BattlefieldWithEffects { haste: bool, exile_on_leave: bool },
 }
 
 #[derive(
@@ -510,11 +528,6 @@ pub enum DelayedEvent {
     NextUpkeep {
         of: PlayerExpr,
     },
-    /// CR 702.84a: return the source card from its owner's graveyard to the
-    /// battlefield. That object gains haste and is exiled instead of leaving
-    /// the battlefield; the trigger exiles it at the next end step.
-    #[serde(deserialize_with = "no_operands")]
-    NextEndStepAfterUnearth,
     /// An ordinary event pattern, watched until `until` (CR 603.7c).
     Event {
         event: Box<TriggerCondition>,
@@ -566,6 +579,17 @@ pub enum BuiltinId {
 }
 
 /// One game action. A verb acts on every member of its operands as one
+/// A replacement effect installed by a resolving instruction.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReplacementRule {
+    /// CR 615.1, 615.7: prevent damage matching the given scope.
+    Damage { prevention: ResolvedPrevention },
+    /// CR 701.19: replace the next destruction with tapping, damage clearing
+    /// and removal from combat.
+    Destruction { what: SetExpr },
+}
+
 /// simultaneous event unless its rule says otherwise (CR 608.2c, 101.4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "verb", rename_all = "snake_case", deny_unknown_fields)]
@@ -589,12 +613,6 @@ pub enum Verb {
     Fight {
         first: Ref,
         second: Ref,
-    },
-    Populate {
-        player: PlayerExpr,
-    },
-    Proliferate {
-        player: PlayerExpr,
     },
     Damage {
         source: Ref,
@@ -632,9 +650,11 @@ pub enum Verb {
         counter: CounterKind,
         amount: Amount,
     },
-    /// CR 122.1, 609.3: remove one lore counter from a legal target.
-    RemoveLoreCounter {
+    /// CR 122.1, 609.3: remove up to the specified count from a legal target.
+    RemoveCounters {
         from: Ref,
+        counter: CounterKind,
+        amount: Quantity,
     },
     /// CR 111.
     CreateTokens {
@@ -719,9 +739,9 @@ pub enum Verb {
         restriction: CombatRequirement,
         until: Until,
     },
-    /// CR 615.1, 615.7, 611.2a: a resolving prevention effect.
-    PreventDamage {
-        prevention: ResolvedPrevention,
+    /// CR 614.1, 615.1, 611.2a: a resolving replacement effect.
+    InstallReplacement {
+        rule: ReplacementRule,
         until: Until,
     },
     /// CR 603.7.
@@ -746,8 +766,9 @@ pub enum Verb {
         until: Until,
     },
     /// CR 701.27.
-    Transform {
+    ChangeFace {
         what: Ref,
+        change: FaceChange,
     },
     SetDesignation {
         player: PlayerExpr,
@@ -766,22 +787,16 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "LookSelection::is_default")]
         selection: LookSelection,
     },
-    Scry {
+    /// CR 701.22a, 701.25a: privately partition a library prefix. Order
+    /// the unchosen cards on top and send the chosen cards to `destination`.
+    PartitionLibraryTop {
         player: PlayerExpr,
         amount: Amount,
-    },
-    /// CR 701.25.
-    Surveil {
-        player: PlayerExpr,
-        amount: Amount,
+        destination: LibraryPartitionDestination,
     },
     /// CR 701.24.
     Shuffle {
         player: PlayerExpr,
-    },
-    /// CR 701.19.
-    Regenerate {
-        what: SetExpr,
     },
     Builtin {
         id: BuiltinId,

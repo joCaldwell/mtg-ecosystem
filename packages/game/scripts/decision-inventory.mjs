@@ -47,7 +47,8 @@ for (const fn of ['decisionSurface', 'answerFor']) {
   const cases = dispatch?.caseBlock.clauses.map((clause) => clause.expression?.text).sort();
   if (JSON.stringify(cases) !== JSON.stringify(shapes)) throw Error('Incomplete shape dispatch in ' + fn);
 }
-if (JSON.stringify(shapes) !== JSON.stringify(answers)) throw Error('Shape and answer families differ');
+const expectedAnswers = [...new Set(shapes.map(shape => shape === 'combat_distribute' ? 'distribute' : shape))].sort();
+if (JSON.stringify(expectedAnswers) !== JSON.stringify(answers)) throw Error('Shape and answer families differ');
 const report = {
   protocol_version: schema.protocol_version,
   protocol_schema_sha256: hash(schemaBytes),

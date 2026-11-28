@@ -331,7 +331,7 @@ impl Strategy<'_> {
                 action: self.priority_with_game(o, game)?,
             })?,
             (
-                Reason::Mulligan {
+                Reason::OpeningHand {
                     mulligans_taken, ..
                 },
                 _,
@@ -387,8 +387,7 @@ impl Strategy<'_> {
                     .ok_or("no creature type offered")?;
                 d.pick_one(d.candidate(pick)?)?
             }
-            #[allow(deprecated)]
-            (Reason::AttackDestination | Reason::MyriadDefender, _) => {
+            (Reason::AttackDestination, _) => {
                 let defender = d
                     .candidates
                     .iter()
@@ -864,7 +863,7 @@ impl Strategy<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Answer::Pick { picks: vec![picks] }
             }
-            (Reason::HybridCost, Shape::Pick { slots, .. }) => {
+            (Reason::ManaCostChoices, Shape::Pick { slots, .. }) => {
                 let mut choices = std::mem::take(&mut self.memory.hybrid_choices);
                 if choices.len() != slots.len() {
                     let (definition, _) = self.top_program(v).ok_or("missing public spell")?;
@@ -1029,10 +1028,8 @@ impl Strategy<'_> {
                 | Reason::ResolveDiscard
                 | Reason::DamageEffect { .. }
                 | Reason::ChooseModes
-                | Reason::ScryBottom
-                | Reason::Populate
-                | Reason::Proliferate
-                | Reason::SurveilGraveyard,
+                | Reason::LibraryPartition { .. }
+                | Reason::ResolveEntityChoice,
                 Shape::Pick { slots, .. },
             ) => Answer::Pick {
                 picks: slots

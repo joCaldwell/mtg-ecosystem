@@ -16,18 +16,36 @@ pub(super) fn lower(
     }
     let player = PlayerExpr::you(cx.context);
     use ast::EffectVariant52Action as Action;
-    Ok(cx.act(match action {
-        Action::Investigate => Verb::CreateTokens {
+    let node = match action {
+        Action::Investigate => kir::Node::Do(Verb::CreateTokens {
             controller: player,
             count: Amount::fixed(1),
             token: kir::TokenSpec::Predefined {
                 kind: PredefinedToken::Clue,
             },
             tapped: false,
+        }),
+        Action::Populate => kir::Node::ChooseSubjects {
+            from: kir::ChoiceSubjects::Objects {
+                set: SetExpr::battlefield(Pred(vec![
+                    Atom::Type {
+                        kind: CardKind::Creature,
+                    },
+                    Atom::ControlledBy { player },
+                    Atom::Token,
+                ])),
+            },
+            action: kir::SubjectChoiceAction::CopyToken,
         },
-        Action::Populate => Verb::Populate { player },
-        Action::Proliferate => Verb::Proliferate { player },
-    }))
+        Action::Proliferate => kir::Node::ChooseSubjects {
+            from: kir::ChoiceSubjects::CounterHolders,
+            action: kir::SubjectChoiceAction::AddExistingCounters { amount: 1 },
+        },
+    };
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node,
+    })
 }
 
 pub(super) fn fight(

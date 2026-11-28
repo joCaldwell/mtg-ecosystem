@@ -732,9 +732,11 @@ impl RulesTxn {
         match proposed {
             ProposedEvent::PutCounters { object, .. }
             | ProposedEvent::PayCounterCost { object, .. }
-            | ProposedEvent::RemoveLoreCounter { object }
-            | ProposedEvent::AnnihilateCounters { object, .. }
-            | ProposedEvent::TurnFaceUp { object }
+            | ProposedEvent::RemoveCounters { object, .. }
+            | ProposedEvent::ChangeFace {
+                object,
+                change: mtg_contracts::kir::FaceChange::RevealFront,
+            }
             | ProposedEvent::Untap { object } => permanent(*object, None)?,
             _ => {}
         }
