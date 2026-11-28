@@ -56,6 +56,10 @@ const TEMPLE_GARDEN: &str = record!("f413a83d-a40d-434c-b20a-4c707c0527fa");
 const BREEDING_POOL: &str = record!("20283c4a-f1f0-42f0-bc08-6da87474426b");
 const ZUR_THE_ENCHANTER: &str = record!("d7950018-d744-48a8-81aa-0d8384703f48");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
+const EYES_OF_THE_WATCHER: &str = record!("350b3c1c-b37e-4279-9b49-0fb93c5e7e33");
+const RUNIC_SHOT: &str = record!("aa597788-4149-48b8-9f43-8c0de063eb68");
+const CALMING_VERSE: &str = record!("c70ae479-0bd1-481c-885f-16bfa096cf58");
+const KNIGHT_OF_THE_MISTS: &str = record!("e9893534-3d05-42c2-93ff-f28ffae89aa3");
 
 const SEED: [u8; 32] = [7; 32];
 
@@ -432,6 +436,15 @@ fn path_to_exile_offers_the_exiled_creatures_controller_a_basic_land() {
         optional(&mut g, 1, accept);
         if accept {
             private_to(&mut g, 1, 2);
+            let mut forged: serde_json::Value =
+                serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+            let frames = &forged["state"]["frames"];
+            let link = forged["state"]["frame"]["frame"]["procedure"]
+                .as_u64()
+                .unwrap() as usize;
+            assert_eq!(frames[link]["task"]["stage"]["stage"], "await_procedure");
+            forged["state"]["frames"][link]["task"]["path"] = serde_json::json!([255]);
+            assert!(Game::restore(g.prepared.as_ref().clone(), &forged.to_string()).is_err());
             let swamp = Driver::object(&g, 5);
             answer(&mut g, 1, Reason::SearchLibrary, &[swamp]);
         }
@@ -497,6 +510,156 @@ fn path_to_exile_choice_is_withdrawn_when_its_chooser_concedes() {
     g.concede(PlayerId(1)).unwrap();
     settle(&mut g);
     assert_eq!(shuffles(&g, 1), 0);
+}
+
+/// CR 701.22a: the paid cast trigger partitions the controller's library.
+#[test]
+fn eyes_of_the_watcher_scries_only_after_the_optional_payment() {
+    for pay in [false, true] {
+        let mut g = Game::with_trace(
+            board(&[EYES_OF_THE_WATCHER])
+                .permanent_or_hand("Eyes of the Watcher", 0, 0, false)
+                .permanent_or_hand("Lightning Bolt", 0, 0, true)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .libraries("Forest", 3)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        let first = Driver::object(&g, 5);
+        let bears = Driver::object(&g, 4);
+        Driver::cast(&mut g, CardId(1));
+        Driver::pick_object(&mut g, bears);
+        Driver::pay(&mut g, &[2]);
+        optional(&mut g, 0, pay);
+        if pay {
+            Driver::pay(&mut g, &[3]);
+            assert_eq!(next_choice(&mut g).reason, TO_BOTTOM);
+            private_to(&mut g, 0, 2);
+            answer(&mut g, 0, TO_BOTTOM, &[first]);
+        }
+        settle(&mut g);
+        let expected = if pay { [6, 7, 5] } else { [5, 6, 7] };
+        assert_eq!(library(&g, 0), expected.map(CardId));
+        assert_eq!(
+            g.state.rules.objects[&bears.card].zone,
+            Zone::Graveyard { owner: PlayerId(1) }
+        );
+    }
+}
+
+/// CR 702.33d, 701.22a: the scry is conditional on the announced kicker.
+#[test]
+fn runic_shot_scries_only_if_kicked() {
+    for kicked in [false, true] {
+        let mut g = Game::with_trace(
+            board(&[RUNIC_SHOT])
+                .permanent_or_hand("Runic Shot", 0, 0, true)
+                .permanent_or_hand("Pressure Point", 0, 0, true)
+                .permanent_or_hand("Plains", 0, 0, false)
+                .permanent_or_hand("Plains", 0, 0, false)
+                .permanent_or_hand("Plains", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .libraries("Forest", 4)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        let bears = Driver::object(&g, 6);
+        Driver::cast(&mut g, CardId(1));
+        Driver::pick_object(&mut g, bears);
+        Driver::pay(&mut g, &[2, 3]);
+        settle(&mut g);
+        assert!(g.current(bears).unwrap().tapped);
+        Driver::cast(&mut g, CardId(0));
+        let d = next_choice(&mut g);
+        assert_eq!(d.reason, Reason::AdditionalCosts);
+        let picks = if kicked { vec![0] } else { vec![] };
+        g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
+            .unwrap();
+        Driver::pick_object(&mut g, bears);
+        Driver::pay(&mut g, if kicked { &[4, 5] } else { &[4] });
+        if kicked {
+            let first = Driver::object(&g, 8);
+            answer(&mut g, 0, TO_BOTTOM, &[first]);
+        }
+        settle(&mut g);
+        let expected = if kicked { [9, 10, 8] } else { [8, 9, 10] };
+        assert_eq!(library(&g, 0), expected.map(CardId));
+        assert_eq!(
+            g.state.rules.objects[&bears.card].zone,
+            Zone::Graveyard { owner: PlayerId(1) }
+        );
+    }
+}
+
+/// CR 608.2c, 701.8a: the condition controls only the second destruction.
+#[test]
+fn calming_verse_checks_for_an_untapped_land_after_destroying_other_enchantments() {
+    for untapped in [false, true] {
+        let mut setup = board(&[CALMING_VERSE, EYES_OF_THE_WATCHER])
+            .permanent_or_hand("Calming Verse", 0, 0, true)
+            .permanent_or_hand("Eyes of the Watcher", 0, 0, false)
+            .permanent_or_hand("Eyes of the Watcher", 1, 1, false);
+        for _ in 0..(4 + usize::from(untapped)) {
+            setup = setup.permanent_or_hand("Forest", 0, 0, false);
+        }
+        let mut g = Game::with_trace(setup.prepare(), TraceMode::Detailed);
+        Driver::cast(&mut g, CardId(0));
+        Driver::pay(&mut g, &[3, 4, 5, 6]);
+        optional(&mut g, 0, false);
+        settle(&mut g);
+        assert_eq!(
+            g.state.rules.objects[&CardId(2)].zone,
+            Zone::Graveyard { owner: PlayerId(1) }
+        );
+        let own = if untapped {
+            Zone::Graveyard { owner: PlayerId(0) }
+        } else {
+            Zone::Battlefield
+        };
+        assert_eq!(g.state.rules.objects[&CardId(1)].zone, own);
+    }
+}
+
+/// CR 603.3d, 701.8a: the triggered ability targets before the payment offer.
+#[test]
+fn knight_of_the_mists_destroys_the_target_knight_if_payment_is_declined() {
+    for pay in [false, true] {
+        let mut g = Game::with_trace(
+            board(&[KNIGHT_OF_THE_MISTS])
+                .permanent_or_hand("Knight of the Mists", 0, 0, true)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        Driver::cast(&mut g, CardId(0));
+        Driver::pay(&mut g, &[1, 2, 3]);
+        let d = next_choice(&mut g);
+        assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+        let knight = Driver::object(&g, 0);
+        g.respond(
+            d.player,
+            d.id,
+            d.entity_targets(vec![TargetEntity::Object { object: knight }]),
+        )
+        .unwrap();
+        optional(&mut g, 0, pay);
+        if pay {
+            Driver::pay(&mut g, &[4]);
+        }
+        settle(&mut g);
+        let zone = if pay {
+            Zone::Battlefield
+        } else {
+            Zone::Graveyard { owner: PlayerId(0) }
+        };
+        assert_eq!(g.state.rules.objects[&knight.card].zone, zone);
+    }
 }
 
 /// Opt: "Scry 1. Draw a card." Bottoming the top card draws the next one.

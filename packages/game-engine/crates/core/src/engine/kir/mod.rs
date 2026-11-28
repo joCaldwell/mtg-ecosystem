@@ -22,7 +22,7 @@ use mtg_contracts::kir::{
 mod control;
 mod exec;
 mod object_choice;
-pub use control::{LeafProgram, Task};
+pub use control::Task;
 
 /// CR 608.2h: an upper bound on a resolution count recorded when its step
 /// was performed. Later instructions of the same program may change the
@@ -58,9 +58,9 @@ impl RulesTxn {
     pub(super) fn target_destroy_domain(
         &self,
         entry: &StackInstance,
-        instruction: &Instruction,
+        node: &Node,
     ) -> Result<Option<TargetDomain>, String> {
-        let Some((slot, ..)) = instruction.target_destroy() else {
+        let Some((slot, ..)) = node.target_destroy() else {
             return Ok(None);
         };
         Ok(self
@@ -138,9 +138,8 @@ impl RulesTxn {
         if node.verb().is_some_and(Verb::is_evaluated) {
             return self.begin_kernel_control(frame);
         }
-        // CR 608.2b, 608.2d, 701.8, 701.26: a destroy of one announced
-        // target (optionally "you may") and a tap or untap of one object
-        // route here once, by node shape, to typed executors.
+        // CR 608.2b, 608.2d, 701.8: the direct optional destruction
+        // choice retains its target and invokes the common transaction.
         match &node {
             Node::Optional { .. } => {
                 let Some((_, slot, _)) = node.optional_target_destroy() else {
@@ -148,20 +147,6 @@ impl RulesTxn {
                 };
                 return self.kernel_destroy_target(frame, slot, true, source_block);
             }
-            Node::Do(Verb::Destroy {
-                what: target_object!(slot),
-                ..
-            }) => return self.kernel_destroy_target(frame, *slot, false, source_block),
-            Node::Do(Verb::Destroy {
-                what: SetExpr::One { .. },
-                ..
-            }) => return Err("destroy of one object requires an announced target".into()),
-            Node::Do(Verb::Tap {
-                what: SetExpr::One { object },
-            }) => return self.kernel_tap_one(frame, *object, true, source_block),
-            Node::Do(Verb::Untap {
-                what: SetExpr::One { object },
-            }) => return self.kernel_tap_one(frame, *object, false, source_block),
             Node::Do(_) => {}
             _ => return self.begin_kernel_control(frame),
         }
@@ -190,38 +175,11 @@ impl RulesTxn {
         // CR 701.22-701.25: library verbs and their private choices.
         if matches!(
             verb,
-            Verb::Search { .. }
-                | Verb::Shuffle { .. }
-                | Verb::ReorderLibraryTop { .. }
-                | Verb::LookChooseHand { .. }
-                | Verb::PartitionLibraryTop { .. }
+            Verb::ReorderLibraryTop { .. } | Verb::LookChooseHand { .. }
         ) {
             return self.kernel_library(frame, verb, source_block);
         }
         match verb {
-            Verb::Destroy {
-                what: SetExpr::Targets { slots },
-                ..
-            } => {
-                let objects = self.legal_kernel_object_targets(&frame, &slots)?;
-                self.move_board_objects(
-                    frame,
-                    objects,
-                    wipes::SetMove::Destroy,
-                    source_block,
-                    false,
-                )
-            }
-            ref action @ (Verb::Tap {
-                what: SetExpr::Targets { ref slots },
-            }
-            | Verb::Untap {
-                what: SetExpr::Targets { ref slots },
-            }) => {
-                let tap = matches!(action, Verb::Tap { .. });
-                let objects = self.legal_kernel_object_targets(&frame, slots)?;
-                self.kernel_tap_objects(frame, objects, tap, source_block)
-            }
             Verb::GiveCounters {
                 player,
                 counter,
@@ -235,7 +193,6 @@ impl RulesTxn {
             Verb::Fight { first, second } => {
                 self.execute_fight(frame, &first, &second, source_block)
             }
-            Verb::Counter { what } => self.execute_counter(frame, what, source_block),
             Verb::Attach {
                 what: Ref::Source,
                 to: Ref::Target { slot: 0 },
@@ -260,20 +217,6 @@ impl RulesTxn {
                 };
                 self.finish_instruction(frame, InstructionOutcome::Effect { actual })
             }
-            Verb::ChangeFace {
-                what: Ref::Source,
-                change: mtg_contracts::kir::FaceChange::OtherPrintedFace,
-            } => self.kernel_change_source_face(frame, source_block),
-            Verb::Tap {
-                what: SetExpr::Matching { zone, filter },
-            } => self.kernel_tap_set(frame, &zone, &filter, true, source_block),
-            Verb::Untap {
-                what: SetExpr::Matching { zone, filter },
-            } => self.kernel_tap_set(frame, &zone, &filter, false, source_block),
-            Verb::Destroy {
-                what: SetExpr::Matching { zone, filter },
-                ..
-            } => self.kernel_destroy_set(frame, &zone, &filter, source_block),
             Verb::Move {
                 what: SetExpr::One {
                     object: Ref::Source,

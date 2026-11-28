@@ -68,7 +68,6 @@ impl Game {
     pub(in crate::engine) fn enter_fault(&mut self, error: RuleError) -> Advance {
         self.committed.published = None;
         self.committed.priority_cache.take();
-        self.committed.kernel_leaf = None;
         self.committed.rules_mut().frames.clear();
         self.committed.rules_mut().typed_fault = error.fault().cloned();
         let reason = String::from(error);
@@ -193,7 +192,6 @@ impl Game {
                     panic!("a transaction broke the state invariant: {violation}");
                 }
                 self.committed.published = staged.published.take();
-                self.committed.kernel_leaf = staged.kernel_leaf.take();
                 self.committed.commit_staged_state(staged);
                 self.committed.state_token = Arc::new(());
                 self.committed.priority_cache.take();
@@ -240,7 +238,6 @@ impl RulesTxn {
             state_token: self.state_token.clone(),
             priority_cache: Default::default(),
             in_rule_step: false,
-            kernel_leaf: self.kernel_leaf.clone(),
             published: None,
             actual_journal: None,
             prospective_entry: None,

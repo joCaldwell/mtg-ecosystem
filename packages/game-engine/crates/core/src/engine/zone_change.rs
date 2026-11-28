@@ -5,6 +5,7 @@
 //! 616.1g, 701.8, 701.19, 702.84a). The move records its original destination.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_contracts::kir::{Node, SetExpr, Verb};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "completion", rename_all = "snake_case", deny_unknown_fields)]
@@ -190,21 +191,21 @@ impl ZoneChangeGroup {
             GroupFinish::Instruction { frame, result } => {
                 game.validate_resolving(frame)?;
                 let entry = game.entry(frame.stack_id)?;
-                let i = game.program_for(entry)?.instructions.get(frame.cursor as usize).ok_or("missing retained instruction")?;
+                let (node, block) = game.resolving_node(frame)?;
                 let kind = match result {
-                    GroupResult::Effect => game.target_destroy_domain(entry, i)? == Some(TargetDomain::BattlefieldCreature),
-                    GroupResult::ActualEffect => game.target_destroy_domain(entry, i)? == Some(TargetDomain::BattlefieldPermanent),
-                    GroupResult::DestroySet => matches!(i, kernel!(Destroy {what: mtg_contracts::kir::SetExpr::Matching {..} | mtg_contracts::kir::SetExpr::Targets {..}, ..}) | Instruction::Kernel { node: mtg_contracts::kir::Node::RemoveTargets { removal: mtg_contracts::kir::GroupRemoval::Destroy, .. }, .. }),
-                    GroupResult::Sacrifice {player} if matches!(i, Instruction::Kernel { node: mtg_contracts::kir::Node::SacrificeForTappedReturn { .. }, .. }) => *player == entry.controller,
+                    GroupResult::Effect => game.target_destroy_domain(entry, node)? == Some(TargetDomain::BattlefieldCreature),
+                    GroupResult::ActualEffect => game.target_destroy_domain(entry, node)? == Some(TargetDomain::BattlefieldPermanent),
+                    GroupResult::DestroySet => matches!(node, Node::Do(Verb::Destroy {what: SetExpr::Matching {..} | SetExpr::Targets {..}, ..}) | Node::RemoveTargets { removal: mtg_contracts::kir::GroupRemoval::Destroy, .. }),
+                    GroupResult::Sacrifice {player} if matches!(node, Node::SacrificeForTappedReturn { .. }) => *player == entry.controller,
                     GroupResult::Sacrifice {..} => false,
                 };
-                kind && self.cause == game.instruction_cause(frame,i.source_block())? && leaves.iter().all(|e| match (i,e) {
+                kind && self.cause == game.instruction_cause(frame,block)? && leaves.iter().all(|e| match (node,e) {
                     (i,ProposedEvent::DestroyPermanent {object}) if i.target_destroy().is_some() => i.target_destroy().is_some_and(|(slot,..)| game.bound_object_target(entry,slot as usize) == Some(object) && frame.legal_targets.get(slot as usize) == Some(&true)),
                     (i,ProposedEvent::DestroyCreature {object}) if i.target_destroy().is_some() => i.target_destroy().is_some_and(|(slot,..)| entry.targets.get(slot as usize) == Some(object) && frame.legal_targets.get(slot as usize) == Some(&true)),
-                    (kernel!(Destroy {what: mtg_contracts::kir::SetExpr::Matching {..}, ..}),ProposedEvent::DestroyPermanent {..}) => true,
-                    (kernel!(Destroy {what: mtg_contracts::kir::SetExpr::Targets { slots }, ..}), ProposedEvent::DestroyPermanent {object}) => game.legal_kernel_object_targets(frame, slots).is_ok_and(|targets| targets.contains(object)),
+                    (Node::Do(Verb::Destroy {what: SetExpr::Matching {..}, ..}),ProposedEvent::DestroyPermanent {..}) => true,
+                    (Node::Do(Verb::Destroy {what: SetExpr::Targets { slots }, ..}), ProposedEvent::DestroyPermanent {object}) => game.legal_kernel_object_targets(frame, slots).is_ok_and(|targets| targets.contains(object)),
                     // CR 608.2b: a group destroys only its legal announced members.
-                    (Instruction::Kernel { node: mtg_contracts::kir::Node::RemoveTargets { removal: mtg_contracts::kir::GroupRemoval::Destroy, .. }, .. },ProposedEvent::DestroyPermanent {object}) => entry.targets.iter().zip(&frame.legal_targets).any(|(target, legal)| target == object && *legal),
+                    (Node::RemoveTargets { removal: mtg_contracts::kir::GroupRemoval::Destroy, .. },ProposedEvent::DestroyPermanent {object}) => entry.targets.iter().zip(&frame.legal_targets).any(|(target, legal)| target == object && *legal),
                     (_,ProposedEvent::Sacrifice {player,..}) => matches!(result, GroupResult::Sacrifice {player:p} if p == player),
                     _ => false,
                 })

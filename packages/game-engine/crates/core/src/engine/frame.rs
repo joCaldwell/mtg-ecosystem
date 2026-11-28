@@ -177,6 +177,15 @@ macro_rules! frame_walk {
 frame_walk!(walk, walk_damage, HeldRef);
 frame_walk!(walk_mut, walk_damage_mut, HeldMut, mut);
 
+macro_rules! procedure_link {
+    (mut $frame:ident) => {
+        $frame.procedure.as_mut()
+    };
+    ($frame:ident) => {
+        $frame.procedure.as_ref()
+    };
+}
+
 macro_rules! frame_parent {
     ($name:ident $(, $mutable:tt)?) => {
     fn $name(&$($mutable)? self) -> Option<&$($mutable)? FrameLink> {
@@ -193,7 +202,8 @@ macro_rules! frame_parent {
             Self::ZoneChangeGroup { tx } => match &$($mutable)? tx.finish {
                 GroupFinish::StateBased { resume, .. } => Some(resume),
                 GroupFinish::Kernel { resume } => Some(resume),
-                GroupFinish::Cleanup | GroupFinish::Instruction { .. } => None,
+                GroupFinish::Instruction { frame, .. } => procedure_link!($($mutable)? frame),
+                GroupFinish::Cleanup => None,
             },
             Self::CommanderReturn {
                 continuation:
@@ -218,9 +228,14 @@ macro_rules! frame_parent {
                 Some(resume) => Some(resume),
                 None => None,
             },
+            Self::ResolutionChoice { frame, .. }
+            | Self::SampleSearch { frame, .. }
+            | Self::CommanderReturn {
+                continuation: CommanderContinuation::Search { frame, .. },
+                ..
+            } => procedure_link!($($mutable)? frame),
             Self::CommanderReturn { continuation: CommanderContinuation::BoardReturn { .. }
                 | CommanderContinuation::SpellMove { .. }
-                | CommanderContinuation::Search { .. }
                 | CommanderContinuation::LookHand { .. }
                 | CommanderContinuation::Draw { .. }, .. }
 
@@ -239,8 +254,6 @@ macro_rules! frame_parent {
             | Self::StackTargets { .. }
             | Self::PlayerTargets { .. }
             | Self::SpendMana { .. }
-            | Self::ResolutionChoice { .. }
-            | Self::SampleSearch { .. }
             | Self::Attackers
             | Self::Blockers { .. }
             | Self::Damage
@@ -475,19 +488,12 @@ impl RulesTxn {
     /// Rule routines may still read the installed frame while preparing its
     /// successor. Drop abandoned branches only once that successor is installed.
     pub(crate) fn retire_returned_frames(&mut self) -> Result<(), String> {
-        let base = self
-            .kernel_leaf
-            .as_ref()
-            .map_or(0, |leaf| leaf.marker.0 + 1);
         let rules = self.rules_mut();
-        if base > rules.frames.len() {
-            return Err("invalid kernel leaf marker".into());
-        }
         let Some(top) = rules.frame.parent() else {
-            rules.frames.truncate(base);
+            rules.frames.clear();
             return Ok(());
         };
-        if top.0 < base || top.0 >= rules.frames.len() {
+        if top.0 >= rules.frames.len() {
             return Err("invalid saved frame link".into());
         }
         rules.frames.truncate(top.0 + 1);
@@ -495,31 +501,27 @@ impl RulesTxn {
             .frames
             .iter()
             .enumerate()
-            .skip(base)
-            .all(|(depth, frame)| {
-                frame.parent().map(|link| link.0) == (depth > base).then(|| depth - 1)
-            })
+            .all(|(depth, frame)| frame.parent().map(|link| link.0) == depth.checked_sub(1))
         {
             return Ok(());
         }
         let mut path = vec![top.0];
         let mut next = top;
         while let Some(parent) = rules.frames[next.0].parent() {
-            if parent.0 < base || parent.0 >= next.0 {
+            if parent.0 >= next.0 {
                 return Err("invalid saved frame ancestry".into());
             }
             path.push(parent.0);
             next = parent;
         }
         for (depth, from) in path.iter().rev().copied().enumerate() {
-            let depth = base + depth;
             rules.frames.swap(depth, from);
             if let Some(link) = rules.frames[depth].parent_mut() {
                 link.0 = depth - 1;
             }
         }
-        rules.frames.truncate(base + path.len());
-        rules.frame.parent_mut().ok_or("missing saved parent")?.0 = base + path.len() - 1;
+        rules.frames.truncate(path.len());
+        rules.frame.parent_mut().ok_or("missing saved parent")?.0 = path.len() - 1;
         Ok(())
     }
 }

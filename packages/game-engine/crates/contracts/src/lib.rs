@@ -964,16 +964,8 @@ impl Instruction {
     /// of one announced target.
     pub fn target_destroy(&self) -> Option<(u32, bool, bool, u32)> {
         let Self::Kernel { node, source_block } = self;
-        if let Some((_, slot, regeneration_forbidden)) = node.optional_target_destroy() {
-            return Some((slot, true, regeneration_forbidden, *source_block));
-        }
-        match node {
-            kir::Node::Do(kir::Verb::Destroy {
-                what: target_object!(slot),
-                regeneration_forbidden,
-            }) => Some((*slot, false, *regeneration_forbidden, *source_block)),
-            _ => None,
-        }
+        let (slot, optional, regeneration_forbidden) = node.target_destroy()?;
+        Some((slot, optional, regeneration_forbidden, *source_block))
     }
     /// CR 400.3: move the target of `slot` to `to`.
     pub fn move_target(slot: u32, to: kir::Destination, source_block: u32) -> Self {

@@ -70,17 +70,10 @@ pub(in crate::engine) enum EntryQuestion {
 pub(in crate::engine) type EntryReveals = Vec<(ObjectId, Option<ObjectId>)>;
 
 impl RulesTxn {
-    /// The admitted library verb at this frame's cursor.
+    /// The admitted library verb at the active procedure's call site.
     fn library_verb(&self, frame: &Resolving) -> Result<(Verb, u32), String> {
-        match self
-            .program_for(self.entry(frame.stack_id)?)?
-            .instructions
-            .get(frame.cursor as usize)
-        {
-            Some(Instruction::Kernel {
-                node: Node::Do(verb),
-                source_block,
-            }) => Ok((verb.clone(), *source_block)),
+        match self.resolving_node(frame)? {
+            (Node::Do(verb), block) => Ok((verb.clone(), block)),
             _ => Err("missing library instruction".into()),
         }
     }

@@ -1143,6 +1143,31 @@ fn tap_and_untap_check_the_same_live_permanent_operand() {
 }
 
 #[test]
+fn event_stack_counter_requires_no_announced_targets() {
+    let event = TriggerCondition::on(EventPattern::BecomesTarget {
+        object: Pred::source(),
+        by: PlayerExpr::EachOpponent,
+        kind: TargetingKind::SpellOrAbility,
+    });
+    let env = Env {
+        context: Context::Triggered,
+        event: Some(&event),
+        ..spell(&[])
+    };
+    let counter = Node::Do(Verb::Counter {
+        what: Ref::EventStackObject,
+    });
+    assert!(check(&Node::Seq(vec![counter.clone()]), &env).is_ok());
+
+    let node = Node::Seq(vec![counter, gain(PlayerExpr::target(0), Amount::fixed(1))]);
+    let targets = player_target();
+    assert!(matches!(
+        check(&node, &Env { targets: &targets, ..env }),
+        Err(KirError::Unaudited(reason)) if reason == "event stack counter with announced targets"
+    ));
+}
+
+#[test]
 fn damage_recipients_read_only_a_step_results_player() {
     // CR 120.1, 608.2c: a step's acting player can be dealt damage; its
     // amount or object set names no recipient, so the check rejects them

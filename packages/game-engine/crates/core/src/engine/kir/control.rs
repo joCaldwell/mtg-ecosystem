@@ -12,6 +12,7 @@
 use super::*;
 use mtg_contracts::kir::{Cmp, Cond, CreatureType, Domain, Payment, Resolved};
 mod evaluated;
+mod procedure;
 use evaluated::{StepProgress, StepResults};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,7 +29,7 @@ enum Binding {
 enum Stage {
     #[default]
     Run,
-    Leaf,
+    AwaitProcedure,
     Complete {
         outcomes: Vec<InstructionOutcome>,
         results: StepResults,
@@ -142,10 +143,6 @@ impl Task {
         }
     }
 
-    pub(in crate::engine) fn is_leaf(&self) -> bool {
-        self.stage == Stage::Leaf
-    }
-
     pub(in crate::engine) fn candidate(&self) -> Option<ObjectId> {
         if let Stage::Ask(AskKind::Pick { remaining, .. }) = &self.stage {
             remaining.last().copied()
@@ -162,7 +159,7 @@ impl Task {
                 controller,
                 ..
             }) => remaining.first().map(|(owner, _)| *owner).or(controller),
-            Stage::Run | Stage::Leaf | Stage::Complete { .. } | Stage::Step(_) => None,
+            Stage::Run | Stage::AwaitProcedure | Stage::Complete { .. } | Stage::Step(_) => None,
             Stage::Ask(AskKind::Optional { chooser })
             | Stage::Ask(AskKind::CreatureType { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. }) => Some(chooser),
@@ -220,7 +217,7 @@ impl RulesTxn {
     fn node_at(&self, task: &Task) -> Result<(&Node, u32), String> {
         let frame = self.kernel_root()?;
         let Some(Instruction::Kernel { node, source_block }) = self
-            .original_program_for(self.entry(frame.stack_id)?)?
+            .program_for(self.entry(frame.stack_id)?)?
             .instructions
             .get(frame.cursor as usize)
         else {
@@ -253,6 +250,56 @@ impl RulesTxn {
             .ok_or("invalid kernel continuation address")?;
         }
         Ok((node, *source_block))
+    }
+
+    /// Read the original checked node at a procedure's call site.
+    pub(in crate::engine) fn resolving_node(
+        &self,
+        frame: &Resolving,
+    ) -> Result<(&Node, u32), String> {
+        if let Some(link) = frame.procedure {
+            return self.node_at(self.procedure_task(link)?);
+        }
+        let instruction = self
+            .program_for(self.entry(frame.stack_id)?)?
+            .instructions
+            .get(frame.cursor as usize)
+            .ok_or("missing resolving instruction")?;
+        let Instruction::Kernel { node, source_block } = instruction;
+        Ok((node, *source_block))
+    }
+
+    fn procedure_task(&self, link: FrameLink) -> Result<&Task, String> {
+        match self.saved_frame(link)? {
+            Frame::Kernel { task } if task.stage == Stage::AwaitProcedure => Ok(task),
+            _ => Err("missing evaluated procedure owner".into()),
+        }
+    }
+
+    pub(in crate::engine) fn validate_procedure_owner(
+        &self,
+        frame: &Resolving,
+    ) -> Result<(), String> {
+        let link = frame.procedure.ok_or("missing procedure link")?;
+        self.procedure_task(link)?;
+        let root = self.kernel_root()?;
+        if frame.stack_id != root.stack_id
+            || frame.cursor != root.cursor
+            || frame.legal_targets != root.legal_targets
+            || frame.outcomes != root.outcomes
+            || frame.condition_check != root.condition_check
+        {
+            return Err("snapshot procedure invocation invariant".into());
+        }
+        Ok(())
+    }
+
+    pub(in crate::engine) fn active_kernel_node(&self) -> Result<(&Resolving, &Node, u32), String> {
+        let Frame::Kernel { task } = &self.state.rules.frame else {
+            return Err("missing active kernel task".into());
+        };
+        let (node, block) = self.node_at(task)?;
+        Ok((self.kernel_root()?, node, block))
     }
 
     fn control_objects(&self, task: &Task, set: &SetExpr) -> Result<Vec<ObjectId>, String> {
@@ -749,7 +796,11 @@ impl RulesTxn {
                 }
                 Ok(())
             }
-            (Stage::Leaf, Node::Do(verb)) if !verb.is_evaluated() => Ok(()),
+            (Stage::AwaitProcedure, Node::Do(verb))
+                if depth < self.state.rules.frames.len() && self.procedure_child(depth, verb) =>
+            {
+                Ok(())
+            }
             (Stage::Run, _) => Ok(()),
             // The saved chooser is the one the admitted node names.
             (Stage::Ask(AskKind::Optional { chooser }), Node::Optional { chooser: named, .. }) => {
@@ -1017,7 +1068,7 @@ impl RulesTxn {
                     self.choose_next(task, var, player, remaining, selected, minimum, maximum)?;
                 }
                 Stage::Run
-                | Stage::Leaf
+                | Stage::AwaitProcedure
                 | Stage::Step(_)
                 | Stage::Complete { .. }
                 | Stage::Ask(AskKind::CreatureType { .. })
@@ -1216,7 +1267,7 @@ impl RulesTxn {
             Node::Do(verb) if verb.is_evaluated() => {
                 self.evaluate_step(task, verb, block)?;
             }
-            Node::Do(_) => self.begin_kernel_leaf(task)?,
+            Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
             Node::Reflexive { payment, .. } => {
                 let player = self.entry(self.kernel_root()?.stack_id)?.controller;
                 if self.is_live(player) {
@@ -1248,12 +1299,6 @@ impl RulesTxn {
     ///   does not make a draw impossible (CR 121.3, 608.2d).
     /// * Mill: a live player whose library holds the whole amount (CR 701.17b).
     fn performable(&self, task: &Task, node: &Node) -> Result<bool, String> {
-        let present = |set: &SetExpr, wanted: &dyn Fn(&Object) -> bool| -> Result<bool, String> {
-            Ok(self.control_objects(task, set)?.into_iter().any(|id| {
-                self.current(id)
-                    .is_ok_and(|object| object.present_on_battlefield() && wanted(object))
-            }))
-        };
         Ok(match node {
             Node::Seq(nodes) => {
                 for node in nodes {
@@ -1269,13 +1314,6 @@ impl RulesTxn {
                 what: SetExpr::LiveResult { .. },
                 ..
             }) => false,
-            Node::Do(Verb::Tap { what }) => present(what, &|o| !o.tapped)?,
-            Node::Do(Verb::Untap { what }) => present(what, &|o| o.tapped)?,
-            // CR 701.27c-f: the source can still turn over.
-            Node::Do(Verb::ChangeFace {
-                what: Ref::Source,
-                change: mtg_contracts::kir::FaceChange::OtherPrintedFace,
-            }) => self.source_transformable(self.entry(self.kernel_root()?.stack_id)?)?,
             Node::Do(verb) if verb.is_evaluated() => self.evaluated_performable(task, verb)?,
             // Composition admits optional bodies of the verbs above only
             // (`compose::control::decided`); nested control decides its own
@@ -1391,108 +1429,6 @@ impl RulesTxn {
                 maximum,
             });
             self.install_kernel(task);
-        }
-        Ok(())
-    }
-}
-
-/// While a leaf is executing, ordinary verb executors see that leaf at the
-/// root instruction's cursor. The executable program is always derived from
-/// the admitted catalog. Only the marker and its address enter the snapshot.
-pub struct LeafProgram {
-    pub(in crate::engine) marker: FrameLink,
-    pub(in crate::engine) invocation: StackId,
-    pub(in crate::engine) program: SpellProgram,
-}
-
-impl RulesTxn {
-    fn begin_kernel_leaf(&mut self, mut task: Task) -> Result<(), String> {
-        task.stage = Stage::Leaf;
-        self.save_frame(Frame::Kernel {
-            task: Box::new(task),
-        });
-        self.rebuild_kernel_leaf()?;
-        self.rules_mut().frame = Frame::Resolve {
-            frame: self.kernel_root()?.clone(),
-        };
-        Ok(())
-    }
-
-    pub(in crate::engine) fn rebuild_kernel_leaf(&mut self) -> Result<(), String> {
-        let Some((index, task)) = self
-            .state
-            .rules
-            .frames
-            .iter()
-            .enumerate()
-            .find_map(|(i, f)| match f {
-                Frame::Kernel { task } if task.is_leaf() => Some((i, task)),
-                _ => None,
-            })
-        else {
-            self.kernel_leaf = None;
-            return Ok(());
-        };
-        let (node, source_block) = self.node_at(task)?;
-        if !matches!(node, Node::Do(_)) {
-            return Err("kernel leaf must be a verb".into());
-        }
-        let frame = self.kernel_root()?;
-        let mut program = self
-            .original_program_for(self.entry(frame.stack_id)?)?
-            .clone();
-        program.instructions[frame.cursor as usize] = Instruction::Kernel {
-            node: node.clone(),
-            source_block,
-        };
-        self.kernel_leaf = Some(Arc::new(LeafProgram {
-            marker: FrameLink(index),
-            invocation: frame.stack_id,
-            program,
-        }));
-        Ok(())
-    }
-
-    pub(in crate::engine) fn resume_finished_kernel_leaf(&mut self) -> Result<(), String> {
-        let Some(leaf) = &self.kernel_leaf else {
-            return Ok(());
-        };
-        let marker = leaf.marker;
-        let root = self.kernel_root()?;
-        if matches!(&self.state.rules.frame, Frame::Resolve {frame} if frame.stack_id == root.stack_id && frame.cursor > root.cursor)
-        {
-            let Frame::Kernel { task } = self.saved_frame(marker)? else {
-                return Err("missing kernel leaf marker".into());
-            };
-            let resume = task.resume;
-            let cursor = root.cursor;
-            let Frame::Resolve { mut frame } = self.working_frame() else {
-                return Err("missing completed kernel leaf".into());
-            };
-            if frame.cursor.checked_sub(1) != Some(cursor)
-                || frame.outcomes.len() != frame.cursor as usize
-            {
-                return Err("invalid kernel leaf completion".into());
-            }
-            let outcome = frame.outcomes.pop().ok_or("missing kernel leaf outcome")?;
-            frame.cursor = cursor;
-            self.kernel_results()?.push(outcome);
-            // Carry the native executor's updated facts and progress back to
-            // the invocation. Only the outer instruction advances this cursor.
-            let Some(Frame::Resolve { frame: root }) = self.rules_mut().frames.first_mut() else {
-                return Err("missing kernel invocation".into());
-            };
-            *root = frame;
-            self.kernel_leaf = None;
-            self.return_kernel(resume)?;
-        } else if !self
-            .state
-            .rules
-            .frame
-            .holds(&self.state.rules.frames, root.stack_id)
-        {
-            // Departure can cancel the invocation and its remaining instructions.
-            self.kernel_leaf = None;
         }
         Ok(())
     }

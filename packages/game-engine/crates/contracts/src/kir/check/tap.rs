@@ -20,7 +20,6 @@ impl Walk<'_, '_> {
     /// either status change. A targeted-player filter uses the shared
     /// status executor’s live query for that player’s creatures.
     pub(super) fn check_tap_status(&self, what: &SetExpr) -> Result<(), KirError> {
-        TAP_STATUS_SUBJECTS.check_class(OperandClass::set(what))?;
         match what {
             SetExpr::One {
                 object: Ref::Source,

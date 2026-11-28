@@ -62,7 +62,7 @@ impl Game {
         {
             return Err("snapshot version/build/catalog/profile/hash mismatch".into());
         }
-        let mut game = RulesTxn {
+        let game = RulesTxn {
             opening_library_sizes: prepared.config.initial_library_sizes(),
             definition_index: RulesTxn::definition_index(&prepared.catalog, &s.state.rules.cards),
             prepared: Arc::new(prepared),
@@ -74,7 +74,6 @@ impl Game {
             state_token: Arc::new(()),
             priority_cache: Default::default(),
             in_rule_step: false,
-            kernel_leaf: None,
             published: None,
             actual_journal: None,
             prospective_entry: None,
@@ -82,7 +81,6 @@ impl Game {
             quantity_log: vec![],
         };
         game.validate_stack_links()?;
-        game.rebuild_kernel_leaf()?;
         game.validate_state()?;
         Ok((Self::from_initial(game), s.state_sha256))
     }

@@ -239,7 +239,7 @@ impl Walk<'_, '_> {
                 // ("that creature"), bound to the exact declared incarnation.
                 SetExpr::One {
                     object: Ref::EventObject { .. },
-                } if !self.plain_leaf => Ok(Tiers::EXECUTES),
+                } => Ok(Tiers::EXECUTES),
                 SetExpr::One {
                     object: Ref::Target { slot },
                 } => match self.domain(*slot)? {
@@ -304,7 +304,7 @@ impl Walk<'_, '_> {
                     // bound to the exact declared incarnation.
                     SetExpr::One {
                         object: Ref::EventObject { .. },
-                    } if !self.plain_leaf => Ok(Tiers::EXECUTES),
+                    } => Ok(Tiers::EXECUTES),
                     SetExpr::One {
                         object: Ref::Target { slot },
                     } if self.creature_target(*slot)? => Ok(Tiers::EXECUTES),

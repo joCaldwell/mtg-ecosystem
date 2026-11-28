@@ -8,7 +8,11 @@ impl Walk<'_, '_> {
         // CR 702.21a, 603.2: a targeting trigger counters the stack object
         // its event names; it announces no target.
         if *what == Ref::EventStackObject && self.targeting_event() {
-            return Ok(());
+            return if self.env.targets.is_empty() {
+                Ok(())
+            } else {
+                unaudited("event stack counter with announced targets")
+            };
         }
         if self.env.targets.len() == 1
             && *what == (Ref::Target { slot: 0 })

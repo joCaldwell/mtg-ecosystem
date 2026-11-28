@@ -32,7 +32,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "6328c25eaafcec0e6d6f36238100c982dc726339c48d749e0ce67d1126bf0f0c",
+    "e6e1b5e77a536cd5d3c826845f3ff41f70c5a275a2af349207738102b1a6685a",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1566,6 +1566,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain([
             zone_change_group_shape(),
             suspended_random_selection_shape(),
+            suspended_evaluated_procedure_shape(),
             trigger_event_binding_shape(),
         ])
         .chain([{
@@ -1719,6 +1720,24 @@ fn suspended_random_selection_shape() -> String {
     let decoded: Frame = serde_json::from_value(frame.clone()).unwrap();
     assert_eq!(frame, serde_json::to_value(decoded).unwrap());
     sample["state"]["frame"] = frame;
+    serde_json::to_string(&sample).unwrap()
+}
+
+/// A native procedure continues the checked step in its parent frame.
+/// Whole-card witnesses exercise the same link in valid snapshots.
+fn suspended_evaluated_procedure_shape() -> String {
+    let mut sample: Value = serde_json::from_str(&suspended_random_selection_shape()).unwrap();
+    let mut task = serde_json::to_value(&mid_resolution().state.rules.frame).unwrap();
+    task["task"]["stage"] = serde_json::json!({"stage": "await_procedure"});
+    let parent: Frame = serde_json::from_value(task.clone()).unwrap();
+    assert_eq!(task, serde_json::to_value(parent).unwrap());
+    let frames = sample["state"]["frames"].as_array_mut().unwrap();
+    let link = FrameLink(frames.len());
+    frames.push(task);
+    let frame = &mut sample["state"]["frame"];
+    frame["frame"]["procedure"] = serde_json::to_value(link).unwrap();
+    let child: Frame = serde_json::from_value(frame.clone()).unwrap();
+    assert_eq!(*frame, serde_json::to_value(child).unwrap());
     serde_json::to_string(&sample).unwrap()
 }
 

@@ -287,6 +287,23 @@ impl Node {
         }
     }
 
+    /// The announced slot, optionality and regeneration rule of a destroy.
+    pub fn target_destroy(&self) -> Option<(u32, bool, bool)> {
+        if let Some((_, slot, regeneration_forbidden)) = self.optional_target_destroy() {
+            return Some((slot, true, regeneration_forbidden));
+        }
+        match self {
+            Self::Do(Verb::Destroy {
+                what:
+                    SetExpr::One {
+                        object: Ref::Target { slot },
+                    },
+                regeneration_forbidden,
+            }) => Some((*slot, false, *regeneration_forbidden)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn uses_continuation(&self) -> bool {
         match self {
             Self::Seq(_) => true,
