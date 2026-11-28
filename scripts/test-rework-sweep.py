@@ -96,6 +96,8 @@ class SweepTests(unittest.TestCase):
             ('source.layout:layout_class', {'spans:block has no recorded source tokens'}, 'resolve'),
             ('cell:unsupported', {'resolution:incomplete-without-enumerated-residual'}, 'resolve'),
             ('composition:kernel_cell_is_not_audited_test', set(), 'check'),
+            ('composition:unsupported_kernel_operation_test', set(), 'check'),
+            ('compose.control:kir_unsupported_kernel_operation_test', set(), 'check'),
             ('ref:attached-to:triggered', set(), 'elaborate'),
             ('compose.effects:a_printed_number_is_absent_from_the_ast', set(), 'elaborate'),
             ('resolve:unbound', set(), 'resolve'),
