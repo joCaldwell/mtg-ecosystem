@@ -552,6 +552,24 @@ const EVALUATED_PLAYERS: &[&str] = &[
     "owner",
 ];
 const TARGET_PLAYERS: &[&str] = &["target-opponent", "target-player"];
+/// Roots the instruction and binding paths a reference names at `at`.
+fn reroot(value: &mut Value, at: &str) {
+    match value {
+        Value::Object(fields) => {
+            for (key, value) in fields.iter_mut() {
+                match value {
+                    Value::String(inner) if matches!(key.as_str(), "id" | "step") => {
+                        *inner = format!("{at}{inner}");
+                    }
+                    _ => reroot(value, at),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| reroot(item, at)),
+        _ => {}
+    }
+}
+
 /// A quoted ability a static grants.
 static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/abilities/\d+/ability$").unwrap());
 /// The kinds of an ability block.
@@ -1136,9 +1154,9 @@ impl Walker<'_> {
             entry.as_object_mut().map(|e| e.remove("path"));
             // The ability's own paths, in its references and scopes, are
             // paths of the granting block.
-            for key in ["id", "step"] {
-                if let Some(at) = entry["ref"][key].as_str() {
-                    entry["ref"][key] = json!(format!("{path}{at}"));
+            for part in ["ref", "derived"] {
+                if let Some(value) = entry.get_mut(part) {
+                    reroot(value, path);
                 }
             }
             if let Some(at) = entry["scope"].as_str() {
@@ -1229,9 +1247,12 @@ impl Walker<'_> {
                 if YOUR.contains(&(field, word.as_str())) {
                     let you = controller(you)?;
                     self.push(path.to_owned(), json!({"ref": you}));
-                } else if field == "owner" && word == "its-owner" && path.ends_with("/to/owner") {
+                } else if field == "owner"
+                    && word == "its-owner"
+                    && (path.ends_with("/to/owner") || path.ends_with("/library/owner"))
+                {
                     // The library or hand of the moved object's owner.
-                } else if field == "to" && word == "owner" {
+                } else if matches!(field, "to" | "controller") && word == "owner" {
                     // The moved object's owner, accounted with its step.
                 } else if let Some(relation) = DERIVED_PLAYERS
                     .iter()
@@ -1657,18 +1678,22 @@ impl Walker<'_> {
             };
             self.walk(child, &format!("{path}/{}", esc(key)), Some(key), you)?;
         }
-        // CR 400.3: "its owner's hand" names the owner of the moved object.
-        if field != Some("to") && node.str("to") == Some("owner") {
+        // CR 400.3: "its owner's hand" names the owner of the moved object;
+        // CR 110.2a: so does "under its owner's control".
+        for key in ["to", "controller"] {
+            if field == Some(key) || node.str(key) != Some("owner") {
+                continue;
+            }
             let what = format!("{path}/what");
             let of = match self.out.iter().rev().find(|(at, _)| *at == what) {
                 Some((_, entry)) if entry.get("ref").is_some() => entry["ref"].clone(),
                 Some((_, entry)) if entry.get("evaluated").is_some() => {
                     json!({"ref": "step-result", "step": what, "role": "selection"})
                 }
-                _ => return Err(no("to:owner-of")),
+                _ => return Err(no(&format!("{key}:owner-of"))),
             };
             self.push(
-                format!("{path}/to"),
+                format!("{path}/{key}"),
                 json!({"derived": {"relation": "owner", "of": of}}),
             );
         }
@@ -2528,7 +2553,7 @@ const VALUES: &[(&str, &[&str])] = &[
     ("conditionPosition", &["after"]),
     ("constraint", &["shared-value"]),
     ("control", &["not-you", "opponent", "you"]),
-    ("controller", &["you"]),
+    ("controller", &["owner", "you"]),
     (
         "cost",
         &[
