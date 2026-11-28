@@ -141,7 +141,7 @@ impl RulesTxn {
                     {
                         continue;
                     }
-                    match &ability.production {
+                    match self.active_mana_production(player, &ability.production)? {
                         ManaProduction::Fixed { symbols } => options
                             .push(symbols.iter().map(|&color| (color, one.clone())).collect()),
                         ManaProduction::Bundles { options: bundles } => options.extend(
@@ -154,8 +154,8 @@ impl RulesTxn {
                         // This solver uses independent static source bundles. A
                         // counted activation needs the board after earlier taps.
                         ManaProduction::Counted { .. } => {}
-                        ManaProduction::ChooseDevotion {} => {
-                            for color in self.mana_colors(player, &ability.production)? {
+                        production @ ManaProduction::ChooseDevotion {} => {
+                            for color in self.mana_colors(player, production)? {
                                 let amount = self.devotion(player, &[color])?;
                                 if amount > Quantity::zero() {
                                     options.push(vec![(color, amount)]);

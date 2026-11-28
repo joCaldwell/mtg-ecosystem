@@ -480,7 +480,7 @@ impl RulesTxn {
     }
     /// CR 614.15, 605.3b: read the current state after paying costs. CR 106.7
     /// also uses this selection when asking what a land could produce now.
-    fn active_mana_production<'a>(
+    pub(super) fn active_mana_production<'a>(
         &self,
         player: PlayerId,
         production: &'a ManaProduction,
@@ -507,6 +507,7 @@ impl RulesTxn {
                 form.passes(&[u32::try_from(count).map_err(|_| "mana count exceeds object limit")?])
             }
             Test::LandPlayedThisTurn => {
+                // CR 305.3: only the active player can play a land.
                 let turn = &self.state.rules.turn;
                 self.state.rules.active == Some(player) && turn.lands_played > 0
             }

@@ -17,7 +17,7 @@ const RAUCOUS: &str = record!("5be6f245-31cf-4294-ace0-ca6ce3463fed");
 const ILYSIAN: &str = record!("5f2be3c2-060a-43e1-b63b-9cd3c78ffcb0");
 const RIVER: &str = record!("8a83d284-75a0-4901-b7d9-c4b7586ee327");
 
-fn board(record: &str) -> Board {
+fn board(record: &str, controller: u8) -> Board {
     let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, record);
     let CompileResult::Lowered { definition } = result else {
         panic!("complete conditional production rejected: {result:?}");
@@ -30,7 +30,7 @@ fn board(record: &str) -> Board {
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "conditional-mana-witness")
         .step(TurnStep::PrecombatMain)
-        .permanent_or_hand(&name, 0, 0, false)
+        .permanent_or_hand(&name, 0, controller, false)
 }
 
 fn make_game(board: Board) -> Game {
@@ -77,7 +77,7 @@ fn produced(game: &mut Game, color: Color, amount: i64) {
 fn conditional_mana_counts_the_source_and_excludes_opponents_creatures() {
     for (helper_controller, expected) in [(0, 2), (1, 1)] {
         let mut game = make_game(
-            board(LEAFKIN)
+            board(LEAFKIN, 0)
                 .permanent_or_hand("Grizzly Bears", 0, 0, false)
                 .permanent_or_hand("Grizzly Bears", 0, 0, false)
                 .permanent_or_hand("Grizzly Bears", 0, helper_controller, false),
@@ -92,7 +92,7 @@ fn conditional_mana_tests_live_controlled_power_in_both_output_shapes() {
     for (record, expected_color) in [(RAUCOUS, Color::G), (ILYSIAN, Color::B)] {
         for (controller, expected) in [(0, 2), (1, 1)] {
             let mut game = make_game(
-                board(record)
+                board(record, 0)
                     .permanent_or_hand("Colossal Dreadmaw", 0, controller, false)
                     .permanent_or_hand("Grizzly Bears", 0, 0, false),
             );
@@ -114,7 +114,7 @@ fn conditional_mana_checks_land_play_for_production_and_could_produce() {
     for (play, expected_color) in [(false, Color::U), (true, Color::B)] {
         for through_pool in [false, true] {
             let mut game = make_game(
-                board(RIVER)
+                board(RIVER, 0)
                     .permanent_or_hand("Forest", 0, 0, true)
                     .permanent_or_hand("Reflecting Pool", 0, 0, false),
             );
@@ -134,4 +134,18 @@ fn conditional_mana_checks_land_play_for_production_and_could_produce() {
             produced(&mut game, expected_color, 1);
         }
     }
+}
+
+#[test]
+fn conditional_mana_ignores_land_plays_of_the_other_player_for_exotic_orchard() {
+    let mut game = make_game(
+        board(RIVER, 1)
+            .permanent_or_hand("Forest", 0, 0, true)
+            .permanent_or_hand("Exotic Orchard", 0, 0, false),
+    );
+    let forest = Driver::object(&game, 1);
+    Driver::action(&mut game, Action::PlayLand { object: forest });
+    activate(&mut game, 2);
+    choose_color(&mut game, &[Color::U], Color::U);
+    produced(&mut game, Color::U, 1);
 }
