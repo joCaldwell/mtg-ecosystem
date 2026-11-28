@@ -162,11 +162,13 @@ enum Block {
     },
 }
 
+/// CR 107.7, 606.4: the loyalty symbol. Its amount is a number or "x"
+/// ([-X]); the loyalty lowerer decides which it admits.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LoyaltyCost {
     sign: i64,
-    amount: i64,
+    amount: serde_json::Value,
 }
 
 /// One printed sentence: either the shared typed mirror or step-table rows.
@@ -258,7 +260,8 @@ pub(crate) fn decode_sentence(raw: &serde_json::Value) -> Result<Sentence, Failu
             "per-player choice for listed permanent types needs APNAP selection and complement",
         ));
     }
-    serde_json::from_value(control::counted_instruction(raw)).map_err(|e| mirror_gap(raw, &e))
+    serde_json::from_value(control::counted_instruction(raw))
+        .map_err(|e| unsupported("compose.step", e.to_string()))
 }
 
 /// A reviewed trigger lowers typed sentences only. A sentence of step table
@@ -268,63 +271,19 @@ fn reviewed_sentence(part: Part) -> Result<Sentence, Failure> {
     let table = || unsupported("compose.step", "step table rows require a table event");
     match part {
         Part::Typed(sentence) => Ok(sentence),
-        Part::Table(steps) => {
-            serde_json::from_value(serde_json::json!({ "steps": steps })).map_err(|_| table())
-        }
+        // A row the step tables claim but no typed step holds stays a
+        // table row.
+        Part::Table(steps) => serde_json::from_value(serde_json::json!({ "steps": steps }))
+            .ok()
+            .filter(|sentence: &Sentence| {
+                !sentence
+                    .steps
+                    .iter()
+                    .any(|step| matches!(step, Step::Unlowered { .. }))
+            })
+            .ok_or_else(table),
         Part::Revealed(_) | Part::Reflexive(..) | Part::Departure(_) => Err(table()),
     }
-}
-
-/// The complete typed AST (`crate::ast`) has already decoded this sentence;
-/// the lowerer's narrower mirror does not hold one of its shapes. Name the
-/// step verb (or the sentence) instead of an untagged-enum serde message.
-fn mirror_gap(sentence: &serde_json::Value, error: &serde_json::Error) -> Failure {
-    if !opaque(error) {
-        return unsupported("compose.step", error.to_string());
-    }
-    let step = sentence["steps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|step| serde_json::from_value::<Step>((*step).clone()).is_err());
-    match step.and_then(|s| s["effect"].as_str()) {
-        Some(effect) => unsupported(
-            "compose.step",
-            format!("{effect} shape outside the lowering mirror"),
-        ),
-        None => unsupported("compose.step", "sentence shape outside the lowering mirror"),
-    }
-}
-
-/// A serde failure that names no shape: an untagged-enum mismatch, a field
-/// the mirror requires in another variant, or an operand the mirror types
-/// differently (a map where it reads a string, a string where it reads a
-/// counter).
-fn opaque(error: &serde_json::Error) -> bool {
-    opaque_message(&error.to_string())
-}
-
-fn opaque_message(message: &str) -> bool {
-    message.contains("untagged enum")
-        || message.starts_with("missing field")
-        || message.starts_with("invalid type")
-}
-
-/// The block decoded as the complete typed AST but not as the lowering
-/// mirror: name its kind and discriminant (CR 113.1 ability kinds).
-fn block_mirror_gap(raw: &str, error: &serde_json::Error) -> Failure {
-    if !opaque(error) {
-        return unsupported("compose.block", error.to_string());
-    }
-    let block: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
-    let tag = ["/effect/static", "/trigger/trigger", "/kind"]
-        .iter()
-        .find_map(|p| block.pointer(p).and_then(|v| v.as_str()))
-        .unwrap_or("block");
-    unsupported(
-        "compose.block",
-        format!("{tag} shape outside the lowering mirror"),
-    )
 }
 
 /// Sentence conditions have no block table row; the shared step lowerer
@@ -643,6 +602,10 @@ fn trigger_event(
     let narrow_condition = condition
         .map(|c| serde_json::from_value::<SourceCondition>(c.clone()))
         .transpose();
+    // A trigger the mirror does not hold takes no reviewed route: only the
+    // general event table may hold it, and otherwise the trigger lowerer
+    // rejects it by name.
+    let unlowered = matches!(narrow, Ok(SourceTrigger::Unlowered { .. }));
     let table = narrow.as_ref().ok().and_then(|t| events::lower(card, t));
     if let [Part::Typed(sentence)] = parts.as_slice()
         && let Some(ability) = events::object_effect(card, raw, condition, sentence, block)?
@@ -663,6 +626,7 @@ fn trigger_event(
         });
     if table.is_none()
         && reviewed_effects
+        && !unlowered
         && let (Ok(t), Ok(c)) = (&narrow, &narrow_condition)
     {
         let typed: Vec<Sentence> = parts
@@ -679,6 +643,7 @@ fn trigger_event(
     // ability without it, then add the audited clause.
     if table.is_none()
         && reviewed_effects
+        && !unlowered
         && let (Ok(t), Some(raw_condition)) = (&narrow, condition)
         && reviewed
             .as_ref()
@@ -714,16 +679,19 @@ fn trigger_event(
         (None, _) => match events::general(card, raw)? {
             Some(event) => event,
             None => {
+                // The reviewed lowerer's rejection names the event; without
+                // one, no event table holds this trigger for these effects.
+                if let Ok(t @ SourceTrigger::Unlowered { .. }) = &narrow
+                    && let Err(failure) = lower_trigger(t, &[], None, block, names_source)
+                {
+                    return Err(failure);
+                }
                 return Err(reviewed.unwrap_or_else(|| {
-                    let error = narrow
-                        .err()
-                        .or_else(|| narrow_condition.err())
-                        .map(|e| e.to_string())
-                        .unwrap_or_default();
-                    if opaque_message(&error) {
-                        unsupported("compose.block", "trigger shape outside the lowering mirror")
-                    } else {
-                        unsupported("compose.block", error)
+                    match narrow.err().or_else(|| narrow_condition.err()) {
+                        Some(error) => unsupported("compose.block", error.to_string()),
+                        None => {
+                            unsupported("compose.block", "trigger event outside the event tables")
+                        }
                     }
                 }));
             }
@@ -1265,7 +1233,8 @@ fn compose_face(
                     keywords: vec![],
                 }
             } else {
-                serde_json::from_str(lowering).map_err(|e| block_mirror_gap(lowering, &e))?
+                serde_json::from_str(lowering)
+                    .map_err(|e| unsupported("compose.block", e.to_string()))?
             };
             numbers_printed(line, raw.get())?;
             let (activated, triggered) = (definition.activated.len(), definition.triggered.len());
@@ -1661,8 +1630,13 @@ fn compose_face(
                 }
                 Block::Loyalty { cost, effects } => {
                     // CR 606.4: fixed printed loyalty change is the sole cost.
+                    // CR 107.3a: a [-X] cost announces X on activation, which
+                    // the loyalty payment does not read.
                     let text = &result.lines[block].text;
-                    let printed_cost = match (cost.sign, cost.amount) {
+                    let Some(amount) = cost.amount.as_i64() else {
+                        return Err(unsupported("compose.cost", "loyalty cost with X"));
+                    };
+                    let printed_cost = match (cost.sign, amount) {
                         (1, amount) if amount > 0 => format!("+{amount}"),
                         (-1, amount) if amount > 0 => format!("-{amount}"),
                         (0, 0) => "0".to_owned(),
@@ -1702,7 +1676,7 @@ fn compose_face(
                         functioning_zone: FunctioningZone::Battlefield,
                         restriction: None,
                         cost: ActivationCost::Loyalty {
-                            change: Quantity::from(cost.sign * cost.amount),
+                            change: Quantity::from(cost.sign * amount),
                         },
                         program,
                     });

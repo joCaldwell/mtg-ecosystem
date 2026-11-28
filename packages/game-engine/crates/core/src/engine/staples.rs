@@ -120,39 +120,6 @@ impl RulesTxn {
         })
     }
 
-    pub(super) fn execute_staples_instruction(
-        &mut self,
-        frame: Resolving,
-        instruction: Instruction,
-    ) -> Result<(), String> {
-        match instruction {
-            // CR 701.8: one announced creature, destroyed as a creature.
-            _ if instruction.target_destroy().is_some() => {
-                let Some((target_slot, _, _, source_block)) = instruction.target_destroy() else {
-                    unreachable!()
-                };
-                let target = self.entry(frame.stack_id)?.targets[target_slot as usize];
-                if frame.legal_targets.get(target_slot as usize) == Some(&true)
-                    && self.is_battlefield_creature(target)?
-                {
-                    return self.complete_zone_change_group(
-                        self.instruction_cause(&frame, source_block)?,
-                        EventGroup::Occurrence {
-                            proposed: ProposedEvent::DestroyCreature { object: target },
-                        },
-                        GroupFinish::Instruction {
-                            frame,
-                            result: GroupResult::Effect,
-                        },
-                    );
-                }
-                self.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
-            }
-
-            _ => Err("not a staples instruction".into()),
-        }
-    }
-
     pub(super) fn apply_search_shuffle_word(
         &mut self,
         player: PlayerId,

@@ -1,5 +1,10 @@
 //! The typed lowering mirror of archived AST blocks: complete shapes with
 //! unknown fields rejected. Lowerers consume these, never raw strings.
+//!
+//! The mirror decides no rejection. A step or trigger the complete typed AST
+//! holds in a shape no variant here holds decodes as `Unlowered` with only
+//! its name, and its single owner (the step or trigger lowerer) rejects it by
+//! that name. JSON outside the typed AST keeps the decode error.
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,6 +192,7 @@ pub(crate) struct SourceComparison {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "trigger", rename_all = "kebab-case", deny_unknown_fields)]
+#[serde(remote = "Self")]
 pub(crate) enum SourceTrigger {
     DealsDamage {
         what: SourceDamageObject,
@@ -235,6 +241,30 @@ pub(crate) enum SourceTrigger {
     AnyOf {
         events: Vec<SourceTrigger>,
     },
+    /// A trigger the complete typed AST holds in a shape no variant above
+    /// holds. The trigger lowerers read only its name and reject it.
+    #[serde(skip)]
+    Unlowered {
+        trigger: String,
+    },
+}
+
+impl<'de> Deserialize<'de> for SourceTrigger {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        let raw = serde_json::Value::deserialize(decoder)?;
+        // As for steps: input the typed AST rejects keeps this error.
+        SourceTrigger::deserialize(raw.clone()).or_else(|error| {
+            match (
+                serde_json::from_value::<ast::Trigger>(raw.clone()),
+                raw["trigger"].as_str(),
+            ) {
+                (Ok(_), Some(trigger)) => Ok(Self::Unlowered {
+                    trigger: trigger.to_owned(),
+                }),
+                _ => Err(serde::de::Error::custom(error)),
+            }
+        })
+    }
 }
 
 // Self and complete creature filters have distinct meanings. Event-pronoun
@@ -740,6 +770,13 @@ pub(crate) enum Step {
     },
     #[serde(skip)]
     Evaluated(Box<ast::Effect>),
+    /// A step the complete typed AST holds in a shape no variant above
+    /// holds. Its effect name is all the step lowerer reads: it rejects the
+    /// step by that name, so nothing lowers it.
+    #[serde(skip)]
+    Unlowered {
+        effect: String,
+    },
 }
 
 impl<'de> Deserialize<'de> for Step {
@@ -775,7 +812,20 @@ impl<'de> Deserialize<'de> for Step {
                 .map(|effect| Self::Evaluated(Box::new(effect)))
                 .map_err(serde::de::Error::custom);
         }
-        Step::deserialize(raw).map_err(serde::de::Error::custom)
+        // The step lowerer, not this decoder, decides that a shape the
+        // complete typed AST holds does not lower. Input the typed AST
+        // rejects keeps this decoder's error.
+        Step::deserialize(raw.clone()).or_else(|error| {
+            match (
+                serde_json::from_value::<ast::Effect>(raw.clone()),
+                raw["effect"].as_str(),
+            ) {
+                (Ok(_), Some(effect)) => Ok(Self::Unlowered {
+                    effect: effect.to_owned(),
+                }),
+                _ => Err(serde::de::Error::custom(error)),
+            }
+        })
     }
 }
 
@@ -910,9 +960,11 @@ pub(crate) enum SourceCost {
         what: serde_json::Value,
         from: Option<serde_json::Value>,
     },
+    /// CR 602.1a: the counter kind and count stay raw; the remove-counter
+    /// cost lowerer decides which it admits.
     RemoveCounters {
-        counter: SourceCounter,
-        count: Count,
+        counter: serde_json::Value,
+        count: serde_json::Value,
         from: serde_json::Value,
     },
     Sacrifice {

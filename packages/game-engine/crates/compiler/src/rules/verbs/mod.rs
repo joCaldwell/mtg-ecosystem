@@ -984,6 +984,9 @@ fn lower_step(cx: &mut StepCx<'_>, s: &Step) -> Result<Instruction, Failure> {
             duration,
         } => prevention::lower(cx, prevention, duration),
         Step::Counter { what } => counter::lower(cx, what),
+        // A shape of this effect no row above reads (CR 608.2c: the whole
+        // instruction must be understood to be followed).
+        Step::Unlowered { effect } => Err(step(effect, "shape")),
     }
 }
 
