@@ -18,7 +18,9 @@ Baselines live in the main checkout's generated/sweep-baselines/, one
 directory per commit and archive digest, so every worktree shares them. They
 are reproducible caches: a baseline is written to a temporary directory and
 renamed when complete, `ensure` rechecks its recorded digests, and the oldest
-baselines beyond --keep are pruned. Their shared Cargo target is
+baselines beyond --keep (and abandoned partial builds) are pruned. The source
+export gets fresh mtimes, because Cargo judges workspace crates fresh by mtime
+and the shared target may hold a later commit's build. Their shared Cargo target is
 generated/sweep-baselines/.target."""
 import argparse
 import contextlib
@@ -69,9 +71,14 @@ def build(source, out, profile, target=None, log=None):
     env = {**os.environ}
     if target:
         env['CARGO_TARGET_DIR'] = str(target)
-    command = ('lock=$(python3 -B scripts/engine-cache.py lock) && flock "$lock" '
+    # Descriptor 9 holds the target lock through admission and Cargo. The
+    # checkout's own target is admitted (budget and free space); a baseline's
+    # shared target lies outside any checkout and is never evicted.
+    admit = '' if target else 'MTG_ENGINE_LOCK_FD=9 python3 -B scripts/engine-cache.py check >&2; '
+    command = ('lock=$(python3 -B scripts/engine-cache.py lock); mkdir -p "$(dirname -- "$lock")"; '
+               f'exec 9>>"$lock"; flock 9; {admit}'
                f'cargo build --locked --profile {profile} -p mtg-sim --bin mtg-sim '
-               '-p mtg-compiler --example compare-archive-tiers && printenv CARGO_TARGET_DIR')
+               '-p mtg-compiler --example compare-archive-tiers; printenv CARGO_TARGET_DIR')
     started = time.monotonic()
     with open(log or out / 'build.log', 'w') as stream:
         result = subprocess.run(['sh', 'scripts/engine-env.sh', 'sh', '-ec', command], cwd=source, env=env,
@@ -101,7 +108,7 @@ def create(head, archive, profile, base, key):
         source = work / 'source'
         source.mkdir()
         exported = subprocess.Popen(['git', '-C', str(ROOT), 'archive', head], stdout=subprocess.PIPE)
-        subprocess.run(['tar', '-x', '-C', str(source)], stdin=exported.stdout, check=True)
+        subprocess.run(['tar', '-x', '-m', '-C', str(source)], stdin=exported.stdout, check=True)
         if exported.wait():
             raise SystemExit(f'git archive {head} failed')
         with locked(base / '.target.lock'):
@@ -120,17 +127,19 @@ def create(head, archive, profile, base, key):
 
 
 def prune(base, keep):
+    """Remove the oldest complete baselines beyond `keep`, and abandoned partial
+    directories, skipping any whose key lock is held. Lock files stay, so a
+    concurrent `ensure` and this prune always contend for the same inode."""
     entries = sorted((path for path in base.iterdir() if (path / 'complete.json').is_file()),
                      key=lambda path: path.stat().st_mtime, reverse=True)
-    for path in entries[keep:]:
-        lock = base / f'{path.name}.lock'
-        with open(lock, 'w') as handle:
+    partial = [path for path in base.glob('*.partial-*') if path.is_dir()]
+    for path in entries[keep:] + partial:
+        with open(base / f"{path.name.split('.partial-')[0]}.lock", 'w') as handle:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 continue
             shutil.rmtree(path)
-        lock.unlink(missing_ok=True)
 
 
 def ensure(args):

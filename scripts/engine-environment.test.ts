@@ -123,7 +123,7 @@ test("launcher leaves incrementality to Cargo profiles and bounds jobs without t
 });
 
 test("launcher shares one jobserver pool that refills tokens leaked by killed clients", t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "engine jobserver "));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "engine-jobserver-"));
   const env: NodeJS.ProcessEnv = { ...process.env, CARGO_TARGET_DIR: "/tmp/explicit engine target",
     MTG_ENGINE_JOBSERVER_DIR: directory, MTG_ENGINE_JOBSERVER_TOKENS: "3", MTG_ENGINE_JOBSERVER_INTERVAL: "0.1" };
   delete env.CARGO_BUILD_JOBS;
@@ -147,6 +147,12 @@ test("launcher shares one jobserver pool that refills tokens leaked by killed cl
   assert.equal(spawnSync("python3", ["-c", count, fifo], { encoding: "utf8" }).stdout.trim(), "3");
   assert.deepEqual(JSON.parse(tool("stop").stdout), { stopped: true });
   assert.equal(JSON.parse(tool("status").stdout).running, false);
+  // CARGO_MAKEFLAGS is whitespace-split, so such a pool path falls back to per-build jobs.
+  const spaced = spawnSync("sh", [path.join(root, "scripts/engine-env.sh"), "node", "-e",
+    'console.log(JSON.stringify({jobs:process.env.CARGO_BUILD_JOBS ?? null, flags:process.env.CARGO_MAKEFLAGS ?? null}))'],
+    { encoding: "utf8", env: { ...env, MTG_ENGINE_JOBSERVER_DIR: path.join(directory, "with space") } });
+  assert.equal(JSON.parse(spaced.stdout).flags, null);
+  assert.ok(Number(JSON.parse(spaced.stdout).jobs) >= 4);
 });
 
 test("missing explicit toolchain blocks bootstrap before dependency installation", t => {

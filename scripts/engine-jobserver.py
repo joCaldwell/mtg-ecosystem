@@ -12,15 +12,19 @@ Each client also runs one job on its implicit token.
 
 The pool is a FIFO held open by one small daemon. A client killed while holding
 tokens never returns them, so whenever no other process has the FIFO open the
-daemon drains it and writes the configured count back. `status` reports the
+daemon drains it and writes the configured count back; a new daemon fills it at
+start. The daemon runs as a transient systemd user unit when possible, so it
+outlives the agent session that started it. `status` reports the
 pool, `stop` ends the daemon. MTG_ENGINE_JOBSERVER_DIR selects the directory and
 MTG_ENGINE_JOBSERVER_TOKENS the size (default: half the CPUs, the total that
 two concurrent jobs-8 builds used on 32 threads/30 GiB)."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import stat
 import subprocess
@@ -108,7 +112,11 @@ def serve(base, tokens):
     ready = False
     try:
         while True:
-            if not holders(fifo, os.getpid()):
+            # Fill at start even with clients open: a FIFO that lost every
+            # opener lost its tokens, and its clients would otherwise run on
+            # implicit tokens until the machine idles. Any oversubscription
+            # from tokens still in flight ends at the next idle reset.
+            if not ready or not holders(fifo, os.getpid()):
                 available = drain(fd)
                 os.write(fd, b'+' * tokens)
                 if ready and available != tokens:
@@ -121,7 +129,30 @@ def serve(base, tokens):
         (base / 'daemon.json').unlink(missing_ok=True)
 
 
+def launch(base, tokens):
+    """Start the daemon outside the caller's process tree and cgroup, so ending
+    an agent session or sandbox does not end the pool; fall back to a detached
+    session where no user systemd manager is reachable."""
+    command = [sys.executable, '-B', os.path.abspath(__file__), 'serve', '--tokens', str(tokens)]
+    settings = {'MTG_ENGINE_JOBSERVER_DIR': str(base), 'MTG_ENGINE_JOBSERVER_INTERVAL': str(INTERVAL)}
+    systemd = shutil.which('systemd-run')
+    if systemd and not os.environ.get('MTG_ENGINE_JOBSERVER_NO_SYSTEMD'):
+        unit = f"mtg-engine-jobserver-{hashlib.sha256(str(base).encode()).hexdigest()[:12]}"
+        started = subprocess.run([systemd, '--user', '--quiet', '--collect', f'--unit={unit}', '--working-directory=/',
+                                  *(f'--setenv={key}={value}' for key, value in settings.items()), *command],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if started.returncode == 0:
+            return
+    subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True, close_fds=True, cwd='/', env={**os.environ, **settings})
+
+
 def ensure(base, tokens):
+    if any(character.isspace() for character in str(base)):
+        raise SystemExit('the jobserver directory must not contain whitespace (CARGO_MAKEFLAGS is split on it)')
+    state = read_state(base)
+    if state and state['tokens'] == tokens:
+        return state
     base.mkdir(parents=True, exist_ok=True)
     with open(base / 'start.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -136,9 +167,7 @@ def ensure(base, tokens):
             if not fifo.exists():
                 os.mkfifo(fifo, 0o600)
             (base / 'daemon.json').unlink(missing_ok=True)
-            subprocess.Popen([sys.executable, '-B', os.path.abspath(__file__), 'serve', '--tokens', str(tokens)],
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             start_new_session=True, close_fds=True, cwd='/', env={**os.environ, 'MTG_ENGINE_JOBSERVER_DIR': str(base)})
+            launch(base, tokens)
             deadline = time.monotonic() + 5
             while not (state := read_state(base)):
                 if time.monotonic() > deadline:
