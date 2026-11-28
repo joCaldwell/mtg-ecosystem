@@ -10,28 +10,27 @@ use super::*;
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
-    what: &serde_json::Value,
+    what: &ast::ObjectRef,
     power: &ast::SignedAmount,
     toughness: &ast::SignedAmount,
     duration: &SourceDuration,
-    for_each: Option<&serde_json::Value>,
+    for_each: Option<&ast::ObjectFilter>,
 ) -> Result<Instruction, Failure> {
     let bound = cx.bound_x();
     until_end_of_turn(duration)?;
-    let what = object(what)?;
-    let set = if is_set(&what) {
-        lower_reviewed_set(&what, cx.context)?
-    } else if is_this_creature(&what) {
+    let set = if is_set(what) {
+        lower_reviewed_set(what, cx.context)?
+    } else if is_this_creature(what) {
         kir::SetExpr::source()
     } else if matches!(what, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
-        match antecedent::permanent(cx, &what)? {
+        match antecedent::permanent(cx, what)? {
             Ref::Target { slot } => SetExpr::target(slot),
             Ref::Source if cx.context != Context::Spell => SetExpr::source(),
             object @ Ref::EventObject { .. } => SetExpr::One { object },
             _ => return Err(operand("object", "pump:antecedent")),
         }
     } else {
-        kir::SetExpr::target(bind_creature_target(cx.program, cx.slots, &what)?)
+        kir::SetExpr::target(bind_creature_target(cx.program, cx.slots, what)?)
     };
     let (power, toughness) = match (for_each, &bound) {
         (Some(_), Some(_)) => return Err(operand("forEach", "bound_x")),

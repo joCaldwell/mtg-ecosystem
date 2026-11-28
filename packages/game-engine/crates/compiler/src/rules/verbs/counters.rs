@@ -76,13 +76,13 @@ pub(super) fn lower(
 /// CR 107.14, 122.1f, 704.5c: a fixed award to you or to each opponent.
 pub(super) fn player(
     cx: &mut StepCx<'_>,
-    who: &PlayerSelector,
+    who: &ast::PlayerRef,
     counter: &SourceCounter,
-    count: &serde_json::Value,
+    count: &ast::Amount,
 ) -> Result<Instruction, Failure> {
-    let player = match (who.player.as_str(), &who.selection_id, &who.of) {
-        ("you", None, None) => PlayerExpr::you(cx.context),
-        ("each-opponent", None, None) => PlayerExpr::EachOpponent,
+    let player = match who {
+        ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
+        ast::PlayerRef::EachOpponent(_) => PlayerExpr::EachOpponent,
         _ => return Err(step("get-counters", "player")),
     };
     let counter = match counter.r#type.as_str() {
@@ -94,7 +94,7 @@ pub(super) fn player(
         player,
         counter,
         amount: Amount::Fixed {
-            value: fixed_positive_amount(&typed(count, "amount")?)?,
+            value: fixed_positive_amount(count)?,
         },
     }))
 }
@@ -102,17 +102,22 @@ pub(super) fn player(
 /// CR 122.1, 609.3: the fixed one-lore removal on an announced permanent.
 pub(super) fn remove(
     cx: &mut StepCx<'_>,
-    from: &serde_json::Value,
+    from: &ast::ObjectRef,
     counter: &SourceCounter,
-    count: &serde_json::Value,
+    count: &ast::CostRemoveCountersCount,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
-    if counter.r#type != "lore"
-        || fixed_positive_amount(&typed(count, "amount")?)? != Quantity::from(1)
-    {
-        return Err(step("remove-counters", "counter_kind_or_amount"));
+    let reject = || step("remove-counters", "counter_kind_or_amount");
+    if counter.r#type != "lore" {
+        return Err(reject());
     }
-    let from = bind_permanent_target(cx.program, cx.slots, &object(from)?)?;
+    let ast::CostRemoveCountersCount::Amount(count) = count else {
+        return Err(reject());
+    };
+    if fixed_positive_amount(count)? != Quantity::from(1) {
+        return Err(reject());
+    }
+    let from = bind_permanent_target(cx.program, cx.slots, from)?;
     Ok(cx.act(Verb::RemoveLoreCounter {
         from: kir::Ref::Target { slot: from },
     }))

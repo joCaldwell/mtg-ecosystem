@@ -4,16 +4,20 @@ use super::*;
 
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
-    action: &str,
-    who: &serde_json::Value,
-    times: Option<&serde_json::Value>,
+    action: ast::EffectVariant52Action,
+    who: &ast::PlayerRef,
+    times: Option<&ast::Amount>,
 ) -> Result<Instruction, Failure> {
-    if who != &serde_json::json!({ "player": "you" }) || times.is_some() {
-        return Err(step("keyword-action", &format!("{action}:actor_or_count")));
+    if !matches!(who, ast::PlayerRef::You(_)) || times.is_some() {
+        return Err(step(
+            "keyword-action",
+            &format!("{}:actor_or_count", action.as_str()),
+        ));
     }
     let player = PlayerExpr::you(cx.context);
+    use ast::EffectVariant52Action as Action;
     Ok(cx.act(match action {
-        "investigate" => Verb::CreateTokens {
+        Action::Investigate => Verb::CreateTokens {
             controller: player,
             count: Amount::fixed(1),
             token: kir::TokenSpec::Predefined {
@@ -21,22 +25,19 @@ pub(super) fn lower(
             },
             tapped: false,
         },
-        "populate" => Verb::Populate { player },
-        "proliferate" => Verb::Proliferate { player },
-        _ => return Err(step("keyword-action", action)),
+        Action::Populate => Verb::Populate { player },
+        Action::Proliferate => Verb::Proliferate { player },
     }))
 }
 
 pub(super) fn fight(
     cx: &mut StepCx<'_>,
-    a: &serde_json::Value,
-    b: &serde_json::Value,
+    a: &ast::ObjectRef,
+    b: &ast::ObjectRef,
 ) -> Result<Instruction, Failure> {
-    let a = object(a)?;
-    let b = object(b)?;
-    let first = if matches!(&a, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
+    let first = if matches!(a, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
         // CR 608.2c, 701.14a: the announced creature the pronoun names.
-        let object = match antecedent::permanent(cx, &a) {
+        let object = match antecedent::permanent(cx, a) {
             Ok(object @ kir::Ref::Target { .. }) => object,
             _ => return Err(step("fight", "ambiguous first participant")),
         };
@@ -57,9 +58,9 @@ pub(super) fn fight(
         }
         object
     } else {
-        fighter(cx, &a)?
+        fighter(cx, a)?
     };
-    let second = fighter(cx, &b)?;
+    let second = fighter(cx, b)?;
     Ok(cx.act(Verb::Fight { first, second }))
 }
 

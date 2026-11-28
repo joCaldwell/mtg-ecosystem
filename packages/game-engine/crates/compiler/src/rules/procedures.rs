@@ -117,8 +117,10 @@ pub(crate) mod source_dies_nonland_destroy {
             && intervening.is_none()
             && bindings.is_empty()
             && matches!(steps.as_slice(),
-            [Step::Destroy { what, optional: None, regeneration_forbidden: Some(true) }]
-                if *what == selection())
+            [destroy @ ast::Effect::Destroy(destroyed)]
+                if destroy.unread(&["what", "regenerationForbidden"]).is_none()
+                    && destroyed.regeneration_forbidden.is_some()
+                    && archived(&destroyed.what) == selection())
         {
             Some(sweep(block))
         } else {
@@ -140,12 +142,12 @@ pub(crate) mod source_dies_nonland_destroy {
 pub(crate) mod land_entry_gain_life {
     use super::*;
     pub(crate) fn lower(
-        trigger: &SourceTrigger,
+        trigger: &ast::Trigger,
         effects: &[Sentence],
         intervening: Option<&SourceCondition>,
         block: usize,
     ) -> Result<Option<TriggeredAbility>, Failure> {
-        if !matches!(trigger, SourceTrigger::Enters {what: TriggerObject::This {noun}} if noun == "land")
+        if !matches!(super::triggers::enters(trigger), Some(TriggerObject::This { noun }) if noun == "land")
         {
             return Ok(None);
         }
@@ -164,7 +166,7 @@ pub(crate) mod land_entry_gain_life {
         let [step] = steps.as_slice() else {
             return Ok(None);
         };
-        let Some(ast::Effect::Variant99(life)) = step.effect() else {
+        let ast::Effect::Variant99(life) = step else {
             return Ok(None);
         };
         let ast::EffectVariant99 {

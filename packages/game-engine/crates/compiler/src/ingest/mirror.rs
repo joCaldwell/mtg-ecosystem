@@ -1,10 +1,11 @@
 //! The typed lowering mirror of archived AST blocks: complete shapes with
 //! unknown fields rejected. Lowerers consume these, never raw strings.
 //!
-//! The mirror decides no rejection. A step or trigger the complete typed AST
-//! holds in a shape no variant here holds decodes as `Unlowered` with only
-//! its name, and its single owner (the step or trigger lowerer) rejects it by
-//! that name. JSON outside the typed AST keeps the decode error.
+//! The mirror decides no rejection. Steps and triggers stay the typed AST;
+//! `StepRead::unread` and `TriggerRead::unread` name the first printed field
+//! outside the fields a lowering arm reads, and that arm's single owner (the
+//! step or trigger lowerer) rejects at that field. JSON outside the typed AST
+//! keeps the decode error.
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,25 +145,6 @@ impl<'de> Deserialize<'de> for SourceKeyword {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[serde(untagged)]
-pub(crate) enum ModeCount {
-    Exact {
-        exactly: u32,
-    },
-    Minimum {
-        #[serde(rename = "atLeast")]
-        minimum: u32,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ModeOption {
-    pub(crate) effects: Vec<Sentence>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[serde(tag = "condition", rename_all = "kebab-case")]
 pub(crate) enum SourceCondition {
     WasCast {
@@ -188,83 +170,6 @@ pub(crate) enum SourceCondition {
 pub(crate) struct SourceComparison {
     pub(crate) op: String,
     pub(crate) value: Count,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(tag = "trigger", rename_all = "kebab-case", deny_unknown_fields)]
-#[serde(remote = "Self")]
-pub(crate) enum SourceTrigger {
-    DealsDamage {
-        what: SourceDamageObject,
-        #[serde(default, deserialize_with = "present_bool_field")]
-        combat: Option<bool>,
-        to: serde_json::Value,
-        #[serde(default, deserialize_with = "present_ast_field")]
-        grouping: Option<String>,
-    },
-    Attacks {
-        what: SourceAttacker,
-    },
-    Cast {
-        who: PlayerSelector,
-        what: SourceTypeFilter,
-        #[serde(default, rename = "notFrom", deserialize_with = "present_json_operand")]
-        not_from: Option<serde_json::Value>,
-    },
-    Draws {
-        who: PlayerSelector,
-    },
-    AttacksAndIsntBlocked {
-        what: SourceAttacker,
-    },
-    Phase {
-        phase: String,
-        whose: serde_json::Value,
-    },
-    PutIntoGraveyard {
-        what: TriggerObject,
-        from: String,
-        to: serde_json::Value,
-    },
-    Enters {
-        what: TriggerObject,
-    },
-    BecomesTapped {
-        what: TriggerObject,
-    },
-    TurnedFaceUp {
-        what: TriggerObject,
-    },
-    Dies {
-        what: TriggerObject,
-    },
-    AnyOf {
-        events: Vec<SourceTrigger>,
-    },
-    /// A trigger the complete typed AST holds in a shape no variant above
-    /// holds. The trigger lowerers read only its name and reject it.
-    #[serde(skip)]
-    Unlowered {
-        trigger: String,
-    },
-}
-
-impl<'de> Deserialize<'de> for SourceTrigger {
-    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
-        let raw = serde_json::Value::deserialize(decoder)?;
-        // As for steps: input the typed AST rejects keeps this error.
-        SourceTrigger::deserialize(raw.clone()).or_else(|error| {
-            match (
-                serde_json::from_value::<ast::Trigger>(raw.clone()),
-                raw["trigger"].as_str(),
-            ) {
-                (Ok(_), Some(trigger)) => Ok(Self::Unlowered {
-                    trigger: trigger.to_owned(),
-                }),
-                _ => Err(serde::de::Error::custom(error)),
-            }
-        })
-    }
 }
 
 // Self and complete creature filters have distinct meanings. Event-pronoun
@@ -427,7 +332,7 @@ pub(crate) struct Sentence {
     pub(crate) condition: Option<serde_json::Value>,
     pub(crate) condition_kind: Option<String>,
     pub(crate) bindings: Vec<serde_json::Value>,
-    pub(crate) steps: Vec<Step>,
+    pub(crate) steps: Vec<ast::Effect>,
     /// CR 107.3: which steps read the sentence's variable X, in step order.
     pub(crate) reads_x: Vec<bool>,
     /// CR 608.2c: the objects each step names that a later pronoun could
@@ -539,7 +444,7 @@ struct SentenceFields {
     condition_kind: Option<String>,
     #[serde(default)]
     bindings: Vec<serde_json::Value>,
-    steps: Vec<Step>,
+    steps: Vec<ast::Effect>,
 }
 
 impl TryFrom<serde_json::Value> for Sentence {
@@ -564,6 +469,16 @@ impl TryFrom<serde_json::Value> for Sentence {
             .as_array()
             .map(|steps| steps.iter().map(Introduced::of_step).collect())
             .unwrap_or_default();
+        // The generated decoders read an explicit null as an absent
+        // optional field; a printed step never spells a term as null.
+        if let Some(field) = value
+            .get("steps")
+            .and_then(|steps| crate::operands::null_field(steps, "steps"))
+        {
+            return Err(serde::de::Error::custom(format!(
+                "explicit null in a step: {field}"
+            )));
+        }
         let SentenceFields {
             condition,
             condition_kind,
@@ -581,266 +496,84 @@ impl TryFrom<serde_json::Value> for Sentence {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields, remote = "Self")]
-#[serde(tag = "effect", rename_all = "kebab-case")]
-pub(crate) enum Step {
-    GainControl {
-        who: Box<ast::PlayerRef>,
-        what: Box<ast::ObjectRef>,
-        #[serde(default, deserialize_with = "present_json_operand")]
-        duration: Option<serde_json::Value>,
-    },
-    Become {
-        what: Box<ast::ObjectRef>,
-        spec: Box<ast::BecomeSpec>,
-        duration: Box<ast::Duration>,
-    },
-    ModifyCharacteristics {
-        what: Box<ast::ObjectRef>,
-        modifiers: Vec<ast::ResolvingCharacteristicModifier>,
-        snapshot: ast::LitEffectCreated,
-        #[serde(rename = "statedAs")]
-        stated_as: Option<ast::EffectModifyCharacteristicsStatedAs>,
-        duration: Box<ast::Duration>,
-    },
-    LoseAbilities {
-        what: serde_json::Value,
-        removal: serde_json::Value,
-        duration: SourceDuration,
-    },
-    PlayCard {
-        instruction: serde_json::Value,
-        optional: bool,
-    },
-    LoseGame {
-        who: PlayerSelector,
-    },
-    AdditionalLandPlays {
-        allowance: serde_json::Value,
-        duration: SourceDuration,
-    },
-    LookAt {
-        who: serde_json::Value,
-        what: serde_json::Value,
-    },
-    Simultaneous {
-        steps: Vec<serde_json::Value>,
-    },
-    ShuffleIntoLibrary {
-        who: PlayerSelector,
-        what: Vec<serde_json::Value>,
-        library: serde_json::Value,
-    },
-    Scry {
-        amount: serde_json::Value,
-    },
-    Surveil {
-        amount: serde_json::Value,
-    },
-    CreateReplacement {
-        replacement: serde_json::Value,
-        duration: SourceDuration,
-    },
-    ChooseValue {
-        who: PlayerSelector,
-        category: String,
-    },
-    AddMana {
-        who: PlayerSelector,
-        mana: SourceMana,
-        #[serde(default, rename = "forEach", deserialize_with = "present_json_operand")]
-        for_each: Option<serde_json::Value>,
-        #[serde(
-            default,
-            rename = "restriction",
-            deserialize_with = "present_json_operand"
-        )]
-        spend_restriction: Option<serde_json::Value>,
-        #[serde(default, deserialize_with = "present_json_operand")]
-        riders: Option<serde_json::Value>,
-    },
-    Untap {
-        what: serde_json::Value,
-    },
-    Tap {
-        what: serde_json::Value,
-    },
-    /// CR 701.27.
-    Transform {
-        what: serde_json::Value,
-        who: PlayerSelector,
-        #[serde(default)]
-        optional: bool,
-    },
-    Destroy {
-        what: serde_json::Value,
-        #[serde(default, deserialize_with = "present_bool_field")]
-        optional: Option<bool>,
-        #[serde(
-            default,
-            rename = "regenerationForbidden",
-            deserialize_with = "present_bool_field"
-        )]
-        regeneration_forbidden: Option<bool>,
-    },
-    Reveal {
-        who: PlayerSelector,
-        what: serde_json::Value,
-    },
-    Search {
-        who: PlayerSelector,
-        zones: serde_json::Value,
-        #[serde(rename = "for")]
-        find: serde_json::Value,
-    },
-    Shuffle {
-        who: PlayerSelector,
-        library: serde_json::Value,
-        #[serde(default, deserialize_with = "present_bool_field")]
-        optional: Option<bool>,
-    },
-    /// CR 111.1-111.4, 111.10: the token recipe stays raw here; the token
-    /// lowerer decodes predefined and specified recipes and rejects every
-    /// other recipe (copies) or modifier by name.
-    CreateToken {
-        #[serde(default, deserialize_with = "present_json_operand")]
-        who: Option<serde_json::Value>,
-        count: serde_json::Value,
-        token: serde_json::Value,
-        #[serde(default, rename = "forEach", deserialize_with = "present_json_operand")]
-        for_each: Option<serde_json::Value>,
-    },
-    KeywordAction {
-        action: String,
-        who: serde_json::Value,
-        #[serde(default, deserialize_with = "present_json_operand")]
-        times: Option<serde_json::Value>,
-    },
-    Fight {
-        a: serde_json::Value,
-        b: serde_json::Value,
-    },
-    GetCounters {
-        who: PlayerSelector,
-        counter: SourceCounter,
-        count: serde_json::Value,
-    },
-    RemoveCounters {
-        from: serde_json::Value,
-        counter: SourceCounter,
-        count: serde_json::Value,
-    },
-    Modal {
-        count: ModeCount,
-        options: Vec<ModeOption>,
-    },
-    GainAbilities {
-        what: serde_json::Value,
-        abilities: Vec<serde_json::Value>,
-        duration: SourceDuration,
-    },
-    Cant {
-        what: Box<ast::ObjectRef>,
-        action: Box<ast::CantAction>,
-        duration: SourceDuration,
-    },
-    CombatRule {
-        what: Box<ast::ObjectRef>,
-        rule: Box<ast::CombatRule>,
-        duration: SourceDuration,
-    },
-    Pump {
-        what: serde_json::Value,
-        power: ast::SignedAmount,
-        toughness: ast::SignedAmount,
-        duration: SourceDuration,
-        #[serde(default, rename = "forEach", deserialize_with = "present_json_operand")]
-        for_each: Option<serde_json::Value>,
-    },
-    Regenerate {
-        what: serde_json::Value,
-    },
-    PreventDamage {
-        prevention: Box<ast::DamagePrevention>,
-        duration: SourceDuration,
-    },
-    Counter {
-        what: CounterTarget,
-    },
-    #[serde(skip)]
-    Evaluated(Box<ast::Effect>),
-    /// A step the complete typed AST holds in a shape no variant above
-    /// holds. Its effect name is all the step lowerer reads: it rejects the
-    /// step by that name, so nothing lowers it.
-    #[serde(skip)]
-    Unlowered {
-        effect: String,
-    },
+/// The archived JSON of one decoded AST value. The generated encoders
+/// reproduce every archived row exactly (`typed_blocks_round_trip`).
+pub(crate) fn archived(value: &impl serde::Serialize) -> serde_json::Value {
+    serde_json::to_value(value).expect("generated AST values encode")
 }
 
-impl<'de> Deserialize<'de> for Step {
-    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
-        let raw = serde_json::Value::deserialize(decoder)?;
-        if matches!(
-            raw["effect"].as_str(),
-            Some(
-                "draw"
-                    | "gain-life"
-                    | "lose-life"
-                    | "damage"
-                    | "put-counters"
-                    | "sacrifice"
-                    | "discard"
-                    | "mill"
-                    | "exile"
-                    | "exile-until"
-                    | "return-to-hand"
-                    | "move-zone"
-                    | "set-pt"
-            )
-        ) {
-            if raw
-                .as_object()
-                .is_some_and(|fields| fields.values().any(serde_json::Value::is_null))
-            {
-                return Err(serde::de::Error::custom(
-                    "explicit null on an evaluated action",
-                ));
-            }
-            return serde_json::from_value(raw)
-                .map(|effect| Self::Evaluated(Box::new(effect)))
-                .map_err(serde::de::Error::custom);
-        }
-        // The step lowerer, not this decoder, decides that a shape the
-        // complete typed AST holds does not lower. Input the typed AST
-        // rejects keeps this decoder's error.
-        Step::deserialize(raw.clone()).or_else(|error| {
-            match (
-                serde_json::from_value::<ast::Effect>(raw.clone()),
-                raw["effect"].as_str(),
-            ) {
-                (Ok(_), Some(effect)) => Ok(Self::Unlowered {
-                    effect: effect.to_owned(),
-                }),
-                _ => Err(serde::de::Error::custom(error)),
-            }
-        })
+/// The first archived key of `value` other than its `tag` that is not in
+/// `read`.
+fn unread_key(value: serde_json::Value, tag: &str, read: &[&str]) -> Option<String> {
+    let serde_json::Value::Object(fields) = value else {
+        unreachable!("a tagged AST node encodes as an object");
+    };
+    fields
+        .into_iter()
+        .map(|(field, _)| field)
+        .find(|field| field != tag && !read.contains(&field.as_str()))
+}
+
+/// The readers every trigger lowerer shares over the complete typed trigger.
+pub(crate) trait TriggerRead {
+    /// The archived `trigger` tag.
+    fn name(&self) -> String;
+    /// The first printed field outside `read`, by its archived name: a
+    /// lowerer that reads only `read` must reject the trigger at that field.
+    fn unread(&self, read: &[&str]) -> Option<String>;
+}
+
+impl TriggerRead for ast::Trigger {
+    fn name(&self) -> String {
+        archived(self)["trigger"]
+            .as_str()
+            .expect("every trigger encodes its tag")
+            .to_owned()
+    }
+
+    fn unread(&self, read: &[&str]) -> Option<String> {
+        unread_key(archived(self), "trigger", read)
     }
 }
 
-impl Step {
-    pub(crate) fn damage(&self) -> Option<&ast::EffectDamage> {
-        match self.effect()? {
+/// The step readers every lowerer shares over the complete typed step.
+pub(crate) trait StepRead {
+    /// The archived `effect` tag.
+    fn name(&self) -> String;
+    /// The first printed field outside `read`, by its archived name: a
+    /// lowerer that reads only `read` must reject the step at that field
+    /// (CR 608.2c: the whole instruction is followed or none of it).
+    fn unread(&self, read: &[&str]) -> Option<String>;
+    fn damage(&self) -> Option<&ast::EffectDamage>;
+    /// CR 400.3: a "put" step without the modifiers no lowering reads:
+    /// its object, destination, order, tapped entry, controller and mover.
+    fn plain_move(&self) -> Option<PlainMove<'_>>;
+    /// Whether the shared evaluator performs this step's verb, so any amount
+    /// it reads may be one the evaluator measures (CR 608.2h).
+    fn is_evaluated(&self) -> bool;
+}
+
+impl StepRead for ast::Effect {
+    fn name(&self) -> String {
+        archived(self)["effect"]
+            .as_str()
+            .expect("every effect encodes its tag")
+            .to_owned()
+    }
+
+    fn unread(&self, read: &[&str]) -> Option<String> {
+        unread_key(archived(self), "effect", read)
+    }
+
+    fn damage(&self) -> Option<&ast::EffectDamage> {
+        match self {
             ast::Effect::Damage(effect) => Some(effect),
             _ => None,
         }
     }
 
-    /// CR 400.3: a "put" step without the modifiers no lowering reads:
-    /// its object, destination, order, tapped entry, controller and mover.
-    pub(crate) fn plain_move(&self) -> Option<PlainMove<'_>> {
-        let ast::Effect::MoveZone(movement) = self.effect()? else {
+    fn plain_move(&self) -> Option<PlainMove<'_>> {
+        let ast::Effect::MoveZone(movement) = self else {
             return None;
         };
         let ast::EffectMoveZone {
@@ -873,21 +606,27 @@ impl Step {
         })
     }
 
-    pub(crate) fn effect(&self) -> Option<&ast::Effect> {
-        match self {
-            Self::Evaluated(effect) => Some(effect),
-            _ => None,
-        }
-    }
-
-    /// Whether the shared evaluator performs this step's verb, so any amount
-    /// it reads may be one the evaluator measures (CR 608.2h).
-    pub(crate) fn is_evaluated(&self) -> bool {
-        matches!(self, Self::Evaluated(_) | Self::CreateToken { .. })
+    fn is_evaluated(&self) -> bool {
+        matches!(
+            self,
+            ast::Effect::Draw(_)
+                | ast::Effect::Variant99(_)
+                | ast::Effect::Damage(_)
+                | ast::Effect::PutCounters(_)
+                | ast::Effect::Sacrifice(_)
+                | ast::Effect::Discard(_)
+                | ast::Effect::Mill(_)
+                | ast::Effect::Exile(_)
+                | ast::Effect::ExileUntil(_)
+                | ast::Effect::ReturnToHand(_)
+                | ast::Effect::MoveZone(_)
+                | ast::Effect::SetPt(_)
+                | ast::Effect::CreateToken(_)
+        )
     }
 }
 
-/// The operands of a [`Step::plain_move`].
+/// The operands of a [`StepRead::plain_move`].
 pub(crate) struct PlainMove<'a> {
     pub(crate) what: &'a ast::ObjectRef,
     pub(crate) to: &'a ast::ZoneRef,
