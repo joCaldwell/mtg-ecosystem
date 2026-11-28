@@ -32,9 +32,11 @@
 //! the source has not left (CR 400.7); in a cost, only as a sacrifice
 //! cost's own exclusion. A pronoun's antecedent is the direct object of an
 //! earlier instruction, never a trigger's event object (CR 603.7c) or one
-//! named in an amount, and the account names none once an instruction or a
-//! cost has moved an object (CR 400.7) or an instruction has introduced
-//! objects no reference names (a token, milled or looked-at cards).
+//! named in an amount, and the account names none once an instruction has
+//! moved an object (CR 400.7) or introduced objects no reference names (a
+//! token, milled or looked-at cards). After a cost moved the source, "it"
+//! names the source only as a damage source, by its last known information
+//! (CR 608.2h).
 //! "If you do"/"If you don't" follows exactly one optional instruction of
 //! the preceding sentence (CR 608.2c-d).
 //!
@@ -506,6 +508,8 @@ struct Walker<'a> {
     moved_before: bool,
     /// An instruction introduced an object no reference names.
     introduced: bool,
+    /// A cost moved the source.
+    source_moved: bool,
     mentioned: bool,
     slots: Vec<String>,
     out: Vec<(String, Value)>,
@@ -609,6 +613,7 @@ fn refs(ability: &Node, permanent: bool) -> Proof<Vec<Value>> {
         named: vec![],
         moved_before: false,
         introduced: false,
+        source_moved: false,
         mentioned: false,
         slots: vec![],
         out: vec![],
@@ -738,19 +743,18 @@ impl Walker<'_> {
                 "static-controller"
             });
         }
-        // CR 400.7: a moved object is a new object, including a source a
-        // cost moved.
-        let source_cost = node.str("cost").is_some_and(|c| ZONE_MOVES.contains(&c))
-            && node.get("what").is_some_and(Node::is_this);
-        if source_cost
-            || node
-                .str("effect")
-                .is_some_and(|e| NEW_OBJECT_MOVES.contains(&e))
+        // CR 400.7: a moved object is a new object; a source a cost moved
+        // is known only by its last known information (CR 608.2h).
+        if node.str("cost").is_some_and(|c| ZONE_MOVES.contains(&c))
+            && node.get("what").is_some_and(Node::is_this)
+        {
+            self.source_moved = true;
+        }
+        if node
+            .str("effect")
+            .is_some_and(|e| NEW_OBJECT_MOVES.contains(&e))
         {
             self.moved_before = true;
-        }
-        if node.str("effect").is_some_and(|e| INTRODUCING.contains(&e)) {
-            self.introduced = true;
         }
         let in_trigger = path.starts_with("/trigger");
         let reference = node.str("ref");
@@ -870,6 +874,10 @@ impl Walker<'_> {
         if reference.is_some_and(|r| !matches!(r, "this" | "self")) {
             self.mentioned = true;
         }
+        // Later pronouns may name what this instruction introduced.
+        if node.str("effect").is_some_and(|e| INTRODUCING.contains(&e)) {
+            self.introduced = true;
+        }
         Ok(())
     }
 
@@ -901,6 +909,7 @@ impl Walker<'_> {
             || self.left
             || self.moved_before
             || self.introduced
+            || (self.source_moved && !path.ends_with("/source"))
             || self.kind == "triggered"
         {
             return Err(Decline);
@@ -1902,6 +1911,12 @@ mod tests {
         )
         .unwrap();
         assert!(refs(&sacrificed, true).is_err());
+        let fanatic: Node = serde_json::from_str(
+            r#"{"kind": "activated", "costs": [{"cost": "sacrifice", "what": {"ref": "this"}}],
+                "effects": [{"steps": [{"effect": "damage", "source": {"ref": "it"}}]}]}"#,
+        )
+        .unwrap();
+        assert!(refs(&fanatic, true).is_ok());
         // CR 113.10: a granted ability's references are its own.
         let granted: Node = serde_json::from_str(
             r#"{"kind": "static", "static": "grant", "abilities": [{"cost": "tap-self"}]}"#,
