@@ -813,6 +813,15 @@ struct Walker<'a> {
     /// The trigger is the source leaving the battlefield.
     left: bool,
     named: Vec<(Named, String)>,
+    /// The class of the event's object a trigger describes without a
+    /// reference ("whenever you cast a spell").
+    event_class: Option<String>,
+    /// The instructions of delayed triggers whose events have objects.
+    delayed_events: Vec<String>,
+    /// The trigger names the creature blocking the source.
+    blocked_by: bool,
+    /// The card types each described object's printed description names.
+    described: Vec<(String, Vec<String>)>,
     moved_before: bool,
     /// An instruction introduced an object no reference names.
     introduced: bool,
@@ -836,6 +845,26 @@ struct Walker<'a> {
     granted: Vec<(String, Value)>,
     slots: Vec<String>,
     out: Vec<(String, Value)>,
+}
+
+/// The card types an object's printed description names, when it names
+/// them as one plain list.
+fn described_types(node: &Node) -> Option<Vec<String>> {
+    let description = match node.get("filter") {
+        Some(filter) => filter,
+        None if node.has("cls") && !node.has("ref") => node,
+        None => return None,
+    };
+    let Some(Node::Arr(types)) = description.get("types") else {
+        return None;
+    };
+    types
+        .iter()
+        .map(|t| match t {
+            Node::Str(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn moves_source(node: &Node, skip_trigger: bool) -> bool {
@@ -1018,6 +1047,10 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
                 && t.get("what").is_some_and(Node::is_this)
         }),
         named: vec![],
+        event_class: None,
+        delayed_events: vec![],
+        blocked_by: trigger.is_some_and(|t| t.has("by")),
+        described: vec![],
         moved_before: false,
         introduced: false,
         source_moved: false,
@@ -1281,6 +1314,9 @@ impl Walker<'_> {
                 ) =>
             {
                 let (before, slots) = (self.out.len(), self.slots.len());
+                if node.get("trigger").is_some_and(|t| t.has("what")) {
+                    self.delayed_events.push(format!("{path}/effects/"));
+                }
                 self.object(node, fields, path, field, you)?;
                 let inner = format!("{path}/");
                 if self.slots.len() > slots
@@ -1346,6 +1382,9 @@ impl Walker<'_> {
     ) -> Proof<()> {
         if node.str("condition") == Some("kicked") {
             self.kicked = Some(format!("{path}/what"));
+        }
+        if let Some(types) = described_types(node) {
+            self.described.push((path.to_owned(), types));
         }
         // CR 113.10: an ability a static grants in quotes is accounted as
         // its own block, scoped to it.
@@ -1507,17 +1546,21 @@ impl Walker<'_> {
         }
         let in_trigger = path.starts_with("/trigger");
         let reference = node.str("ref");
+        // CR 603.2: "whenever you cast a Spirit spell" describes the event's
+        // object without a reference.
+        if path == "/trigger/what" && reference.is_none() {
+            self.event_class = node.str("cls").map(str::to_owned);
+        }
         // CR 109.2, 603.2: a pronoun for the source names no other object.
         let mut names_source = false;
         if let Some(r) = reference {
             match r {
                 "this" | "self" => {
                     self.source_event |= path == "/trigger/what";
+                    // CR 603.2, 603.6c: the event names the source; the
+                    // source a trigger mentions otherwise is still the source.
                     let named = if path == "/trigger/what" {
-                        // CR 603.2, 603.6c: the event names the source.
                         Named::EventObject { alias: true }
-                    } else if in_trigger {
-                        Named::Event
                     } else {
                         Named::Source
                     };
@@ -1566,7 +1609,11 @@ impl Walker<'_> {
                 }
                 r if EVALUATED_OBJECTS.contains(&r) => {
                     self.push(path.to_owned(), json!({"evaluated": "selection"}));
-                    let named = if path == "/trigger/what" {
+                    // CR 509.1h: the creature a "becomes blocked by"
+                    // trigger names is its event's object, the blocker.
+                    let named = if path == "/trigger/what"
+                        || (path == "/trigger/by" && self.trigger == Some("becomes-blocked"))
+                    {
                         Named::EventObject { alias: false }
                     } else if in_trigger {
                         Named::Event
@@ -1590,7 +1637,9 @@ impl Walker<'_> {
                         .all(|(k, _)| matches!(k.as_str(), "ref" | "noun" | "filter")) =>
                 {
                     let card = node.get("filter").and_then(|f| f.str("cls")) == Some("card");
-                    let named = self.antecedent(path, r == "it", card, r != "them")?;
+                    let types = described_types(node).unwrap_or_default();
+                    let cls = node.get("filter").and_then(|f| f.str("cls"));
+                    let named = self.antecedent(path, r == "it", card, r != "them", cls, &types)?;
                     // CR 608.2c: "reveal a card from among them" ("put one
                     // of them") selects one of the instruction's objects.
                     if (path.ends_with("/fromAmong") || path.ends_with("/pool"))
@@ -1828,7 +1877,15 @@ impl Walker<'_> {
     /// instruction. The trigger's own source, and the source named by an
     /// instruction of a permanent's ability, are meant only when nothing
     /// else is named.
-    fn antecedent(&self, path: &str, singular: bool, card: bool, one: bool) -> Proof<Value> {
+    fn antecedent(
+        &self,
+        path: &str,
+        singular: bool,
+        card: bool,
+        one: bool,
+        cls: Option<&str>,
+        types: &[String],
+    ) -> Proof<Value> {
         // CR 700.2: a mode's instructions are read within the mode.
         let local = |p: &'_ str| -> (String, String) {
             match OPTION.find_iter(p).last() {
@@ -1853,7 +1910,20 @@ impl Walker<'_> {
         static OPERAND: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"^(/effects/\d+/steps/\d+(/steps/\d+)*)+/[A-Za-z]+$").unwrap()
         });
+        // CR 603.7c: a delayed trigger's instructions may name its own
+        // event's object, which the account does not model.
+        if self
+            .delayed_events
+            .iter()
+            .any(|d| path.starts_with(d.as_str()))
+        {
+            return Err(no("pronoun:delayed-event"));
+        }
         let mut candidates: Vec<(Value, bool)> = vec![];
+        // Candidates whose descriptions name other card types than the
+        // pronoun's noun ("that creature").
+        let mut disagree: Vec<Value> = vec![];
+        let mut agree = false;
         for (named, at) in &self.named {
             // An object's own description ("from among them") cannot name
             // the object it describes.
@@ -1921,6 +1991,27 @@ impl Walker<'_> {
             {
                 continue;
             }
+            // CR 109.2: nor the permanent a battlefield event's object is.
+            if card
+                && matches!(named, Named::EventObject { .. })
+                && self.trigger.is_some_and(|t| {
+                    matches!(t, "enters" | "attacks" | "blocks" | "becomes-blocked")
+                })
+            {
+                continue;
+            }
+            // CR 112.1, 304.1: an instant or sorcery spell is one object of
+            // its own types, not "them" or "that creature".
+            if matches!(named, Named::Source)
+                && (self.kind == "spell" || !self.permanent)
+                && (!one
+                    || (!types.is_empty()
+                        && !types
+                            .iter()
+                            .any(|t| matches!(t.as_str(), "instant" | "sorcery"))))
+            {
+                continue;
+            }
 
             let candidate = match named {
                 Named::Target(slot) => (json!({"ref": "target", "slot": slot}), false),
@@ -1928,6 +2019,13 @@ impl Walker<'_> {
                     json!({"ref": "step-result", "step": at, "role": "selection"}),
                     false,
                 ),
+                // CR 509.1h: with a blocker as the event's object, the
+                // blocked source is the source.
+                Named::EventObject { alias: true }
+                    if self.blocked_by && self.trigger == Some("becomes-blocked") =>
+                {
+                    (json!({"ref": "source"}), true)
+                }
                 Named::EventObject { alias } => {
                     let role = self.trigger.ok_or_else(|| no("pronoun:event"))?;
                     // CR 603.2c: "one or more" names a group, not one object.
@@ -1943,7 +2041,9 @@ impl Walker<'_> {
                     // An earlier sentence's instruction that acts on the
                     // source makes it a pronoun's antecedent as much as the
                     // event's object.
+                    // A damage source is not what its instruction acts on.
                     let earlier = DIRECT.is_match(at)
+                        && !at.ends_with("/source")
                         && sentence_of(at) != sentence_of(path)
                         && !path.starts_with(&format!("{}/", sentence_of(at)));
                     (json!({"ref": "source"}), !earlier)
@@ -1989,9 +2089,35 @@ impl Walker<'_> {
             } else if sentence_of(at) == sentence_of(path) {
                 near = true;
             }
+            if !types.is_empty()
+                && let Some((_, described)) = self.described.iter().find(|(p, _)| p == at)
+            {
+                if types.iter().all(|t| described.contains(t)) {
+                    agree = true;
+                } else {
+                    disagree.push(candidate.0.clone());
+                }
+            }
             if !candidates.contains(&candidate) {
                 candidates.push(candidate);
             }
+        }
+        // "Whenever you cast a spell, ... that spell's mana value": a noun
+        // restating the described class names the event's object.
+        if let Some(class) = &self.event_class
+            && cls == Some(class.as_str())
+            && let Some(role) = self.trigger
+            && !self.grouped
+        {
+            let candidate = (json!({"ref": "event-object", "role": role}), false);
+            if !candidates.contains(&candidate) {
+                candidates.push(candidate);
+            }
+        }
+        // "Put a counter on target creature. That creature gains flying":
+        // the noun restates an antecedent's described type.
+        if agree {
+            candidates.retain(|(c, _)| !disagree.contains(c));
         }
         if candidates.iter().any(|(_, fallback)| !fallback) {
             candidates.retain(|(_, fallback)| !fallback);
