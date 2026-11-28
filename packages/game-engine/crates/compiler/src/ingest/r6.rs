@@ -107,8 +107,8 @@ impl RecordR6 {
             ast_sha256: self.ast_sha256,
             binding: self.binding,
             binding_sha256: self.binding_sha256,
-            resolution: Some(self.resolution),
-            resolution_sha256: Some(self.resolution_sha256),
+            _resolution: serde::de::IgnoredAny,
+            _resolution_sha256: serde::de::IgnoredAny,
         })
     }
 }

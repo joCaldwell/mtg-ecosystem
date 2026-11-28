@@ -9,12 +9,13 @@
 //! | a printed number | name and number | "Bushido 1", "Crew 2" |
 //! | landwalk for one land subtype (CR 702.14a) | "[subtype]walk" | "Mountainwalk" |
 //! | protection from one or two colors (CR 702.16a) | "protection from [color]" | "Protection from black and from red" |
+//! | protection from each color (CR 702.16a, 105.1) | "protection from each color" | "Flying, protection from each color" |
 //! | a mana cost (CR 702.29a, 702.30a, 702.84a, 702.141a) | name and cost | "Cycling {2}", "Echo {1}{G}" |
 //! | typecycling for one subtype or basic lands (CR 702.29e) | "[subtype]cycling" and cost | "Plainscycling {2}", "Basic landcycling {1}" |
 //! | affinity for one card type (CR 702.41a) | "affinity for [type]s" | "Affinity for artifacts" |
 //! | enchant one card type (CR 702.5a) | "enchant [type]" | "Enchant creature" |
 //!
-//! Any other cost, quality or further field keeps the binder. Which
+//! Any other cost, quality or further field is declined. Which
 //! keywords the card's rules support is the keyword lowerer's question, not
 //! this proof's.
 //!
@@ -67,7 +68,7 @@ pub(super) fn proved(block: &ast::AbilityKeywords, text: &str) -> Result<bool, F
 
 /// The printed form of one keyword instance this proof reads, or `None`
 /// for any other instance (a non-mana cost, a quality outside the forms
-/// below, or any further field), which keeps the binder.
+/// below, or any further field), which is declined.
 fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
     let ast::KeywordInstance {
         keyword: name,
@@ -144,6 +145,13 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
                 "affinity" => format!("affinity for {kind}s"),
                 _ => format!("enchant {kind}"),
             }
+        }
+        // CR 702.16a, 105.1: protection from each of the five colors.
+        (None, Some(from), None, None)
+            if name == "protection"
+                && matches!(from.as_slice(), [scope] if archived(scope) == serde_json::json!({"scope": "all-colors"})) =>
+        {
+            "protection from each color".to_owned()
         }
         // CR 702.16a: protection from one color, or from two printed as
         // "from [color] and from [color]".
@@ -261,7 +269,11 @@ mod tests {
             read(json!({"keyword": "enchant", "filter": {"types": ["creature"]}})),
             one("enchant creature")
         );
-        // Neighbours keep the binder: a non-mana cost, a number with a cost,
+        assert_eq!(
+            read(json!({"keyword": "protection", "from": [{"scope": "all-colors"}]})),
+            one("protection from each color")
+        );
+        // Neighbours decline: a non-mana cost, a number with a cost,
         // a landwalk quality past one subtype, protection from three colors or
         // from a non-color quality.
         for instance in [

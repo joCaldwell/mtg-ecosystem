@@ -683,6 +683,8 @@ struct Walker<'a> {
     /// A cost moved the source.
     source_moved: bool,
     mentioned: bool,
+    /// The trigger's subject is the source itself (CR 603.2).
+    source_event: bool,
     slots: Vec<String>,
     out: Vec<(String, Value)>,
 }
@@ -846,6 +848,7 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
         introduced: false,
         source_moved: false,
         mentioned: false,
+        source_event: false,
         slots: vec![],
         out: vec![],
     };
@@ -1104,9 +1107,12 @@ impl Walker<'_> {
         }
         let in_trigger = path.starts_with("/trigger");
         let reference = node.str("ref");
+        // CR 109.2, 603.2: a pronoun for the source names no other object.
+        let mut names_source = false;
         if let Some(r) = reference {
             match r {
                 "this" | "self" => {
+                    self.source_event |= path == "/trigger/what";
                     let named = if path == "/trigger/what" {
                         // CR 603.2, 603.6c: the event names the source.
                         Named::EventObject { alias: true }
@@ -1166,6 +1172,8 @@ impl Walker<'_> {
                         .all(|(k, _)| matches!(k.as_str(), "ref" | "noun" | "filter")) =>
                 {
                     let named = self.antecedent(path)?;
+                    names_source = named == json!({"ref": "source"})
+                        || (self.source_event && named["ref"] == "event-object");
                     self.push(path.to_owned(), json!({"ref": named}));
                 }
                 r => return Err(Decline(format!("ref:{r}"))),
@@ -1278,7 +1286,7 @@ impl Walker<'_> {
                 json!({"derived": {"relation": "owner", "of": of}}),
             );
         }
-        if reference.is_some_and(|r| !matches!(r, "this" | "self")) {
+        if reference.is_some_and(|r| !matches!(r, "this" | "self")) && !names_source {
             self.mentioned = true;
         }
         // Later pronouns may name what this instruction introduced, or the
@@ -2533,10 +2541,13 @@ mod tests {
         // CR 110.4: "another" in a nonpermanent's ability names no source.
         let (attendant, text) = block(SOULS_ATTENDANT);
         assert!(refs(&attendant, false, false, &[]).is_err());
-        // CR 400.7: "it" after an exile names a new object.
+        // CR 400.7, 608.2h: "it" in the condition after an exile is the
+        // exiled target, known by its last known information.
         let (ooze, ooze_text) = block(SCAVENGING_OOZE);
-        assert!(refs(&ooze, true, false, &[]).is_err());
-        assert!(spans(&ooze, &ooze_text).is_ok());
+        assert_eq!(
+            proved(&ooze, &ooze_text, true).unwrap(),
+            archived(SCAVENGING_OOZE)
+        );
         // A field outside the vocabulary.
         let unknown =
             SOULS_ATTENDANT.replace(r#""optional":true"#, r#""optional":true,"unvocabulary":1"#);
