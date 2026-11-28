@@ -51,7 +51,11 @@ impl Walk<'_, '_> {
                 } else {
                     filter
                 };
-                Self::audit_set_filter(&ZoneExpr::Battlefield, checked, true)?;
+                Self::audit_set_filter(
+                    &ZoneExpr::Battlefield,
+                    &self.without_source_exclusion(checked)?,
+                    true,
+                )?;
                 if regeneration_forbidden && *filter != Pred::nonland_permanents() {
                     return unaudited("regeneration prohibition for this set");
                 }

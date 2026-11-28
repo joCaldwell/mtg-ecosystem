@@ -86,7 +86,7 @@ impl Walk<'_, '_> {
         if let Some(amount) = &values.base_from
             && !amount.is_announced_x()
         {
-            Self::audit_verb_amount(amount)?;
+            self.audit_verb_amount(amount)?;
         }
         self.audit_continuous_objects(what)?;
         Ok(Cell::SetCharacteristics)
@@ -112,7 +112,10 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => Self::audited_filter(&ZoneExpr::Battlefield, filter),
+            } => Self::audited_filter(
+                &ZoneExpr::Battlefield,
+                &self.without_source_exclusion(filter)?,
+            ),
             _ => unaudited("continuous effect objects"),
         }
     }
@@ -261,17 +264,11 @@ impl Walk<'_, '_> {
                 {
                     // CR 702.91a, 109.1: "each other": a permanent's own
                     // ability may exclude its exact source from the set.
-                    let other = Atom::IsNot {
-                        object: Ref::Source,
-                    };
-                    let rest = Pred(filter.0.iter().filter(|a| **a != other).cloned().collect());
-                    if rest.0.len() + 1 < filter.0.len()
-                        || (rest.0.len() < filter.0.len() && self.env.context == Context::Spell)
-                    {
-                        return unaudited("pump set exclusion");
-                    }
-                    Self::audited_filter(&ZoneExpr::Battlefield, &rest)
-                        .map(|()| Cell::SetCharacteristics)
+                    Self::audited_filter(
+                        &ZoneExpr::Battlefield,
+                        &self.without_source_exclusion(filter)?,
+                    )
+                    .map(|()| Cell::SetCharacteristics)
                 }
                 _ => unaudited("pump set"),
             },
@@ -301,12 +298,17 @@ impl Walk<'_, '_> {
                         object: Ref::Target { slot },
                         ..
                     } if self.target_has_facts(*slot) => {}
-                    _ => Self::audit_verb_amount(x)?,
+                    _ => self.audit_verb_amount(x)?,
                 }
                 match what {
                     SetExpr::One {
                         object: Ref::Source,
                     } if self.env.context != Context::Spell => Ok(Cell::SetCharacteristics),
+                    // CR 603.2, 608.2c, 608.2h: the creature an attack event names,
+                    // bound to the exact declared incarnation.
+                    SetExpr::One {
+                        object: Ref::EventObject { .. },
+                    } if !self.plain_leaf => Ok(Cell::SetCharacteristics),
                     SetExpr::One {
                         object: Ref::Target { slot },
                     } if self.creature_target(*slot)? => Ok(Cell::SetCharacteristics),
@@ -317,8 +319,11 @@ impl Walk<'_, '_> {
                         kind: CardKind::Creature,
                     }) =>
                     {
-                        Self::audited_filter(&ZoneExpr::Battlefield, filter)
-                            .map(|()| Cell::SetCharacteristics)
+                        Self::audited_filter(
+                            &ZoneExpr::Battlefield,
+                            &self.without_source_exclusion(filter)?,
+                        )
+                        .map(|()| Cell::SetCharacteristics)
                     }
                     _ => unaudited("counted pump recipient"),
                 }
@@ -365,7 +370,10 @@ impl Walk<'_, '_> {
                         zone: ZoneExpr::Battlefield,
                         filter,
                     } => {
-                        Self::audited_filter(&ZoneExpr::Battlefield, filter)?;
+                        Self::audited_filter(
+                            &ZoneExpr::Battlefield,
+                            &self.without_source_exclusion(filter)?,
+                        )?;
                         Ok(Cell::SetCharacteristics)
                     }
                     _ => unaudited("keyword grant targets"),
