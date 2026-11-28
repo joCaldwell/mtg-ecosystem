@@ -2633,12 +2633,12 @@ fn unlowered_mirror_shapes_reject_at_their_owner_on_both_cuts() {
         // Archangel Elspeth: "becomes an artifact in addition to its other types".
         (
             both_cuts!("0b2481d6-97a0-4f92-b7e5-3451863fd7fb"),
-            "verb:become:shape",
+            "verb:become:duration",
         ),
         // Counterlash: cast a card from hand without paying.
         (
             both_cuts!("16de96d0-a58e-42a7-9a13-45358542a246"),
-            "verb:play-card:shape",
+            "verb:play-card:unlowered",
         ),
         // Exalted Angel: "Whenever this creature deals damage".
         (
