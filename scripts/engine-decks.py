@@ -69,7 +69,7 @@ FAMILIES = (
                                                r'compose\.step\.(play|modal)')),
     ('W15 characteristic shells', (r'source\.(power|toughness|type_line)', r'^subtype:', r'^cell:shell',
                                    r'commander-set', r'compose\.step\.riders')),
-    ('W6 operand totality for existing verbs', (r'^verb:', r'^operand:', r'_shape_outside_the_lowering_mirror', r'^cell:(target|cost|program|activated)',
+    ('W6 operand totality for existing verbs', (r'^verb:', r'^operand:', r'^cell:(target|cost|program|activated)',
                                                 r'^(filter|target|targets|set|who|definition|amount|regeneration|forEach):',
                                                 r'^effects\.', r'compose\.step\.')),
     ('Parser residue', (r'^resolution:', r'^ref:(unsupported|unresolved|ambiguous|missing)', r'^status:', r'^lines:')),

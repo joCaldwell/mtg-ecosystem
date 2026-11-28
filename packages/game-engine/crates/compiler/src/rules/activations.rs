@@ -76,17 +76,26 @@ pub(crate) fn lower_permanent_costs(
     Ok((result, hybrid))
 }
 
-/// CR 602.1a: the cost names the source and a positive fixed number.
+/// CR 602.1a: the cost names the source, one counter kind and a positive
+/// fixed number. "Remove a counter" of any kind (CR 122.1) and a count of X
+/// or "all" (CR 107.3a) reject by name.
 pub(crate) fn lower_remove_counter_cost(
     cost: &SourceCost,
     is_self: &dyn Fn(&str) -> bool,
 ) -> Result<RemoveCounterCost, Failure> {
-    if let SourceCost::RemoveCounters {
+    let SourceCost::RemoveCounters {
         counter,
         count,
         from,
     } = cost
-        && (from == &serde_json::json!({"ref":"self"})
+    else {
+        return Err(unsupported("cost", "unsupported source counter removal"));
+    };
+    let counter = serde_json::from_value::<crate::ingest::SourceCounter>(counter.clone())
+        .map_err(|_| unsupported("cost", "source counter removal of any counter kind"))?;
+    let count = serde_json::from_value::<crate::ingest::Count>(count.clone())
+        .map_err(|_| unsupported("cost", "source counter removal of a variable count"))?;
+    if (from == &serde_json::json!({"ref":"self"})
             || from.as_object().is_some_and(|o| o.len() == 2)
                 && from["ref"] == "this"
                 && from["noun"].as_str().is_some_and(is_self))

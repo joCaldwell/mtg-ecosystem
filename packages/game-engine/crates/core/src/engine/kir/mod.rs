@@ -142,43 +142,32 @@ impl RulesTxn {
         if node.verb().is_some_and(Verb::is_evaluated) {
             return self.begin_kernel_control(frame);
         }
-        if !matches!(node, Node::Do(_)) {
-            let instruction = Instruction::Kernel {
-                node: node.clone(),
-                source_block,
-            };
-            if instruction.target_destroy().is_none() {
-                return self.begin_kernel_control(frame);
+        // CR 608.2b, 608.2d, 701.8, 701.26: a destroy of one announced
+        // target (optionally "you may") and a tap or untap of one object
+        // route here once, by node shape, to typed executors.
+        match &node {
+            Node::Optional { .. } => {
+                let Some((_, slot, _)) = node.optional_target_destroy() else {
+                    return self.begin_kernel_control(frame);
+                };
+                return self.kernel_destroy_target(frame, slot, true, source_block);
             }
-        }
-        // CR 608.2b, 608.2d: a verb on one announced target, and the optional
-        // destroy, keep the executors whose events, outcomes and choices
-        // recovery re-derives: a destroyed creature is destroyed as a
-        // creature (CR 701.8), every other target through the removal path.
-        let one_target = matches!(
-            node,
-            Node::Optional { .. }
-                | Node::Do(
-                    Verb::Destroy {
-                        what: SetExpr::One { .. },
-                        ..
-                    } | Verb::Tap {
-                        what: SetExpr::One { .. }
-                    } | Verb::Untap {
-                        what: SetExpr::One { .. }
-                    }
-                )
-        );
-        if one_target {
-            let instruction = Instruction::Kernel { node, source_block };
-            let entry = self.entry(frame.stack_id)?;
-            return if self.target_destroy_domain(entry, &instruction)?
-                == Some(TargetDomain::BattlefieldCreature)
-            {
-                self.execute_staples_instruction(frame, instruction)
-            } else {
-                self.execute_removal_instruction(frame, instruction)
-            };
+            Node::Do(Verb::Destroy {
+                what: target_object!(slot),
+                ..
+            }) => return self.kernel_destroy_target(frame, *slot, false, source_block),
+            Node::Do(Verb::Destroy {
+                what: SetExpr::One { .. },
+                ..
+            }) => return Err("destroy of one object requires an announced target".into()),
+            Node::Do(Verb::Tap {
+                what: SetExpr::One { object },
+            }) => return self.kernel_tap_one(frame, *object, true, source_block),
+            Node::Do(Verb::Untap {
+                what: SetExpr::One { object },
+            }) => return self.kernel_tap_one(frame, *object, false, source_block),
+            Node::Do(_) => {}
+            _ => return self.begin_kernel_control(frame),
         }
         if let Node::Do(Verb::PreventDamage { prevention, .. }) = &node {
             return self.kernel_prevent_damage(frame, prevention, source_block);
