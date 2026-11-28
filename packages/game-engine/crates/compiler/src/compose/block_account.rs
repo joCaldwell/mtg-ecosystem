@@ -552,6 +552,65 @@ const EVALUATED_PLAYERS: &[&str] = &[
     "owner",
 ];
 const TARGET_PLAYERS: &[&str] = &["target-opponent", "target-player"];
+/// "It's still a land.": the restated types of an animated object.
+static STILL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(It's still an? [a-z]+|They're still [a-z]+s)\.$").unwrap());
+/// "It has flying.", "They have "…"", "Its power is …": the restated
+/// characteristics of a created token.
+static TOKEN_RESTATED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(It has|They have|Its power|Their power) ").unwrap());
+
+/// "They have "…"": only quoted abilities.
+static QUOTES_ONLY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^(It has|They have) "[^"]*"( and "[^"]*")?\.?"?$"#).unwrap());
+
+/// The one step of a sentence that adds card types, and its types modifier.
+fn added_types(sentence: &Node) -> Option<(usize, usize)> {
+    let Some(Node::Arr(steps)) = sentence.get("steps") else {
+        return None;
+    };
+    let found: Vec<(usize, usize)> = steps
+        .iter()
+        .enumerate()
+        .filter_map(|(j, step)| {
+            let Some(Node::Arr(modifiers)) = step.get("modifiers") else {
+                return None;
+            };
+            modifiers
+                .iter()
+                .position(|m| {
+                    m.str("modifier") == Some("types")
+                        && m.get("change")
+                            .and_then(|c| c.get("cardTypes"))
+                            .and_then(|c| c.str("operation"))
+                            == Some("add")
+                })
+                .map(|k| (j, k))
+        })
+        .collect();
+    match found.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
+}
+
+/// The one step of a sentence that creates a token.
+fn created_token(sentence: &Node) -> Option<usize> {
+    let Some(Node::Arr(steps)) = sentence.get("steps") else {
+        return None;
+    };
+    let found: Vec<usize> = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| step.str("effect") == Some("create-token") && step.has("token"))
+        .map(|(j, _)| j)
+        .collect();
+    match found.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
+}
+
 /// Roots the instruction and binding paths a reference names at `at`.
 fn reroot(value: &mut Value, at: &str) {
     match value {
@@ -2144,6 +2203,7 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
             let mut kept: Vec<(usize, usize)> = vec![];
             for (a, b) in sentences {
                 let sentence = &body[a..b];
+                let kept_len = kept.len();
                 if !kept.is_empty() && sentence.starts_with("Spend this mana only") {
                     folded.push((a, b, vec![format!("/effects/{}", kept.len() - 1)]));
                 } else if let Some(i) = kept.len().checked_sub(1).filter(|&i| {
@@ -2182,6 +2242,25 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
                         b,
                         vec![format!("/effects/{i}/steps/{j}/regenerationForbidden")],
                     ));
+                } else if let Some(last) = kept.last_mut().filter(|_| {
+                    STILL.is_match(sentence)
+                        && effects
+                            .get(kept_len - 1)
+                            .is_some_and(|e| added_types(e).is_some())
+                }) {
+                    // CR 205.1b: "It's still a land" restates that the
+                    // sentence before it adds types to the object's own.
+                    last.1 = b;
+                } else if let Some((i, j)) = kept_len
+                    .checked_sub(1)
+                    .filter(|_| TOKEN_RESTATED.is_match(sentence))
+                    .and_then(|i| Some(i).zip(created_token(effects.get(i)?)))
+                {
+                    // CR 111.4: the characteristics of the token the
+                    // sentence before it creates, or only its quoted
+                    // abilities.
+                    let part = if QUOTES_ONLY.is_match(sentence) { "/abilities" } else { "" };
+                    folded.push((a, b, vec![format!("/effects/{i}/steps/{j}/token{part}")]));
                 } else if let Some(j) = kept
                     .len()
                     .checked_sub(1)
