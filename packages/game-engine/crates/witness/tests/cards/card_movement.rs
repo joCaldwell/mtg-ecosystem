@@ -617,9 +617,9 @@ fn top_search_shuffles_the_remainder_and_reveals_only_when_printed() {
         settle(&mut g);
         let mut revealed = false;
         let mut shuffled = false;
-        for event in g.events() {
+        for event in g.trace().occurrences() {
             match event {
-                Event::Committed {
+                OccurrenceResult {
                     proposed: ProposedEvent::RevealFound { objects, .. },
                     ..
                 } => {
@@ -627,7 +627,7 @@ fn top_search_shuffles_the_remainder_and_reveals_only_when_printed() {
                     assert!(!shuffled);
                     revealed = true;
                 }
-                Event::Committed {
+                OccurrenceResult {
                     proposed: ProposedEvent::ShuffleLibraryToTop { found, .. },
                     actual:
                         EventFacts {
@@ -638,6 +638,7 @@ fn top_search_shuffles_the_remainder_and_reveals_only_when_printed() {
                                 }),
                             ..
                         },
+                    ..
                 } => {
                     assert!(!shuffled);
                     assert_eq!(*count, 1);

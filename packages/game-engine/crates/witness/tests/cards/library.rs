@@ -707,10 +707,10 @@ fn split_basic_land_search_reveals_and_routes_zero_one_or_two() {
                     assert!(land.tapped);
                 }
                 let revealed: Vec<_> = g
-                    .events()
-                    .iter()
+                    .trace()
+                    .occurrences()
                     .filter_map(|e| match e {
-                        Event::Committed {
+                        OccurrenceResult {
                             proposed: ProposedEvent::RevealFound { .. },
                             actual: EventFacts { objects, .. },
                             ..
@@ -1276,21 +1276,21 @@ fn opponent_tensors(g: &mut Game) -> (String, mtg_observe::Row) {
 #[test]
 fn armillary_sphere_reveals_found_lands_before_they_move() {
     let g = sphere(&[4, 5]);
-    let events = g.events();
-    let revealed = events
-        .iter()
+    let revealed = g.trace().occurrences()
         .position(|e| {
-            matches!(e, Event::Committed {
+            matches!(e, OccurrenceResult {
             proposed: ProposedEvent::RevealFound { .. },
             actual: EventFacts { objects, .. },
+            ..
         }
                 if objects.iter().all(|o| o.incarnation == 0 && matches!(o.card, CardId(4) | CardId(5))))
         })
         .expect("found lands revealed in the library");
-    let moved = events
-        .iter()
+    let moved = g
+        .trace()
+        .occurrences()
         .position(|e| {
-            matches!(e, Event::Committed { actual: EventFacts { movement: Some(movement), .. }, .. }
+            matches!(e, OccurrenceResult { actual: EventFacts { movement: Some(movement), .. }, .. }
                 if movement.previous.card == CardId(4)
                     && movement.destination == Zone::Hand { owner: PlayerId(0) })
         })
@@ -1366,10 +1366,10 @@ fn looks_at_an_empty_library_are_still_events() {
         }
         settle(&mut g);
         let looks = g
-            .events()
-            .iter()
+            .trace()
+            .occurrences()
             .filter(|e| match e {
-                Event::Committed {
+                OccurrenceResult {
                     proposed:
                         ProposedEvent::PartitionLibraryTop {
                             destination: LibraryPartitionDestination::Bottom,
@@ -1383,7 +1383,7 @@ fn looks_at_an_empty_library_are_still_events() {
                         },
                     ..
                 } => *player == PlayerId(0) && top.is_empty() && bottom.is_empty(),
-                Event::Committed {
+                OccurrenceResult {
                     proposed:
                         ProposedEvent::PartitionLibraryTop {
                             destination: LibraryPartitionDestination::Graveyard,
@@ -1726,10 +1726,11 @@ fn time_of_need(commander: bool, seats: u8) -> Game {
 }
 
 fn revealed_in_library(g: &Game, card: u32) -> bool {
-    g.events().iter().any(|e| {
-        matches!(e, Event::Committed {
+    g.trace().occurrences().any(|e| {
+        matches!(e, OccurrenceResult {
             proposed: ProposedEvent::RevealFound { .. },
             actual: EventFacts { objects, .. },
+            ..
         }
             if objects.iter().any(|o| o.card == CardId(card) && o.incarnation == 0))
     })
@@ -1811,12 +1812,12 @@ fn time_of_need_reveals_a_commander_before_its_zone_choice() {
             );
         }
         let reveals = g
-            .events()
-            .iter()
+            .trace()
+            .occurrences()
             .filter(|e| {
                 matches!(
                     e,
-                    Event::Committed {
+                    OccurrenceResult {
                         proposed: ProposedEvent::RevealFound { .. },
                         ..
                     }
@@ -1875,23 +1876,24 @@ fn a_revealed_search_onto_the_battlefield_reveals_in_the_library() {
     answer(&mut g, 0, Reason::SearchLibrary, &[island]);
     settle(&mut g);
     assert!(revealed_in_library(&g, 3));
-    let events = g.events();
-    let reveal = events
-        .iter()
+    let reveal = g
+        .trace()
+        .occurrences()
         .position(|e| {
             matches!(
                 e,
-                Event::Committed {
+                OccurrenceResult {
                     proposed: ProposedEvent::RevealFound { .. },
                     ..
                 }
             )
         })
         .unwrap();
-    let entry = events
-        .iter()
+    let entry = g
+        .trace()
+        .occurrences()
         .position(|e| {
-            matches!(e, Event::Committed { actual: EventFacts { movement: Some(movement), .. }, .. }
+            matches!(e, OccurrenceResult { actual: EventFacts { movement: Some(movement), .. }, .. }
             if movement.previous == island && movement.destination == Zone::Battlefield)
         })
         .unwrap();
@@ -2075,15 +2077,13 @@ fn skyshroud_claim_collects_each_shockland_payment_before_one_entry() {
             let land = g.current(Driver::object(&g, card)).unwrap().clone();
             assert_eq!((land.zone, land.tapped), (Zone::Battlefield, !untapped));
             batches.push(
-                g.events()
-                    .iter()
-                    .position(|e| matches!(e, Event::Committed { actual: EventFacts { movement: Some(movement), .. }, .. }
+                g.trace().occurrences()
+                    .find(|e| matches!(e, OccurrenceResult { actual: EventFacts { movement: Some(movement), .. }, .. }
                         if movement.previous.card == CardId(card) && movement.destination == Zone::Battlefield))
-                    .unwrap(),
+                    .unwrap().id.batch,
             );
         }
-        // One entry batch: no event separates the two entries.
-        assert_eq!(batches[1].abs_diff(batches[0]), 1);
+        assert_eq!(batches[0], batches[1]);
         let timestamps = [5, 6].map(|card| {
             g.object_before(Driver::object(&g, card))
                 .unwrap()

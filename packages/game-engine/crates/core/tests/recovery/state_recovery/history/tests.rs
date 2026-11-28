@@ -39,7 +39,6 @@ where
     assert_eq!(digest(history).unwrap(), digest(&reference).unwrap());
     let restored: History<T> = serde_json::from_str(&canonical(&reference).unwrap()).unwrap();
     assert_eq!(&restored, history);
-    assert_eq!(history.as_slice(), reference);
     if let Some(first) = reference.first() {
         assert!(history.contains(first));
     }
@@ -60,7 +59,6 @@ fn complete_arrays_match_vec_oracle_across_every_chunk_edge_and_branch() {
         check(&original, &reference);
         let mut branch = original.clone();
         let mut branch_reference = reference.clone();
-        assert!(branch.flat.get().is_none());
         assert_eq!(branch, original);
         for i in 0..len {
             assert!(Arc::ptr_eq(entry(&branch, i), entry(&original, i)));
@@ -72,7 +70,6 @@ fn complete_arrays_match_vec_oracle_across_every_chunk_edge_and_branch() {
             let index = len / 2;
             branch[index] = value(len + 2000);
             branch_reference[index] = value(len + 2000);
-            assert!(branch.flat.get().is_none());
             for i in 0..len {
                 assert_eq!(
                     Arc::ptr_eq(entry(&branch, i), entry(&original, i)),
@@ -138,13 +135,6 @@ fn forks_clone_no_entries_and_mutation_copies_only_the_selected_shared_entry() {
                 branch[index].value = usize::MAX - 1;
                 assert_eq!(clones.load(Ordering::Relaxed), 1);
             }
-            // A populated compatibility cache is deliberately not cloned.
-            original.as_slice();
-            clones.store(0, Ordering::Relaxed);
-            let branch = original.clone();
-            assert_eq!(clones.load(Ordering::Relaxed), 0);
-            assert!(branch.flat.get().is_none());
-            assert!(original.flat.get().is_some());
         }
         original.push(Counted {
             value: len,
@@ -154,7 +144,7 @@ fn forks_clone_no_entries_and_mutation_copies_only_the_selected_shared_entry() {
 }
 
 #[test]
-fn chunk_and_entry_cow_preserves_original_branches_and_flat_views() {
+fn chunk_and_entry_cow_preserves_original_branches() {
     let mut original = History::default();
     for n in 0..130 {
         original.push(n);
@@ -163,20 +153,17 @@ fn chunk_and_entry_cow_preserves_original_branches_and_flat_views() {
     assert_eq!(serde_json::to_string(&original).unwrap(), wire);
     let restored: History<i32> = serde_json::from_str(&wire).unwrap();
     assert_eq!(original, restored);
-    original.as_slice();
     let mut branch = original.clone();
     assert!(Arc::ptr_eq(&original.chunks[0], &branch.chunks[0]));
-    assert!(branch.flat.get().is_none());
     branch.push(130);
     assert!(Arc::ptr_eq(&original.chunks[0], &branch.chunks[0]));
-    branch.as_slice();
     branch[31] = -1;
     assert!(!Arc::ptr_eq(&original.chunks[0], &branch.chunks[0]));
     assert!(!Arc::ptr_eq(entry(&original, 31), entry(&branch, 31)));
     assert!(Arc::ptr_eq(entry(&original, 30), entry(&branch, 30)));
     assert!(Arc::ptr_eq(&original.chunks[1], &branch.chunks[1]));
-    assert_eq!(original.as_slice()[31], 31);
-    assert_eq!(branch.as_slice()[31], -1);
+    assert_eq!(original[31], 31);
+    assert_eq!(branch[31], -1);
     branch.clear();
     assert!(branch.is_empty());
     assert_eq!(original.len(), 130);
@@ -318,8 +305,8 @@ fn canonical_memos_invalidate_on_both_shared_and_unique_mutation_without_wire_ch
             branch.canonical_entry_bytes(index).unwrap(),
             canonical(&value(index + 2000)).unwrap().as_bytes()
         );
-        let flat = branch.as_slice().to_vec();
-        assert_eq!(canonical(&branch).unwrap(), canonical(&flat).unwrap());
+        let entries: Vec<_> = branch.iter().collect();
+        assert_eq!(canonical(&branch).unwrap(), canonical(&entries).unwrap());
         let restored: History<Value> = serde_json::from_str(&canonical(&branch).unwrap()).unwrap();
         assert_eq!(restored, branch);
         assert!(

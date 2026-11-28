@@ -27,16 +27,13 @@ fn array<W: Write, T: Serialize>(writer: &mut W, history: &History<T>) -> Result
 }
 fn trace<W: Write>(writer: &mut W, trace: &TraceEvidence) -> Result<(), String> {
     // Exhaustive pattern: a new TraceEvidence field must be handled explicitly.
-    // All four current fields are required, including null verification.
+    // All three fields are required, including null verification.
     let TraceEvidence {
         mode,
         verification,
         records,
-        events,
     } = trace;
-    raw(writer, b"{\"events\":")?;
-    array(writer, events)?;
-    raw(writer, b",\"mode\":")?;
+    raw(writer, b"{\"mode\":")?;
     generic(writer, mode)?;
     raw(writer, b",\"records\":")?;
     array(writer, records)?;

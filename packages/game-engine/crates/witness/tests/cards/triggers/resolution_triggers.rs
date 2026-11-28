@@ -12,8 +12,8 @@ const TRUE_CONVICTION: &str = record!("fc299c1c-50f3-492a-b6b8-a3664bb72ab7");
 const LUCIUS: &str = record!("fa726aac-f4ae-4e34-ac08-36c1f50215f3");
 
 fn deliveries(g: &Game) -> usize {
-    g.events()
-        .iter()
+    g.trace()
+        .diagnostics()
         .filter(|e| {
             matches!(
                 e,

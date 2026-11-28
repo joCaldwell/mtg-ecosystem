@@ -119,11 +119,12 @@ fn chapter(g: &Game, source: ObjectId, index: u32, previous: i64, current: i64) 
 }
 
 fn sacrifice_recorded(g: &Game, saga: ObjectId) -> bool {
-    g.events().iter().any(|e| {
+    g.trace().occurrences().any(|e| {
         matches!(e,
-            Event::Committed {
+            OccurrenceResult {
                 proposed: ProposedEvent::Sacrifice { object, player: PlayerId(0) },
                 actual: EventFacts { movements, action: Some(ZoneAction::Sacrifice { .. }), .. },
+                ..
             } if *object == saga && matches!(movements.as_slice(), [movement]
                 if movement.previous == saga
                     && movement.destination == (Zone::Graveyard { owner: PlayerId(0) }))

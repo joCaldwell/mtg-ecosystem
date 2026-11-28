@@ -173,8 +173,8 @@ fn plus(value: &Quantity, delta: i64) -> Quantity {
 
 /// The intervening checks recorded for `source`, in order, as passed flags.
 fn intervening(g: &Game, source: ObjectId) -> Vec<(bool, bool)> {
-    g.events()
-        .iter()
+    g.trace()
+        .diagnostics()
         .filter_map(|e| match e {
             Event::TriggerConditionChecked {
                 source: s,

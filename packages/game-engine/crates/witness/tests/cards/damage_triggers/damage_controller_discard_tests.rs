@@ -327,7 +327,7 @@ fn damage_controller_discard_empty_library_still_discards_before_failed_draw_sba
 
     finish(&mut g);
     assert!(!g.is_live(PlayerId(0)));
-    assert!(g.events().iter().any(|e|matches!(e,Event::PlayersLost {losses} if losses.contains(&(PlayerId(0),PlayerLossReason::FailedDraw)))));
+    assert!(g.trace().diagnostics().any(|e|matches!(e,Event::PlayersLost {losses} if losses.contains(&(PlayerId(0),PlayerLossReason::FailedDraw)))));
 }
 #[test]
 fn damage_controller_discard_hidden_commander_draw_replacement_resumes_at_discard() {

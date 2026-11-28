@@ -435,7 +435,7 @@ fn illegal_player_target_prevents_a_counted_draw() {
     let mut game = super::formats_tests::cast_edict(prepared);
     game.concede(PlayerId(1)).unwrap();
     assert_eq!(next_reason(&mut game), Reason::Priority);
-    assert!(game.trace().events.iter().any(|event| matches!(
+    assert!(game.trace().diagnostics().any(|event| matches!(
         event,
         Event::SpellCompleted {
             resolved: false,
@@ -520,8 +520,7 @@ fn partial_illegal_target_skips_its_draw_and_resolves_the_other() {
     assert_eq!(next_reason(&mut game), Reason::Priority);
     assert!(
         game.trace()
-            .events
-            .iter()
+            .diagnostics()
             .any(|event| matches!(event, Event::SpellCompleted { resolved: true, .. }))
     );
     assert_recoverable((&game).into());

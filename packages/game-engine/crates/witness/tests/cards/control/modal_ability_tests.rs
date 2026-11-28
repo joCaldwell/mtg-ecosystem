@@ -272,7 +272,7 @@ fn ferocification_with_no_choosable_mode_is_removed_from_the_stack() {
     let d = Driver::request(&mut g, u64::MAX);
     assert_eq!(d.reason, Reason::Priority);
     assert!(g.state.rules.stack.is_empty());
-    assert!(g.events().iter().any(|e| matches!(
+    assert!(g.trace().diagnostics().any(|e| matches!(
         e,
         Event::TriggeredAbilityNotPlaced {
             reason: TriggerPlacementFailure::NoLegalTargets,
@@ -595,7 +595,7 @@ fn sawblade_slinger_removes_an_empty_selection() {
         let next = Driver::request(&mut g, u64::MAX);
         assert_eq!(next.reason, Reason::Priority);
         assert!(g.state.rules.stack.is_empty());
-        assert!(g.events().iter().any(|e| matches!(
+        assert!(g.trace().diagnostics().any(|e| matches!(
             e,
             Event::TriggeredAbilityNotPlaced {
                 reason: TriggerPlacementFailure::NoModesChosen,
@@ -603,8 +603,8 @@ fn sawblade_slinger_removes_an_empty_selection() {
             }
         )));
         assert!(
-            !g.events()
-                .iter()
+            !g.trace()
+                .diagnostics()
                 .any(|e| matches!(e, Event::TriggerPlaced { .. }))
         );
         settle(&mut g);

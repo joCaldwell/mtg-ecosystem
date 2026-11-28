@@ -121,9 +121,9 @@ fn assert_sticky_atomic_fault(game: &mut Game, expected_reason: &str) {
 fn late_event_failure_rolls_back_earlier_coalesced_changes_and_evidence() {
     for mode in [TraceMode::Off, TraceMode::Compact, TraceMode::Detailed] {
         let mut actual = queued_mana(mode);
-        // The tap and its record succeed, then the mana event's record fails.
-        // Neither mutation nor the earlier evidence may escape the rule step.
-        actual.state.rules.next_event_sequence = u64::MAX - 1;
+        // The tap and mana changes precede publication of their shared batch.
+        // Neither change nor the staged record may escape a failed rule step.
+        actual.state.rules.next_event_sequence = u64::MAX;
         let mut reference = actual.fork();
         assert_sticky_atomic_fault(&mut actual, "event sequence resource limit");
         assert_eq!(

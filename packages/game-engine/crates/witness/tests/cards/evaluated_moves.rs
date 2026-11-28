@@ -592,10 +592,10 @@ fn unsummon_skips_a_target_that_left_before_it_resolves() {
     );
     // One movement of the bears: Boomerang's.
     let moves = g
-        .events()
-        .iter()
+        .trace()
+        .occurrences()
         .filter(|e| {
-            matches!(e, Event::Committed { actual: EventFacts { movement: Some(movement), .. }, .. }
+            matches!(e, OccurrenceResult { actual: EventFacts { movement: Some(movement), .. }, .. }
             if movement.previous.card == CardId(2))
         })
         .count();

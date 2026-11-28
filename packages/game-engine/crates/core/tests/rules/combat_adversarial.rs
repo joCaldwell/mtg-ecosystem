@@ -205,15 +205,15 @@ fn current_rules_allow_nonlethal_split_and_simultaneous_multiplayer_losses() {
     assert!(game.object_id(CardId(5)).is_none());
     assert_eq!(view.view.priority, Some(PlayerId(0)));
     if mode == TraceMode::Detailed {
-        assert!(game.events().iter().any(|event| matches!(event,
-            Event::Committed { actual: EventFacts { damage: Some(DamageSettlement { results, .. }), .. }, .. }
+        assert!(game.trace().occurrences().any(|event| matches!(event,
+            OccurrenceResult { actual: EventFacts { damage: Some(DamageSettlement { results, .. }), .. }, .. }
             if results.iter().any(|result| matches!(result.recipient, DamageRecipient::Permanent { object } if object.card == CardId(0))
                 && result.previous == Quantity::zero() && result.current == Quantity::from(4))
         )), "both blockers' simultaneous damage must accumulate against common pre-state");
     }
     assert!(
-        game.events()
-            .iter()
+        game.trace()
+            .diagnostics()
             .all(|e| !matches!(e, Event::GameWon { .. }))
     );
     let replay = Game::replay(prepared.clone(), &game.replay_journal()).unwrap();
@@ -406,8 +406,8 @@ fn damage_choice_validation_query_recovery_and_fork_isolation() {
     assert_eq!(before, game.snapshot().unwrap());
     assert_eq!(branch.live_players(), vec![PlayerId(0), PlayerId(3)]);
     // The 2/0 split must destroy a blocker before its owner's departure removes it.
-    assert!(branch.events().iter().any(|event| matches!(event,
-        Event::Committed { actual: EventFacts { movement: Some(movement), creature_loss: Some(CreatureLossReason::LethalDamage), .. }, .. }
+    assert!(branch.trace().occurrences().any(|event| matches!(event,
+        OccurrenceResult { actual: EventFacts { movement: Some(movement), creature_loss: Some(CreatureLossReason::LethalDamage), .. }, .. }
         if movement.previous.card == CardId(3) && movement.destination == (Zone::Graveyard { owner: PlayerId(1) })
     )));
     let QueryResult::Incomplete { work, .. } = game.player_decision_for(actor, Budget::new(0))
@@ -1117,8 +1117,8 @@ fn cleanup_departures_preserve_or_discard_pending_choices_and_recover() {
                 assert_eq!(small.turn().number, 5);
                 assert_eq!(small.active_player(), Some(PlayerId(0)));
                 assert!(
-                    small.events().iter().all(|event| !matches!(event,
-                        Event::Committed { actual: EventFacts { movement: Some(movement), .. }, .. }
+                    small.trace().occurrences().all(|event| !matches!(event,
+                        OccurrenceResult { actual: EventFacts { movement: Some(movement), .. }, .. }
                         if movement.destination == (Zone::Graveyard { owner: PlayerId(3) })
                     )),
                     "departed chooser's accepted discard must not become ghost graveyard moves"
@@ -1172,10 +1172,10 @@ fn failed_draw_boundary(prepared: &Prepared) -> Game {
     let mut game = Game::new(prepared.clone());
     for _ in 0..200 {
         let result = game.advance(Budget::new(1));
-        if game.events().iter().any(|event| {
+        if game.trace().occurrences().any(|event| {
             matches!(
                 event,
-                Event::Committed {
+                OccurrenceResult {
                     proposed: ProposedEvent::DrawAttempt {
                         player: PlayerId(1),
                         ..
@@ -1234,11 +1234,11 @@ fn departure_between_failed_draw_and_sba_has_no_duplicate_or_ghost_loss() {
         assert_eq!(view.view.priority, Some(PlayerId(2)));
         assert_eq!(
             small
-                .events()
-                .iter()
+                .trace()
+                .occurrences()
                 .filter(|event| matches!(
                     event,
-                    Event::Committed {
+                    OccurrenceResult {
                         proposed: ProposedEvent::DrawAttempt {
                             player: PlayerId(1),
                             ..
@@ -1252,11 +1252,11 @@ fn departure_between_failed_draw_and_sba_has_no_duplicate_or_ghost_loss() {
         );
         assert_eq!(
             small
-                .events()
-                .iter()
+                .trace()
+                .occurrences()
                 .filter(|event| matches!(
                     event,
-                    Event::Committed {
+                    OccurrenceResult {
                         actual: EventFacts {
                             player: Some(PlayerId(1)),
                             loss: Some(PlayerLossReason::FailedDraw),
@@ -1270,8 +1270,8 @@ fn departure_between_failed_draw_and_sba_has_no_duplicate_or_ghost_loss() {
         );
         assert!(
             small
-                .events()
-                .iter()
+                .trace()
+                .diagnostics()
                 .all(|event| !matches!(event, Event::GameWon { .. } | Event::GameDrawn))
         );
         let replay = Game::replay(prepared.clone(), &small.replay_journal()).unwrap();

@@ -30,7 +30,6 @@ testkit_fields! {
         chunks: Vec<Arc<Vec<Arc<HistoryEntry<T>>>>>,
         tail: Vec<Arc<HistoryEntry<T>>>,
         len: usize,
-        flat: OnceLock<Vec<T>>,
     }
 }
 impl<T> Default for History<T> {
@@ -39,7 +38,6 @@ impl<T> Default for History<T> {
             chunks: vec![],
             tail: vec![],
             len: 0,
-            flat: OnceLock::new(),
         }
     }
 }
@@ -49,7 +47,6 @@ impl<T: Clone> Clone for History<T> {
             chunks: self.chunks.clone(),
             tail: self.tail.clone(),
             len: self.len,
-            flat: OnceLock::new(),
         }
     }
 }
@@ -61,7 +58,6 @@ impl<T> History<T> {
         self.len == 0
     }
     pub fn push(&mut self, value: T) {
-        self.flat.take();
         self.tail.push(Arc::new(HistoryEntry {
             value,
             canonical: OnceLock::new(),
@@ -95,13 +91,6 @@ impl<T> History<T> {
         T: PartialEq,
     {
         self.iter().any(|v| v == value)
-    }
-    /// Materialize the native flat compatibility view only when requested.
-    pub fn as_slice(&self) -> &[T]
-    where
-        T: Clone,
-    {
-        self.flat.get_or_init(|| self.iter().cloned().collect())
     }
 }
 impl<T> History<T> {
@@ -150,7 +139,6 @@ impl<T> Index<usize> for History<T> {
 impl<T: Clone> IndexMut<usize> for History<T> {
     fn index_mut(&mut self, index: usize) -> &mut T {
         assert!(index < self.len);
-        self.flat.take();
         let chunk = index / CHUNK;
         let entry = if chunk < self.chunks.len() {
             Arc::make_mut(&mut Arc::make_mut(&mut self.chunks[chunk])[index % CHUNK])

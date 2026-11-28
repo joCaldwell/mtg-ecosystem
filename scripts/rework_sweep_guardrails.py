@@ -117,6 +117,49 @@ def one_enum(enums, name, optional=False):
     return matches[0][1]
 
 
+RUNTIME_BRIDGES = {
+    'flat_commit_trace': re.compile(
+        r'\bEvent::(?:Committed|ObjectLeftGame)\b|\.\s*events\(\)|\bfn events\('
+        r'|\btrace(?:\(\))?\s*\.\s*events\b|\bevents:\s*History<Event>'
+    ),
+    'move_witness': re.compile(r'\.movement\(\)|\bTriggerEventWitness::Moved\b'),
+    'observed_object_capture': re.compile(
+        r'\b(?:ObservedObject|binds_legacy_observed_object)\b|\.observed_object\('
+    ),
+    'random_selection_cursor': re.compile(r'\brandom_discard_step\b|\brandom_search_spec\b|\bframe\.random_discard\b'),
+    'scenario_library_fallback': re.compile(r'if let Some\(libraries\) = &self\.initial\.libraries'),
+    'synthetic_leaf_program': re.compile(r'\b(?:LeafProgram|begin_kernel_leaf|rebuild_kernel_leaf)\b'),
+}
+
+
+def runtime_bridge_sites(crates, sources):
+    """List source and witness lines that name inventoried runtime bridges."""
+    sites = {family: set() for family in RUNTIME_BRIDGES}
+    for crate in ('core', 'sim', 'witness'):
+        for path in sorted((crates / crate).rglob('*.rs')):
+            if path.relative_to(crates / crate).parts[0] not in ('src', 'tests'):
+                continue
+            name = path.relative_to(crates).as_posix()
+            code = sources.get(name)
+            if code is None:
+                code, _, _ = rust_source(path.read_text())
+            for family, pattern in RUNTIME_BRIDGES.items():
+                sites[family].update(f'{name}:{code.count(chr(10), 0, m.start()) + 1}'
+                                     for m in pattern.finditer(code))
+            if name in ('core/src/engine/history.rs', 'core/tests/recovery/state_recovery/history/tests.rs'):
+                sites['flat_commit_trace'].update(
+                    f'{name}:{code.count(chr(10), 0, m.start()) + 1}'
+                    for m in re.finditer(r'\bflat:\s*OnceLock|\.flat\b|\bfn as_slice\b|\.as_slice\(\)', code)
+                )
+            if name == 'core/src/engine/api/event_vocabulary.rs':
+                sites['flat_commit_trace'].update(
+                    f'{name}:{code.count(chr(10), 0, m.start()) + 1}'
+                    for m in re.finditer(r'\b(?:Committed|ObjectLeftGame)\s*\{', code)
+                )
+    families = {family: {'count': len(lines), 'sites': sorted(lines)} for family, lines in sites.items()}
+    return {'count': sum(row['count'] for row in families.values()), 'families': families}
+
+
 def guardrails(crates):
     crates = Path(crates)
     sources = {}
@@ -230,6 +273,7 @@ def guardrails(crates):
             'count': len(unpermitted_builtins),
             'names': sorted(unpermitted_builtins),
         },
+        'runtime_bridge_references': runtime_bridge_sites(crates, sources),
         'mirrored_shape_guards': {'count': len(mirror_sites), 'sites': mirror_sites},
         'routing_ladder_pairs': {'count': len(routes), 'pairs': sorted(routes, key=lambda row: row['executor'])},
         'mechanic_named_variants': {group: {'count': len(members), 'names': members,

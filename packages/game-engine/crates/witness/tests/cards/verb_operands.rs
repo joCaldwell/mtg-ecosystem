@@ -335,10 +335,10 @@ fn verb_operands_each_player_draws_in_apnap_order() {
     Driver::pay(&mut game, &[1, 2]);
     resolve(&mut game);
     let drawn = game
-        .events()
-        .iter()
+        .trace()
+        .occurrences()
         .filter_map(|event| match event {
-            Event::Committed {
+            OccurrenceResult {
                 actual:
                     EventFacts {
                         movement: Some(movement),
@@ -389,9 +389,9 @@ fn verb_operands_swords_treats_negative_power_as_zero() {
     resolve(&mut game);
     assert_eq!(game.state.rules.objects[&target.card].zone, Zone::Exile);
     assert_eq!(game.state.rules.players[2].life, life);
-    assert!(!game.events().iter().any(|event| matches!(
+    assert!(!game.trace().occurrences().any(|event| matches!(
         event,
-        Event::Committed {
+        OccurrenceResult {
             proposed: ProposedEvent::GainLife { .. },
             ..
         }
@@ -596,7 +596,7 @@ fn verb_operands_damage_rechecks_hexproof_at_resolution() {
         game.current_keywords(target)
             .contains(&KeywordAbility::Hexproof)
     );
-    assert!(game.trace().events.iter().any(|event| matches!(
+    assert!(game.trace().diagnostics().any(|event| matches!(
         event,
         Event::SpellCompleted {
             resolved: false,

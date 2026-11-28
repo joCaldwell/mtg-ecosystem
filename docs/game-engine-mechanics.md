@@ -34,8 +34,9 @@ accepted-input replay with exact identity.
   paired substitution occupies the removed copy's physical slot.
 - **Tracing.** `Game::with_trace` selects Off/Compact/Stream/Detailed; every
   mode charges the same retained payload and none changes rules behavior.
-  Diagnostics enter neither semantic hashes nor permitted views; `events()`
-  populates only in Detailed and `trace()` is trusted evidence.
+  Diagnostics enter neither semantic hashes nor permitted views. `trace()`
+  exposes trusted native evidence. Detailed retains the same batch and
+  diagnostic records that Stream drains.
 - **Atomicity.** Stage complete rule mutations atomically. Simultaneous groups
   permit only independent read/write footprints; unsupported composition faults.
   Freeze all loss candidates before simultaneous departures, cleanup and

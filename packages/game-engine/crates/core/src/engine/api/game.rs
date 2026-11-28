@@ -308,9 +308,6 @@ impl RulesTxn {
     pub fn state_digest(&self) -> Result<String, String> {
         state_digest::state_digest(&self.state)
     }
-    pub fn events(&self) -> &[Event] {
-        self.trace.events.as_slice()
-    }
     pub fn config(&self) -> &ScenarioConfig {
         self.prepared.config()
     }

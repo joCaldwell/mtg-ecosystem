@@ -19,14 +19,7 @@ fn mana(amount: i64) -> ProposedEvent {
     }
 }
 fn batches(game: &Game) -> Vec<&CommittedBatch> {
-    game.trace
-        .records
-        .iter()
-        .filter_map(|r| match &r.record {
-            EvidenceRecord::Batch { batch } => Some(batch.as_ref()),
-            _ => None,
-        })
-        .collect()
+    game.trace().batches().collect()
 }
 fn observe(game: &Game) -> Observation {
     let QueryResult::Complete(QueryValue::Observation(o)) =
@@ -110,7 +103,9 @@ fn simultaneous_independent_moves_share_pre_state_and_return_actual_successors()
         assert!(game.current(movement.previous).is_err());
     }
     assert_eq!(game.state.rules.next_batch_id, 1);
-    assert_eq!(game.state.rules.next_event_sequence, 3);
+    assert_eq!(game.state.rules.next_event_sequence, 1);
+    assert_eq!(game.trace().records.len(), 1);
+    assert_eq!(batches(&game), vec![&receipt]);
 }
 #[test]
 fn failed_children_conflicts_limits_and_overflows_roll_back_state_and_evidence() {
@@ -315,7 +310,7 @@ fn run(mode: TraceMode, units: u64) -> Game {
 fn every_trace_mode_and_budget_partition_preserves_semantics_queries_and_recovery() {
     let detailed = run(TraceMode::Detailed, u64::MAX);
     let view = observe(&detailed);
-    assert_eq!(detailed.events().len(), 13);
+    assert_eq!(detailed.trace().diagnostics().count(), 7);
     assert_eq!(batches(&detailed).len(), 5);
     assert!(matches!(
         batches(&detailed)[0].cause,
@@ -348,8 +343,7 @@ fn every_trace_mode_and_budget_partition_preserves_semantics_queries_and_recover
                 assert_eq!(game.trace.verification, detailed.trace.verification);
             }
             if mode != TraceMode::Detailed {
-                assert!(game.events().is_empty());
-                assert!(game.trace.records.is_empty());
+                assert!(game.trace().records.is_empty());
             }
             let replay = Game::replay_with_trace(
                 FixtureCatalog::Base.admit(ScenarioConfig::land_return()),
@@ -404,11 +398,14 @@ fn trace_and_branch_mutation_cannot_change_rules_or_forge_recovery() {
         .is_err()
     );
     let mut snapshot: Snapshot = strict_read(&original).unwrap();
-    if let EvidenceRecord::Batch { batch } = &mut snapshot.trace.records[2].record {
-        batch.before.objects[0].tapped = true;
-    } else {
-        panic!("expected mana batch")
+    let index = snapshot.trace.records.iter().position(|record| matches!(
+        &record.record,
+        EvidenceRecord::Batch { batch } if matches!(batch.cause, BatchCause::ManaActivation { .. })
+    )).expect("mana batch");
+    let EvidenceRecord::Batch { batch } = &mut snapshot.trace.records[index].record else {
+        unreachable!()
     };
+    batch.before.objects[0].tapped = true;
     assert!(
         Game::restore(
             FixtureCatalog::Base.admit(ScenarioConfig::land_return()),

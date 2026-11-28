@@ -199,7 +199,7 @@ enum Case {
     GoneAfter,
 }
 fn taps(g: &Game, target: ObjectId) -> usize {
-    g.events().iter().filter(|e| matches!(e, Event::Committed { actual: EventFacts { object: Some(object), tapped: Some(true), .. }, .. } if *object == target)).count()
+    g.trace().occurrences().filter(|e| matches!(e, OccurrenceResult { actual: EventFacts { object: Some(object), tapped: Some(true), .. }, .. } if *object == target)).count()
 }
 fn run(case: Case, quantum: u64, mode: TraceMode) -> Game {
     let already = matches!(case, Case::Tapped);
@@ -269,7 +269,7 @@ fn run(case: Case, quantum: u64, mode: TraceMode) -> Game {
             taps(&g, target) - old_taps,
             usize::from(matches!(case, Case::Untapped))
         );
-        assert!(g.events().iter().any(|e| matches!(e, Event::SpellCompleted { stack_id, resolved } if *stack_id == stack && *resolved == drew)));
+        assert!(g.trace().diagnostics().any(|e| matches!(e, Event::SpellCompleted { stack_id, resolved } if *stack_id == stack && *resolved == drew)));
     }
 
     g
