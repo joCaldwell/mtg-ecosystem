@@ -122,42 +122,7 @@ fn certified_private_look(ability: &Value) -> bool {
 }
 
 impl Resolution {
-    /// Decode and hash-check the record's resolution. Its absence means the
-    /// archive predates R4; composition never reads the diagnostic graph.
-    pub(super) fn read(raw: Option<&RawValue>, sha: Option<&str>) -> Result<Self, Failure> {
-        let (Some(raw), Some(sha)) = (raw, sha) else {
-            return Err(unsupported(
-                "resolution",
-                "composition requires an archive R4 resolution",
-            ));
-        };
-        if sha256(raw.get().as_bytes()) != sha {
-            return Err(invalid("resolution", "resolution hash mismatch"));
-        }
-        let card: CardResolution = decode(raw.get(), "resolution")?;
-        let residual_free = card.residuals.is_empty()
-            && card.faces.iter().all(|f| {
-                f.blocks
-                    .as_ref()
-                    .is_some_and(|b| b.iter().all(|b| b.residuals.is_empty()))
-            });
-        if card.complete != residual_free {
-            return Err(invalid(
-                "resolution",
-                "completeness disagrees with residuals",
-            ));
-        }
-        Ok(Self {
-            card,
-            face: 0,
-            spend_riders: BTreeSet::new(),
-            control: BTreeMap::new(),
-            source_blocks: BTreeSet::new(),
-        })
-    }
-
-    /// An account Rust proved from the printed card, read in place of the
-    /// archive's resolution.
+    /// The account Rust proved from the printed card.
     pub(super) fn proved(card: CardResolution) -> Self {
         Self {
             card,
@@ -2076,10 +2041,8 @@ mod linked_result_tests {
     fn block(entry: Value) -> Resolution {
         let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{"sourceFaceIndex":0,
             "blocks":[{"refs":[entry],"steps":[],"spans":{"unsupported":"synthetic"},"engineFeatures":[],
-            "residuals":[]}]}],"residuals":[],"complete":true})
-        .to_string();
-        let raw = RawValue::from_string(card.clone()).unwrap();
-        Resolution::read(Some(raw.as_ref()), Some(&sha256(card.as_bytes()))).unwrap()
+            "residuals":[]}]}],"residuals":[],"complete":true});
+        Resolution::proved(serde_json::from_value(card).unwrap())
     }
 
     /// CR 607.2d, 601.2h: another block's linked result decodes and is

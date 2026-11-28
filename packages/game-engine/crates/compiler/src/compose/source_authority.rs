@@ -75,12 +75,11 @@ pub(super) fn select(
     Ok(claim(FAMILIES, &abilities)?.map(|action| Claim { action, types }))
 }
 
-/// The whole-card account an account family proves, if one claims the card.
-/// A claimed card never reads the binder, including on a proof failure.
+/// The whole-card account Rust proves; a card it declines is rejected.
 pub(super) fn account(
     archive: &AcceptedArchive,
     card: &CardSource,
-) -> Result<Option<resolution::Resolution>, Failure> {
+) -> Result<resolution::Resolution, Failure> {
     block_account::account(archive, card)
 }
 

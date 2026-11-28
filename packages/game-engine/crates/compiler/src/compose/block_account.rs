@@ -65,21 +65,21 @@ use serde::de::{MapAccess, SeqAccess, Visitor};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
-/// The account Rust proves for `card`, if it claims the card.
+/// The account Rust proves for `card`, or the located shape it declines,
+/// which rejects the card.
 pub(super) fn account(
     archive: &AcceptedArchive,
     card: &CardSource,
-) -> Result<Option<resolution::Resolution>, Failure> {
+) -> Result<resolution::Resolution, Failure> {
     let (ArchiveCut::R5 | ArchiveCut::R6) = archive.cut else {
-        return Ok(None);
+        return Err(unsupported("account", "account:archive-cut"));
     };
     let mut faces = Vec::with_capacity(card.faces.len());
     for (index, (source, face)) in card.faces.iter().enumerate() {
         let blocks = match face_account(source, face)? {
             Ok(blocks) => blocks,
             Err(Decline(reason)) => {
-                crate::reference_trace::record_account_decline(|| reason);
-                return Ok(None);
+                return Err(unsupported("account", format!("account:{reason}")));
             }
         };
         faces.push(json!({"sourceFaceIndex": index, "blocks": blocks}));
@@ -94,7 +94,7 @@ pub(super) fn account(
     crate::reference_trace::record_proved_account(|| account.clone());
     let account = serde_json::from_value(account)
         .map_err(|e| invalid("compose.block_account", e.to_string()))?;
-    Ok(Some(resolution::Resolution::proved(account)))
+    Ok(resolution::Resolution::proved(account))
 }
 
 fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<Vec<Value>>, Failure> {
@@ -644,6 +644,7 @@ enum Named {
     /// what it named.
     Produced {
         moved: Vec<(Named, String)>,
+        onto_battlefield: bool,
     },
     Player,
     Attached,
@@ -1196,13 +1197,7 @@ impl Walker<'_> {
                 // CR 603.2: "that player" is the trigger's player, or the one
                 // target player the block named.
                 "that-player" | "they" if fields.len() == 1 => {
-                    let [player] = self.players.as_slice() else {
-                        return Err(no("player:that-player:ambiguous"));
-                    };
-                    if self.evaluated_players {
-                        return Err(no("player:that-player:selection"));
-                    }
-                    let player = player.clone();
+                    let player = self.that_player()?;
                     self.push(path.to_owned(), json!({"ref": player}));
                 }
                 p => return Err(Decline(format!("player:{p}"))),
@@ -1220,15 +1215,20 @@ impl Walker<'_> {
                 to => return Err(Decline(format!("to:{to}"))),
             }
         }
-        // A cost in a condition is paid by the condition's player
-        // ("unless any player pays {2}"), chosen as it resolves.
-        if field == Some("condition")
-            && node.has("cost")
-            && node
-                .get("who")
-                .is_some_and(|who| !matches!(who, Node::Obj(f) if f.len() == 1 && who.str("player") == Some("you")))
-        {
-            return Err(no("payer:condition"));
+        // CR 118.12a: a cost in a condition is paid by the condition's
+        // player: "that player" pays as the named player; a player chosen as
+        // it resolves ("unless any player pays {2}") is not accounted.
+        if field == Some("condition") && node.has("cost") {
+            match node.get("who") {
+                Some(who @ Node::Obj(f)) if f.len() == 1 && who.str("player") == Some("you") => {}
+                Some(who @ Node::Obj(f))
+                    if f.len() == 1
+                        && matches!(who.str("player"), Some("that-player" | "they")) =>
+                {
+                    self.payer = Some(self.that_player()?);
+                }
+                _ => return Err(no("payer:condition")),
+            }
         }
         if let Some(cost) = node.str("cost") {
             if INTRINSIC_PAYMENTS.contains(&cost) {
@@ -1292,8 +1292,17 @@ impl Walker<'_> {
                 .into_iter()
                 .partition(|(_, at)| at.starts_with(&inside));
             self.named = kept;
-            self.named
-                .push((Named::Produced { moved }, path.to_owned()));
+            // CR 400.7: a card put onto the battlefield is known afterwards
+            // only as the new permanent.
+            let onto_battlefield =
+                node.get("to").and_then(|to| to.str("zone")) == Some("battlefield");
+            self.named.push((
+                Named::Produced {
+                    moved,
+                    onto_battlefield,
+                },
+                path.to_owned(),
+            ));
         } else {
             if effect.is_some_and(|e| INTRODUCING.contains(&e)) {
                 self.introduced = true;
@@ -1304,6 +1313,19 @@ impl Walker<'_> {
         }
         (self.bound_x, self.payer) = scope;
         Ok(())
+    }
+
+    /// CR 603.2: "that player" is the trigger's player, or the one target
+    /// player the block named, while no instruction evaluated a player
+    /// selection.
+    fn that_player(&self) -> Proof<Value> {
+        let [player] = self.players.as_slice() else {
+            return Err(no("player:that-player:ambiguous"));
+        };
+        if self.evaluated_players {
+            return Err(no("player:that-player:selection"));
+        }
+        Ok(player.clone())
     }
 
     /// CR 608.2c: the one object the block named before `path`: the
@@ -1349,14 +1371,13 @@ impl Walker<'_> {
                 }
                 // A later instruction acts on the new objects; another
                 // reference reads what the instruction named (CR 608.2h).
-                Named::Produced { moved } if !DIRECT.is_match(path) && !moved.is_empty() => {
-                    match moved.as_slice() {
-                        [(Named::Target(slot), _)] => {
-                            (json!({"ref": "target", "slot": slot}), false)
-                        }
-                        _ => return Err(no("pronoun:moved-object")),
-                    }
-                }
+                Named::Produced {
+                    moved,
+                    onto_battlefield: false,
+                } if !DIRECT.is_match(path) && !moved.is_empty() => match moved.as_slice() {
+                    [(Named::Target(slot), _)] => (json!({"ref": "target", "slot": slot}), false),
+                    _ => return Err(no("pronoun:moved-object")),
+                },
                 Named::Produced { .. } => (
                     json!({"ref": "step-result", "step": at, "role": "objects"}),
                     false,
@@ -1374,7 +1395,14 @@ impl Walker<'_> {
         let [(entry, _)] = candidates.as_slice() else {
             return Err(no("pronoun:ambiguous"));
         };
-        if path.contains("/amount") {
+        // "This creature deals damage equal to its power": an amount may
+        // read the object its own instruction names.
+        if path.contains("/amount")
+            && self
+                .named
+                .iter()
+                .any(|(_, at)| step_of(at).is_some() && step_of(at) == step_of(path))
+        {
             return Err(no("pronoun:amount"));
         }
         if self.moved_before {

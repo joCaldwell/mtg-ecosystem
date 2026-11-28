@@ -962,15 +962,9 @@ fn compose(
         return Ok(definition);
     }
     let proved_source = !searches.is_empty();
-    let r = &card.record;
-    // A card Rust accounts for in full never reads the binder.
-    let mut resolution = match source_authority::account(archive, &card)? {
-        Some(account) => account,
-        None => {
-            crate::reference_trace::record_binder_dependency();
-            resolution::Resolution::read(r.resolution.as_deref(), r.resolution_sha256.as_deref())?
-        }
-    };
+    // Rust accounts for every reference; a card it cannot account for is
+    // rejected at the shape it declined.
+    let mut resolution = source_authority::account(archive, &card)?;
     resolution.source_blocks(searches.keys().copied());
     if resolution.face_count() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));

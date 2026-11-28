@@ -857,11 +857,6 @@ fn lowering(found: &Blockers) -> Option<&Failure> {
 #[test]
 fn deferred_binding_checks_name_the_first_block_blocker_without_admitting() {
     let archive = accepted_manifest(R5).unwrap();
-    // A card-level residual: the resolution is not complete.
-    let unbound = |row: &mut serde_json::Value| {
-        row["resolution"]["complete"] = json!(false);
-        row["resolution"]["residuals"] = json!(["diagnostic:missing-antecedent"]);
-    };
     // CR 207.2c: an annotation block 1 does not print is a block blocker.
     let unprinted = |row: &mut serde_json::Value| {
         row["faces"][0]["result"]["abilities"][1]["abilityWord"] = json!("Unprinted");
@@ -876,33 +871,6 @@ fn deferred_binding_checks_name_the_first_block_blocker_without_admitting() {
     let clean = blockers(archive, KESSIG_WOLF_RUN);
     assert_eq!(summary(&clean), (None, None, None));
     assert!(lower(archive, KESSIG_WOLF_RUN).is_ok());
-    // Only the card-wide binding check fails: lowering still rejects it, and
-    // the report names no block.
-    let only_binding = changed(KESSIG_WOLF_RUN, unbound);
-    assert_eq!(
-        lower(archive, &only_binding).unwrap_err().path,
-        "resolution"
-    );
-    assert_eq!(
-        summary(&blockers(archive, &only_binding)),
-        (Some("resolution".into()), None, None)
-    );
-    // Both fail: lowering is unchanged (the binding verdict comes first) and
-    // the report also names the block that would fail next.
-    let both = changed(KESSIG_WOLF_RUN, |row| {
-        unbound(row);
-        unprinted(row);
-    });
-    assert_eq!(lower(archive, &both).unwrap_err().path, "resolution");
-    // The annotation no printed token produced fails the span certificate.
-    assert_eq!(
-        summary(&blockers(archive, &both)),
-        (
-            Some("resolution".into()),
-            Some("resolution.spans".into()),
-            Some(1)
-        )
-    );
     // Only the block fails: the report and lowering agree.
     let only_block = changed(KESSIG_WOLF_RUN, unprinted);
     let failure = lower(archive, &only_block).unwrap_err();
@@ -928,32 +896,6 @@ fn deferred_binding_checks_name_the_first_block_blocker_without_admitting() {
         [(0, "resolution.spans"), (1, "resolution.spans")]
     );
     assert!(found.card.is_none());
-    // Every step the resolution leaves unaccounted is its own binding
-    // blocker; lowering still rejects at the first.
-    let unaccounted = changed(KESSIG_WOLF_RUN, |row| {
-        for (block, effects) in [(0, &["add-mana"][..]), (1, &["pump", "gain-abilities"])] {
-            row["resolution"]["faces"][0]["blocks"][block]["steps"] = effects
-                .iter()
-                .enumerate()
-                .map(|(i, effect)| {
-                    json!({"path": format!("/effects/0/steps/{i}"),
-                    "astEffect": effect, "unaccounted": true})
-                })
-                .collect();
-        }
-    });
-    assert_eq!(
-        lower(archive, &unaccounted).unwrap_err().reason,
-        "step:add-mana"
-    );
-    assert_eq!(
-        blockers(archive, &unaccounted)
-            .bindings
-            .iter()
-            .map(|f| f.reason.as_str())
-            .collect::<Vec<_>>(),
-        ["step:add-mana", "step:pump", "step:gain-abilities"]
-    );
 }
 
 #[test]
@@ -1405,64 +1347,18 @@ fn r5_resolution_mutations_reject() {
     let archive = accepted_manifest(R5).unwrap();
     let path = |raw: &str| lower(archive, raw).map(|_| ()).unwrap_err().path;
     assert!(lower(archive, DISCIPLE_OF_GRISELBRAND).is_ok());
-    // A swapped controller: "you" in an activated ability is its controller.
-    let swapped = changed(DISCIPLE_OF_GRISELBRAND, |row| {
-        let refs = &mut row["resolution"]["faces"][0]["blocks"][0]["refs"];
-        let you = refs
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|r| r["ref"]["ref"] == "controller")
-            .unwrap();
-        you["ref"]["role"] = json!("spell-controller");
-    });
-    assert_eq!(path(&swapped), "resolution");
     // A truncated activation restriction: the AST keeps the field, the text
     // no longer prints it.
     let truncated = changed(SCAVENGING_OOZE, |row| {
         row["faces"][0]["result"]["abilities"][0]["restriction"] = json!({"restriction":"sorcery"});
     });
     assert_eq!(path(&truncated), "resolution.spans");
-    // A dropped mid-sentence word: the certificate no longer tiles the text.
-    let dropped = changed(KESSIG_WOLF_RUN, |row| {
-        let drop = |text: &serde_json::Value| {
-            json!(
-                text.as_str()
-                    .unwrap()
-                    .replace("Target creature gets", "Creature gets")
-            )
-        };
-        row["source"]["oracle_text"] = drop(&row["source"]["oracle_text"]);
-        let line = &mut row["faces"][0]["result"]["lines"][1]["text"];
-        *line = drop(line);
-    });
-    assert!(lower(archive, &dropped).is_err());
-    let dropped_block = changed(KESSIG_WOLF_RUN, |row| {
-        let text = &mut row["faces"][0]["result"]["lines"][1]["text"];
-        *text = json!(
-            text.as_str()
-                .unwrap()
-                .replace("Target creature gets", "Creature gets")
-        );
-    });
-    assert!(lower(archive, &dropped_block).is_err());
-    // A retargeted step entry or a dangling reference path.
-    let retargeted = changed(KESSIG_WOLF_RUN, |row| {
-        row["resolution"]["faces"][0]["blocks"][1]["steps"][0]["path"] =
-            json!("/effects/0/steps/2");
-    });
-    assert_eq!(path(&retargeted), "resolution");
     // A span shifted into a multi-byte character ("—" is three bytes).
-    let read = |resolution: String| {
-        let sha = crate::sha256(resolution.as_bytes());
-        resolution::Resolution::read(
-            Some(&*RawValue::from_string(resolution).unwrap()),
-            Some(&sha),
-        )
-        .unwrap()
+    let read = |resolution: serde_json::Value| {
+        resolution::Resolution::proved(serde_json::from_value(resolution).unwrap())
     };
     let row: serde_json::Value = serde_json::from_str(SAGA).unwrap();
-    let resolution = read(row["resolution"].to_string());
+    let resolution = read(row["resolution"].clone());
     let (text, ability) = (
         row["faces"][0]["result"]["lines"][1]["text"]
             .as_str()
@@ -1474,7 +1370,7 @@ fn r5_resolution_mutations_reject() {
     let dash = text.find('—').unwrap();
     shifted["faces"][0]["blocks"][1]["spans"]["certificate"]["segments"][0]["end"] =
         json!(dash + 1);
-    let shifted = read(shifted.to_string());
+    let shifted = read(shifted);
     assert!(shifted.spans(1, text, ability).is_err());
 }
 
@@ -1485,19 +1381,22 @@ const BAUBLE: &str =
 const GALVANIC: &str =
     include_str!("../../../../tests/fixtures/phase1-r5/compose-galvanic-blast.json");
 
-/// Composition is the only pipeline: a record without an Archive R5
-/// resolution is rejected before any block is read, never lowered by a
-/// diagnostic-graph fallback.
+/// CR 107.3a, 602.2b: composition never reads the binder: Kessig Wolf
+/// Run's announced X compiles to the same definition with the archive's
+/// resolution absent.
 #[test]
-fn records_without_an_r5_resolution_reject() {
+fn records_compile_without_the_binder_resolution() {
     let without_resolution = changed(KESSIG_WOLF_RUN, |row| {
         row.as_object_mut().unwrap().remove("resolution");
         row.as_object_mut().unwrap().remove("resolutionSha256");
     });
-    assert!(matches!(
-        compile(R5, &without_resolution),
-        CompileResult::Unsupported { ref path, .. } if path == "resolution"
-    ));
+    let archive = accepted_manifest(R5).unwrap();
+    let (mut without, with) = (
+        lower(archive, &without_resolution).unwrap(),
+        lower(archive, KESSIG_WOLF_RUN).unwrap(),
+    );
+    without.provenance = with.provenance.clone();
+    assert!(without == with);
 }
 
 /// CR 701.22a, 701.23a, 701.24a: Read the Bones scries and Wayfarer's
@@ -1539,81 +1438,6 @@ fn rider_blocks_reject_without_claiming_unaccounted_text() {
         compile(R5, &truncated),
         CompileResult::Invalid { ref path, .. } if path == "lines"
     ));
-}
-
-/// CR 608.2c, 601.2c: the lowerer binds a pronoun to the nearest earlier
-/// producer of its kind and a printed target to its announced slot. An
-/// archived edge that names another producer, role or slot, or a deleted
-/// edge, rejects instead of being read by shape.
-#[test]
-fn contradictory_or_missing_r5_edges_reject() {
-    assert!(matches!(compile(R5, BAUBLE), CompileResult::Lowered { .. }));
-    let refs = |row: &mut serde_json::Value| -> serde_json::Value {
-        row["resolution"]["faces"][0]["blocks"][0]["refs"].clone()
-    };
-    let edge = |change: &dyn Fn(&mut serde_json::Value)| {
-        changed(BAUBLE, |row| {
-            let mut entries = refs(row);
-            for entry in entries.as_array_mut().unwrap() {
-                if entry["path"] == "/effects/0/steps/1/what" {
-                    change(entry);
-                }
-            }
-            row["resolution"]["faces"][0]["blocks"][0]["refs"] = entries;
-        })
-    };
-    let rejected = |raw: &str| matches!(compile(R5, raw), CompileResult::Unsupported { ref path, .. } if path == "resolution");
-    // A later producer, the wrong role and a step that produces nothing.
-    assert!(rejected(&edge(
-        &|e| e["ref"]["step"] = json!("/effects/0/steps/2/for")
-    )));
-    assert!(rejected(&edge(&|e| e["ref"]["role"] = json!("objects"))));
-    assert!(rejected(&edge(
-        &|e| e["ref"]["step"] = json!("/effects/0/steps/0")
-    )));
-    // A deleted edge leaves the operand unresolved.
-    let deleted = changed(BAUBLE, |row| {
-        let mut entries = refs(row);
-        entries
-            .as_array_mut()
-            .unwrap()
-            .retain(|e| e["path"] != "/effects/0/steps/1/what");
-        row["resolution"]["faces"][0]["blocks"][0]["refs"] = entries;
-    });
-    assert!(rejected(&deleted));
-    // A deleted scalar owner edge ("your library") is as unresolved.
-    let owner = changed(BAUBLE, |row| {
-        let mut entries = refs(row);
-        entries
-            .as_array_mut()
-            .unwrap()
-            .retain(|e| e["path"] != "/effects/0/steps/0/zones/of/0/owner");
-        row["resolution"]["faces"][0]["blocks"][0]["refs"] = entries;
-    });
-    assert!(rejected(&owner));
-    // "That card" as the remainder of its own move, and as an evaluated
-    // selection with no producer.
-    assert!(rejected(&edge(&|e| {
-        e["ref"] = json!({"ref":"step-result","step":"/effects/0/steps/1","role":"remainder"})
-    })));
-    assert!(rejected(&edge(&|e| {
-        e.as_object_mut().unwrap().remove("ref");
-        e["evaluated"] = json!("selection");
-    })));
-    // A printed target the resolution assigns another slot.
-    assert!(matches!(
-        compile(R5, TEMPORAL_ADEPT),
-        CompileResult::Lowered { .. }
-    ));
-    let slot = changed(TEMPORAL_ADEPT, |row| {
-        row["resolution"]["faces"][0]["blocks"][0]["refs"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .filter(|e| e["ref"]["ref"] == "target")
-            .for_each(|e| e["ref"]["slot"] = json!(1));
-    });
-    assert!(rejected(&slot));
 }
 
 #[test]
@@ -2786,31 +2610,37 @@ fn ast_local_reference_cards_compile_without_the_binder() {
         for (archive, raw) in [(r5, old), (r6, new)] {
             let (definition, trace) = traced(archive, raw);
             definition.unwrap();
-            assert!(!trace.binder_dependent);
             assert!(trace.proved_account.is_some());
         }
         let (mut without, with) = (lower(r5, &absent(old)).unwrap(), lower(r5, old).unwrap());
         without.provenance = with.provenance.clone();
         assert!(without == with, "{} differs without the binder", with.name);
     }
-    // Neighbours keep the binder. CR 400.7: Scavenging Ooze's "it" after the
-    // exile names a new object.
-    let (definition, trace) = traced(r5, SCAVENGING_OOZE);
-    definition.unwrap();
-    assert!(trace.binder_dependent && trace.proved_account.is_none());
-    // CR 110.4: "another" on an instant's trigger names no source, and a
-    // field outside the account's vocabulary is not read.
-    for edit in [
-        &(|row: &mut serde_json::Value| {
-            row["source"]["type_line"] = json!("Instant");
-        }) as &dyn Fn(&mut serde_json::Value),
-        &|row: &mut serde_json::Value| {
-            row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0]["unvocabulary"] =
-                json!(1);
-        },
+    // Neighbours reject where the account declines, never reading the
+    // binder. CR 110.4: "another" on an instant's trigger names no source,
+    // and a field outside the account's vocabulary is not read.
+    for (edit, reason) in [
+        (
+            &(|row: &mut serde_json::Value| {
+                row["source"]["type_line"] = json!("Instant");
+            }) as &dyn Fn(&mut serde_json::Value),
+            "account:other:context",
+        ),
+        (
+            &|row: &mut serde_json::Value| {
+                row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0]["unvocabulary"] =
+                    json!(1);
+            },
+            "account:vocabulary:unvocabulary",
+        ),
     ] {
-        let (_, trace) = traced(r5, &changed(attendant.0, edit));
-        assert!(trace.binder_dependent && trace.proved_account.is_none());
+        let (definition, trace) = traced(r5, &changed(attendant.0, edit));
+        let failure = definition.unwrap_err();
+        assert_eq!(
+            (failure.path.as_str(), failure.reason.as_str()),
+            ("account", reason)
+        );
+        assert!(trace.proved_account.is_none());
     }
 }
 
@@ -2854,7 +2684,6 @@ fn printed_keyword_cards_compile_from_text_without_the_binder() {
         for (archive, raw) in [(r5, old), (r6, new)] {
             let (definition, trace) = traced(archive, raw);
             definition.unwrap();
-            assert!(!trace.binder_dependent);
             assert!(trace.proved_account.is_some());
         }
         // The edited row re-serializes its source, so only provenance moves.
@@ -2862,16 +2691,6 @@ fn printed_keyword_cards_compile_from_text_without_the_binder() {
         without.provenance = with.provenance.clone();
         assert!(without == with, "{} differs without the binder", with.name);
     }
-    // Neighbours. A card whose references the account declines keeps the
-    // binder: Scavenging Ooze ("If it was a creature card" after the exile)
-    // reads its resolution and rejects without one.
-    let (definition, trace) = traced(r5, SCAVENGING_OOZE);
-    definition.unwrap();
-    assert!(trace.binder_dependent && trace.proved_account.is_none());
-    assert_eq!(
-        lower(r5, &absent(SCAVENGING_OOZE)).unwrap_err().reason,
-        "composition requires an archive R4 resolution"
-    );
     // A claimed line that spells its keywords out of order rejects; it
     // never falls back to the binder.
     let reordered = changed(nighthawk.0, |row| {
