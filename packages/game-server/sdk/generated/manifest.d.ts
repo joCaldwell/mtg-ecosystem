@@ -1094,10 +1094,6 @@ export type Verb =
   | {
       player: PlayerExpr;
       verb: "shuffle";
-    }
-  | {
-      id: BuiltinId;
-      verb: "builtin";
     };
 /**
  * Who or what damage is dealt to (CR 120.1-120.3).
@@ -1806,14 +1802,6 @@ export type Designation = "monarch" | "initiative" | "city_blessing" | "monstrou
  * via the `definition` "LibraryPartitionDestination".
  */
 export type LibraryPartitionDestination = "bottom" | "graveyard";
-/**
- * A whole reviewed procedure the algebra does not decompose. Each id names
- * one Comprehensive Rules keyword action, never a card.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "BuiltinId".
- */
-export type BuiltinId = "proliferate" | "cascade" | "demonstrate" | "hideaway";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "Domain".

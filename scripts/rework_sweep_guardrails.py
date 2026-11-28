@@ -52,12 +52,14 @@ LEXICAL_NOISE = re.compile(
     r'(?P<comment>//[^\n]*|/\*)|(?P<raw>(?:br|cr|r)(?P<hashes>\#*)".*?"(?P=hashes))'
     r'|(?P<string>"(?:\\.|[^"\\])*")|(?P<char>\'(?:\\.|[^\'\\\n])\')', re.S,
 )
+BUILTIN_PERMIT = re.compile(r'/// Non-decomposable \(CR \d+\.\d+[a-z]?\): \S.*')
 
 
 def rust_source(text):
     """Mask comments and literals without moving source offsets."""
     code = []
     strings = []
+    permits = []
     cursor = 0
     while match := LEXICAL_NOISE.search(text, cursor):
         code.append(text[cursor:match.start()])
@@ -72,10 +74,12 @@ def rust_source(text):
                 end += marker.end()
         if match['raw'] or match['string']:
             strings.append((match.start(), match[0]))
+        if match['comment'] and BUILTIN_PERMIT.fullmatch(match['comment']):
+            permits.append(match.start())
         code.append(re.sub(r'[^\n]', ' ', text[match.start():end]))
         cursor = end
     code.append(text[cursor:])
-    return ''.join(code), strings
+    return ''.join(code), strings, permits
 
 
 def body(source, start):
@@ -90,13 +94,13 @@ def body(source, start):
 
 
 def variants(contents):
-    """Read the initial identifier of each top-level enum member."""
+    """Read each enum member's identifier and the range that precedes it."""
     start = depth = 0
     for token in re.finditer(r'[][(){},]', contents + ','):
         if token[0] == ',' and depth == 0:
-            member = re.sub(r'#\[[^\]]*\]', '', contents[start:token.start()]).strip()
-            if match := re.match(r'\w+', member):
-                yield match[0]
+            member = contents[start:token.start()]
+            if match := re.match(r'\s*(?:#\[[^\]]*\]\s*)*(\w+)', member):
+                yield match[1], start, start + match.start(1)
             start = token.end()
         elif token[0] in '[({':
             depth += 1
@@ -118,6 +122,7 @@ def guardrails(crates):
     sources = {}
     enums = defaultdict(list)
     mirror_sites = []
+    unpermitted_builtins = []
     fingerprint = hashlib.sha256()
     enum_names = {'Cell', 'KeywordAbility', 'BuiltinId', 'Verb', 'DelayedEvent',
                   'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Reason'}
@@ -125,12 +130,18 @@ def guardrails(crates):
         name = path.relative_to(crates).as_posix()
         raw = path.read_bytes()
         fingerprint.update(name.encode() + b'\0' + hashlib.sha256(raw).digest())
-        code, strings = rust_source(raw.decode())
+        code, strings, permits = rust_source(raw.decode())
         sources[name] = code
         for match in re.finditer(r'\benum\s+(\w+)', code):
             enum = match[1]
             if enum in enum_names or (name.startswith('core/src/engine/kir/') and enum.endswith('Stage')):
-                enums[enum].append((name, list(variants(body(code, match.end())))))
+                opening = code.index('{', match.end()) + 1
+                members = list(variants(body(code, match.end())))
+                enums[enum].append((name, [member for member, _, _ in members]))
+                if enum == 'BuiltinId':
+                    unpermitted_builtins.extend(member for member, start, ident in members
+                                                if not any(opening + start <= offset < opening + ident
+                                                           for offset in permits))
         if name.startswith('compiler/src/'):
             mirror_sites.extend(f'{name}:{code.count(chr(10), 0, offset) + 1}'
                                 for offset, literal in strings if 'shape outside the lowering mirror' in literal)
@@ -192,7 +203,8 @@ def guardrails(crates):
     # The E1 actuals migration must carry this scan over to canonical actuals
     # when it retires EventOutcome so the replacement variants stay visible.
     mechanics = set(one_enum(enums, 'KeywordAbility') + one_enum(enums, 'BuiltinId', optional=True))
-    mechanics.update(('Dash', 'Dashed', 'Encore', 'Unearth', 'Myriad', 'Saga', 'Lore', 'Stun', 'Populate',
+    mechanics.update(('Cascade', 'Demonstrate', 'Hideaway', 'Proliferate',
+                      'Dash', 'Dashed', 'Encore', 'Unearth', 'Myriad', 'Saga', 'Lore', 'Stun', 'Populate',
                       'Transform', 'Transformed', 'Scry', 'Scried', 'Surveil', 'Surveilled',
                       'Hybrid', 'Mulligan', 'Monarch', 'Initiative', 'Regenerate', 'Regenerated'))
     groups = {}
@@ -214,6 +226,10 @@ def guardrails(crates):
         'source_sha256': fingerprint.hexdigest(),
         'kernel_cells': {'count': len(cells), 'names': cells, 'declared_total': len(declared_cells),
                          'declared_without_check_reference': sorted(set(declared_cells) - set(cells))},
+        'undeclared_or_decomposable_builtins': {
+            'count': len(unpermitted_builtins),
+            'names': sorted(unpermitted_builtins),
+        },
         'mirrored_shape_guards': {'count': len(mirror_sites), 'sites': mirror_sites},
         'routing_ladder_pairs': {'count': len(routes), 'pairs': sorted(routes, key=lambda row: row['executor'])},
         'mechanic_named_variants': {group: {'count': len(members), 'names': members,

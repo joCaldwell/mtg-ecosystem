@@ -23,6 +23,13 @@
 //! The walk derives the capabilities of each leaf and the continuation
 //! surface it uses. The node's wire shape is derived from its Rust type.
 //!
+//! There are no builtin permits. Proliferate (CR 701.34a) is a choice of
+//! counter holders followed by adding their existing counters. Cascade
+//! (CR 702.85a), demonstrate (CR 702.144a), and hideaway (CR 702.75a) describe
+//! sequences of triggers, choices, and effects. Any future `BuiltinId`
+//! variant needs a `/// Non-decomposable (CR ...): ...` declaration citing
+//! the rule and explaining why general operations cannot express it.
+//!
 //! Pinned Comprehensive Rules 2026-09-25:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::{

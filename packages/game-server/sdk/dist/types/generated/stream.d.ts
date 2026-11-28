@@ -1937,10 +1937,6 @@ export type Verb =
   | {
       player: PlayerExpr;
       verb: "shuffle";
-    }
-  | {
-      id: BuiltinId;
-      verb: "builtin";
     };
 /**
  * Who or what damage is dealt to (CR 120.1-120.3).
@@ -2392,14 +2388,6 @@ export type FaceChange = "other_printed_face" | "reveal_front";
  * via the `definition` "Designation".
  */
 export type Designation = "monarch" | "initiative" | "city_blessing" | "monstrous" | "renowned";
-/**
- * A whole reviewed procedure the algebra does not decompose. Each id names
- * one Comprehensive Rules keyword action, never a card.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "BuiltinId".
- */
-export type BuiltinId = "proliferate" | "cascade" | "demonstrate" | "hideaway";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "Domain".

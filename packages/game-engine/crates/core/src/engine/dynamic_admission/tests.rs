@@ -418,6 +418,7 @@ fn deck_row_order_never_changes_admission_or_the_opening() {
     let opening = |rows: &[Vec<DynamicDeckEntry>; 4]| {
         let template = DynamicPodTemplate::admit(&artifact, rows).unwrap();
         let pod = template.prepare(PlayerId(0), [0; 32], 0).unwrap();
+        assert!(pod.prepared.match_config().is_none());
         let identity = pod.identity.clone();
         let normalized = pod.normalized_config().clone();
         let mut game = Game::with_trace(pod.prepared, TraceMode::Off);
