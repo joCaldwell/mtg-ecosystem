@@ -162,11 +162,6 @@ const TABLE: &[(&str, KeywordAbility)] = &[
     ("skulk", KeywordAbility::Skulk),
 ];
 
-/// A parameterless keyword of the table above.
-pub(super) fn is_parameterless(name: &str) -> bool {
-    TABLE.iter().any(|(table, _)| *table == name)
-}
-
 /// CR 702.14a,c, 305.6: "[basic land type]walk" is landwalk for one basic
 /// land subtype. Other landwalk qualities (nonbasic, snow, legendary, a card
 /// type) reject.
@@ -856,7 +851,7 @@ pub(super) fn is_triggered(keyword: &SourceKeyword) -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum LineToken {
+pub(super) enum LineToken {
     Word { value: String, possessive: bool },
     Number(String),
     Symbol,
@@ -867,7 +862,7 @@ enum LineToken {
 /// boundaries, horizontal-whitespace handling, and possessive flags as
 /// `packages/oracle-parser/src/lexer.ts`. Notably letters and ASCII digits never
 /// merge (`"afterlife1"` lexes to `afterlife`, `1`).
-fn lex_line(line: &str) -> Vec<LineToken> {
+pub(super) fn lex_line(line: &str) -> Vec<LineToken> {
     const CONTRACTIONS: &[&str] = &[
         "can't",
         "don't",

@@ -1,10 +1,19 @@
 //! Rust account of vanilla and parameterless-keyword cards.
 //!
 //! **Supported.** A single face whose printed blocks are all keyword lines
-//! of parameterless keywords (the [`keywords`] table: CR 702.2–
-//! 702.21, 702.28, 702.31, 702.36, 702.118), with no ability word, or that
-//! prints no blocks at all (a vanilla card, CR 207.2c leaves reminder text
-//! to normalization).
+//! with no ability word, or that prints no blocks at all (a vanilla card,
+//! CR 207.2c leaves reminder text to normalization). Each keyword is one of:
+//!
+//! | Form | Printed | Example |
+//! | --- | --- | --- |
+//! | no parameter | its name | "Flying", "Prowess", "Myriad" |
+//! | a printed number | name and number | "Bushido 1", "Crew 2" |
+//! | landwalk for one land subtype (CR 702.14a) | "[subtype]walk" | "Mountainwalk" |
+//! | protection from one or two colors (CR 702.16a) | "protection from [color]" | "Protection from black and from red" |
+//!
+//! A keyword with a cost (its payer is a reference), any other quality, or
+//! any further field keeps the binder. Which keywords the card's rules
+//! support is the keyword lowerer's question, not this account's.
 //!
 //! **Proof.** From the exact printed text, on R5 and R6 alike: each line
 //! spells exactly its block's keywords, in order, separated by ", " or by
@@ -45,42 +54,21 @@ pub(super) fn account(
         else {
             return Ok(None);
         };
-        let mut names = Vec::with_capacity(keywords.len());
+        let mut phrases = Vec::with_capacity(keywords.len());
         for keyword in keywords {
-            let ast::KeywordInstance {
-                keyword,
-                cost: None,
-                cost_modifications: None,
-                restriction: None,
-                amount: None,
-                bindings: None,
-                variable_constraints: None,
-                from: None,
-                filter: None,
-                materials: None,
-                companion: None,
-                paired_with: None,
-                enchant_player: None,
-                prototype: None,
-                additional_costs: None,
-                gift: None,
-            } = keyword
-            else {
+            let Some(phrase) = phrase(keyword) else {
                 return Ok(None);
             };
-            if !keywords::is_parameterless(keyword) {
-                return Ok(None);
-            }
-            names.push(keyword.as_str());
+            phrases.push(phrase);
         }
-        printed.push(names);
+        printed.push(phrases);
     }
     if face.lines.len() != printed.len() {
         return Err(invalid("lines", "unaccounted archived ability block"));
     }
     let mut blocks = Vec::with_capacity(printed.len());
-    for (line, names) in face.lines.iter().zip(&printed) {
-        if !spells(&line.text, names) {
+    for (line, phrases) in face.lines.iter().zip(&printed) {
+        if !spells(&line.text, phrases) {
             return Err(unsupported(
                 "compose.printed_keywords",
                 "printed keyword line differs from its keywords",
@@ -110,42 +98,168 @@ pub(super) fn account(
     Ok(Some(resolution::Resolution::proved(account)))
 }
 
-/// CR 702.1a: `text` lists exactly `names`, in order, with one separator.
-fn spells(text: &str, names: &[&str]) -> bool {
-    let Some((first, rest)) = names.split_first() else {
-        return false;
+/// The printed form of one keyword instance this account claims, or `None`
+/// for any other instance (a cost, a quality outside the forms below, or
+/// any further field), which keeps the binder.
+fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
+    let ast::KeywordInstance {
+        keyword: name,
+        cost: None,
+        cost_modifications: None,
+        restriction: None,
+        amount,
+        bindings: None,
+        variable_constraints: None,
+        from,
+        filter,
+        materials: None,
+        companion: None,
+        paired_with: None,
+        enchant_player: None,
+        prototype: None,
+        additional_costs: None,
+        gift: None,
+    } = keyword
+    else {
+        return None;
     };
-    let mut capitalized = first.to_string();
-    if let Some(initial) = capitalized.get_mut(0..1) {
-        initial.make_ascii_uppercase();
-    }
-    [", ", "; "].iter().any(|separator| {
-        let mut expected = capitalized.clone();
-        for name in rest {
-            expected.push_str(separator);
-            expected.push_str(name);
+    match (amount, from, filter) {
+        (None, None, None) => Some(name.clone()),
+        // A keyword with a printed number: "Bushido 1", "Crew 2".
+        (Some(amount), None, None) => {
+            let count = archived(amount).as_u64()?;
+            Some(format!("{name} {count}"))
         }
-        text == expected
-    })
+        // CR 702.14a: "[land type]walk" for one land subtype.
+        (None, None, Some(filter)) if name == "landwalk" => {
+            let filter = archived(filter);
+            let [subtype] = filter.get("subtypes")?.as_array()?.as_slice() else {
+                return None;
+            };
+            (filter.as_object()?.len() == 2 && filter["types"] == json!(["land"]))
+                .then(|| {
+                    format!(
+                        "{}walk",
+                        subtype.as_str().unwrap_or_default().to_lowercase()
+                    )
+                })
+                .filter(|walk| walk.len() > "walk".len())
+        }
+        // CR 702.16a: protection from one color, or from two printed as
+        // "from [color] and from [color]".
+        (None, Some(from), None) if name == "protection" && matches!(from.len(), 1 | 2) => {
+            let colors = from
+                .iter()
+                .map(|scope| {
+                    let scope = archived(scope);
+                    (scope.as_object()?.len() == 2 && scope["scope"] == "color")
+                        .then(|| scope["color"].as_str().map(str::to_owned))
+                        .flatten()
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(format!("protection from {}", colors.join(" and from ")))
+        }
+        _ => None,
+    }
+}
+
+/// CR 702.1a: `text` lists exactly `phrases`, in order, the first
+/// capitalized. It is read with the keyword lowerer's lexer (the grammar's
+/// own token boundaries): list separators (",", ";", a final "." and the
+/// joining "and") are not compared, so every keyword-list form the grammar
+/// reads holds, and any other token (a possessive, a symbol, a parenthesis,
+/// a further word) differs.
+fn spells(text: &str, phrases: &[String]) -> bool {
+    use keywords::LineToken;
+    let words = |text: &str| -> Option<Vec<String>> {
+        keywords::lex_line(text)
+            .into_iter()
+            .filter_map(|token| match token {
+                LineToken::Punct(',' | ';' | '.') => None,
+                LineToken::Word {
+                    value,
+                    possessive: false,
+                } if value == "and" => None,
+                LineToken::Word {
+                    value,
+                    possessive: false,
+                }
+                | LineToken::Number(value) => Some(Some(value)),
+                _ => Some(None),
+            })
+            .collect()
+    };
+    !phrases.is_empty()
+        && text.starts_with(|c: char| c.is_ascii_uppercase())
+        && words(text).is_some_and(|printed| words(&phrases.join(" ")) == Some(printed))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::spells;
+    use super::{phrase, spells};
+    use crate::ast;
+    use serde_json::json;
+
+    #[test]
+    fn a_keyword_instance_prints_its_name_number_landwalk_or_protection() {
+        let read =
+            |instance| phrase(&serde_json::from_value::<ast::KeywordInstance>(instance).unwrap());
+        let one = |form: &str| Some(form.to_owned());
+        assert_eq!(read(json!({"keyword": "prowess"})), one("prowess"));
+        assert_eq!(read(json!({"keyword": "crew", "amount": 2})), one("crew 2"));
+        assert_eq!(
+            read(
+                json!({"keyword": "landwalk", "filter": {"types": ["land"], "subtypes": ["Mountain"]}})
+            ),
+            one("mountainwalk")
+        );
+        assert_eq!(
+            read(json!({"keyword": "protection", "from": [
+                {"scope": "color", "color": "black"}, {"scope": "color", "color": "red"}]})),
+            one("protection from black and from red")
+        );
+        // Neighbours keep the binder: a cost (its payer is a reference), a
+        // landwalk quality past one subtype, protection from three colors or
+        // from a non-color quality.
+        for instance in [
+            json!({"keyword": "cycling", "cost": [{"cost": "mana", "symbols": ["2"]}]}),
+            json!({"keyword": "landwalk", "filter": {"types": ["land"], "supertypes": ["legendary"]}}),
+            json!({"keyword": "protection", "from": [
+                {"scope": "color", "color": "white"}, {"scope": "color", "color": "blue"},
+                {"scope": "color", "color": "black"}]}),
+            json!({"keyword": "protection", "from": [{"scope": "everything"}]}),
+        ] {
+            assert_eq!(read(instance.clone()), None, "{instance}");
+        }
+    }
 
     #[test]
     fn a_keyword_line_spells_its_keywords_in_order_with_one_separator() {
+        let spells = |text: &str, names: &[&str]| {
+            let phrases: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+            spells(text, &phrases)
+        };
         assert!(spells("Flying", &["flying"]));
         assert!(spells("Flying, first strike", &["flying", "first strike"]));
         assert!(spells(
             "Trample; haste; shroud",
             &["trample", "haste", "shroud"]
         ));
-        assert!(!spells("First strike, flying", &["flying", "first strike"]));
-        assert!(!spells(
-            "Flying, haste; shroud",
-            &["flying", "haste", "shroud"]
+        assert!(spells(
+            "Flying, vigilance and prowess",
+            &["flying", "vigilance", "prowess"]
         ));
+        assert!(spells(
+            "Flying, vigilance, prowess.",
+            &["flying", "vigilance", "prowess"]
+        ));
+        assert!(!spells("First strike, flying", &["flying", "first strike"]));
+        assert!(spells(
+            "Flying , vigilance ; and prowess",
+            &["flying", "vigilance", "prowess"]
+        ));
+        assert!(!spells("Flying, haste", &["flying", "haste", "shroud"]));
+        assert!(!spells("Prowess's", &["prowess"]));
         assert!(!spells("flying", &["flying"]));
         assert!(!spells(
             "Flying (This creature can't be blocked.)",

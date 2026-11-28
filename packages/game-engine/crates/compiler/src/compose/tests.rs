@@ -2008,7 +2008,7 @@ const JADE_AVENGER: &str =
     include_str!("../../../../tests/fixtures/phase1-r5/177248b7-f3fd-42f8-b325-2625a2bb28ff.json");
 /// An AST left with only evergreen keywords under a line that still prints
 /// more is rejected by the printed-keyword account.
-const EVERGREEN_LINE_DIFFERS: (&str, &str) = (
+const KEYWORD_LINE_DIFFERS: (&str, &str) = (
     "compose.printed_keywords",
     "printed keyword line differs from its keywords",
 );
@@ -2149,16 +2149,13 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
                 .unwrap();
             keywords.truncate(kept);
         });
-        // Left with only evergreen keywords, the printed-keyword account sees
-        // a line that no longer spells them; with a prowess kept, the
-        // face-level check sees the dropped triggered instance.
+        // The printed-keyword account sees a line that no longer spells the
+        // instances left.
         let failure = lowers(&dropped).unwrap_err();
-        let expected = if kept == 2 {
-            EVERGREEN_LINE_DIFFERS
-        } else {
-            ("keyword", "keyword:triggered:printed")
-        };
-        assert_eq!((failure.path.as_str(), failure.reason.as_str()), expected);
+        assert_eq!(
+            (failure.path.as_str(), failure.reason.as_str()),
+            KEYWORD_LINE_DIFFERS
+        );
     }
     // Parser-accepted `and` / `, and` / trailing `.` forms must lower intact
     // and reject if prowess is dropped: the evergreen keywords left no longer
@@ -2198,7 +2195,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
         let failure = lowers(&dropped).unwrap_err();
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
-            EVERGREEN_LINE_DIFFERS
+            KEYWORD_LINE_DIFFERS
         );
     }
     // Protection clauses (any position, separator or terminal period) and
@@ -2252,15 +2249,12 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
                 {"keyword": "protection", "from": [{"scope": "color", "color": "red"}, {"scope": "color", "color": "green"}]}
             ]);
         });
+        // The printed-keyword account sees a line that no longer spells the
+        // instances left.
         let failure = lowers(&protection_dropped).unwrap_err();
-        let expected_reason = if line == "Prowess, protection from red and from green" {
-            "keyword:triggered:printed_instances"
-        } else {
-            "keyword:protection:printed_quality"
-        };
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
-            ("keyword", expected_reason),
+            KEYWORD_LINE_DIFFERS,
             "{line}"
         );
         let direct = keywords::triggered_instances_printed(
@@ -2331,36 +2325,31 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
         );
     }
     // Possessive forms never match `Cursor::word(...)` in the parser.
-    for (line, kws, source_keywords, expected_reason) in [
+    for (line, kws, source_keywords) in [
         (
             "Prowess's",
             json!([{"keyword": "prowess"}]),
             json!(["Prowess"]),
-            "keyword:prowess:printed",
         ),
         (
             "Prowess'",
             json!([{"keyword": "prowess"}]),
             json!(["Prowess"]),
-            "keyword:prowess:printed",
         ),
         (
             "Prowess and's flying",
             json!([{"keyword": "prowess"}, {"keyword": "flying"}]),
             json!(["Prowess", "Flying"]),
-            "keyword:triggered:printed",
         ),
         (
             "Prowess, protection from red's",
             json!([{"keyword": "prowess"}, {"keyword": "protection", "from": [{"scope": "color", "color": "red"}]}]),
             json!(["Prowess", "Protection"]),
-            "keyword:triggered:printed",
         ),
         (
             "Flying, vigilance, prowess's",
             json!([{"keyword": "flying"}, {"keyword": "vigilance"}]),
             json!(["Flying", "Vigilance"]),
-            "",
         ),
     ] {
         let corrupted = changed(THOR_ODINSON, |row| {
@@ -2374,16 +2363,13 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
             cert["segments"][0]["end"] = json!(bytes);
         });
         let failure = lowers(&corrupted).unwrap_err();
-        // An empty reason marks an evergreen-only AST under a line it does
-        // not spell.
-        let expected = if expected_reason.is_empty() {
-            EVERGREEN_LINE_DIFFERS
-        } else {
-            ("keyword", expected_reason)
-        };
+        // Every instance here is one the printed-keyword account claims, so
+        // it rejects a line that does not spell them before the keyword
+        // lowerer reads it.
+
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
-            expected,
+            KEYWORD_LINE_DIFFERS,
             "{line}"
         );
     }
@@ -2408,7 +2394,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
         let failure = lowers(&dropped).unwrap_err();
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
-            EVERGREEN_LINE_DIFFERS,
+            KEYWORD_LINE_DIFFERS,
             "{line}"
         );
     }
@@ -2783,6 +2769,14 @@ fn printed_keyword_cards_compile_from_text_without_the_binder() {
         // Underground Sea and Swab Goblin print no ability.
         both_cuts!("4b22be3a-8ce1-47d1-b82e-6c3ccfb0548b"),
         both_cuts!("343ecf2f-0bbc-4840-8fb3-f5f61b26e76f"),
+        // Akroma, Angel of Wrath: "..., haste, protection from black and from red".
+        both_cuts!("107f204c-9fd3-490d-8887-be63d14fc6a4"),
+        // Vodalian Zombie: "Protection from green".
+        both_cuts!("58e4f299-bb32-4727-8498-a364166adc38"),
+        // Jade Avenger: "Bushido 2".
+        both_cuts!("177248b7-f3fd-42f8-b325-2625a2bb28ff"),
+        // Niblis of Dusk: "Flying", "Prowess".
+        both_cuts!("d14d41a5-6f38-43c7-b95c-b4a723002c20"),
     ] {
         for (archive, raw) in [(r5, old), (r6, new)] {
             let (definition, trace) = traced(archive, raw);
