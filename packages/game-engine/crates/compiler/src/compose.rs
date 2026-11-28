@@ -602,6 +602,10 @@ fn trigger_event(
     let narrow_condition = condition
         .map(|c| serde_json::from_value::<SourceCondition>(c.clone()))
         .transpose();
+    // A trigger the mirror does not hold takes no reviewed route: only the
+    // general event table may hold it, and otherwise the trigger lowerer
+    // rejects it by name.
+    let unlowered = matches!(narrow, Ok(SourceTrigger::Unlowered { .. }));
     let table = narrow.as_ref().ok().and_then(|t| events::lower(card, t));
     if let [Part::Typed(sentence)] = parts.as_slice()
         && let Some(ability) = events::object_effect(card, raw, condition, sentence, block)?
@@ -622,6 +626,7 @@ fn trigger_event(
         });
     if table.is_none()
         && reviewed_effects
+        && !unlowered
         && let (Ok(t), Ok(c)) = (&narrow, &narrow_condition)
     {
         let typed: Vec<Sentence> = parts
@@ -638,6 +643,7 @@ fn trigger_event(
     // ability without it, then add the audited clause.
     if table.is_none()
         && reviewed_effects
+        && !unlowered
         && let (Ok(t), Some(raw_condition)) = (&narrow, condition)
         && reviewed
             .as_ref()
@@ -675,6 +681,11 @@ fn trigger_event(
             None => {
                 // The reviewed lowerer's rejection names the event; without
                 // one, no event table holds this trigger for these effects.
+                if let Ok(t @ SourceTrigger::Unlowered { .. }) = &narrow
+                    && let Err(failure) = lower_trigger(t, &[], None, block, names_source)
+                {
+                    return Err(failure);
+                }
                 return Err(reviewed.unwrap_or_else(|| {
                     match narrow.err().or_else(|| narrow_condition.err()) {
                         Some(error) => unsupported("compose.block", error.to_string()),
