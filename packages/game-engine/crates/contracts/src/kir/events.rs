@@ -451,6 +451,7 @@ fn event_atom(atom: &Atom, depth: usize) -> Result<(), KirError> {
             }
         }
         Atom::OwnedBy { .. }
+        | Atom::CommanderOf { .. }
         | Atom::Attacking
         | Atom::Blocking
         | Atom::Counters { .. }
@@ -744,9 +745,6 @@ pub enum Intervening {
     SourceCostPaid {
         identity: String,
     },
-    /// Echo's "if this permanent came under your control since the
-    /// beginning of your last upkeep" (CR 702.30a, 603.4).
-    SourceControlledSinceLastUpkeep,
     /// "if you have no cards in hand" (CR 402).
     ControllerHandEmpty,
     /// CR 603.4, 109.5: a fixed comparison of information about "you".
@@ -759,19 +757,7 @@ pub enum Intervening {
     SourceTapped {
         tapped: bool,
     },
-    ControlsOwnCommander,
-    OpponentControlsMore {
-        kind: CardKind,
-    },
-    /// CR 603.4: compare with the opponent identified by the trigger event.
-    EventOpponentControlsMore {
-        kind: CardKind,
-    },
-    /// CR 107.1b, 603.4: total signed power of creatures you control.
-    ControllerCreatureTotalPower {
-        cmp: Cmp,
-        value: Quantity,
-    },
+    BoardCountComparison(BoardCountComparison),
     /// CR 202.3, 603.4: controls a permanent tied for greatest mana value
     /// among all permanents of that type.
     ControlsGreatestManaValue {
@@ -797,6 +783,8 @@ pub enum ControllerMeasure {
     Life,
     HandCount,
     GraveyardCount(Pred),
+    BattlefieldTotal { filter: Pred, stat: Stat },
+    UpkeepsInControl { object: Ref },
 }
 
 impl ControllerMeasure {
@@ -816,6 +804,14 @@ impl ControllerMeasure {
         let of = PlayerExpr::you(Context::Triggered);
         match self {
             Self::Life => Amount::LifeOf { player: of },
+            Self::UpkeepsInControl { object } => Amount::UpkeepsInControl {
+                object: *object,
+                player: of,
+            },
+            Self::BattlefieldTotal { filter, stat } => Amount::Total {
+                set: SetExpr::battlefield(filter.clone()),
+                stat: *stat,
+            },
             Self::HandCount => Amount::Count {
                 set: SetExpr::Matching {
                     zone: ZoneExpr::Hand { of },
@@ -835,6 +831,34 @@ impl ControllerMeasure {
         let you = PlayerExpr::you(Context::Triggered);
         match amount {
             Amount::LifeOf { player } if *player == you => Some(Self::Life),
+            Amount::UpkeepsInControl {
+                object: Ref::Source,
+                player,
+            } if *player == you => Some(Self::UpkeepsInControl {
+                object: Ref::Source,
+            }),
+            Amount::Total {
+                set:
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+                stat: Stat::Power,
+            } if filter.0.as_slice()
+                == [
+                    Atom::Type {
+                        kind: CardKind::Creature,
+                    },
+                    Atom::ControlledBy {
+                        player: you.clone(),
+                    },
+                ] =>
+            {
+                Some(Self::BattlefieldTotal {
+                    filter: filter.clone(),
+                    stat: Stat::Power,
+                })
+            }
             Amount::Count {
                 set:
                     SetExpr::Matching {
@@ -870,11 +894,7 @@ impl Intervening {
                 cmp: *cmp,
                 value: value.clone(),
             },
-            Self::ControlsOwnCommander => Cond::ControlsOwnCommander {},
-            Self::OpponentControlsMore { kind } => Cond::OpponentControlsMore { kind: *kind },
-            Self::EventOpponentControlsMore { kind } => {
-                Cond::EventOpponentControlsMore { kind: *kind }
-            }
+            Self::BoardCountComparison(comparison) => comparison.condition(Context::Triggered),
             Self::SourceCastByController => Cond::CastBy {
                 object: Ref::Source,
                 caster: you,
@@ -882,13 +902,6 @@ impl Intervening {
             Self::SourceCostPaid { identity } => Cond::CostPaid {
                 identity: identity.clone(),
             },
-            Self::SourceControlledSinceLastUpkeep => Cond::ControlledSinceLastUpkeep {},
-            Self::ControllerCreatureTotalPower { cmp, value } => {
-                Cond::ControllerCreatureTotalPower {
-                    cmp: *cmp,
-                    value: value.clone(),
-                }
-            }
             Self::ControllerHandEmpty => Cond::Compare {
                 left: Amount::Count {
                     set: SetExpr::Matching {
@@ -1024,24 +1037,14 @@ impl Intervening {
                 }
             }
             Cond::CastBy { .. } => Self::SourceCastByController,
-            Cond::ControlledSinceLastUpkeep {} => Self::SourceControlledSinceLastUpkeep,
             // CR 702.74a: the one reviewed entry cost an intervening clause reads.
             Cond::CostPaid { identity } if identity == crate::EVOKE_COST => Self::SourceCostPaid {
                 identity: identity.clone(),
             },
-            Cond::ControlsOwnCommander {} => Self::ControlsOwnCommander,
-            Cond::OpponentControlsMore {
-                kind: kind @ (CardKind::Land | CardKind::Creature),
-            } => Self::OpponentControlsMore { kind: *kind },
-            Cond::EventOpponentControlsMore {
-                kind: kind @ (CardKind::Land | CardKind::Creature),
-            } => Self::EventOpponentControlsMore { kind: *kind },
-            Cond::ControllerCreatureTotalPower { cmp, value } if !value.is_negative() => {
-                Self::ControllerCreatureTotalPower {
-                    cmp: *cmp,
-                    value: value.clone(),
-                }
-            }
+            Cond::AnyPlayer { .. } | Cond::Not { .. } => Self::BoardCountComparison(
+                BoardCountComparison::of(condition, Context::Triggered)
+                    .ok_or_else(|| KirError::Unaudited("intervening board comparison".into()))?,
+            ),
             Cond::Compare {
                 left:
                     Amount::Count {
@@ -1126,7 +1129,17 @@ impl Intervening {
         {
             return Err(KirError::Unaudited("intervening battlefield count".into()));
         }
-        event_pred(filter, 0)?;
+        if filter.0.len() > 16 {
+            return Err(KirError::Unaudited(
+                "intervening battlefield predicate bound".into(),
+            ));
+        }
+        for atom in &filter.0 {
+            if !matches!(atom, Atom::CommanderOf { player } if *player == PlayerExpr::you(Context::Triggered))
+            {
+                event_atom(atom, 0)?;
+            }
+        }
         Ok(Self::BattlefieldCount {
             filter: filter.clone(),
             cmp,
@@ -1141,29 +1154,19 @@ impl Intervening {
             Self::SourceCastByController | Self::SourceCostPaid { .. } => {
                 *pattern == EventPattern::self_enters()
             }
-            Self::SourceControlledSinceLastUpkeep => *pattern == EventPattern::your_upkeep(),
             _ if matches!(pattern, EventPattern::BecomesTarget { .. }) => false,
-            Self::EventOpponentControlsMore { .. } => match pattern {
-                EventPattern::StepBegins {
-                    active: PlayerExpr::EachOpponent,
-                    ..
-                } => true,
-                EventPattern::Enters { object } => object.0.contains(&Atom::ControlledBy {
-                    player: PlayerExpr::EachOpponent,
-                }),
+            Self::BoardCountComparison(comparison) => comparison.player.admits(pattern),
+            Self::ControllerComparison {
+                measure: ControllerMeasure::UpkeepsInControl { .. },
+                ..
+            } => *pattern == EventPattern::your_upkeep(),
+            Self::ControllerComparison { .. } => match pattern {
+                EventPattern::Enters { .. }
+                | EventPattern::Attacks { .. }
+                | EventPattern::StepBegins { .. } => true,
+                EventPattern::AnyOf { first, second } => self.admits(first) && self.admits(second),
                 _ => false,
             },
-            Self::ControllerComparison { .. } | Self::ControllerCreatureTotalPower { .. } => {
-                match pattern {
-                    EventPattern::Enters { .. }
-                    | EventPattern::Attacks { .. }
-                    | EventPattern::StepBegins { .. } => true,
-                    EventPattern::AnyOf { first, second } => {
-                        self.admits(first) && self.admits(second)
-                    }
-                    _ => false,
-                }
-            }
             _ => true,
         }
     }

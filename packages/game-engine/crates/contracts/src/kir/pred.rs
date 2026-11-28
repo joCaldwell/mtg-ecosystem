@@ -58,6 +58,11 @@ pub enum Atom {
     OwnedBy {
         player: PlayerExpr,
     },
+    /// CR 903.3: designation is an attribute of the card across zones and
+    /// does not depend on its current characteristics or controller.
+    CommanderOf {
+        player: PlayerExpr,
+    },
     #[serde(deserialize_with = "no_operands")]
     Tapped,
     #[serde(deserialize_with = "no_operands")]

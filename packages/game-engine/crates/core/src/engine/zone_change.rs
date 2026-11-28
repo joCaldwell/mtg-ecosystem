@@ -161,18 +161,31 @@ impl ZoneChangeGroup {
                 game.validate_resolving(frame)?;
                 let entry = game.entry(frame.stack_id)?;
                 let (node, block) = game.resolving_node(frame)?;
-                let kind = match result {
-                    GroupResult::Effect => game.target_destroy_domain(entry, node)? == Some(TargetDomain::BattlefieldCreature),
-                    GroupResult::ActualEffect => game.target_destroy_domain(entry, node)? == Some(TargetDomain::BattlefieldPermanent),
-                    GroupResult::DestroySet => matches!(node, Node::Do(Verb::Destroy {what: SetExpr::Matching {..} | SetExpr::Targets {..}, ..})),
-                };
-                kind && self.cause == game.instruction_cause(frame,block)? && leaves.iter().all(|e| match (node,e) {
-                    (i,ProposedEvent::DestroyPermanent {object}) if i.target_destroy().is_some() => i.target_destroy().is_some_and(|(slot,..)| game.bound_object_target(entry,slot as usize) == Some(object) && frame.legal_targets.get(slot as usize) == Some(&true)),
-                    (i,ProposedEvent::DestroyCreature {object}) if i.target_destroy().is_some() => i.target_destroy().is_some_and(|(slot,..)| entry.targets.get(slot as usize) == Some(object) && frame.legal_targets.get(slot as usize) == Some(&true)),
-                    (Node::Do(Verb::Destroy {what: SetExpr::Matching {..}, ..}),ProposedEvent::DestroyPermanent {..}) => true,
-                    (Node::Do(Verb::Destroy {what: SetExpr::Targets { slots }, ..}), ProposedEvent::DestroyPermanent {object}) => game.legal_kernel_object_targets(frame, slots).is_ok_and(|targets| targets.contains(object)),
+                let permitted = match node {
+                    Node::Do(Verb::Destroy { what: SetExpr::One { object: mtg_contracts::kir::Ref::Target { slot } }, .. }) => {
+                        let slot = *slot as usize;
+                        let domain = game.program_for(entry)?.targets.get(slot).map(|t| t.domain);
+                        let valid = frame.legal_targets.get(slot) == Some(&true);
+                        valid && match (result, domain, leaves) {
+                            (GroupResult::Effect, Some(TargetDomain::BattlefieldCreature), [ProposedEvent::DestroyCreature { object }]) => {
+                                entry.targets.get(slot) == Some(object)
+                            }
+                            (GroupResult::ActualEffect, Some(TargetDomain::BattlefieldPermanent), [ProposedEvent::DestroyPermanent { object }]) => {
+                                game.bound_object_target(entry, slot) == Some(object)
+                            }
+                            _ => false,
+                        }
+                    }
+                    Node::Do(Verb::Destroy { what: SetExpr::Matching { .. }, .. }) => {
+                        *result == GroupResult::DestroySet && leaves.iter().all(|e| matches!(e, ProposedEvent::DestroyPermanent { .. }))
+                    }
+                    Node::Do(Verb::Destroy { what: SetExpr::Targets { slots }, .. }) => {
+                        let targets = game.legal_kernel_object_targets(frame, slots)?;
+                        *result == GroupResult::DestroySet && leaves.iter().all(|e| matches!(e, ProposedEvent::DestroyPermanent { object } if targets.contains(object)))
+                    }
                     _ => false,
-                })
+                };
+                permitted && self.cause == game.instruction_cause(frame, block)?
             }
             GroupFinish::Cleanup => {
                 self.cause == BatchCause::Cleanup && leaves.iter().all(|e| {

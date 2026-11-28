@@ -531,7 +531,16 @@ fn optional_effect_uses_the_bound_target_slot_and_entity_targets_spread() {
     let p = bolt.spell.as_mut().unwrap();
     p.instructions = vec![
         I::pump(kir::SetExpr::target(0), 1.into(), 1.into(), 0),
-        I::optional_destroy_target(kir::Context::Spell, 1, 0),
+        I::Kernel {
+            node: kir::Node::Optional {
+                chooser: kir::PlayerExpr::you(kir::Context::Spell),
+                node: Box::new(kir::Node::Do(kir::Verb::Destroy {
+                    what: kir::SetExpr::target(1),
+                    regeneration_forbidden: false,
+                })),
+            },
+            source_block: 0,
+        },
     ];
     v.stack.last_mut().unwrap().targets = vec![
         mtg_core::VisibleTarget {

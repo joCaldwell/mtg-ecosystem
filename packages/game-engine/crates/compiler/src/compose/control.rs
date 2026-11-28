@@ -838,7 +838,12 @@ fn payment(cost: &Value) -> Result<Payment, Failure> {
                     serde_json::json!({"types": ["artifact"], "cls": "card"}),
                 ) =>
         {
-            Ok(Payment::DiscardArtifact {})
+            Ok(Payment::Discard {
+                count: 1,
+                filter: kir::Pred(vec![kir::Atom::Type {
+                    kind: CardKind::Artifact,
+                }]),
+            })
         }
         Some(other) => Err(unsupported("compose.control", format!("payment:{other}"))),
         None => reject("payment_shape"),

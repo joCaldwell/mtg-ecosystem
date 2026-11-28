@@ -105,7 +105,6 @@ impl RulesTxn {
                             regeneration_forbidden,
                             ..
                         }) => *regeneration_forbidden,
-                        node if node.target_destroy().is_some() => false,
                         _ => return Err("regeneration requires a destruction producer".into()),
                     }
                 }

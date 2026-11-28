@@ -40,7 +40,7 @@ impl RulesTxn {
                         object: Ref::Target { slot },
                     },
                 ..
-            } => self.kernel_destroy_target(frame, *slot, false, block),
+            } => self.kernel_destroy_target(frame, *slot, block),
             Evaluated::Destroy { what, .. } => {
                 let objects = match self.evaluated_objects(&task, what)? {
                     Resolved::Present(objects) => objects,

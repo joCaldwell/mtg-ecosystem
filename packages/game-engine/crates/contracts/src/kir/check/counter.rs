@@ -56,7 +56,7 @@ impl Walk<'_, '_> {
                             && !mana.colored.is_empty()
                             && !mana.colored.contains(&crate::Color::C)
                     }
-                    Payment::Sacrifice { .. } | Payment::DiscardArtifact {} => false,
+                    Payment::Sacrifice { .. } | Payment::Discard { .. } => false,
                 };
         }
         matches!(

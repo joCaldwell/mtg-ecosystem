@@ -368,7 +368,10 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
         && !d.triggered.iter().any(|t| {
             matches!(
                 t.condition.intervening_if(),
-                Some(Cond::ControlledSinceLastUpkeep {})
+                Some(Cond::Compare {
+                    left: Amount::UpkeepsInControl { .. },
+                    ..
+                })
             )
         })
         && d.spell.as_ref().is_none_or(|p| {

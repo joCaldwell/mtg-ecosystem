@@ -506,6 +506,10 @@ export type Atom =
       player: PlayerExpr;
     }
   | {
+      atom: "commander_of";
+      player: PlayerExpr;
+    }
+  | {
       atom: "tapped";
     }
   | {
@@ -827,6 +831,11 @@ export type Amount =
       amount: "total";
       set: SetExpr;
       stat: Stat;
+    }
+  | {
+      amount: "upkeeps_in_control";
+      object: Ref;
+      player: PlayerExpr;
     }
   | {
       amount: "distinct";
@@ -1478,23 +1487,10 @@ export type Cond =
       object: Ref;
     }
   | {
-      cond: "controls_own_commander";
-    }
-  | {
-      cond: "opponent_controls_more";
-      kind: CardKind;
-    }
-  | {
-      cond: "event_opponent_controls_more";
-      kind: CardKind;
-    }
-  | {
-      cmp: Cmp;
-      cond: "controller_creature_total_power";
-      value: ExactQuantity;
-    }
-  | {
-      cond: "controlled_since_last_upkeep";
+      cond: "any_player";
+      condition: Cond;
+      players: PlayerExpr;
+      var: number;
     }
   | {
       cmp: Cmp;
@@ -2471,7 +2467,9 @@ export type Payment =
       filter: Pred;
     }
   | {
-      cost: "discard_artifact";
+      cost: "discard";
+      count: number;
+      filter: Pred;
     };
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema

@@ -135,6 +135,29 @@ _CLOSED_GROUP_NODES = re.compile(
     r'\b(?:TapTargets|RemoveTargets|SacrificeForTappedReturn|TappedReturnPayment)\b'
 )
 
+# This inventory includes the event-bound comparison and commander test,
+# which can also use predicates and quantification. SacrificeCreature was
+# already folded into Payment::Sacrifice at the starting ref.
+CLOSED_KIR_VOCABULARY = {
+    'Cond': {'OpponentControlsMore', 'EventOpponentControlsMore',
+             'ControllerCreatureTotalPower', 'ControlledSinceLastUpkeep',
+             'ControlsOwnCommander'},
+    'Payment': {'SacrificeCreature', 'DiscardArtifact'},
+}
+
+
+def closed_kir_vocabulary(enums):
+    names = sorted(f'{enum}::{name}' for enum, closed in CLOSED_KIR_VOCABULARY.items()
+                   for name in one_enum(enums, enum, optional=True) if name in closed)
+    return {'count': len(names), 'names': names}
+
+
+def direct_kernel_routes(dispatch):
+    """Detect the direct form of the constructor/recognizer destroy route."""
+    helpers = sorted(set(re.findall(
+        r'\.\s*(optional_target_destroy|target_destroy)\s*\(\s*\)', dispatch)))
+    return {'count': len(helpers), 'recognizers': helpers}
+
 
 def closed_group_sites(sources):
     """Count source lines naming the closed target and payment routes."""
@@ -183,7 +206,8 @@ def guardrails(crates):
     unpermitted_builtins = []
     fingerprint = hashlib.sha256()
     enum_names = {'Cell', 'KeywordAbility', 'BuiltinId', 'Verb', 'DelayedEvent',
-                  'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Reason'}
+                  'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Reason',
+                  *CLOSED_KIR_VOCABULARY}
     for path in sorted(crates.glob('*/src/**/*.rs')):
         name = path.relative_to(crates).as_posix()
         raw = path.read_bytes()
@@ -229,7 +253,8 @@ def guardrails(crates):
     # A pair is one distinct downstream executor reached directly by the
     # ladder that re-recognizes the forwarded Instruction, either through
     # a contract helper or by pattern matching the shape again.
-    callees = set(re.findall(r'\bself\s*\.\s*(execute_\w+)\(', body(kernel, dispatch.end())))
+    dispatch_body = body(kernel, dispatch.end())
+    callees = set(re.findall(r'\bself\s*\.\s*(execute_\w+)\(', dispatch_body))
     recognizers = set(re.findall(r'\bfn (\w+)\(&self\)\s*->\s*(?:Option<|bool\b)',
                                  body(contracts, instruction.start())))
     for name, code in sources.items():
@@ -290,6 +315,8 @@ def guardrails(crates):
         },
         'runtime_bridge_references': runtime_bridge_sites(crates, sources),
         'closed_group_node_references': closed_group_sites(sources),
+        'closed_kir_vocabulary': closed_kir_vocabulary(enums),
+        'direct_kernel_routes': direct_kernel_routes(dispatch_body),
         'mirrored_shape_guards': {'count': len(mirror_sites), 'sites': mirror_sites},
         'routing_ladder_pairs': {'count': len(routes), 'pairs': sorted(routes, key=lambda row: row['executor'])},
         'mechanic_named_variants': {group: {'count': len(members), 'names': members,

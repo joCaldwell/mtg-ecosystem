@@ -809,8 +809,20 @@ impl RulesTxn {
             Evaluated::ChangeFace { .. } => {
                 self.source_transformable(self.entry(self.kernel_root()?.stack_id)?)?
             }
+            Evaluated::Destroy { what, .. } => {
+                let Resolved::Present(objects) = self.evaluated_objects(task, what)? else {
+                    return Ok(false);
+                };
+                for object in objects {
+                    if self.zone(object) == Some(Zone::Battlefield)
+                        && !self.has_keyword(object, KeywordAbility::Indestructible)?
+                    {
+                        return Ok(true);
+                    }
+                }
+                false
+            }
             Evaluated::Counter { .. }
-            | Evaluated::Destroy { .. }
             | Evaluated::Search { .. }
             | Evaluated::Shuffle { .. }
             | Evaluated::PartitionLibrary { .. } => true,

@@ -119,21 +119,14 @@ impl RulesTxn {
                 )?;
                 return Ok(saturate(&observed));
             }
-            C::OpponentControlsMore { kind } => {
-                let lands = |p: PlayerId| {
-                    objects_iter(self)
-                        .filter(|o| {
-                            o.present_on_battlefield()
-                                && o.controller == p
-                                && self
-                                    .object_facts(o)
-                                    .derived()
-                                    .is_some_and(|c| c.has_type(*kind))
-                        })
-                        .count()
-                };
-                let own = lands(player);
-                usize::from(self.opponents(player).into_iter().any(|p| lands(p) > own))
+            C::BoardCountComparison(comparison) => {
+                let counts = self.battlefield_counts(&comparison.filter);
+                let own = counts[player.0 as usize];
+                usize::from(
+                    self.opponents(player)
+                        .into_iter()
+                        .any(|p| counts[p.0 as usize] > own),
+                )
             }
             // CR 102.2-102.3: one opponent's own permanents.
             C::OpponentControls { filter, .. } => self
@@ -246,9 +239,7 @@ impl RulesTxn {
                     C::Controlled { .. } | C::OpponentControls { .. } | C::SharedName { .. } => {
                         objects
                     }
-                    C::Source { .. }
-                    | C::OpponentControlsMore { .. }
-                    | C::SourceEnteredThisTurn => 1,
+                    C::Source { .. } | C::BoardCountComparison(_) | C::SourceEnteredThisTurn => 1,
                     C::GraveyardCardTypes { .. } => CardKind::CARD_TYPES.len(),
                     // CR 500.2: an activation still on the stack began this
                     // turn, and each turn fact only grows during a turn.
