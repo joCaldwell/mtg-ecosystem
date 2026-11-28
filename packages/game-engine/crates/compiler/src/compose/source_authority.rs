@@ -13,8 +13,8 @@
 //!
 //! Account families prove the whole card's reference account instead, which
 //! the general lowering reads in place of the binder's resolution:
-//! [`printed_keywords`](super::printed_keywords) (vanilla and
-//! parameterless-keyword cards).
+//! [`block_account`](super::block_account) (AST-local references, with
+//! keyword lines proved by [`printed_keywords`](super::printed_keywords)).
 use super::*;
 use crate::ingest::evidence::CardEvidence;
 use serde_json::{Value, json};
@@ -81,7 +81,7 @@ pub(super) fn account(
     archive: &AcceptedArchive,
     card: &CardSource,
 ) -> Result<Option<resolution::Resolution>, Failure> {
-    printed_keywords::account(archive, card)
+    block_account::account(archive, card)
 }
 
 fn claim(

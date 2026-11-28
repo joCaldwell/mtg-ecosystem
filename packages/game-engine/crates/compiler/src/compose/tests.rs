@@ -775,7 +775,6 @@ const MARSH: &str = include_str!("../../../../tests/fixtures/phase1-r5/compose-p
 const DRAGON: &str =
     include_str!("../../../../tests/fixtures/phase1-r5/compose-destructor-dragon.json");
 const PIE: &str = include_str!("../../../../tests/fixtures/phase1-r5/compose-bake-into-a-pie.json");
-const CREW: &str = include_str!("../../../../tests/fixtures/phase1-r5/compose-hire-a-crew.json");
 const WITNESSES: [&str; 9] = [
     include_str!("../../../../tests/fixtures/phase1-r5/compose-marble-chalice.json"),
     include_str!("../../../../tests/fixtures/phase1-r5/compose-rishadan-port.json"),
@@ -832,6 +831,24 @@ fn frozen_witnesses_lower_block_by_block_and_round_trip_executable_ir() {
     }
 }
 
+/// Fixtures whose references the Rust account declines, so composition
+/// still reads their archive resolution: an announced X (Kessig Wolf Run),
+/// a reflexive trigger's event object (Sparktongue Dragon), a pronoun after
+/// a zone move (Scavenging Ooze), and a sacrificed object's toughness
+/// (Disciple of Griselbrand).
+const KESSIG_WOLF_RUN: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/c6911265-54ef-4c16-bcf2-1ffb24b7d426.json");
+const SPARKTONGUE_DRAGON: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/1817acd5-5ed0-47b8-8e56-4715a488867e.json");
+const SCAVENGING_OOZE: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67.json");
+const DISCIPLE_OF_GRISELBRAND: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/2d92a035-dd7a-4426-a8c0-f04e0b836dad.json");
+/// "Return target permanent to its owner's hand": the account does not bind
+/// an owner relation.
+const TEMPORAL_ADEPT: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/fd9b5462-6578-4bf6-8026-23eaf5af3eee.json");
+
 /// The failure lowering reports once binding checks are deferred.
 fn lowering(found: &Blockers) -> Option<&Failure> {
     found.blocks.first().map(|(_, f)| f).or(found.card.as_ref())
@@ -856,12 +873,12 @@ fn deferred_binding_checks_name_the_first_block_blocker_without_admitting() {
             found.blocks.first().map(|(block, _)| *block),
         )
     };
-    let clean = blockers(archive, STRIP);
+    let clean = blockers(archive, KESSIG_WOLF_RUN);
     assert_eq!(summary(&clean), (None, None, None));
-    assert!(lower(archive, STRIP).is_ok());
+    assert!(lower(archive, KESSIG_WOLF_RUN).is_ok());
     // Only the card-wide binding check fails: lowering still rejects it, and
     // the report names no block.
-    let only_binding = changed(STRIP, unbound);
+    let only_binding = changed(KESSIG_WOLF_RUN, unbound);
     assert_eq!(
         lower(archive, &only_binding).unwrap_err().path,
         "resolution"
@@ -872,7 +889,7 @@ fn deferred_binding_checks_name_the_first_block_blocker_without_admitting() {
     );
     // Both fail: lowering is unchanged (the binding verdict comes first) and
     // the report also names the block that would fail next.
-    let both = changed(STRIP, |row| {
+    let both = changed(KESSIG_WOLF_RUN, |row| {
         unbound(row);
         unprinted(row);
     });
@@ -887,7 +904,7 @@ fn deferred_binding_checks_name_the_first_block_blocker_without_admitting() {
         )
     );
     // Only the block fails: the report and lowering agree.
-    let only_block = changed(STRIP, unprinted);
+    let only_block = changed(KESSIG_WOLF_RUN, unprinted);
     let failure = lower(archive, &only_block).unwrap_err();
     let found = blockers(archive, &only_block);
     assert_eq!(summary(&found), (None, Some(failure.path), Some(1)));
@@ -895,7 +912,7 @@ fn deferred_binding_checks_name_the_first_block_blocker_without_admitting() {
     assert_eq!(found.blocks.len(), 1);
     // Every failing block is named, not only the first: lowering stops at
     // block 0, the report goes on to block 1.
-    let two = changed(STRIP, |row| {
+    let two = changed(KESSIG_WOLF_RUN, |row| {
         for block in [0, 1] {
             row["faces"][0]["result"]["abilities"][block]["abilityWord"] = json!("Unprinted");
         }
@@ -913,10 +930,16 @@ fn deferred_binding_checks_name_the_first_block_blocker_without_admitting() {
     assert!(found.card.is_none());
     // Every step the resolution leaves unaccounted is its own binding
     // blocker; lowering still rejects at the first.
-    let unaccounted = changed(STRIP, |row| {
-        for (block, effect) in [(0, "add-mana"), (1, "destroy")] {
-            row["resolution"]["faces"][0]["blocks"][block]["steps"] = json!([
-                {"path":"/effects/0/steps/0","astEffect":effect,"unaccounted":true}]);
+    let unaccounted = changed(KESSIG_WOLF_RUN, |row| {
+        for (block, effects) in [(0, &["add-mana"][..]), (1, &["pump", "gain-abilities"])] {
+            row["resolution"]["faces"][0]["blocks"][block]["steps"] = effects
+                .iter()
+                .enumerate()
+                .map(|(i, effect)| {
+                    json!({"path": format!("/effects/0/steps/{i}"),
+                    "astEffect": effect, "unaccounted": true})
+                })
+                .collect();
         }
     });
     assert_eq!(
@@ -929,7 +952,7 @@ fn deferred_binding_checks_name_the_first_block_blocker_without_admitting() {
             .iter()
             .map(|f| f.reason.as_str())
             .collect::<Vec<_>>(),
-        ["step:add-mana", "step:destroy"]
+        ["step:add-mana", "step:pump", "step:gain-abilities"]
     );
 }
 
@@ -1058,9 +1081,7 @@ fn printed_text_and_ast_must_agree_on_choices_words_and_numbers() {
 fn changed_sources_reject_instead_of_dropping_or_guessing() {
     let rejected = |raw: &str| !matches!(compile(R5, raw), CompileResult::Lowered { .. });
     let composition_rejects = |raw: &str| lower(accepted_manifest(R5).unwrap(), raw).is_err();
-    for witness in [DRAGON, MARSH] {
-        assert!(lower(accepted_manifest(R5).unwrap(), witness).is_ok());
-    }
+    assert!(lower(accepted_manifest(R5).unwrap(), SPARKTONGUE_DRAGON).is_ok());
     // An unconsumed step field.
     assert!(rejected(&changed(STRIP, |row| {
         row["faces"][0]["result"]["abilities"][1]["effects"][0]["steps"][0]["unless"] = json!(true);
@@ -1082,29 +1103,28 @@ fn changed_sources_reject_instead_of_dropping_or_guessing() {
             json!({"restriction":"timing","turn":"your"});
     })));
     // The resolution must be complete, card-wide and in every block.
-    assert!(composition_rejects(&changed(DRAGON, |row| {
+    assert!(composition_rejects(&changed(SPARKTONGUE_DRAGON, |row| {
         row["resolution"]["complete"] = json!(false);
         row["resolution"]["residuals"] = json!(["face:unparsed"]);
     })));
-    assert!(composition_rejects(&changed(DRAGON, |row| {
+    assert!(composition_rejects(&changed(SPARKTONGUE_DRAGON, |row| {
         row["resolution"]["complete"] = json!(false);
         row["resolution"]["faces"][0]["blocks"][1]["residuals"] = json!(["ref:missing-antecedent"]);
     })));
-    // A pronoun resolved to the source instead of the block's announced target.
-    assert!(composition_rejects(&changed(DRAGON, |row| {
-        row["resolution"]["faces"][0]["blocks"][1]["refs"][0]["ref"] = json!({"ref":"source"});
+    // A printed target resolved to the source instead of its announced slot.
+    assert!(composition_rejects(&changed(SPARKTONGUE_DRAGON, |row| {
+        row["resolution"]["faces"][0]["blocks"][1]["refs"][3]["ref"] = json!({"ref":"source"});
     })));
     // A clause removed from the AST leaves its bound references dangling,
     // and an injected clause has no bound event.
-    let shortened = changed(CREW, |row| {
-        row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"]
+    let shortened = changed(SPARKTONGUE_DRAGON, |row| {
+        row["faces"][0]["result"]["abilities"][1]["effects"][0]["steps"]
             .as_array_mut()
             .unwrap()
             .pop();
     });
-    assert!(lower(accepted_manifest(R5).unwrap(), CREW).is_ok());
     assert!(lower(accepted_manifest(R5).unwrap(), &shortened).is_err());
-    assert!(rejected(&changed(SEAL, |row| {
+    assert!(rejected(&changed(SCAVENGING_OOZE, |row| {
         row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"]
             .as_array_mut()
             .unwrap()
@@ -1113,15 +1133,15 @@ fn changed_sources_reject_instead_of_dropping_or_guessing() {
     })));
     // A reference at a path the AST does not have, a "you" resolved to
     // another player's role, and a repeated reference path.
-    assert!(composition_rejects(&changed(DRAGON, |row| {
+    assert!(composition_rejects(&changed(SPARKTONGUE_DRAGON, |row| {
         row["resolution"]["faces"][0]["blocks"][1]["refs"][0]["path"] =
             json!("/effects/0/steps/0/absent/what");
     })));
-    assert!(composition_rejects(&changed(MARSH, |row| {
+    assert!(composition_rejects(&changed(SPARKTONGUE_DRAGON, |row| {
         let refs = &mut row["resolution"]["faces"][0]["blocks"][1]["refs"];
-        refs[0]["ref"] = json!({"ref":"event-player","role":"enters"});
+        refs[1]["ref"] = json!({"ref":"event-player","role":"enters"});
     })));
-    assert!(composition_rejects(&changed(DRAGON, |row| {
+    assert!(composition_rejects(&changed(SPARKTONGUE_DRAGON, |row| {
         let refs = row["resolution"]["faces"][0]["blocks"][1]["refs"]
             .as_array_mut()
             .unwrap();
@@ -1380,15 +1400,13 @@ fn timing_table_lowers_printed_sorcery_speed() {
 /// check that caught it rather than lowering something else.
 #[test]
 fn r5_resolution_mutations_reject() {
-    const CHALICE: &str =
-        include_str!("../../../../tests/fixtures/phase1-r5/compose-marble-chalice.json");
     const SAGA: &str =
         include_str!("../../../../tests/fixtures/phase1-r5/burn-burn-tree-and-fern.json");
     let archive = accepted_manifest(R5).unwrap();
     let path = |raw: &str| lower(archive, raw).map(|_| ()).unwrap_err().path;
-    assert!(lower(archive, CHALICE).is_ok());
+    assert!(lower(archive, DISCIPLE_OF_GRISELBRAND).is_ok());
     // A swapped controller: "you" in an activated ability is its controller.
-    let swapped = changed(CHALICE, |row| {
+    let swapped = changed(DISCIPLE_OF_GRISELBRAND, |row| {
         let refs = &mut row["resolution"]["faces"][0]["blocks"][0]["refs"];
         let you = refs
             .as_array_mut()
@@ -1401,17 +1419,17 @@ fn r5_resolution_mutations_reject() {
     assert_eq!(path(&swapped), "resolution");
     // A truncated activation restriction: the AST keeps the field, the text
     // no longer prints it.
-    let truncated = changed(SEAL, |row| {
+    let truncated = changed(SCAVENGING_OOZE, |row| {
         row["faces"][0]["result"]["abilities"][0]["restriction"] = json!({"restriction":"sorcery"});
     });
     assert_eq!(path(&truncated), "resolution.spans");
     // A dropped mid-sentence word: the certificate no longer tiles the text.
-    let dropped = changed(STRIP, |row| {
+    let dropped = changed(KESSIG_WOLF_RUN, |row| {
         let drop = |text: &serde_json::Value| {
             json!(
                 text.as_str()
                     .unwrap()
-                    .replace("Destroy target land", "Destroy land")
+                    .replace("Target creature gets", "Creature gets")
             )
         };
         row["source"]["oracle_text"] = drop(&row["source"]["oracle_text"]);
@@ -1419,19 +1437,19 @@ fn r5_resolution_mutations_reject() {
         *line = drop(line);
     });
     assert!(lower(archive, &dropped).is_err());
-    let dropped_block = changed(STRIP, |row| {
+    let dropped_block = changed(KESSIG_WOLF_RUN, |row| {
         let text = &mut row["faces"][0]["result"]["lines"][1]["text"];
         *text = json!(
             text.as_str()
                 .unwrap()
-                .replace("Destroy target land", "Destroy land")
+                .replace("Target creature gets", "Creature gets")
         );
     });
     assert!(lower(archive, &dropped_block).is_err());
     // A retargeted step entry or a dangling reference path.
-    let retargeted = changed(STRIP, |row| {
+    let retargeted = changed(KESSIG_WOLF_RUN, |row| {
         row["resolution"]["faces"][0]["blocks"][1]["steps"][0]["path"] =
-            json!("/effects/0/steps/1");
+            json!("/effects/0/steps/2");
     });
     assert_eq!(path(&retargeted), "resolution");
     // A span shifted into a multi-byte character ("—" is three bytes).
@@ -1472,7 +1490,7 @@ const GALVANIC: &str =
 /// diagnostic-graph fallback.
 #[test]
 fn records_without_an_r5_resolution_reject() {
-    let without_resolution = changed(STRIP, |row| {
+    let without_resolution = changed(KESSIG_WOLF_RUN, |row| {
         row.as_object_mut().unwrap().remove("resolution");
         row.as_object_mut().unwrap().remove("resolutionSha256");
     });
@@ -1602,8 +1620,11 @@ fn contradictory_or_missing_r5_edges_reject() {
         e["evaluated"] = json!("selection");
     })));
     // A printed target the resolution assigns another slot.
-    assert!(matches!(compile(R5, SEAL), CompileResult::Lowered { .. }));
-    let slot = changed(SEAL, |row| {
+    assert!(matches!(
+        compile(R5, TEMPORAL_ADEPT),
+        CompileResult::Lowered { .. }
+    ));
+    let slot = changed(TEMPORAL_ADEPT, |row| {
         row["resolution"]["faces"][0]["blocks"][0]["refs"]
             .as_array_mut()
             .unwrap()
@@ -1941,16 +1962,7 @@ fn printed_choices_match_their_carriers_in_number_and_polarity() {
 
 #[test]
 fn payers_and_choosers_bind_exactly_the_printed_player() {
-    // The cost's implicit payer contradicts the explicit payer.
-    assert_eq!(
-        rejection(&reresolved(
-            WOODEN_SPHERE,
-            0,
-            "/effects/0/steps/0/costs/0/payer",
-            json!({"ref": "event-player", "role": "caster"}),
-        )),
-        "compose.control:payer_disagrees"
-    );
+    // The cost's payer contradicts the payer the condition prints.
     assert_eq!(
         rejection(&reresolved(
             RHYSTIC_STUDY,
@@ -2570,15 +2582,15 @@ fn combat_keywords_lower_their_defining_triggers() {
 /// is a located rejection, not a silent exclusion.
 #[test]
 fn source_exclusion_requires_the_archive_source_referent() {
-    const MOGG: &str = include_str!(
-        "../../../../tests/fixtures/phase1-r5/088a63d4-22d2-4061-8aef-2aa3fc348639.json"
+    const KAVU_MAULER: &str = include_str!(
+        "../../../../tests/fixtures/phase1-r5/6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2.json"
     );
     const PILEDRIVER: &str = include_str!(
         "../../../../tests/fixtures/phase1-r5/4d74d12b-1ffb-482f-8bac-635a8d4d32e9.json"
     );
     let archive = accepted_manifest(R5).unwrap();
     for (raw, mention) in [
-        (MOGG, "/effects/0/steps/0/what/filter/other"),
+        (KAVU_MAULER, "/effects/0/steps/0/forEach/other"),
         (PILEDRIVER, "/effects/0/steps/0/forEach/other"),
     ] {
         assert!(lower(archive, raw).is_ok());
@@ -2760,6 +2772,67 @@ fn unreviewed_triggers_reject_at_their_field() {
     assert!(serde_json::from_value::<ast::Trigger>(json!({"trigger": "no-such-trigger"})).is_err());
 }
 
+/// CR 109.5, 201.5, 602.1, 603.1, 608.2c, 700.2: whole cards whose
+/// references are AST-local compile from the Rust account on both cuts with
+/// no binder read, and on R5 to the same definition with the binder's
+/// resolution absent.
+#[test]
+fn ast_local_reference_cards_compile_without_the_binder() {
+    let (r5, r6) = (
+        accepted_manifest(R5).unwrap(),
+        accepted_manifest(R6).unwrap(),
+    );
+    let traced =
+        |archive, raw: &str| crate::reference_trace::traced_with_source(|| lower(archive, raw));
+    let absent = |raw: &str| {
+        crate::tests::changed_source(raw, |row| {
+            let row = row.as_object_mut().unwrap();
+            row.remove("resolution").unwrap();
+            row.remove("resolutionSha256").unwrap();
+        })
+    };
+    let attendant = both_cuts!("045a9d3d-c20d-427f-a77b-0bffc6f55526");
+    for (old, new) in [
+        // Soul's Attendant: "Whenever another creature enters, you may gain 1 life."
+        attendant,
+        // Dawnbringer Cleric: an enters trigger choosing one of three bullets,
+        // two with targets.
+        both_cuts!("0146f430-da82-48d3-a576-c2b05101797f"),
+        // Vampire Hounds: "Discard a creature card: This creature gets +2/+2
+        // until end of turn."
+        both_cuts!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb"),
+    ] {
+        for (archive, raw) in [(r5, old), (r6, new)] {
+            let (definition, trace) = traced(archive, raw);
+            definition.unwrap();
+            assert!(!trace.binder_dependent);
+            assert!(trace.proved_account.is_some());
+        }
+        let (mut without, with) = (lower(r5, &absent(old)).unwrap(), lower(r5, old).unwrap());
+        without.provenance = with.provenance.clone();
+        assert!(without == with, "{} differs without the binder", with.name);
+    }
+    // Neighbours keep the binder. CR 400.7: Scavenging Ooze's "it" after the
+    // exile names a new object.
+    let (definition, trace) = traced(r5, SCAVENGING_OOZE);
+    definition.unwrap();
+    assert!(trace.binder_dependent && trace.proved_account.is_none());
+    // CR 110.4: "another" on an instant's trigger names no source, and a
+    // field outside the account's vocabulary is not read.
+    for edit in [
+        &(|row: &mut serde_json::Value| {
+            row["source"]["type_line"] = json!("Instant");
+        }) as &dyn Fn(&mut serde_json::Value),
+        &|row: &mut serde_json::Value| {
+            row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0]["unvocabulary"] =
+                json!(1);
+        },
+    ] {
+        let (_, trace) = traced(r5, &changed(attendant.0, edit));
+        assert!(trace.binder_dependent && trace.proved_account.is_none());
+    }
+}
+
 /// CR 702.1a, 702.2–702.21: a vanilla card and a card printing only
 /// parameterless keywords compile from the printed text on both
 /// cuts with no binder read, and on R5 to the same definition with the
@@ -2808,14 +2881,14 @@ fn printed_keyword_cards_compile_from_text_without_the_binder() {
         without.provenance = with.provenance.clone();
         assert!(without == with, "{} differs without the binder", with.name);
     }
-    // Neighbours. A card printing a non-evergreen block keeps the binder:
-    // Spike Feeder reads its resolution and rejects without one.
-    let spike = both_cuts!("5b147eab-39dd-4c2a-8f59-d778037788aa");
-    let (definition, trace) = traced(r5, spike.0);
+    // Neighbours. A card whose references the account declines keeps the
+    // binder: Scavenging Ooze ("If it was a creature card" after the exile)
+    // reads its resolution and rejects without one.
+    let (definition, trace) = traced(r5, SCAVENGING_OOZE);
     definition.unwrap();
     assert!(trace.binder_dependent && trace.proved_account.is_none());
     assert_eq!(
-        lower(r5, &absent(spike.0)).unwrap_err().reason,
+        lower(r5, &absent(SCAVENGING_OOZE)).unwrap_err().reason,
         "composition requires an archive R4 resolution"
     );
     // A claimed line that spells its keywords out of order rejects; it

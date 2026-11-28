@@ -1,8 +1,7 @@
-//! Rust account of vanilla and parameterless-keyword cards.
+//! Printed proof of keyword lines, for the
+//! [`block_account`](super::block_account).
 //!
-//! **Supported.** A single face whose printed blocks are all keyword lines
-//! with no ability word, or that prints no blocks at all (a vanilla card,
-//! CR 207.2c leaves reminder text to normalization). Each keyword is one of:
+//! **Supported.** A keyword block with no ability word, each keyword one of:
 //!
 //! | Form | Printed | Example |
 //! | --- | --- | --- |
@@ -10,10 +9,14 @@
 //! | a printed number | name and number | "Bushido 1", "Crew 2" |
 //! | landwalk for one land subtype (CR 702.14a) | "[subtype]walk" | "Mountainwalk" |
 //! | protection from one or two colors (CR 702.16a) | "protection from [color]" | "Protection from black and from red" |
+//! | a mana cost (CR 702.29a, 702.30a, 702.84a, 702.141a) | name and cost | "Cycling {2}", "Echo {1}{G}" |
+//! | typecycling for one subtype or basic lands (CR 702.29e) | "[subtype]cycling" and cost | "Plainscycling {2}", "Basic landcycling {1}" |
+//! | affinity for one card type (CR 702.41a) | "affinity for [type]s" | "Affinity for artifacts" |
+//! | enchant one card type (CR 702.5a) | "enchant [type]" | "Enchant creature" |
 //!
-//! A keyword with a cost (its payer is a reference), any other quality, or
-//! any further field keeps the binder. Which keywords the card's rules
-//! support is the keyword lowerer's question, not this account's.
+//! Any other cost, quality or further field keeps the binder. Which
+//! keywords the card's rules support is the keyword lowerer's question, not
+//! this proof's.
 //!
 //! **Proof.** From the exact printed text, on R5 and R6 alike: each line
 //! spells exactly its block's keywords, in order, as the keyword lexer reads
@@ -22,94 +25,53 @@
 //! Giant Solifuge's "Trample; haste; shroud" alike); any other token
 //! rejects, and the first word is capitalized (CR 702.1a). The line is the
 //! normalized Oracle text the parser read the keyword list from, so the
-//! separators carry no meaning. A keyword line names no object or player,
-//! so its account has no reference and no step, and its one span is the
-//! whole line.
+//! separators carry no meaning. A line with a mana cost is exactly its
+//! keywords and costs, comma separated, the first capitalized.
 //!
-//! **Use.** Composition takes this account in place of the archive's
-//! resolution and never reads the binder for a claimed card. A claimed card
-//! whose text differs from its keywords rejects; it never falls back.
+//! **Use.** A claimed card whose text differs from its keywords rejects; it
+//! never falls back.
 use super::*;
 use serde_json::json;
 
-/// The account Rust proves for `card`, if it claims the card.
-pub(super) fn account(
-    archive: &AcceptedArchive,
-    card: &CardSource,
-) -> Result<Option<resolution::Resolution>, Failure> {
-    let (ArchiveCut::R5 | ArchiveCut::R6) = archive.cut else {
-        return Ok(None);
+/// Whether `block`'s printed `text` spells its keywords: `Ok(false)` for a
+/// keyword with no form above, which keeps the binder, and a rejection for
+/// a line that differs.
+pub(super) fn proved(block: &ast::AbilityKeywords, text: &str) -> Result<bool, Failure> {
+    let ast::AbilityKeywords {
+        ability_word: None,
+        keywords,
+    } = block
+    else {
+        return Ok(false);
     };
-    let [(_, face)] = card.faces.as_slice() else {
-        return Ok(None);
+    let Some(phrases) = keywords.iter().map(phrase).collect::<Option<Vec<_>>>() else {
+        return Ok(false);
     };
-    let Ok(abilities) = decode::<Vec<ast::Ability>>(face.abilities.get(), "abilities") else {
-        return Ok(None);
+    let spelled = if keywords.iter().any(|k| k.cost.is_some()) {
+        let line = phrases.join(", ");
+        let mut chars = line.chars();
+        chars
+            .next()
+            .is_some_and(|first| first.to_uppercase().chain(chars).collect::<String>() == text)
+    } else {
+        spells(text, &phrases)
     };
-    let mut printed = Vec::with_capacity(abilities.len());
-    for ability in &abilities {
-        let ast::Ability::Keywords(block) = ability else {
-            return Ok(None);
-        };
-        let ast::AbilityKeywords {
-            ability_word: None,
-            keywords,
-        } = &**block
-        else {
-            return Ok(None);
-        };
-        let mut phrases = Vec::with_capacity(keywords.len());
-        for keyword in keywords {
-            let Some(phrase) = phrase(keyword) else {
-                return Ok(None);
-            };
-            phrases.push(phrase);
-        }
-        printed.push(phrases);
+    if !spelled {
+        return Err(unsupported(
+            "compose.printed_keywords",
+            "printed keyword line differs from its keywords",
+        ));
     }
-    if face.lines.len() != printed.len() {
-        return Err(invalid("lines", "unaccounted archived ability block"));
-    }
-    let mut blocks = Vec::with_capacity(printed.len());
-    for (line, phrases) in face.lines.iter().zip(&printed) {
-        if !spells(&line.text, phrases) {
-            return Err(unsupported(
-                "compose.printed_keywords",
-                "printed keyword line differs from its keywords",
-            ));
-        }
-        blocks.push(json!({
-            "refs": [],
-            "steps": [],
-            "spans": {"certificate": {
-                "bytes": line.text.len(),
-                "segments": [{"start": 0, "end": line.text.len(), "fields": [""]}],
-            }},
-            "engineFeatures": [],
-            "residuals": [],
-        }));
-    }
-    let account = json!({
-        "artifactKind": "oracle-resolution",
-        "schemaVersion": 1,
-        "faces": [{"sourceFaceIndex": 0, "blocks": blocks}],
-        "residuals": [],
-        "complete": true,
-    });
-    crate::reference_trace::record_proved_account(|| account.clone());
-    let account = serde_json::from_value(account)
-        .map_err(|e| invalid("compose.printed_keywords", e.to_string()))?;
-    Ok(Some(resolution::Resolution::proved(account)))
+    Ok(true)
 }
 
-/// The printed form of one keyword instance this account claims, or `None`
-/// for any other instance (a cost, a quality outside the forms below, or
-/// any further field), which keeps the binder. A claimed card's account has
-/// no references, so keyword lowerers must never consume resolution refs.
+/// The printed form of one keyword instance this proof reads, or `None`
+/// for any other instance (a non-mana cost, a quality outside the forms
+/// below, or any further field), which keeps the binder.
 fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
     let ast::KeywordInstance {
         keyword: name,
-        cost: None,
+        cost,
         cost_modifications: None,
         restriction: None,
         amount,
@@ -128,15 +90,19 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
     else {
         return None;
     };
-    match (amount, from, filter) {
-        (None, None, None) => Some(name.clone()),
+    let mana = match cost {
+        None => None,
+        Some(cost) => Some(mana_cost(&archived(cost))?),
+    };
+    let printed = match (amount, from, filter, &mana) {
+        (None, None, None, _) => name.clone(),
         // A keyword with a printed number: "Bushido 1", "Crew 2".
-        (Some(amount), None, None) => {
+        (Some(amount), None, None, None) => {
             let count = archived(amount).as_u64()?;
-            Some(format!("{name} {count}"))
+            format!("{name} {count}")
         }
         // CR 702.14a: "[land type]walk" for one land subtype.
-        (None, None, Some(filter)) if name == "landwalk" => {
+        (None, None, Some(filter), None) if name == "landwalk" => {
             let filter = archived(filter);
             let [subtype] = filter.get("subtypes")?.as_array()?.as_slice() else {
                 return None;
@@ -148,11 +114,40 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
                         subtype.as_str().unwrap_or_default().to_lowercase()
                     )
                 })
-                .filter(|walk| walk.len() > "walk".len())
+                .filter(|walk| walk.len() > "walk".len())?
+        }
+        // CR 702.29e: "[subtype]cycling" for one subtype, and "basic
+        // landcycling".
+        (None, None, Some(filter), Some(_)) if name == "typecycling" => {
+            let filter = archived(filter);
+            if filter == json!({"types": ["land"], "supertypes": ["basic"]}) {
+                "basic landcycling".to_owned()
+            } else {
+                let [subtype] = filter.get("subtypes")?.as_array()?.as_slice() else {
+                    return None;
+                };
+                let subtype = subtype.as_str()?.to_lowercase();
+                (filter.as_object()?.len() == 1 && !subtype.is_empty())
+                    .then(|| format!("{subtype}cycling"))?
+            }
+        }
+        // CR 702.41a: "affinity for [card type]s"; CR 702.5a: "enchant
+        // [card type]".
+        (None, None, Some(filter), None) if matches!(name.as_str(), "affinity" | "enchant") => {
+            let filter = archived(filter);
+            let [kind] = filter.get("types")?.as_array()?.as_slice() else {
+                return None;
+            };
+            let single = filter.as_object()?.len() == 1;
+            let kind = kind.as_str().filter(|k| single && !k.is_empty())?;
+            match name.as_str() {
+                "affinity" => format!("affinity for {kind}s"),
+                _ => format!("enchant {kind}"),
+            }
         }
         // CR 702.16a: protection from one color, or from two printed as
         // "from [color] and from [color]".
-        (None, Some(from), None) if name == "protection" && matches!(from.len(), 1 | 2) => {
+        (None, Some(from), None, None) if name == "protection" && matches!(from.len(), 1 | 2) => {
             let colors = from
                 .iter()
                 .map(|scope| {
@@ -162,10 +157,28 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
                         .flatten()
                 })
                 .collect::<Option<Vec<_>>>()?;
-            Some(format!("protection from {}", colors.join(" and from ")))
+            format!("protection from {}", colors.join(" and from "))
         }
-        _ => None,
+        _ => return None,
+    };
+    Some(match mana {
+        Some(mana) => format!("{printed} {mana}"),
+        None => printed,
+    })
+}
+
+/// A cost of only mana symbols, printed as "{2}{W}".
+fn mana_cost(cost: &serde_json::Value) -> Option<String> {
+    let parts = cost.as_array()?;
+    let mut printed = String::new();
+    for part in parts {
+        let symbols = (part.as_object()?.len() == 2 && part["cost"] == "mana")
+            .then(|| part["symbols"].as_array())??;
+        for symbol in symbols {
+            printed.push_str(&format!("{{{}}}", symbol.as_str()?));
+        }
     }
+    (!printed.is_empty()).then_some(printed)
 }
 
 /// CR 702.1a: `text` lists exactly `phrases`, in order, the first
@@ -223,11 +236,42 @@ mod tests {
                 {"scope": "color", "color": "black"}, {"scope": "color", "color": "red"}]})),
             one("protection from black and from red")
         );
-        // Neighbours keep the binder: a cost (its payer is a reference), a
-        // landwalk quality past one subtype, protection from three colors or
+        assert_eq!(
+            read(json!({"keyword": "echo", "cost": [{"cost": "mana", "symbols": ["1", "G"]}]})),
+            one("echo {1}{G}")
+        );
+        assert_eq!(
+            read(
+                json!({"keyword": "typecycling", "filter": {"subtypes": ["Plains"]},
+                "cost": [{"cost": "mana", "symbols": ["2"]}]})
+            ),
+            one("plainscycling {2}")
+        );
+        assert_eq!(
+            read(json!({"keyword": "typecycling",
+                "filter": {"types": ["land"], "supertypes": ["basic"]},
+                "cost": [{"cost": "mana", "symbols": ["1", "G"]}]})),
+            one("basic landcycling {1}{G}")
+        );
+        assert_eq!(
+            read(json!({"keyword": "affinity", "filter": {"types": ["artifact"]}})),
+            one("affinity for artifacts")
+        );
+        assert_eq!(
+            read(json!({"keyword": "enchant", "filter": {"types": ["creature"]}})),
+            one("enchant creature")
+        );
+        // Neighbours keep the binder: a non-mana cost, a number with a cost,
+        // a landwalk quality past one subtype, protection from three colors or
         // from a non-color quality.
         for instance in [
-            json!({"keyword": "cycling", "cost": [{"cost": "mana", "symbols": ["2"]}]}),
+            json!({"keyword": "cycling", "cost": [{"cost": "pay-life",
+                "amount": {"amount": "fixed", "value": 2}}]}),
+            json!({"keyword": "affinity", "filter": {"subtypes": ["Plains"]}}),
+            json!({"keyword": "enchant", "filter": {"types": ["creature"],
+                "control": "you"}}),
+            json!({"keyword": "reinforce", "amount": 1,
+                "cost": [{"cost": "mana", "symbols": ["W"]}]}),
             json!({"keyword": "landwalk", "filter": {"types": ["land"], "supertypes": ["legendary"]}}),
             json!({"keyword": "protection", "from": [
                 {"scope": "color", "color": "white"}, {"scope": "color", "color": "blue"},

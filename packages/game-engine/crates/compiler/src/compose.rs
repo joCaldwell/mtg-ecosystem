@@ -17,6 +17,7 @@ use super::*;
 mod activation_restrictions;
 #[cfg(test)]
 mod antecedent_tests;
+mod block_account;
 mod conditional_mana;
 pub(crate) mod control;
 mod costs;
