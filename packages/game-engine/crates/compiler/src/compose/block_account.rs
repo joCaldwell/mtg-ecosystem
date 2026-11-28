@@ -544,6 +544,17 @@ const EVALUATED_PLAYERS: &[&str] = &[
     "owner",
 ];
 const TARGET_PLAYERS: &[&str] = &["target-opponent", "target-player"];
+/// The kinds of an ability block.
+const ABILITY_KINDS: &[&str] = &[
+    "activated",
+    "additional-cost",
+    "chapter",
+    "keywords",
+    "loyalty",
+    "spell",
+    "static",
+    "triggered",
+];
 /// "You"/"your" in a relation field.
 const YOUR: &[(&str, &str)] = &[
     ("control", "you"),
@@ -732,6 +743,8 @@ struct Walker<'a> {
     subjects: Vec<(String, Node)>,
     /// Target slots whose description names permanents (CR 109.2).
     permanent_targets: Vec<usize>,
+    /// The object of a "kicked" condition.
+    kicked: Option<String>,
     slots: Vec<String>,
     out: Vec<(String, Value)>,
 }
@@ -855,6 +868,18 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
     let kind = ability.str("kind").unwrap_or_default();
     let role = match kind {
         "spell" => "spell-controller",
+        // CR 108.4a, 109.5: a permission to play the card itself works
+        // from a zone where it has no controller; "you" is its owner.
+        "static"
+            if ability.get("effect").is_some_and(|e| {
+                e.str("static") == Some("play-permission")
+                    && e.get("permission")
+                        .and_then(|p| p.get("what"))
+                        .is_some_and(Node::is_this)
+            }) =>
+        {
+            "card-owner"
+        }
         "static" => "static-controller",
         // CR 601.2b, 601.2f-h: the player casting the spell announces and
         // pays its additional costs.
@@ -913,6 +938,7 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
         their: vec![],
         subjects: vec![],
         permanent_targets: vec![],
+        kicked: None,
         slots: vec![],
         out: vec![],
     };
@@ -1154,7 +1180,12 @@ impl Walker<'_> {
         field: Option<&str>,
         mut you: You,
     ) -> Proof<()> {
-        if !path.is_empty() && node.str("kind").is_some() {
+        if node.str("condition") == Some("kicked") {
+            self.kicked = Some(format!("{path}/what"));
+        }
+        // CR 113.10: a nested ability has its own scope; a prevention's
+        // `kind` is the damage it prevents (CR 615.1), not an ability.
+        if !path.is_empty() && node.str("kind").is_some_and(|k| ABILITY_KINDS.contains(&k)) {
             return Err(no("scope:nested-ability"));
         }
         if let Some(category) = choice_category(node) {
@@ -1369,6 +1400,15 @@ impl Walker<'_> {
                         Named::Selection
                     };
                     self.named.push((named, path.to_owned()));
+                }
+                // CR 702.33d: "if it was kicked" asks of the source, the
+                // permanent the kicked spell became.
+                "it" if self.source_event
+                    && fields.len() == 1
+                    && self.kicked.as_deref() == Some(path) =>
+                {
+                    self.push(path.to_owned(), json!({"ref": {"ref": "source"}}));
+                    names_source = true;
                 }
                 "it" | "that" | "them"
                     if fields
@@ -2113,6 +2153,7 @@ const FIELDS: &[&str] = &[
     "effect",
     "effects",
     "event",
+    "eventScope",
     "events",
     "exactly",
     "extremum",
@@ -2131,6 +2172,7 @@ const FIELDS: &[&str] = &[
     "in",
     "inAddition",
     "instead",
+    "involving",
     "keyword",
     "keywords",
     "kind",
@@ -2180,10 +2222,14 @@ const FIELDS: &[&str] = &[
     "predefined",
     "pretend",
     "pretense",
+    "prevent",
+    "prevention",
+    "prohibition",
     "properties",
     "property",
     "quantity",
     "random",
+    "recipients",
     "ref",
     "refs",
     "regenerationForbidden",
@@ -2197,9 +2243,11 @@ const FIELDS: &[&str] = &[
     "rule",
     "scope",
     "selection",
+    "shield",
     "sign",
     "snapshot",
     "source",
+    "sources",
     "spec",
     "spells",
     "stat",
@@ -2393,6 +2441,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "move-zone",
             "optional-group",
             "pay-cost",
+            "prevent-damage",
             "pump",
             "put-counters",
             "regenerate",
@@ -2417,6 +2466,7 @@ const VALUES: &[(&str, &[&str])] = &[
         "event",
         &[
             "create-token",
+            "damage",
             "dies",
             "discard",
             "draw",
@@ -2504,9 +2554,12 @@ const VALUES: &[(&str, &[&str])] = &[
         &[
             "activated",
             "additional-cost",
+            "all",
             "chapter",
+            "combat",
             "keywords",
             "loyalty",
+            "noncombat",
             "spell",
             "static",
             "triggered",
@@ -2607,8 +2660,11 @@ const VALUES: &[(&str, &[&str])] = &[
     ("position", &["bottom", "top"]),
     ("predefined", &["Clue", "Food", "Gold", "Treasure"]),
     ("pretend", &["lacks-keyword"]),
+    ("prevent", &["all", "half", "up-to"]),
+    ("prohibition", &["prevent-damage"]),
     ("property", &["mana-value", "power", "toughness"]),
     ("random", &["true"]),
+    ("recipients", &["each", "simultaneous"]),
     (
         "ref",
         &[
@@ -2661,7 +2717,9 @@ const VALUES: &[(&str, &[&str])] = &[
     ),
     ("scope", &["all-colors", "color", "this-way"]),
     ("selection", &["all"]),
+    ("shield", &["damage-budget", "events"]),
     ("snapshot", &["effect-created"]),
+    ("sources", &["each", "simultaneous"]),
     ("stat", &["both", "power", "toughness"]),
     ("statedAs", &["has"]),
     (
@@ -2683,6 +2741,8 @@ const VALUES: &[(&str, &[&str])] = &[
             "must-attack",
             "play-permission",
             "player-rule",
+            "prevent-damage",
+            "prohibit",
             "replacement",
         ],
     ),
@@ -2743,6 +2803,7 @@ const VALUES: &[(&str, &[&str])] = &[
         "withAbility",
         &[
             "defender",
+            "first strike",
             "flying",
             "horsemanship",
             "islandwalk",
@@ -2750,7 +2811,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "reach",
         ],
     ),
-    ("withoutAbility", &["flying"]),
+    ("withoutAbility", &["flying", "trample"]),
     ("withoutDying", &["true"]),
     ("zone", &["battlefield", "graveyard", "hand", "library"]),
 ];
