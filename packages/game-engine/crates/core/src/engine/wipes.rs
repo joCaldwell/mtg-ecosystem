@@ -257,7 +257,32 @@ impl RulesTxn {
         block: u32,
     ) -> Result<(), String> {
         self.validate_resolving(frame)?;
-        if !matches!(self.program_for(self.entry(frame.stack_id)?)?.instructions.get(frame.cursor as usize),Some(Instruction::Kernel { node: mtg_contracts::kir::Node::RemoveTargets { removal: mtg_contracts::kir::GroupRemoval::OwnerHand, .. }, source_block }) if *source_block==block)
+        let entry = self.entry(frame.stack_id)?;
+        let instruction = self
+            .program_for(entry)?
+            .instructions
+            .get(frame.cursor as usize);
+        let valid_source = match instruction {
+            Some(Instruction::Kernel {
+                node:
+                    mtg_contracts::kir::Node::RemoveTargets {
+                        removal: mtg_contracts::kir::GroupRemoval::OwnerHand,
+                        ..
+                    },
+                source_block,
+            }) => *source_block == block,
+            Some(
+                kernel!(MoveCapturedPermanent {
+                to: mtg_contracts::kir::CapturedPermanentDestination::OwnersHand,
+            } @ source_block),
+            ) => {
+                *source_block == block
+                    && matches!(objects, [object]
+                        if Some(*object) == self.captured_battlefield_object(frame)?)
+            }
+            _ => false,
+        };
+        if !valid_source
             || objects.len() > self.event_group_limit()
             || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
             || remaining.iter().any(|o| !objects.contains(o))

@@ -988,12 +988,7 @@ impl Walk<'_, '_> {
     /// Scope and type of every operand of a verb. Total over [`Verb`].
     fn operands(&mut self, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::ReturnCapturedExile {}
-            | Verb::ExileCapturedReturn {}
-            | Verb::SacrificeEncoreTokens {}
-            | Verb::ExileMyriadTokens {}
-            | Verb::ReturnDashedToHand {} => Ok(()),
-            Verb::CreateMyriadToken { defender } => self.player(defender),
+            Verb::ReturnCapturedExile {} | Verb::MoveCapturedPermanent { .. } => Ok(()),
             Verb::Discard { player, amount, .. } => {
                 self.player(player)?;
                 if let Some(amount) = amount {
@@ -1239,47 +1234,16 @@ impl Walk<'_, '_> {
     fn node(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         match node {
             Node::Do(verb) => {
-                match verb {
-                    // CR 702.116a: one opponent bound by the myriad
-                    // iteration; the whole ability is the reviewed builder
-                    // (`TriggeredAbility::is_myriad`).
-                    Verb::CreateMyriadToken { defender } if in_control => {
-                        self.control_player(defender, true)?;
-                        if !self.scan {
-                            if self.env.context != Context::Triggered
-                                || !matches!(
-                                    defender,
-                                    PlayerExpr::Is {
-                                        who: Ref::BoundVar { .. }
-                                    }
-                                )
-                                || !self.env.event.is_some_and(|event| {
-                                    *event.pattern()
-                                        == (EventPattern::Attacks {
-                                            attacker: Pred::source(),
-                                        })
-                                })
-                            {
-                                return unaudited("myriad token creation");
-                            }
-                            self.out.cells.insert(Cell::Myriad);
-                        }
-                    }
-                    _ => {
-                        let enclosing_leaf = std::mem::replace(
-                            &mut self.plain_leaf,
-                            in_control && !verb.is_evaluated(),
-                        );
-                        let operands = self.operands(verb);
-                        self.plain_leaf = enclosing_leaf;
-                        operands?;
-                        if !self.scan {
-                            let cell = self.audit(verb)?;
-                            self.out.cells.insert(cell);
-                            if in_control {
-                                Self::audit_nested_leaf(verb)?;
-                            }
-                        }
+                let enclosing_leaf =
+                    std::mem::replace(&mut self.plain_leaf, in_control && !verb.is_evaluated());
+                let operands = self.operands(verb);
+                self.plain_leaf = enclosing_leaf;
+                operands?;
+                if !self.scan {
+                    let cell = self.audit(verb)?;
+                    self.out.cells.insert(cell);
+                    if in_control {
+                        Self::audit_nested_leaf(verb)?;
                     }
                 }
                 if !self.scan {
@@ -1620,19 +1584,11 @@ impl Walk<'_, '_> {
                             && self.creature_target(*slot)?
                             && program.targets.is_empty() => {}
                     // CR 702.84a: a graveyard source's own unearth ability.
-                    (DelayedEvent::NextEndStepAfterUnearth, Node::Do(Verb::ExileCapturedReturn {}))
+                    (DelayedEvent::NextEndStepAfterUnearth, Node::Do(Verb::MoveCapturedPermanent {
+                        to: CapturedPermanentDestination::Exile,
+                    }))
                         if self.env.context == Context::Activated && program.targets.is_empty() => {
                         self.out.cells.insert(Cell::Unearth);
-                    }
-                    // CR 702.116a: a myriad ability's end-of-combat exile.
-                    (DelayedEvent::EndOfCombat, Node::Do(Verb::ExileMyriadTokens {}))
-                        if self.env.context == Context::Triggered && program.targets.is_empty() => {
-                        self.out.cells.insert(Cell::Myriad);
-                    }
-                    // CR 702.141a: a graveyard source's own encore ability.
-                    (DelayedEvent::NextEndStepAfterEncore, Node::Do(Verb::SacrificeEncoreTokens {}))
-                        if self.env.context == Context::Activated && program.targets.is_empty() => {
-                        self.out.cells.insert(Cell::Encore);
                     }
                     (DelayedEvent::NextUpkeep { of }, Node::Do(Verb::Discard { player, amount: Some(amount), random: true }))
                         if *of == PlayerExpr::you(self.env.context) && *player == PlayerExpr::you(Context::Triggered)
@@ -2016,11 +1972,7 @@ impl Walk<'_, '_> {
             | Verb::CopyStackObject { .. }
             | Verb::Attach { .. }
             | Verb::ReturnCapturedExile {}
-            | Verb::ExileCapturedReturn {}
-            | Verb::SacrificeEncoreTokens {}
-            | Verb::CreateMyriadToken { .. }
-            | Verb::ExileMyriadTokens {}
-            | Verb::ReturnDashedToHand {}
+            | Verb::MoveCapturedPermanent { .. }
             | Verb::CreateDelayedTrigger { .. }
             | Verb::PlayPermission { .. }
             | Verb::SetDesignation { .. }
@@ -2237,18 +2189,12 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         | Verb::CopyStackObject { .. }
         | Verb::Attach { .. }
         | Verb::ReturnCapturedExile {}
-        | Verb::ExileCapturedReturn {}
-        | Verb::SacrificeEncoreTokens {}
-        | Verb::ExileMyriadTokens {}
-        | Verb::ReturnDashedToHand {}
+        | Verb::MoveCapturedPermanent { .. }
         | Verb::CreateDelayedTrigger { .. }
         | Verb::PlayPermission { .. }
         | Verb::SetDesignation { .. }
         | Verb::Shuffle { .. }
         | Verb::Builtin { .. } => {}
-        Verb::CreateMyriadToken { .. } => {
-            out.insert(Capability::MyriadV1);
-        }
     }
 }
 

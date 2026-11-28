@@ -414,7 +414,7 @@ impl SampleBuildWork {
                     face_down: false,
                     deathtouch_damage: false,
                     unearthed: false,
-                    dashed: false,
+                    spell_completion_haste: false,
                     id: object,
                     zone: row.zone,
                     controller,

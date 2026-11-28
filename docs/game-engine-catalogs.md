@@ -431,8 +431,8 @@ stores chooser, selections and bounds; candidates are re-derived at offer and
 answer when reproducible from state, else the bounded frozen domain is kept, and
 only the pending `decision_id` is answerable. `StepProgress::Sequence` saves a
 draw's players, read-once count, cursor and completed prefix.
-`Reason::MyriadDefender` stays until Stage 3; a migrated task never installs a
-rewritten leaf program.
+The view uses `Reason::AttackDestination` for attack destination choices.
+`Reason::MyriadDefender` remains a deprecated wire value.
 
 `validate_kernel_task` checks the saved steps and projections. Recovery uses
 `assert_recoverable` at quanta `1` and `u64::MAX` under Off, Compact, Stream and

@@ -188,6 +188,10 @@ pub enum Reason<S: Space> {
     OptionalResolution {
         previous: Vec<(PlayerId, bool)>,
     },
+    /// The destination of an attack. The shape identifies the legal players and permanents.
+    AttackDestination,
+    /// Deprecated. Use `attack_destination` for attack destination choices.
+    #[deprecated(note = "use AttackDestination")]
     MyriadDefender,
     DamageEffect {
         recipient: S::Entity,
@@ -303,7 +307,8 @@ impl<S: Space> Reason<S> {
             Self::SearchSplitBattlefield => 36,
             Self::LookChooseHand => 37,
             Self::ResolveCardChoice => 38,
-            Self::MyriadDefender => 39,
+            #[allow(deprecated)]
+            Self::AttackDestination | Self::MyriadDefender => 39,
             Self::ReplacementOrder { .. } => 40,
             Self::ChooseCreatureType => 41,
             Self::OptionalResolution { .. } => 42,

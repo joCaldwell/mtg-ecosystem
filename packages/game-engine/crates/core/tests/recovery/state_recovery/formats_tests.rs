@@ -28,11 +28,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "2084381c3da4ba5ae8c173cbc48b722389b866688c94a74c670c2bcea443b4b2",
+    "044843f977e019e9857a950a125ac36f9de2ff73c8a5ac071dd21f3bcb5c9769",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "c33c42340d2f48537db213efdab0cb8cdf2484c69111d8f876d53bb5afc1dea5",
+    "bb2717b351ef48c4c33ede233814f0d1290acb69ca0efc080aeda4130550c573",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1386,6 +1386,73 @@ fn kernel_choice_shapes() -> impl Iterator<Item = String> {
     })
 }
 
+/// CR 603.7c, 702.109a: the paid alternative cost registers a delayed
+/// body against the exact battlefield incarnation produced by resolution.
+fn registered_permanent_completion() -> Game {
+    let mut catalog = FixtureCatalog::Base.get().clone();
+    let bears = catalog
+        .definitions
+        .iter_mut()
+        .find(|definition| definition.name == "Grizzly Bears")
+        .unwrap();
+    bears.source_labels = None;
+    bears.alternative_cost = Some(mtg_contracts::OptionalAdditionalManaCost {
+        identity: mtg_contracts::DASH_COST.into(),
+        source_block: 0,
+        mana: ManaCost {
+            generic: 0.into(),
+            colored: vec![Color::G],
+        },
+        permanent_completion: Some(mtg_contracts::PermanentCompletion {
+            grant_haste: true,
+            delayed: mtg_contracts::kir::Node::delayed_permanent_move(
+                0,
+                mtg_contracts::kir::DelayedEvent::NextEndStep,
+                mtg_contracts::kir::CapturedPermanentDestination::OwnersHand,
+            ),
+        }),
+    });
+    bears.capabilities = bears.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-permanent-completion")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .libraries("Island", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let decision = Driver::request(&mut game, u64::MAX);
+    assert_eq!(decision.reason, Reason::AdditionalCosts);
+    game.respond(
+        decision.player,
+        decision.id,
+        Answer::Pick {
+            picks: vec![vec![0]],
+        },
+    )
+    .unwrap();
+    Driver::request(&mut game, u64::MAX);
+    Driver::pay(&mut game, &[1]);
+    for _ in 0..8 {
+        let decision = Driver::request(&mut game, u64::MAX);
+        if game.zone(Driver::object(&game, 0)) == Some(Zone::Battlefield) {
+            let snapshot = game.snapshot().unwrap();
+            assert!(snapshot.contains("\"kind\":\"permanent_completion\""));
+            assert!(snapshot.contains("\"spell_completion_haste\":true"));
+            return game;
+        }
+        let pass = decision
+            .pick_one(&Candidate::Action {
+                action: Action::Pass,
+            })
+            .unwrap();
+        game.respond(decision.player, decision.id, pass).unwrap();
+    }
+    panic!("permanent spell did not resolve");
+}
+
 #[test]
 fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     let samples = representatives()
@@ -1403,6 +1470,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             saga_chapter(),
             suspended_commander_move(),
             suspended_turn_draw(),
+            registered_permanent_completion(),
         ])
         .chain(suspended_replacement_order())
         .chain(mana_riders())

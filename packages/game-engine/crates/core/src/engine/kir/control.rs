@@ -35,9 +35,6 @@ enum Stage {
         first_batch: u64,
     },
     Step(StepProgress),
-    MyriadDefender {
-        chooser: PlayerId,
-    },
     #[serde(untagged)]
     Ask(AskKind),
 }
@@ -167,7 +164,6 @@ impl Task {
             }) => remaining.first().map(|(owner, _)| *owner).or(controller),
             Stage::Run | Stage::Leaf | Stage::Complete { .. } | Stage::Step(_) => None,
             Stage::Ask(AskKind::Optional { chooser })
-            | Stage::MyriadDefender { chooser }
             | Stage::Ask(AskKind::CreatureType { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. }) => Some(chooser),
             Stage::Ask(AskKind::OptionalDraws { ref remaining, .. }) => remaining.first().copied(),
@@ -561,11 +557,6 @@ impl RulesTxn {
         if matches!(task.stage, Stage::Step(StepProgress::Moves { .. })) {
             return self.move_request(task);
         }
-        if matches!(task.stage, Stage::MyriadDefender { .. }) {
-            let candidates = self.myriad_candidates(task, player)?;
-            return Ok((candidates.len() > 1)
-                .then(|| self.pick(player, Reason::MyriadDefender, candidates, 1, 1)));
-        }
         if matches!(task.stage, Stage::Ask(AskKind::ObjectPayment { .. })) {
             let candidates = self.object_payment_candidates(player, self.node_at(task)?.0)?;
             return Ok(Some(
@@ -755,19 +746,11 @@ impl RulesTxn {
                 for outcome in outcomes {
                     self.validate_library_reorder_outcome(self.kernel_root()?, None, outcome)?;
                     self.validate_counter_outcome(root, outcome)?;
-                    self.validate_myriad_outcome(root, outcome)?;
                 }
                 Ok(())
             }
             (Stage::Leaf, Node::Do(verb)) if !verb.is_evaluated() => Ok(()),
             (Stage::Run, _) => Ok(()),
-            (Stage::MyriadDefender { chooser }, Node::Do(Verb::CreateMyriadToken { defender })) => {
-                self.myriad_defender(task, defender)?;
-                if self.entry(root.stack_id)?.controller != *chooser {
-                    return Err("invalid myriad chooser".into());
-                }
-                Ok(())
-            }
             // The saved chooser is the one the admitted node names.
             (Stage::Ask(AskKind::Optional { chooser }), Node::Optional { chooser: named, .. }) => {
                 if self.control_players(task, named)? != [*chooser] {
@@ -904,36 +887,6 @@ impl RulesTxn {
             Stage::Step(_) => return Err("a specialist transaction resumes this step".into()),
             _ => {}
         }
-        if let Stage::MyriadDefender { chooser } = task.stage {
-            let candidates = self.myriad_candidates(&task, chooser)?;
-            let input = self.rules_mut().pending.take();
-            let selected = match candidates.as_slice() {
-                [] => return self.return_kernel(task.resume),
-                [only] => only.clone(),
-                _ => input
-                    .ok_or("missing myriad defender decision")?
-                    .one()?
-                    .clone(),
-            };
-            if !candidates.contains(&selected) {
-                return Err("ineligible myriad defender".into());
-            }
-            let Some(Candidate::Player { player }) = candidates.first() else {
-                return Err("missing myriad opponent".into());
-            };
-            let planeswalker = match selected {
-                Candidate::Player { .. } => None,
-                Candidate::Object { object } => Some(object),
-                _ => return Err("invalid myriad defender".into()),
-            };
-            return self.accept_myriad(
-                task,
-                MyriadDefender {
-                    player: *player,
-                    planeswalker,
-                },
-            );
-        }
         if let Stage::Ask(AskKind::ObjectPayment { payer }) = task.stage {
             let input = self.rules_mut().pending.take();
             let paid = if self.is_live(payer) && self.still_offered(&task)? {
@@ -1068,8 +1021,7 @@ impl RulesTxn {
                 | Stage::Step(_)
                 | Stage::Complete { .. }
                 | Stage::Ask(AskKind::CreatureType { .. })
-                | Stage::Ask(AskKind::ObjectPayment { .. })
-                | Stage::MyriadDefender { .. } => {
+                | Stage::Ask(AskKind::ObjectPayment { .. }) => {
                     return Err("unexpected kernel input".into());
                 }
             }
@@ -1264,25 +1216,6 @@ impl RulesTxn {
             Node::Do(verb) if verb.is_evaluated() => {
                 self.evaluate_step(task, verb, block)?;
             }
-            // CR 702.116a: choose a defender for each accepted copy before
-            // creating all copies together (CR 608.2f).
-            Node::Do(Verb::CreateMyriadToken { .. }) => {
-                let chooser = self.entry(self.kernel_root()?.stack_id)?.controller;
-                match self.myriad_candidates(&task, chooser)?.as_slice() {
-                    [] => self.return_kernel(task.resume)?,
-                    [Candidate::Player { player }] => self.accept_myriad(
-                        task,
-                        MyriadDefender {
-                            player: *player,
-                            planeswalker: None,
-                        },
-                    )?,
-                    _ => {
-                        task.stage = Stage::MyriadDefender { chooser };
-                        self.install_kernel(task);
-                    }
-                }
-            }
             Node::Do(_) => self.begin_kernel_leaf(task)?,
             Node::Reflexive { payment, .. } => {
                 let player = self.entry(self.kernel_root()?.stack_id)?.controller;
@@ -1338,9 +1271,6 @@ impl RulesTxn {
             }) => false,
             Node::Do(Verb::Tap { what }) => present(what, &|o| !o.tapped)?,
             Node::Do(Verb::Untap { what }) => present(what, &|o| o.tapped)?,
-            Node::Do(Verb::CreateMyriadToken { defender }) => {
-                self.myriad_defender(task, defender)?.is_some()
-            }
             // CR 701.27c-f: the source can still turn over.
             Node::Do(Verb::Transform { what: Ref::Source }) => {
                 self.source_transformable(self.entry(self.kernel_root()?.stack_id)?)?
@@ -1351,70 +1281,6 @@ impl RulesTxn {
             // choices when it runs.
             _ => true,
         })
-    }
-
-    fn accept_myriad(&mut self, task: Task, defender: MyriadDefender) -> Result<(), String> {
-        self.kernel_results()?
-            .push(InstructionOutcome::MyriadAccepted { defender });
-        self.return_kernel(task.resume)
-    }
-
-    fn myriad_candidates(
-        &self,
-        task: &Task,
-        chooser: PlayerId,
-    ) -> Result<Vec<Candidate<Rules>>, String> {
-        let Node::Do(Verb::CreateMyriadToken { defender }) = self.node_at(task)?.0 else {
-            return Err("myriad choice requires a token node".into());
-        };
-        let Some(player) = self.myriad_defender(task, defender)? else {
-            return Ok(vec![]);
-        };
-        let mut walkers = self
-            .state
-            .rules
-            .objects
-            .values()
-            .filter(|o| o.controller == player && self.is_battlefield_planeswalker(o.id))
-            .map(|o| Ok((self.object_handle_id(chooser, o.id)?.clone(), o.id)))
-            .collect::<Result<Vec<_>, String>>()?;
-        walkers.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(std::iter::once(Candidate::Player { player })
-            .chain(
-                walkers
-                    .into_iter()
-                    .map(|(_, object)| Candidate::Object { object }),
-            )
-            .collect())
-    }
-
-    /// CR 702.116a: the bound player, if they are a live opponent of the
-    /// ability's controller other than the defending player its source
-    /// attacked. Myriad offers no choice for anyone else (CR 608.2d).
-    fn myriad_defender(
-        &self,
-        task: &Task,
-        defender: &PlayerExpr,
-    ) -> Result<Option<PlayerId>, String> {
-        let [player] = self.control_players(task, defender)?[..] else {
-            return Err("myriad requires one bound player".into());
-        };
-        let entry = self.entry(self.kernel_root()?.stack_id)?;
-        let StackKind::Triggered {
-            witness:
-                TriggerEventWitness::CreatureAttacked {
-                    defender_player_id, ..
-                },
-            ..
-        } = &entry.kind
-        else {
-            return Err("myriad requires an attack trigger".into());
-        };
-        Ok((self.is_live(player)
-            && self.is_live(entry.controller)
-            && player != entry.controller
-            && player != *defender_player_id)
-            .then_some(player))
     }
 
     pub(in crate::engine) fn kernel_payment_terms(

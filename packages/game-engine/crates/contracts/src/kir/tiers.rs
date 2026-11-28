@@ -286,15 +286,9 @@ pub enum Cell {
     /// CR 702.84a: the graveyard return, haste, departure exile and the
     /// end-step exile of the returned permanent.
     Unearth,
-    /// CR 702.141a: the graveyard exile cost, per-opponent token copies with
-    /// haste and their attack requirement, and the end-step sacrifice.
-    Encore,
     /// CR 702.109a: the dash alternative cost, the haste it grants and the
     /// end-step return of the permanent the spell became.
     Dash,
-    /// CR 702.116a: per-opponent token copies of an attacking source, tapped
-    /// and attacking, and their end-of-combat exile.
-    Myriad,
 }
 
 /// The tiers each kernel cell has earned. A cell's tiers are those of the
@@ -405,9 +399,7 @@ pub fn cell_tiers(cell: Cell) -> Tiers {
         | C::Evoke
         | C::Echo
         | C::Unearth
-        | C::Encore
         | C::Dash
-        | C::Myriad
         | C::KindCountersEventObject => Tiers::EXECUTES,
     }
 }
@@ -570,7 +562,6 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::ActivatedSourceKeywordGrantV1
         | C::FightV1
         | C::PopulateV1
-        | C::MyriadV1
         | C::FlankingV1
         | C::SourceRelativePowerTargetV1
         | C::PlayerCountersV1

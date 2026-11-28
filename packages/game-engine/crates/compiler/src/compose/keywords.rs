@@ -627,6 +627,7 @@ pub(super) fn evoke(
         identity: mtg_contracts::EVOKE_COST.into(),
         source_block: block,
         mana: keyword_mana(keyword, "Evoke", text)?,
+        permanent_completion: None,
     })
 }
 
@@ -641,6 +642,14 @@ pub(super) fn dash(
         identity: mtg_contracts::DASH_COST.into(),
         source_block: block,
         mana: keyword_mana(keyword, "Dash", text)?,
+        permanent_completion: Some(mtg_contracts::PermanentCompletion {
+            grant_haste: true,
+            delayed: mtg_contracts::kir::Node::delayed_permanent_move(
+                block,
+                mtg_contracts::kir::DelayedEvent::NextEndStep,
+                mtg_contracts::kir::CapturedPermanentDestination::OwnersHand,
+            ),
+        }),
     })
 }
 
@@ -667,19 +676,6 @@ pub(super) fn unearth(
     Ok(ActivatedAbility::unearth(
         block,
         keyword_mana(keyword, "Unearth", text)?,
-    ))
-}
-
-/// CR 702.141a: "Encore [cost]" is the graveyard ability
-/// [`ActivatedAbility::encore`] paying one fixed mana cost.
-pub(super) fn encore(
-    keyword: &SourceKeyword,
-    block: u32,
-    text: &str,
-) -> Result<ActivatedAbility, Failure> {
-    Ok(ActivatedAbility::encore(
-        block,
-        keyword_mana(keyword, "Encore", text)?,
     ))
 }
 
@@ -767,6 +763,7 @@ pub(super) fn kicker(
         identity: KICKER.into(),
         source_block: block,
         mana: keyword_mana(keyword, "Kicker", text)?,
+        permanent_completion: None,
     })
 }
 
@@ -780,6 +777,7 @@ pub(super) fn buyback(
         identity: mtg_contracts::BUYBACK_COST.into(),
         source_block: block,
         mana: keyword_mana(keyword, "Buyback", text)?,
+        permanent_completion: None,
     })
 }
 
@@ -834,7 +832,6 @@ const TRIGGERED: &[(&str, bool)] = &[
     ("afterlife", true),
     ("soulshift", true),
     ("exalted", false),
-    ("myriad", false),
     ("dethrone", false),
     ("training", false),
     ("afflict", true),
@@ -1738,7 +1735,6 @@ pub(super) fn triggered(
         // added with it (`compose_face`).
         "flanking" if creature => return Ok(TriggeredAbility::flanking(block)),
         // CR 702.116a: the reviewed whole ability (tokens copy the card).
-        "myriad" if creature => return Ok(TriggeredAbility::myriad(block)),
         _ => return Err(source()),
     };
     Ok(trigger_on(pattern, program))

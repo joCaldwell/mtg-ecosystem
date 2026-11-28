@@ -144,7 +144,7 @@ pub struct ObjectBefore {
     /// CR 702.84a: `Object::unearthed` as last known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unearthed: bool,
-    /// CR 702.109a: `Object::dashed` as last known.
+    /// CR 702.109a: `Object::spell_completion_haste` as last known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dashed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -262,7 +262,7 @@ impl ObjectBefore {
             marked_damage,
             deathtouch_damage,
             unearthed,
-            dashed,
+            spell_completion_haste: dashed,
             attack_ready,
             id: object,
             controller,
@@ -538,14 +538,6 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
 
         ProposedEvent::CreateTokenCopy { original, .. } => (
             BTreeSet::from([FactKey::TokenAllocation, FactKey::Object(original.card)]),
-            BTreeSet::from([FactKey::TokenAllocation]),
-        ),
-        ProposedEvent::CreateEncoreTokens { source, .. } => (
-            BTreeSet::from([FactKey::TokenAllocation, FactKey::Object(source.card)]),
-            BTreeSet::from([FactKey::TokenAllocation]),
-        ),
-        ProposedEvent::CreateMyriadTokens { source, .. } => (
-            BTreeSet::from([FactKey::TokenAllocation, FactKey::Object(source.card)]),
             BTreeSet::from([FactKey::TokenAllocation]),
         ),
         ProposedEvent::CreateCreatureTokens { .. }
@@ -856,8 +848,6 @@ fn collect<'a>(
                             | ProposedEvent::ReversePermanentMana { .. }
                             | ProposedEvent::CounterStackObject { .. }
                             | ProposedEvent::CreateTokenCopy { .. }
-                            | ProposedEvent::CreateEncoreTokens { .. }
-                            | ProposedEvent::CreateMyriadTokens { .. }
                             | ProposedEvent::CreateCreatureTokens { .. }
                             | ProposedEvent::CreatePredefinedTokens { .. }
                             | ProposedEvent::FreezeLifeUntilNextTurn { .. }
@@ -1079,9 +1069,7 @@ impl RulesTxn {
                     players.insert(*controller);
                     objects.insert(*original);
                 }
-                ProposedEvent::CreateEncoreTokens { controller, .. }
-                | ProposedEvent::CreateMyriadTokens { controller, .. }
-                | ProposedEvent::CreateCreatureTokens { controller, .. }
+                ProposedEvent::CreateCreatureTokens { controller, .. }
                 | ProposedEvent::CreatePredefinedTokens { controller, .. } => {
                     // CR608.2m: the invocation owns its fixed token definition.
                     // It reads no current source incarnation after departure.
@@ -2290,6 +2278,13 @@ impl RulesTxn {
             &modifiers,
         );
         if *destination == Zone::Battlefield {
+            // CR 702.109a: a paid alternative cost can grant haste to the
+            // entrant before its characteristics are read on the battlefield.
+            if let Some(spell) = modifiers.resolving_spell {
+                entering.spell_completion_haste = prior
+                    .paid_permanent_completion(prior.entry(spell)?)?
+                    .is_some_and(|completion| completion.grant_haste);
+            }
             for placed in
                 prior.apply_entry_replacements(*object, &mut entering, &modifiers, None)?
             {
@@ -2780,8 +2775,6 @@ impl RulesTxn {
                 EventFacts::default()
             }
             event @ (ProposedEvent::CreateTokenCopy { .. }
-            | ProposedEvent::CreateEncoreTokens { .. }
-            | ProposedEvent::CreateMyriadTokens { .. }
             | ProposedEvent::CreateCreatureTokens { .. }
             | ProposedEvent::CreatePredefinedTokens { .. }
             | ProposedEvent::CeaseToken { .. }

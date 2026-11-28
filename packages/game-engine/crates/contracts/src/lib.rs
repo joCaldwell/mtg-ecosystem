@@ -450,8 +450,6 @@ pub enum Capability {
     MenaceV1,
     FightV1,
     PopulateV1,
-    /// CR 702.116a: myriad's attacking token copies and their exile.
-    MyriadV1,
     /// CR 702.25a: the flanking marker and its block-pair trigger.
     FlankingV1,
     /// CR 702.134a, 608.2b: a target whose power must be less than the
@@ -1164,7 +1162,19 @@ pub struct OptionalAdditionalManaCost {
     pub identity: String,
     pub source_block: u32,
     pub mana: ManaCost,
+    /// An effect of resolving a permanent spell whose alternative cost was paid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permanent_completion: Option<PermanentCompletion>,
 }
+
+/// CR 603.7c, 608.3: effects on the battlefield incarnation produced by the spell.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PermanentCompletion {
+    pub grant_haste: bool,
+    pub delayed: kir::Node,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpellProgram {
@@ -2154,6 +2164,13 @@ impl Definition {
             || self.triggered.iter().any(|a| a.modal.is_some())
         {
             set.insert(Capability::ModalChoiceV1);
+        }
+        if let Some(completion) = self
+            .alternative_cost
+            .as_ref()
+            .and_then(|cost| cost.permanent_completion.as_ref())
+        {
+            set.extend(kir::node_capabilities(&completion.delayed));
         }
         for program in self.spell_programs() {
             add_program_requirements(&mut set, program);

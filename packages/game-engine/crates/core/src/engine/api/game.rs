@@ -143,7 +143,7 @@ impl RulesTxn {
                         marked_damage: Quantity::zero(),
                         deathtouch_damage: false,
                         unearthed: false,
-                        dashed: false,
+                        spell_completion_haste: false,
                         attack_ready: c.zone == Zone::Battlefield,
                         id: ObjectId {
                             face: Default::default(),

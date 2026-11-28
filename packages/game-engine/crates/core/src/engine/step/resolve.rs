@@ -57,18 +57,9 @@ impl RulesTxn {
                     .ok_or("missing Aura target")?;
                 self.finish_spell_aura_entry(source, controller, target, id)?;
             } else {
-                // CR 702.109a: a spell (or its copy) whose dash cost was paid.
-                let dashed = destination == Zone::Battlefield
-                    && (stack.paid.is_some() || self.is_spell_copy(stack))
-                    && stack
-                        .selected_additional_costs
-                        .as_ref()
-                        .is_some_and(|costs| costs.iter().any(|c| c == mtg_contracts::DASH_COST));
-                let facts = if dashed {
-                    Some(self.object_before(source)?)
-                } else {
-                    None
-                };
+                let completion = destination == Zone::Battlefield
+                    && self.paid_permanent_completion(stack)?.is_some();
+                let facts = completion.then(|| self.object_before(source)).transpose()?;
                 let movement = self.move_object_for(
                     source,
                     destination,
@@ -82,7 +73,7 @@ impl RulesTxn {
                     && movement.destination == Zone::Battlefield
                     && self.current(movement.successor).map(|o| o.id) == Ok(movement.successor)
                 {
-                    self.register_dash_return(id, controller, facts, movement.clone())?;
+                    self.register_permanent_completion(id, controller, facts, movement.clone())?;
                 }
                 // CR 715.3d: for as long as it remains exiled, its controller
                 // may play it, though not as an Adventure.
@@ -101,6 +92,28 @@ impl RulesTxn {
         }
         self.complete_spell_resolution(id, resolved)
     }
+    /// CR 608.3, 707.10: a spell copy retains the alternative cost paid
+    /// for the original and the consequences of that choice.
+    pub(in crate::engine) fn paid_permanent_completion(
+        &self,
+        spell: &StackInstance,
+    ) -> Result<Option<&mtg_contracts::PermanentCompletion>, String> {
+        if spell.paid.is_none() && !self.is_spell_copy(spell) {
+            return Ok(None);
+        }
+        Ok(self
+            .copiable_definition(spell.source)?
+            .alternative_cost
+            .as_ref()
+            .filter(|cost| {
+                spell
+                    .selected_additional_costs
+                    .as_ref()
+                    .is_some_and(|paid| paid.contains(&cost.identity))
+            })
+            .and_then(|cost| cost.permanent_completion.as_ref()))
+    }
+
     pub(in crate::engine) fn complete_spell_resolution(
         &mut self,
         id: StackId,

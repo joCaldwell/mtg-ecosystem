@@ -61,7 +61,7 @@ impl RulesTxn {
             battlefield_entry_timestamp: o.battlefield_entry_timestamp,
             control_upkeeps: o.control_upkeeps,
             unearthed: o.unearthed,
-            dashed: o.dashed,
+            dashed: o.spell_completion_haste,
             keyword_timestamp: o.keyword_timestamp,
             keyword_rank: o.keyword_rank,
             keywords: self.current_keywords(object)?,
