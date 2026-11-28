@@ -75,8 +75,8 @@ pub enum Frame {
     Kernel {
         task: Box<kir::Task>,
     },
-    GraveyardGroup {
-        tx: Box<GraveyardGroup>,
+    ZoneChangeGroup {
+        tx: Box<ZoneChangeGroup>,
     },
 
     /// CR305.6/605.3: select an intrinsic ability before activation or costs.
@@ -178,6 +178,10 @@ pub enum Frame {
         changed: bool,
     },
     Draw,
+    TurnDraw {
+        player: PlayerId,
+        remaining: Quantity,
+    },
     Priority,
     Transition,
     EnterStep,

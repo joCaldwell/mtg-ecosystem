@@ -41,7 +41,6 @@ impl RulesTxn {
     pub(in crate::engine) fn frame_decision(&self) -> Result<Option<Decision<Rules>>, String> {
         let decision = match &self.state.rules.frame {
             Frame::Kernel { task } => return self.kernel_request(task),
-            Frame::GraveyardGroup { .. } => return Ok(self.replacement_request()),
             Frame::Setup => return self.setup_request(),
             Frame::DamageEffects { .. } => return self.damage_effect_request(),
             Frame::TriggerOrder { .. } => return self.trigger_request(),
@@ -164,8 +163,10 @@ impl RulesTxn {
             } => self.commander_decision(*object, *destination, self.previous_commander_choices()),
             Frame::Damage
             | Frame::CleanupClear
+            | Frame::ZoneChangeGroup { .. }
             | Frame::Stabilize { .. }
             | Frame::Draw
+            | Frame::TurnDraw { .. }
             | Frame::Transition
             | Frame::EnterStep
             | Frame::Payment { .. }

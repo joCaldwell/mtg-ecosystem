@@ -47,6 +47,7 @@ pub enum CommanderContinuation {
     },
     Draw {
         player: PlayerId,
+        remaining: Quantity,
     },
     StateBased {
         resume: FrameLink,
@@ -61,7 +62,6 @@ pub enum CommanderContinuation {
 impl RulesTxn {
     pub(super) fn previous_commander_choices(&self) -> Vec<(ObjectId, bool)> {
         match &self.state.rules.frame {
-            Frame::GraveyardGroup { tx } => tx.prior_choices(self),
             Frame::CommanderReturn {
                 continuation:
                     CommanderContinuation::StateBasedBatch { choices, .. }
@@ -193,6 +193,7 @@ impl RulesTxn {
         &mut self,
         player: PlayerId,
         card: CardId,
+        remaining: &Quantity,
     ) -> Result<bool, String> {
         if self.state.rules.commanders.history(card).is_none() {
             return Ok(false);
@@ -206,7 +207,10 @@ impl RulesTxn {
         self.rules_mut().frame = Frame::CommanderReturn {
             object,
             destination: Zone::Hand { owner: player },
-            continuation: CommanderContinuation::Draw { player },
+            continuation: CommanderContinuation::Draw {
+                player,
+                remaining: remaining.clone(),
+            },
         };
         Ok(true)
     }
@@ -278,7 +282,7 @@ impl RulesTxn {
                 self.finish_instruction(frame, outcome)?;
             }
             CommanderContinuation::ResolutionDraw { resume } => {
-                self.finish_commander_draw(resume, object, present.then_some(actual_destination))?;
+                self.finish_commander_draw(resume, present.then_some(to_command))?;
             }
             CommanderContinuation::Search {
                 frame,
@@ -305,15 +309,12 @@ impl RulesTxn {
                 choices.push((object, to_command));
                 self.route_look_selection(frame, player, partition, choices, source_block)?;
             }
-            CommanderContinuation::Draw { player } => {
+            CommanderContinuation::Draw { player, remaining } => {
                 if present {
-                    self.move_object_for(
-                        object,
-                        actual_destination,
-                        BatchCause::DrawStep { player },
-                    )?;
+                    self.finish_turn_draw_attempt(player, remaining, to_command)?;
+                } else {
+                    self.grant_turn_priority()?;
                 }
-                self.grant_turn_priority()?;
             }
             CommanderContinuation::StateBasedBatch {
                 mut remaining,
@@ -532,8 +533,9 @@ impl RulesTxn {
                         return Err("snapshot commander library selection invariant".into());
                     }
                 }
-                CommanderContinuation::Draw { player } => {
+                CommanderContinuation::Draw { player, remaining } => {
                     if *player != owner
+                        || *remaining <= Quantity::zero()
                         || self.state.rules.active != Some(*player)
                         || self.state.rules.turn.step != TurnStep::Draw
                         || current.zone != (Zone::Library { owner })

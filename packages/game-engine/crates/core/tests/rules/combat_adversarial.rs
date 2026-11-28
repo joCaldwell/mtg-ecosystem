@@ -1176,9 +1176,11 @@ fn failed_draw_boundary(prepared: &Prepared) -> Game {
             matches!(
                 event,
                 Event::Committed {
-                    actual: EventOutcome::DrawFailed {
-                        player: PlayerId(1)
+                    proposed: ProposedEvent::DrawAttempt {
+                        player: PlayerId(1),
+                        ..
                     },
+                    actual: EventOutcome::NoMovement,
                     ..
                 }
             )
@@ -1237,9 +1239,11 @@ fn departure_between_failed_draw_and_sba_has_no_duplicate_or_ghost_loss() {
                 .filter(|event| matches!(
                     event,
                     Event::Committed {
-                        actual: EventOutcome::DrawFailed {
-                            player: PlayerId(1)
+                        proposed: ProposedEvent::DrawAttempt {
+                            player: PlayerId(1),
+                            ..
                         },
+                        actual: EventOutcome::NoMovement,
                         ..
                     }
                 ))

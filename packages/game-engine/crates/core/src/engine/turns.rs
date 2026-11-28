@@ -184,6 +184,40 @@ impl RulesTxn {
             .map_or(0, |limit| hand_size.saturating_sub(limit as usize)))
     }
 
+    pub(super) fn turn_draw_step(
+        &mut self,
+        player: PlayerId,
+        remaining: Quantity,
+    ) -> Result<(), String> {
+        if !self.is_live(player) {
+            return self.grant_turn_priority();
+        }
+        if let Some(card) = self.top_library_card(player)
+            && self.offer_commander_draw(player, card, &remaining)?
+        {
+            return Ok(());
+        }
+        self.finish_turn_draw_attempt(player, remaining, false)
+    }
+
+    pub(super) fn finish_turn_draw_attempt(
+        &mut self,
+        player: PlayerId,
+        mut remaining: Quantity,
+        to_command: bool,
+    ) -> Result<(), String> {
+        self.commit(
+            ProposedEvent::DrawAttempt { player, to_command },
+            BatchCause::DrawStep { player },
+        )?;
+        remaining.subtract(&Quantity::from(1));
+        if remaining == Quantity::zero() {
+            return self.grant_turn_priority();
+        }
+        self.rules_mut().frame = Frame::TurnDraw { player, remaining };
+        Ok(())
+    }
+
     pub(crate) fn enter_turn_step(&mut self) -> Result<(), String> {
         if !self.state.rules.stack.is_empty() || self.state.rules.pending.is_some() {
             return Err("unsupported turn entry boundary".into());
@@ -214,21 +248,13 @@ impl RulesTxn {
             }
             TurnStep::Draw => {
                 if let Some(player) = self.state.rules.active {
-                    if let Some(card) = self.top_library_card(player) {
-                        if self.offer_commander_draw(player, card)? {
-                            return Ok(());
-                        }
-                        self.move_object_for(
-                            self.object_id(card).ok_or("missing library object")?,
-                            Zone::Hand { owner: player },
-                            BatchCause::DrawStep { player },
-                        )?;
-                    } else {
-                        self.commit(
-                            ProposedEvent::FailedDraw { player },
-                            BatchCause::DrawStep { player },
-                        )?;
-                    }
+                    let remaining = self.settle_draw_instruction(
+                        BatchCause::DrawStep { player },
+                        player,
+                        Quantity::from(1),
+                    )?;
+                    self.rules_mut().frame = Frame::TurnDraw { player, remaining };
+                    return Ok(());
                 }
             }
             TurnStep::PrecombatMain => {

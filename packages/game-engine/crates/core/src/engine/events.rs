@@ -442,10 +442,7 @@ enum BatchAuthority<'a> {
         face: CardFace,
         face_down: bool,
     },
-    Graveyard(
-        &'a BTreeMap<ObjectId, Zone>,
-        &'a [regeneration::ShieldMember],
-    ),
+    ZoneChange(&'a [regeneration::ShieldMember]),
     CreateRegenerationShield,
     CounterStackObject,
     PlaceCounters,
@@ -596,10 +593,8 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
             let keys: BTreeSet<_> = objects.iter().map(|o| FactKey::Object(o.card)).collect();
             (keys, BTreeSet::new())
         }
-        ProposedEvent::FinishLibraryShuffle { .. }
-        | ProposedEvent::ShuffleLibrary { .. }
+        ProposedEvent::ShuffleLibrary { .. }
         | ProposedEvent::ShuffleLibraryToTop { .. }
-        | ProposedEvent::ShuffleLibraryWord { .. }
         | ProposedEvent::Setup { .. } => {
             let keys = BTreeSet::from([FactKey::Libraries, FactKey::Turn]);
             (keys.clone(), keys)
@@ -644,8 +639,12 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
             }
             (keys.clone(), keys)
         }
-        ProposedEvent::FailedDraw { player } => {
-            let keys = BTreeSet::from([FactKey::Life(*player)]);
+        ProposedEvent::DrawInstruction { player, .. } => {
+            (BTreeSet::from([FactKey::Life(*player)]), BTreeSet::new())
+        }
+        ProposedEvent::DrawAttempt { player, .. } => {
+            let mut keys = BTreeSet::from([FactKey::Life(*player), FactKey::Libraries]);
+            keys.extend(game.top_library_card(*player).map(FactKey::Object));
             (keys.clone(), keys)
         }
         ProposedEvent::ConsumeDeathtouchWindow { objects } => {
@@ -1046,14 +1045,9 @@ impl RulesTxn {
         let mut objects = BTreeSet::new();
         let mut players = BTreeSet::new();
         let mut turn = (effects_event
-            || events.iter().any(|e| {
-                matches!(
-                    e,
-                    ProposedEvent::FinishLibraryShuffle { .. }
-                        | ProposedEvent::Setup { .. }
-                        | ProposedEvent::ShuffleLibraryWord { .. }
-                )
-            }))
+            || events
+                .iter()
+                .any(|e| matches!(e, ProposedEvent::Setup { .. })))
         .then(|| TurnBefore {
             turn: self.state.rules.turn.clone(),
             owner: self.state.rules.turn_owner,
@@ -1127,9 +1121,7 @@ impl RulesTxn {
                     libraries.insert(*player);
                     objects.extend(found.iter().copied());
                 }
-                ProposedEvent::FinishLibraryShuffle { player }
-                | ProposedEvent::ShuffleLibrary { player }
-                | ProposedEvent::ShuffleLibraryWord { player, .. } => {
+                ProposedEvent::ShuffleLibrary { player } => {
                     libraries.insert(*player);
                 }
                 ProposedEvent::DestroyPermanent { object }
@@ -1325,8 +1317,18 @@ impl RulesTxn {
                         objects.insert(*a);
                     }
                 }
-                ProposedEvent::FailedDraw { player } => {
+                ProposedEvent::DrawInstruction { player, .. } => {
                     players.insert(*player);
+                }
+                ProposedEvent::DrawAttempt { player, .. } => {
+                    players.insert(*player);
+                    libraries.insert(*player);
+                    if let Some(object) = self
+                        .top_library_card(*player)
+                        .and_then(|c| self.object_id(c))
+                    {
+                        objects.insert(object);
+                    }
                 }
                 ProposedEvent::ConsumeDeathtouchWindow { objects: checked } => {
                     objects.extend(checked);
@@ -1553,14 +1555,10 @@ impl RulesTxn {
                 })
                 .then_some(self.state.rules.timestamps.next()),
             attachments,
-            match_state: if events.iter().any(|e| {
-                matches!(
-                    e,
-                    ProposedEvent::FinishLibraryShuffle { .. }
-                        | ProposedEvent::Setup { .. }
-                        | ProposedEvent::ShuffleLibraryWord { .. }
-                )
-            }) {
+            match_state: if events
+                .iter()
+                .any(|e| matches!(e, ProposedEvent::Setup { .. }))
+            {
                 self.state.rules.match_state.clone()
             } else {
                 None
@@ -1617,7 +1615,7 @@ impl RulesTxn {
         entry_override: &[(ObjectId, EntryOverride)],
         counter_cost: bool,
     ) -> Result<CommittedBatch, String> {
-        let replacement = self.prepare_graveyard_batch(&cause, &group)?;
+        let replacement = self.prepare_zone_change_batch(&cause, &group)?;
         let mut events = vec![];
         {
             fn members(g: &EventGroup, depth: u32) -> Result<usize, u32> {
@@ -1829,14 +1827,9 @@ impl RulesTxn {
         {
             self.authorize_counter(&cause, &group)?;
             BatchAuthority::CounterStackObject
-        } else if let Some(proof) = &replacement {
-            regeneration_members = match &self.state.rules.frame {
-                Frame::GraveyardGroup { tx } if tx.is_publication(&cause, &group) => {
-                    tx.shields.clone()
-                }
-                _ => vec![],
-            };
-            BatchAuthority::Graveyard(proof, &regeneration_members)
+        } else if let Some(shields) = replacement {
+            regeneration_members = shields.to_vec();
+            BatchAuthority::ZoneChange(&regeneration_members)
         } else if let (
             BatchCause::Casting {
                 player,
@@ -2094,6 +2087,24 @@ impl RulesTxn {
             .cloned()
             .ok_or_else(|| "missing singleton actual outcome".into())
     }
+    pub(super) fn settle_draw_instruction(
+        &mut self,
+        cause: BatchCause,
+        player: PlayerId,
+        amount: Quantity,
+    ) -> Result<Quantity, String> {
+        let (_, journal) = self.with_actual_journal(|this| {
+            this.commit(ProposedEvent::DrawInstruction { player, amount }, cause)
+        })?;
+        let [actual] = journal.actuals.as_slice() else {
+            return Err("unexpected draw instruction actual count".into());
+        };
+        let Some(Facet::DrawInstruction { count, .. }) = actual.facet(FacetKind::DrawInstruction)
+        else {
+            return Err("missing settled draw instruction".into());
+        };
+        Ok(count.clone())
+    }
     pub(crate) fn move_object_for(
         &mut self,
         object: ObjectId,
@@ -2146,18 +2157,12 @@ impl RulesTxn {
         modifiers: battlefield_entry::EntryModifiers,
     ) -> Result<EventOutcome, String> {
         let object = &object;
-        let destination = &destination;
-
-        // Pinned CR 614.1a/6: replace every would-die cause, including
-        // costs and SBAs, before any graveyard move or dies observer.
-        let replaced = if self.anger_replaces_death(*object, *destination)
-            || self.unearth_replaces_departure(*object, *destination)
-        {
-            Zone::Exile
-        } else {
-            *destination
-        };
-        let destination = &replaced;
+        let redirect = entry_state
+            .unwrap_or(self)
+            .zone_redirect(*object, destination)?;
+        let destination = &redirect
+            .as_ref()
+            .map_or(destination, |redirect| redirect.destination);
         let o = self.current(*object)?.clone();
         // CR 712.8a,f, 712.11-14: use the chosen face on a cast or land
         // play, retain it on spell resolution, and otherwise use the front.
@@ -2309,6 +2314,7 @@ impl RulesTxn {
                 successor,
                 from: o.zone,
                 destination: *destination,
+                redirect,
             },
         })
     }
@@ -2390,17 +2396,6 @@ impl RulesTxn {
         Ok(actual)
     }
 
-    /// A nested leaf of an occurrence (a discard's move): its hand
-    /// departure is accounted by the enclosing occurrence.
-    fn apply_nested_leaf(
-        &mut self,
-        proposed: &ProposedEvent,
-        before: Option<&PreEventFacts>,
-        authority: BatchAuthority<'_>,
-    ) -> Result<EventOutcome, String> {
-        self.apply_occurrence_leaf(proposed, before, authority, None)
-    }
-
     fn apply_occurrence_leaf(
         &mut self,
         proposed: &ProposedEvent,
@@ -2408,12 +2403,8 @@ impl RulesTxn {
         authority: BatchAuthority<'_>,
         entry_state: Option<&Self>,
     ) -> Result<EventOutcome, String> {
-        let replacement = match authority {
-            BatchAuthority::Graveyard(proof, _) => Some(proof),
-            _ => None,
-        };
         let shields = match authority {
-            BatchAuthority::Graveyard(_, shields) => shields,
+            BatchAuthority::ZoneChange(shields) => shields,
             _ => &[][..],
         };
         if regeneration::creates_shield(proposed)
@@ -2427,7 +2418,7 @@ impl RulesTxn {
                 player,
                 count,
                 cards,
-            } => self.apply_mill(*player, count, cards, before, replacement)?,
+            } => self.apply_mill(*player, count, cards, before)?,
 
             ProposedEvent::ReorderLibraryTop {
                 player,
@@ -2478,28 +2469,6 @@ impl RulesTxn {
             }
             ProposedEvent::RevealFound { player, objects } => {
                 self.apply_found_reveal(*player, objects)?
-            }
-            ProposedEvent::FinishLibraryShuffle { player } => {
-                let group_shuffle =
-                    replacement.is_some() && self.publish_group_permutation(*player)?;
-                if !group_shuffle {
-                    return Err("invalid shuffle completion".into());
-                }
-                let count = self
-                    .rules_mut()
-                    .match_state
-                    .as_mut()
-                    .ok_or("missing match randomness")?
-                    .library_shuffles
-                    .get_mut(player.0 as usize)
-                    .ok_or("invalid shuffle player")?;
-                *count = count
-                    .checked_add(1)
-                    .ok_or("public shuffle count overflow")?;
-                EventOutcome::LibraryShuffled {
-                    player: *player,
-                    count: *count,
-                }
             }
             ProposedEvent::EnterAttached { object, target } => {
                 // CR 303.4a/608.3c/603.6a: the Aura is already legally
@@ -2632,7 +2601,7 @@ impl RulesTxn {
                 if let Some(actual) = self.replace_destruction(*object, shields, before)? {
                     return Ok(actual);
                 }
-                self.apply_nested_leaf(
+                self.apply_occurrence_leaf(
                     &ProposedEvent::Move {
                         object: *object,
                         destination: Zone::Graveyard {
@@ -2641,6 +2610,7 @@ impl RulesTxn {
                     },
                     before,
                     authority,
+                    entry_state,
                 )?
             }
             ProposedEvent::DestroyCreature { object } => {
@@ -2658,7 +2628,7 @@ impl RulesTxn {
                 if let Some(actual) = self.replace_destruction(*object, shields, before)? {
                     return Ok(actual);
                 }
-                self.apply_nested_leaf(
+                self.apply_occurrence_leaf(
                     &ProposedEvent::Move {
                         object: *object,
                         destination: Zone::Graveyard {
@@ -2667,11 +2637,8 @@ impl RulesTxn {
                     },
                     before,
                     authority,
+                    entry_state,
                 )?
-            }
-
-            ProposedEvent::ShuffleLibraryWord { player, index } => {
-                self.apply_search_shuffle_word(*player, *index, None)?
             }
 
             ProposedEvent::GivePlayerCounters {
@@ -2825,21 +2792,22 @@ impl RulesTxn {
                 if self.state.rules.players[player.0 as usize].life_frozen_until_next_turn {
                     return Ok(EventOutcome::LifeChangeProhibited { player: *player });
                 }
-                let life = &mut self.rules_mut().players[player.0 as usize].life;
-                let previous = life.clone();
-                if matches!(proposed, ProposedEvent::GainLife { .. }) {
-                    life.add(amount);
+                let change = if matches!(proposed, ProposedEvent::GainLife { .. }) {
+                    let application = entry_state
+                        .unwrap_or(self)
+                        .replace_life_gain(*player, None, amount)?;
+                    self.apply_life_gain(application)?
                 } else {
-                    life.subtract(amount);
-                }
-                EventOutcome::LifeChanged {
-                    change: LifeChange {
+                    let (previous, current) =
+                        self.rules_mut().players[player.0 as usize].lose_life(amount);
+                    LifeChange {
                         player: *player,
                         previous,
-                        current: life.clone(),
+                        current,
                         source: None,
-                    },
-                }
+                    }
+                };
+                EventOutcome::LifeChanged { change }
             }
             ProposedEvent::CounterStackObject { target, .. } => {
                 if !matches!(authority, BatchAuthority::CounterStackObject) {
@@ -2870,13 +2838,14 @@ impl RulesTxn {
                         .ok_or("missing countered spell physical card")?
                         .owner;
                     let destination = self.stack_departure(entry, Zone::Graveyard { owner });
-                    let EventOutcome::Moved { movement } = self.apply_nested_leaf(
+                    let EventOutcome::Moved { movement } = self.apply_occurrence_leaf(
                         &ProposedEvent::Move {
                             object: source,
                             destination,
                         },
                         before,
                         authority,
+                        entry_state,
                     )?
                     else {
                         return Err("missing countered spell movement".into());
@@ -2935,13 +2904,14 @@ impl RulesTxn {
                     .get(&object.card)
                     .ok_or("missing sacrificed card")?
                     .owner;
-                let EventOutcome::Moved { movement } = self.apply_nested_leaf(
+                let EventOutcome::Moved { movement } = self.apply_occurrence_leaf(
                     &ProposedEvent::Move {
                         object: *object,
                         destination: Zone::Graveyard { owner },
                     },
                     before,
                     authority,
+                    entry_state,
                 )?
                 else {
                     return Err("missing sacrifice movement".into());
@@ -2957,13 +2927,14 @@ impl RulesTxn {
                 {
                     return Err("invalid discard event".into());
                 }
-                let EventOutcome::Moved { movement } = self.apply_nested_leaf(
+                let EventOutcome::Moved { movement } = self.apply_occurrence_leaf(
                     &ProposedEvent::Move {
                         object: *object,
                         destination: Zone::Graveyard { owner: *player },
                     },
                     before,
                     authority,
+                    entry_state,
                 )?
                 else {
                     return Err("missing discard movement".into());
@@ -2992,13 +2963,14 @@ impl RulesTxn {
                     .get(&owner)
                     .and_then(|cards| cards.first())
                     .copied();
-                let EventOutcome::Moved { movement } = self.apply_nested_leaf(
+                let EventOutcome::Moved { movement } = self.apply_occurrence_leaf(
                     &ProposedEvent::Move {
                         object: *object,
                         destination: Zone::Library { owner },
                     },
                     before,
                     authority,
+                    entry_state,
                 )?
                 else {
                     return Err("top-library movement invariant".into());
@@ -3104,12 +3076,60 @@ impl RulesTxn {
                     blocks: blocks.clone(),
                 }
             }
-            ProposedEvent::FailedDraw { player } => {
-                if !self.is_live(*player) || self.top_library_card(*player).is_some() {
-                    return Err("invalid failed draw".into());
+            ProposedEvent::DrawInstruction { player, amount } => {
+                if !self.is_live(*player) || *amount <= Quantity::zero() {
+                    return Err("invalid draw instruction".into());
                 }
-                self.rules_mut().players[player.0 as usize].failed_draw = true;
-                EventOutcome::DrawFailed { player: *player }
+                let hand_size = self
+                    .state
+                    .rules
+                    .objects
+                    .values()
+                    .filter(|o| o.zone == (Zone::Hand { owner: *player }))
+                    .count();
+                let application = self.replace_quantity(
+                    replacement::QuantityMember::DrawCards {
+                        player: *player,
+                        hand_size,
+                    },
+                    amount,
+                    false,
+                )?;
+                self.record_quantity(application);
+                EventOutcome::NoMovement
+            }
+            ProposedEvent::DrawAttempt { player, to_command } => {
+                if !self.is_live(*player) {
+                    return Err("invalid draw player".into());
+                }
+                if let Some(card) = self.top_library_card(*player) {
+                    let object = self.object_id(card).ok_or("missing library object")?;
+                    let destination = if *to_command {
+                        if self.state.rules.commanders.history(card).is_none() {
+                            return Err("invalid commander draw replacement".into());
+                        }
+                        Zone::Command { owner: *player }
+                    } else {
+                        Zone::Hand { owner: *player }
+                    };
+                    self.apply_move(object, destination, (None, false), None, Default::default())?
+                } else {
+                    if *to_command {
+                        return Err("missing commander draw replacement".into());
+                    }
+                    // CR 121.6a: an empty library can still have its draw
+                    // replaced. Only an unreplaced attempt sets the SBA flag.
+                    let replacement = self.replace_quantity(
+                        replacement::QuantityMember::DrawFromEmptyLibrary { player: *player },
+                        &Quantity::from(1),
+                        false,
+                    )?;
+                    if replacement.applied.is_empty() {
+                        self.rules_mut().players[player.0 as usize].failed_draw = true;
+                    }
+                    self.record_quantity(replacement);
+                    EventOutcome::NoMovement
+                }
             }
             ProposedEvent::ConsumeDeathtouchWindow { objects } => {
                 if objects.is_empty() || objects.windows(2).any(|pair| pair[0] >= pair[1]) {
@@ -3193,13 +3213,14 @@ impl RulesTxn {
                 let destination = Zone::Graveyard {
                     owner: self.state.rules.cards[&object.card].owner,
                 };
-                let EventOutcome::Moved { movement } = self.apply_nested_leaf(
+                let EventOutcome::Moved { movement } = self.apply_occurrence_leaf(
                     &ProposedEvent::Move {
                         object: *object,
                         destination,
                     },
                     before,
                     authority,
+                    entry_state,
                 )?
                 else {
                     return Err("SBA movement".into());

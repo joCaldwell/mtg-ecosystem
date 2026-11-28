@@ -479,9 +479,6 @@ impl RulesTxn {
         if self.battlefield_entry_visible(viewer, object.id) {
             return true;
         }
-        if self.replacement_reveals(object.id) {
-            return true;
-        }
         false
     }
     pub(crate) fn stack_handle_for(
@@ -1386,7 +1383,7 @@ impl RulesTxn {
                             continuation: CommanderContinuation::LookHand { .. },
                             ..
                         }
-                        | Frame::GraveyardGroup { .. }
+                        | Frame::ZoneChangeGroup { .. }
                         | Frame::BattlefieldEntry { .. }
                 ) {
                 self.state

@@ -709,10 +709,6 @@ impl RulesTxn {
         let mut f = frame;
         loop {
             f = match f {
-                Frame::GraveyardGroup { tx } => match &tx.finish {
-                    GroupFinish::Payment { resume } => self.saved_frame(*resume)?,
-                    _ => break,
-                },
                 Frame::ManaAbility { activation } => self.saved_frame(activation.resume)?,
                 // A mana rider's damage transaction suspends its activation.
                 Frame::DamageEffects { transaction } => match &transaction.continuation {

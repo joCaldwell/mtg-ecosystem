@@ -10,6 +10,185 @@
 use mtg_contracts::kir::{self, StaticEffect, StaticRule};
 use mtg_core::testkit::*;
 
+// A checked private fixture for a replacement whose full printed card is
+// outside the compiler's admitted source shapes. The spells exercised below
+// retain their frozen definitions.
+pub(super) fn add_quantity_fixture(
+    catalog: &mut Catalog,
+    event: kir::QuantityEvent,
+    change: QuantityModification,
+) {
+    let source = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    source.source_labels = None;
+    source.static_abilities.push(StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: StaticEffect::Rule {
+            rule: StaticRule::ModifyQuantity { event, change },
+            condition: None,
+        },
+    });
+    source
+        .capabilities
+        .insert(Capability::QuantityReplacementV1);
+}
+
+#[test]
+fn draw_instruction_settles_before_individual_draw_attempts() {
+    let p = PlayerId(0);
+    let catalogue = |skip_empty| {
+        let mut catalog = FixtureCatalog::Witness.get().clone();
+        add_quantity_fixture(
+            &mut catalog,
+            kir::QuantityEvent::DrawCards {
+                max_hand_size: Some(0),
+            },
+            QuantityModification::Add {
+                amount: Quantity::from(1),
+            },
+        );
+        if skip_empty {
+            add_quantity_fixture(
+                &mut catalog,
+                kir::QuantityEvent::DrawFromEmptyLibrary,
+                QuantityModification::Skip,
+            );
+        }
+        catalog
+    };
+    // Pressure Point resolves a fixed one-card draw after a distinct tap
+    // instruction. A card left in hand is the negative neighbour.
+    // Sign in Blood targets a player and attempts its entire settled count
+    // even with an empty library.
+    for (name, land, target_player, library_count, keep_card, skip_empty, expected_count) in [
+        ("Pressure Point", "Plains", false, 2, false, true, 2),
+        ("Pressure Point", "Plains", false, 2, true, false, 1),
+        ("Pressure Point", "Plains", false, 1, false, true, 2),
+        ("Sign in Blood", "Swamp", true, 0, false, false, 3),
+        ("Sign in Blood", "Swamp", true, 0, false, true, 3),
+    ] {
+        let mut board = Board::new(catalogue(skip_empty), "e3-draw-count")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand(name, 0, 0, true)
+            .permanent_or_hand(land, 0, 0, false)
+            .permanent_or_hand(land, 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false);
+        if keep_card {
+            board = board.permanent_or_hand("Island", 0, 0, true);
+        }
+        for _ in 0..library_count {
+            board = board.card("Island", 0, 0, Zone::Library { owner: p });
+        }
+        let mut game = Game::with_trace(board.prepare(), TraceMode::Detailed);
+        game.actual_journal = Some(Box::default());
+        let target = if target_player {
+            TargetEntity::Player { player: p }
+        } else {
+            TargetEntity::Object {
+                object: Driver::object(&game, 3),
+            }
+        };
+        mtg_witness::equipped::cast(&mut game, u64::MAX, 0, vec![target]);
+        let journal = game.actual_journal.take().unwrap();
+        let draws: Vec<_> = journal
+            .actuals
+            .iter()
+            .filter(|a| {
+                a.facet(FacetKind::DrawInstruction).is_some() || a.facet(FacetKind::Draw).is_some()
+            })
+            .collect();
+        let (instruction, attempts) = draws.split_first().unwrap();
+        assert_eq!(
+            instruction.facet(FacetKind::DrawInstruction),
+            Some(&Facet::DrawInstruction {
+                player: p,
+                count: Quantity::from(expected_count as i64),
+            })
+        );
+        assert_eq!(
+            instruction.lineage.as_ref().map(|l| l.applied.len()),
+            (!keep_card).then_some(1)
+        );
+        assert_eq!(attempts.len(), expected_count);
+        let completed = expected_count.min(library_count);
+        for (i, attempt) in attempts.iter().enumerate() {
+            assert_eq!(
+                attempt.facet(FacetKind::Draw),
+                Some(&Facet::Draw {
+                    player: p,
+                    status: if i < completed {
+                        DrawStatus::Completed
+                    } else if skip_empty {
+                        DrawStatus::Replaced
+                    } else {
+                        DrawStatus::Failed
+                    },
+                })
+            );
+            assert_eq!(attempt.movement().is_some(), i < completed);
+            assert_eq!(
+                attempt.lineage.as_ref().map(|l| l.applied.len()),
+                (i >= completed && skip_empty).then_some(1)
+            );
+        }
+        assert_eq!(game.state.rules.cast_history[0].draws, completed as u32);
+        assert_eq!(game.is_live(p), completed == expected_count || skip_empty);
+        assert_recoverable((&game).into());
+    }
+}
+
+#[test]
+fn life_gain_quantity_replacement_settles_mana_ability_gain_once() {
+    let player = PlayerId(0);
+    for (controller, expected) in [(0, 2), (1, 1)] {
+        let mut catalog = FixtureCatalog::Witness.get().clone();
+        add_quantity_fixture(
+            &mut catalog,
+            kir::QuantityEvent::GainLife,
+            QuantityModification::Multiply {
+                factor: Quantity::from(2),
+            },
+        );
+        let mut g = Game::with_trace(
+            Board::new(catalog, "e3-life-gain")
+                .step(TurnStep::PrecombatMain)
+                .permanent_or_hand("Pristine Talisman", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", controller, controller, false)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        let source = Driver::object(&g, 0);
+        g.actual_journal = Some(Box::default());
+        Driver::action(&mut g, Action::ActivateMana { object: source });
+        Driver::request(&mut g, u64::MAX);
+        let journal = g.actual_journal.take().unwrap();
+        let (gain, change) = journal
+            .actuals
+            .iter()
+            .find_map(|a| match a.facet(FacetKind::Life) {
+                Some(Facet::Life(change)) => Some((a, change)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!((change.player, change.amount()), (player, expected.into()));
+        assert_eq!(
+            gain.lineage.as_ref().map(|l| l.applied.len()),
+            (controller == 0).then_some(1)
+        );
+        assert_eq!(
+            (
+                g.state.rules.cast_history[0].life_gains,
+                &g.state.rules.cast_history[0].life_gained
+            ),
+            (1, &expected.into())
+        );
+        assert_recoverable((&g).into());
+    }
+}
+
 macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(

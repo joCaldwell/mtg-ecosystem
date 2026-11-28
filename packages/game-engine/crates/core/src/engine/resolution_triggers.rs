@@ -868,7 +868,7 @@ impl RulesTxn {
         } else {
             EventGroup::Simultaneous { occurrences }
         };
-        self.complete_graveyard_group(
+        self.complete_zone_change_group(
             self.instruction_cause(&frame, block)?,
             group,
             GroupFinish::Instruction {

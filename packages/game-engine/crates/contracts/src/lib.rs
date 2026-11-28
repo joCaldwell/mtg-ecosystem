@@ -1062,8 +1062,8 @@ pub struct SacrificeFilter {
 pub enum Duration {
     UntilEndOfTurn,
 }
-/// CR 614.1a, 614.5: a positive quantity change a replacement makes to the
-/// number of tokens created or counters put; removal never matches.
+/// CR 614.1a, 614.5: a quantity change a replacement makes to the
+/// number of cards drawn, tokens created, counters put or life gained.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuantityModification {
@@ -1071,12 +1071,15 @@ pub enum QuantityModification {
     Add { amount: Quantity },
     /// "twice/three times that many"
     Multiply { factor: Quantity },
+    /// Skip the individual draw that would otherwise be attempted.
+    Skip,
 }
 impl QuantityModification {
     pub fn validate(&self) -> Result<(), String> {
         let valid = match self {
             Self::Add { amount } => *amount > Quantity::zero(),
             Self::Multiply { factor } => *factor >= Quantity::from(2),
+            Self::Skip => true,
         };
         if !valid {
             return Err("quantity modification parameter out of range".into());
@@ -1088,6 +1091,7 @@ impl QuantityModification {
         match self {
             Self::Add { amount } => result.add(amount),
             Self::Multiply { factor } => result.multiply(factor),
+            Self::Skip => return Quantity::zero(),
         }
         result
     }
@@ -1095,7 +1099,9 @@ impl QuantityModification {
     pub fn commutes_with(&self, other: &Self) -> bool {
         matches!(
             (self, other),
-            (Self::Add { .. }, Self::Add { .. }) | (Self::Multiply { .. }, Self::Multiply { .. })
+            (Self::Add { .. }, Self::Add { .. })
+                | (Self::Multiply { .. }, Self::Multiply { .. })
+                | (Self::Skip, Self::Skip)
         )
     }
 }

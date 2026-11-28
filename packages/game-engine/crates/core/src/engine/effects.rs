@@ -2333,6 +2333,7 @@ impl RulesTxn {
             });
         }
         // The entire group was validated above, before any recipient/history write.
+        let gain_prior = self.fork();
         if tx.kind == DamageKind::Combat {
             for hit in &actual {
                 if let DamageRecipient::Player { player } = hit.recipient {
@@ -2394,7 +2395,7 @@ impl RulesTxn {
                 current,
             });
         }
-        let life_gains = self.damage_keywords(&actual, &source_appearances)?;
+        let life_gains = self.damage_keywords(&actual, &source_appearances, &gain_prior)?;
         self.consume_prevention_shields(&tx)?;
         Ok(EventOutcome::DamageCommitted {
             life_gains,

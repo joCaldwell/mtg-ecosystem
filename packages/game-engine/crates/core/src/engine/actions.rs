@@ -572,7 +572,7 @@ impl RulesTxn {
                             player,
                             object: input.object()?,
                         };
-                        return self.complete_graveyard_group(
+                        return self.complete_zone_change_group(
                             cause,
                             EventGroup::Occurrence { proposed },
                             GroupFinish::Instruction {

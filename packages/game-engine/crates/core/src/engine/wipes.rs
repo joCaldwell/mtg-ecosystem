@@ -113,21 +113,6 @@ impl RulesTxn {
         self.continue_announcement(cast)?;
         Ok(())
     }
-    /// CR 702.84a, 614.1a: an unearthed permanent is exiled instead of
-    /// leaving the battlefield for any other zone. A commander bound for its
-    /// owner's command zone already had that replacement applied first, as
-    /// its owner may order them (CR 616.1, 903.9b).
-    pub(super) fn unearth_replaces_departure(&self, object: ObjectId, destination: Zone) -> bool {
-        !matches!(
-            destination,
-            Zone::Exile | Zone::Battlefield | Zone::Command { .. }
-        ) && self
-            .current(object)
-            .is_ok_and(|o| o.id == object && o.zone == Zone::Battlefield && o.unearthed)
-    }
-    pub(super) fn anger_replaces_death(&self, object: ObjectId, destination: Zone) -> bool {
-        matches!(destination,Zone::Graveyard { .. }) && self.current(object).is_ok_and(|o|o.zone==Zone::Battlefield) && self.state.rules.effects.iter().any(|e|matches!(&e.kind,ResolvedEffectKind::ExileDamaged {targets} if targets.contains(&object)))
-    }
     // CR 608.2h: `objects` is the set as read when the instruction is performed.
     pub(super) fn move_board_objects(
         &mut self,
@@ -199,7 +184,7 @@ impl RulesTxn {
         block: u32,
     ) -> Result<(), String> {
         if !occurrences.is_empty() && action == SetMove::Destroy {
-            return self.complete_graveyard_group(
+            return self.complete_zone_change_group(
                 self.instruction_cause(&frame, block)?,
                 EventGroup::Simultaneous { occurrences },
                 GroupFinish::Instruction {

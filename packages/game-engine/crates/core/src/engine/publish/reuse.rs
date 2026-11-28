@@ -28,6 +28,7 @@ impl Frame {
                 | Frame::CleanupClear
                 | Frame::Damage
                 | Frame::Draw
+                | Frame::TurnDraw { .. }
                 | Frame::Attackers
                 | Frame::Blockers { remaining: _ } => return true,
                 Frame::Stabilize {
@@ -44,7 +45,7 @@ impl Frame {
                 Frame::BattlefieldEntry { entry: _ }
                 | Frame::ReplacementOrder { order: _ }
                 | Frame::Kernel { task: _ }
-                | Frame::GraveyardGroup { tx: _ }
+                | Frame::ZoneChangeGroup { tx: _ }
                 | Frame::ManaSourceChoice {
                     player: _,
                     source: _,

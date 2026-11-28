@@ -241,7 +241,7 @@ impl RulesTxn {
             .map(|o| o.card)
             .chain(rest)
             .collect();
-        let movements = self.move_library_cards_to_graveyard(player, graveyard, before, None)?;
+        let movements = self.move_library_cards_to_graveyard(player, graveyard, before)?;
         let sequence = self.state.knowledge.visibility[player.0 as usize]
             .own_knowledge
             .len();

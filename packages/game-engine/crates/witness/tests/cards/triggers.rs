@@ -72,14 +72,18 @@ fn compiled(cards: &[&str], executes_only: bool) -> Vec<Definition> {
 
 /// A two-seat board at `step` whose catalog adds `definitions`.
 fn board_with(definitions: Vec<Definition>, step: TurnStep) -> Board {
+    Board::new(catalog_with(definitions), "r4-trigger-witness")
+        .step(step)
+        .seats(2)
+}
+
+fn catalog_with(definitions: Vec<Definition>) -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     catalog.definitions.extend(definitions);
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-trigger-witness")
-        .step(step)
-        .seats(2)
+    catalog
 }
 
 /// Prepare a board after its permanents and hands, so their card IDs come

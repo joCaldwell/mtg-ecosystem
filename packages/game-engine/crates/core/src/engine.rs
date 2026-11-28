@@ -27,10 +27,9 @@ pub mod optional_costs;
 pub mod phasing;
 pub use commander_policy::policy_digest;
 pub use phasing::{PhaseReturn, PhasingSchedule};
-pub mod graveyard_group;
-pub mod graveyard_replacement;
 pub mod regeneration;
-pub use graveyard_group::{GraveyardGroup, GroupFinish, GroupResult};
+pub mod zone_change;
+pub use zone_change::{GroupFinish, GroupResult, ZoneChangeGroup};
 pub mod face_down;
 pub mod hideaway;
 pub use hideaway::HideawayLink;
@@ -183,9 +182,9 @@ pub mod actuals;
 pub mod events;
 pub mod trace;
 pub use actuals::{
-    Actual, ActualJournal, ActualRef, CostOf, CounterChange, CounterHolder, Destination, EventId,
-    Facet, FacetKind, GroupId, LedgerDelta, LifeChange, Lineage, MoveKind, Origin, ReplacementKey,
-    Root, SeatDelta, StepRef, ZoneAction,
+    Actual, ActualJournal, ActualRef, CostOf, CounterChange, CounterHolder, Destination,
+    DrawStatus, EventId, Facet, FacetKind, GroupId, LedgerDelta, LifeChange, Lineage, MoveKind,
+    Origin, ReplacementKey, Root, SeatDelta, StepRef, ZoneAction,
 };
 pub use events::*;
 pub use trace::*;

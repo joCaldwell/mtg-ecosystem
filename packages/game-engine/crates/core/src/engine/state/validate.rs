@@ -428,7 +428,7 @@ impl RulesTxn {
         }
         self.validate_battlefield_entry()?;
         self.validate_replacement_order()?;
-        self.validate_graveyard_replacement()?;
+        self.validate_zone_change_group()?;
         self.validate_sacrifice_state()?;
         self.validate_nested_mana_frame(&s.rules.frame)?;
         // Paid mana damage can retain the resolving instruction even after its
@@ -559,6 +559,14 @@ impl RulesTxn {
             }
             Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => {
                 self.validate_resolving(frame)?
+            }
+            Frame::TurnDraw { player, remaining }
+                if s.rules.turn.step != TurnStep::Draw
+                    || s.rules.turn_owner != *player
+                    || s.rules.active != self.is_live(*player).then_some(*player)
+                    || *remaining <= Quantity::zero() =>
+            {
+                return Err("snapshot turn draw sequence invariant".into());
             }
             _ => {}
         }
