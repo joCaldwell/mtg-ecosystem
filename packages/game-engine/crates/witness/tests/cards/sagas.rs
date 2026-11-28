@@ -545,12 +545,12 @@ fn saga_rejects_unsupported_printed_rules_and_keeps_every_chapter() {
         ),
         (
             record!("e376702a-f56e-4e47-aa8c-3f80384d12a9"),
-            "ring-tempts",
+            "verb:ring-tempts:shape",
         ),
     ] {
         let result = compile(raw);
         assert!(
-            matches!(&result, CompileResult::Unsupported { path, reason } if reason == blocker || path.ends_with(blocker) || reason.starts_with(&format!("unknown variant `{blocker}`"))),
+            matches!(&result, CompileResult::Unsupported { path, reason } if reason == blocker || path.ends_with(blocker)),
             "{result:?}"
         );
     }
