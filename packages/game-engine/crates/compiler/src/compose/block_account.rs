@@ -1966,7 +1966,11 @@ impl Walker<'_> {
             let recipient_as_source = at.ends_with("/to/ref") && path.ends_with("/source");
             if matches!(named, Named::Target(_) | Named::Selection)
                 && (!DIRECT.is_match(&at_local)
-                    || step_of(at) == step_of(path)
+                    || (if at_option.is_empty() {
+                        step_of(at) == step_of(path)
+                    } else {
+                        step_of(&at_local) == step_of(&path_local)
+                    })
                     || recipient_as_source)
             {
                 return Err(no("pronoun:not-direct"));
