@@ -113,10 +113,10 @@ pub struct Object {
     /// CR 702.84a: this incarnation returned by its unearth ability; it has
     /// haste and is exiled instead of leaving the battlefield.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(in crate::engine) unearthed: bool,
+    pub(in crate::engine) exile_on_leave: bool,
     /// CR 702.109a, 608.3: haste granted to this incarnation by the resolving spell.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(in crate::engine) spell_completion_haste: bool,
+    pub(in crate::engine) entry_haste: bool,
     pub attack_ready: bool,
     pub id: ObjectId,
     pub controller: PlayerId,
@@ -383,8 +383,8 @@ mod tests {
             face_down: false,
             marked_damage: Quantity::zero(),
             deathtouch_damage: false,
-            unearthed: false,
-            spell_completion_haste: false,
+            exile_on_leave: false,
+            entry_haste: false,
             attack_ready: true,
             id: id(0, 0),
             controller: PlayerId(0),
@@ -478,8 +478,8 @@ mod tests {
         o.keyword_timestamp = Some(5);
         o.keyword_rank = 1;
         o.control_upkeeps = Some(2);
-        o.unearthed = true;
-        o.spell_completion_haste = true;
+        o.exile_on_leave = true;
+        o.entry_haste = true;
         o.deathtouch_damage = true;
         o.marked_damage = 2.into();
         o.tapped = true;
@@ -495,8 +495,8 @@ mod tests {
             battlefield_entry_turn: o.battlefield_entry_turn,
             battlefield_entry_timestamp: o.battlefield_entry_timestamp,
             control_upkeeps: o.control_upkeeps,
-            unearthed: o.unearthed,
-            dashed: o.spell_completion_haste,
+            exile_on_leave: o.exile_on_leave,
+            entry_haste: o.entry_haste,
             keywords: vec![],
             deathtouch_damage: o.deathtouch_damage,
             plus_one_counters: o.plus_one_counters.clone(),

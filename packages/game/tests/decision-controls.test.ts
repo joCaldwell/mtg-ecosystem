@@ -35,7 +35,7 @@ test('explicit membership, count, same-label identity and ordering preserve immu
 });
 
 test('one indexed choice uses the declared slot and ignores display labels', () => {
-  const decision: DecisionRequest = { ...base, reason:{reason:'mulligan',mulligans_taken:0,bottom_if_mulligan:0}, candidates:[{candidate:'flag',flag:'keep'},{candidate:'flag',flag:'mulligan'}],
+  const decision: DecisionRequest = { ...base, reason:{reason:'opening_hand',mulligans_taken:0,bottom_if_mulligan:0}, candidates:[{candidate:'flag',flag:'keep'},{candidate:'flag',flag:'mulligan'}],
     shape:{shape:'pick',slots:[{role:{role:'choice'},subject:null,allowed:[1,0],min:1,max:1,repeat:false}],rules:[]} };
   assert.equal(completeDecision(decision, [], emptyDraft),null);
   assert.deepEqual(completeDecision(decision, [], {...emptyDraft, selected:['1']}),{answer:'pick',picks:[[1]]});

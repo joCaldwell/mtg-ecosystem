@@ -48,7 +48,7 @@ export function commanderDevelopmentPolicy(
   }
   const pass = () => pick(c=>c.candidate==='action' && c.action.action==='pass');
   switch(request.reason.reason){
-    case 'mulligan': return pick(c=>c.candidate==='flag' && c.flag==='keep');
+    case 'opening_hand': return pick(c=>c.candidate==='flag' && c.flag==='keep');
     case 'commander_return': return pick(c=>c.candidate==='flag' && c.flag==='command_zone');
     case 'bottom_opening': return shape.shape==='order' ? {answer:'order',order:shape.items.slice(0,shape.min)} : fail();
     case 'priority': {

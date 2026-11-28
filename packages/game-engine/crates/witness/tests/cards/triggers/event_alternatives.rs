@@ -171,7 +171,9 @@ fn drive_surveil(g: &mut Game, stop: impl Fn(&Game) -> bool) {
         let answer = match &d.reason {
             Reason::Priority => mtg_witness::temporary::pass(&d),
             Reason::OptionalEffect => d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
-            Reason::SurveilGraveyard => Answer::Pick {
+            Reason::LibraryPartition {
+                destination: mtg_contracts::kir::LibraryPartitionDestination::Graveyard,
+            } => Answer::Pick {
                 picks: vec![vec![]],
             },
             other => panic!("unexpected decision {other:?}"),

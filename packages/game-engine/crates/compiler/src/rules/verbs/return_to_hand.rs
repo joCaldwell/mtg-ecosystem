@@ -106,9 +106,11 @@ pub(super) fn lower(
         && selection.filter.control == Some(ast::ObjectFilterControl::You)
     {
         return Ok(Instruction::Kernel {
-            node: kir::Node::ChooseObject {
-                from: SetExpr::battlefield(board_filter(&selection.filter, cx.context, false)?),
-                action: kir::ObjectChoiceAction::ReturnToOwnerHand,
+            node: kir::Node::ChooseSubjects {
+                from: kir::ChoiceSubjects::Objects {
+                    set: SetExpr::battlefield(board_filter(&selection.filter, cx.context, false)?),
+                },
+                action: kir::SubjectChoiceAction::ReturnToOwnerHand,
             },
             source_block: cx.source_block,
         });

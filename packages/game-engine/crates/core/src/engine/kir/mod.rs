@@ -114,15 +114,20 @@ impl RulesTxn {
             };
             return self.move_board_objects(frame, objects, action, source_block, false);
         }
-        if matches!(node, Node::ChooseObject { .. }) {
+        if matches!(node, Node::ChooseSubjects { .. }) {
             self.rules_mut().frame = Frame::ResolutionChoice {
                 frame,
-                choice: ResolutionChoice::Object {},
+                choice: ResolutionChoice::Subjects {},
             };
             return Ok(());
         }
-        if let Node::Delayed { event, .. } = &node {
-            return self.execute_delayed_trigger(frame, event, source_block);
+        if let Node::Delayed {
+            event,
+            capture_from,
+            ..
+        } = &node
+        {
+            return self.execute_delayed_trigger(frame, event, *capture_from, source_block);
         }
         if matches!(node, Node::Do(Verb::ReturnCapturedExile {})) {
             return self.execute_captured_return(frame, source_block);
@@ -160,8 +165,8 @@ impl RulesTxn {
             Node::Do(_) => {}
             _ => return self.begin_kernel_control(frame),
         }
-        if let Node::Do(Verb::PreventDamage { prevention, .. }) = &node {
-            return self.kernel_prevent_damage(frame, prevention, source_block);
+        if let Node::Do(Verb::InstallReplacement { rule, .. }) = &node {
+            return self.install_replacement(frame, rule, source_block);
         }
         if let Node::Do(Verb::RestrictCombat {
             affects,
@@ -189,8 +194,7 @@ impl RulesTxn {
                 | Verb::Shuffle { .. }
                 | Verb::ReorderLibraryTop { .. }
                 | Verb::LookChooseHand { .. }
-                | Verb::Scry { .. }
-                | Verb::Surveil { .. }
+                | Verb::PartitionLibraryTop { .. }
         ) {
             return self.kernel_library(frame, verb, source_block);
         }
@@ -228,15 +232,10 @@ impl RulesTxn {
                 counter,
                 amount,
             } => self.remove_counters_from_target(frame, slot, &counter, &amount, source_block),
-            Verb::Populate { .. } => self.begin_keyword_choice(frame, ResolutionChoice::Populate),
-            Verb::Proliferate { .. } => {
-                self.begin_keyword_choice(frame, ResolutionChoice::Proliferate)
-            }
             Verb::Fight { first, second } => {
                 self.execute_fight(frame, &first, &second, source_block)
             }
             Verb::Counter { what } => self.execute_counter(frame, what, source_block),
-            Verb::Regenerate { what } => self.execute_regenerate(frame, &what, source_block),
             Verb::Attach {
                 what: Ref::Source,
                 to: Ref::Target { slot: 0 },
@@ -275,6 +274,12 @@ impl RulesTxn {
                 what: SetExpr::Matching { zone, filter },
                 ..
             } => self.kernel_destroy_set(frame, &zone, &filter, source_block),
+            Verb::Move {
+                what: SetExpr::One {
+                    object: Ref::Source,
+                },
+                to: Destination::BattlefieldWithEffects { .. },
+            } => self.move_graveyard_source_to_battlefield(frame, source_block),
             // CR 608.2n: the resolving spell shuffles itself as it leaves.
             Verb::Move {
                 what: SetExpr::One {

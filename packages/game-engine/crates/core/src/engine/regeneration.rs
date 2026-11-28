@@ -59,22 +59,6 @@ impl RulesTxn {
             .then_some(target))
     }
 
-    pub(super) fn execute_regenerate(
-        &mut self,
-        frame: Resolving,
-        what: &SetExpr,
-        source_block: u32,
-    ) -> Result<(), String> {
-        let Some(target) = self.regeneration_target(&frame, what)? else {
-            return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-        };
-        self.commit_resolved_effect(
-            frame,
-            ResolvedEffectKind::RegenerationShield { target },
-            source_block,
-        )
-    }
-
     pub(super) fn remove_regeneration_shields(&mut self, object: ObjectId) {
         self.rules_mut().effects.retain(|effect| {
             !matches!(effect.kind, ResolvedEffectKind::RegenerationShield { target } if target == object)

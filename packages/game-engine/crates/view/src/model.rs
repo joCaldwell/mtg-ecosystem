@@ -190,14 +190,11 @@ pub enum Reason<S: Space> {
     },
     /// The destination of an attack. The shape identifies the legal players and permanents.
     AttackDestination,
-    /// Deprecated. Use `attack_destination` for attack destination choices.
-    #[deprecated(note = "use AttackDestination")]
-    MyriadDefender,
     DamageEffect {
         recipient: S::Entity,
     },
     OrderTriggers,
-    Mulligan {
+    OpeningHand {
         mulligans_taken: u8,
         bottom_if_mulligan: u8,
     },
@@ -216,7 +213,7 @@ pub enum Reason<S: Space> {
     },
     AdditionalCosts,
     ChooseModes,
-    HybridCost,
+    ManaCostChoices,
     ManaAbility {
         source: S::Object,
     },
@@ -230,10 +227,10 @@ pub enum Reason<S: Space> {
     /// CR 701.23a-d: the cards found in the decider's own library. The
     /// shape's bounds say how many must be found.
     SearchLibrary,
-    /// CR 701.22a: the looked-at cards to put on the bottom.
-    ScryBottom,
-    /// CR 701.25a: the looked-at cards to put into the graveyard.
-    SurveilGraveyard,
+    /// CR 701.22a, 701.25a: choose which looked-at cards leave the prefix.
+    LibraryPartition {
+        destination: mtg_contracts::kir::LibraryPartitionDestination,
+    },
     /// CR 701.22a, 701.25a: the cards going back on top, topmost first.
     OrderLibraryTop,
     /// CR 701.22a: the cards going to the bottom, in their final order from
@@ -242,10 +239,10 @@ pub enum Reason<S: Space> {
     /// CR 303.4f: the object an Aura put onto the battlefield without being
     /// cast enters attached to. The slot's subject is the Aura.
     EntryAttachment,
-    Populate,
-    Proliferate,
     /// CR 608.2d: choose a public object while applying an instruction.
     ResolveObjectChoice,
+    /// CR 608.2d: choose public players or objects while applying an instruction.
+    ResolveEntityChoice,
     /// CR 608.2d, 205.3m: choose a creature type while applying an instruction.
     ChooseCreatureType,
     /// CR 608.2d: the found land to put onto the battlefield tapped.
@@ -280,7 +277,7 @@ impl<S: Space> Reason<S> {
             Self::OptionalEffect => 9,
             Self::DamageEffect { .. } => 10,
             Self::OrderTriggers => 11,
-            Self::Mulligan { .. } => 12,
+            Self::OpeningHand { .. } => 12,
             Self::BottomOpening => 13,
             Self::Sacrifice => 14,
             Self::SacrificeCost => 15,
@@ -288,30 +285,32 @@ impl<S: Space> Reason<S> {
             Self::AnnounceX => 17,
             Self::LegendRule { .. } => 18,
             Self::AdditionalCosts => 19,
-            Self::HybridCost => 20,
+            Self::ManaCostChoices => 20,
             Self::ManaAbility { .. } => 21,
             Self::ManaColor { .. } => 22,
             Self::SpendMana { .. } => 23,
             Self::ResolveDiscard => 24,
             Self::SearchLibrary => 25,
-            Self::ScryBottom => 26,
-            Self::SurveilGraveyard => 27,
+            Self::LibraryPartition {
+                destination: mtg_contracts::kir::LibraryPartitionDestination::Bottom,
+            } => 26,
+            Self::LibraryPartition {
+                destination: mtg_contracts::kir::LibraryPartitionDestination::Graveyard,
+            } => 27,
             Self::OrderLibraryTop => 28,
             Self::OrderLibraryBottom => 29,
             Self::EntryAttachment => 30,
             Self::ChooseModes => 31,
-            Self::Populate => 33,
-            Self::Proliferate => 34,
             Self::ChosenObjectCost { .. } => 32,
             Self::ResolveObjectChoice => 35,
             Self::SearchSplitBattlefield => 36,
             Self::LookChooseHand => 37,
             Self::ResolveCardChoice => 38,
-            #[allow(deprecated)]
-            Self::AttackDestination | Self::MyriadDefender => 39,
+            Self::AttackDestination => 39,
             Self::ReplacementOrder { .. } => 40,
             Self::ChooseCreatureType => 41,
             Self::OptionalResolution { .. } => 42,
+            Self::ResolveEntityChoice => 43,
         }
     }
 }

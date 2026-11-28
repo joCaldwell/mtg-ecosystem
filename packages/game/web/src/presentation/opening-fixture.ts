@@ -7,7 +7,7 @@ type VisibleObject = Observation['view']['objects'][number];
 export function inspectDecision(request: Decision | null): TableView['decision'] {
   if (!request) return null;
   const reason = request.reason;
-  if(reason.reason === 'mulligan') return {title:'Opening hand',description:'',details:[
+  if(reason.reason === 'opening_hand') return {title:'Opening hand',description:'',details:[
     `Mulligans taken: ${reason.mulligans_taken}`,
     `Cards to bottom after a mulligan: ${reason.bottom_if_mulligan}`,
   ]};

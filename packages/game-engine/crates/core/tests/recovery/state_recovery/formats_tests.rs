@@ -28,11 +28,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "044843f977e019e9857a950a125ac36f9de2ff73c8a5ac071dd21f3bcb5c9769",
+    "0f2ab740485320dabbbd05cb831cc50b2e3546caf0c6105885d151e9db67c15f",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "bb2717b351ef48c4c33ede233814f0d1290acb69ca0efc080aeda4130550c573",
+    "0fe282869c1b2b0f6f09212e4fe78ad04743de09662b5ab3d83151a63b25ba7a",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -595,8 +595,35 @@ fn library_entry_shapes() -> Vec<String> {
         .unwrap();
     bottomed["state"]["visibility"][0]["own_knowledge"] =
         serde_json::json!([OwnKnowledgeAction::LibraryBottomRandomized { count: 2 }]);
+    let mut partition_select = search.clone();
+    let mut partition_order = search.clone();
+    for (sample, selected, top) in [
+        (&mut partition_select, None, None),
+        (&mut partition_order, Some(vec![object]), Some(vec![])),
+    ] {
+        sample["state"]["rules"]["frame"]["choice"] =
+            serde_json::to_value(ResolutionChoice::PartitionLibraryTop {
+                player: PlayerId(0),
+                looked: vec![object],
+                selected,
+                top,
+                source_block: 0,
+            })
+            .unwrap();
+    }
     [
-        search, entry, reorder, completed, split, grouped, look, order, commander, bottomed,
+        search,
+        entry,
+        reorder,
+        completed,
+        split,
+        grouped,
+        look,
+        order,
+        commander,
+        bottomed,
+        partition_select,
+        partition_order,
     ]
     .iter()
     .map(|value| serde_json::to_string(value).unwrap())
@@ -610,7 +637,7 @@ fn object_choice_shape() -> String {
     sample["state"]["frame"] = serde_json::json!({
         "stage": "resolution_choice",
         "frame": frame,
-        "choice": ResolutionChoice::Object {},
+        "choice": ResolutionChoice::Subjects {},
     });
     serde_json::to_string(&sample).unwrap()
 }
@@ -898,7 +925,13 @@ fn suspended_proliferate() -> Game {
             },
             0,
         ),
-        Instruction::act(Verb::Proliferate { player }, 0),
+        Instruction::Kernel {
+            source_block: 0,
+            node: mtg_contracts::kir::Node::ChooseSubjects {
+                from: mtg_contracts::kir::ChoiceSubjects::CounterHolders,
+                action: mtg_contracts::kir::SubjectChoiceAction::AddExistingCounters { amount: 1 },
+            },
+        },
     ];
     spell.capabilities = spell.requirements();
     let mut game = Game::new(
@@ -915,7 +948,7 @@ fn suspended_proliferate() -> Game {
     }
     assert_eq!(
         Driver::request(&mut game, u64::MAX).reason,
-        Reason::Proliferate
+        Reason::ResolveEntityChoice
     );
     game
 }
@@ -927,8 +960,7 @@ fn suspended_proliferate() -> Game {
 fn suspended_replacement_order() -> [Game; 3] {
     use mtg_contracts::QuantityModification;
     use mtg_contracts::kir::{
-        Context, CounterKind, CounterRecipients, PlayerExpr, QuantityEvent, ReplacementOrigin,
-        StaticEffect, StaticRule, Verb,
+        CounterKind, CounterRecipients, QuantityEvent, ReplacementOrigin, StaticEffect, StaticRule,
     };
 
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -969,12 +1001,13 @@ fn suspended_replacement_order() -> [Game; 3] {
     spell.source_labels = None;
     let program = spell.spell.as_mut().unwrap();
     program.targets.clear();
-    program.instructions = vec![Instruction::act(
-        Verb::Proliferate {
-            player: PlayerExpr::you(Context::Spell),
+    program.instructions = vec![Instruction::Kernel {
+        source_block: 0,
+        node: mtg_contracts::kir::Node::ChooseSubjects {
+            from: mtg_contracts::kir::ChoiceSubjects::CounterHolders,
+            action: mtg_contracts::kir::SubjectChoiceAction::AddExistingCounters { amount: 1 },
         },
-        0,
-    )];
+    }];
     spell.capabilities = spell.requirements();
     let mut game = Game::with_trace(
         Board::new(catalog, "snapshot-replacement-order")
@@ -1004,7 +1037,7 @@ fn suspended_replacement_order() -> [Game; 3] {
         Driver::pass(&mut game);
     }
     let d = Driver::request(&mut game, u64::MAX);
-    assert_eq!(d.reason, Reason::Proliferate);
+    assert_eq!(d.reason, Reason::ResolveEntityChoice);
     let answer = d.pick_one(&Candidate::Object { object: bears }).unwrap();
     game.respond(d.player, d.id, answer).unwrap();
     let d = Driver::request(&mut game, u64::MAX);
@@ -1075,8 +1108,11 @@ fn stack_target_and_shields() -> Game {
         (
             "Unsummon",
             TargetDomain::BattlefieldCreature,
-            Verb::Regenerate {
-                what: SetExpr::target(0),
+            Verb::InstallReplacement {
+                rule: mtg_contracts::kir::ReplacementRule::Destruction {
+                    what: SetExpr::target(0),
+                },
+                until: mtg_contracts::kir::Until::EndOfTurn,
             },
         ),
         (
@@ -1440,7 +1476,7 @@ fn registered_permanent_completion() -> Game {
         if game.zone(Driver::object(&game, 0)) == Some(Zone::Battlefield) {
             let snapshot = game.snapshot().unwrap();
             assert!(snapshot.contains("\"kind\":\"permanent_completion\""));
-            assert!(snapshot.contains("\"spell_completion_haste\":true"));
+            assert!(snapshot.contains("\"entry_haste\":true"));
             return game;
         }
         let pass = decision
@@ -1451,6 +1487,49 @@ fn registered_permanent_completion() -> Game {
         game.respond(decision.player, decision.id, pass).unwrap();
     }
     panic!("permanent spell did not resolve");
+}
+
+/// CR 603.7c: the follow-up captures the preceding move's incarnation.
+fn registered_move_capture() -> Game {
+    let mut catalog = FixtureCatalog::Base.get().clone();
+    let bears = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    bears.source_labels = None;
+    bears
+        .activated
+        .push(mtg_contracts::ActivatedAbility::unearth(
+            0,
+            ManaCost {
+                generic: 0.into(),
+                colored: vec![Color::G],
+            },
+        ));
+    bears.capabilities = bears.requirements();
+    let graveyard = Zone::Graveyard { owner: PlayerId(0) };
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-delayed-move")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .card("Grizzly Bears", 0, 0, graveyard)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .libraries("Island", 4)
+            .prepare(),
+    );
+    let object = Driver::object(&game, 0);
+    Driver::action(&mut game, Action::ActivateAbility { object, ability: 0 });
+    Driver::pay(&mut game, &[1]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    Driver::request(&mut game, u64::MAX);
+    assert_eq!(game.zone(Driver::object(&game, 0)), Some(Zone::Battlefield));
+    let snapshot = game.snapshot().unwrap();
+    assert!(snapshot.contains("\"exile_on_leave\":true"));
+    assert!(snapshot.contains("\"capture\":{"));
+    game
 }
 
 #[test]
@@ -1471,6 +1550,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_commander_move(),
             suspended_turn_draw(),
             registered_permanent_completion(),
+            registered_move_capture(),
         ])
         .chain(suspended_replacement_order())
         .chain(mana_riders())

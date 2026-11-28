@@ -224,7 +224,7 @@ fn saga_entry_precombat_proliferate_and_sacrifice() {
     Driver::pay(&mut g, &[1, 2, 3, 5]);
     let d = loop {
         let d = Driver::request(&mut g, 1);
-        if d.reason == Reason::Proliferate {
+        if d.reason == Reason::ResolveEntityChoice {
             break d;
         }
         assert_eq!(d.reason, Reason::Priority);

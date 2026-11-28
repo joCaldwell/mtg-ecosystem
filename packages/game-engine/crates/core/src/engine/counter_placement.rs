@@ -78,7 +78,7 @@ impl RulesTxn {
         self.counter_placement_step()
     }
 
-    pub(super) fn can_proliferate_permanent(&self, object: ObjectId) -> bool {
+    pub(super) fn has_object_counters(&self, object: ObjectId) -> bool {
         self.current(object)
             .is_ok_and(|o| o.present_on_battlefield() && o.counter_kinds().next().is_some())
     }
@@ -100,12 +100,13 @@ impl RulesTxn {
     }
 
     /// CR 701.34a: one more counter of each kind the permanent has.
-    fn proliferate_permanent(
+    fn existing_object_counters(
         &self,
         object: ObjectId,
+        amount: &Quantity,
     ) -> Result<Vec<CounterPlacementMember>, String> {
-        if !self.can_proliferate_permanent(object) {
-            return Err("proliferate selected a permanent without counters".into());
+        if !self.has_object_counters(object) {
+            return Err("counter addition selected a permanent without counters".into());
         }
         Ok(self
             .current(object)?
@@ -113,7 +114,7 @@ impl RulesTxn {
             .map(|counter| CounterPlacementMember {
                 object,
                 counter,
-                amount: Quantity::from(1),
+                amount: amount.clone(),
             })
             .collect())
     }
@@ -213,11 +214,16 @@ impl RulesTxn {
         self.finish_instruction(frame, InstructionOutcome::Effect { actual })
     }
 
-    pub(super) fn can_proliferate_player(&self, player: PlayerId) -> bool {
-        self.proliferate_player(player).is_some()
+    pub(super) fn has_player_counters(&self, player: PlayerId) -> bool {
+        self.existing_player_counters(player, &Quantity::from(1))
+            .is_some()
     }
 
-    fn proliferate_player(&self, player: PlayerId) -> Option<PlayerCounterPlacement> {
+    fn existing_player_counters(
+        &self,
+        player: PlayerId,
+        amount: &Quantity,
+    ) -> Option<PlayerCounterPlacement> {
         if !self.is_live(player) {
             return None;
         }
@@ -226,15 +232,24 @@ impl RulesTxn {
         let energy = row.energy_counters > Quantity::zero();
         (poison || energy).then(|| PlayerCounterPlacement {
             player,
-            poison: Quantity::from(i64::from(poison)),
-            energy: Quantity::from(i64::from(energy)),
+            poison: if poison {
+                amount.clone()
+            } else {
+                Quantity::zero()
+            },
+            energy: if energy {
+                amount.clone()
+            } else {
+                Quantity::zero()
+            },
         })
     }
 
-    pub(super) fn proliferate(
+    pub(super) fn add_existing_counters(
         &mut self,
         frame: Resolving,
         mut entities: Vec<TargetEntity>,
+        amount: Quantity,
         cause: BatchCause,
     ) -> Result<(), String> {
         // The rules place all counter kinds simultaneously (CR 701.34a).
@@ -244,11 +259,11 @@ impl RulesTxn {
         for recipient in entities {
             match recipient {
                 TargetEntity::Object { object } => {
-                    members.extend(self.proliferate_permanent(object)?);
+                    members.extend(self.existing_object_counters(object, &amount)?);
                 }
                 TargetEntity::Player { player } => players.push(
-                    self.proliferate_player(player)
-                        .ok_or("proliferate selected a player without counters")?,
+                    self.existing_player_counters(player, &amount)
+                        .ok_or("counter addition selected a player without counters")?,
                 ),
             }
         }
@@ -342,12 +357,21 @@ impl RulesTxn {
                 }
                 source_block
             }
-            kernel!(Proliferate { .. } @ source_block) => {
+            Instruction::Kernel {
+                node:
+                    mtg_contracts::kir::Node::ChooseSubjects {
+                        action:
+                            mtg_contracts::kir::SubjectChoiceAction::AddExistingCounters { amount },
+                        ..
+                    },
+                source_block,
+            } => {
+                let amount = Quantity::from(i64::from(*amount));
                 let mut objects: Vec<_> = members.iter().map(|m| m.object).collect();
                 objects.dedup();
                 let expected = objects
                     .iter()
-                    .map(|object| self.proliferate_permanent(*object))
+                    .map(|object| self.existing_object_counters(*object, &amount))
                     .collect::<Result<Vec<_>, _>>();
                 if !self.is_live(self.entry(frame.stack_id)?.controller)
                     || objects.windows(2).any(|pair| pair[0] >= pair[1])
@@ -355,11 +379,11 @@ impl RulesTxn {
                         .windows(2)
                         .any(|pair| pair[0].player >= pair[1].player)
                     || expected.map_or(true, |e| e.concat() != *members)
-                    || players
-                        .iter()
-                        .any(|m| self.proliferate_player(m.player).as_ref() != Some(m))
+                    || players.iter().any(|m| {
+                        self.existing_player_counters(m.player, &amount).as_ref() != Some(m)
+                    })
                 {
-                    return Err("invalid proliferate counter selection".into());
+                    return Err("invalid existing counter selection".into());
                 }
                 source_block
             }
@@ -381,17 +405,23 @@ impl RulesTxn {
         &self,
         tx: &CounterPlacementTransaction,
     ) -> Result<Option<EventGroup>, String> {
-        let proliferating = tx.kernel.is_none()
+        let uses_existing_counters = tx.kernel.is_none()
             && matches!(
                 self.counter_instruction(&tx.frame)?,
-                kernel!(Proliferate { .. })
+                Instruction::Kernel {
+                    node: mtg_contracts::kir::Node::ChooseSubjects {
+                        action: mtg_contracts::kir::SubjectChoiceAction::AddExistingCounters { .. },
+                        ..
+                    },
+                    ..
+                }
             );
         // CR 701.34a: one atomic placement per permanent carries every kind
         // it receives; members are grouped by object in allocation order.
         let mut leaves: Vec<ProposedEvent> = vec![];
         for m in &tx.members {
-            let receives = if proliferating {
-                self.can_proliferate_permanent(m.object)
+            let receives = if uses_existing_counters {
+                self.has_object_counters(m.object)
             } else {
                 self.counter_recipient(m.object, &m.counter)?
             };

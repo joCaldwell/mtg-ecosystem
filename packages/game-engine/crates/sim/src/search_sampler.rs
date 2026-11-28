@@ -273,7 +273,7 @@ mod tests {
                     }
                     let decision = observation.decision.unwrap();
                     let candidate = match decision.reason {
-                        Reason::Mulligan { .. } => Candidate::Flag { flag: Flag::Keep },
+                        Reason::OpeningHand { .. } => Candidate::Flag { flag: Flag::Keep },
                         Reason::Priority => Candidate::Action {
                             action: Action::Pass,
                         },

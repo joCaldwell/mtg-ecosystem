@@ -790,7 +790,8 @@ impl Walk<'_, '_> {
             | Destination::OwnerLibraryBottom
             | Destination::OwnerLibraryShuffled
             | Destination::OneTappedRestOwnerHand
-            | Destination::OwnerGraveyard => Ok(()),
+            | Destination::OwnerGraveyard
+            | Destination::BattlefieldWithEffects { .. } => Ok(()),
         }
     }
 
@@ -1003,8 +1004,7 @@ impl Walk<'_, '_> {
             | Verb::Mill { player, amount }
             | Verb::ReorderLibraryTop { player, amount }
             | Verb::LookChooseHand { player, amount, .. }
-            | Verb::Scry { player, amount }
-            | Verb::Surveil { player, amount } => {
+            | Verb::PartitionLibraryTop { player, amount, .. } => {
                 self.player(player)?;
                 self.amount(amount)
             }
@@ -1013,7 +1013,6 @@ impl Walk<'_, '_> {
                 self.expect(second, &[RefKind::Object], "second fighter")
                     .map(|_| ())
             }
-            Verb::Populate { player } | Verb::Proliferate { player } => self.player(player),
             Verb::Damage { source, to, amount } => {
                 // CR 120.1: a spell can deal damage as its own source. This
                 // attribution does not select the spell as a permanent.
@@ -1023,10 +1022,13 @@ impl Walk<'_, '_> {
                 self.damage_to(to)?;
                 self.amount(amount)
             }
-            Verb::Destroy { what, .. }
-            | Verb::Tap { what }
-            | Verb::Untap { what }
-            | Verb::Regenerate { what } => self.set(what),
+            Verb::Destroy { what, .. } | Verb::Tap { what } | Verb::Untap { what } => {
+                self.set(what)
+            }
+            Verb::InstallReplacement {
+                rule: ReplacementRule::Destruction { what },
+                ..
+            } => self.set(what),
             // CR 701.24c: this is the resolving spell itself, rather than a
             // reference to one of the ordinary object domains.
             Verb::Move {
@@ -1129,7 +1131,10 @@ impl Walk<'_, '_> {
                 self.expect(to, &[RefKind::Object], "attachment host")
                     .map(drop)
             }
-            Verb::PreventDamage { prevention, .. } => {
+            Verb::InstallReplacement {
+                rule: ReplacementRule::Damage { prevention },
+                ..
+            } => {
                 if let Some(to) = &prevention.to {
                     self.expect(
                         to,
@@ -1511,23 +1516,58 @@ impl Walk<'_, '_> {
                 }
                 Ok(())
             }
-            Node::ChooseObject { from, action } => {
-                self.control_set(from)?;
-                if !self.scan {
-                    if in_control
-                        || !matches!(from, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter }
-                        if filter.0.contains(&Atom::ControlledBy {
-                            player: PlayerExpr::you(self.env.context),
-                        }))
-                        || *action != ObjectChoiceAction::ReturnToOwnerHand
-                    {
-                        return unaudited("resolution object choice");
-                    }
-                    self.out.cells.insert(Cell::ChooseObjectOwnerHand);
-                    self.out
-                        .capabilities
-                        .insert(Capability::ResolutionObjectChoiceV1);
+            Node::ChooseSubjects { from, action } => {
+                if let ChoiceSubjects::Objects { set } = from {
+                    self.control_set(set)?;
                 }
+                if self.scan {
+                    return Ok(());
+                }
+                if in_control {
+                    return unaudited("nested resolution subject choice");
+                }
+                let controller = Atom::ControlledBy {
+                    player: PlayerExpr::you(self.env.context),
+                };
+                let cell = match (from, action) {
+                    (
+                        ChoiceSubjects::Objects {
+                            set:
+                                SetExpr::Matching {
+                                    zone: ZoneExpr::Battlefield,
+                                    filter,
+                                },
+                        },
+                        SubjectChoiceAction::ReturnToOwnerHand,
+                    ) if filter.0.contains(&controller) => Cell::ChooseObjectOwnerHand,
+                    (
+                        ChoiceSubjects::Objects {
+                            set:
+                                SetExpr::Matching {
+                                    zone: ZoneExpr::Battlefield,
+                                    filter,
+                                },
+                        },
+                        SubjectChoiceAction::CopyToken,
+                    ) if filter.0.len() == 3
+                        && filter.0.contains(&controller)
+                        && filter.0.contains(&Atom::Type {
+                            kind: CardKind::Creature,
+                        })
+                        && filter.0.contains(&Atom::Token) =>
+                    {
+                        Cell::Populate
+                    }
+                    (
+                        ChoiceSubjects::CounterHolders,
+                        SubjectChoiceAction::AddExistingCounters { amount: 1 },
+                    ) => Cell::Proliferate,
+                    _ => return unaudited("resolution subject choice"),
+                };
+                self.out.cells.insert(cell);
+                self.out
+                    .capabilities
+                    .insert(subject_choice_capability(*action));
                 Ok(())
             }
             Node::UnlessPays {
@@ -1567,7 +1607,11 @@ impl Walk<'_, '_> {
                 }
                 self.nested(node, true)
             }
-            Node::Delayed { event, program } => {
+            Node::Delayed {
+                event,
+                capture_from,
+                program,
+            } => {
                 if let DelayedEvent::NextEndStepAfterExile { slot }
                 | DelayedEvent::TargetLeavesAfterExilingSource { slot } = event
                 {
@@ -1580,30 +1624,27 @@ impl Walk<'_, '_> {
                     return unaudited("nested delayed trigger");
                 }
                 let child = resolution_trigger_body(program)?;
-                match (event, child) {
-                    (DelayedEvent::NextEndStepAfterExile { slot }, Node::Do(Verb::ReturnCapturedExile {}))
+                match (event, capture_from, child) {
+                    (DelayedEvent::NextEndStepAfterExile { slot }, None, Node::Do(Verb::ReturnCapturedExile {}))
                         if self.creature_target(*slot)? && program.targets.is_empty() => {}
-                    (DelayedEvent::TargetLeavesAfterExilingSource { slot }, Node::Do(Verb::ReturnCapturedExile {}))
+                    (DelayedEvent::TargetLeavesAfterExilingSource { slot }, None, Node::Do(Verb::ReturnCapturedExile {}))
                         if self.env.context == Context::Triggered
                             && self.env.event.is_some_and(|event| matches!(event.pattern(), EventPattern::Dies { object }
                                 if *object == Pred::source() || *event.pattern() == EventPattern::self_dies()))
                             && self.creature_target(*slot)?
                             && program.targets.is_empty() => {}
-                    // CR 702.84a: a graveyard source's own unearth ability.
-                    (DelayedEvent::NextEndStepAfterUnearth, Node::Do(Verb::MoveCapturedPermanent {
+                    (DelayedEvent::NextEndStep, Some(_), Node::Do(Verb::MoveCapturedPermanent {
                         to: CapturedPermanentDestination::Exile,
                     }))
-                        if self.env.context == Context::Activated && program.targets.is_empty() => {
-                        self.out.cells.insert(Cell::Unearth);
-                    }
-                    (DelayedEvent::NextUpkeep { of }, Node::Do(Verb::Discard { player, amount: Some(amount), random: true }))
+                        if self.env.context == Context::Activated && program.targets.is_empty() => {}
+                    (DelayedEvent::NextUpkeep { of }, None, Node::Do(Verb::Discard { player, amount: Some(amount), random: true }))
                         if *of == PlayerExpr::you(self.env.context) && *player == PlayerExpr::you(Context::Triggered)
                             && amount.as_fixed().is_some_and(|n| *n > Quantity::zero())
                             && program.targets.is_empty() => {
                         self.resolution_trigger_child(program, child)?;
                     }
                     (DelayedEvent::NextEndStep | DelayedEvent::NextTurnUpkeep | DelayedEvent::NextUpkeep { .. },
-                        Node::Do(Verb::Draw { player, amount }))
+                        None, Node::Do(Verb::Draw { player, amount }))
                         if player.is_you() && amount.as_fixed().is_some_and(|n| *n > Quantity::zero())
                             && program.targets.is_empty() => {
                         if let DelayedEvent::NextUpkeep { of } = event
@@ -1613,7 +1654,7 @@ impl Walk<'_, '_> {
                         }
                         self.resolution_trigger_child(program, child)?;
                     }
-                    (DelayedEvent::NextEndStep, Node::Do(Verb::CreateTokens { .. }))
+                    (DelayedEvent::NextEndStep, None, Node::Do(Verb::CreateTokens { .. }))
                         if program.targets.is_empty() => self.resolution_trigger_child(program, child)?,
                     _ => return unaudited("delayed trigger event and body"),
                 }
@@ -1730,25 +1771,25 @@ impl Walk<'_, '_> {
                 to: Destination::OwnerLibraryShuffled,
                 ..
             } => unaudited("library shuffle movement needs a top-level instruction"),
+            Verb::Move {
+                to: Destination::BattlefieldWithEffects { .. },
+                ..
+            } => unaudited("entry effects require a direct instruction"),
             // These executors authenticate against top-level instructions
             // after the temporary leaf program has been removed.
             Verb::CreateTokens { .. }
             | Verb::ModifyUntil { .. }
             | Verb::RestrictCombat { .. }
-            | Verb::PreventDamage { .. }
+            | Verb::InstallReplacement { .. }
             | Verb::GainControl { .. }
             | Verb::SetCharacteristics { .. }
             | Verb::AdditionalLandPlays { .. } => {
                 unaudited("nested leaf needs persistent provenance")
             }
-            Verb::Fight { .. }
-            | Verb::Populate { .. }
-            | Verb::Proliferate { .. }
-            | Verb::GiveCounters { .. } => {
+            Verb::Fight { .. } | Verb::GiveCounters { .. } => {
                 unaudited("keyword action needs a top-level instruction")
             }
             Verb::Counter { .. } => unaudited("counter requires a direct instruction or payment"),
-            Verb::Regenerate { .. } => unaudited("regeneration needs persistent provenance"),
             Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
             // The completed reorder is validated against its own fixed
             // amount at the resolving instruction's cursor.
@@ -1886,14 +1927,11 @@ impl Walk<'_, '_> {
             Verb::Move { .. } if verb.is_evaluated() => self.audit_evaluated(verb),
             Verb::GiveCounters { player, amount, .. } => self.audit_player_counters(player, amount),
             Verb::Fight { first, second } => self.audit_fight(first, second),
-            Verb::Populate { player } => Self::audit_keyword_player(player, Cell::Populate),
-            Verb::Proliferate { player } => Self::audit_keyword_player(player, Cell::Proliferate),
             Verb::Destroy {
                 what,
                 regeneration_forbidden,
             } => self.audit_destroy(what, *regeneration_forbidden),
             Verb::Counter { what } => self.audit_counter(what),
-            Verb::Regenerate { what } => self.audit_regenerate(what),
             Verb::Move { what, to } => self.audit_move(what, to),
             Verb::Tap { what } => self.audit_tap(what),
             Verb::Untap { what } => self.audit_untap(what),
@@ -1936,9 +1974,17 @@ impl Walk<'_, '_> {
                 restriction,
                 until,
             } => self.audit_combat_prohibition(affects, *restriction, *until),
-            Verb::PreventDamage { prevention, until } => {
-                self.audit_resolved_prevention(prevention, *until)
-            }
+            Verb::InstallReplacement { rule, until } => match rule {
+                ReplacementRule::Damage { prevention } => {
+                    self.audit_resolved_prevention(prevention, *until)
+                }
+                ReplacementRule::Destruction { what } if *until == Until::EndOfTurn => {
+                    self.audit_regenerate(what)
+                }
+                ReplacementRule::Destruction { .. } => {
+                    unaudited("destruction replacement duration")
+                }
+            },
             Verb::Search { player, search } => self.audit_search(player, search),
             Verb::Shuffle { player } => self.audit_shuffle(player),
             Verb::ReorderLibraryTop { player, amount } => {
@@ -1958,10 +2004,18 @@ impl Walk<'_, '_> {
                 }
                 self.audit_look(player, amount, Cell::LookChooseHand)
             }
-            Verb::Scry { player, amount } => self.audit_look(player, amount, Cell::ScryController),
-            Verb::Surveil { player, amount } => {
-                self.audit_look(player, amount, Cell::SurveilController)
-            }
+            Verb::PartitionLibraryTop {
+                player,
+                amount,
+                destination,
+            } => self.audit_look(
+                player,
+                amount,
+                match destination {
+                    LibraryPartitionDestination::Bottom => Cell::ScryController,
+                    LibraryPartitionDestination::Graveyard => Cell::SurveilController,
+                },
+            ),
             Verb::Attach {
                 what: Ref::Source,
                 to: Ref::Target { slot: 0 },
@@ -2100,18 +2154,15 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         Verb::Fight { .. } => {
             out.extend([Capability::FightV1, Capability::NoncombatDamageV1]);
         }
-        Verb::Populate { .. } => {
-            out.insert(Capability::PopulateV1);
-        }
-        Verb::Proliferate { .. } => {
-            out.insert(Capability::ProliferateV1);
-        }
         Verb::Damage { to, amount, .. } => damage::capabilities(to, amount, out),
         Verb::Destroy { what, .. } => destroy::capabilities(what, out),
         Verb::Counter { .. } => {
             out.insert(Capability::CounterStackObjectV1);
         }
-        Verb::Regenerate { .. } => {
+        Verb::InstallReplacement {
+            rule: ReplacementRule::Destruction { .. },
+            ..
+        } => {
             out.insert(Capability::RegenerationShieldV1);
         }
         Verb::Move { what, to } => move_zone::capabilities(what, to, out),
@@ -2142,7 +2193,10 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         Verb::RestrictCombat { .. } => {
             out.insert(Capability::TemporaryCombatProhibitionV1);
         }
-        Verb::PreventDamage { prevention, .. } => modify::prevention_capabilities(prevention, out),
+        Verb::InstallReplacement {
+            rule: ReplacementRule::Damage { prevention },
+            ..
+        } => modify::prevention_capabilities(prevention, out),
         Verb::Mill { amount, .. } => {
             out.insert(if amount.is_announced_x() {
                 Capability::AnnouncedXEffectsV1
@@ -2198,8 +2252,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         Verb::LookChooseHand { .. } => {
             out.insert(Capability::PrivateLibrarySelectionV1);
         }
-        Verb::Scry { .. }
-        | Verb::Surveil { .. }
+        Verb::PartitionLibraryTop { .. }
         | Verb::AddMana { .. }
         | Verb::AdditionalLandPlays { .. }
         | Verb::Search { .. }
@@ -2231,13 +2284,21 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
     if matches!(node, Node::RemoveTargets { .. }) {
         out.insert(Capability::TargetGroupRemovalV1);
     }
-    if matches!(node, Node::ChooseObject { .. }) {
-        out.insert(Capability::ResolutionObjectChoiceV1);
+    if let Node::ChooseSubjects { action, .. } = node {
+        out.insert(subject_choice_capability(*action));
     }
     if node.uses_continuation() {
         out.insert(Capability::KernelControlV1);
     }
     out
+}
+
+fn subject_choice_capability(action: SubjectChoiceAction) -> Capability {
+    match action {
+        SubjectChoiceAction::ReturnToOwnerHand => Capability::ResolutionObjectChoiceV1,
+        SubjectChoiceAction::CopyToken => Capability::PopulateV1,
+        SubjectChoiceAction::AddExistingCounters { .. } => Capability::ProliferateV1,
+    }
 }
 
 /// Calls `visit` for every verb of a node, in written order.
@@ -2267,7 +2328,7 @@ pub fn visit_verbs<'a>(node: &'a Node, visit: &mut impl FnMut(&'a Verb)) {
         | Node::RevealTop { body, .. } => visit_verbs(body, visit),
         Node::Delayed { .. }
         | Node::Reflexive { .. }
-        | Node::ChooseObject { .. }
+        | Node::ChooseSubjects { .. }
         | Node::TapTargets { .. }
         | Node::SacrificeForTappedReturn { .. }
         | Node::RemoveTargets { .. } => {}

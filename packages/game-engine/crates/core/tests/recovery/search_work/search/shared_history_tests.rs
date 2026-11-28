@@ -30,9 +30,10 @@ fn root() -> Game {
         let response = match &r {
             Decision {
                 player,
-                reason: Reason::Mulligan {
-                    mulligans_taken, ..
-                },
+                reason:
+                    Reason::OpeningHand {
+                        mulligans_taken, ..
+                    },
                 ..
             } => r.select(Candidate::Flag {
                 flag: if player.0 == 0 && *mulligans_taken < 2 {

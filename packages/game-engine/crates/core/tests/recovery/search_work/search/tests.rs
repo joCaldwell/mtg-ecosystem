@@ -30,9 +30,10 @@ fn root(takes: u8) -> Game {
         let response = match &request {
             Decision {
                 player,
-                reason: Reason::Mulligan {
-                    mulligans_taken, ..
-                },
+                reason:
+                    Reason::OpeningHand {
+                        mulligans_taken, ..
+                    },
                 ..
             } => request.select(Candidate::Flag {
                 flag: if player.0 == 0 && *mulligans_taken < takes {
@@ -554,7 +555,7 @@ fn search_admission_uses_flags_and_retains_the_catalog_pin() {
             }
             let response = match &r {
                 Decision {
-                    reason: Reason::Mulligan { .. },
+                    reason: Reason::OpeningHand { .. },
                     ..
                 } => r.select(Candidate::Flag { flag: Flag::Keep }),
                 found @ Decision {

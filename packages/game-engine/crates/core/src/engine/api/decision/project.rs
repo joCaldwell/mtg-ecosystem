@@ -81,16 +81,14 @@ impl RulesTxn {
                 subject: subject.and_then(|o| object(o).ok()),
             },
             Reason::AttackDestination => Reason::AttackDestination,
-            #[allow(deprecated)]
-            Reason::MyriadDefender => Reason::MyriadDefender,
             Reason::DamageEffect { recipient } => Reason::DamageEffect {
                 recipient: self.player_entity(viewer, recipient)?,
             },
             Reason::OrderTriggers => Reason::OrderTriggers,
-            Reason::Mulligan {
+            Reason::OpeningHand {
                 mulligans_taken,
                 bottom_if_mulligan,
-            } => Reason::Mulligan {
+            } => Reason::OpeningHand {
                 mulligans_taken,
                 bottom_if_mulligan,
             },
@@ -111,7 +109,7 @@ impl RulesTxn {
             },
             Reason::AdditionalCosts => Reason::AdditionalCosts,
             Reason::ChooseModes => Reason::ChooseModes,
-            Reason::HybridCost => Reason::HybridCost,
+            Reason::ManaCostChoices => Reason::ManaCostChoices,
             Reason::ManaAbility { source } => Reason::ManaAbility {
                 source: object(source)?,
             },
@@ -126,14 +124,12 @@ impl RulesTxn {
             Reason::SearchSplitBattlefield => Reason::SearchSplitBattlefield,
             Reason::LookChooseHand => Reason::LookChooseHand,
             Reason::ResolveCardChoice => Reason::ResolveCardChoice,
-            Reason::ScryBottom => Reason::ScryBottom,
-            Reason::SurveilGraveyard => Reason::SurveilGraveyard,
+            Reason::LibraryPartition { destination } => Reason::LibraryPartition { destination },
             Reason::OrderLibraryTop => Reason::OrderLibraryTop,
             Reason::OrderLibraryBottom => Reason::OrderLibraryBottom,
-            Reason::Populate => Reason::Populate,
-            Reason::Proliferate => Reason::Proliferate,
             Reason::EntryAttachment => Reason::EntryAttachment,
             Reason::ResolveObjectChoice => Reason::ResolveObjectChoice,
+            Reason::ResolveEntityChoice => Reason::ResolveEntityChoice,
             Reason::ChooseCreatureType => Reason::ChooseCreatureType,
         })
     }

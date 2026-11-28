@@ -100,7 +100,7 @@ export function foundationsPolicy(observation: Observation, viewer: number): Ans
   const index = request.candidates.findIndex(candidate =>
     (request.reason.reason === 'priority' && candidate.candidate === 'action' && candidate.action.action === 'pass')
     || (candidate.candidate === 'flag' && ((request.reason.reason === 'commander_return' && candidate.flag === 'command_zone')
-      || (request.reason.reason === 'mulligan' && candidate.flag === 'keep'))));
+      || (request.reason.reason === 'opening_hand' && candidate.flag === 'keep'))));
   if (index < 0 || !shape.slots[0]?.allowed.includes(index)) throw new ConsumerFailure('unexpected_request');
   return {answer:'pick', picks:[[index]]};
 }

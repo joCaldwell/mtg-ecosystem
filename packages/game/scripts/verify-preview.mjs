@@ -27,6 +27,6 @@ export async function verifyPreviewFixtures(directory = fixtureDirectory) {
   const producer = JSON.parse(verified.get('producer-artifacts.json'));
   const resume = capture.resume;
   if (resume.catalog_sha256 !== pins.catalog_sha256 || presentation.catalog_sha256 !== pins.catalog_sha256 || producer.catalog_sha256 !== pins.catalog_sha256 || producer.protocol_schema_sha256 !== pins.protocol_schema_sha256 || producer.producer_sha256 !== pins.producer_sha256) throw new Error('Preview catalog/source binding mismatch');
-  if (resume.viewer !== 0 || resume.state.status !== 'available' || resume.state.observation.view.viewer !== resume.viewer || resume.state.observation.decision?.player !== resume.viewer || resume.state.observation.decision?.reason.reason !== 'mulligan') throw new Error('Preview capture/viewer binding mismatch');
+  if (resume.viewer !== 0 || resume.state.status !== 'available' || resume.state.observation.view.viewer !== resume.viewer || resume.state.observation.decision?.player !== resume.viewer || resume.state.observation.decision?.reason.reason !== 'opening_hand') throw new Error('Preview capture/viewer binding mismatch');
   return { files: verified.size, captureSource: pins.native_source, catalogSha256: pins.catalog_sha256 };
 }

@@ -1466,6 +1466,32 @@ impl RulesTxn {
             .object)
     }
 
+    fn instruction_replacement(
+        &self,
+        frame: &Resolving,
+        rule: &mtg_contracts::kir::ReplacementRule,
+    ) -> Result<Option<ResolvedEffectKind>, String> {
+        use mtg_contracts::kir::ReplacementRule;
+        match rule {
+            ReplacementRule::Damage { prevention } => self.prevention_kind(frame, prevention),
+            ReplacementRule::Destruction { what } => Ok(self
+                .regeneration_target(frame, what)?
+                .map(|target| ResolvedEffectKind::RegenerationShield { target })),
+        }
+    }
+
+    pub(super) fn install_replacement(
+        &mut self,
+        frame: Resolving,
+        rule: &mtg_contracts::kir::ReplacementRule,
+        source_block: u32,
+    ) -> Result<(), String> {
+        match self.instruction_replacement(&frame, rule)? {
+            Some(kind) => self.commit_resolved_effect(frame, kind, source_block),
+            None => self.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
+        }
+    }
+
     pub(super) fn commit_resolved_effect(
         &mut self,
         frame: Resolving,
@@ -2093,11 +2119,12 @@ impl RulesTxn {
                     .ok_or("effect instruction absent")?;
                 let valid = match (instruction, &effect.kind) {
                     (
-                        kernel!(Regenerate { what } @ source_block),
-                        ResolvedEffectKind::RegenerationShield { target },
+                        kernel!(InstallReplacement { rule, until: Until::EndOfTurn } @ source_block),
+                        kind @ (ResolvedEffectKind::RegenerationShield { .. }
+                        | ResolvedEffectKind::PreventDamage { .. }),
                     ) => {
                         *source_block == effect.origin.source_block
-                            && self.regeneration_target(frame, what)? == Some(*target)
+                            && self.instruction_replacement(frame, rule)?.as_ref() == Some(kind)
                     }
                     (
                         Instruction::Kernel {
@@ -2133,13 +2160,6 @@ impl RulesTxn {
                                 .combat_prohibition_kind(frame, affects, *restriction)?
                                 .as_ref()
                                 == Some(kind)
-                    }
-                    (
-                        kernel!(PreventDamage { prevention, until: Until::EndOfTurn } @ source_block),
-                        kind @ ResolvedEffectKind::PreventDamage { .. },
-                    ) => {
-                        *source_block == effect.origin.source_block
-                            && self.prevention_kind(frame, prevention)?.as_ref() == Some(kind)
                     }
                     _ => false,
                 };
@@ -2443,7 +2463,7 @@ impl RulesTxn {
             for instruction in instructions {
                 bound |= match (instruction, &e.kind) {
                     (
-                        kernel!(Regenerate { what } @ source_block),
+                        kernel!(InstallReplacement { rule: mtg_contracts::kir::ReplacementRule::Destruction { what }, until: Until::EndOfTurn } @ source_block),
                         ResolvedEffectKind::RegenerationShield { target },
                     ) => {
                         *source_block == e.origin.source_block
@@ -2547,7 +2567,7 @@ impl RulesTxn {
                             })
                     }
                     (
-                        kernel!(PreventDamage { prevention, until: Until::EndOfTurn } @ source_block),
+                        kernel!(InstallReplacement { rule: mtg_contracts::kir::ReplacementRule::Damage { prevention }, until: Until::EndOfTurn } @ source_block),
                         kind @ ResolvedEffectKind::PreventDamage {
                             kind: saved_kind,
                             to,
@@ -3794,12 +3814,8 @@ impl RulesTxn {
                                                     keyword: *keyword,
                                                 }
                                         })
-                                        // CR 702.84a: unearth grants haste.
-                                        || (*keyword == KeywordAbility::Haste
-                                            && (d.source.unearthed
-                                                // CR 702.109a: so does dash.
-                                                || d.source.dashed
-                                                )))))
+                                        // CR 702.84a, 702.109a: haste granted at entry.
+                                        || (*keyword == KeywordAbility::Haste && d.source.entry_haste))))
                     });
             if !keywords_valid {
                 return Err(

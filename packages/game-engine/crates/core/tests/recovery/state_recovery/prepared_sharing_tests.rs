@@ -183,12 +183,12 @@ fn prepared_arc_frozen_payment_journal_matches_owned_oracle_at_every_budget_boun
 fn setup_and_empty_combat_policy(r: &Decision<Rules>) -> Answer {
     match r.clone() {
         found @ Decision {
-            reason: Reason::Mulligan { .. },
+            reason: Reason::OpeningHand { .. },
             ..
         } => {
             let player = found.player;
             let mulligans_taken = match &found.reason {
-                Reason::Mulligan {
+                Reason::OpeningHand {
                     mulligans_taken, ..
                 } => mulligans_taken,
                 _ => unreachable!(),

@@ -95,9 +95,10 @@ fn root(
         let (player, r) = request(&g);
         let response = match r.clone() {
             Decision {
-                reason: Reason::Mulligan {
-                    mulligans_taken, ..
-                },
+                reason:
+                    Reason::OpeningHand {
+                        mulligans_taken, ..
+                    },
                 ..
             } => r.select(Candidate::Flag {
                 flag: if mulligans_taken < mulligans[player.0 as usize] {
@@ -631,7 +632,7 @@ fn paid_bottom() -> (Game, ObjectHandle, ObjectHandle) {
             let response = match r.clone() {
                 Decision {
                     reason:
-                        Reason::Mulligan {
+                        Reason::OpeningHand {
                             mulligans_taken, ..
                         },
                     ..
@@ -687,9 +688,10 @@ fn opening_to_main(g: &mut Game, final_takes: u8) {
         let (player, r) = request(g);
         let response = match r.clone() {
             Decision {
-                reason: Reason::Mulligan {
-                    mulligans_taken, ..
-                },
+                reason:
+                    Reason::OpeningHand {
+                        mulligans_taken, ..
+                    },
                 ..
             } => r.select(Candidate::Flag {
                 flag: if player == PlayerId(0) && mulligans_taken < final_takes {

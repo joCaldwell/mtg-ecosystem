@@ -1226,7 +1226,7 @@ impl RulesTxn {
                 }
             }
             Node::Delayed { .. }
-            | Node::ChooseObject { .. }
+            | Node::ChooseSubjects { .. }
             | Node::TapTargets { .. }
             | Node::SacrificeForTappedReturn { .. }
             | Node::RemoveTargets { .. } => {

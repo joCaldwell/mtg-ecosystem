@@ -825,9 +825,9 @@ export type Node =
       };
     }
   | {
-      choose_object: {
-        action: ObjectChoiceAction;
-        from: SetExpr;
+      choose_subjects: {
+        action: SubjectChoiceAction;
+        from: ChoiceSubjects;
       };
     }
   | {
@@ -865,6 +865,11 @@ export type Node =
     }
   | {
       delayed: {
+        /**
+         * Index of a preceding instruction whose actual move supplies the
+         * captured incarnation (CR 400.7, 603.7c).
+         */
+        capture_from?: number | null;
         event: DelayedEvent;
         program: SpellProgram;
       };
@@ -876,7 +881,6 @@ export type Node =
       };
     };
 /**
- * One game action. A verb acts on every member of its operands as one
  * simultaneous event unless its rule says otherwise (CR 608.2c, 101.4).
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
@@ -902,14 +906,6 @@ export type Verb =
       first: Ref;
       second: Ref;
       verb: "fight";
-    }
-  | {
-      player: PlayerExpr;
-      verb: "populate";
-    }
-  | {
-      player: PlayerExpr;
-      verb: "proliferate";
     }
   | {
       amount: Amount;
@@ -951,8 +947,10 @@ export type Verb =
       verb: "put_counters";
     }
   | {
+      amount: ExactQuantity;
+      counter: CounterKind;
       from: Ref;
-      verb: "remove_lore_counter";
+      verb: "remove_counters";
     }
   | {
       controller: PlayerExpr;
@@ -1039,9 +1037,9 @@ export type Verb =
       verb: "restrict_combat";
     }
   | {
-      prevention: ResolvedPrevention;
+      rule: ReplacementRule;
       until: Until;
-      verb: "prevent_damage";
+      verb: "install_replacement";
     }
   | {
       verb: "return_captured_exile";
@@ -1067,7 +1065,8 @@ export type Verb =
       what: SetExpr;
     }
   | {
-      verb: "transform";
+      change: FaceChange;
+      verb: "change_face";
       what: Ref;
     }
   | {
@@ -1088,21 +1087,13 @@ export type Verb =
     }
   | {
       amount: Amount;
+      destination: LibraryPartitionDestination;
       player: PlayerExpr;
-      verb: "scry";
-    }
-  | {
-      amount: Amount;
-      player: PlayerExpr;
-      verb: "surveil";
+      verb: "partition_library_top";
     }
   | {
       player: PlayerExpr;
       verb: "shuffle";
-    }
-  | {
-      verb: "regenerate";
-      what: SetExpr;
     }
   | {
       id: BuiltinId;
@@ -1161,6 +1152,11 @@ export type Destination =
       controller: PlayerExpr;
       tapped?: boolean;
       to: "battlefield";
+    }
+  | {
+      exile_on_leave: boolean;
+      haste: boolean;
+      to: "battlefield_with_effects";
     };
 /**
  * Player counters for poison and energy (CR 107.14, 122.1f, 704.5c).
@@ -1509,6 +1505,22 @@ export type CombatRequirement =
     }
   | "attack_as_though_no_defender";
 /**
+ * One game action. A verb acts on every member of its operands as one
+ * A replacement effect installed by a resolving instruction.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ReplacementRule".
+ */
+export type ReplacementRule =
+  | {
+      event: "damage";
+      prevention: ResolvedPrevention;
+    }
+  | {
+      event: "destruction";
+      what: SetExpr;
+    };
+/**
  * CR 609.7a, 611.2c: the sources whose damage a resolved prevention
  * prevents. `One` is an announced object, bound at resolution; `Matching`
  * is read from the damage source when the damage would be dealt, since
@@ -1576,9 +1588,6 @@ export type DelayedEvent =
   | {
       at: "next_upkeep";
       of: PlayerExpr;
-    }
-  | {
-      at: "next_end_step_after_unearth";
     }
   | {
       at: "event";
@@ -1781,12 +1790,22 @@ export type BeginningStep =
  */
 export type Permission = "play" | "cast" | "cast_without_paying_mana_cost";
 /**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "FaceChange".
+ */
+export type FaceChange = "other_printed_face" | "reveal_front";
+/**
  * A designation a player or object carries (CR 700.6, 725, 726).
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "Designation".
  */
 export type Designation = "monarch" | "initiative" | "city_blessing" | "monstrous" | "renowned";
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "LibraryPartitionDestination".
+ */
+export type LibraryPartitionDestination = "bottom" | "graveyard";
 /**
  * A whole reviewed procedure the algebra does not decompose. Each id names
  * one Comprehensive Rules keyword action, never a card.
@@ -1809,12 +1828,36 @@ export type Domain =
       set: SetExpr;
     };
 /**
- * The instruction performed on a single public object selected at resolution.
+ * The instruction performed on the selected subjects.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ObjectChoiceAction".
+ * via the `definition` "SubjectChoiceAction".
  */
-export type ObjectChoiceAction = "return_to_owner_hand";
+export type SubjectChoiceAction =
+  | {
+      action: "return_to_owner_hand";
+    }
+  | {
+      action: "copy_token";
+    }
+  | {
+      action: "add_existing_counters";
+      amount: number;
+    };
+/**
+ * A public domain for a resolution choice.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ChoiceSubjects".
+ */
+export type ChoiceSubjects =
+  | {
+      domain: "objects";
+      set: SetExpr;
+    }
+  | {
+      domain: "counter_holders";
+    };
 /**
  * CR 601.2b-c: the sole occurrence's cardinality at announcement.
  *

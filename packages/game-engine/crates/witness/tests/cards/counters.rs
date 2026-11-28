@@ -255,7 +255,7 @@ fn contagion_clasp_proliferates_minus_one_counters() {
         },
     );
     Driver::pay(&mut g, &[4, 5, 6, 7]);
-    let d = expect(&mut g, 0, &Reason::Proliferate);
+    let d = expect(&mut g, 0, &Reason::ResolveEntityChoice);
     assert_eq!(d.candidates, vec![Candidate::Object { object: dreadmaw }]);
     answer(&mut g, &d, &[Candidate::Object { object: dreadmaw }]);
     settle(&mut g);
@@ -302,7 +302,7 @@ fn scar_annihilates_with_plus_one_counters_and_bounds_their_removal_cost() {
     let d = Driver::request(&mut g, u64::MAX);
     assert_eq!((d.player, &d.reason), (PlayerId(1), &Reason::Priority));
     Driver::cast(&mut g, CardId(4));
-    let d = expect(&mut g, 1, &Reason::HybridCost);
+    let d = expect(&mut g, 1, &Reason::ManaCostChoices);
     answer(
         &mut g,
         &d,
@@ -687,7 +687,7 @@ fn grim_affliction_proliferates_both_kinds_on_one_permanent() {
     let d = targets(&mut g, 0);
     answer(&mut g, &d, &[Candidate::Object { object: feeder }]);
     Driver::pay(&mut g, &[5, 6, 7]);
-    let d = expect(&mut g, 0, &Reason::Proliferate);
+    let d = expect(&mut g, 0, &Reason::ResolveEntityChoice);
     let before = g.trace().records.len();
     answer(&mut g, &d, &[Candidate::Object { object: feeder }]);
     settle(&mut g);

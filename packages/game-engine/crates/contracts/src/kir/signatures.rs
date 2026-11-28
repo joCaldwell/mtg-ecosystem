@@ -611,7 +611,7 @@ impl Verb {
                 what: SetExpr::One {
                     object: Ref::Source,
                 },
-                to: Destination::OwnerLibraryShuffled,
+                to: Destination::OwnerLibraryShuffled | Destination::BattlefieldWithEffects { .. },
             } => None,
             Self::Move { what, to } => Some((&MOVE, Evaluated::Move { what, to })),
             Self::Discard {

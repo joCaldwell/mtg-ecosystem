@@ -251,16 +251,18 @@ impl RulesTxn {
         } else {
             None
         };
-        let unearth = prior.unearthed
+        let exile_on_leave = prior.exile_on_leave
             && !matches!(
                 destination,
                 Zone::Battlefield | Zone::Exile | Zone::Command { .. }
             );
-        Ok((unearth || effect.is_some()).then_some(ZoneRedirect {
-            proposed_destination: destination,
-            destination: Zone::Exile,
-            effect,
-        }))
+        Ok(
+            (exile_on_leave || effect.is_some()).then_some(ZoneRedirect {
+                proposed_destination: destination,
+                destination: Zone::Exile,
+                effect,
+            }),
+        )
     }
 
     pub(super) fn complete_zone_change_group(

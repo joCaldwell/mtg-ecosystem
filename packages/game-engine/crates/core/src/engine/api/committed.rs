@@ -35,7 +35,7 @@ pub struct EventFacts {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replacement: Option<EffectId>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub defender: Option<MyriadDefender>,
+    pub defender: Option<AttackDefender>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tapped: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -91,7 +91,7 @@ pub struct TokenCreation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<ObjectId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attacking: Vec<Option<MyriadDefender>>,
+    pub attacking: Vec<Option<AttackDefender>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub predefined: Option<mtg_contracts::PredefinedToken>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

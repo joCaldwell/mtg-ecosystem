@@ -141,12 +141,12 @@ pub struct ObjectBefore {
     /// CR 702.30a: `Object::control_upkeeps` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_upkeeps: Option<u64>,
-    /// CR 702.84a: `Object::unearthed` as last known.
+    /// CR 702.84a: `Object::exile_on_leave` as last known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub unearthed: bool,
-    /// CR 702.109a: `Object::spell_completion_haste` as last known.
+    pub exile_on_leave: bool,
+    /// CR 702.109a: `Object::entry_haste` as last known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub dashed: bool,
+    pub entry_haste: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<KeywordAbility>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -216,8 +216,8 @@ impl ObjectBefore {
             battlefield_entry_turn,
             battlefield_entry_timestamp,
             control_upkeeps,
-            unearthed,
-            dashed,
+            exile_on_leave,
+            entry_haste,
             // Derived from the definition and layers, not stored on `Object`.
             keywords: _,
             deathtouch_damage,
@@ -261,8 +261,8 @@ impl ObjectBefore {
             face_down,
             marked_damage,
             deathtouch_damage,
-            unearthed,
-            spell_completion_haste: dashed,
+            exile_on_leave,
+            entry_haste,
             attack_ready,
             id: object,
             controller,
@@ -455,6 +455,7 @@ enum BatchAuthority<'a> {
         entries: &'a [(ObjectId, EntryOverride)],
         land: Option<(ObjectId, PlayerId, CardFace)>,
         resolving_spell: Option<(ObjectId, StackId)>,
+        entry_effects: Option<(ObjectId, battlefield_entry::EntryEffects)>,
     },
 }
 impl BatchAuthority<'_> {
@@ -465,6 +466,16 @@ impl BatchAuthority<'_> {
                 ..
             } if source == entrant => Some(stack),
             _ => None,
+        }
+    }
+
+    fn entry_effects(self, entrant: ObjectId) -> battlefield_entry::EntryEffects {
+        match self {
+            Self::BattlefieldEntry {
+                entry_effects: Some((source, effects)),
+                ..
+            } if source == entrant => effects,
+            _ => Default::default(),
         }
     }
 
@@ -504,7 +515,10 @@ fn changes_control_inputs(event: &ProposedEvent) -> bool {
             | ProposedEvent::PhaseOutTarget { .. }
             | ProposedEvent::Move { .. }
             | ProposedEvent::EnterTapped { .. }
-            | ProposedEvent::Surveil { .. }
+            | ProposedEvent::PartitionLibraryTop {
+                destination: mtg_contracts::kir::LibraryPartitionDestination::Graveyard,
+                ..
+            }
             | ProposedEvent::DestroyPermanent { .. }
             | ProposedEvent::DestroyCreature { .. }
             | ProposedEvent::StateBasedGraveyard { .. }
@@ -569,13 +583,17 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
         }
         ProposedEvent::ReorderLibraryTop { player, looked, .. }
         | ProposedEvent::PutLibraryPrefixOnBottom { player, looked, .. }
-        | ProposedEvent::Scry { player, looked, .. }
-        | ProposedEvent::Surveil { player, looked, .. } => {
+        | ProposedEvent::PartitionLibraryTop { player, looked, .. } => {
             let mut read = BTreeSet::from([FactKey::Libraries, FactKey::Life(*player)]);
             read.extend(looked.iter().map(|o| FactKey::Object(o.card)));
             let mut write = BTreeSet::from([FactKey::Libraries]);
-            if let ProposedEvent::Surveil { graveyard, .. } = event {
-                write.extend(graveyard.iter().map(|o| FactKey::Object(o.card)));
+            if let ProposedEvent::PartitionLibraryTop {
+                destination: mtg_contracts::kir::LibraryPartitionDestination::Graveyard,
+                selected,
+                ..
+            } = event
+            {
+                write.extend(selected.iter().map(|o| FactKey::Object(o.card)));
             }
             (read, write)
         }
@@ -1083,8 +1101,7 @@ impl RulesTxn {
                 }
                 ProposedEvent::ReorderLibraryTop { player, looked, .. }
                 | ProposedEvent::PutLibraryPrefixOnBottom { player, looked, .. }
-                | ProposedEvent::Scry { player, looked, .. }
-                | ProposedEvent::Surveil { player, looked, .. } => {
+                | ProposedEvent::PartitionLibraryTop { player, looked, .. } => {
                     libraries.insert(*player);
                     players.insert(*player);
                     objects.extend(looked.iter().copied());
@@ -1674,7 +1691,7 @@ impl RulesTxn {
             let (
                 Frame::ResolutionChoice {
                     frame,
-                    choice: ResolutionChoice::Populate,
+                    choice: ResolutionChoice::Subjects {},
                 },
                 [
                     ProposedEvent::CreateTokenCopy {
@@ -1683,21 +1700,18 @@ impl RulesTxn {
                 ],
             ) = (&self.state.rules.frame, events.as_slice())
             else {
-                return Err("copy creation needs a resolving populate choice".into());
+                return Err("copy creation requires a resolving subject choice".into());
             };
             let entry = self.entry(frame.stack_id)?;
-            let Some(instruction @ kernel!(Populate { .. })) = self
-                .program_for(entry)?
-                .instructions
-                .get(frame.cursor as usize)
-            else {
-                return Err("copy creation outside populate instruction".into());
-            };
+            let (_, action, block) = self.subject_choice_spec(frame)?;
+            if action != mtg_contracts::kir::SubjectChoiceAction::CopyToken {
+                return Err("copy creation requires a token copy action".into());
+            }
             if *controller != entry.controller
                 || *source != entry.source
-                || cause != self.instruction_cause(frame, instruction.source_block())?
+                || cause != self.instruction_cause(frame, block)?
             {
-                return Err("unbound populate token event".into());
+                return Err("unbound token copy event".into());
             }
         }
 
@@ -1729,6 +1743,50 @@ impl RulesTxn {
             }
             _ => None,
         };
+        // CR 400.7, 611.2c, 614.1a: only the move that creates the
+        // antecedent's successor may give that incarnation entry effects.
+        let entry_effects = if let (
+            Frame::Resolve { frame },
+            [
+                ProposedEvent::Move {
+                    object,
+                    destination: Zone::Battlefield,
+                },
+            ],
+        ) = (&self.state.rules.frame, events.as_slice())
+        {
+            use mtg_contracts::kir::{Destination, Ref, SetExpr};
+            let entry = self.entry(frame.stack_id)?;
+            match self
+                .program_for(entry)?
+                .instructions
+                .get(frame.cursor as usize)
+            {
+                Some(
+                    kernel!(Move {
+                    what: SetExpr::One { object: Ref::Source },
+                    to: Destination::BattlefieldWithEffects { haste, exile_on_leave },
+                } @ block),
+                ) if entry.source == *object
+                    && cause == self.instruction_cause(frame, *block)?
+                    && self.current(*object)?.zone
+                        == (Zone::Graveyard {
+                            owner: entry.controller,
+                        }) =>
+                {
+                    Some((
+                        *object,
+                        battlefield_entry::EntryEffects {
+                            haste: *haste,
+                            exile_on_leave: *exile_on_leave,
+                        },
+                    ))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         let authority = if counter_cost {
             let (BatchCause::AbilityActivation { source, .. }
             | BatchCause::ManaActivation { source, .. }) = cause
@@ -1746,11 +1804,16 @@ impl RulesTxn {
                 return Err("counter cost must pay once from the activating source".into());
             }
             BatchAuthority::PayCounters
-        } else if !entry_override.is_empty() || land.is_some() || resolving_spell.is_some() {
+        } else if !entry_override.is_empty()
+            || land.is_some()
+            || resolving_spell.is_some()
+            || entry_effects.is_some()
+        {
             BatchAuthority::BattlefieldEntry {
                 entries: entry_override,
                 land,
                 resolving_spell,
+                entry_effects,
             }
         } else if cause == BatchCause::PrecombatMainLore {
             if self.main_phase_lore_group()?.as_ref() != Some(&group) {
@@ -2264,7 +2327,7 @@ impl RulesTxn {
             // CR 702.109a: a paid alternative cost can grant haste to the
             // entrant before its characteristics are read on the battlefield.
             if let Some(spell) = modifiers.resolving_spell {
-                entering.spell_completion_haste = prior
+                entering.entry_haste = prior
                     .paid_permanent_completion(prior.entry(spell)?)?
                     .is_some_and(|completion| completion.grant_haste);
             }
@@ -2418,18 +2481,15 @@ impl RulesTxn {
                 bottom,
                 random,
             } => self.apply_library_prefix_to_bottom(*player, looked, bottom, *random)?,
-            ProposedEvent::Scry {
+            ProposedEvent::PartitionLibraryTop {
                 player,
                 looked,
                 top,
-                bottom,
-            } => self.apply_scry(*player, looked, top, bottom)?,
-            ProposedEvent::Surveil {
-                player,
-                looked,
-                top,
-                graveyard,
-            } => self.apply_surveil(*player, looked, top, graveyard, before)?,
+                selected,
+                destination,
+            } => {
+                self.apply_library_partition(*player, looked, top, selected, *destination, before)?
+            }
             ProposedEvent::ShuffleLibrary { player } => {
                 self.apply_library_shuffle(*player, None)?
             }
@@ -2497,6 +2557,7 @@ impl RulesTxn {
                         accepted: entry.accepted,
                         attached_to: Some(*target),
                         resolving_spell: authority.resolving_spell(*object),
+                        ..Default::default()
                     },
                 )?;
                 if movement.destination != Zone::Battlefield {
@@ -3693,6 +3754,7 @@ impl RulesTxn {
                         tapped: entry.tapped,
                         accepted: entry.accepted,
                         resolving_spell: authority.resolving_spell(*object),
+                        effects: authority.entry_effects(*object),
                         ..Default::default()
                     },
                 )?)

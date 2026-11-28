@@ -80,7 +80,7 @@ pub fn choose(
             d.pick_one(&Candidate::Action{action})?
         }
         (Reason::CommanderReturn{..},_)=>crate::policy::flag(d,Flag::CommandZone)?,
-        (Reason::Mulligan{..},_)=>crate::policy::flag(d,Flag::Keep)?,
+        (Reason::OpeningHand{..},_)=>crate::policy::flag(d,Flag::Keep)?,
         (_,Shape::Pay{cost,pool,step:PayStep::Spend})=>crate::mana_spend::pool_spend_answer(cost,pool).ok_or("cannot spend rollout cost")?,
         (_,Shape::Pay{cost,pool,step:PayStep::Produce{..}})=>{
             if search_candidates::spend(cost,&pool.available()).is_none() && let Some((sources,_))=search_candidates::funding(catalog,observation,cost) && let Some(object)=sources.first() {

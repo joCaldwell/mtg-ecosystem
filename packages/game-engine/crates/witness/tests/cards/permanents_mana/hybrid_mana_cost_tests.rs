@@ -101,7 +101,7 @@ fn announce(g: &mut Game, payment: HybridPayment) {
         },
     );
     let d = Driver::request(g, u64::MAX);
-    assert_eq!(d.reason, Reason::HybridCost);
+    assert_eq!(d.reason, Reason::ManaCostChoices);
     assert_eq!(
         d.candidates,
         [
@@ -110,7 +110,7 @@ fn announce(g: &mut Game, payment: HybridPayment) {
         ]
     );
     checked(g);
-    answer(g, |r| *r == Reason::HybridCost, hybrid(payment));
+    answer(g, |r| *r == Reason::ManaCostChoices, hybrid(payment));
 }
 
 /// "{G/U}, {T}: Add {G}{G}, {G}{U}, or {U}{U}." lowers to one tapped mana
@@ -222,7 +222,7 @@ fn simulator_plans_a_filter_land_through_its_hybrid_announcement() {
             panic!("missing observation");
         };
         let answer = strategy.choose_with_game(&o, &g).unwrap();
-        if d.reason == Reason::HybridCost {
+        if d.reason == Reason::ManaCostChoices {
             let Answer::Pick { picks } = &answer else {
                 panic!("hybrid pick expected");
             };

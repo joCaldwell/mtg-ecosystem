@@ -38,21 +38,13 @@ pub enum ProposedEvent {
         bottom: Vec<ObjectId>,
         random: bool,
     },
-    /// CR 701.22a: `looked` is the library's top; `top` goes back on top in
-    /// that order and `bottom` beneath the rest in that order.
-    Scry {
+    /// Settle both parts of an inspected library prefix in one occurrence.
+    PartitionLibraryTop {
         player: PlayerId,
         looked: Vec<ObjectId>,
         top: Vec<ObjectId>,
-        bottom: Vec<ObjectId>,
-    },
-    /// CR 701.25a: `graveyard` moves to its owner's graveyard and `top` goes
-    /// back on top in that order.
-    Surveil {
-        player: PlayerId,
-        looked: Vec<ObjectId>,
-        top: Vec<ObjectId>,
-        graveyard: Vec<ObjectId>,
+        selected: Vec<ObjectId>,
+        destination: mtg_contracts::kir::LibraryPartitionDestination,
     },
     /// CR 701.24a: a whole resolving shuffle of one library.
     ShuffleLibrary {
@@ -504,7 +496,7 @@ pub struct CounterAmount {
 /// CR 702.116a: an opponent, or a chosen planeswalker they control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct MyriadDefender {
+pub struct AttackDefender {
     pub player: PlayerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planeswalker: Option<ObjectId>,

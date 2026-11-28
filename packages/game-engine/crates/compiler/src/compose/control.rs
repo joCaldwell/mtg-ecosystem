@@ -743,9 +743,9 @@ fn decided(node: &Node) -> bool {
         ) => true,
         // CR 701.23g, 701.24a, 701.22a, 701.25a: a live player can always
         // search, shuffle, scry or surveil, even an empty library.
-        Node::Do(
-            Verb::Search { .. } | Verb::Shuffle { .. } | Verb::Scry { .. } | Verb::Surveil { .. },
-        ) => true,
+        Node::Do(Verb::Search { .. } | Verb::Shuffle { .. } | Verb::PartitionLibraryTop { .. }) => {
+            true
+        }
         Node::Do(Verb::Tap { what } | Verb::Untap { what } | Verb::Move { what, .. }) => matches!(
             what,
             SetExpr::One {

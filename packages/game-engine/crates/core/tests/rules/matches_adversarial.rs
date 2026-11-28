@@ -412,7 +412,7 @@ fn keep_all(g: &mut Game) {
     while matches!(
         request(g).1,
         Decision {
-            reason: Reason::Mulligan { .. },
+            reason: Reason::OpeningHand { .. },
             ..
         }
     ) {
@@ -562,7 +562,7 @@ fn declarations_finish_before_any_redraw_and_kept_players_never_rejoin() {
     assert!(matches!(
         r,
         Decision {
-            reason: Reason::Mulligan {
+            reason: Reason::OpeningHand {
                 mulligans_taken: 1,
                 bottom_if_mulligan: 1,
                 ..
@@ -729,7 +729,7 @@ fn maximum_eight_mulligans_forces_empty_keep_and_starting_player_still_draws() {
         let (actor, r) = request(&g);
         assert_eq!(actor, PlayerId(0));
         assert!(
-            matches!(r.reason,Reason::Mulligan{mulligans_taken:n,..} if n==taken)
+            matches!(r.reason,Reason::OpeningHand{mulligans_taken:n,..} if n==taken)
                 && r.index(&Candidate::Flag {
                     flag: Flag::Mulligan
                 })
