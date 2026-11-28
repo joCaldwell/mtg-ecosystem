@@ -1,15 +1,15 @@
 {
   "profile": "commander-foundations-v1",
   "catalog_sha256": "92b70c5999364cf879de0152dd7b892b24c473b376b1f183d7f5ec50d12bc34d",
-  "engine_build_id": "eaf0121b79d3b1b5c6b29e37786342b6e9382b3b490c3b03601ccd31f7dbff3d",
-  "server_build_id": "c0be29a960720682e7c0f6d4b5eb6185525e3e5e77c6d5f8059efd7c8e2bb033",
-  "protocol_schema_sha256": "9fa1e3372eb8d258facc8a83d294a1d5a105cf89666185cce5fa9f2d44dcd99a",
-  "public_prefixes_sha256": "57709d62e7447c0c14e19cfa564bdd9002985e39f503c700cf6db178850e55d2",
+  "engine_build_id": "d563180e1d0d453d9e1a7248d0ce9883c9347dc7dd439ed9463583ed5a29d2c8",
+  "server_build_id": "5999f9924a8854ffad8ddfce21499b18ba575576036265444422cfbd608299e9",
+  "protocol_schema_sha256": "04eeca3a0325465089ec04b1819ce8c39bd14455b4a28a981b177f3f699a8d63",
+  "public_prefixes_sha256": "b925ad830c8a467efd2af8de48466bf6136de1a72971868af81912c383f85daa",
   "stages": [
     {
       "stage": "opening",
       "viewer": 0,
-      "reason": "mulligan",
+      "reason": "opening_hand",
       "shape": "pick",
       "candidates": 2,
       "actions": []

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bindingKey, completeDecision, draftError, emptyDraft, reconcileDraft, reorderDraft, toggleDraft, type DecisionBinding, type DecisionRequest, type LocalControl } from '../web/src/decisions/controls.ts';
+import { bindingKey, completeDecision, decisionSurface, draftError, emptyDraft, reconcileDraft, reorderDraft, toggleDraft, type DecisionBinding, type DecisionRequest, type LocalControl } from '../web/src/decisions/controls.ts';
 
 // All requests in this file are synthetic structural samples. They contain no
 // source/card facts and prove no hosted-profile reachability or semantic legality.
@@ -43,6 +43,16 @@ test('one indexed choice uses the declared slot and ignores display labels', () 
   const order: DecisionRequest = {...decision,shape:{shape:'order',items:[0,1],min:2,max:2}};
   assert.deepEqual(completeDecision(order, [], {...emptyDraft,selected:['1','0']}),{answer:'order',order:[1,0]});
   assert.equal(completeDecision(order, [], {...emptyDraft,selected:['0','0']}),null);
+});
+test('grouped combat damage is visible without a local answer control', () => {
+  const decision: DecisionRequest = {
+    ...base,
+    reason: { reason: 'combat_damage', source: 'attacker', power: '2' },
+    candidates: [],
+    shape: { shape: 'combat_distribute', groups: [], lethal: [] },
+  };
+  assert.equal(decisionSurface(decision, []).status, 'unsupported');
+  assert.equal(completeDecision(decision, [], emptyDraft), null);
 });
 test('number preserves canonical quantities and enforces the declared inclusive bounds', () => {
   const d: DecisionRequest = {...base,reason:{reason:'announce_x'},candidates:[],shape:{shape:'number',min:'2',max:'9007199254740993'}};
