@@ -1397,7 +1397,23 @@ pub enum ManaProduction {
         controller: ManaLandController,
         colors_only: bool,
     },
+    /// CR 614.15, 605.3b: a self-replacement changes the production before
+    /// any mana is added. For CR 106.7 the same selection ignores costs.
+    Instead {
+        condition: ManaReplacementCondition,
+        original: Box<ManaProduction>,
+        replacement: Box<ManaProduction>,
+    },
 }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "test", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ManaReplacementCondition {
+    /// A count of controlled permanents using the audited board predicate.
+    Controlled { condition: kir::Cond },
+    /// Whether this ability's controller has played a land this turn.
+    LandPlayedThisTurn,
+}
+
 impl ManaProduction {
     pub fn bind_color(&self, chosen: Option<Color>) -> Self {
         match self {
