@@ -21,6 +21,16 @@ Coverage never justifies a shim. When a family cannot migrate cleanly, retire
 its old definitions with explicit, located rejections. Accept the coverage loss
 and re-earn support through the new path.
 
+**Priority (Josh, 2026-11-28).** Retiring the legacy system comes before new
+capability. After the core-features and refs lanes, every lane retires legacy
+code, and none adds capability only. A lane adds capability only when a family
+needs it to move onto the new path. Judge each lane by the end-state counts it
+removes and the legacy code it deletes, not by cards gained. A lane may lose
+compiled cards when each lost card gets a located rejection. This rule overrides
+the card-count and deck-reach ranking, funding thresholds and stop rules below
+until every end-state count is zero. Every sweep reports binder-dependent
+definitions and binder fields next to the other end-state counts.
+
 One reproducible root command, [`sh scripts/compile-oracle.sh`](game-engine-catalogs.md#frozen-input-compile), verifies input bytes, runs or reuses the verified TS reader, invokes the Rust compiler and publishes the checked catalog, per-identity outcome index and artifact manifest together. Input identity covers exact Oracle text and metadata for all faces, paper and scope evidence, the name catalog, the Comprehensive Rules edition, producer identities and generated schema. An unsupported identity produces a located rejection; an invalid input pin or broken compiler run fails the operation.
 
 - **TypeScript owns the printed language**: ingestion, normalizer, lexer, grammar, face and ability structure, and the versioned [printed-fact schema](oracle_parser.md#ast-archive) that generates the Rust decoder. A mention records what appeared and where; its referent is a Rust decision. Rust re-verifies every span against the original bytes.
