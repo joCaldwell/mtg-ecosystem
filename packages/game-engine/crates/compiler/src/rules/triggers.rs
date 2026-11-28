@@ -153,7 +153,10 @@ pub(crate) fn reviewed_trigger(trigger: &ast::Trigger) -> Result<(), Failure> {
     match trigger {
         T::DealsDamage(damage) => {
             reads(&["what", "combat", "to", "grouping"])?;
-            damage.to.as_ref().ok_or_else(|| trigger_field(&name, "to"))?;
+            damage
+                .to
+                .as_ref()
+                .ok_or_else(|| trigger_field(&name, "to"))?;
             narrow_trigger::<SourceDamageObject>(&damage.what, &name, "what")?;
         }
         T::Attacks(attack) => {
@@ -368,17 +371,19 @@ pub(crate) fn lower_trigger(
     // (CR 603.6a/603.10/700.4). Runtime captures those event/source facts.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
     let creature_dies = match trigger {
-        ast::Trigger::Dies(_) => dies(trigger)
-            .as_ref()
-            .and_then(creature_death)
-            .map(|(mut pred, other)| {
-                if other {
-                    pred.0.push(Atom::IsNot {
-                        object: Ref::Source,
-                    });
-                }
-                pred
-            }),
+        ast::Trigger::Dies(_) => {
+            dies(trigger)
+                .as_ref()
+                .and_then(creature_death)
+                .map(|(mut pred, other)| {
+                    if other {
+                        pred.0.push(Atom::IsNot {
+                            object: Ref::Source,
+                        });
+                    }
+                    pred
+                })
+        }
         ast::Trigger::AnyOf(any) => match any.events.as_slice() {
             [first, second]
                 if dies(first).is_some_and(|what| is_source_creature(&what))
@@ -512,9 +517,7 @@ pub(crate) fn lower_trigger(
         _ if creature_dies.is_some() => EventPattern::Dies {
             object: creature_dies.clone().unwrap_or_default(),
         },
-        T::Enters(_)
-            if matches!(enters(trigger), Some(TriggerObject::This { noun }) if noun == "enchantment") =>
-        {
+        T::Enters(_) if matches!(enters(trigger), Some(TriggerObject::This { noun }) if noun == "enchantment") => {
             EventPattern::self_enters()
         }
         T::Dies(_) if dies(trigger).is_some_and(|what| is_source_creature(&what)) => {

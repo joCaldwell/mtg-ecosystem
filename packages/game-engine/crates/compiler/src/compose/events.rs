@@ -84,7 +84,8 @@ pub(super) fn lower(card: &Card<'_>, trigger: &ast::Trigger) -> Option<EventPatt
         _ => None,
     };
     match (trigger, what?) {
-        (T::Enters(_), TriggerObject::This { noun }) if card.is_self(&noun)
+        (T::Enters(_), TriggerObject::This { noun })
+            if card.is_self(&noun)
             // The shared lowerer already owns these two spellings.
             && !matches!(noun.as_str(), "creature" | "enchantment") =>
         {

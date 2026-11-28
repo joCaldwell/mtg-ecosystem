@@ -2727,7 +2727,9 @@ fn unlowered_mirror_shapes_reject_at_their_owner_on_both_cuts() {
 #[test]
 fn unreviewed_triggers_reject_at_their_field() {
     let reason = |raw: serde_json::Value| {
-        reviewed_trigger(&serde_json::from_value(raw).unwrap()).unwrap_err().reason
+        reviewed_trigger(&serde_json::from_value(raw).unwrap())
+            .unwrap_err()
+            .reason
     };
     // A deals-damage trigger with no recipient, a controller qualifier past
     // the enters form, and a form no reviewed lowerer reads.
@@ -2736,7 +2738,9 @@ fn unreviewed_triggers_reject_at_their_field() {
         "trigger:deals-damage:to"
     );
     assert_eq!(
-        reason(json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}, "controller": {"player": "you"}})),
+        reason(
+            json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}, "controller": {"player": "you"}})
+        ),
         "trigger:enters:controller"
     );
     assert_eq!(
@@ -2744,7 +2748,10 @@ fn unreviewed_triggers_reject_at_their_field() {
         "trigger:becomes-untapped:unlowered"
     );
     // Neighbour: the reviewed enters form holds.
-    assert!(events::held(&json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}})).is_some());
+    assert!(
+        events::held(&json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}}))
+            .is_some()
+    );
     assert!(serde_json::from_value::<ast::Trigger>(json!({"trigger": "no-such-trigger"})).is_err());
 }
 
