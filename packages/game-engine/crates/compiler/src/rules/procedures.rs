@@ -205,6 +205,7 @@ pub(crate) mod land_entry_gain_life {
                 optional_additional_costs: vec![],
                 additional_sacrifice: None,
                 optional_target: false,
+                variable_target_count: None,
                 targets: vec![],
                 instructions: vec![Instruction::act(
                     Verb::GainLife {

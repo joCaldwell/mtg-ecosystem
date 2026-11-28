@@ -131,6 +131,21 @@ RUNTIME_BRIDGES = {
     'synthetic_leaf_program': re.compile(r'\b(?:LeafProgram|begin_kernel_leaf|rebuild_kernel_leaf)\b'),
 }
 
+_CLOSED_GROUP_NODES = re.compile(
+    r'\b(?:TapTargets|RemoveTargets|SacrificeForTappedReturn|TappedReturnPayment)\b'
+)
+
+
+def closed_group_sites(sources):
+    """Count source lines naming the closed target and payment routes."""
+    sites = {
+        f'{name}:{code.count(chr(10), 0, match.start()) + 1}'
+        for name, code in sources.items()
+        if name.startswith(('contracts/src/', 'compiler/src/', 'core/src/'))
+        for match in _CLOSED_GROUP_NODES.finditer(code)
+    }
+    return {'count': len(sites), 'sites': sorted(sites)}
+
 
 def runtime_bridge_sites(crates, sources):
     """List source and witness lines that name inventoried runtime bridges."""
@@ -274,6 +289,7 @@ def guardrails(crates):
             'names': sorted(unpermitted_builtins),
         },
         'runtime_bridge_references': runtime_bridge_sites(crates, sources),
+        'closed_group_node_references': closed_group_sites(sources),
         'mirrored_shape_guards': {'count': len(mirror_sites), 'sites': mirror_sites},
         'routing_ladder_pairs': {'count': len(routes), 'pairs': sorted(routes, key=lambda row: row['executor'])},
         'mechanic_named_variants': {group: {'count': len(members), 'names': members,

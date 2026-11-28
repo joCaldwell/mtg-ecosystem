@@ -172,8 +172,8 @@ pub enum SetExpr {
     Matching { zone: ZoneExpr, filter: Pred },
     /// The cards of a linked pool.
     Pool { pool: Ref },
-    /// CR 115.3, 608.2b: the still-legal announced objects of a counted
-    /// target occurrence's slots, acted on together as one event.
+    /// CR 115.3, 608.2b: the still-legal announced objects, acted on
+    /// together. A variable occurrence's sole slot supplies every member.
     Targets { slots: Vec<u32> },
     /// CR 400.7j: live successors that reached this public destination.
     LiveResult { step: u32, zone: ResultZone },

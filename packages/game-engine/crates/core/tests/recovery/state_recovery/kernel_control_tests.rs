@@ -796,6 +796,7 @@ fn if_pays_scenario() -> Prepared {
     let if_pays = |payment, amount| Node::IfPays {
         payer: controller(),
         payment,
+        required: false,
         node: Box::new(gain(controller(), Amount::fixed(amount))),
     };
     let node = Node::Seq(vec![
@@ -1284,7 +1285,7 @@ fn a_pending_optional_choice_is_withdrawn_once_it_is_impossible() {
     }
 }
 
-fn creature_payment_game(has_creature: bool) -> Game {
+fn creature_payment_game(has_creature: bool, required: bool) -> Game {
     let mut prepared = super::formats_tests::actions_scenario();
     if has_creature {
         prepared.config.cards[1].controller = PlayerId(0);
@@ -1305,6 +1306,7 @@ fn creature_payment_game(has_creature: bool) -> Game {
                 count: 1,
                 filter: kir::Pred::creatures(),
             },
+            required,
             node: Box::new(gain(controller(), Amount::fixed(5))),
         },
         source_block: 0,
@@ -1313,22 +1315,27 @@ fn creature_payment_game(has_creature: bool) -> Game {
     super::formats_tests::cast_edict(prepared)
 }
 
-pub(super) fn suspended_creature_payment() -> Game {
-    let mut game = creature_payment_game(true);
-    assert_eq!(next_reason(&mut game), Reason::OptionalEffect);
+pub(super) fn suspended_creature_payment(required: bool) -> Game {
+    let mut game = creature_payment_game(true, required);
+    let reason = if required {
+        Reason::Sacrifice
+    } else {
+        Reason::OptionalEffect
+    };
+    assert_eq!(next_reason(&mut game), reason);
     game.validate_state().unwrap();
     game
 }
 
 #[test]
 fn creature_payment_checks_feasibility_and_restores_the_exact_choice() {
-    let mut unavailable = creature_payment_game(false);
+    let mut unavailable = creature_payment_game(false, false);
     let starting_life = unavailable.state.rules.players[0].life.clone();
     assert_eq!(next_reason(&mut unavailable), Reason::Priority);
     assert_eq!(unavailable.state.rules.players[0].life, starting_life);
 
     for pay in [true, false] {
-        let original = suspended_creature_payment();
+        let original = suspended_creature_payment(false);
         let mut game = Game::restore(
             original.prepared.as_ref().clone(),
             &original.snapshot().unwrap(),

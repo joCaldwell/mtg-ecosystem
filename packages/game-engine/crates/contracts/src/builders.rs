@@ -95,17 +95,7 @@ impl TargetSpec {
 impl SpellProgram {
     /// The variable bound for a single simultaneous target occurrence.
     pub fn variable_target_count(&self) -> Option<kir::VariableTargetCount> {
-        self.instructions
-            .iter()
-            .find_map(|instruction| match instruction {
-                Instruction::Kernel {
-                    node:
-                        kir::Node::TapTargets { variable, .. }
-                        | kir::Node::RemoveTargets { variable, .. },
-                    ..
-                } => *variable,
-                _ => None,
-            })
+        self.variable_target_count
     }
 
     /// CR 115.3, 601.2c: the number of objects one printed counted target
@@ -139,6 +129,7 @@ impl SpellProgram {
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
             optional_target: false,
+            variable_target_count: None,
             targets: vec![],
             instructions: vec![],
         }
@@ -462,6 +453,7 @@ mod tests {
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
             optional_target: false,
+            variable_target_count: None,
             targets: vec![],
             instructions: vec![],
         };

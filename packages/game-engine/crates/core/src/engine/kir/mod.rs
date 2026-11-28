@@ -76,44 +76,6 @@ impl RulesTxn {
         node: Node,
         source_block: u32,
     ) -> Result<(), String> {
-        if let Node::SacrificeForTappedReturn { .. } = node {
-            let player = self.entry(frame.stack_id)?.controller;
-            self.rules_mut().frame = Frame::ResolutionChoice {
-                frame,
-                choice: ResolutionChoice::TappedReturnPayment {
-                    player,
-                    source_block,
-                },
-            };
-            return Ok(());
-        }
-        if let Node::TapTargets { tap, .. } = node {
-            let objects = self
-                .entry(frame.stack_id)?
-                .targets
-                .iter()
-                .zip(&frame.legal_targets)
-                .filter_map(|(&object, &legal)| legal.then_some(object))
-                .collect();
-            return self.kernel_tap_objects(frame, objects, tap, source_block);
-        }
-        // CR 115.3, 608.2b: the legal announced members leave or are
-        // destroyed in one simultaneous event (CR 603.10a look-back).
-        if let Node::RemoveTargets { removal, .. } = node {
-            let objects = self
-                .entry(frame.stack_id)?
-                .targets
-                .iter()
-                .zip(&frame.legal_targets)
-                .filter_map(|(&object, &legal)| legal.then_some(object))
-                .collect();
-            let action = match removal {
-                mtg_contracts::kir::GroupRemoval::Destroy => wipes::SetMove::Destroy,
-                mtg_contracts::kir::GroupRemoval::Exile => wipes::SetMove::Exile,
-                mtg_contracts::kir::GroupRemoval::OwnerHand => wipes::SetMove::Hand,
-            };
-            return self.move_board_objects(frame, objects, action, source_block, false);
-        }
         if matches!(node, Node::ChooseSubjects { .. }) {
             self.rules_mut().frame = Frame::ResolutionChoice {
                 frame,
@@ -242,6 +204,17 @@ impl RulesTxn {
         slots: &[u32],
     ) -> Result<Vec<ObjectId>, String> {
         let entry = self.entry(frame.stack_id)?;
+        if self.program_for(entry)?.variable_target_count().is_some() {
+            if slots != [0] {
+                return Err("variable target set must read its sole occurrence".into());
+            }
+            return Ok(entry
+                .targets
+                .iter()
+                .zip(&frame.legal_targets)
+                .filter_map(|(&object, &legal)| legal.then_some(object))
+                .collect());
+        }
         let mut seen = std::collections::BTreeSet::new();
         Ok(slots
             .iter()

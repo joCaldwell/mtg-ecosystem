@@ -242,6 +242,9 @@ fn victimize_announces_both_cards_before_the_mandatory_sacrifice() {
         if can_sacrifice {
             let d = pass_until_choice(&mut g);
             assert_eq!(d.reason, Reason::Sacrifice);
+            assert!(!d.candidates.contains(&Candidate::Flag {
+                flag: Flag::Decline
+            }));
             assert_recoverable((&g).into());
             let elf = Driver::object(&g, 9);
             Driver::pick_object(&mut g, elf);
@@ -263,6 +266,56 @@ fn victimize_announces_both_cards_before_the_mandatory_sacrifice() {
             assert_eq!(object.tapped, can_sacrifice && !exiled);
         }
     }
+}
+
+/// CR 118.11–12, 702.84a: the sacrifice starts payment even when unearth
+/// replaces the card's move to the graveyard with exile.
+#[test]
+fn victimize_continues_after_an_unearthed_creature_pays() {
+    let stinger = record!("1c329131-bef2-41c6-823a-136c110ff0ad");
+    let mut b = board(&[(VICTIMIZE, Tiers::EXECUTES), (stinger, Tiers::EXECUTES)])
+        .permanent_or_hand("Victimize", 0, 0, true);
+    for _ in 0..3 {
+        b = b.permanent_or_hand("Swamp", 0, 0, false);
+    }
+    let prepared = b
+        .card("Vithian Stinger", 0, 0, grave(0))
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .card("Grizzly Bears", 0, 0, grave(0))
+        .card("Storm Crow", 0, 0, grave(0))
+        .prepare();
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    let object = Driver::object(&g, 4);
+    Driver::action(&mut g, Action::ActivateAbility { object, ability: 1 });
+    Driver::pay(&mut g, &[5, 6]);
+    settle(&mut g);
+    let stinger = Driver::object(&g, 4);
+    assert_eq!(g.zone(stinger), Some(Zone::Battlefield));
+    let cards = [Driver::object(&g, 7), Driver::object(&g, 8)];
+    Driver::cast(&mut g, CardId(0));
+    let d = targets(&mut g);
+    answer_targets(&mut g, &d, &cards);
+    Driver::pay(&mut g, &[1, 2, 3]);
+    assert_eq!(pass_until_choice(&mut g).reason, Reason::Sacrifice);
+    assert_recoverable((&g).into());
+    Driver::pick_object(&mut g, stinger);
+    settle(&mut g);
+    assert_eq!(zone(&g, 4), Zone::Exile);
+    for card in cards {
+        let next = g.current(Driver::object(&g, card.card.0)).unwrap();
+        assert_eq!(next.zone, Zone::Battlefield);
+        assert!(next.tapped);
+    }
+    let batch_ids: Vec<_> = g
+        .trace()
+        .occurrences()
+        .filter_map(|event| {
+            let moved = event.actual.movement.as_ref()?;
+            cards.contains(&moved.previous).then_some(event.id.batch)
+        })
+        .collect();
+    assert!(matches!(batch_ids.as_slice(), [first, second] if first == second));
 }
 
 #[test]

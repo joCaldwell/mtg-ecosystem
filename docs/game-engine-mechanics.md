@@ -560,16 +560,16 @@ the target inside a sum or product rejects (CR 608.2b, 608.2h).
 
 A counted occurrence ("two target", "up to three target", two through seven) is
 the program's only occurrence: one `Pick` of exactly or up to N distinct
-objects, needing N legal objects to cast or place (CR 115.3, 601.2c).
-Battlefield destroy, exile, bounce, tap and untap affect legal survivors in one
-simultaneous event (`TapTargets`, `RemoveTargets`); P/T, keyword, counter and
+objects (CR 115.3, 601.2c). Exactly N requires N legal objects to cast or
+place. Battlefield destroy, exile, return to hand, tap and untap affect legal
+members in one simultaneous event using a `Targets` set. P/T, keyword and
 combat-restriction leaves, a spell's own damage and graveyard returns to hand
-or exile run per member. An unchosen or illegal member skips its leaves; all
-illegal counters the spell (CR 608.2b). Per-member damage is separate events;
-recheck that once batched or creature-damage triggers are admitted. A
-sacrifice-for-return spell (Victimize, `SacrificeForTappedReturn`) declares its
-creature-card targets before the sacrifice and, if it succeeds, returns the
-legal survivors tapped simultaneously. A single battlefield tap, untap,
+or exile can run per member. An unchosen or illegal member skips its leaves.
+If chosen targets are all illegal, the spell or ability does not resolve
+(CR 608.2b). Per-member damage uses separate events. Victimize announces its
+creature-card targets at casting. At resolution, starting the required
+sacrifice payment causes the legal targets to return tapped simultaneously
+(CR 118.11–12). A single battlefield tap, untap,
 destroy, exile or return-to-hand batch can announce any number of distinct
 legal targets, exactly the announced X, or up to it (CR 115.3, 601.2b–c);
 exact X is bounded by the candidates offered at announcement, and zero targets

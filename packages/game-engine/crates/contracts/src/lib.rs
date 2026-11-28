@@ -1180,6 +1180,10 @@ pub struct SpellProgram {
     /// CR 115.1d, 601.2c: the sole announced battlefield occurrence may be omitted.
     #[serde(default, skip_serializing_if = "is_false")]
     pub optional_target: bool,
+    /// CR 115.3, 601.2b–c: cardinality of the sole announced occurrence.
+    /// Its one target specification applies to every distinct chosen member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variable_target_count: Option<kir::VariableTargetCount>,
     pub targets: Vec<TargetSpec>,
     pub instructions: Vec<Instruction>,
 }
@@ -2540,6 +2544,14 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
             Capability::OptionalTargetGroupV1
         } else {
             Capability::CountedTargetGroupV1
+        });
+    }
+    if let Some(count) = program.variable_target_count() {
+        set.insert(match count {
+            kir::VariableTargetCount::ExactlyX => Capability::CountedTargetGroupV1,
+            kir::VariableTargetCount::Any | kir::VariableTargetCount::UpToX => {
+                Capability::OptionalTargetGroupV1
+            }
         });
     }
     for target in &program.targets {

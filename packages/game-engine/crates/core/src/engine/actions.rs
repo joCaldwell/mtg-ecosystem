@@ -60,10 +60,6 @@ pub enum ResolutionChoice {
         source_block: u32,
     },
 
-    TappedReturnPayment {
-        player: PlayerId,
-        source_block: u32,
-    },
     /// CR 701.23a: `player` chooses the found cards of the admitted search.
     Search {
         player: PlayerId,
@@ -433,12 +429,6 @@ impl RulesTxn {
                     &[Flag::Accept, Flag::Decline],
                 ))
             }
-            ResolutionChoice::TappedReturnPayment { player, .. } if self.is_live(*player) => {
-                let choices = self.controlled_creatures(*player)?;
-                (!choices.is_empty())
-                    .then(|| self.pick_objects(*player, Reason::Sacrifice, choices, 1))
-            }
-
             _ => None,
         })
     }
@@ -478,83 +468,7 @@ impl RulesTxn {
                 {
                     return self.removal_choice_step(frame, player, target, source_block);
                 }
-                if matches!(
-                    choice,
-                    ResolutionChoice::Search { .. }
-                        | ResolutionChoice::SearchSplit { .. }
-                        | ResolutionChoice::ReorderLibraryTop { .. }
-                        | ResolutionChoice::LookChooseHand { .. }
-                        | ResolutionChoice::LookOrderBottom { .. }
-                        | ResolutionChoice::PartitionLibraryTop { .. }
-                        | ResolutionChoice::SearchEntry { .. }
-                ) {
-                    return self.library_choice_step(frame, choice);
-                }
-
-                let Some(request) = self.actions_request()? else {
-                    let outcome = match choice {
-                        ResolutionChoice::Subjects {}
-                        | ResolutionChoice::OptionalEffect { .. }
-                        | ResolutionChoice::Search { .. }
-                        | ResolutionChoice::SearchSplit { .. }
-                        | ResolutionChoice::ReorderLibraryTop { .. }
-                        | ResolutionChoice::LookChooseHand { .. }
-                        | ResolutionChoice::LookOrderBottom { .. }
-                        | ResolutionChoice::PartitionLibraryTop { .. }
-                        | ResolutionChoice::SearchEntry { .. } => unreachable!(),
-                        ResolutionChoice::TappedReturnPayment { player, .. } => {
-                            InstructionOutcome::Sacrificed {
-                                player,
-                                movement: None,
-                            }
-                        }
-                    };
-                    self.rules_mut().pending = None;
-                    self.finish_instruction(frame, outcome)?;
-                    return Ok(());
-                };
-                let input = self
-                    .rules_mut()
-                    .pending
-                    .take()
-                    .ok_or("missing resolution choice")?;
-                let source_block = match choice {
-                    ResolutionChoice::Subjects {}
-                    | ResolutionChoice::OptionalEffect { .. }
-                    | ResolutionChoice::Search { .. }
-                    | ResolutionChoice::SearchSplit { .. }
-                    | ResolutionChoice::ReorderLibraryTop { .. }
-                    | ResolutionChoice::LookChooseHand { .. }
-                    | ResolutionChoice::LookOrderBottom { .. }
-                    | ResolutionChoice::PartitionLibraryTop { .. }
-                    | ResolutionChoice::SearchEntry { .. } => unreachable!(),
-                    ResolutionChoice::TappedReturnPayment { source_block, .. } => source_block,
-                };
-                let cause = BatchCause::Instruction {
-                    stack_id: frame.stack_id,
-                    player: self.entry(frame.stack_id)?.controller,
-                    source: self.entry(frame.stack_id)?.source,
-                    cursor: frame.cursor,
-                    source_block,
-                };
-                match choice {
-                    ResolutionChoice::TappedReturnPayment { .. } => {
-                        let player = request.player;
-                        let proposed = ProposedEvent::Sacrifice {
-                            player,
-                            object: input.object()?,
-                        };
-                        return self.complete_zone_change_group(
-                            cause,
-                            EventGroup::Occurrence { proposed },
-                            GroupFinish::Instruction {
-                                frame,
-                                result: GroupResult::Sacrifice { player },
-                            },
-                        );
-                    }
-                    _ => return Err("resolution response invariant".into()),
-                };
+                return self.library_choice_step(frame, choice);
             }
             _ => return Err("action frame invariant".into()),
         }
@@ -797,16 +711,6 @@ impl RulesTxn {
                 .get(frame.cursor as usize)
                 .ok_or("snapshot missing choice instruction")?;
             let valid = match (choice, instruction) {
-                (
-                    ResolutionChoice::TappedReturnPayment {
-                        player,
-                        source_block,
-                    },
-                    Instruction::Kernel {
-                        node: mtg_contracts::kir::Node::SacrificeForTappedReturn { .. },
-                        source_block: expected,
-                    },
-                ) => source_block == expected && *player == self.entry(frame.stack_id)?.controller,
                 (ResolutionChoice::Subjects {}, _) => self.subject_choice_spec(frame).is_ok(),
                 (
                     ResolutionChoice::Search { .. }

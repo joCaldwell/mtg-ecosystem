@@ -462,6 +462,7 @@ impl Site<'_> {
                     Node::IfPays {
                         payer,
                         payment,
+                        required: false,
                         node,
                     }
                 }

@@ -41,10 +41,19 @@ impl Walk<'_, '_> {
                 },
                 to,
             ) => self.audit_target_move(*slot, to),
-            (SetExpr::Targets { slots }, Destination::Exile) => {
-                for &slot in slots {
-                    self.audit_target_move(slot, to)?;
-                }
+            (SetExpr::Targets { slots }, Destination::Exile | Destination::OwnerHand) => {
+                self.battlefield_target_set(slots)?;
+                Ok(Tiers::EXECUTES)
+            }
+            (SetExpr::Targets { slots }, Destination::Battlefield { controller, .. })
+                if *controller == PlayerExpr::you(self.env.context)
+                    && slots.iter().all(|slot| {
+                        matches!(
+                            self.domain(*slot),
+                            Ok(TargetDomain::OwnGraveyardCreatureCard)
+                        )
+                    }) =>
+            {
                 Ok(Tiers::EXECUTES)
             }
             (

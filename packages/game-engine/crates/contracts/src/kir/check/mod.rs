@@ -336,14 +336,6 @@ impl Walk<'_, '_> {
 
     // The permanent filter is checked at both target boundaries (CR 601.2c,
     // 608.2b). A disjunction that includes another type cannot prove creature.
-    fn batch_target_count(&self, count: u32, variable: Option<VariableTargetCount>) -> bool {
-        match variable {
-            None => (2..=7).contains(&count),
-            Some(VariableTargetCount::Any) => count == 1,
-            Some(_) => count == 1 && (self.scan || self.env.announced_x),
-        }
-    }
-
     fn creature_target(&self, slot: u32) -> Result<bool, KirError> {
         let domain = self.domain(slot)?;
         Ok(domain == TargetDomain::BattlefieldCreature
@@ -614,9 +606,10 @@ impl Walk<'_, '_> {
                 self.pred(filter)
             }
             SetExpr::Pool { pool } => self.expect(pool, &[RefKind::Pool], "pool").map(drop),
-            // CR 115.3: at least two distinct slots of announced objects.
+            // CR 115.3: distinct announced slots. The program may bind one
+            // slot to a variable number of members.
             SetExpr::Targets { slots } => {
-                if slots.len() < 2 || slots.windows(2).any(|w| w[0] >= w[1]) {
+                if slots.is_empty() || slots.windows(2).any(|w| w[0] >= w[1]) {
                     return unaudited("target set slots");
                 }
                 slots.iter().try_for_each(|slot| {
@@ -633,10 +626,11 @@ impl Walk<'_, '_> {
                     &[RefKind::Pool],
                     "result",
                 )?;
-                if self.steps[*step as usize]
-                    .as_ref()
-                    .and_then(|producer| producer.result_zone)
-                    != Some(*zone)
+                if !self.scan
+                    && self.steps[*step as usize]
+                        .as_ref()
+                        .and_then(|producer| producer.result_zone)
+                        != Some(*zone)
                 {
                     return unaudited("live result destination");
                 }
@@ -1418,90 +1412,6 @@ impl Walk<'_, '_> {
                 self.bound.pop();
                 result
             }
-            Node::TapTargets {
-                count, variable, ..
-            } => {
-                // CR 115.3, 601.2c, 608.2b: one occurrence, at most N distinct
-                // objects. The program admits these slots only as one group.
-                if !self.batch_target_count(*count, *variable) {
-                    return unaudited("tap target group bounds");
-                }
-                self.out.target_slots.extend(0..*count);
-                if !self.scan {
-                    if in_control
-                        || self.env.targets.len() != *count as usize
-                        || self.env.targets.iter().any(|t| {
-                            !matches!(
-                                t.domain,
-                                TargetDomain::BattlefieldCreature
-                                    | TargetDomain::BattlefieldPermanent
-                                    | TargetDomain::ControlledBattlefieldPermanent
-                            )
-                        })
-                    {
-                        return unaudited("tap target group");
-                    }
-                    self.out.tiers = Tiers::EXECUTES;
-                    self.out
-                        .capabilities
-                        .insert(Capability::OptionalTargetGroupV1);
-                }
-                Ok(())
-            }
-            Node::SacrificeForTappedReturn { count } => {
-                if !(2..=7).contains(count) {
-                    return unaudited("sacrifice return group bounds");
-                }
-                self.out.target_slots.extend(0..*count);
-                if !self.scan {
-                    if in_control
-                        || self.env.context != Context::Spell
-                        || self.env.targets.len() != *count as usize
-                        || self
-                            .env
-                            .targets
-                            .iter()
-                            .any(|t| t.domain != TargetDomain::OwnGraveyardCreatureCard)
-                    {
-                        return unaudited("sacrifice return target group");
-                    }
-                    self.out.tiers = Tiers::EXECUTES;
-                    self.out
-                        .capabilities
-                        .extend([Capability::SacrificeV1, Capability::GraveyardRecursionV1]);
-                }
-                Ok(())
-            }
-            Node::RemoveTargets {
-                count, variable, ..
-            } => {
-                // CR 115.3, 601.2c, 608.2b: one occurrence, exactly or at most N distinct
-                // objects. The program admits these slots only as one group.
-                if !self.batch_target_count(*count, *variable) {
-                    return unaudited("removal target group bounds");
-                }
-                self.out.target_slots.extend(0..*count);
-                if !self.scan {
-                    if in_control
-                        || self.env.targets.len() != *count as usize
-                        || self.env.targets.iter().any(|t| {
-                            !matches!(
-                                t.domain,
-                                TargetDomain::BattlefieldCreature
-                                    | TargetDomain::BattlefieldPermanent
-                                    | TargetDomain::ControlledBattlefieldPermanent
-                            )
-                        })
-                    {
-                        return unaudited("removal target group");
-                    }
-                    self.out.tiers = Tiers::EXECUTES;
-                    self.out
-                        .capabilities
-                        .insert(Capability::TargetGroupRemovalV1);
-                }
-                Ok(())
-            }
             Node::ChooseSubjects { from, action } => {
                 if let ChoiceSubjects::Objects { set } = from {
                     self.control_set(set)?;
@@ -1564,14 +1474,20 @@ impl Walk<'_, '_> {
             Node::UnlessPays {
                 payer,
                 payment,
-                node,
+                node: body,
             }
             | Node::IfPays {
                 payer,
                 payment,
-                node,
+                node: body,
+                ..
             } => {
                 self.control_player(payer, true)?;
+                if matches!(node, Node::IfPays { required: true, .. })
+                    && !matches!(payment, Payment::Sacrifice { .. })
+                {
+                    return unaudited("unsupported required resolution payment");
+                }
                 match payment {
                     Payment::Generic { amount } | Payment::Life { amount } => {
                         self.nonnegative_control_amount(amount)?
@@ -1588,7 +1504,7 @@ impl Walk<'_, '_> {
                         }
                     }
                 }
-                self.nested(node, true)
+                self.nested(body, true)
             }
             Node::Delayed {
                 event,
@@ -2232,15 +2148,6 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
     if matches!(node, Node::Delayed { .. } | Node::Reflexive { .. }) {
         out.insert(Capability::ResolutionTriggerV1);
     }
-    if matches!(node, Node::TapTargets { .. }) {
-        out.insert(Capability::OptionalTargetGroupV1);
-    }
-    if matches!(node, Node::SacrificeForTappedReturn { .. }) {
-        out.extend([Capability::SacrificeV1, Capability::GraveyardRecursionV1]);
-    }
-    if matches!(node, Node::RemoveTargets { .. }) {
-        out.insert(Capability::TargetGroupRemovalV1);
-    }
     if let Node::ChooseSubjects { action, .. } = node {
         out.insert(subject_choice_capability(*action));
     }
@@ -2283,12 +2190,7 @@ pub fn visit_verbs<'a>(node: &'a Node, visit: &mut impl FnMut(&'a Verb)) {
         | Node::Choose { body, .. }
         | Node::ChooseCreatureType { body, .. }
         | Node::RevealTop { body, .. } => visit_verbs(body, visit),
-        Node::Delayed { .. }
-        | Node::Reflexive { .. }
-        | Node::ChooseSubjects { .. }
-        | Node::TapTargets { .. }
-        | Node::SacrificeForTappedReturn { .. }
-        | Node::RemoveTargets { .. } => {}
+        Node::Delayed { .. } | Node::Reflexive { .. } | Node::ChooseSubjects { .. } => {}
     }
 }
 

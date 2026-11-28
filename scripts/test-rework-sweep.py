@@ -240,7 +240,8 @@ class SweepTests(unittest.TestCase):
         report = {'pools': {}, 'guardrails': {
             **{key: {'count': 1} for key in ('kernel_cells', 'undeclared_or_decomposable_builtins',
                                             'mirrored_shape_guards', 'routing_ladder_pairs',
-                                            'runtime_bridge_references', 'binder_dependent_definitions', 'binder_fields')},
+                                            'runtime_bridge_references', 'closed_group_node_references',
+                                            'binder_dependent_definitions', 'binder_fields')},
             'mechanic_named_variants': {'Verb': {'count': 1, 'names': ['Dash']}},
         }}
         old = sweep.Measurement(report, {'a', 'b'}, {'a'}, ('corpus',), {'a': sweep.SUPPORTED, 'b': 'resolve'})
@@ -355,6 +356,16 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(metric['families']['move_witness']['count'], 1)
         witness.unlink()
         self.assertEqual(guardrails(self.out)['runtime_bridge_references']['count'], 0)
+
+    def test_closed_group_reference_guardrail_counts_source_lines(self):
+        self.write_guardrail_sources(self.out)
+        path = self.out / 'contracts/src/kir/groups.rs'
+        path.write_text('enum Node { TapTargets, RemoveTargets }\n// TappedReturnPayment\n')
+        self.assertEqual(guardrails(self.out)['closed_group_node_references'],
+                         {'count': 1, 'sites': ['contracts/src/kir/groups.rs:1']})
+        path.unlink()
+        self.assertEqual(guardrails(self.out)['closed_group_node_references'],
+                         {'count': 0, 'sites': []})
 
     def test_builtin_permits_require_a_rule_and_rationale_on_the_variant(self):
         self.write_guardrail_sources(self.out)

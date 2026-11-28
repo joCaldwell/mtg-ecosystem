@@ -484,6 +484,7 @@ fn by_force_announces_exactly_x_distinct_targets() {
     g.respond(x.player, x.id, Answer::Number { value: 2.into() })
         .unwrap();
     let d = targets(&mut g);
+    assert_recoverable((&g).into());
     let first = Driver::object(&g, 4);
     let second = Driver::object(&g, 5);
     let first_index = d.index(&Candidate::Object { object: first }).unwrap();
@@ -521,6 +522,7 @@ fn scapegoat_chooses_zero_or_multiple_distinct_creatures() {
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
         let d = targets(&mut g);
+        assert_recoverable((&g).into());
         assert!(!offers(&d, Driver::object(&g, 5)));
         let picks = [Driver::object(&g, 3), Driver::object(&g, 4)];
         answer_targets(&mut g, &d, &picks[..count]);
@@ -547,13 +549,10 @@ fn scapegoat_chooses_zero_or_multiple_distinct_creatures() {
 }
 
 /// Runtime witness for an up-to-X batch using the exact-X fixture's
-/// artifacts and cost. Its variant exercises the same audited batch cell.
+/// artifacts and cost, changing only the announcement cardinality.
 #[test]
 fn announced_x_caps_a_variable_target_choice() {
-    use mtg_contracts::{
-        Instruction,
-        kir::{Node, VariableTargetCount},
-    };
+    use mtg_contracts::kir::VariableTargetCount;
     let mtg_compiler::CompileResult::Lowered { mut definition } = mtg_witness::compile(
         mtg_witness::R5_MANIFEST,
         record!("7ce950fb-e065-45d3-aeff-f8c475460754"),
@@ -561,14 +560,12 @@ fn announced_x_caps_a_variable_target_choice() {
         panic!("By Force must lower");
     };
     let program = definition.spell.as_mut().unwrap();
-    let Instruction::Kernel {
-        node: Node::RemoveTargets { variable, .. },
-        ..
-    } = &mut program.instructions[0]
-    else {
-        panic!("expected batch")
-    };
-    *variable = Some(VariableTargetCount::UpToX);
+    assert_eq!(
+        program.variable_target_count(),
+        Some(VariableTargetCount::ExactlyX)
+    );
+    program.variable_target_count = Some(VariableTargetCount::UpToX);
+    definition.capabilities = definition.requirements();
     definition.validate().unwrap();
     let mut catalog = FixtureCatalog::Witness.get().clone();
     catalog.definitions.push(*definition);

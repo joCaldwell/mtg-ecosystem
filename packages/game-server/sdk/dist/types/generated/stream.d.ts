@@ -1410,6 +1410,8 @@ export type ChosenCostFilter =
       subtype: string;
     };
 /**
+ * Conditions evaluated against the current invocation and its results.
+ *
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "Cond".
  */
@@ -1674,25 +1676,6 @@ export type Node =
       };
     }
   | {
-      tap_targets: {
-        count: number;
-        tap: boolean;
-        variable?: VariableTargetCount | null;
-      };
-    }
-  | {
-      remove_targets: {
-        count: number;
-        removal: GroupRemoval;
-        variable?: VariableTargetCount | null;
-      };
-    }
-  | {
-      sacrifice_for_tapped_return: {
-        count: number;
-      };
-    }
-  | {
       unless_pays: {
         node: Node;
         payer: PlayerExpr;
@@ -1704,6 +1687,10 @@ export type Node =
         node: Node;
         payer: PlayerExpr;
         payment: Payment;
+        /**
+         * A player who can pay must start payment.
+         */
+        required?: boolean;
       };
     }
   | {
@@ -2433,20 +2420,6 @@ export type ChoiceSubjects =
       domain: "counter_holders";
     };
 /**
- * CR 601.2b-c: the sole occurrence's cardinality at announcement.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "VariableTargetCount".
- */
-export type VariableTargetCount = "any" | "exactly_x" | "up_to_x";
-/**
- * The simultaneous battlefield removal a counted target group performs.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "GroupRemoval".
- */
-export type GroupRemoval = "destroy" | "exile" | "owner_hand";
-/**
  * CR 118: what a player may pay during resolution.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -2501,6 +2474,13 @@ export type SpellResolution = "instructions" | "permanent";
  * via the `definition` "SpellTiming".
  */
 export type SpellTiming = "instant" | "main_phase";
+/**
+ * CR 601.2b-c: the sole occurrence's cardinality at announcement.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "VariableTargetCount".
+ */
+export type VariableTargetCount = "any" | "exactly_x" | "up_to_x";
 /**
  * A CR 614.1c choice attached to one public battlefield incarnation.
  *
@@ -3164,6 +3144,11 @@ export interface SpellProgram {
   resolution: SpellResolution;
   targets: TargetSpec[];
   timing: SpellTiming;
+  /**
+   * CR 115.3, 601.2b–c: cardinality of the sole announced occurrence.
+   * Its one target specification applies to every distinct chosen member.
+   */
+  variable_target_count?: VariableTargetCount | null;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema

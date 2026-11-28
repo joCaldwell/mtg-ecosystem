@@ -1102,6 +1102,7 @@ fn flash_end_step_draw() {
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
             optional_target: false,
+            variable_target_count: None,
             targets: vec![],
             instructions: vec![Instruction::act(
                 mtg_contracts::kir::Verb::Draw {
