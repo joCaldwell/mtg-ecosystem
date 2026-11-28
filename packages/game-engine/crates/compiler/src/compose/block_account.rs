@@ -1411,7 +1411,9 @@ impl Walker<'_> {
         if self.introduced {
             return Err(no("pronoun:after-new-object"));
         }
-        if self.source_moved && !path.ends_with("/source") {
+        // CR 400.7, 608.2h: a source a cost moved is known only by its last
+        // known information, as a damage source.
+        if self.source_moved && entry == &json!({"ref": "source"}) && !path.ends_with("/source") {
             return Err(no("pronoun:source-moved"));
         }
         Ok(entry.clone())
@@ -1442,6 +1444,21 @@ impl Walker<'_> {
         }
         self.push(path.to_owned(), json!({"ref": {"ref": "source"}}));
         Ok(())
+    }
+}
+
+/// The one self-replacement step of a sentence's effect.
+fn self_replacement(effect: &Node) -> Option<usize> {
+    let Some(Node::Arr(steps)) = effect.get("steps") else {
+        return None;
+    };
+    let mut replacing = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.str("effect") == Some("self-replacement"));
+    match (replacing.next(), replacing.next()) {
+        (Some((j, _)), None) => Some(j),
+        _ => None,
     }
 }
 
@@ -1640,6 +1657,15 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
                         b,
                         vec![format!("/effects/{i}/steps/{j}/regenerationForbidden")],
                     ));
+                } else if let Some(j) = kept
+                    .len()
+                    .checked_sub(1)
+                    .filter(|_| sentence.contains(" instead"))
+                    .and_then(|i| self_replacement(effects.get(i)?))
+                {
+                    // CR 614.1a, 614.6: "... instead" completes the
+                    // self-replacement step of the sentence before it.
+                    folded.push((a, b, vec![format!("/effects/{}/steps/{j}", kept.len() - 1)]));
                 } else {
                     kept.push((a, b));
                 }
@@ -1799,6 +1825,7 @@ const FIELDS: &[&str] = &[
     "grouping",
     "in",
     "inAddition",
+    "instead",
     "keyword",
     "keywords",
     "kind",
@@ -1832,6 +1859,7 @@ const FIELDS: &[&str] = &[
     "orPlayer",
     "order",
     "ordinal",
+    "original",
     "other",
     "otherThan",
     "own",
@@ -1878,6 +1906,7 @@ const FIELDS: &[&str] = &[
     "subtypes",
     "supertypes",
     "tapped",
+    "targetPolicy",
     "targets",
     "than",
     "time",
@@ -1923,6 +1952,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "cast",
             "create-token",
             "investigate",
+            "play-land",
             "populate",
             "proliferate",
         ],
@@ -2066,6 +2096,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "sacrifice",
             "scry",
             "search",
+            "self-replacement",
             "set-pt",
             "shuffle",
             "simultaneous",
@@ -2348,6 +2379,7 @@ const VALUES: &[(&str, &[&str])] = &[
     ),
     ("status", &["attacking", "blocking", "tapped", "untapped"]),
     ("tapped", &["true"]),
+    ("targetPolicy", &["retain-original"]),
     ("targets", &["delayed-ability", "enclosing-ability"]),
     ("than", &["abilities-granted-by-this-effect"]),
     ("time", &["previous"]),
