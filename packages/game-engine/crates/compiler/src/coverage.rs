@@ -752,6 +752,9 @@ pub fn reference_trace(archive: &Path, out: &Path) -> Result<Value, CoverageErro
         if !trace.source.is_empty() {
             line["source_choices"] = serde_json::json!(trace.source);
         }
+        if let Some(account) = trace.proved_account {
+            line["proved_account"] = account;
+        }
         lines.push_str(
             &serde_json::to_string(&line).map_err(|e| CoverageError::Io {
                 reason: e.to_string(),

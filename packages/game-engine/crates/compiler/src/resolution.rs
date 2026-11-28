@@ -156,6 +156,18 @@ impl Resolution {
         })
     }
 
+    /// An account Rust proved from the printed card, read in place of the
+    /// archive's resolution.
+    pub(super) fn proved(card: CardResolution) -> Self {
+        Self {
+            card,
+            face: 0,
+            spend_riders: BTreeSet::new(),
+            control: BTreeMap::new(),
+            source_blocks: BTreeSet::new(),
+        }
+    }
+
     /// Single-face blocks which the selected source authority proved in full.
     pub(super) fn source_blocks(&mut self, blocks: impl IntoIterator<Item = usize>) {
         self.source_blocks.extend(blocks);
