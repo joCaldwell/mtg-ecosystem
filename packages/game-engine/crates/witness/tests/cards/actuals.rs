@@ -846,7 +846,32 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
         assert_eq!(loyalty.group, None);
         assert_eq!(triggers_from(&g, saga), 0);
     }
-    assert!(journal.ledger.is_empty());
+    assert_eq!(
+        journal.ledger,
+        LedgerDelta {
+            seats: vec![SeatDelta {
+                draws: 1,
+                ..row(P0)
+            }]
+        }
+    );
+    let draws = journal
+        .actuals
+        .iter()
+        .filter(|actual| actual.facet(FacetKind::Draw).is_some())
+        .collect::<Vec<_>>();
+    let [draw] = draws.as_slice() else {
+        panic!("Contentious Plan completes exactly one draw");
+    };
+    assert_eq!(
+        draw.facet(FacetKind::Draw),
+        Some(&Facet::Draw {
+            player: P0,
+            status: DrawStatus::Completed,
+        })
+    );
+    assert_eq!(draw.origin.invocation, Some(spell));
+    assert!(draw.id.occurrence > loyalty.id.occurrence);
     for viewer in [P0, P1, PlayerId(2), PlayerId(3)] {
         let QueryResult::Complete(QueryValue::Observation(observation)) =
             g.player_session(viewer).observe(Budget::unlimited())
