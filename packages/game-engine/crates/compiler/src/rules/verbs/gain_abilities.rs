@@ -50,8 +50,8 @@ pub(super) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Fail
 
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
-    what: &serde_json::Value,
-    abilities: &[serde_json::Value],
+    what: &ast::EffectGainAbilitiesWhat,
+    abilities: &[ast::GainedAbility],
     duration: &SourceDuration,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
@@ -60,22 +60,24 @@ pub(super) fn lower(
         "your-next-turn" => kir::Until::ControllerNextTurn,
         other => return Err(operand("granted_ability_duration", other)),
     };
-    let grants: Vec<ast::GainedAbility> = typed(&abilities, "granted_ability")?;
-    let keywords = grants.iter().map(keyword).collect::<Result<Vec<_>, _>>()?;
+    let keywords = abilities
+        .iter()
+        .map(keyword)
+        .collect::<Result<Vec<_>, _>>()?;
     if !mtg_contracts::supported_temporary_keywords(&keywords) {
         return Err(step("gain-abilities", "unsupported_keyword_list"));
     }
-    let what = match typed::<ast::EffectGainAbilitiesWhat>(what, "grant_recipient")? {
-        ast::EffectGainAbilitiesWhat::ObjectRef(what) => *what,
+    let what = match what {
+        ast::EffectGainAbilitiesWhat::ObjectRef(what) => what,
         ast::EffectGainAbilitiesWhat::Recipient(_) => {
             return Err(operand("grant_recipient", "step_result"));
         }
     };
-    let what = if is_set(&what) {
-        lower_board_set(&what, cx.context)?
-    } else if is_this_creature(&what) {
+    let what = if is_set(what) {
+        lower_board_set(what, cx.context)?
+    } else if is_this_creature(what) {
         SetExpr::source()
-    } else if let Some(slot) = continuous::followup_target(cx, &what) {
+    } else if let Some(slot) = continuous::followup_target(cx, what) {
         if keywords == [KeywordAbility::Haste] && !continuous::targets_creature(cx, slot) {
             return Ok(cx.act(Verb::SetCharacteristics {
                 what: SetExpr::target(slot),
@@ -88,7 +90,7 @@ pub(super) fn lower(
         }
         SetExpr::target(slot)
     } else {
-        SetExpr::target(bind_creature_target(cx.program, cx.slots, &what)?)
+        SetExpr::target(bind_creature_target(cx.program, cx.slots, what)?)
     };
     if until != kir::Until::EndOfTurn {
         return Ok(cx.act(Verb::SetCharacteristics {

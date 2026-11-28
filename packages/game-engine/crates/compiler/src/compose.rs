@@ -248,8 +248,8 @@ fn parts(effects: &[serde_json::Value]) -> Result<Vec<Part>, Failure> {
         .collect()
 }
 
-/// Decode one effect sentence; evaluated actions (including discard, mill and
-/// set-pt) decode through the generated effect schema in `Step::deserialize`.
+/// Decode one effect sentence; every step decodes through the generated
+/// effect schema.
 pub(crate) fn decode_sentence(raw: &serde_json::Value) -> Result<Sentence, Failure> {
     if raw["steps"].as_array().is_some_and(|steps| {
         steps.iter().any(|step| {
@@ -272,17 +272,11 @@ fn reviewed_sentence(part: Part) -> Result<Sentence, Failure> {
     let table = || unsupported("compose.step", "step table rows require a table event");
     match part {
         Part::Typed(sentence) => Ok(sentence),
-        // A row the step tables claim but no typed step holds stays a
-        // table row.
-        Part::Table(steps) => serde_json::from_value(serde_json::json!({ "steps": steps }))
-            .ok()
-            .filter(|sentence: &Sentence| {
-                !sentence
-                    .steps
-                    .iter()
-                    .any(|step| matches!(step, Step::Unlowered { .. }))
-            })
-            .ok_or_else(table),
+        // Only predefined-token rows reach here: a part with a delayed row
+        // takes the table route (`reviewed_effects`).
+        Part::Table(steps) => {
+            serde_json::from_value(serde_json::json!({ "steps": steps })).map_err(|_| table())
+        }
         Part::Revealed(_) | Part::Reflexive(..) | Part::Departure(_) => Err(table()),
     }
 }
@@ -337,7 +331,7 @@ fn append_effects(
         match part {
             Part::Typed(sentence) => {
                 if sentence.steps.iter().any(|step| {
-                    matches!(step, Step::Modal { .. })
+                    matches!(step, ast::Effect::Modal(_))
                         || step.damage().is_some_and(|damage| {
                             matches!(damage.source.as_ref(), ast::ObjectRef::It(_))
                         })

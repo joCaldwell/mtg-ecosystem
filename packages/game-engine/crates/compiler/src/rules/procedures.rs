@@ -117,8 +117,10 @@ pub(crate) mod source_dies_nonland_destroy {
             && intervening.is_none()
             && bindings.is_empty()
             && matches!(steps.as_slice(),
-            [Step::Destroy { what, optional: None, regeneration_forbidden: Some(true) }]
-                if *what == selection())
+            [destroy @ ast::Effect::Destroy(destroyed)]
+                if destroy.unread(&["what", "regenerationForbidden"]).is_none()
+                    && destroyed.regeneration_forbidden.is_some()
+                    && archived(&destroyed.what) == selection())
         {
             Some(sweep(block))
         } else {
@@ -164,7 +166,7 @@ pub(crate) mod land_entry_gain_life {
         let [step] = steps.as_slice() else {
             return Ok(None);
         };
-        let Some(ast::Effect::Variant99(life)) = step.effect() else {
+        let ast::Effect::Variant99(life) = step else {
             return Ok(None);
         };
         let ast::EffectVariant99 {

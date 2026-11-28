@@ -11,22 +11,19 @@ use super::*;
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
-    who: Option<&serde_json::Value>,
-    count: &serde_json::Value,
-    token: &serde_json::Value,
-    for_each: Option<&serde_json::Value>,
+    who: Option<&ast::PlayerRef>,
+    count: &ast::Amount,
+    token: &ast::TokenSpec,
+    for_each: Option<&ast::ObjectFilter>,
 ) -> Result<Instruction, Failure> {
-    let (token, tapped) = recipe(token)?;
+    let (token, tapped) = recipe(&archived(token))?;
     let count = amount(cx, count, for_each)?;
-    let controller = match who
-        .map(|who| typed::<ast::PlayerRef>(who, "player"))
-        .transpose()?
-    {
+    let controller = match who {
         None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
         Some(ast::PlayerRef::Controller(reference)) => PlayerExpr::ControllerOf {
             object: antecedent::target(cx, &reference.of)?,
         },
-        Some(other) => return Err(operand("token_controller", variant(&other))),
+        Some(other) => return Err(operand("token_controller", variant(other))),
     };
     Ok(cx.act(Verb::CreateTokens {
         controller,
@@ -77,28 +74,27 @@ fn recipe(token: &serde_json::Value) -> Result<(kir::TokenSpec, bool), Failure> 
 /// the step is performed.
 fn amount(
     cx: &mut StepCx<'_>,
-    count: &serde_json::Value,
-    for_each: Option<&serde_json::Value>,
+    count: &ast::Amount,
+    for_each: Option<&ast::ObjectFilter>,
 ) -> Result<Amount, Failure> {
-    let count = typed::<ast::Amount>(count, "amount")?;
     let bound = cx.bound_x();
     if let Some(for_each) = for_each {
         if bound.is_some() {
             return Err(operand("forEach", "per_object_amount"));
         }
-        return lower_for_each(for_each, &count, cx.context);
+        return lower_for_each(for_each, count, cx.context);
     }
     match count {
         ast::Amount::X(_) => Ok(bound.unwrap_or_else(Amount::announced_x)),
         _ if bound.is_some() => Err(unsupported("bindings", "unconsumed count binding")),
-        ast::Amount::Count(count) => lower_count(&count, cx.context),
-        ast::Amount::CounterCount(_) | ast::Amount::Product(_) => source_counter_amount(&count),
+        ast::Amount::Count(counted) => lower_count(counted, cx.context),
+        ast::Amount::CounterCount(_) | ast::Amount::Product(_) => source_counter_amount(count),
         ast::Amount::Fixed(_) => Ok(Amount::Fixed {
-            value: fixed_positive_amount(&count)?,
+            value: fixed_positive_amount(count)?,
         }),
         // CR 608.2h: any other number the shared evaluator measures when
         // the step is performed ("that many", a life total, an object's
         // stat with last-known information).
-        other => pilot_amount(cx, &other),
+        other => pilot_amount(cx, other),
     }
 }

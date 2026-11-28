@@ -14,49 +14,39 @@ pub(crate) fn validate_damage_sources(
     effects: &[Sentence],
     binding: DamageSourceBinding,
 ) -> Result<(), Failure> {
-    fn bound(effects: &[Sentence], binding: DamageSourceBinding, top_level: bool) -> bool {
-        for (sentence_index, sentence) in effects.iter().enumerate() {
-            for (step_index, step) in sentence.steps.iter().enumerate() {
-                match step {
-                    Step::Evaluated(effect) => {
-                        if let ast::Effect::Damage(damage) = effect.as_ref() {
-                            match binding {
-                                DamageSourceBinding::Spell
-                                    if !matches!(
-                                        damage.source.as_ref(),
-                                        ast::ObjectRef::SelfObject(_)
-                                    ) =>
-                                {
-                                    return false;
-                                }
-                                DamageSourceBinding::Invocation { first_it_is_self }
-                                    if matches!(damage.source.as_ref(), ast::ObjectRef::It(_))
-                                        && (!first_it_is_self
-                                            || !top_level
-                                            || sentence_index != 0
-                                            || step_index != 0
-                                            || !sentence.bindings.is_empty()) =>
-                                {
-                                    return false;
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                    Step::Modal { options, .. }
-                        if options
-                            .iter()
-                            .any(|option| !bound(&option.effects, binding, false)) =>
-                    {
-                        return false;
-                    }
-                    _ => {}
+    /// Whether one step's damage source is bound; `first` is the first
+    /// step of an unbound top-level first sentence; a mode's steps never
+    /// are.
+    fn bound(step: &ast::Effect, binding: DamageSourceBinding, first: bool) -> bool {
+        match step {
+            ast::Effect::Damage(damage) => match binding {
+                DamageSourceBinding::Spell => {
+                    matches!(damage.source.as_ref(), ast::ObjectRef::SelfObject(_))
                 }
-            }
+                DamageSourceBinding::Invocation { first_it_is_self } => {
+                    !matches!(damage.source.as_ref(), ast::ObjectRef::It(_))
+                        || first_it_is_self && first
+                }
+            },
+            ast::Effect::Modal(modal) => modal
+                .options
+                .iter()
+                .flat_map(|option| &option.effects)
+                .flat_map(|sentence| &sentence.steps)
+                .all(|step| bound(step, binding, false)),
+            _ => true,
         }
-        true
     }
-    if !bound(effects, binding, true) {
+    let all_bound = effects
+        .iter()
+        .enumerate()
+        .all(|(sentence_index, sentence)| {
+            sentence.steps.iter().enumerate().all(|(step_index, step)| {
+                let first = sentence_index == 0 && step_index == 0 && sentence.bindings.is_empty();
+                bound(step, binding, first)
+            })
+        });
+    if !all_bound {
         return Err(match binding {
             DamageSourceBinding::Spell => unsupported(
                 "damage.source",
@@ -272,22 +262,21 @@ pub(crate) fn lower_trigger(
         }
         _ => None,
     };
-    fn has_draw_quantity(effects: &[Sentence]) -> bool {
-        effects
-            .iter()
-            .flat_map(|s| &s.steps)
-            .any(|step| match step {
-                Step::Evaluated(effect) => matches!(effect.as_ref(),
-                    ast::Effect::Draw(draw) if matches!(draw.amount.as_ref(), ast::Amount::ThatMuch(_))),
-                Step::Modal { options, .. } => {
-                    options.iter().any(|o| has_draw_quantity(&o.effects))
-                }
-                _ => false,
-            })
+    fn draws_quantity(step: &ast::Effect) -> bool {
+        match step {
+            ast::Effect::Draw(draw) => matches!(draw.amount.as_ref(), ast::Amount::ThatMuch(_)),
+            ast::Effect::Modal(modal) => modal
+                .options
+                .iter()
+                .flat_map(|option| &option.effects)
+                .flat_map(|sentence| &sentence.steps)
+                .any(draws_quantity),
+            _ => false,
+        }
     }
-    if has_draw_quantity(effects)
+    if effects.iter().flat_map(|s| &s.steps).any(draws_quantity)
         && !matches!(effects, [Sentence {bindings, steps, condition: None, condition_kind: None, ..}] if bindings.is_empty()
-            && matches!(steps.as_slice(), [step] if matches!(step.effect(), Some(ast::Effect::Draw(draw)) if matches!(draw.amount.as_ref(), ast::Amount::ThatMuch(_)))))
+            && matches!(steps.as_slice(), [ast::Effect::Draw(draw)] if matches!(draw.amount.as_ref(), ast::Amount::ThatMuch(_))))
     {
         // Prior effects may produce another quantity. This finite binder only
         // proves the standalone trigger-quantity reference; it never guesses
@@ -400,8 +389,11 @@ pub(crate) fn lower_trigger(
             },
         ] = effects
         && bindings.is_empty()
-        && let [Step::Untap { what }] = steps.as_slice()
-        && *what == serde_json::json!({"ref":"all","filter":{"types":["land"],"control":"you"}})
+        && let [untap @ ast::Effect::Variant105(untapped)] = steps.as_slice()
+        && untapped.effect == ast::EffectVariant105Effect::Untap
+        && untap.unread(&["what"]).is_none()
+        && archived(&untapped.what)
+            == serde_json::json!({"ref":"all","filter":{"types":["land"],"control":"you"}})
     {
         program
             .instructions

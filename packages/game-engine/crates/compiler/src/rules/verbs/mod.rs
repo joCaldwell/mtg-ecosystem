@@ -98,12 +98,11 @@ fn stable_rereads(sentence: &Sentence, x: &kir::Amount) -> Result<(), Failure> {
         return Ok(());
     }
     if x.counts_hand()
-        || !sentence.steps[first..last].iter().all(|step| match step {
-            Step::Evaluated(effect) => matches!(
-                effect.as_ref(),
+        || !sentence.steps[first..last].iter().all(|step| {
+            matches!(
+                step,
                 ast::Effect::Draw(_) | ast::Effect::Variant99(_) | ast::Effect::Damage(_)
-            ),
-            _ => false,
+            )
         })
     {
         return Err(operand("bindings", "reread_after_change"));
@@ -536,7 +535,7 @@ fn pilot_x_binding(cx: &mut StepCx<'_>, sentence: &Sentence) -> Result<Option<Am
     if !sentence
         .steps
         .iter()
-        .all(|step| step.is_evaluated() || matches!(step, Step::Pump { .. }))
+        .all(|step| step.is_evaluated() || matches!(step, ast::Effect::Pump(_)))
     {
         return Err(original);
     }
@@ -561,10 +560,7 @@ fn pilot_x_binding(cx: &mut StepCx<'_>, sentence: &Sentence) -> Result<Option<Am
             // differently addressed steps rather than guessing its owner.
             let mut shared = None;
             for step in &sentence.steps {
-                let Step::Evaluated(effect) = step else {
-                    return Err(original);
-                };
-                let who = match &**effect {
+                let who = match step {
                     ast::Effect::Draw(draw) => &draw.who,
                     ast::Effect::Mill(mill) => &mill.who,
                     ast::Effect::Variant99(life) => &life.who,
@@ -723,7 +719,7 @@ pub(crate) fn append_spell_effects(
             };
             // CR 701.23a, 701.24a: a search run spans its reveal, move and
             // shuffle steps. Neither run reads a bound X.
-            if matches!(s, Step::Search { .. }) {
+            if matches!(s, ast::Effect::Search(_)) {
                 let (instructions, consumed) = library::search(&mut cx, &sentence.steps[at..])?;
                 if reads(at..at + consumed) {
                     return Err(unsupported("bindings", "unconsumed count binding"));
@@ -732,7 +728,7 @@ pub(crate) fn append_spell_effects(
                 at += consumed;
                 continue;
             }
-            if matches!(s, Step::LookAt { .. }) {
+            if matches!(s, ast::Effect::LookAt(_)) {
                 let instruction = library::reorder_top(&mut cx, &sentence.steps[at..])?;
                 if reads(at..at + 2) {
                     return Err(unsupported("bindings", "unconsumed count binding"));
@@ -754,16 +750,19 @@ pub(crate) fn append_spell_effects(
             if reads(at..at + 1) {
                 cx.x = bound.clone();
             }
-            if let Step::Evaluated(effect) = s
-                && let ast::Effect::SetPt(setter) = &**effect
-                && let Some(Step::ModifyCharacteristics {
-                    what,
-                    modifiers,
+            if let ast::Effect::SetPt(setter) = s
+                && let Some(next @ ast::Effect::ModifyCharacteristics(modify)) =
+                    sentence.steps.get(at + 1)
+                && next
+                    .unread(&["what", "modifiers", "snapshot", "duration"])
+                    .is_none()
+                && let Some(duration) = modify.duration.as_deref()
+                && continuous::all_types_with_setter(
+                    setter,
+                    &modify.what,
+                    &modify.modifiers,
                     duration,
-                    stated_as: None,
-                    ..
-                }) = sentence.steps.get(at + 1)
-                && continuous::all_types_with_setter(setter, what, modifiers, duration)
+                )
             {
                 let instruction = continuous::set_pt(&mut cx, setter, true)?;
                 if cx.x.is_some() && !cx.x_consumed {
@@ -773,7 +772,9 @@ pub(crate) fn append_spell_effects(
                 at += 2;
                 continue;
             }
-            if let Step::ChooseValue { who, category } = s {
+            // "Choose a creature type" and the one step that reads the
+            // choice. Every other chosen value rejects in the step table.
+            if let ast::Effect::CreatureType(choice) = s {
                 let following = if at + 1 == sentence.steps.len() {
                     sentences.peek().copied().filter(|next| {
                         next.condition.is_none()
@@ -791,12 +792,8 @@ pub(crate) fn append_spell_effects(
                 else {
                     return Err(step("choose-value", "unlowered"));
                 };
-                if category != "creature-type"
-                    || who.player != "you"
-                    || who.selection_id.is_some()
-                    || who.of.is_some()
-                    || reads(at..at + 2)
-                {
+                reads_only(s, &["category", "who"])?;
+                if !matches!(*choice.who, ast::PlayerRef::You(_)) || reads(at..at + 2) {
                     return Err(step("choose-value", "unlowered"));
                 }
                 let var = 0;
@@ -837,156 +834,346 @@ pub(crate) fn append_spell_effects(
     Ok(())
 }
 
-/// The dispatch table: one row per AST `effect` tag. Total over the step
-/// mirror; a tag without a verb module rejects under its own name.
-fn lower_step(cx: &mut StepCx<'_>, s: &Step) -> Result<Instruction, Failure> {
+/// The dispatch table: one row per AST effect, with no default row. A row
+/// reads its listed fields and rejects a step printing any other at that
+/// field; an effect without a verb module rejects under its own name.
+fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
+    use ast::Effect as E;
+    let name = s.name();
+    let name = name.as_str();
     match s {
-        Step::GainControl {
-            who,
-            what,
-            duration,
-        } => continuous::control(cx, who, what, duration.as_ref()),
-        Step::Become {
-            what,
-            spec,
-            duration,
-        } => continuous::lower_become(cx, what, spec, duration),
-        Step::ModifyCharacteristics {
-            what,
-            modifiers,
-            snapshot,
-            stated_as,
-            duration,
-        } => {
-            let ast::LitEffectCreated::EffectCreated = snapshot;
-            continuous::modify(cx, what, modifiers, *stated_as, duration)
+        E::GainControl(e) => {
+            reads_only(s, &["who", "what", "duration"])?;
+            continuous::control(cx, &e.who, &e.what, e.duration.as_deref())
         }
-        Step::Cant {
-            what,
-            action,
-            duration,
-        } => combat::lower(cx, what, action, duration),
-        Step::CombatRule {
-            what,
-            rule,
-            duration,
-        } => combat::lower_rule(cx, what, rule, duration),
-        Step::Untap { what } => tap::untap(cx, what),
-        Step::Tap { what } => tap::tap(cx, what),
-        Step::Transform {
-            what,
-            who,
-            optional,
-        } => transform::lower(cx, what, who, *optional),
-        Step::Destroy {
-            what,
-            optional,
-            regeneration_forbidden,
-        } => destroy::lower(cx, what, *optional, *regeneration_forbidden),
-        Step::CreateToken {
-            who,
-            count,
-            token,
-            for_each,
-        } => tokens::lower(cx, who.as_ref(), count, token, for_each.as_ref()),
-        Step::KeywordAction { action, who, times } => {
-            keyword_actions::lower(cx, action, who, times.as_ref())
+        E::Become(e) => {
+            reads_only(s, &["what", "spec", "duration"])?;
+            continuous::lower_become(cx, &e.what, &e.spec, required(name, &e.duration)?)
         }
-        Step::Fight { a, b } => keyword_actions::fight(cx, a, b),
-        Step::GetCounters {
-            who,
-            counter,
-            count,
-        } => counters::player(cx, who, counter, count),
-        Step::RemoveCounters {
-            from,
-            counter,
-            count,
-        } => counters::remove(cx, from, counter, count),
-        Step::Pump {
-            what,
-            power,
-            toughness,
-            duration,
-            for_each,
-        } => pump::lower(cx, what, power, toughness, duration, for_each.as_ref()),
-        Step::Evaluated(effect) => match effect.as_ref() {
-            ast::Effect::Draw(draw) => draw::lower(cx, draw),
-            ast::Effect::Mill(action) => mill::lower(cx, action),
-            ast::Effect::Discard(action) => discard::lower(cx, action),
-            ast::Effect::Variant99(life) => life::lower(cx, life),
-            ast::Effect::Sacrifice(action) => sacrifice::lower(cx, action),
-            ast::Effect::Damage(action) => damage::lower(cx, action),
-            ast::Effect::PutCounters(action) => counters::lower(cx, action),
-            ast::Effect::Exile(action) => exile::lower(cx, action),
-            ast::Effect::ReturnToHand(action) => return_to_hand::lower(cx, action),
-            ast::Effect::MoveZone(action) => move_zone::lower(cx, action),
-            ast::Effect::SetPt(action) => continuous::set_pt(cx, action, false),
-            // CR 610.3: a return linked to a duration has no executable
-            // delayed form yet.
-            ast::Effect::ExileUntil(_) => Err(step("exile-until", "linked_return")),
-            _ => unreachable!("evaluated AST effect"),
+        E::ModifyCharacteristics(e) => {
+            reads_only(
+                s,
+                &["what", "modifiers", "snapshot", "statedAs", "duration"],
+            )?;
+            let ast::LitEffectCreated::EffectCreated = e.snapshot;
+            continuous::modify(
+                cx,
+                &e.what,
+                &e.modifiers,
+                e.stated_as,
+                required(name, &e.duration)?,
+            )
+        }
+        E::Cant(e) => {
+            reads_only(s, &["what", "action", "duration"])?;
+            combat::lower(cx, &e.what, &e.action, &timed(name, &e.duration)?)
+        }
+        E::CombatRule(e) => {
+            reads_only(s, &["what", "rule", "duration"])?;
+            combat::lower_rule(cx, &e.what, &e.rule, &timed(name, &e.duration)?)
+        }
+        E::Variant105(e) => {
+            reads_only(s, &["what"])?;
+            match e.effect {
+                ast::EffectVariant105Effect::Untap => tap::untap(cx, &e.what),
+                ast::EffectVariant105Effect::Tap => tap::tap(cx, &e.what),
+            }
+        }
+        E::Variant25(e) => match e.effect {
+            ast::EffectVariant25Effect::Transform => {
+                reads_only(s, &["what", "who", "optional"])?;
+                let who = e.who.as_deref().ok_or_else(|| step(name, "who"))?;
+                transform::lower(cx, &e.what, who, e.optional.is_some())
+            }
+            ast::EffectVariant25Effect::Convert => Err(unlowered(s)),
         },
-        Step::CreateReplacement { .. } => Err(step("create-replacement", "replacement")),
-        Step::LoseAbilities { .. } => Err(step("lose-abilities", "unlowered")),
-        Step::PlayCard { .. } => Err(step("play-card", "unlowered")),
-        Step::LoseGame { .. } => Err(step("lose-game", "unlowered")),
-        Step::AdditionalLandPlays {
-            allowance,
-            duration,
-        } => continuous::land_plays(cx, allowance, duration),
-        Step::LookAt { .. } => Err(step("look-at", "unlowered")),
-        Step::Simultaneous { steps } => simultaneous::lower(cx, steps),
-        Step::ShuffleIntoLibrary {
-            who,
-            what,
-            library: into,
-        } => library::shuffle_into(cx, who, what, into),
-        Step::Scry { amount } => library::look(cx, amount, false),
-        Step::Surveil { amount } => library::look(cx, amount, true),
-        Step::AddMana {
-            who,
-            mana,
-            for_each: Some(filter),
-            spend_restriction: None,
-            riders: None,
-        } if cx.context == Context::Spell
-            && who.player == "you"
-            && who.selection_id.is_none()
-            && who.of.is_none() =>
-        {
-            uncounted(cx)?;
-            let (color, amount) = super::activations::counted_mana(mana, filter, cx.context)?;
-            Ok(cx.act(Verb::AddMana {
-                player: kir::PlayerExpr::you(cx.context),
-                mana: kir::ManaSpec::Color { color, amount },
-            }))
+        E::Destroy(e) => {
+            reads_only(s, &["what", "optional", "regenerationForbidden"])?;
+            destroy::lower(
+                cx,
+                &e.what,
+                e.optional.is_some(),
+                e.regeneration_forbidden.is_some(),
+            )
         }
-        Step::AddMana { .. } => Err(step("add-mana", "unlowered")),
-        Step::ChooseValue { .. } => Err(step("choose-value", "unlowered")),
-        Step::Reveal { .. } => Err(step("reveal", "unlowered")),
+        E::CreateToken(e) => {
+            reads_only(s, &["who", "count", "token", "forEach"])?;
+            tokens::lower(
+                cx,
+                e.who.as_deref(),
+                &e.count,
+                &e.token,
+                e.for_each.as_deref(),
+            )
+        }
+        E::Variant52(e) => {
+            reads_only(s, &["action", "who", "times"])?;
+            keyword_actions::lower(cx, e.action, &e.who, e.times.as_deref())
+        }
+        E::Fight(e) => {
+            reads_only(s, &["a", "b"])?;
+            keyword_actions::fight(cx, &e.a, &e.b)
+        }
+        E::GetCounters(e) => {
+            reads_only(s, &["who", "counter", "count"])?;
+            let counter = narrow(&e.counter, name, "counter")?;
+            counters::player(cx, &e.who, &counter, &e.count)
+        }
+        E::RemoveCounters(e) => {
+            reads_only(s, &["from", "counter", "count"])?;
+            let counter = narrow(&e.counter, name, "counter")?;
+            counters::remove(cx, &e.from, &counter, &e.count)
+        }
+        E::Pump(e) => {
+            reads_only(s, &["what", "power", "toughness", "duration", "forEach"])?;
+            let duration = timed(name, &e.duration)?;
+            pump::lower(
+                cx,
+                &e.what,
+                &e.power,
+                &e.toughness,
+                &duration,
+                e.for_each.as_deref(),
+            )
+        }
+        E::Draw(draw) => draw::lower(cx, draw),
+        E::Mill(action) => mill::lower(cx, action),
+        E::Discard(action) => discard::lower(cx, action),
+        E::Variant99(life) => life::lower(cx, life),
+        E::Sacrifice(action) => sacrifice::lower(cx, action),
+        E::Damage(action) => damage::lower(cx, action),
+        E::PutCounters(action) => counters::lower(cx, action),
+        E::Exile(action) => exile::lower(cx, action),
+        E::ReturnToHand(action) => return_to_hand::lower(cx, action),
+        E::MoveZone(action) => move_zone::lower(cx, action),
+        E::SetPt(action) => continuous::set_pt(cx, action, false),
+        // CR 610.3: a return linked to a duration has no executable
+        // delayed form yet.
+        E::ExileUntil(_) => Err(step(name, "linked_return")),
+        E::CreateReplacement(_) => Err(step(name, "replacement")),
+        E::AdditionalLandPlays(e) => {
+            reads_only(s, &["allowance", "duration"])?;
+            continuous::land_plays(cx, &e.allowance, &narrow(&e.duration, name, "duration")?)
+        }
+        E::Simultaneous(e) => {
+            reads_only(s, &["steps"])?;
+            simultaneous::lower(cx, &e.steps)
+        }
+        E::ShuffleIntoLibrary(e) => {
+            reads_only(s, &["who", "what", "library"])?;
+            library::shuffle_into(cx, &e.who, &e.what, &e.library)
+        }
+        E::Variant111(e) => {
+            reads_only(s, &["amount"])?;
+            let surveil = e.effect == ast::EffectVariant111Effect::Surveil;
+            library::look(cx, &e.amount, surveil)
+        }
+        E::AddMana(e) => {
+            reads_only(s, &["who", "mana", "forEach", "restriction", "riders"])?;
+            let mana = narrow(&e.mana, name, "mana")?;
+            match (&e.for_each, &e.restriction, &e.riders) {
+                (Some(filter), None, None)
+                    if cx.context == Context::Spell && matches!(*e.who, ast::PlayerRef::You(_)) =>
+                {
+                    uncounted(cx)?;
+                    let (color, amount) =
+                        super::activations::counted_mana(&mana, filter, cx.context)?;
+                    Ok(cx.act(Verb::AddMana {
+                        player: kir::PlayerExpr::you(cx.context),
+                        mana: kir::ManaSpec::Color { color, amount },
+                    }))
+                }
+                _ => Err(step(name, "unlowered")),
+            }
+        }
         // A search run is lowered from its first step by the sentence loop.
-        Step::Search { .. } => Err(step("search", "run")),
-        Step::Shuffle {
-            who,
-            library,
-            optional,
-        } => library::shuffle(cx, who, library, *optional),
-        Step::Modal { .. } => Err(step("modal", "unlowered")),
-        Step::GainAbilities {
-            what,
-            abilities,
-            duration,
-        } => gain_abilities::lower(cx, what, abilities, duration),
-        Step::Regenerate { what } => regenerate::lower(cx, what),
-        Step::PreventDamage {
-            prevention,
-            duration,
-        } => prevention::lower(cx, prevention, duration),
-        Step::Counter { what } => counter::lower(cx, what),
-        // A shape of this effect no row above reads (CR 608.2c: the whole
-        // instruction must be understood to be followed).
-        Step::Unlowered { effect } => Err(step(effect, "shape")),
+        E::Search(_) => Err(step(name, "run")),
+        E::Shuffle(e) => {
+            reads_only(s, &["who", "library", "optional"])?;
+            library::shuffle(cx, &e.who, &e.library, e.optional.is_some())
+        }
+        E::GainAbilities(e) => {
+            reads_only(s, &["what", "abilities", "duration"])?;
+            gain_abilities::lower(cx, &e.what, &e.abilities, &timed(name, &e.duration)?)
+        }
+        E::Regenerate(e) => {
+            reads_only(s, &["what"])?;
+            regenerate::lower(cx, &e.what)
+        }
+        E::PreventDamage(e) => {
+            reads_only(s, &["prevention", "duration"])?;
+            prevention::lower(cx, &e.prevention, &timed(name, &e.duration)?)
+        }
+        E::Counter(e) => {
+            reads_only(s, &["what"])?;
+            counter::lower(cx, &narrow(&e.what, name, "what")?)
+        }
+        E::SkipTime(_)
+        | E::AddTurns(_)
+        | E::AddSteps(_)
+        | E::AddPhases(_)
+        | E::Variant4(_)
+        | E::ForEach(_)
+        | E::RollDice(_)
+        | E::RollAgain(_)
+        | E::FlipCoin(_)
+        | E::ChooseRandom(_)
+        | E::LoseCounters(_)
+        | E::GetEmblem(_)
+        | E::DeclareTarget(_)
+        | E::ChooseObject(_)
+        | E::ChooseFriendOrFoe(_)
+        | E::Color(_)
+        | E::CardType(_)
+        | E::CreatureType(_)
+        | E::Variant20(_)
+        | E::Number(_)
+        | E::Parity(_)
+        | E::CardName(_)
+        | E::Type(_)
+        | E::Flip(_)
+        | E::Variant27(_)
+        | E::ManifestDread(_)
+        | E::TurnFace(_)
+        | E::Detain(_)
+        | E::Variant31(_)
+        | E::Variant32(_)
+        | E::BecomeStatus(_)
+        | E::SetDayNight(_)
+        | E::Attach(_)
+        | E::Unattach(_)
+        | E::Variant37(_)
+        | E::CreateDelayedTrigger(_)
+        | E::CreateReflexiveTrigger(_)
+        | E::SelfReplacement(_)
+        | E::OptionalGroup(_)
+        | E::RepeatProcess(_)
+        | E::Choice(_)
+        | E::VillainousChoice(_)
+        | E::PayCost(_)
+        | E::PlayCard(_)
+        | E::GrantPlayPermission(_)
+        | E::GrantLookPermission(_)
+        | E::Variant53(_)
+        | E::TimeTravel(_)
+        | E::AssembleContraption(_)
+        | E::ChaosEnsues(_)
+        | E::Behold(_)
+        | E::CollectEvidence(_)
+        | E::Venture(_)
+        | E::Incubate(_)
+        | E::Earthbend(_)
+        | E::Airbend(_)
+        | E::Goad(_)
+        | E::UnlockDoor(_)
+        | E::LockOrUnlockDoor(_)
+        | E::Endure(_)
+        | E::EmpowerJace(_)
+        | E::Clash(_)
+        | E::Vote(_)
+        | E::SecretChoiceDamage(_)
+        | E::CreateRole(_)
+        | E::Recruit(_)
+        | E::Blight(_)
+        | E::Discover(_)
+        | E::Amass(_)
+        | E::Variant76(_)
+        | E::Explore(_)
+        | E::Connive(_)
+        | E::ShufflePile(_)
+        | E::SeparatePiles(_)
+        | E::ChoosePile(_)
+        | E::MultiplyPt(_)
+        | E::SwitchPt(_)
+        | E::LoseAbilities(_)
+        | E::CantHaveAbilities(_)
+        | E::GrantCastKeyword(_)
+        | E::PlayerGainAbilities(_)
+        | E::LoseUnspentMana(_)
+        | E::SetLifeTotal(_)
+        | E::DoubleLifeTotal(_)
+        | E::DoubleManaPool(_)
+        | E::Variant104(_)
+        | E::RemoveFromCombat(_)
+        | E::UntapStepSuppression(_)
+        | E::Fateseal(_)
+        | E::PutSticker(_)
+        | E::DoubleCounters(_)
+        | E::PutCountersOf(_)
+        | E::MoveCounters(_)
+        | E::DistributeCounters(_)
+        | E::ExchangeControl(_)
+        | E::ExchangeLifeTotals(_)
+        | E::ExchangeValues(_)
+        | E::ExchangeZones(_)
+        | E::Reveal(_)
+        | E::ScanLibrary(_)
+        | E::LookAt(_)
+        | E::LookTopMayRevealForMana(_)
+        | E::FightEachOther(_)
+        | E::Modal(_)
+        | E::CopyStackObject(_)
+        | E::CopyCard(_)
+        | E::ChooseNewTargets(_)
+        | E::ChangeTargets(_)
+        | E::ChangeText(_)
+        | E::RedirectDamage(_)
+        | E::Prohibit(_)
+        | E::CastLimit(_)
+        | E::TargetingAsThough(_)
+        | E::LoyaltyActivationLimit(_)
+        | E::EndEffectAction(_)
+        | E::PlayerRule(_)
+        | E::ControlPlayer(_)
+        | E::LegendRuleExemption(_)
+        | E::CostModification(_)
+        | E::ModifySpellsCast(_)
+        | E::BecomeBlocked(_)
+        | E::PlayerCombatRule(_)
+        | E::ChooseOption(_) => Err(unlowered(s)),
+    }
+}
+
+/// CR 608.2c: a lowerer that reads only `read` rejects a step that prints
+/// any other field, at that field.
+pub(crate) fn reads_only(s: &ast::Effect, read: &[&str]) -> Result<(), Failure> {
+    match s.unread(read) {
+        Some(field) => Err(step(&s.name(), &field)),
+        None => Ok(()),
+    }
+}
+
+/// One step field read through the narrower operand form its lowerer
+/// takes; a shape that form does not hold rejects at that field.
+pub(crate) fn narrow<T: serde::de::DeserializeOwned>(
+    value: &impl serde::Serialize,
+    effect: &str,
+    field: &str,
+) -> Result<T, Failure> {
+    serde_json::from_value(archived(value)).map_err(|_| step(effect, field))
+}
+
+/// The printed duration a row requires.
+fn required<'a>(
+    effect: &str,
+    duration: &'a Option<Box<ast::Duration>>,
+) -> Result<&'a ast::Duration, Failure> {
+    duration.as_deref().ok_or_else(|| step(effect, "duration"))
+}
+
+/// A required duration named by its kind alone ("until end of turn").
+fn timed(effect: &str, duration: &Option<Box<ast::Duration>>) -> Result<SourceDuration, Failure> {
+    narrow(required(effect, duration)?, effect, "duration")
+}
+
+/// An effect no verb module lowers, by its archived tag (a keyword action
+/// by its action).
+fn unlowered(s: &ast::Effect) -> Failure {
+    let json = archived(s);
+    let effect = json["effect"].as_str().unwrap_or_default();
+    match json["action"].as_str() {
+        Some(action) if effect == "keyword-action" => step(effect, action),
+        _ => step(effect, "unlowered"),
     }
 }
 

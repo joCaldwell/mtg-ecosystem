@@ -3,26 +3,37 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-pub(super) fn lower(
-    cx: &mut StepCx<'_>,
-    members: &[serde_json::Value],
-) -> Result<Instruction, Failure> {
+/// The homogeneous verb and the object operand of one group member.
+fn member(step: &ast::Effect) -> Option<(&'static str, &ast::ObjectRef)> {
+    use ast::EffectVariant105Effect as Tap;
+    match step {
+        ast::Effect::Destroy(destroy) => Some(("destroy", &destroy.what)),
+        ast::Effect::Variant105(tap) => Some((
+            match tap.effect {
+                Tap::Tap => "tap",
+                Tap::Untap => "untap",
+            },
+            &tap.what,
+        )),
+        _ => None,
+    }
+}
+
+pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     let unsupported_group = || step("simultaneous", "unlowered");
+    let verb = members.first().and_then(member).map(|(verb, _)| verb);
     if members.len() < 2
-        || members.iter().any(|member| {
-            !matches!(member["effect"].as_str(), Some("destroy" | "tap" | "untap"))
-                || member["effect"] != members[0]["effect"]
-                || member["what"]["ref"] != "target"
-                || member["what"].get("upTo").is_some()
+        || members.iter().any(|effect| {
+            !matches!(member(effect), Some((each, ast::ObjectRef::Target(target)))
+                if Some(each) == verb && target.up_to.is_none())
         })
     {
         return Err(unsupported_group());
     }
     let mut slots = Vec::with_capacity(members.len());
-    for member in members {
-        let member: Step = typed(member, "simultaneous")?;
-        let Instruction::Kernel { node, .. } = lower_step(cx, &member)?;
+    for effect in members {
+        let Instruction::Kernel { node, .. } = lower_step(cx, effect)?;
         let slot = match node {
             kir::Node::Do(
                 Verb::Destroy {
@@ -53,7 +64,7 @@ pub(super) fn lower(
         slots.push(slot);
     }
     let what = SetExpr::Targets { slots };
-    Ok(cx.act(match members[0]["effect"].as_str() {
+    Ok(cx.act(match verb {
         Some("destroy") => Verb::Destroy {
             what,
             regeneration_forbidden: false,

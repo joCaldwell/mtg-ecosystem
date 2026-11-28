@@ -108,21 +108,22 @@ pub(super) fn object_effect(
     {
         return Ok(None);
     }
-    let [
-        Step::Pump {
-            what,
-            power,
-            toughness,
-            duration,
-            for_each: None,
-        },
-    ] = sentence.steps.as_slice()
-    else {
+    let [pump @ ast::Effect::Pump(pumped)] = sentence.steps.as_slice() else {
         return Ok(None);
     };
-    if *what != serde_json::json!({"ref":"it"}) {
+    let Some(duration) = pumped.duration.as_deref() else {
+        return Ok(None);
+    };
+    let (Ok(duration), None) = (
+        serde_json::from_value::<SourceDuration>(archived(duration)),
+        pump.unread(&["what", "power", "toughness", "duration"]),
+    ) else {
+        return Ok(None);
+    };
+    if archived(&pumped.what) != serde_json::json!({"ref":"it"}) {
         return Ok(None);
     }
+    let (power, toughness) = (&*pumped.power, &*pumped.toughness);
     let reviewed = serde_json::from_value::<SourceTrigger>(trigger.clone())
         .ok()
         .and_then(|t| lower(card, &t));
@@ -137,7 +138,7 @@ pub(super) fn object_effect(
         return Ok(None);
     }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    until_end_of_turn(duration)?;
+    until_end_of_turn(&duration)?;
     let instruction = Instruction::pump(
         kir::SetExpr::source(),
         signed_fixed(power)?,

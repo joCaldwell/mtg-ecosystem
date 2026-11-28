@@ -2723,21 +2723,10 @@ fn unlowered_mirror_shapes_reject_at_their_owner_on_both_cuts() {
     assert_eq!(code(r5, &in_addition), "verb:become:type_operation");
 }
 
-/// Only a shape the complete typed AST holds becomes an unlowered step or
+/// Only a shape the complete typed AST holds becomes an unlowered
 /// trigger; anything else keeps the mirror's decode error.
 #[test]
 fn mirror_fallback_requires_the_typed_ast() {
-    assert!(matches!(
-        serde_json::from_value::<Step>(json!({"effect": "ring-tempts", "who": {"player": "you"}})),
-        Ok(Step::Unlowered { effect }) if effect == "ring-tempts"
-    ));
-    assert!(
-        serde_json::from_value::<Step>(
-            json!({"effect": "ring-tempts", "who": {"player": "you"}, "bogus": 1})
-        )
-        .is_err()
-    );
-    assert!(serde_json::from_value::<Step>(json!({"effect": "no-such-effect"})).is_err());
     assert!(matches!(
         serde_json::from_value::<SourceTrigger>(json!({"trigger": "deals-damage", "what": {"ref": "this", "noun": "creature"}})),
         Ok(SourceTrigger::Unlowered { trigger }) if trigger == "deals-damage"

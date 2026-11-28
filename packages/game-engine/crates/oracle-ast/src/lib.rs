@@ -8,7 +8,7 @@
 //!
 //! Printed evidence has separate path-aware decoders and a generated vocabulary.
 pub use generated::*;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 // Generated layout is the generator's; rustfmt leaves it alone.
@@ -30,6 +30,25 @@ fn tag(object: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
     object.get(key).map(Value::to_string)
 }
 
+/// Encode one dispatched union member with the literal tags its dispatch
+/// removed (`tags` holds each tag's JSON text).
+fn tagged<T: Serialize, S: Serializer>(
+    member: &T,
+    tags: &[(&str, &str)],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::Error as _;
+    let mut value = serde_json::to_value(member).map_err(S::Error::custom)?;
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| S::Error::custom("tagged member is not an object"))?;
+    for (key, json) in tags {
+        let tag = serde_json::from_str(json).map_err(S::Error::custom)?;
+        object.insert((*key).to_owned(), tag);
+    }
+    value.serialize(serializer)
+}
+
 /// A field whose only legal value is the integer `N`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Int<const N: i64>;
@@ -39,6 +58,12 @@ impl<'de, const N: i64> Deserialize<'de> for Int<N> {
             n if n == N => Ok(Int),
             n => Err(serde::de::Error::custom(format!("expected {N}, found {n}"))),
         }
+    }
+}
+
+impl<const N: i64> Serialize for Int<N> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_i64(N)
     }
 }
 
@@ -56,6 +81,12 @@ impl<'de> Deserialize<'de> for True {
     }
 }
 
+impl Serialize for True {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(true)
+    }
+}
+
 /// A field whose only legal value is `false`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct False;
@@ -66,5 +97,11 @@ impl<'de> Deserialize<'de> for False {
         } else {
             Ok(False)
         }
+    }
+}
+
+impl Serialize for False {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(false)
     }
 }
