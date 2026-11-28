@@ -502,13 +502,17 @@ impl Resolution {
         Ok(())
     }
 
-    /// CR 109.1, 201.5, 608.2c: the exclusion every resolving "each/all
-    /// other" set of a block names. In a permanent's own ability Rust
-    /// proves it is the ability's source ([`source_excluded`]); the operand
-    /// lowerer then excludes [`kir::Ref::Source`]. A spell's "other" names
-    /// an antecedent instead: at top level its operand lowerer rejects it,
-    /// and inside a delayed or reflexive body (lowered as a triggered
-    /// ability) it rejects here.
+    /// CR 608.2c (the rules of English decide what "other" excludes; CR
+    /// 109.1, 201.5 name the source object): the exclusion every resolving
+    /// "each/all other" set or "for each other" count of a block names. In
+    /// a permanent's own ability Rust proves it is the ability's source
+    /// ([`source_excluded`]); the operand lowerer then excludes
+    /// [`kir::Ref::Source`]. Every such site outside the trigger and costs,
+    /// including nested bodies (reflexive, class level, granted ability),
+    /// must be proven, so a site whose "other" names a target rejects here.
+    /// A spell's "other" names an antecedent instead: this rejects every
+    /// spell site except a top-level step operand, which the operand
+    /// lowerer owns.
     pub(super) fn source_exclusions(&self, abilities: &Value) -> Result<(), Failure> {
         for (index, block) in self.blocks()?.iter().enumerate() {
             if self.source_bound(self.face, index) {
@@ -516,10 +520,15 @@ impl Resolution {
             }
             let ability = &abilities[index];
             let kind = BlockKind::of(ability);
+            if matches!(kind, BlockKind::Static | BlockKind::Other) {
+                continue;
+            }
             let mut sites = Vec::new();
             collect_other_sets(ability, String::new(), &mut sites);
-            for site in sites.iter().filter(|site| site.starts_with("/effects/")) {
-                let top_level = step_operand(site).is_some();
+            let resolving =
+                |site: &&String| !["/trigger", "/costs"].iter().any(|p| site.starts_with(p));
+            for site in sites.iter().filter(resolving) {
+                let top_level = site.starts_with("/effects/") && step_operand(site).is_some();
                 let proven = match kind {
                     BlockKind::Spell if top_level => continue,
                     BlockKind::Spell => false,

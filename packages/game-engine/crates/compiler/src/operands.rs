@@ -479,7 +479,7 @@ pub(crate) fn lower_board_set(what: &ast::ObjectRef, context: Context) -> Result
 
 /// The predicate of a battlefield operand read at resolution, ending with
 /// the source exclusion its printed "other" denotes in a permanent's own
-/// ability (CR 109.1, 201.5). Composition proves that referent for every
+/// ability (CR 608.2c reads "other"; CR 109.1, 201.5 name the source). Composition proves that referent for every
 /// such operand before lowering; a spell's "other" rejects here.
 pub(crate) fn board_filter(
     filter: &ast::ObjectFilter,
@@ -528,7 +528,11 @@ pub(crate) fn lower_reviewed_set(
     // CR 109.1: a source exclusion narrows any reviewed set.
     let (set, other) = split_source_exclusion(lower_board_set(what, context)?);
     let mut set = reviewed_set(set, context)?;
-    if other && let SetExpr::Matching { filter, .. } = &mut set {
+    if other {
+        // Fail closed: an exclusion never silently widens a reviewed set.
+        let SetExpr::Matching { filter, .. } = &mut set else {
+            return Err(operand("set", "other:unreviewed"));
+        };
         filter.0.push(Atom::IsNot {
             object: Ref::Source,
         });

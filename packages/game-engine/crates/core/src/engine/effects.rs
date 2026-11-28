@@ -2799,7 +2799,7 @@ impl RulesTxn {
                 SetExpr::One {
                     object: Ref::Source,
                 } => targets == [effect.origin.source],
-                // CR 603.10, 608.2c: the one object a trigger's event
+                // CR 603.2, 608.2c: the one object a trigger's event
                 // names ("whenever a creature attacks, it gets ...").
                 SetExpr::One {
                     object: Ref::Target { .. } | Ref::EventObject { .. },

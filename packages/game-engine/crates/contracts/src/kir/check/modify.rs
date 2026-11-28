@@ -304,7 +304,7 @@ impl Walk<'_, '_> {
                     SetExpr::One {
                         object: Ref::Source,
                     } if self.env.context != Context::Spell => Ok(Cell::SetCharacteristics),
-                    // CR 603.10, 608.2h: the creature an attack event names,
+                    // CR 603.2, 608.2c, 608.2h: the creature an attack event names,
                     // bound to the exact declared incarnation.
                     SetExpr::One {
                         object: Ref::EventObject { .. },
