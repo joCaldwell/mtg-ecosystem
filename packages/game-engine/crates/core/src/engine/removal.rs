@@ -129,7 +129,9 @@ impl RulesTxn {
         }
 
         match frame {
-            Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => Some(frame),
+            Frame::Resolve { frame }
+            | Frame::ResolutionChoice { frame, .. }
+            | Frame::SampleSearch { frame, .. } => Some(frame),
             Frame::ZoneChangeGroup { tx } => tx.finish.frame_mut(),
             Frame::CounterPlacement { transaction } => Some(&mut transaction.frame),
             Frame::DamageEffects { transaction } => match &mut transaction.continuation {

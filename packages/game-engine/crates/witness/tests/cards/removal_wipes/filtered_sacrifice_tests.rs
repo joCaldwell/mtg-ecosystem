@@ -347,7 +347,9 @@ fn each_player_chooses_their_fixed_count_before_the_batch() {
         .pending_triggers
         .iter()
         .map(|trigger| match &trigger.witness {
-            TriggerEventWitness::Moved { movement } => (trigger.source.card, movement.previous),
+            TriggerEventWitness::ZoneChange {
+                change: movement, ..
+            } => (trigger.source.card, movement.previous),
             TriggerEventWitness::Sacrificed { object, .. } => (trigger.source.card, object.object),
             other => panic!("unexpected sacrifice-batch trigger {other:?}"),
         })

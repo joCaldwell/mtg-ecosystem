@@ -32,7 +32,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "f61920f06bd8362288b907f30faa557ae257e852d537037416443c13bd238f30",
+    "6328c25eaafcec0e6d6f36238100c982dc726339c48d749e0ce67d1126bf0f0c",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1563,7 +1563,11 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(kernel_choice_shapes())
         .chain(intervening_comparison_shapes())
         .chain([settled_action_shapes(), damage_settlement_shape()])
-        .chain([zone_change_group_shape()])
+        .chain([
+            zone_change_group_shape(),
+            suspended_random_selection_shape(),
+            trigger_event_binding_shape(),
+        ])
         .chain([{
             let mut sample: Value =
                 serde_json::from_str(&mid_resolution().snapshot().unwrap()).unwrap();
@@ -1663,6 +1667,59 @@ fn suspended_turn_draw() -> Game {
         }
     }
     panic!("expected a suspended turn draw instruction")
+}
+
+/// Fingerprint a retained zone change and the trigger's event-object binding.
+fn trigger_event_binding_shape() -> String {
+    let prepared = Board::new(FixtureCatalog::Match.get().clone(), "trigger-event-shape")
+        .permanent_or_hand("Blood Artist", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .prepare();
+    let mut game = Game::new(prepared);
+    let object = Driver::object(&game, 1);
+    game.commit_batch(
+        BatchCause::Fixture,
+        EventGroup::Occurrence {
+            proposed: ProposedEvent::Move {
+                object,
+                destination: Zone::Graveyard { owner: PlayerId(1) },
+            },
+        },
+    )
+    .unwrap();
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let row = &mut sample["state"]["pending_triggers"][0];
+    assert_eq!(row["witness"]["event"], "zone_change");
+    // The captured handles use the same per-seat representation as the
+    // source handles. Card witnesses exercise an actual handle capture.
+    let handles = row["source_handles"].clone();
+    assert_eq!(handles.as_array().unwrap().len(), 4);
+    row["binding"]["object_handles"] = handles;
+    serde_json::to_string(&sample).unwrap()
+}
+
+// Cover the private continuation shape even for a catalog without a
+// random-search fixture in this fingerprint suite.
+fn suspended_random_selection_shape() -> String {
+    let game = mid_resolution();
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let objects = [0, 1, 2].map(|card| Driver::object(&game, card));
+    let saved = sample["state"]["frames"][0]["frame"].clone();
+    let frame = serde_json::json!({
+        "stage": "sample_search",
+        "frame": saved,
+        "sample": {
+            "player": PlayerId(0),
+            "source_block": 0,
+            "pool": objects,
+            "count": Quantity::from(2),
+            "progress": { "stream": 5, "selected": [objects[0]] },
+        }
+    });
+    let decoded: Frame = serde_json::from_value(frame.clone()).unwrap();
+    assert_eq!(frame, serde_json::to_value(decoded).unwrap());
+    sample["state"]["frame"] = frame;
+    serde_json::to_string(&sample).unwrap()
 }
 
 /// Fingerprint the retained proposal and its destruction shield.

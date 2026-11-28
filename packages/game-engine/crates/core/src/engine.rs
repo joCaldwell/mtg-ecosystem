@@ -34,9 +34,9 @@ pub mod face_down;
 pub mod hideaway;
 pub use hideaway::HideawayLink;
 mod chosen_cost;
-pub mod random_discard;
 pub mod removal;
 pub mod sacrifice;
+pub mod seat_sample;
 pub mod wipes;
 pub use removal::TargetFacts;
 pub mod attachments;
@@ -182,9 +182,9 @@ pub mod actuals;
 pub mod events;
 pub mod trace;
 pub use actuals::{
-    Actual, ActualJournal, ActualRef, CostOf, CounterChange, CounterHolder, Destination,
-    DrawStatus, EventId, Facet, FacetKind, GroupId, LedgerDelta, LifeChange, Lineage, MoveKind,
-    Origin, ReplacementKey, Root, SeatDelta, StepRef, ZoneAction,
+    Actual, ActualJournal, ActualRef, CostOf, CounterChange, CounterHolder, DrawStatus, EventId,
+    Facet, FacetKind, GroupId, LedgerDelta, LifeChange, Lineage, MoveKind, Origin, ReplacementKey,
+    Root, SeatDelta, StepRef, ZoneAction,
 };
 pub use events::*;
 pub use trace::*;

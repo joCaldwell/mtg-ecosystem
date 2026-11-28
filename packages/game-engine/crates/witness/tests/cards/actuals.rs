@@ -264,7 +264,7 @@ fn creation_and_entry_publish_one_actual_per_token_with_or_without_a_listener() 
     let spell = journal
         .actuals
         .iter()
-        .find_map(|a| a.movement().filter(|m| m.from == Zone::Stack))
+        .find_map(|a| a.zone_change().filter(|m| m.from == Zone::Stack))
         .unwrap();
     assert_eq!(spell.destination, Zone::Graveyard { owner: P0 });
     let expected = LedgerDelta {
@@ -333,31 +333,28 @@ fn movement_retains_the_prior_row_with_or_without_a_listener() {
         .find(|a| a.departure().is_some())
         .unwrap();
     let Some(Facet::Moved {
-        object,
+        change,
         prior: Some(prior),
-        from,
-        to,
-        successor: Some(successor),
         how,
-        redirect: None,
     }) = death.facet(FacetKind::Moved)
     else {
         panic!("a death is a movement")
     };
-    assert_eq!(*object, bears);
+    assert_eq!(change.previous, bears);
+    assert!(change.redirect.is_none());
     assert_eq!((prior.controller, prior.zone), (P1, Zone::Battlefield));
     assert!(prior.characteristics.has_type(CardKind::Creature));
     assert_eq!(prior.marked_damage, 3.into());
     assert_eq!(
-        (*from, *to, *how),
+        (change.from, change.destination, *how),
         (
             Zone::Battlefield,
-            Destination::Zone(Zone::Graveyard { owner: P1 }),
+            Zone::Graveyard { owner: P1 },
             MoveKind::Put
         )
     );
     assert_eq!(
-        (successor.card, successor.incarnation),
+        (change.successor.card, change.successor.incarnation),
         (bears.card, bears.incarnation + 1)
     );
     assert_eq!(death.origin.root, Root::StateBased);

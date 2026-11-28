@@ -109,7 +109,8 @@ macro_rules! frame_walk {
                     placement: _,
                     stack_id: _,
                 } => {},
-                Frame::ResolutionChoice { frame, choice: _ } => visit($Held::Invocation(frame.stack_id)),
+                Frame::ResolutionChoice { frame, choice: _ } |
+                Frame::SampleSearch { frame, sample: _ } => visit($Held::Invocation(frame.stack_id)),
                 Frame::CommanderReturn {
                     object: _,
                     destination: _,
@@ -239,6 +240,7 @@ macro_rules! frame_parent {
             | Self::PlayerTargets { .. }
             | Self::SpendMana { .. }
             | Self::ResolutionChoice { .. }
+            | Self::SampleSearch { .. }
             | Self::Attackers
             | Self::Blockers { .. }
             | Self::Damage
@@ -343,6 +345,10 @@ impl Frame {
             | Frame::ResolutionChoice {
                 frame: _,
                 choice: _,
+            }
+            | Frame::SampleSearch {
+                frame: _,
+                sample: _,
             }
             | Frame::CommanderReturn {
                 object: _,

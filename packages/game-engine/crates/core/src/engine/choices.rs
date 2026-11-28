@@ -423,24 +423,22 @@ impl RulesTxn {
         actuals: &[Actual],
         witness: &TriggerEventWitness,
     ) -> Option<EntryCast> {
-        let TriggerEventWitness::Moved { movement } = witness else {
+        let TriggerEventWitness::ZoneChange { member, .. } = witness else {
             return None;
         };
-        let (stack_id, source, player) = actuals.iter().find_map(|actual| {
-            match (actual.facet(FacetKind::Moved)?, &actual.cause) {
-                (
-                    Facet::Moved {
-                        object,
-                        how: MoveKind::Resolved { stack_id },
-                        ..
-                    },
-                    BatchCause::SpellCompletion { player, .. },
-                ) if actual.movement().as_ref() == Some(movement) => {
-                    Some((stack_id, object, player))
-                }
-                _ => None,
-            }
-        })?;
+        let actual = actuals.iter().find(|actual| actual.id == *member)?;
+        let (
+            Some(Facet::Moved {
+                change,
+                how: MoveKind::Resolved { stack_id },
+                ..
+            }),
+            BatchCause::SpellCompletion { player, .. },
+        ) = (actual.facet(FacetKind::Moved), &actual.cause)
+        else {
+            return None;
+        };
+        let source = &change.previous;
         let spell = self.state.rules.stack.last()?;
         let alternative_cost_paid = self
             .offered_alternative_cost(spell)
@@ -452,11 +450,10 @@ impl RulesTxn {
                     .as_ref()
                     .is_some_and(|selected| selected.contains(&cost.identity))
             });
-        (movement.from == Zone::Stack
-            && movement.destination == Zone::Battlefield
-            && movement.previous == *source
-            && movement.successor.card == source.card
-            && source.incarnation.checked_add(1) == Some(movement.successor.incarnation)
+        (change.from == Zone::Stack
+            && change.destination == Zone::Battlefield
+            && change.successor.card == source.card
+            && source.incarnation.checked_add(1) == Some(change.successor.incarnation)
             && matches!(&self.state.rules.frame, Frame::Resolve { frame } if frame.stack_id == *stack_id && self.entry(frame.stack_id).is_ok_and(|entry| entry.source == *source))
             && spell.source == *source
             && spell.id == *stack_id
@@ -856,7 +853,7 @@ impl RulesTxn {
             Some(check @ InterveningCheck::ControlsGreatestManaValue { .. }) => !check.passed(),
             _ => false,
         };
-        if failed_comparison && (frame.cursor != 0 || frame.random_discard.is_some()) {
+        if failed_comparison && frame.cursor != 0 {
             return Err("snapshot progressed after failed intervening comparison".into());
         }
         match (expected, &frame.condition_check, &entry.kind) {
@@ -948,7 +945,7 @@ impl RulesTxn {
         ) = check
             && (cast.stack_id.0 >= self.state.rules.next_stack_id
                 || self.state.rules.tokens.contains_key(&cast.spell.card)
-                || !matches!(witness, TriggerEventWitness::Moved { movement } if movement.from == Zone::Stack
+                || !matches!(witness, TriggerEventWitness::ZoneChange { change: movement, .. } if movement.from == Zone::Stack
                     && movement.destination == Zone::Battlefield && movement.previous == cast.spell
                     && movement.successor == *entrant))
         {

@@ -557,6 +557,10 @@ impl RulesTxn {
                     self.validate_chosen_cost_frame(top, cast, selected)?;
                 }
             }
+            Frame::SampleSearch { frame, sample } => {
+                self.validate_resolving(frame)?;
+                self.validate_search_sample(frame, sample)?;
+            }
             Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => {
                 self.validate_resolving(frame)?
             }

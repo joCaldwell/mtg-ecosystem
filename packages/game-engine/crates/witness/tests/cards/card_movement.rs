@@ -295,7 +295,7 @@ fn gorging_vulture_counts_creatures_actually_milled_from_a_short_library() {
         journal
             .actuals
             .iter()
-            .filter(|other| { other.group == member.group && other.movement().is_some() })
+            .filter(|other| { other.group == member.group && other.zone_change().is_some() })
             .count(),
         2
     );

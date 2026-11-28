@@ -85,7 +85,7 @@ fn discard_events_cycling_triggers_cycle_and_discard_observers_once() {
     assert!(
         matches!(actions.as_slice(), [(member, Facet::ZoneAction(ZoneAction::Discard {
         player: PlayerId(0), cycled: true
-    }))] if member.movement().is_some_and(|move_| move_.previous == cycled))
+    }))] if member.zone_change().is_some_and(|move_| move_.previous == cycled))
     );
     assert_eq!(
         journal

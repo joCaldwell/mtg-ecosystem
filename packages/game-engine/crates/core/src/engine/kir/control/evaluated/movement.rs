@@ -513,7 +513,7 @@ impl RulesTxn {
         };
         let mut movements = Vec::new();
         for actual in journal.actuals {
-            let Some(movement) = actual.movement() else {
+            let Some(movement) = actual.zone_change() else {
                 continue;
             };
             if !intended.contains_key(&movement.previous) {
@@ -531,13 +531,13 @@ impl RulesTxn {
                 continue;
             }
             if !result.events.contains(&actual.id.occurrence) {
-                result.events.push(actual.id.occurrence);
+                result.events.push(actual.id.occurrence.clone());
             }
             let controller = *controllers
                 .get(&movement.previous)
                 .ok_or("moved object outside its step")?;
-            let facts = self.public_move_characteristics(&movement, batch.as_ref())?;
-            result.record_move(controller, &movement, facts);
+            let facts = self.public_move_characteristics(movement, batch.as_ref())?;
+            result.record_move(controller, movement, facts);
         }
         let outcome = match (&what, movements.as_slice()) {
             (SetExpr::One { .. }, [movement]) => InstructionOutcome::Moved {

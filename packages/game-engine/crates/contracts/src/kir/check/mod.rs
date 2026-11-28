@@ -1800,7 +1800,7 @@ impl Walk<'_, '_> {
             Verb::ReorderLibraryTop { .. } | Verb::LookChooseHand { .. } => {
                 unaudited("library reorder needs a top-level instruction")
             }
-            // The seeded sampler reads its instruction at the cursor.
+            // The seeded sampler suspends the owning resolution instruction.
             Verb::Search { search, .. } if search.random => {
                 unaudited("random card selection needs a top-level instruction")
             }

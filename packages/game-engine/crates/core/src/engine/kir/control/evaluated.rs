@@ -99,7 +99,7 @@ pub(super) enum StepProgress {
         remaining: Vec<PlayerId>,
         chosen: Vec<(PlayerId, ObjectId)>,
         count: Quantity,
-        sampling: Option<crate::engine::random_discard::RandomDiscardProgress>,
+        sampling: Option<crate::engine::seat_sample::SeatSampleProgress>,
     },
     /// The chosen objects move in one simultaneous event.
     CommitMoves { chosen: Vec<(PlayerId, ObjectId)> },
@@ -1137,7 +1137,7 @@ impl RulesTxn {
             if *drawn_for != player {
                 return Err("draw settlement player changed".into());
             }
-            let movement = actual.movement();
+            let movement = actual.zone_change().cloned();
             players[*at].attempted.add(&one);
             result.events.push(actual.id.occurrence.clone());
             if *status == DrawStatus::Failed {

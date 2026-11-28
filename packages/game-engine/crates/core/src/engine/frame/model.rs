@@ -49,8 +49,6 @@ pub struct Resolving {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entrant_draw: Option<Box<ObjectBefore>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub random_discard: Option<random_discard::RandomDiscardProgress>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fight: Option<Box<[ObjectBefore; 2]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition_check: Option<InterveningCheck>,
@@ -149,6 +147,11 @@ pub enum Frame {
     },
     SpendMana {
         cast: Casting,
+    },
+    /// CR 608.2d: sample the checked pool without offering a decision.
+    SampleSearch {
+        frame: Resolving,
+        sample: Box<seat_sample::SearchSample>,
     },
     ResolutionChoice {
         frame: Resolving,
