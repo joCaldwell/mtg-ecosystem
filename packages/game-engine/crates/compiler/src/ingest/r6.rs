@@ -121,10 +121,18 @@ fn failure(error: Failure) -> String {
 /// generator (`436b1b17…`) emitted this exact `printed.rs` and `vocab.rs`
 /// except the `PRINTED_GENERATOR_SHA256` line; grammar batch 1 moved the
 /// generator only to change the legacy AST decoder and its freeze pin.
-/// `v4_generator_entry_is_this_printed_decoder` proves the equality; when it
-/// fails the printed decoder changed and the v4 entry must go.
-const ACCEPTED_PRINTED_GENERATORS: [&str; 2] =
-    [PRINTED_GENERATOR_SHA256, R6_V4_PRINTED_GENERATOR_SHA256];
+/// The registered grammar batch 2 cut (`35757d79…`) is that generator;
+/// binder registry tranche 2 moved it again only to add `Serialize` to the
+/// legacy AST. `v4_generator_entry_is_this_printed_decoder` proves the
+/// equality; when it fails the printed decoder changed and the older entries
+/// must go.
+const ACCEPTED_PRINTED_GENERATORS: [&str; 3] = [
+    PRINTED_GENERATOR_SHA256,
+    R6_BATCH2_PRINTED_GENERATOR_SHA256,
+    R6_V4_PRINTED_GENERATOR_SHA256,
+];
+const R6_BATCH2_PRINTED_GENERATOR_SHA256: &str =
+    "35757d7908e9c00dc77ee9545057668eae970f4c92fc40d64331ae1f6f118332";
 const R6_V4_PRINTED_GENERATOR_SHA256: &str =
     "436b1b172a982c79711de3e6479451431e5645a9ee897fbe45af0f216f2dfa9e";
 
@@ -410,22 +418,36 @@ mod tests {
         assert_eq!(sha256(vocab.as_bytes()), V4_VOCAB_RS);
         assert_eq!(
             ACCEPTED_PRINTED_GENERATORS,
-            [PRINTED_GENERATOR_SHA256, R6_V4_PRINTED_GENERATOR_SHA256]
+            [
+                PRINTED_GENERATOR_SHA256,
+                R6_BATCH2_PRINTED_GENERATOR_SHA256,
+                R6_V4_PRINTED_GENERATOR_SHA256
+            ]
         );
     }
 
     #[test]
-    fn reader_opens_the_registered_v4_pins_and_no_other_generator() {
-        let v4 = mtg_contracts::accepted_archives()
+    fn reader_opens_every_registered_r6_cut_and_no_other_generator() {
+        let registered: Vec<_> = mtg_contracts::accepted_archives()
             .unwrap()
             .iter()
-            .find(|a| {
-                a.r6.as_ref()
-                    .is_some_and(|p| p.printed_generator_sha256 == R6_V4_PRINTED_GENERATOR_SHA256)
-            })
-            .expect("the registered R6 v4 cut");
-        assert!(ArchiveEvidence::new(v4, 0).is_ok());
-        let mut other = v4.clone();
+            .filter(|a| a.cut == ArchiveCut::R6)
+            .collect();
+        let generators: Vec<_> = registered
+            .iter()
+            .map(|a| a.r6.as_ref().unwrap().printed_generator_sha256.as_str())
+            .collect();
+        assert_eq!(
+            generators,
+            [
+                R6_V4_PRINTED_GENERATOR_SHA256,
+                R6_BATCH2_PRINTED_GENERATOR_SHA256
+            ]
+        );
+        for archive in &registered {
+            assert!(ArchiveEvidence::new(archive, 0).is_ok());
+        }
+        let mut other = registered[0].clone();
         other.r6.as_mut().unwrap().printed_generator_sha256 = sha256(b"another generator");
         assert_eq!(
             ArchiveEvidence::new(&other, 0).err().as_deref(),

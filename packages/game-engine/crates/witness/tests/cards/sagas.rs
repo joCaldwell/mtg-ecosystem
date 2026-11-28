@@ -545,7 +545,7 @@ fn saga_rejects_unsupported_printed_rules_and_keeps_every_chapter() {
         ),
         (
             record!("e376702a-f56e-4e47-aa8c-3f80384d12a9"),
-            "verb:ring-tempts:shape",
+            "verb:ring-tempts:unlowered",
         ),
     ] {
         let result = compile(raw);
