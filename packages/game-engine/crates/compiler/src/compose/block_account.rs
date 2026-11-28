@@ -1593,6 +1593,23 @@ impl Walker<'_> {
                     let player = self.that_player()?;
                     self.push(path.to_owned(), json!({"ref": player}));
                 }
+                // CR 506.2, 508.1b: the defending player is the player the
+                // attacking creature attacks: the attacker of an attack or
+                // block trigger's event, or a static's source.
+                "defending-player" if fields.len() == 1 => {
+                    let of = match (self.kind, self.trigger) {
+                        (
+                            "triggered",
+                            Some(t @ ("attacks" | "attacks-and-isnt-blocked" | "becomes-blocked")),
+                        ) if !self.grouped => json!({"ref": "event-object", "role": t}),
+                        ("static", _) => json!({"ref": "source"}),
+                        _ => return Err(no("player:defending-player")),
+                    };
+                    self.push(
+                        path.to_owned(),
+                        json!({"derived": {"relation": "defending", "of": of}}),
+                    );
+                }
                 p => return Err(Decline(format!("player:{p}"))),
             }
         } else if let (Some(to), Some("to")) = (node.str("to"), field) {
@@ -2309,6 +2326,7 @@ const FIELDS: &[&str] = &[
     "count",
     "counter",
     "counterConstraints",
+    "decidedBy",
     "declined",
     "defender",
     "defenders",
@@ -2813,6 +2831,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "a-player",
             "an-opponent",
             "controller",
+            "defending-player",
             "each-opponent",
             "each-player",
             "owner",
