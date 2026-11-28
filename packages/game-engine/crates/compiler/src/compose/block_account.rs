@@ -725,6 +725,8 @@ struct Walker<'a> {
     source_event: bool,
     /// Instructions whose objects a later selection was drawn from.
     refined: Vec<String>,
+    /// Zone owners printed "their", named by their instruction's subject.
+    their: Vec<String>,
     slots: Vec<String>,
     out: Vec<(String, Value)>,
 }
@@ -903,6 +905,7 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
         mentioned: false,
         source_event: false,
         refined: vec![],
+        their: vec![],
         slots: vec![],
         out: vec![],
     };
@@ -910,6 +913,10 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
         return Err(no("decision:unlinked"));
     }
     walker.walk(ability, "", None, You::Role(role))?;
+    for path in std::mem::take(&mut walker.their) {
+        let subject = their(ability, &path, &walker.out)?;
+        walker.push(path, subject);
+    }
     // CR 113.10: a granted ability's references belong to its own scope.
     if walker
         .out
@@ -927,6 +934,64 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
             entry
         })
         .collect())
+}
+
+/// The node at JSON pointer `path` below `node`.
+fn node_at<'n>(node: &'n Node, path: &str) -> Option<&'n Node> {
+    path.split('/').skip(1).try_fold(node, |n, key| match n {
+        Node::Arr(items) => items.get(key.parse::<usize>().ok()?),
+        _ => n.get(key),
+    })
+}
+
+/// CR 109.5: a zone owner printed "their" names the one third-person
+/// player its instruction's subject names: the step's printed `who`, or, in
+/// a sentence binding, the one `who` every step of the sentence prints. An
+/// unprinted subject ("its owner's library" prints the same word), "you"
+/// (whose zones are "your"), a subject of several players (each owns their
+/// own zone) and one chosen or evaluated as it resolves are not accounted.
+fn their(ability: &Node, path: &str, out: &[(String, Value)]) -> Proof<Value> {
+    static BINDING: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^/effects/(\d+)/bindings/").unwrap());
+    let steps: Vec<String> = match step_of(path) {
+        Some(step) => vec![step.to_owned()],
+        None => {
+            let sentence = BINDING
+                .captures(path)
+                .and_then(|m| m[1].parse::<usize>().ok())
+                .ok_or_else(|| no("relation:owner=their"))?;
+            match node_at(ability, &format!("/effects/{sentence}/steps")) {
+                Some(Node::Arr(steps)) => (0..steps.len())
+                    .map(|i| format!("/effects/{sentence}/steps/{i}"))
+                    .collect(),
+                _ => vec![],
+            }
+        }
+    };
+    // A counted player selection may name several players.
+    let singular = |who: &Node| !who.has("count");
+    let named = steps
+        .iter()
+        .map(|step| {
+            let who = node_at(ability, step)?.get("who")?;
+            singular(who).then_some(())?;
+            let subject = format!("{step}/who");
+            out.iter().find(|(p, _)| *p == subject).map(|(_, v)| v)
+        })
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default();
+    match named.as_slice() {
+        [first, rest @ ..]
+            if rest.iter().all(|v| v == first)
+                && (first.get("derived").is_some()
+                    || first
+                        .get("ref")
+                        .is_some_and(|r| r.get("ref") != Some(&json!("controller")))) =>
+        {
+            Ok((*first).clone())
+        }
+        _ => Err(no("relation:owner=their")),
+    }
 }
 
 /// Whether `path` lies in an instruction after the step at `step`: a later
@@ -998,6 +1063,8 @@ impl Walker<'_> {
                         path.to_owned(),
                         json!({"derived": {"relation": relation, "of": of}}),
                     );
+                } else if field == "owner" && word == "their" {
+                    self.their.push(path.to_owned());
                 } else if RELATION_FIELDS.contains(&field) && OTHER_PLAYERS.contains(&word.as_str())
                 {
                     return Err(Decline(format!("relation:{field}={word}")));
@@ -1093,12 +1160,17 @@ impl Walker<'_> {
                 _ => return Err(no("binding:shape")),
             }
         }
-        // CR 603.2, 608.2c: "that much" is the quantity the triggering
-        // event measured.
+        // CR 603.2, 608.2c: "that much" in the ability's first instruction
+        // is the quantity the triggering event measured; after another
+        // instruction it may count that instruction's result ("discards
+        // their hand, then draws that many cards").
         if node.str("amount") == Some("that-much") {
+            static FIRST: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"^/effects/0/steps/0(/steps/0)*$").unwrap());
             if self.kind != "triggered"
                 || self.grouped
                 || !self.trigger.is_some_and(|t| MEASURED_TRIGGERS.contains(&t))
+                || !step_of(path).is_some_and(|step| FIRST.is_match(step))
             {
                 return Err(no("amount:that-much"));
             }
@@ -2387,6 +2459,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "an-opponent",
             "any",
             "its-owner",
+            "their",
             "your",
         ],
     ),
