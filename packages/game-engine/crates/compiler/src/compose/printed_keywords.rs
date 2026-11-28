@@ -1,14 +1,15 @@
-//! Rust account of vanilla and evergreen-keyword cards.
+//! Rust account of vanilla and parameterless-keyword cards.
 //!
 //! **Supported.** A single face whose printed blocks are all keyword lines
-//! of parameterless evergreen keywords (the [`keywords`] table: CR 702.2–
+//! of parameterless keywords (the [`keywords`] table: CR 702.2–
 //! 702.21, 702.28, 702.31, 702.36, 702.118), with no ability word, or that
 //! prints no blocks at all (a vanilla card, CR 207.2c leaves reminder text
 //! to normalization).
 //!
 //! **Proof.** From the exact printed text, on R5 and R6 alike: each line
 //! spells exactly its block's keywords, in order, separated by ", " or by
-//! "; " (the older Oracle spelling of the same list), the first capitalized
+//! "; " (as the frozen Oracle text prints Giant Solifuge's "Trample; haste;
+//! shroud" and Shu General's "Vigilance; horsemanship"), the first capitalized
 //! (CR 702.1a). A keyword line names no object or player, so its account has
 //! no reference and no step, and its one span is the whole line.
 //!
@@ -67,7 +68,7 @@ pub(super) fn account(
             else {
                 return Ok(None);
             };
-            if !keywords::is_evergreen(keyword) {
+            if !keywords::is_parameterless(keyword) {
                 return Ok(None);
             }
             names.push(keyword.as_str());

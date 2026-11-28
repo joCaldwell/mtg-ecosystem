@@ -87,7 +87,7 @@ The signed analysis, with every derivation and selector, is `generated/architect
 
 - **E3 first cut.** Discard/cycle, sacrifice, mill, life changes and tap/untap publish canonical facets through one history boundary. Draw sequencing and replacement, life-gain and zone replacement generalization, and specialist damage retirement remain open.
 - **Mirror sites and one-target ladder retired.** The lowering mirror decides no rejection: an AST-valid shape it does not hold reaches its single owner and rejects there by name, and one-target destroy, tap and untap dispatch once by node shape. Mirror sites 4 → 0, ladder pairs 2 → 0.
-- **Binder registry tranche 1.** Vanilla and evergreen-keyword cards take a Rust account proved from exact printed text in place of the binder resolution (934 definitions, 0 divergences); next: per-field step and trigger lowering, parameterized keyword lines, block accounts for structural references from R6 citations, the Rust antecedent rule for anaphora, then the binder-free R7 cut.
+- **Binder registry tranche 1.** Vanilla and parameterless-keyword cards take a Rust account proved from exact printed text in place of the binder resolution (934 definitions, 0 divergences); next: per-field step and trigger lowering, parameterized keyword lines, block accounts for structural references from R6 citations, the Rust antecedent rule for anaphora, then the binder-free R7 cut.
 
 Specific targets from the first engine audits, each assigned to the stage that owns it. Paths are under `packages/game-engine/crates/`.
 

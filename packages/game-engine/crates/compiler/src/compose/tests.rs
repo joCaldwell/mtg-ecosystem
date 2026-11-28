@@ -2748,7 +2748,7 @@ fn mirror_fallback_requires_the_typed_ast() {
 }
 
 /// CR 702.1a, 702.2–702.21: a vanilla card and a card printing only
-/// parameterless evergreen keywords compile from the printed text on both
+/// parameterless keywords compile from the printed text on both
 /// cuts with no binder read, and on R5 to the same definition with the
 /// binder's resolution absent.
 #[test]

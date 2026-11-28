@@ -1,4 +1,4 @@
-//! Keyword table: evergreen keywords that are complete without parameters.
+//! Keyword table: keywords that are complete without parameters.
 //!
 //! CR 702.2-702.21 (pinned 2026-09-25). Cycling, kicker and flashback with
 //! their reviewed cost shapes lower to their own rows below; other
@@ -162,8 +162,8 @@ const TABLE: &[(&str, KeywordAbility)] = &[
     ("skulk", KeywordAbility::Skulk),
 ];
 
-/// A parameterless evergreen keyword of the table above.
-pub(super) fn is_evergreen(name: &str) -> bool {
+/// A parameterless keyword of the table above.
+pub(super) fn is_parameterless(name: &str) -> bool {
     TABLE.iter().any(|(table, _)| *table == name)
 }
 

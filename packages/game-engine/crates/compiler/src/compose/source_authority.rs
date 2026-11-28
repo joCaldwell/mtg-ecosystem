@@ -13,8 +13,8 @@
 //!
 //! Account families prove the whole card's reference account instead, which
 //! the general lowering reads in place of the binder's resolution:
-//! [`printed_keywords`](super::printed_keywords) (vanilla and evergreen
-//! keyword cards).
+//! [`printed_keywords`](super::printed_keywords) (vanilla and
+//! parameterless-keyword cards).
 use super::*;
 use crate::ingest::evidence::CardEvidence;
 use serde_json::{Value, json};
