@@ -346,6 +346,8 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
         },
         "snapshot is not reachable from this scenario's accepted inputs",
     );
+    let shield = game.state.rules.effects[0].id;
+    game.actual_journal = Some(Box::default());
     cast_on(&mut game, 3, &[6, 7, 8], target);
     resolve(&mut game);
     let creature = game.current(target).unwrap();
@@ -353,6 +355,21 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
     assert!(creature.tapped);
     assert_eq!(creature.marked_damage, Quantity::zero());
     assert!(game.state.rules.effects.is_empty());
+    let journal = game.actual_journal.take().unwrap();
+    let regeneration_tap = journal
+        .actuals
+        .iter()
+        .find(|member| {
+            matches!(member.facet(FacetKind::TapStatus),
+            Some(Facet::TapStatus { object, tapped: true }) if *object == target)
+        })
+        .expect("regeneration tapped the creature");
+    assert_eq!(
+        regeneration_tap.lineage.as_ref().unwrap().resolved_effect,
+        Some(shield)
+    );
+    assert!(regeneration_tap.produced_by_effect());
+    assert_recoverable((&game).into());
 }
 
 #[test]

@@ -1003,32 +1003,6 @@ impl RulesTxn {
         }))
     }
 
-    /// CR 119.9, 120.3f: the life-gain ledger, still on its `EventOutcome`
-    /// boundary until life migrates to actuals (E3).
-    pub(super) fn record_unmigrated_history(
-        &mut self,
-        occurrences: &[OccurrenceResult],
-    ) -> Result<(), String> {
-        for occurrence in occurrences {
-            match &occurrence.actual {
-                EventOutcome::LifeGained { player, amount, .. } => {
-                    self.rules_mut().cast_history[player.0 as usize]
-                        .life_gained
-                        .add(amount);
-                }
-                EventOutcome::DamageCommitted { life_gains, .. } => {
-                    for gain in life_gains {
-                        self.rules_mut().cast_history[gain.player.0 as usize]
-                            .life_gained
-                            .add(&gain.amount);
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
     /// The witness a creation, entry or movement member offers matching:
     /// a zone change, a token entering without a move, or a permanent
     /// leaving the game (CR 603.6a, 603.6c, 111.13).
@@ -1069,10 +1043,32 @@ impl RulesTxn {
         if occurrences.len() != actuals.len() {
             return Err("trigger collection actual invariant".into());
         }
+        let mut gains_so_far = before
+            .state
+            .rules
+            .cast_history
+            .each_ref()
+            .map(|row| row.life_gains);
+        let mut cycles_so_far = before
+            .state
+            .rules
+            .cast_history
+            .each_ref()
+            .map(|row| row.cycles);
         for (occurrence, members) in occurrences.iter().zip(actuals) {
             if !self.state.rules.resolution_triggers.is_empty() {
                 self.collect_resolution_departure(before, &occurrence.id, members)?;
             }
+            let mut taps = members
+                .iter()
+                .filter_map(|member| match member.facet(FacetKind::TapStatus) {
+                    Some(Facet::TapStatus {
+                        object,
+                        tapped: true,
+                    }) => Some(*object),
+                    _ => None,
+                })
+                .peekable();
             let mut witnesses = match &occurrence.actual {
                 // CR 120.4b/120.8, 510.2, 603.2c/g, 615.6: match actual
                 // positive members against their frozen pre-commit transaction.
@@ -1150,7 +1146,7 @@ impl RulesTxn {
                             && most.as_ref() == Some(life(*defender));
                         // The declaration leaf applies its taps internally
                         // (508.1f). Vigilance leaves the source untapped.
-                        if !prior.tapped
+                        if taps.next_if_eq(attacker).is_some()
                             && let Some(tap) = self.source_tap_witness(*attacker)?
                         {
                             witnesses.push(tap);
@@ -1184,12 +1180,6 @@ impl RulesTxn {
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?,
-                EventOutcome::Tapped { object }
-                | EventOutcome::Regenerated {
-                    object,
-                    tapped: true,
-                    ..
-                } => self.source_tap_witness(*object)?.into_iter().collect(),
                 EventOutcome::TurnedFaceUp { object, .. } => {
                     self.source_face_up_witness(*object)?.into_iter().collect()
                 }
@@ -1227,27 +1217,28 @@ impl RulesTxn {
             // Creation, entry and movement match their facets, never the
             // outcome or batch cause.
             witnesses.extend(members.iter().filter_map(Self::actual_witness));
+            for object in taps {
+                witnesses.extend(self.source_tap_witness(object)?);
+            }
             // CR 119.9, 120.3f: each source's positive life gain is its own
             // life-gain event; lifelink gains arrive grouped by source.
-            let gains: Vec<(PlayerId, &Quantity)> = match &occurrence.actual {
-                EventOutcome::LifeGained { player, amount, .. } => vec![(*player, amount)],
-                EventOutcome::DamageCommitted { life_gains, .. } => life_gains
-                    .iter()
-                    .map(|gain| (gain.player, &gain.amount))
-                    .collect(),
-                _ => vec![],
-            };
-            witnesses.extend(
-                gains
-                    .into_iter()
-                    .filter(|(_, amount)| **amount > Quantity::zero())
-                    .map(|(player, amount)| TriggerEventWitness::LifeGained {
-                        player,
-                        amount: amount.clone(),
-                        controller_at_match: player,
-                        nth: None,
-                    }),
-            );
+            for member in members {
+                let Some(Facet::Life(change)) = member.facet(FacetKind::Life) else {
+                    continue;
+                };
+                if change.current > change.previous {
+                    let count = gains_so_far
+                        .get_mut(change.player.0 as usize)
+                        .ok_or("invalid turn history seat")?;
+                    *count = count.checked_add(1).ok_or("turn history count limit")?;
+                    witnesses.push(TriggerEventWitness::LifeGained {
+                        player: change.player,
+                        amount: change.amount(),
+                        controller_at_match: change.player,
+                        nth: Some(*count),
+                    });
+                }
+            }
             // CR 509.3a, 509.3c: each declared blocker once, and each attacker
             // that was unblocked until this declaration, as they were before.
             if let EventOutcome::BlockersDeclared { blocks, .. } = &occurrence.actual {
@@ -1332,39 +1323,39 @@ impl RulesTxn {
                     });
                 }
             }
-            // CR 603.6c, 701.9a, 701.21a: departures and the discard or
-            // sacrifice itself, beside any zone change.
-            match &occurrence.actual {
-                EventOutcome::Sacrificed { player, movement } => {
-                    witnesses.push(TriggerEventWitness::Sacrificed {
-                        player: *player,
-                        object: Box::new(before.object_before(movement.previous)?),
-                        controller_at_match: *player,
-                    });
+            // CR 701.9a, 701.21a, 702.29d: the action and the move share
+            // one member. Cycle and discard are two predicates on one witness.
+            for member in members {
+                match member.facet(FacetKind::ZoneAction) {
+                    Some(Facet::ZoneAction(ZoneAction::Sacrifice { player })) => {
+                        let (prior, _) = member.departure().ok_or("missing sacrifice prior")?;
+                        witnesses.push(TriggerEventWitness::Sacrificed {
+                            player: *player,
+                            object: Box::new(prior.clone()),
+                            controller_at_match: *player,
+                        });
+                    }
+                    Some(Facet::ZoneAction(ZoneAction::Discard { player, cycled })) => {
+                        let nth = if *cycled {
+                            let count = cycles_so_far
+                                .get_mut(player.0 as usize)
+                                .ok_or("invalid turn history seat")?;
+                            *count = count.checked_add(1).ok_or("turn history count limit")?;
+                            Some(*count)
+                        } else {
+                            None
+                        };
+                        witnesses.push(TriggerEventWitness::Discarded {
+                            player: *player,
+                            movement: member.movement().ok_or("missing discard movement")?,
+                            controller_at_match: *player,
+                            cycled: *cycled,
+                            card: None,
+                            nth,
+                        });
+                    }
+                    _ => {}
                 }
-                EventOutcome::CardDiscarded { player, movement } => {
-                    // CR 702.29a, 702.29c, 702.29f: the card was discarded to
-                    // pay its own cycling or typecycling cost.
-                    let cycled = match cause {
-                        BatchCause::AbilityActivation {
-                            source, ability, ..
-                        } if *source == movement.previous => before
-                            .copiable_definition(*source)?
-                            .activated
-                            .get(*ability as usize)
-                            .is_some_and(mtg_contracts::hand_discard_activation),
-                        _ => false,
-                    };
-                    witnesses.push(TriggerEventWitness::Discarded {
-                        player: *player,
-                        movement: movement.clone(),
-                        controller_at_match: *player,
-                        cycled,
-                        card: None,
-                        nth: None,
-                    });
-                }
-                _ => {}
             }
             // CR 122.6, 714.2b: entry and ordinary placement share the
             // same lore facet. Chapters cross upward, never on a removal.
@@ -1509,39 +1500,14 @@ impl RulesTxn {
                 *count = count.checked_add(1).ok_or("turn history count limit")?;
             }
         }
-        // CR 121.2, 119.9: count the turn's draws and life-gain events.
-        if let TriggerEventWitness::CardDrawn { player, .. }
-        | TriggerEventWitness::LifeGained { player, .. } = &witness
-        {
-            let draw = matches!(witness, TriggerEventWitness::CardDrawn { .. });
+        // CR 121.2: count the turn's completed draws.
+        if let TriggerEventWitness::CardDrawn { player, .. } = &witness {
             let row = self
                 .rules_mut()
                 .cast_history
                 .get_mut(player.0 as usize)
                 .ok_or("invalid turn history seat")?;
-            let count = if draw {
-                &mut row.draws
-            } else {
-                &mut row.life_gains
-            };
-            *count = count.checked_add(1).ok_or("turn history count limit")?;
-        }
-        // CR 702.29a: count the turn's cycles.
-        if let TriggerEventWitness::Discarded {
-            player,
-            cycled: true,
-            ..
-        } = &witness
-        {
-            let row = self
-                .rules_mut()
-                .cast_history
-                .get_mut(player.0 as usize)
-                .ok_or("invalid turn history seat")?;
-            row.cycles = row
-                .cycles
-                .checked_add(1)
-                .ok_or("turn history count limit")?;
+            row.draws = row.draws.checked_add(1).ok_or("turn history count limit")?;
         }
         let dies = witness.dies();
         let enters = witness.enters();
@@ -2264,17 +2230,13 @@ impl RulesTxn {
             (EventPattern::Draws { .. }, TriggerEventWitness::CardDrawn { player, .. }) => {
                 Some(row(*player)?.draws)
             }
-            (EventPattern::GainsLife { .. }, TriggerEventWitness::LifeGained { player, .. }) => {
-                Some(row(*player)?.life_gains)
-            }
+            (EventPattern::GainsLife { .. }, TriggerEventWitness::LifeGained { nth, .. }) => *nth,
             (
                 EventPattern::Discards { cycled: true, .. },
                 TriggerEventWitness::Discarded {
-                    player,
-                    cycled: true,
-                    ..
+                    cycled: true, nth, ..
                 },
-            ) => Some(row(*player)?.cycles),
+            ) => *nth,
             _ => None,
         })
     }

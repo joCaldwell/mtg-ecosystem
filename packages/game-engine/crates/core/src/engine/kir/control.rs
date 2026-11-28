@@ -964,7 +964,10 @@ impl RulesTxn {
                                 proposed,
                                 self.instruction_cause(self.kernel_root()?, block)?
                             )?,
-                            EventOutcome::Sacrificed { .. } | EventOutcome::CardDiscarded { .. }
+                            EventOutcome::ZoneAction {
+                                action: ZoneAction::Sacrifice { .. } | ZoneAction::Discard { .. },
+                                ..
+                            }
                         )
                     }
                     _ => return Err("invalid object payment decision".into()),

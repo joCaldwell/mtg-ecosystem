@@ -50,9 +50,9 @@ accepted-input replay with exact identity.
   commits state and last-known facts, reduces history to one `LedgerDelta`,
   reconciles control and zones, matches triggers and delayed watchers, and binds
   step results, in that order and with or without a listener; trace and views
-  project afterwards. Creation, entry, movement and counters use it; other
-  families keep their `EventOutcome` boundary until E3 adds tap, untap, life,
-  draw attempt, mill and damage.
+  project afterwards. Creation, entry, movement, counters, discard, sacrifice,
+  mill, life changes and tap status use it. Draws and the specialist damage
+  transaction retain their receipt authorities.
   - *Origin and lineage.* The root is the cost of a spell, activation, mana
     ability, loyalty ability, resolution payment or entry, or else a resolving
     effect, turn-based, state-based, special action or other rule; it answers
@@ -71,14 +71,23 @@ accepted-input replay with exact identity.
     triggers. `ObjectBefore` captures the complete reversible prior row; a
     consumer outliving its batch retains its prior facts, charged in every
     trace mode.
+    Discard and sacrifice attach the action to the movement member. Cycling
+    adds a predicate to the discard member (CR 702.29d). Milling publishes
+    one action with its player and settled count, grouped with any card
+    movements (CR 701.17). Life gain and loss both publish settled balances
+    (CR 119.2–10). Lifelink publishes one gain per source (CR 702.15e). Tap
+    status publishes changes including combat taps and regeneration. Entering
+    tapped and removing a stun counter instead of untapping are separate events
+    (CR 122.1d, 508.1f, 701.19a, 701.26).
   - *Settlement.* Ordered siblings settle in order; simultaneous siblings share
     one prior. Mana costs bind members and ledger change through an
     `ActualJournal`, and mana reversal inverts that delta and restores counter
     balances. Counter step results and migrated match witnesses come from the
-    published members ([event witnesses](game-engine-board-mechanics.md#trigger-families-and-event-witnesses));
-    unmigrated resolving steps, draw, cycle and life still read their outcome
-    and cause. The reducer runs identically when nothing matches, in every
-    trace mode, under `assert_recoverable`.
+    published members ([event witnesses](game-engine-board-mechanics.md#trigger-families-and-event-witnesses)).
+    The reducer owns both the number and total amount of life gains and the
+    number of cycles. Draws still read their receipt and cause. The reducer
+    runs identically when nothing matches, in every trace mode, under
+    `assert_recoverable`.
 - **Replacement before commit (E2 contract).** A replacement is proposed,
   matched, ordered, transformed and recomputed before one atomic commit; nothing
   is repaired after commit. `engine/replacement.rs` covers static token-creation

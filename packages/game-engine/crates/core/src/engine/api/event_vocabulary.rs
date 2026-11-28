@@ -313,8 +313,8 @@ pub enum EventOutcome {
         controller: PlayerId,
         members: Vec<(ObjectId, PhaseReturn)>,
     },
-    Milled {
-        player: PlayerId,
+    ZoneAction {
+        action: ZoneAction,
         movements: Vec<MoveOutcome>,
     },
     LibraryTopReordered {
@@ -347,13 +347,10 @@ pub enum EventOutcome {
         target: ObjectId,
         attachment_timestamp: u64,
     },
-    Regenerated {
-        object: ObjectId,
-        shield: EffectId,
-        tapped: bool,
-    },
     DestructionPrevented {
         object: ObjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replacement: Option<EffectId>,
     },
     CounterPrevented {
         target: StackId,
@@ -416,6 +413,10 @@ pub enum EventOutcome {
 
     /// The committed counter members live on the occurrence.
     CounterAction,
+    TapStatus {
+        object: ObjectId,
+        tapped: bool,
+    },
     SpellCopyCeased {
         object: ObjectId,
     },
@@ -445,31 +446,14 @@ pub enum EventOutcome {
         expired: Vec<EffectId>,
         previous: Vec<(ObjectId, Quantity)>,
     },
-    LifeGained {
-        player: PlayerId,
-        amount: Quantity,
-        previous: Quantity,
-        current: Quantity,
-    },
-    LifeLost {
-        player: PlayerId,
-        amount: Quantity,
-        previous: Quantity,
-        current: Quantity,
+    LifeChanged {
+        change: LifeChange,
     },
     StackObjectCountered {
         target: StackId,
         source: ObjectId,
         spell: bool,
         movement: Option<MoveOutcome>,
-    },
-    Sacrificed {
-        player: PlayerId,
-        movement: MoveOutcome,
-    },
-    CardDiscarded {
-        player: PlayerId,
-        movement: MoveOutcome,
     },
     ManaPaidSelected {
         player: PlayerId,
@@ -506,9 +490,6 @@ pub enum EventOutcome {
         movement: MoveOutcome,
         reason: CreatureLossReason,
     },
-    Untapped {
-        object: ObjectId,
-    },
     ManaCleared {
         player: PlayerId,
         previous: BTreeMap<Color, Quantity>,
@@ -537,9 +518,6 @@ pub enum EventOutcome {
     LeftGame {
         object: ObjectId,
         owner: PlayerId,
-    },
-    Tapped {
-        object: ObjectId,
     },
     ManaAdded {
         player: PlayerId,

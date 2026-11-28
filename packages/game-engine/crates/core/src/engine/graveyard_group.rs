@@ -133,7 +133,13 @@ impl GroupFinish {
                     }
                     GroupResult::Sacrifice { player } => {
                         let movement = match single {
-                            Some(EventOutcome::Sacrificed { movement, .. }) => {
+                            Some(EventOutcome::ZoneAction {
+                                action: ZoneAction::Sacrifice { player: actor },
+                                movements,
+                            }) if *actor == player => {
+                                let [movement] = movements.as_slice() else {
+                                    return Err("missing sacrificed permanent".into());
+                                };
                                 Some(movement.clone())
                             }
                             None if occurrences.is_empty() => None,

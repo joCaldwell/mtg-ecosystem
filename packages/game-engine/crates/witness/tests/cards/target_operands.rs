@@ -305,6 +305,7 @@ fn horseshoe_crab_untaps_itself() {
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let crab = Driver::object(&g, 0);
+    g.actual_journal = Some(Box::default());
     activate(&mut g, 1, 0);
     Driver::pick_object(&mut g, crab);
     Driver::pay(&mut g, &[2]);
@@ -314,6 +315,17 @@ fn horseshoe_crab_untaps_itself() {
     Driver::pay(&mut g, &[3]);
     settle(&mut g);
     assert!(!g.current(crab).unwrap().tapped);
+    let journal = g.actual_journal.take().unwrap();
+    let changes: Vec<_> = journal
+        .actuals
+        .iter()
+        .filter_map(|member| match member.facet(FacetKind::TapStatus) {
+            Some(Facet::TapStatus { object, tapped }) if *object == crab => Some(*tapped),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(changes, [true, false]);
+    assert_recoverable((&g).into());
 }
 
 /// Fencer Clique: "{U}: Put this creature on top of its owner's library."

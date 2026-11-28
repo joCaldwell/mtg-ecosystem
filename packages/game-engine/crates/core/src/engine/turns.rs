@@ -459,7 +459,13 @@ mod tests {
             )
             .unwrap();
         assert!(batch.before.objects[0].tapped);
-        assert_eq!(batch.result(&[0]), Some(&EventOutcome::Untapped { object }));
+        assert_eq!(
+            batch.result(&[0]),
+            Some(&EventOutcome::TapStatus {
+                object,
+                tapped: false
+            })
+        );
         assert!(!game.state.rules.objects[&CardId(0)].tapped);
     }
 }

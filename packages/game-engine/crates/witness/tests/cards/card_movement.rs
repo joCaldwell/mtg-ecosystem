@@ -272,14 +272,41 @@ fn gorging_vulture_counts_creatures_actually_milled_from_a_short_library() {
             .prepare(),
     );
     let life = g.state.rules.players[0].life.clone();
+    g.actual_journal = Some(Box::default());
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3]);
     settle(&mut g);
     assert_eq!(g.zone(Driver::object(&g, 4)), Some(graveyard));
     assert_eq!(g.zone(Driver::object(&g, 5)), Some(graveyard));
-    let mut expected = life;
+    let mut expected = life.clone();
     expected.add(&1.into());
     assert_eq!(g.state.rules.players[0].life, expected);
+    let journal = g.actual_journal.take().unwrap();
+    let (member, _) = journal
+        .actuals
+        .iter()
+        .find_map(|member| match member.facet(FacetKind::Mill) {
+            Some(Facet::Mill {
+                player: PlayerId(0),
+                count: 2,
+            }) => Some((member, ())),
+            _ => None,
+        })
+        .expect("one successful mill action");
+    assert_eq!(
+        journal
+            .actuals
+            .iter()
+            .filter(|other| { other.group == member.group && other.movement().is_some() })
+            .count(),
+        2
+    );
+    assert!(journal.actuals.iter().any(|member| {
+        matches!(member.facet(FacetKind::Life),
+            Some(Facet::Life(change)) if change.player == PlayerId(0)
+                && change.previous == life && change.current == expected)
+    }));
+    assert_recoverable((&g).into());
 }
 
 #[test]
@@ -298,6 +325,7 @@ fn sibsig_host_mills_each_players_own_library() {
             .library_card("Island", 2)
             .prepare(),
     );
+    g.actual_journal = Some(Box::default());
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
     settle(&mut g);
@@ -309,6 +337,25 @@ fn sibsig_host_mills_each_players_own_library() {
             })
         );
     }
+    let journal = g.actual_journal.take().unwrap();
+    let mills: Vec<_> = journal
+        .actuals
+        .iter()
+        .filter_map(|member| match member.facet(FacetKind::Mill) {
+            Some(Facet::Mill { player, count }) => Some((*player, *count)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        mills,
+        [
+            (PlayerId(0), 1),
+            (PlayerId(1), 1),
+            (PlayerId(2), 1),
+            (PlayerId(3), 0)
+        ]
+    );
+    assert_recoverable((&g).into());
 }
 
 #[test]

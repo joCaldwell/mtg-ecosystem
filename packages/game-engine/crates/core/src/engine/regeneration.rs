@@ -190,17 +190,15 @@ impl RulesTxn {
             .objects
             .get_mut(&object.card)
             .ok_or("missing regeneration object")?;
-        let tapped = !o.tapped;
         o.tapped = true;
         o.marked_damage = Quantity::zero();
         // CR 704.5h checks damage since the preceding SBA observation.
         // The SBA wave separately consumes its checked deathtouch windows.
         self.remove_from_combat(object);
         self.rules_mut().effects.retain(|e| e.id != shield);
-        Ok(Some(EventOutcome::Regenerated {
+        Ok(Some(EventOutcome::DestructionPrevented {
             object,
-            shield,
-            tapped,
+            replacement: Some(shield),
         }))
     }
 }

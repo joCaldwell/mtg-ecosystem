@@ -306,7 +306,11 @@ impl RulesTxn {
         };
         let mut outcomes = Vec::new();
         for receipt in &batch.occurrences {
-            let EventOutcome::Milled { player, movements } = &receipt.actual else {
+            let EventOutcome::ZoneAction {
+                action: ZoneAction::Mill { player },
+                movements,
+            } = &receipt.actual
+            else {
                 return Err("unexpected mill receipt".into());
             };
             result.events.push(receipt.id.clone());

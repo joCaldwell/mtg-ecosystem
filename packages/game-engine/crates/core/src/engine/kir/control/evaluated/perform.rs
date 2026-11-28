@@ -819,27 +819,28 @@ impl RulesTxn {
         let mut outcomes = Vec::new();
         let mut discarded = Vec::new();
         for receipt in batch.into_iter().flat_map(|batch| &batch.occurrences) {
-            let (player, movement) = match &receipt.actual {
-                EventOutcome::Sacrificed { player, movement } => {
+            let EventOutcome::ZoneAction { action, movements } = &receipt.actual else {
+                return Err("unexpected kernel movement receipt".into());
+            };
+            let [movement] = movements.as_slice() else {
+                return Err("unexpected kernel movement cardinality".into());
+            };
+            let (player, facts) = match action {
+                ZoneAction::Sacrifice { player } => {
                     outcomes.push(InstructionOutcome::Sacrificed {
                         player: *player,
                         movement: Some(movement.clone()),
                     });
-                    (player, movement)
+                    (*player, None)
                 }
-                EventOutcome::CardDiscarded { player, movement } => {
+                ZoneAction::Discard { player, .. } => {
                     discarded.push(movement.clone());
-                    (player, movement)
+                    (*player, self.public_move_characteristics(movement, batch)?)
                 }
-                _ => return Err("unexpected kernel movement receipt".into()),
+                ZoneAction::Mill { .. } => return Err("unexpected kernel movement action".into()),
             };
             result.events.push(receipt.id.clone());
-            let facts = if matches!(receipt.actual, EventOutcome::CardDiscarded { .. }) {
-                self.public_move_characteristics(movement, batch)?
-            } else {
-                None
-            };
-            result.record_move(*player, movement, facts);
+            result.record_move(player, movement, facts);
         }
         if let Some(Verb::Discard { player, .. }) = self.node_at(task)?.0.verb()
             && !matches!(player, PlayerExpr::EachPlayer | PlayerExpr::EachOpponent)

@@ -456,7 +456,7 @@ fn run(case: ResponseCase, quantum: u64, mode: TraceMode) -> Game {
         assert!(g.current(royal).unwrap().tapped);
     }
     if mode == TraceMode::Detailed {
-        assert_eq!(g.events().iter().filter(|e|matches!(e,Event::Committed { actual:EventOutcome::Tapped { object },.. } if *object==royal)).count(),1);
+        assert_eq!(g.events().iter().filter(|e|matches!(e,Event::Committed { actual:EventOutcome::TapStatus { object, tapped: true },.. } if *object==royal)).count(),1);
         assert!(
             g.events()
                 .iter()
