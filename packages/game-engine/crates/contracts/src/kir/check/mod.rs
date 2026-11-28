@@ -1,5 +1,5 @@
-//! [`check`]: the single scope, type and audited-cell decision for a node,
-//! and the capabilities it derives.
+//! [`check`] proves that a node’s operands meet its executor’s contract.
+//! It derives the capabilities and execution tiers of each checked node.
 use super::*;
 use crate::{FunctioningZone, Instruction, SpellProgram, SpellResolution, SpellTiming};
 
@@ -19,7 +19,7 @@ mod sacrifice;
 mod tap;
 mod tokens;
 pub(crate) use mana::mana_replacement;
-pub use mana::{mana_ability_cells, mana_rider};
+pub use mana::{mana_ability_tiers, mana_rider};
 
 // ---------------------------------------------------------------------------
 // Checking
@@ -61,8 +61,7 @@ pub enum KirError {
     Type(String),
     /// CR 400.2: counting matching cards of a hidden zone would reveal them.
     HiddenCount,
-    /// Well formed, but no audited `(verb, operand kind, context)` cell
-    /// executes it.
+    /// Well formed, but outside the executor’s checked operand or context contract.
     Unaudited(String),
 }
 
@@ -72,7 +71,7 @@ impl fmt::Display for KirError {
             Self::Scope(detail) => write!(f, "kernel reference out of scope: {detail}"),
             Self::Type(detail) => write!(f, "kernel operand type: {detail}"),
             Self::HiddenCount => f.write_str("kernel count over a filtered hidden zone"),
-            Self::Unaudited(detail) => write!(f, "kernel cell is not audited: {detail}"),
+            Self::Unaudited(detail) => write!(f, "unsupported kernel operation: {detail}"),
         }
     }
 }
@@ -84,15 +83,27 @@ impl From<KirError> for String {
 }
 
 /// What a checked node needs from its surroundings, derived by the walk.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DerivedRequirements {
     pub capabilities: BTreeSet<Capability>,
     /// Target occurrences the node reads (CR 601.2c).
     pub target_slots: BTreeSet<u32>,
     pub event_player: bool,
     pub announced_x: bool,
-    /// The audited cells the node occupies, for its derived tiers.
-    pub cells: BTreeSet<Cell>,
+    /// The reviews earned by the executor and operands of the checked node.
+    pub tiers: Tiers,
+}
+
+impl Default for DerivedRequirements {
+    fn default() -> Self {
+        Self {
+            capabilities: BTreeSet::new(),
+            target_slots: BTreeSet::new(),
+            event_player: false,
+            announced_x: false,
+            tiers: Tiers::ALL,
+        }
+    }
 }
 
 /// The single scope-and-type checker for kernel nodes.
@@ -109,7 +120,7 @@ pub fn check(node: &Node, env: &Env<'_>) -> Result<DerivedRequirements, KirError
     walk.node(node, false)?;
     if node.uses_continuation() {
         walk.out.capabilities.insert(Capability::KernelControlV1);
-        walk.out.cells.insert(Cell::Control);
+        walk.out.tiers = Tiers::EXECUTES;
     }
     Ok(walk.out)
 }
@@ -460,7 +471,7 @@ impl Walk<'_, '_> {
                     StepRole::Amount => RefKind::Number,
                 }
             }
-            // No audited cell reads these yet. They are in the vocabulary so
+            // No resolving executor reads these yet. They are in the vocabulary so
             // the binder and the checker agree on scope before the first verb
             // that needs them is audited.
             Ref::AttachedTo => return unaudited("attached-to reference"),
@@ -944,7 +955,7 @@ impl Walk<'_, '_> {
                     "graveyard card type",
                 )?;
                 if !self.scan {
-                    self.out.cells.insert(Cell::GraveyardTargetWasCreature);
+                    self.out.tiers = Tiers::EXECUTES;
                 }
                 Ok(())
             }
@@ -1251,13 +1262,10 @@ impl Walk<'_, '_> {
                 self.plain_leaf = enclosing_leaf;
                 operands?;
                 if !self.scan {
-                    let cell = self.audit(verb)?;
-                    self.out.cells.insert(cell);
+                    self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
                     if in_control {
                         Self::audit_nested_leaf(verb)?;
                     }
-                }
-                if !self.scan {
                     verb_capabilities(verb, &mut self.out.capabilities);
                 }
                 Ok(())
@@ -1328,7 +1336,7 @@ impl Walk<'_, '_> {
                             return unaudited("optional destroy target domain");
                         }
                         verb_capabilities(verb, &mut self.out.capabilities);
-                        self.out.cells.insert(Cell::OptionalTargetDestroy);
+                        self.out.tiers = Tiers::EXECUTES;
                     }
                     return Ok(());
                 }
@@ -1455,7 +1463,7 @@ impl Walk<'_, '_> {
                     {
                         return unaudited("tap target group");
                     }
-                    self.out.cells.insert(Cell::TapTargetGroup);
+                    self.out.tiers = Tiers::EXECUTES;
                     self.out
                         .capabilities
                         .insert(Capability::OptionalTargetGroupV1);
@@ -1479,7 +1487,7 @@ impl Walk<'_, '_> {
                     {
                         return unaudited("sacrifice return target group");
                     }
-                    self.out.cells.insert(Cell::SacrificeForTappedReturn);
+                    self.out.tiers = Tiers::EXECUTES;
                     self.out
                         .capabilities
                         .extend([Capability::SacrificeV1, Capability::GraveyardRecursionV1]);
@@ -1509,7 +1517,7 @@ impl Walk<'_, '_> {
                     {
                         return unaudited("removal target group");
                     }
-                    self.out.cells.insert(Cell::RemoveTargetGroup);
+                    self.out.tiers = Tiers::EXECUTES;
                     self.out
                         .capabilities
                         .insert(Capability::TargetGroupRemovalV1);
@@ -1529,7 +1537,7 @@ impl Walk<'_, '_> {
                 let controller = Atom::ControlledBy {
                     player: PlayerExpr::you(self.env.context),
                 };
-                let cell = match (from, action) {
+                match (from, action) {
                     (
                         ChoiceSubjects::Objects {
                             set:
@@ -1539,7 +1547,7 @@ impl Walk<'_, '_> {
                                 },
                         },
                         SubjectChoiceAction::ReturnToOwnerHand,
-                    ) if filter.0.contains(&controller) => Cell::ChooseObjectOwnerHand,
+                    ) if filter.0.contains(&controller) => {}
                     (
                         ChoiceSubjects::Objects {
                             set:
@@ -1554,17 +1562,14 @@ impl Walk<'_, '_> {
                         && filter.0.contains(&Atom::Type {
                             kind: CardKind::Creature,
                         })
-                        && filter.0.contains(&Atom::Token) =>
-                    {
-                        Cell::Populate
-                    }
+                        && filter.0.contains(&Atom::Token) => {}
                     (
                         ChoiceSubjects::CounterHolders,
                         SubjectChoiceAction::AddExistingCounters { amount: 1 },
-                    ) => Cell::Proliferate,
+                    ) => {}
                     _ => return unaudited("resolution subject choice"),
                 };
-                self.out.cells.insert(cell);
+                self.out.tiers = Tiers::EXECUTES;
                 self.out
                     .capabilities
                     .insert(subject_choice_capability(*action));
@@ -1706,7 +1711,7 @@ impl Walk<'_, '_> {
         self.out
             .capabilities
             .insert(Capability::ResolutionTriggerV1);
-        self.out.cells.insert(Cell::ResolutionTrigger);
+        self.out.tiers = Tiers::EXECUTES;
     }
 
     fn resolution_trigger_child(
@@ -1733,7 +1738,7 @@ impl Walk<'_, '_> {
         {
             return unaudited("resolution trigger target use");
         }
-        self.out.cells.extend(admitted.cells);
+        self.out.tiers = self.out.tiers.meet(admitted.tiers);
         self.out.capabilities.extend(admitted.capabilities);
         Ok(())
     }
@@ -1907,12 +1912,13 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// The audited cell a well-scoped verb occupies. A cell is opened only
-    /// where the core interpreter executes exactly these operands in this
-    /// context and recovery re-derives the same facts; each verb's cells live
-    /// in its own module. Total over [`Verb`]: a verb with no module has no
-    /// audited cell.
-    fn audit(&self, verb: &Verb) -> Result<Cell, KirError> {
+    /// Check a scoped verb against its evaluator signature or a native
+    /// procedure’s operand and context requirements. Qualifying tiers are
+    /// attached only after those requirements are proved.
+    fn check_verb(&self, verb: &Verb) -> Result<Tiers, KirError> {
+        if let Some((signature, operands)) = verb.evaluated() {
+            return self.check_signature(signature, operands);
+        }
         match verb {
             Verb::GainLife { .. }
             | Verb::LoseLife { .. }
@@ -1923,18 +1929,16 @@ impl Walk<'_, '_> {
             | Verb::Mill { .. }
             | Verb::Discard { .. }
             | Verb::CreateTokens { .. }
-            | Verb::AdditionalLandPlays { .. } => self.audit_evaluated(verb),
-            Verb::Move { .. } if verb.is_evaluated() => self.audit_evaluated(verb),
+            | Verb::AdditionalLandPlays { .. } => unreachable!("evaluated verbs have signatures"),
             Verb::GiveCounters { player, amount, .. } => self.audit_player_counters(player, amount),
             Verb::Fight { first, second } => self.audit_fight(first, second),
             Verb::Destroy {
                 what,
                 regeneration_forbidden,
-            } => self.audit_destroy(what, *regeneration_forbidden),
+            } => return self.audit_destroy(what, *regeneration_forbidden),
             Verb::Counter { what } => self.audit_counter(what),
-            Verb::Move { what, to } => self.audit_move(what, to),
-            Verb::Tap { what } => self.audit_tap(what),
-            Verb::Untap { what } => self.audit_untap(what),
+            Verb::Move { what, to } => return self.audit_move(what, to),
+            Verb::Tap { what } | Verb::Untap { what } => self.check_tap_status(what),
             Verb::RemoveCounters {
                 from,
                 counter,
@@ -1949,7 +1953,7 @@ impl Walk<'_, '_> {
                                 | TargetDomain::ControlledBattlefieldPermanent
                         ) =>
                 {
-                    Ok(Cell::RemoveLoreCounter)
+                    Ok(())
                 }
                 _ => unaudited("lore counter removal recipient"),
             },
@@ -1958,7 +1962,7 @@ impl Walk<'_, '_> {
                 layer,
                 change,
                 until,
-            } => self.audit_modify(what, *layer, change, *until),
+            } => return self.audit_modify(what, *layer, change, *until),
             Verb::GainControl {
                 what,
                 controller,
@@ -1987,9 +1991,7 @@ impl Walk<'_, '_> {
             },
             Verb::Search { player, search } => self.audit_search(player, search),
             Verb::Shuffle { player } => self.audit_shuffle(player),
-            Verb::ReorderLibraryTop { player, amount } => {
-                self.audit_look(player, amount, Cell::ReorderLibraryTop)
-            }
+            Verb::ReorderLibraryTop { player, amount } => self.audit_look(player, amount),
             Verb::LookChooseHand {
                 player,
                 amount,
@@ -2002,27 +2004,16 @@ impl Walk<'_, '_> {
                 {
                     return unaudited("private library selection bounds or reveal");
                 }
-                self.audit_look(player, amount, Cell::LookChooseHand)
+                self.audit_look(player, amount)
             }
-            Verb::PartitionLibraryTop {
-                player,
-                amount,
-                destination,
-            } => self.audit_look(
-                player,
-                amount,
-                match destination {
-                    LibraryPartitionDestination::Bottom => Cell::ScryController,
-                    LibraryPartitionDestination::Graveyard => Cell::SurveilController,
-                },
-            ),
+            Verb::PartitionLibraryTop { player, amount, .. } => self.audit_look(player, amount),
             Verb::Attach {
                 what: Ref::Source,
                 to: Ref::Target { slot: 0 },
             } if self.env.context == Context::Activated
                 && self.domain(0)? == TargetDomain::ControlledBattlefieldCreature =>
             {
-                Ok(Cell::Attachment)
+                Ok(())
             }
             Verb::AddMana {
                 player,
@@ -2032,7 +2023,7 @@ impl Walk<'_, '_> {
                 && amount.is_resolution_count() =>
             {
                 self.audit_verb_amount(amount)?;
-                Ok(Cell::SpellManaCounted)
+                Ok(())
             }
             Verb::AddMana { .. }
             | Verb::CopyStackObject { .. }
@@ -2048,11 +2039,10 @@ impl Walk<'_, '_> {
             Verb::ChangeFace {
                 what: Ref::Source,
                 change: FaceChange::OtherPrintedFace,
-            } if matches!(self.env.context, Context::Activated | Context::Triggered) => {
-                Ok(Cell::TransformSource)
-            }
+            } if matches!(self.env.context, Context::Activated | Context::Triggered) => Ok(()),
             Verb::ChangeFace { .. } => unaudited("face change operand"),
-        }
+        }?;
+        Ok(Tiers::EXECUTES)
     }
 
     /// The atoms the core can evaluate for a set in this zone (CR 608.2h).

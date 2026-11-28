@@ -6,7 +6,7 @@
 //! trip; every finished resolution replays from its journal.
 //! Pinned CR 109.5, 115.1d, 122.6, 400.7, 601.2c, 608.2b/h, 701.26, 903.9b:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Cell, Tiers, definition_cells, definition_tiers};
+use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -32,24 +32,14 @@ const FENCER_CLIQUE: &str = record!("58374ee4-0497-4d12-847c-0f67555f8399");
 const SELENIA: &str = record!("3db1ac09-e35a-4f50-97c4-f65dbc28daef");
 
 /// A two-seat main-phase board whose catalog adds `cards`, each compiled
-/// from frozen source, occupying the named cells and earning `tiers`. A new
-/// cell or a filtered or optional target earns `Executes` only; damage to an
-/// unfiltered target creature reuses the reviewed `DamageTarget` route.
-fn board(cards: &[(&str, &[Cell], Tiers)]) -> Board {
+/// from frozen source and checked against its expected execution tiers.
+fn board(cards: &[(&str, Tiers)]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &(raw, cells, tiers) in cards {
+    for &(raw, tiers) in cards {
         let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen target witness failed: {result:?}");
         };
-        let occupied = definition_cells(&definition).unwrap();
-        for cell in cells {
-            assert!(
-                occupied.contains(cell),
-                "{} lacks {cell:?}: {occupied:?}",
-                definition.name
-            );
-        }
         assert_eq!(
             definition_tiers(&definition).unwrap(),
             tiers,
@@ -137,16 +127,12 @@ fn activate(g: &mut Game, card: u32, ability: u32) {
 /// (CR 109.5, 601.2c).
 #[test]
 fn blossoming_defense_targets_only_a_creature_you_control() {
-    let prepared = board(&[(
-        BLOSSOMING_DEFENSE,
-        &[Cell::PumpTarget, Cell::SetCharacteristics],
-        Tiers::EXECUTES,
-    )])
-    .permanent_or_hand("Blossoming Defense", 0, 0, true)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 1, 1, false)
-    .prepare();
+    let prepared = board(&[(BLOSSOMING_DEFENSE, Tiers::EXECUTES)])
+        .permanent_or_hand("Blossoming Defense", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let (mine, theirs) = (Driver::object(&g, 2), Driver::object(&g, 3));
     Driver::cast(&mut g, CardId(0));
@@ -173,18 +159,14 @@ fn blossoming_defense_targets_only_a_creature_you_control() {
 /// opponent's creature (CR 109.5, 603.3d).
 #[test]
 fn exclusion_mage_returns_only_an_opponents_creature() {
-    let prepared = board(&[(
-        EXCLUSION_MAGE,
-        &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-        Tiers::EXECUTES,
-    )])
-    .permanent_or_hand("Exclusion Mage", 0, 0, true)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 1, 1, false)
-    .prepare();
+    let prepared = board(&[(EXCLUSION_MAGE, Tiers::EXECUTES)])
+        .permanent_or_hand("Exclusion Mage", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let (mine, theirs) = (Driver::object(&g, 4), Driver::object(&g, 5));
     Driver::cast(&mut g, CardId(0));
@@ -205,7 +187,7 @@ fn exclusion_mage_returns_only_an_opponents_creature() {
 /// 704.5g).
 #[test]
 fn breath_of_fire_deals_two_damage_to_a_target_creature() {
-    let prepared = board(&[(BREATH_OF_FIRE, &[Cell::DamageTarget], Tiers::SEARCH_HOSTING)])
+    let prepared = board(&[(BREATH_OF_FIRE, Tiers::SEARCH_HOSTING)])
         .permanent_or_hand("Breath of Fire", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Mountain", 0, 0, false)
@@ -231,22 +213,16 @@ fn breath_of_fire_deals_two_damage_to_a_target_creature() {
 /// (CR 122.6, 608.2h); the opponent's creature is unaffected.
 #[test]
 fn titanias_boon_counters_each_creature_you_control() {
-    let prepared = board(&[(
-        TITANIAS_BOON,
-        &[Cell::Evaluated(
-            mtg_contracts::kir::EvaluatedVerb::PutCounters,
-        )],
-        Tiers::EXECUTES,
-    )])
-    .permanent_or_hand("Titania's Boon", 0, 0, true)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 0, 0, false)
-    .permanent_or_hand("Llanowar Elves", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 1, 1, false)
-    .prepare();
+    let prepared = board(&[(TITANIAS_BOON, Tiers::EXECUTES)])
+        .permanent_or_hand("Titania's Boon", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Llanowar Elves", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3, 4]);
@@ -267,14 +243,10 @@ fn titanias_boon_counters_each_creature_you_control() {
 /// object in the hand and does nothing (CR 400.7).
 #[test]
 fn blinking_spirit_returns_its_own_battlefield_incarnation_once() {
-    let prepared = board(&[(
-        BLINKING_SPIRIT,
-        &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-        Tiers::EXECUTES,
-    )])
-    .permanent_or_hand("Blinking Spirit", 0, 0, false)
-    .libraries("Plains", 2)
-    .prepare();
+    let prepared = board(&[(BLINKING_SPIRIT, Tiers::EXECUTES)])
+        .permanent_or_hand("Blinking Spirit", 0, 0, false)
+        .libraries("Plains", 2)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     for _ in 0..2 {
         activate(&mut g, 0, 0);
@@ -297,7 +269,7 @@ fn blinking_spirit_returns_its_own_battlefield_incarnation_once() {
 /// it (CR 701.26b).
 #[test]
 fn horseshoe_crab_untaps_itself() {
-    let prepared = board(&[(HORSESHOE_CRAB, &[Cell::TapStatusSource], Tiers::EXECUTES)])
+    let prepared = board(&[(HORSESHOE_CRAB, Tiers::EXECUTES)])
         .permanent_or_hand("Horseshoe Crab", 0, 0, false)
         .permanent_or_hand("Icy Manipulator", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
@@ -331,15 +303,11 @@ fn horseshoe_crab_untaps_itself() {
 /// Fencer Clique: "{U}: Put this creature on top of its owner's library."
 #[test]
 fn fencer_clique_puts_itself_on_top_of_its_library() {
-    let prepared = board(&[(
-        FENCER_CLIQUE,
-        &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-        Tiers::EXECUTES,
-    )])
-    .permanent_or_hand("Fencer Clique", 0, 0, false)
-    .permanent_or_hand("Island", 0, 0, false)
-    .libraries("Plains", 2)
-    .prepare();
+    let prepared = board(&[(FENCER_CLIQUE, Tiers::EXECUTES)])
+        .permanent_or_hand("Fencer Clique", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .libraries("Plains", 2)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     activate(&mut g, 0, 0);
     Driver::pay(&mut g, &[1]);
@@ -358,14 +326,10 @@ fn fencer_clique_puts_itself_on_top_of_its_library() {
 #[test]
 fn selenia_returning_itself_offers_the_command_zone() {
     for to_command in [true, false] {
-        let prepared = board(&[(
-            SELENIA,
-            &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-            Tiers::EXECUTES,
-        )])
-        .permanent_or_hand("Selenia, Dark Angel", 0, 0, false)
-        .commander(CardId(0))
-        .prepare();
+        let prepared = board(&[(SELENIA, Tiers::EXECUTES)])
+            .permanent_or_hand("Selenia, Dark Angel", 0, 0, false)
+            .commander(CardId(0))
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let before = g.state.rules.players[0].life.clone();
         activate(&mut g, 0, 0);
@@ -409,17 +373,13 @@ fn selenia_returning_itself_offers_the_command_zone() {
 #[test]
 fn the_art_of_tea_may_announce_zero_targets() {
     for chosen in [false, true] {
-        let prepared = board(&[(
-            THE_ART_OF_TEA,
-            &[Cell::PlusOneCountersTarget],
-            Tiers::EXECUTES,
-        )])
-        .permanent_or_hand("The Art of Tea", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .prepare();
+        let prepared = board(&[(THE_ART_OF_TEA, Tiers::EXECUTES)])
+            .permanent_or_hand("The Art of Tea", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let (mine, theirs) = (Driver::object(&g, 3), Driver::object(&g, 4));
         Driver::cast(&mut g, CardId(0));
@@ -443,16 +403,12 @@ fn the_art_of_tea_may_announce_zero_targets() {
 /// permanent type the caster controls is offered; the opponent's is not.
 #[test]
 fn rescue_returns_a_permanent_you_control() {
-    let prepared = board(&[(
-        RESCUE,
-        &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-        Tiers::EXECUTES,
-    )])
-    .permanent_or_hand("Rescue", 0, 0, true)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Sol Ring", 0, 0, false)
-    .permanent_or_hand("Sol Ring", 1, 1, false)
-    .prepare();
+    let prepared = board(&[(RESCUE, Tiers::EXECUTES)])
+        .permanent_or_hand("Rescue", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Sol Ring", 0, 0, false)
+        .permanent_or_hand("Sol Ring", 1, 1, false)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let (mine, theirs) = (Driver::object(&g, 2), Driver::object(&g, 3));
     Driver::cast(&mut g, CardId(0));
@@ -480,14 +436,9 @@ fn animal_sanctuary_targets_creature_subtype_alternatives() {
     let prepared = board(&[
         (
             record!("f3c40943-1d7c-4ea2-b34f-8df8b6775701"),
-            &[Cell::PlusOneCountersTarget],
             Tiers::EXECUTES,
         ),
-        (
-            record!("338f0ab6-f744-4e5a-a358-05e71b93758d"),
-            &[],
-            Tiers::ALL,
-        ),
+        (record!("338f0ab6-f744-4e5a-a358-05e71b93758d"), Tiers::ALL),
     ])
     .permanent_or_hand("Animal Sanctuary", 0, 0, false)
     .permanent_or_hand("Forest", 0, 0, false)
@@ -516,7 +467,6 @@ fn animal_sanctuary_targets_creature_subtype_alternatives() {
 fn by_force_announces_exactly_x_distinct_targets() {
     let prepared = board(&[(
         record!("7ce950fb-e065-45d3-aeff-f8c475460754"),
-        &[Cell::RemoveTargetGroup],
         Tiers::EXECUTES,
     )])
     .permanent_or_hand("By Force", 0, 0, true)
@@ -559,7 +509,6 @@ fn scapegoat_chooses_zero_or_multiple_distinct_creatures() {
     for count in [0, 2] {
         let prepared = board(&[(
             record!("04eb4fc0-0cc5-44f1-af5a-44579125d5c2"),
-            &[Cell::RemoveTargetGroup],
             Tiers::EXECUTES,
         )])
         .permanent_or_hand("Scapegoat", 0, 0, true)

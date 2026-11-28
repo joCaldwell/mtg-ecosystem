@@ -326,6 +326,16 @@ class SweepTests(unittest.TestCase):
         self.assertIn('Fight', groups['Verb']['all_variants'])
         self.assertEqual(groups['EventOutcome']['names'], ['DeathtouchWindowConsumed'])
 
+    def test_rust_guardrails_accept_zero_cells_after_table_removal(self):
+        self.write_guardrail_sources(self.out)
+        (self.out / 'contracts/src/kir/tiers.rs').write_text('struct Tiers;')
+        with self.assertRaisesRegex(ValueError, 'cell references without declarations'):
+            guardrails(self.out)
+        (self.out / 'contracts/src/kir/check/mod.rs').write_text('fn check() {}')
+        expected = guardrails(self.out)['kernel_cells']
+        self.assertEqual(expected['count'], 0)
+        self.assertEqual(expected['names'], [])
+
     def test_binder_guardrails_distinguish_a_whole_card_from_a_claimed_block(self):
         archive = self.out / 'archive.jsonl'
         faces = [{'result': {'lines': [None], 'abilities': [{'kind': 'spell'}]}}]

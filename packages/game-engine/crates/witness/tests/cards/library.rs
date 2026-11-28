@@ -7,9 +7,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 mod grouped_search;
 
-use mtg_contracts::kir::{
-    Cell, LibraryPartitionDestination, Tiers, definition_cells, definition_tiers,
-};
+use mtg_contracts::kir::{LibraryPartitionDestination, Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -62,8 +60,8 @@ const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const SEED: [u8; 32] = [7; 32];
 
 /// A seeded board whose catalog adds `cards`, each compiled from frozen
-/// source to `Executes` only and occupying the named cells.
-fn board(cards: &[(&str, &[Cell])]) -> Board {
+/// source with `Executes` qualification.
+fn board(cards: &[&str]) -> Board {
     Board::new(catalog(cards), "r4-library-witness")
         .step(TurnStep::PrecombatMain)
         .seats(2)
@@ -71,22 +69,14 @@ fn board(cards: &[(&str, &[Cell])]) -> Board {
 }
 
 /// The witness catalog with `cards` added; see [`board`].
-fn catalog(cards: &[(&str, &[Cell])]) -> Catalog {
+fn catalog(cards: &[&str]) -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &(raw, cells) in cards {
+    for &raw in cards {
         let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen library witness failed: {result:?}");
         };
         assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        let occupied = definition_cells(&definition).unwrap();
-        for cell in cells {
-            assert!(
-                occupied.contains(cell),
-                "{} lacks {cell:?}",
-                definition.name
-            );
-        }
         catalog.definitions.push(*definition);
     }
     catalog
@@ -252,19 +242,16 @@ fn reject_forged_search_found(g: &Game, ids: &[u32]) {
 #[test]
 fn rampant_growth_offers_basic_lands_and_always_shuffles() {
     for find in [true, false] {
-        let prepared = board(&[(
-            RAMPANT_GROWTH,
-            &[Cell::SearchController, Cell::ShuffleController],
-        )])
-        .permanent_or_hand("Rampant Growth", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .library_card("Grizzly Bears", 0)
-        .library_card("Island", 0)
-        .library_card("Grizzly Bears", 0)
-        .library_card("Plains", 0)
-        .library_card("Forest", 1)
-        .prepare();
+        let prepared = board(&[RAMPANT_GROWTH])
+            .permanent_or_hand("Rampant Growth", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .library_card("Grizzly Bears", 0)
+            .library_card("Island", 0)
+            .library_card("Grizzly Bears", 0)
+            .library_card("Plains", 0)
+            .library_card("Forest", 1)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
         Driver::pay(&mut g, &[1, 2]);
@@ -345,7 +332,7 @@ fn rampant_growth_offers_basic_lands_and_always_shuffles() {
 /// (CR 701.23d); it is not revealed (CR 701.23e).
 #[test]
 fn demonic_tutor_must_find_one_card_and_keeps_it_hidden() {
-    let prepared = board(&[(DEMONIC_TUTOR, &[Cell::SearchController])])
+    let prepared = board(&[DEMONIC_TUTOR])
         .permanent_or_hand("Demonic Tutor", 0, 0, true)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)
@@ -387,7 +374,7 @@ fn fetch_lands_find_their_lands_after_sacrificing_themselves() {
         ("Terramorphic Expanse", TERRAMORPHIC_EXPANSE, true, 0),
         ("Flooded Strand", FLOODED_STRAND, false, 1),
     ] {
-        let prepared = board(&[(raw, &[Cell::SearchController, Cell::ShuffleController])])
+        let prepared = board(&[raw])
             .permanent_or_hand(name, 0, 0, false)
             .library_card("Swamp", 0)
             .library_card("Island", 0)
@@ -429,21 +416,14 @@ fn fetch_lands_find_their_lands_after_sacrificing_themselves() {
 #[test]
 fn path_to_exile_offers_the_exiled_creatures_controller_a_basic_land() {
     for accept in [true, false] {
-        let prepared = board(&[(
-            PATH_TO_EXILE,
-            &[
-                Cell::Control,
-                Cell::SearchTargetController,
-                Cell::ShuffleTargetController,
-            ],
-        )])
-        .permanent_or_hand("Path to Exile", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .library_card("Forest", 0)
-        .library_card("Grizzly Bears", 1)
-        .library_card("Swamp", 1)
-        .prepare();
+        let prepared = board(&[PATH_TO_EXILE])
+            .permanent_or_hand("Path to Exile", 0, 0, true)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .library_card("Forest", 0)
+            .library_card("Grizzly Bears", 1)
+            .library_card("Swamp", 1)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let target = Driver::object(&g, 2);
         Driver::cast(&mut g, CardId(0));
@@ -474,7 +454,7 @@ fn path_to_exile_offers_the_exiled_creatures_controller_a_basic_land() {
 /// their choice waits, the choice is withdrawn and nothing is searched.
 #[test]
 fn path_to_exile_choice_is_withdrawn_when_its_chooser_concedes() {
-    let prepared = board(&[(PATH_TO_EXILE, &[Cell::SearchTargetController])])
+    let prepared = board(&[PATH_TO_EXILE])
         .seats(3)
         .permanent_or_hand("Path to Exile", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
@@ -498,7 +478,7 @@ fn path_to_exile_choice_is_withdrawn_when_its_chooser_concedes() {
     assert_eq!(shuffles(&g, 1), 0);
 
     // Conceding during the search itself skips it as well.
-    let prepared = board(&[(PATH_TO_EXILE, &[Cell::SearchTargetController])])
+    let prepared = board(&[PATH_TO_EXILE])
         .seats(3)
         .permanent_or_hand("Path to Exile", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
@@ -523,7 +503,7 @@ fn path_to_exile_choice_is_withdrawn_when_its_chooser_concedes() {
 #[test]
 fn opt_scries_one_then_draws() {
     for bottom in [true, false] {
-        let prepared = board(&[(OPT, &[Cell::ScryController])])
+        let prepared = board(&[OPT])
             .permanent_or_hand("Opt", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .library_card("Grizzly Bears", 0)
@@ -563,7 +543,7 @@ fn opt_scries_one_then_draws() {
 #[test]
 fn preordain_orders_top_and_bottom_cards() {
     let setup = || {
-        let prepared = board(&[(PREORDAIN, &[Cell::ScryController])])
+        let prepared = board(&[PREORDAIN])
             .permanent_or_hand("Preordain", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .library_card("Grizzly Bears", 0)
@@ -613,7 +593,7 @@ fn preordain_orders_top_and_bottom_cards() {
 #[test]
 fn consider_surveils_into_the_graveyard_then_draws() {
     for graveyard in [true, false] {
-        let prepared = board(&[(CONSIDER, &[Cell::SurveilController])])
+        let prepared = board(&[CONSIDER])
             .permanent_or_hand("Consider", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .library_card("Grizzly Bears", 0)
@@ -655,13 +635,12 @@ fn split_basic_land_search_reveals_and_routes_zero_one_or_two() {
         for count in 0..=2 {
             let mut worlds = Vec::new();
             for hidden in ["Grizzly Bears", "Lightning Bolt"] {
-                let mut setup =
-                    board(&[(raw, &[Cell::SearchSplitBasicLands, Cell::ShuffleController])])
-                        .permanent_or_hand(name, 0, 0, true)
-                        .permanent_or_hand("Forest", 0, 0, false)
-                        .permanent_or_hand("Forest", 0, 0, false)
-                        .permanent_or_hand("Forest", 0, 0, false)
-                        .library_card(hidden, 0);
+                let mut setup = board(&[raw])
+                    .permanent_or_hand(name, 0, 0, true)
+                    .permanent_or_hand("Forest", 0, 0, false)
+                    .permanent_or_hand("Forest", 0, 0, false)
+                    .permanent_or_hand("Forest", 0, 0, false)
+                    .library_card(hidden, 0);
                 for land in ["Island", "Plains"].into_iter().take(count) {
                     setup = setup.library_card(land, 0);
                 }
@@ -765,17 +744,14 @@ fn split_basic_land_search_reveals_and_routes_zero_one_or_two() {
 /// performing the same library split under the ability controller.
 #[test]
 fn troop_of_ponies_splits_its_found_lands_after_sacrificing_itself() {
-    let prepared = board(&[(
-        TROOP_OF_PONIES,
-        &[Cell::SearchSplitBasicLands, Cell::ShuffleController],
-    )])
-    .permanent_or_hand("Troop of Ponies", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .library_card("Plains", 0)
-    .library_card("Island", 0)
-    .library_card("Forest", 1)
-    .prepare();
+    let prepared = board(&[TROOP_OF_PONIES])
+        .permanent_or_hand("Troop of Ponies", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .library_card("Plains", 0)
+        .library_card("Island", 0)
+        .library_card("Forest", 1)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let object = Driver::object(&g, 0);
     Driver::action(&mut g, Action::ActivateAbility { object, ability: 0 });
@@ -802,7 +778,7 @@ fn troop_of_ponies_splits_its_found_lands_after_sacrificing_itself() {
 /// back into its owner's library as part of shuffling it.
 #[test]
 fn beacon_of_destruction_shuffles_the_resolving_spell() {
-    let prepared = board(&[(BEACON_OF_DESTRUCTION, &[Cell::ShuffleResolvingSpell])])
+    let prepared = board(&[BEACON_OF_DESTRUCTION])
         .permanent_or_hand("Beacon of Destruction", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Mountain", 0, 0, false)
@@ -841,23 +817,17 @@ fn beacon_of_destruction_shuffles_the_resolving_spell() {
 #[test]
 fn oblation_shuffles_for_the_owner_even_with_commander_replacement() {
     for to_command in [false, true] {
-        let prepared = board(&[(
-            OBLATION,
-            &[
-                Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move),
-                Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Draw),
-            ],
-        )])
-        .permanent_or_hand("Oblation", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Isamaru, Hound of Konda", 1, 0, false)
-        .commander(CardId(4))
-        .library_card("Forest", 0)
-        .library_card("Plains", 1)
-        .library_card("Island", 1)
-        .prepare();
+        let prepared = board(&[OBLATION])
+            .permanent_or_hand("Oblation", 0, 0, true)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Isamaru, Hound of Konda", 1, 0, false)
+            .commander(CardId(4))
+            .library_card("Forest", 0)
+            .library_card("Plains", 1)
+            .library_card("Island", 1)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
         let commander = Driver::object(&g, 4);
@@ -932,26 +902,20 @@ fn oblation_shuffles_for_the_owner_even_with_commander_replacement() {
 #[test]
 fn oblation_draws_two_actual_cards_when_its_target_is_a_token() {
     for seed in [SEED, [8; 32], [9; 32]] {
-        let prepared = board(&[
-            (
-                OBLATION,
-                &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-            ),
-            (WHITE_SUNS_ZENITH, &[Cell::ShuffleResolvingSpell]),
-        ])
-        .seed(seed)
-        .permanent_or_hand("White Sun's Zenith", 0, 0, true)
-        .permanent_or_hand("Oblation", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .library_card("Island", 0)
-        .library_card("Forest", 1)
-        .prepare();
+        let prepared = board(&[OBLATION, WHITE_SUNS_ZENITH])
+            .seed(seed)
+            .permanent_or_hand("White Sun's Zenith", 0, 0, true)
+            .permanent_or_hand("Oblation", 0, 0, true)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .library_card("Island", 0)
+            .library_card("Forest", 1)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
         let x = Driver::request(&mut g, 1);
@@ -990,26 +954,17 @@ fn declared_permanent_shuffles_into_owners_library() {
         ),
     ] {
         for removed in [false, true] {
-            let prepared = board(&[
-                (
-                    raw,
-                    &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-                ),
-                (
-                    NATURAL_OBSOLESCENCE,
-                    &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-                ),
-            ])
-            .permanent_or_hand(name, 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Sol Ring", 1, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Natural Obsolescence", 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .library_card("Island", 1)
-            .prepare();
+            let prepared = board(&[raw, NATURAL_OBSOLESCENCE])
+                .permanent_or_hand(name, 0, 0, true)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Sol Ring", 1, 0, false)
+                .permanent_or_hand("Grizzly Bears", 0, 0, false)
+                .permanent_or_hand("Natural Obsolescence", 0, 0, true)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .library_card("Island", 1)
+                .prepare();
             let mut g = Game::with_trace(prepared, TraceMode::Detailed);
             Driver::cast(&mut g, CardId(0));
             let target = Driver::object(&g, 3);
@@ -1036,17 +991,14 @@ fn declared_permanent_shuffles_into_owners_library() {
 /// library in its existing order and consumes no shuffle stream.
 #[test]
 fn natural_obsolescence_puts_only_the_target_on_the_owners_bottom() {
-    let prepared = board(&[(
-        NATURAL_OBSOLESCENCE,
-        &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-    )])
-    .permanent_or_hand("Natural Obsolescence", 0, 0, true)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Sol Ring", 1, 0, false)
-    .library_card("Island", 1)
-    .library_card("Plains", 1)
-    .prepare();
+    let prepared = board(&[NATURAL_OBSOLESCENCE])
+        .permanent_or_hand("Natural Obsolescence", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Sol Ring", 1, 0, false)
+        .library_card("Island", 1)
+        .library_card("Plains", 1)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     let target = Driver::object(&g, 3);
@@ -1073,7 +1025,7 @@ fn private_top_selection_replays_and_hides_bottom_order() {
     for (name, raw, size) in [("Anticipate", ANTICIPATE, 3), ("Impulse", IMPULSE, 4)] {
         let mut worlds = Vec::new();
         for reverse in [false, true] {
-            let prepared = board(&[(raw, &[Cell::LookChooseHand])])
+            let prepared = board(&[raw])
                 .permanent_or_hand(name, 0, 0, true)
                 .permanent_or_hand("Island", 0, 0, false)
                 .permanent_or_hand("Island", 0, 0, false)
@@ -1130,7 +1082,7 @@ fn private_top_selection_replays_and_hides_bottom_order() {
 /// choice; the owner can send their commander to command instead of hand.
 #[test]
 fn private_top_selection_of_a_commander_from_a_short_library() {
-    let prepared = board(&[(ANTICIPATE, &[Cell::LookChooseHand])])
+    let prepared = board(&[ANTICIPATE])
         .permanent_or_hand("Anticipate", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
@@ -1184,17 +1136,14 @@ fn library_view(g: &Game, seat: u8) -> Vec<String> {
 /// whole library and finds nothing; the library is still shuffled.
 #[test]
 fn rampant_growth_inspects_a_library_without_basic_lands() {
-    let prepared = board(&[(
-        RAMPANT_GROWTH,
-        &[Cell::SearchController, Cell::ShuffleController],
-    )])
-    .permanent_or_hand("Rampant Growth", 0, 0, true)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .library_card("Lightning Bolt", 0)
-    .library_card("Grizzly Bears", 0)
-    .library_card("Forest", 1)
-    .prepare();
+    let prepared = board(&[RAMPANT_GROWTH])
+        .permanent_or_hand("Rampant Growth", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .library_card("Lightning Bolt", 0)
+        .library_card("Grizzly Bears", 0)
+        .library_card("Forest", 1)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2]);
@@ -1224,7 +1173,7 @@ fn rampant_growth_inspects_a_library_without_basic_lands() {
 #[test]
 fn demonic_tutor_finding_a_commander_offers_the_command_zone() {
     for to_command in [true, false] {
-        let prepared = board(&[(DEMONIC_TUTOR, &[Cell::SearchController])])
+        let prepared = board(&[DEMONIC_TUTOR])
             .permanent_or_hand("Demonic Tutor", 0, 0, true)
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
@@ -1270,10 +1219,7 @@ fn demonic_tutor_finding_a_commander_offers_the_command_zone() {
     }
 }
 
-const SPHERE: &[(&str, &[Cell])] = &[(
-    ARMILLARY_SPHERE,
-    &[Cell::SearchController, Cell::ShuffleController],
-)];
+const SPHERE: &[&str] = &[ARMILLARY_SPHERE];
 
 /// Armillary Sphere: "Search your library for up to two basic land cards,
 /// reveal them, put them into your hand, then shuffle."
@@ -1397,16 +1343,11 @@ fn revealed_hand_knowledge_never_identifies_a_copy() {
 /// still that event, with no choice and nothing moved.
 #[test]
 fn looks_at_an_empty_library_are_still_events() {
-    for (name, raw, cell, mana) in [
-        ("Crystal Ball", CRYSTAL_BALL, Cell::ScryController, true),
-        (
-            "Sinister Starfish",
-            SINISTER_STARFISH,
-            Cell::SurveilController,
-            false,
-        ),
+    for (name, raw, mana) in [
+        ("Crystal Ball", CRYSTAL_BALL, true),
+        ("Sinister Starfish", SINISTER_STARFISH, false),
     ] {
-        let prepared = board(&[(raw, &[cell])])
+        let prepared = board(&[raw])
             .permanent_or_hand(name, 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
             .library_card("Forest", 1)
@@ -1470,7 +1411,7 @@ fn looks_at_an_empty_library_are_still_events() {
 #[test]
 fn library_state_rejects_forged_choices_and_lost_randomness() {
     // A departed searcher's choice must still be the search's own variant.
-    let prepared = board(&[(PATH_TO_EXILE, &[Cell::SearchTargetController])])
+    let prepared = board(&[PATH_TO_EXILE])
         .seats(3)
         .permanent_or_hand("Path to Exile", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
@@ -1505,7 +1446,7 @@ fn library_state_rejects_forged_choices_and_lost_randomness() {
     forged_choice_rejected(&mut g, &surveil, "departed forged choice variant");
 
     // A saved search answer keeps its whole offered table.
-    let prepared = board(&[(RAMPANT_GROWTH, &[Cell::SearchController])])
+    let prepared = board(&[RAMPANT_GROWTH])
         .permanent_or_hand("Rampant Growth", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -1587,7 +1528,7 @@ fn forged_choice_rejected(g: &mut Game, choice: &ResolutionChoice, what: &str) {
 /// while the concession is queued and after the departure.
 #[test]
 fn departed_scry_rejects_impossible_looked_cards() {
-    let prepared = board(&[(OPT, &[Cell::ScryController])])
+    let prepared = board(&[OPT])
         .seats(3)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Opt", 1, 1, true)
@@ -1643,7 +1584,7 @@ fn departed_scry_rejects_impossible_looked_cards() {
 /// incarnations of one physical card, though two is within the amount.
 #[test]
 fn departed_scry_two_rejects_two_incarnations_of_one_card() {
-    let prepared = board(&[(CRYSTAL_BALL, &[Cell::ScryController])])
+    let prepared = board(&[CRYSTAL_BALL])
         .seats(3)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Crystal Ball", 1, 1, false)
@@ -1764,18 +1705,15 @@ fn one_discard_consumes_one_known_copy() {
 /// it, put it into your hand, then shuffle." Seat 0 also holds a hidden
 /// Isamaru.
 fn time_of_need(commander: bool, seats: u8) -> Game {
-    let mut board = board(&[(
-        TIME_OF_NEED,
-        &[Cell::SearchController, Cell::ShuffleController],
-    )])
-    .seats(seats)
-    .permanent_or_hand("Time of Need", 0, 0, true)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, true)
-    .library_card("Isamaru, Hound of Konda", 0)
-    .library_card("Grizzly Bears", 0)
-    .library_card("Forest", 1);
+    let mut board = board(&[TIME_OF_NEED])
+        .seats(seats)
+        .permanent_or_hand("Time of Need", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, true)
+        .library_card("Isamaru, Hound of Konda", 0)
+        .library_card("Grizzly Bears", 0)
+        .library_card("Forest", 1);
     if commander {
         board = board.commander(CardId(4));
     }
@@ -1894,10 +1832,7 @@ fn time_of_need_reveals_a_commander_before_its_zone_choice() {
 /// is edited to reveal (no frozen card prints this; the cell admits it).
 #[test]
 fn a_revealed_search_onto_the_battlefield_reveals_in_the_library() {
-    let mut catalog = catalog(&[(
-        RAMPANT_GROWTH,
-        &[Cell::SearchController, Cell::ShuffleController],
-    )]);
+    let mut catalog = catalog(&[RAMPANT_GROWTH]);
     let growth = identity_in(&catalog, "Rampant Growth");
     let definition = catalog
         .definitions
@@ -2039,16 +1974,13 @@ fn entry_payment(g: &mut Game, pay: bool) {
 #[test]
 fn farseek_offers_a_shockland_payment_and_enters_it_tapped_either_way() {
     for pay in [true, false] {
-        let prepared = board(&[
-            (FARSEEK, &[Cell::SearchController, Cell::ShuffleController]),
-            (HALLOWED_FOUNTAIN, &[]),
-        ])
-        .permanent_or_hand("Farseek", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .library_card("Hallowed Fountain", 0)
-        .library_card("Forest", 1)
-        .prepare();
+        let prepared = board(&[FARSEEK, HALLOWED_FOUNTAIN])
+            .permanent_or_hand("Farseek", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .library_card("Hallowed Fountain", 0)
+            .library_card("Forest", 1)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let before = life(&g, 0);
         Driver::cast(&mut g, CardId(0));
@@ -2070,18 +2002,12 @@ fn farseek_offers_a_shockland_payment_and_enters_it_tapped_either_way() {
 #[test]
 fn flooded_strand_finding_a_shockland_offers_its_life_payment() {
     for pay in [true, false] {
-        let prepared = board(&[
-            (
-                FLOODED_STRAND,
-                &[Cell::SearchController, Cell::ShuffleController],
-            ),
-            (HALLOWED_FOUNTAIN, &[]),
-        ])
-        .permanent_or_hand("Flooded Strand", 0, 0, false)
-        .library_card("Hallowed Fountain", 0)
-        .library_card("Island", 0)
-        .library_card("Forest", 1)
-        .prepare();
+        let prepared = board(&[FLOODED_STRAND, HALLOWED_FOUNTAIN])
+            .permanent_or_hand("Flooded Strand", 0, 0, false)
+            .library_card("Hallowed Fountain", 0)
+            .library_card("Island", 0)
+            .library_card("Forest", 1)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let before = life(&g, 0);
         let strand = Driver::object(&g, 0);
@@ -2096,7 +2022,7 @@ fn flooded_strand_finding_a_shockland_offers_its_life_payment() {
         answer(&mut g, 0, Reason::SearchLibrary, &[fountain]);
         // The searcher still sees the found card while deciding its entry.
         assert!(library_view(&g, 0).contains(&identity_in(
-            &catalog(&[(HALLOWED_FOUNTAIN, &[])]),
+            &catalog(&[HALLOWED_FOUNTAIN]),
             "Hallowed Fountain"
         )));
         assert!(library_view(&g, 1).is_empty());
@@ -2121,25 +2047,18 @@ fn skyshroud_claim_collects_each_shockland_payment_before_one_entry() {
         // 3 life covers one payment; the second is never asked.
         (3, &[true][..], [true, false]),
     ] {
-        let prepared = board(&[
-            (
-                SKYSHROUD_CLAIM,
-                &[Cell::SearchController, Cell::ShuffleController],
-            ),
-            (TEMPLE_GARDEN, &[]),
-            (BREEDING_POOL, &[]),
-        ])
-        .life(PlayerId(0), Quantity::from(starting))
-        .permanent_or_hand("Skyshroud Claim", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .library_card("Temple Garden", 0)
-        .library_card("Breeding Pool", 0)
-        .library_card("Grizzly Bears", 0)
-        .library_card("Forest", 1)
-        .prepare();
+        let prepared = board(&[SKYSHROUD_CLAIM, TEMPLE_GARDEN, BREEDING_POOL])
+            .life(PlayerId(0), Quantity::from(starting))
+            .permanent_or_hand("Skyshroud Claim", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .library_card("Temple Garden", 0)
+            .library_card("Breeding Pool", 0)
+            .library_card("Grizzly Bears", 0)
+            .library_card("Forest", 1)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
         Driver::pay(&mut g, &[1, 2, 3, 4]);
@@ -2191,14 +2110,7 @@ fn skyshroud_claim_asks_each_entry_reveal_after_the_payments() {
         // Nothing matches: still asked, with Decline alone (CR 400.2).
         ("Island", true, Some(false)),
     ] {
-        let mut catalog = catalog(&[
-            (
-                SKYSHROUD_CLAIM,
-                &[Cell::SearchController, Cell::ShuffleController],
-            ),
-            (TEMPLE_GARDEN, &[]),
-            (BREEDING_POOL, &[]),
-        ]);
+        let mut catalog = catalog(&[SKYSHROUD_CLAIM, TEMPLE_GARDEN, BREEDING_POOL]);
         let pool = catalog
             .definitions
             .iter_mut()
@@ -2312,23 +2224,16 @@ fn skyshroud_claim_asks_each_entry_reveal_after_the_payments() {
 /// A suspended entry payment keeps its found set and asked prefix.
 #[test]
 fn search_entry_state_rejects_forged_entrants_and_answers() {
-    let prepared = board(&[
-        (
-            SKYSHROUD_CLAIM,
-            &[Cell::SearchController, Cell::ShuffleController],
-        ),
-        (TEMPLE_GARDEN, &[]),
-        (BREEDING_POOL, &[]),
-    ])
-    .permanent_or_hand("Skyshroud Claim", 0, 0, true)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .library_card("Temple Garden", 0)
-    .library_card("Breeding Pool", 0)
-    .library_card("Forest", 1)
-    .prepare();
+    let prepared = board(&[SKYSHROUD_CLAIM, TEMPLE_GARDEN, BREEDING_POOL])
+        .permanent_or_hand("Skyshroud Claim", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .library_card("Temple Garden", 0)
+        .library_card("Breeding Pool", 0)
+        .library_card("Forest", 1)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3, 4]);
@@ -2371,25 +2276,18 @@ fn search_entry_state_rejects_forged_entrants_and_answers() {
 }
 
 fn claim(starting: i64, seats: u8) -> (Game, [ObjectId; 2]) {
-    let prepared = board(&[
-        (
-            SKYSHROUD_CLAIM,
-            &[Cell::SearchController, Cell::ShuffleController],
-        ),
-        (TEMPLE_GARDEN, &[]),
-        (BREEDING_POOL, &[]),
-    ])
-    .seats(seats)
-    .life(PlayerId(0), Quantity::from(starting))
-    .permanent_or_hand("Skyshroud Claim", 0, 0, true)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .library_card("Temple Garden", 0)
-    .library_card("Breeding Pool", 0)
-    .library_card("Forest", 1)
-    .prepare();
+    let prepared = board(&[SKYSHROUD_CLAIM, TEMPLE_GARDEN, BREEDING_POOL])
+        .seats(seats)
+        .life(PlayerId(0), Quantity::from(starting))
+        .permanent_or_hand("Skyshroud Claim", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .library_card("Temple Garden", 0)
+        .library_card("Breeding Pool", 0)
+        .library_card("Forest", 1)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3, 4]);
@@ -2507,22 +2405,16 @@ fn zur(murder: bool) -> Game {
 
 /// Zur in a `seats`-player game; Grizzly Bears (card 8) under `bears`.
 fn zur_with(seats: u8, murder: bool, bears: Option<u8>) -> Game {
-    let mut board = board(&[
-        (
-            ZUR_THE_ENCHANTER,
-            &[Cell::SearchController, Cell::ShuffleController],
-        ),
-        (PACIFISM, &[]),
-    ])
-    .permanent_or_hand("Zur the Enchanter", 0, 0, false)
-    .permanent_or_hand("Murder", 1, 1, true)
-    .permanent_or_hand("Swamp", 1, 1, false)
-    .permanent_or_hand("Swamp", 1, 1, false)
-    .permanent_or_hand("Swamp", 1, 1, false)
-    .library_card("Pacifism", 0)
-    .library_card("Grizzly Bears", 0)
-    .library_card("Forest", 1)
-    .seats(seats);
+    let mut board = board(&[ZUR_THE_ENCHANTER, PACIFISM])
+        .permanent_or_hand("Zur the Enchanter", 0, 0, false)
+        .permanent_or_hand("Murder", 1, 1, true)
+        .permanent_or_hand("Swamp", 1, 1, false)
+        .permanent_or_hand("Swamp", 1, 1, false)
+        .permanent_or_hand("Swamp", 1, 1, false)
+        .library_card("Pacifism", 0)
+        .library_card("Grizzly Bears", 0)
+        .library_card("Forest", 1)
+        .seats(seats);
     if let Some(seat) = bears {
         board = board.permanent_or_hand("Grizzly Bears", seat, seat, false);
     }
@@ -2652,7 +2544,7 @@ fn zur_leaves_pacifism_in_the_library_without_a_creature_to_enchant() {
 /// never validates.
 #[test]
 fn a_battlefield_search_leaves_a_found_sorcery_in_the_library() {
-    let catalog = unrestricted_growth(&[(HALLOWED_FOUNTAIN, &[])]);
+    let catalog = unrestricted_growth(&[HALLOWED_FOUNTAIN]);
     let prepared = Board::new(catalog, "r4-library-witness")
         .step(TurnStep::PrecombatMain)
         .seats(2)
@@ -2772,11 +2664,8 @@ fn search_entry_answers_name_only_auras_and_affordable_payments() {
 /// The witness catalog with `cards` and Rampant Growth's IR edited to an
 /// unrestricted "two cards, untapped" search onto the battlefield, which no
 /// printed card has; it reaches entry paths printed cards cannot combine.
-fn unrestricted_growth(cards: &[(&str, &[Cell])]) -> Catalog {
-    let mut all = vec![(
-        RAMPANT_GROWTH,
-        &[Cell::SearchController, Cell::ShuffleController][..],
-    )];
+fn unrestricted_growth(cards: &[&str]) -> Catalog {
+    let mut all = vec![RAMPANT_GROWTH];
     all.extend_from_slice(cards);
     let mut catalog = catalog(&all);
     let growth = identity_in(&catalog, "Rampant Growth");
@@ -2817,7 +2706,7 @@ fn unrestricted_growth(cards: &[(&str, &[Cell])]) -> Catalog {
 /// Fountain's payment is open. Seat 2 controls a Forest (card 8).
 fn pacifism_then_fountain() -> (Game, [ObjectId; 5], u32) {
     let prepared = Board::new(
-        unrestricted_growth(&[(HALLOWED_FOUNTAIN, &[]), (PACIFISM, &[])]),
+        unrestricted_growth(&[HALLOWED_FOUNTAIN, PACIFISM]),
         "r4-library-witness",
     )
     .step(TurnStep::PrecombatMain)
@@ -2956,19 +2845,16 @@ fn a_search_entry_without_a_question_never_validates() {
 #[test]
 fn run_aground_puts_either_permanent_type_on_its_owners_library() {
     for card in [3, 4] {
-        let prepared = board(&[(
-            record!("6ef9bf18-6b09-4398-a502-6867d999ab0c"),
-            &[Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move)],
-        )])
-        .permanent_or_hand("Run Aground", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Sol Ring", 1, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .library_card("Island", 1)
-        .prepare();
+        let prepared = board(&[record!("6ef9bf18-6b09-4398-a502-6867d999ab0c")])
+            .permanent_or_hand("Run Aground", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Sol Ring", 1, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .library_card("Island", 1)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
         let target = Driver::object(&g, card);
@@ -3043,9 +2929,7 @@ fn private_top_selection_takes_multiple_and_bottoms_the_exact_complement() {
     ] {
         let mut worlds = vec![];
         for hidden in ["Forest", "Plains"] {
-            let mut setup = board(&[(raw, &[Cell::LookChooseHand])])
-                .seats(4)
-                .permanent_or_hand(name, 0, 0, true);
+            let mut setup = board(&[raw]).seats(4).permanent_or_hand(name, 0, 0, true);
             for _ in 0..mana {
                 setup = setup.permanent_or_hand("Island", 0, 0, false);
             }
@@ -3106,9 +2990,7 @@ fn private_top_selection_reveals_only_the_optional_match_before_bottom_ordering(
     ] {
         let mut worlds = vec![];
         for hidden in ["Forest", "Island"] {
-            let mut setup = board(&[(raw, &[Cell::LookChooseHand])])
-                .seats(4)
-                .permanent_or_hand(name, 0, 0, true);
+            let mut setup = board(&[raw]).seats(4).permanent_or_hand(name, 0, 0, true);
             for land in &lands {
                 setup = setup.permanent_or_hand(land, 0, 0, false);
             }
@@ -3205,9 +3087,7 @@ fn private_top_selection_randomizes_remainder_after_taking_or_declining() {
         for take in [false, true] {
             let mut worlds = vec![];
             for hidden in ["Grizzly Bears", "Isamaru, Hound of Konda"] {
-                let mut setup = board(&[(raw, &[Cell::LookChooseHand])])
-                    .seats(4)
-                    .permanent_or_hand(name, 0, 0, true);
+                let mut setup = board(&[raw]).seats(4).permanent_or_hand(name, 0, 0, true);
                 for land in &lands {
                     setup = setup.permanent_or_hand(land, 0, 0, false);
                 }
@@ -3290,7 +3170,7 @@ fn private_top_selection_rejects_adjacent_destination() {
 fn private_top_selection_up_to_two_keeps_filter_feasibility_private() {
     let mut worlds = vec![];
     for (hidden, eligible) in [("Grizzly Bears", 2), ("Forest", 0)] {
-        let prepared = board(&[(PICTURES_OF_SPIDER_MAN, &[Cell::LookChooseHand])])
+        let prepared = board(&[PICTURES_OF_SPIDER_MAN])
             .seats(4)
             .permanent_or_hand("Pictures of Spider-Man", 0, 0, true)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -3318,7 +3198,7 @@ fn private_top_selection_up_to_two_keeps_filter_feasibility_private() {
 
 #[test]
 fn private_top_selection_places_a_single_other_card_without_an_order_prompt() {
-    let prepared = board(&[(SLEIGHT_OF_HAND, &[Cell::LookChooseHand])])
+    let prepared = board(&[SLEIGHT_OF_HAND])
         .permanent_or_hand("Sleight of Hand", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .library_card("Grizzly Bears", 0)
@@ -3337,7 +3217,7 @@ fn private_top_selection_places_a_single_other_card_without_an_order_prompt() {
 
 #[test]
 fn private_top_selection_decline_invalidates_the_old_opening_bottom_suffix() {
-    let mut setup = board(&[(COMMUNE_WITH_SPIRITS, &[Cell::LookChooseHand])])
+    let mut setup = board(&[COMMUNE_WITH_SPIRITS])
         .permanent_or_hand("Commune with Spirits", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false);
     for _ in 0..92 {
@@ -3388,7 +3268,7 @@ fn private_top_selection_decline_invalidates_the_old_opening_bottom_suffix() {
 fn private_top_selection_resumes_the_second_commander_replacement() {
     // The private board exercises two designations without using production
     // deck admission. The selected spell's text comes from the frozen archive.
-    let prepared = board(&[(STOCK_UP, &[Cell::LookChooseHand])])
+    let prepared = board(&[STOCK_UP])
         .permanent_or_hand("Stock Up", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)

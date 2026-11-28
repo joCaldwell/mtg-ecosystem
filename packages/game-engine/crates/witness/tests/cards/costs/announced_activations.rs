@@ -44,7 +44,7 @@ fn top_cost(g: &Game) -> ManaCost {
 }
 
 fn locket(payments: &[HybridPayment]) -> Game {
-    let prepared = board(&[(AZORIUS_LOCKET, &[Cell::HybridManaCost])])
+    let prepared = board(&[(AZORIUS_LOCKET, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Azorius Locket", 0, 0, false)
         .permanent_or_hand("Plains", 0, 0, false)
         .permanent_or_hand("Plains", 0, 0, false)
@@ -115,7 +115,7 @@ fn unpayable_hybrid_activation_is_reversed() {
 }
 
 fn wolf_run() -> Game {
-    let prepared = board(&[(KESSIG_WOLF_RUN, &[Cell::XManaCost])])
+    let prepared = board(&[(KESSIG_WOLF_RUN, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Kessig Wolf Run", 0, 0, false)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -190,7 +190,7 @@ fn phyrexian_activation_pays_green_or_two_life() {
         (1, HybridPayment::PayTwoLife, false),
         (1, HybridPayment::Mana(Color::G), true),
     ] {
-        let prepared = board(&[(INSATIABLE_SOULEATER, &[Cell::HybridManaCost])])
+        let prepared = board(&[(INSATIABLE_SOULEATER, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Insatiable Souleater", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .life(PlayerId(0), start.into())
@@ -240,7 +240,7 @@ fn phyrexian_activation_pays_green_or_two_life() {
 /// announces its own Phyrexian symbol.
 #[test]
 fn phyrexian_spell_and_ability_symbols_keep_their_mana_value() {
-    let prepared = board(&[(MOLTENSTEEL_DRAGON, &[Cell::HybridManaCost])])
+    let prepared = board(&[(MOLTENSTEEL_DRAGON, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Moltensteel Dragon", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Mountain", 0, 0, false)
@@ -326,7 +326,7 @@ fn develop(g: &mut Game) -> (Vec<Candidate<Rules>>, Option<Quantity>) {
 /// and plans that total, which the engine accepts (CR 107.3a, 601.2f-h).
 #[test]
 fn simulator_announces_and_funds_an_activation_x() {
-    let prepared = board(&[(SILKLASH_SPIDER, &[Cell::XManaCost])])
+    let prepared = board(&[(SILKLASH_SPIDER, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Silklash Spider", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -357,7 +357,7 @@ fn simulator_announces_and_funds_an_activation_x() {
 /// mana is left (CR 107.4f, 119.4).
 #[test]
 fn simulator_announces_a_phyrexian_activation_from_its_plan() {
-    let prepared = board(&[(MOLTENSTEEL_DRAGON, &[Cell::HybridManaCost])])
+    let prepared = board(&[(MOLTENSTEEL_DRAGON, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Moltensteel Dragon", 0, 0, false)
         .permanent_or_hand("Mountain", 0, 0, false)
         .libraries("Island", 4)
@@ -398,7 +398,7 @@ fn simulator_announces_a_phyrexian_activation_from_its_plan() {
 /// never offers a mana decision; a later snapshot restores it exactly.
 #[test]
 fn life_only_phyrexian_activation_opens_no_mana_window() {
-    let prepared = board(&[(INSATIABLE_SOULEATER, &[Cell::HybridManaCost])])
+    let prepared = board(&[(INSATIABLE_SOULEATER, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Insatiable Souleater", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .libraries("Island", 4)
@@ -423,7 +423,7 @@ fn life_only_phyrexian_activation_opens_no_mana_window() {
 /// own announcement stage, through a snapshot round trip.
 #[test]
 fn announcing_activation_above_a_paid_one_keeps_both_valid() {
-    let prepared = board(&[(KESSIG_WOLF_RUN, &[Cell::XManaCost])])
+    let prepared = board(&[(KESSIG_WOLF_RUN, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Kessig Wolf Run", 0, 0, false)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -464,7 +464,7 @@ fn announcing_activation_above_a_paid_one_keeps_both_valid() {
 /// only X = 2 kills it, and four Forests fund that X (CR 107.3a, 602.2b).
 #[test]
 fn simulator_searches_past_a_useless_small_x() {
-    let prepared = board(&[(SILKLASH_SPIDER, &[Cell::XManaCost])])
+    let prepared = board(&[(SILKLASH_SPIDER, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Silklash Spider", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)

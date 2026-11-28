@@ -4,11 +4,11 @@
 use super::*;
 
 impl Walk<'_, '_> {
-    pub(super) fn audit_counter(&self, what: &Ref) -> Result<Cell, KirError> {
+    pub(super) fn audit_counter(&self, what: &Ref) -> Result<(), KirError> {
         // CR 702.21a, 603.2: a targeting trigger counters the stack object
         // its event names; it announces no target.
         if *what == Ref::EventStackObject && self.targeting_event() {
-            return Ok(Cell::CounterStackTarget);
+            return Ok(());
         }
         if self.env.targets.len() == 1
             && *what == (Ref::Target { slot: 0 })
@@ -19,7 +19,7 @@ impl Walk<'_, '_> {
                     | TargetDomain::StackActivatedOrTriggeredAbility
             )
         {
-            Ok(Cell::CounterStackTarget)
+            Ok(())
         } else {
             unaudited("counter target domain")
         }
@@ -68,11 +68,11 @@ impl Walk<'_, '_> {
             ))
     }
 
-    pub(super) fn audit_regenerate(&self, what: &SetExpr) -> Result<Cell, KirError> {
+    pub(super) fn audit_regenerate(&self, what: &SetExpr) -> Result<(), KirError> {
         match what {
             SetExpr::One {
                 object: Ref::Source,
-            } if self.env.context != Context::Spell => Ok(Cell::RegenerateSource),
+            } if self.env.context != Context::Spell => Ok(()),
             SetExpr::One {
                 object: Ref::Target { slot },
             } if matches!(
@@ -83,7 +83,7 @@ impl Walk<'_, '_> {
                     | TargetDomain::ControlledBattlefieldCreature
             ) =>
             {
-                Ok(Cell::RegenerateTarget)
+                Ok(())
             }
             _ => unaudited("regeneration recipient"),
         }

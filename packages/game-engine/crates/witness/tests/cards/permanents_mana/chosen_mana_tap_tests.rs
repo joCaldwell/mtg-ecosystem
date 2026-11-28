@@ -47,9 +47,10 @@ fn board(record: &str, name: &str, in_hand: bool) -> Board {
             .contains(&Capability::ChosenObjectCostV1)
     );
     assert!(
-        kir::definition_cells(&definition)
-            .unwrap()
-            .contains(&kir::Cell::ChosenObjectCost)
+        definition
+            .mana_abilities
+            .iter()
+            .any(|ability| ability.chosen_cost.is_some())
     );
     let mut catalog = FixtureCatalog::Witness.get().clone();
     catalog.definitions.push(*definition);

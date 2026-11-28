@@ -1,7 +1,6 @@
 //! Frozen R5 card movement, discard and private library procedures.
 //! CR 101.4, 102.2, 400.2, 400.7, 601.2c, 608.2b-d, 701.9, 701.20, 701.23, 701.24b, 806.1, 903.2:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Cell, EvaluatedVerb, definition_cells};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -32,14 +31,13 @@ const RESURRECTION: &str = record!("837417d8-8260-486d-a3ed-3b5711eaf34a");
 const VAMPIRIC_TUTOR: &str = record!("ededbdae-d9dc-4206-9335-d7158f2d7700");
 const WORLDLY_TUTOR: &str = record!("e8863518-0bfa-49c3-8c6e-6c9116a81051");
 
-fn board(cards: &[(&str, Cell)]) -> Board {
+fn board(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &(raw, cell) in cards {
+    for &raw in cards {
         let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen movement witness failed: {result:?}");
         };
-        assert!(definition_cells(&definition).unwrap().contains(&cell));
         catalog.definitions.push(*definition);
     }
     catalog
@@ -128,7 +126,7 @@ fn careful_study_draws_before_the_controller_discards() {
     let hand = Zone::Hand { owner: you };
     let graveyard = Zone::Graveyard { owner: you };
     let mut g = Game::new(
-        board(&[(CAREFUL_STUDY, Cell::Evaluated(EvaluatedVerb::Discard))])
+        board(&[CAREFUL_STUDY])
             .card("Careful Study", 0, 0, hand)
             .card("Island", 0, 0, Zone::Battlefield)
             .library_card("Forest", 0)
@@ -162,7 +160,7 @@ fn burglar_rat_keeps_apnap_discard_choices_private_until_the_group_moves() {
         owner: PlayerId(seat),
     };
     let mut first = Game::new(
-        board(&[(BURGLAR_RAT, Cell::Evaluated(EvaluatedVerb::Discard))])
+        board(&[BURGLAR_RAT])
             .seats(4)
             .card("Burglar Rat", 0, 0, hand(0))
             .card("Swamp", 0, 0, Zone::Battlefield)
@@ -228,7 +226,7 @@ fn hymn_discards_two_random_distinct_cards_and_replays() {
     let hand = Zone::Hand { owner: opponent };
     let graveyard = Zone::Graveyard { owner: opponent };
     let mut g = Game::new(
-        board(&[(HYMN, Cell::Evaluated(EvaluatedVerb::Discard))])
+        board(&[HYMN])
             .permanent_or_hand("Hymn to Tourach", 0, 0, true)
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
@@ -262,7 +260,7 @@ fn hymn_discards_two_random_distinct_cards_and_replays() {
 fn gorging_vulture_counts_creatures_actually_milled_from_a_short_library() {
     let graveyard = Zone::Graveyard { owner: PlayerId(0) };
     let mut g = Game::new(
-        board(&[(GORGING_VULTURE, Cell::Evaluated(EvaluatedVerb::Mill))])
+        board(&[GORGING_VULTURE])
             .permanent_or_hand("Gorging Vulture", 0, 0, true)
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
@@ -312,7 +310,7 @@ fn gorging_vulture_counts_creatures_actually_milled_from_a_short_library() {
 #[test]
 fn sibsig_host_mills_each_players_own_library() {
     let mut g = Game::new(
-        board(&[(SIBSIG_HOST, Cell::Evaluated(EvaluatedVerb::Mill))])
+        board(&[SIBSIG_HOST])
             .seats(4)
             .permanent_or_hand("Sibsig Host", 0, 0, true)
             .permanent_or_hand("Swamp", 0, 0, false)
@@ -363,7 +361,7 @@ fn wheel_of_fortune_discards_the_whole_hand_without_a_choice() {
     let hand = |seat| Zone::Hand {
         owner: PlayerId(seat),
     };
-    let mut setup = board(&[(WHEEL_OF_FORTUNE, Cell::Evaluated(EvaluatedVerb::Discard))])
+    let mut setup = board(&[WHEEL_OF_FORTUNE])
         .card("Wheel of Fortune", 0, 0, hand(0))
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Mountain", 0, 0, false)
@@ -396,7 +394,7 @@ fn reckless_handling_reads_the_type_actually_discarded_this_way() {
     let graveyard = Zone::Graveyard { owner: PlayerId(0) };
     for (card, damage) in [("Sol Ring", 2), ("Forest", 0)] {
         let mut g = Game::new(
-            board(&[(RECKLESS_HANDLING, Cell::Evaluated(EvaluatedVerb::Discard))])
+            board(&[RECKLESS_HANDLING])
                 .card("Reckless Handling", 0, 0, hand)
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .permanent_or_hand("Mountain", 0, 0, false)
@@ -418,17 +416,14 @@ fn eternal_witness_announces_one_target_then_offers_the_return() {
     let you = PlayerId(0);
     let graveyard = Zone::Graveyard { owner: you };
     let hand = Zone::Hand { owner: you };
-    let prepared = board(&[(
-        ETERNAL_WITNESS,
-        Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move),
-    )])
-    .card("Eternal Witness", 0, 0, hand)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .card("Grizzly Bears", 0, 0, graveyard)
-    .card("Island", 1, 1, Zone::Graveyard { owner: PlayerId(1) })
-    .prepare();
+    let prepared = board(&[ETERNAL_WITNESS])
+        .card("Eternal Witness", 0, 0, hand)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .card("Grizzly Bears", 0, 0, graveyard)
+        .card("Island", 1, 1, Zone::Graveyard { owner: PlayerId(1) })
+        .prepare();
     for flag in [Flag::Decline, Flag::Accept] {
         let mut g = Game::new(prepared.clone());
         Driver::cast(&mut g, CardId(0));
@@ -458,25 +453,16 @@ fn eternal_witness_announces_one_target_then_offers_the_return() {
 fn archaeomancer_targets_either_spell_type_from_its_own_graveyard() {
     let graveyard = Zone::Graveyard { owner: PlayerId(0) };
     let mut g = Game::new(
-        board(&[
-            (
-                ARCHAEOMANCER,
-                Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move),
-            ),
-            (
-                DISENTOMB,
-                Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move),
-            ),
-        ])
-        .permanent_or_hand("Archaeomancer", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .card("Unsummon", 0, 0, graveyard)
-        .card("Disentomb", 0, 0, graveyard)
-        .card("Grizzly Bears", 0, 0, graveyard)
-        .prepare(),
+        board(&[ARCHAEOMANCER, DISENTOMB])
+            .permanent_or_hand("Archaeomancer", 0, 0, true)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .card("Unsummon", 0, 0, graveyard)
+            .card("Disentomb", 0, 0, graveyard)
+            .card("Grizzly Bears", 0, 0, graveyard)
+            .prepare(),
     );
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3, 4]);
@@ -501,13 +487,10 @@ fn graveyard_creature_can_enter_untapped_from_a_spell_or_tapped_from_an_ability(
         } else {
             (RESURRECTION, "Resurrection", "Plains")
         };
-        let mut setup = board(&[(
-            raw,
-            Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Move),
-        )])
-        .permanent_or_hand(name, 0, 0, !tapped)
-        .card("Grizzly Bears", 0, 0, graveyard)
-        .card("Forest", 0, 0, graveyard);
+        let mut setup = board(&[raw])
+            .permanent_or_hand(name, 0, 0, !tapped)
+            .card("Grizzly Bears", 0, 0, graveyard)
+            .card("Forest", 0, 0, graveyard);
         let lands: Vec<u32> = (3..if tapped { 10 } else { 7 }).collect();
         for _ in &lands {
             setup = setup.permanent_or_hand(land, 0, 0, false);
@@ -540,7 +523,7 @@ fn index_looks_privately_orders_a_short_prefix_and_rejects_forged_state() {
     let you = PlayerId(0);
     let library = Zone::Library { owner: you };
     let mut g = Game::new(
-        board(&[(INDEX, Cell::ReorderLibraryTop)])
+        board(&[INDEX])
             .permanent_or_hand("Index", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .library_card("Plains", 0)
@@ -608,7 +591,7 @@ fn top_search_shuffles_the_remainder_and_reveals_only_when_printed() {
         (WORLDLY_TUTOR, "Worldly Tutor", "Forest", true, false),
     ] {
         let mut g = Game::with_trace(
-            board(&[(raw, Cell::SearchLibraryTop)])
+            board(&[raw])
                 .permanent_or_hand(tutor, 0, 0, true)
                 .permanent_or_hand(mana, 0, 0, false)
                 .library_card("Island", 0)
@@ -697,7 +680,7 @@ fn probe_rejects_a_target_whose_announcement_requires_kicker() {
 fn ponder_rejects_invalid_completed_reorders_while_waiting_to_shuffle() {
     let ponder = record!("02090581-61aa-4348-ad57-451be8ee91c2");
     let mut g = Game::new(
-        board(&[(ponder, Cell::ReorderLibraryTop)])
+        board(&[ponder])
             .permanent_or_hand("Ponder", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .library_card("Plains", 0)
@@ -801,7 +784,7 @@ fn syphon_mind_draws_for_each_card_the_other_players_discarded() {
     let graveyard = |seat| Zone::Graveyard {
         owner: PlayerId(seat),
     };
-    let mut setup = board(&[(SYPHON_MIND, Cell::Evaluated(EvaluatedVerb::Discard))])
+    let mut setup = board(&[SYPHON_MIND])
         .seats(4)
         .card("Syphon Mind", 0, 0, hand(0));
     for _ in 0..4 {
@@ -862,7 +845,7 @@ fn gerrards_verdict_gains_three_for_each_land_card_discarded() {
     let opponent = PlayerId(1);
     let hand = Zone::Hand { owner: opponent };
     let mut g = Game::new(
-        board(&[(GERRARDS_VERDICT, Cell::Evaluated(EvaluatedVerb::Discard))])
+        board(&[GERRARDS_VERDICT])
             .card("Gerrard's Verdict", 0, 0, Zone::Hand { owner: PlayerId(0) })
             .card("Plains", 0, 0, Zone::Battlefield)
             .card("Swamp", 0, 0, Zone::Battlefield)

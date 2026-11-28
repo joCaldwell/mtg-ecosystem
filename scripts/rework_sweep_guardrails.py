@@ -135,12 +135,13 @@ def guardrails(crates):
             mirror_sites.extend(f'{name}:{code.count(chr(10), 0, offset) + 1}'
                                 for offset, literal in strings if 'shape outside the lowering mirror' in literal)
 
-    declared_cells = one_enum(enums, 'Cell')
+    declared_cells = one_enum(enums, 'Cell', optional=True)
     check_sources = '\n'.join(code for name, code in sources.items()
                               if name.startswith('contracts/src/kir/check/'))
-    cells = sorted(set(declared_cells) & set(re.findall(r'\bCell::(\w+)', check_sources)))
-    if not cells:
-        raise ValueError('could not find audited cell references in kir::check')
+    cell_references = set(re.findall(r'\bCell::(\w+)', check_sources))
+    if cell_references - set(declared_cells):
+        raise ValueError('found audited kernel cell references without declarations')
+    cells = sorted(cell_references)
 
     kernel_path = 'core/src/engine/kir/mod.rs'
     kernel = sources.get(kernel_path)

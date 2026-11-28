@@ -1,4 +1,4 @@
-//! KIR checker cells: admitted and rejected verbs, operands, scopes and tags.
+//! KIR signatures, operand scope, and executor qualification.
 use super::*;
 
 #[test]
@@ -170,14 +170,7 @@ fn announced_x_is_in_scope_only_when_the_object_has_x() {
     with_x.announced_x = true;
     let requirements = check(&node, &with_x).unwrap();
     assert!(requirements.announced_x);
-    assert_eq!(
-        requirements.cells,
-        BTreeSet::from([Cell::Evaluated(EvaluatedVerb::GainLife)])
-    );
-    assert_eq!(
-        cell_tiers(Cell::Evaluated(EvaluatedVerb::GainLife)),
-        Tiers::EXECUTES
-    );
+    assert_eq!(requirements.tiers, Tiers::EXECUTES);
     // CR 107.3: the same announced value can feed a player or a group.
     let targets = player_target();
     let targeted = Env {
@@ -194,10 +187,7 @@ fn announced_x_is_in_scope_only_when_the_object_has_x() {
             player,
             amount: Amount::announced_x(),
         });
-        assert_eq!(
-            check(&node, env).unwrap().cells,
-            BTreeSet::from([Cell::Evaluated(EvaluatedVerb::LoseLife)])
-        );
+        assert_eq!(check(&node, env).unwrap().tiers, Tiers::EXECUTES);
     }
     // A battlefield count does not consume the announced X.
     let counted = gain(
@@ -208,10 +198,7 @@ fn announced_x_is_in_scope_only_when_the_object_has_x() {
     );
     let requirements = check(&counted, &with_x).unwrap();
     assert!(!requirements.announced_x);
-    assert_eq!(
-        requirements.cells,
-        BTreeSet::from([Cell::Evaluated(EvaluatedVerb::GainLife)])
-    );
+    assert_eq!(requirements.tiers, Tiers::EXECUTES);
 }
 
 #[test]
@@ -236,11 +223,7 @@ fn life_loss_projects_actual_amount_to_a_later_verb() {
     let node = pair(Amount::fixed(0));
     let requirements = check(&node, &spell(&[])).unwrap();
     assert_eq!(requirements.capabilities, node_capabilities(&node));
-    assert!(
-        requirements
-            .cells
-            .contains(&Cell::Evaluated(EvaluatedVerb::LoseLife))
-    );
+    assert!(requirements.capabilities.contains(&Capability::LifeLossV1));
     assert!(check(&pair(Amount::announced_x()), &spell(&[])).is_err());
     let env = Env {
         announced_x: true,
@@ -693,11 +676,11 @@ fn a_filtered_count_of_a_hidden_zone_is_rejected() {
             Err(KirError::HiddenCount)
         );
     }
-    // CR 402.3, 401.2: zone sizes are public. The life cell reads hand size.
+    // CR 402.3, 401.2: zone sizes are public. The life evaluator reads hand size.
     let hand_size = count(ZoneExpr::Hand { of: you.clone() }, Pred::default());
     assert_eq!(
-        check(&hand_size, &spell(&[])).unwrap().cells,
-        BTreeSet::from([Cell::Evaluated(EvaluatedVerb::GainLife)])
+        check(&hand_size, &spell(&[])).unwrap().tiers,
+        Tiers::EXECUTES
     );
     let library_size = count(ZoneExpr::Library { of: you.clone() }, Pred::default());
     assert!(matches!(
@@ -712,8 +695,8 @@ fn a_filtered_count_of_a_hidden_zone_is_rejected() {
         assert_eq!(
             check(&count(public, creatures()), &spell(&[]))
                 .unwrap()
-                .cells,
-            BTreeSet::from([Cell::Evaluated(EvaluatedVerb::GainLife)])
+                .tiers,
+            Tiers::EXECUTES
         );
     }
     assert!(matches!(
@@ -802,14 +785,14 @@ fn life_cells_admit_exactly_the_audited_recipients_and_amounts() {
         (PlayerExpr::EachPlayer, env),
     ] {
         assert_eq!(
-            check(&gain(player, Amount::fixed(1)), &env).unwrap().cells,
-            BTreeSet::from([Cell::Evaluated(EvaluatedVerb::GainLife)])
+            check(&gain(player, Amount::fixed(1)), &env).unwrap().tiers,
+            Tiers::EXECUTES
         );
     }
 }
 
 #[test]
-fn board_wide_cells_audit_the_zone_destination_and_every_filter_atom() {
+fn board_wide_checks_cover_the_zone_destination_and_every_filter_atom() {
     let creatures = Pred(vec![Atom::Type {
         kind: CardKind::Creature,
     }]);
@@ -1075,55 +1058,88 @@ fn nodes_round_trip_and_reject_unknown_fields() {
 }
 
 #[test]
-fn every_audited_verb_names_the_cell_it_occupies() {
-    let cells = |node: &Node, env: &Env<'_>| check(node, env).unwrap().cells;
-    let you = PlayerExpr::you(Context::Spell);
-    assert_eq!(
-        cells(&gain(you.clone(), Amount::fixed(2)), &spell(&[])),
-        BTreeSet::from([Cell::LifeController])
-    );
-    assert_eq!(
-        cells(
-            &gain(PlayerExpr::EachOpponent, Amount::fixed(2)),
-            &spell(&[])
-        ),
-        BTreeSet::from([Cell::Evaluated(EvaluatedVerb::GainLife)])
-    );
-    let targets = creature_target();
-    let damage = |amount| {
-        Node::Do(Verb::Damage {
-            source: Ref::Source,
-            to: DamageTo::Ref {
-                who: Ref::Target { slot: 0 },
-            },
-            amount,
-        })
-    };
-    assert_eq!(
-        cells(&damage(Amount::fixed(3)), &spell(&targets)),
-        BTreeSet::from([Cell::DamageTarget])
-    );
-    let x = Env {
+fn one_operand_checks_against_both_player_amount_signatures() {
+    let targets = player_target();
+    let env = Env {
         announced_x: true,
-        single_sacrifice_cost: false,
         ..spell(&targets)
     };
-    assert_eq!(
-        cells(&damage(Amount::announced_x()), &x),
-        BTreeSet::from([Cell::Evaluated(crate::kir::EvaluatedVerb::Damage)])
-    );
-    // A control node occupies the continuation cell and its leaves' cells.
-    let sequence = Node::Seq(vec![
-        gain(you.clone(), Amount::fixed(1)),
-        Node::Do(Verb::Draw {
-            player: you,
-            amount: Amount::fixed(1),
+    let player = PlayerExpr::target(0);
+    let amount = Amount::announced_x();
+    let draw = Verb::Draw {
+        player: player.clone(),
+        amount: amount.clone(),
+    };
+    let gain = Verb::GainLife { player, amount };
+
+    let (draw_signature, draw_operands) = draw.evaluated().unwrap();
+    let (gain_signature, gain_operands) = gain.evaluated().unwrap();
+    assert_eq!(draw_signature.verb, EvaluatedVerb::Draw);
+    assert_eq!(gain_signature.verb, EvaluatedVerb::GainLife);
+    assert!(std::ptr::eq(draw_signature.slots, gain_signature.slots));
+    for (signature, operands) in [
+        (draw_signature, draw_operands),
+        (gain_signature, gain_operands),
+    ] {
+        let classes: Vec<_> = operands
+            .classes(signature)
+            .into_iter()
+            .map(|(_, class)| class)
+            .collect();
+        assert_eq!(
+            classes,
+            [Some(OperandClass::Target), Some(OperandClass::AnnouncedX)]
+        );
+    }
+    let creature = creature_target();
+    for node in [Node::Do(draw), Node::Do(gain)] {
+        let requirements = check(&node, &env).unwrap();
+        assert_eq!(requirements.target_slots, BTreeSet::from([0]));
+        assert!(requirements.announced_x);
+        assert_eq!(requirements.tiers, Tiers::EXECUTES);
+        assert!(matches!(
+            check(&node, &spell(&targets)),
+            Err(KirError::Scope(_))
+        ));
+        assert!(matches!(
+            check(
+                &node,
+                &Env {
+                    targets: &creature,
+                    ..env
+                }
+            ),
+            Err(KirError::Type(_))
+        ));
+    }
+}
+
+#[test]
+fn tap_and_untap_check_the_same_live_permanent_operand() {
+    let targets = player_target();
+    let query = SetExpr::battlefield(Pred(vec![
+        Atom::Type {
+            kind: CardKind::Creature,
+        },
+        Atom::ControlledBy {
+            player: PlayerExpr::target(0),
+        },
+    ]));
+    for node in [
+        Node::Do(Verb::Tap {
+            what: query.clone(),
         }),
-    ]);
-    assert_eq!(
-        cells(&sequence, &spell(&[])),
-        BTreeSet::from([Cell::Control, Cell::DrawController, Cell::LifeController])
-    );
+        Node::Do(Verb::Untap { what: query }),
+    ] {
+        let result = check(&node, &spell(&targets)).unwrap();
+        assert_eq!(result.target_slots, BTreeSet::from([0]));
+        assert_eq!(result.tiers, Tiers::EXECUTES);
+        assert!(matches!(check(&node, &spell(&[])), Err(KirError::Scope(_))));
+        assert!(matches!(
+            check(&node, &spell(&creature_target())),
+            Err(KirError::Type(_))
+        ));
+    }
 }
 
 #[test]
@@ -1154,7 +1170,7 @@ fn damage_recipients_read_only_a_step_results_player() {
 }
 
 #[test]
-fn one_and_two_fixed_draws_keep_the_reviewed_cells_and_capabilities() {
+fn one_and_two_fixed_draws_keep_the_reviewed_tiers_and_capabilities() {
     use crate::Capability;
 
     let mut definition = crate::Catalog::read(include_str!(
@@ -1165,17 +1181,17 @@ fn one_and_two_fixed_draws_keep_the_reviewed_cells_and_capabilities() {
     .into_iter()
     .find(|definition| definition.name == "Cruel Edict")
     .unwrap();
-    for (player, targets, cell, capability) in [
+    for (player, targets, tiers, capability) in [
         (
             PlayerExpr::you(Context::Spell),
             vec![],
-            Cell::DrawController,
+            Tiers::ALL,
             Capability::ControllerDrawV1,
         ),
         (
             PlayerExpr::target(0),
             player_target(),
-            Cell::DrawTargetPlayer,
+            Tiers::HOSTING,
             Capability::TargetPlayerDrawV1,
         ),
     ] {
@@ -1188,8 +1204,8 @@ fn one_and_two_fixed_draws_keep_the_reviewed_cells_and_capabilities() {
             program.targets = targets.clone();
             program.instructions = vec![crate::Instruction::act(verb.clone(), 0)];
             assert_eq!(
-                check(&Node::Do(verb), &spell(&targets)).unwrap().cells,
-                BTreeSet::from([cell])
+                check(&Node::Do(verb), &spell(&targets)).unwrap().tiers,
+                tiers
             );
             let capabilities = definition.requirements();
             assert!(capabilities.contains(&capability));
@@ -1204,8 +1220,8 @@ fn one_and_two_fixed_draws_keep_the_reviewed_cells_and_capabilities() {
     program.targets.clear();
     program.instructions = vec![crate::Instruction::act(draw_three.clone(), 0)];
     assert_eq!(
-        check(&Node::Do(draw_three), &spell(&[])).unwrap().cells,
-        BTreeSet::from([Cell::Evaluated(EvaluatedVerb::Draw)])
+        check(&Node::Do(draw_three), &spell(&[])).unwrap().tiers,
+        Tiers::EXECUTES
     );
     assert!(
         definition
@@ -1233,7 +1249,7 @@ fn tiers_are_independent_reviews_above_executes() {
 }
 
 #[test]
-fn a_definition_earns_the_meet_over_its_surfaces_and_cells() {
+fn a_definition_earns_the_meet_over_its_surfaces_and_execution() {
     use ExecutionTier as T;
     let mut bears = crate::Catalog::read(include_str!("../../../tests/fixtures/expected-ir.json"))
         .unwrap()
@@ -1242,7 +1258,7 @@ fn a_definition_earns_the_meet_over_its_surfaces_and_cells() {
         .find(|d| d.name == "Grizzly Bears")
         .unwrap();
     assert_eq!(definition_tiers(&bears).unwrap(), Tiers::ALL);
-    assert_eq!(unqualified(&bears, T::Hosting).unwrap(), (vec![], vec![]));
+    assert_eq!(unqualified(&bears, T::Hosting).unwrap(), (vec![], false));
     // A keyword reviewed for hosting only lowers the definition to hosting.
     bears.keywords.push(crate::KeywordAbility::Flying);
     assert_eq!(definition_tiers(&bears).unwrap(), Tiers::HOSTING);
@@ -1250,7 +1266,7 @@ fn a_definition_earns_the_meet_over_its_surfaces_and_cells() {
         unqualified(&bears, T::Search).unwrap().0,
         vec![Capability::FlyingV1]
     );
-    // A kernel cell that executes but has passed no review keeps the
+    // An execution path that has passed no further review keeps the
     // definition at executes, whatever its surfaces earned.
     bears.keywords.clear();
     bears.triggered.push(crate::TriggeredAbility {
@@ -1274,22 +1290,13 @@ fn a_definition_earns_the_meet_over_its_surfaces_and_cells() {
             )],
         },
     });
-    assert_eq!(
-        definition_cells(&bears).unwrap(),
-        BTreeSet::from([Cell::Evaluated(EvaluatedVerb::GainLife)])
-    );
     assert!(
         !definition_tiers(&bears)
             .unwrap()
             .admits(T::HeadlessQualified)
     );
     assert!(definition_tiers(&bears).unwrap().admits(T::Executes));
-    assert!(
-        unqualified(&bears, T::HeadlessQualified)
-            .unwrap()
-            .1
-            .contains(&Cell::Evaluated(EvaluatedVerb::GainLife))
-    );
+    assert!(unqualified(&bears, T::HeadlessQualified).unwrap().1);
 }
 
 #[test]
@@ -1310,8 +1317,7 @@ fn tier_helpers_never_qualify_a_node_that_does_not_check() {
         },
         0,
     )];
-    assert!(matches!(definition_cells(&spell), Err(KirError::Scope(_))));
-    assert!(definition_tiers(&spell).is_err());
+    assert!(matches!(definition_tiers(&spell), Err(KirError::Scope(_))));
     for tier in [T::Executes, T::HeadlessQualified, T::Search, T::Hosting] {
         assert!(unqualified(&spell, tier).is_err());
     }
@@ -1352,7 +1358,7 @@ fn search(player: PlayerExpr, filter: Pred, maximum: i64, to: Destination) -> No
 /// onto it or into hand; another player's zone, a reveal, a hand-to-hand
 /// move and an optional library search reject.
 #[test]
-fn card_choice_cells_admit_only_own_zone_moves() {
+fn card_choice_checks_admit_only_own_zone_moves() {
     use crate::kir::SelectionZone::{Graveyard, Hand, Library};
     let you = PlayerExpr::you(Context::Spell);
     let land = Pred(vec![Atom::Type {
@@ -1371,22 +1377,15 @@ fn card_choice_cells_admit_only_own_zone_moves() {
         search.from = from;
         search.reveal = reveal;
         search.optional = optional;
-        check(&Node::Do(Verb::Search { player, search }), &spell(&[])).map(|d| d.cells)
+        check(&Node::Do(Verb::Search { player, search }), &spell(&[])).map(|d| d.tiers)
     };
-    for (from, to, cell) in [
-        (Hand, &battlefield, Cell::ChooseHandCards),
-        (Graveyard, &battlefield, Cell::ChooseGraveyardCards),
-        (
-            Graveyard,
-            &Destination::OwnerHand,
-            Cell::ChooseGraveyardCards,
-        ),
+    for (from, to) in [
+        (Hand, &battlefield),
+        (Graveyard, &battlefield),
+        (Graveyard, &Destination::OwnerHand),
     ] {
         for optional in [false, true] {
-            assert_eq!(
-                choice(from, to, false, optional),
-                Ok(BTreeSet::from([cell]))
-            );
+            assert_eq!(choice(from, to, false, optional), Ok(Tiers::EXECUTES));
         }
         assert!(choice(from, to, true, false).is_err());
     }
@@ -1396,8 +1395,8 @@ fn card_choice_cells_admit_only_own_zone_moves() {
 }
 
 #[test]
-fn library_cells_admit_own_library_searches_shuffles_and_looks() {
-    let cells = |node: &Node, env: &Env<'_>| check(node, env).map(|d| d.cells);
+fn library_checks_admit_own_library_searches_shuffles_and_looks() {
+    let tiers = |node: &Node, env: &Env<'_>| check(node, env).map(|d| d.tiers);
     let you = PlayerExpr::you(Context::Spell);
     let basic_land = Pred(vec![
         Atom::Type {
@@ -1416,13 +1415,13 @@ fn library_cells_admit_own_library_searches_shuffles_and_looks() {
         Destination::OwnerGraveyard,
     ] {
         assert_eq!(
-            cells(&search(you.clone(), basic_land.clone(), 1, to), &spell(&[])),
-            Ok(BTreeSet::from([Cell::SearchController]))
+            tiers(&search(you.clone(), basic_land.clone(), 1, to), &spell(&[])),
+            Ok(Tiers::EXECUTES)
         );
     }
     // CR 701.24b: a singleton library-top search includes the shuffle.
     assert_eq!(
-        cells(
+        tiers(
             &search(
                 you.clone(),
                 basic_land.clone(),
@@ -1431,7 +1430,7 @@ fn library_cells_admit_own_library_searches_shuffles_and_looks() {
             ),
             &spell(&[])
         ),
-        Ok(BTreeSet::from([Cell::SearchLibraryTop]))
+        Ok(Tiers::EXECUTES)
     );
     // CR 608.2h: a filtered target's last-known controller searches theirs.
     let targets = filtered_creature_target();
@@ -1439,20 +1438,20 @@ fn library_cells_admit_own_library_searches_shuffles_and_looks() {
         object: Ref::Target { slot: 0 },
     };
     assert_eq!(
-        cells(
+        tiers(
             &search(theirs.clone(), basic_land.clone(), 1, battlefield(&theirs)),
             &spell(&targets)
         ),
-        Ok(BTreeSet::from([Cell::SearchTargetController]))
+        Ok(Tiers::EXECUTES)
     );
     assert_eq!(
-        cells(
+        tiers(
             &Node::Do(Verb::Shuffle {
                 player: theirs.clone()
             }),
             &spell(&targets)
         ),
-        Ok(BTreeSet::from([Cell::ShuffleTargetController]))
+        Ok(Tiers::EXECUTES)
     );
     // "Its controller may search": the chooser is that same player.
     let optional = Node::Optional {
@@ -1464,33 +1463,22 @@ fn library_cells_admit_own_library_searches_shuffles_and_looks() {
             }),
         ])),
     };
-    assert_eq!(
-        cells(&optional, &spell(&targets)),
-        Ok(BTreeSet::from([
-            Cell::Control,
-            Cell::SearchTargetController,
-            Cell::ShuffleTargetController
-        ]))
-    );
-    for (amount, surveil, cell) in [
-        (1, false, Cell::ScryController),
-        (2, true, Cell::SurveilController),
+    assert_eq!(tiers(&optional, &spell(&targets)), Ok(Tiers::EXECUTES));
+    for (amount, destination) in [
+        (1, LibraryPartitionDestination::Bottom),
+        (2, LibraryPartitionDestination::Graveyard),
     ] {
         let node = Node::Do(Verb::PartitionLibraryTop {
             player: you.clone(),
             amount: Amount::fixed(amount),
-            destination: if surveil {
-                LibraryPartitionDestination::Graveyard
-            } else {
-                LibraryPartitionDestination::Bottom
-            },
+            destination,
         });
-        assert_eq!(cells(&node, &spell(&[])), Ok(BTreeSet::from([cell])));
+        assert_eq!(tiers(&node, &spell(&[])), Ok(Tiers::EXECUTES));
     }
 }
 
 #[test]
-fn library_cells_reject_other_libraries_destinations_and_filters() {
+fn library_checks_reject_other_libraries_destinations_and_filters() {
     let you = PlayerExpr::you(Context::Spell);
     let unaudited = |node: &Node, targets: &[TargetSpec]| {
         matches!(check(node, &spell(targets)), Err(KirError::Unaudited(_)))
@@ -1749,10 +1737,13 @@ fn resolved_prevention_source_filters_reject_object_identity() {
     let other = Atom::IsNot {
         object: Ref::Source,
     };
-    let cells = check(&prevent(Pred(vec![creature.clone()])), &spell(&[]))
-        .unwrap()
-        .cells;
-    assert!(cells.contains(&Cell::PreventDamageThisTurn));
+    let requirements = check(&prevent(Pred(vec![creature.clone()])), &spell(&[])).unwrap();
+    assert!(
+        requirements
+            .capabilities
+            .contains(&Capability::DamagePreventionV1)
+    );
+    assert_eq!(requirements.tiers, Tiers::EXECUTES);
     for filter in [
         Pred(vec![creature.clone(), other.clone()]),
         Pred(vec![

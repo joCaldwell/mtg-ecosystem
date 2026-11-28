@@ -1767,7 +1767,7 @@ fn compose_face(
                         if spell_kind
                             || restriction.is_some()
                             || !cost_changes.is_empty()
-                            || kir::mana_ability_cells(&definition, &mana).is_err()
+                            || kir::mana_ability_tiers(&mana).is_err()
                         {
                             return Err(conditional_mana::reject());
                         }

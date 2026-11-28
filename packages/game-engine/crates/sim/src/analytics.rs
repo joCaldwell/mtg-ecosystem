@@ -619,12 +619,12 @@ pub fn require_headless_qualified(profile: &AnalyticsProfile<'_>) -> Result<(), 
             .catalog
             .definition_by_oracle_id(id)
             .ok_or_else(|| format!("analytics card {id} is not in the catalog"))?;
-        let (capabilities, cells) =
+        let (capabilities, unqualified_execution) =
             kir::unqualified(definition, kir::ExecutionTier::HeadlessQualified)
                 .map_err(|e| format!("analytics card {}: {e}", definition.name))?;
-        if !capabilities.is_empty() || !cells.is_empty() {
+        if !capabilities.is_empty() || unqualified_execution {
             return Err(format!(
-                "analytics requires the headless-qualified tier; {} has unqualified surfaces {capabilities:?} and cells {cells:?}",
+                "analytics requires the headless-qualified tier for {} (unreviewed capabilities {capabilities:?}, unqualified execution: {unqualified_execution})",
                 definition.name
             ));
         }

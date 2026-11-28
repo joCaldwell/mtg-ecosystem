@@ -79,14 +79,12 @@ fn resolve_all(g: &mut Game) {
 #[test]
 fn mulldrifter_evoke_replaces_its_cost_and_sacrifices_it_on_entry() {
     for (evoke, lands) in [(true, 3), (false, 5), (false, 3)] {
-        let mut fixture = board(&[(
-            MULLDRIFTER,
-            &[
-                Cell::Evoke,
-                Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Sacrifice),
-            ],
-        )])
-        .permanent_or_hand("Mulldrifter", 0, 0, true);
+        let mut fixture = board(&[(MULLDRIFTER, Some(Tiers::EXECUTES))]).permanent_or_hand(
+            "Mulldrifter",
+            0,
+            0,
+            true,
+        );
         for _ in 0..lands {
             fixture = fixture.permanent_or_hand("Island", 0, 0, false);
         }
@@ -171,19 +169,13 @@ fn mulldrifter_evoke_replaces_its_cost_and_sacrifices_it_on_entry() {
 #[test]
 fn shriekmaw_evoked_destroys_its_target_after_being_sacrificed() {
     let mut g = Game::with_trace(
-        board(&[(
-            SHRIEKMAW,
-            &[
-                Cell::Evoke,
-                Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Sacrifice),
-            ],
-        )])
-        .permanent_or_hand("Shriekmaw", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .libraries("Island", 2)
-        .prepare(),
+        board(&[(SHRIEKMAW, Some(Tiers::EXECUTES))])
+            .permanent_or_hand("Shriekmaw", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .libraries("Island", 2)
+            .prepare(),
         TraceMode::Detailed,
     );
     Driver::cast(&mut g, CardId(0));
@@ -284,7 +276,7 @@ fn advance_unchecked(
 #[test]
 fn dregscape_zombie_unearths_with_haste_and_is_exiled() {
     for bolted in [false, true] {
-        let mut fixture = board(&[(DREGSCAPE_ZOMBIE, &[Cell::Unearth])])
+        let mut fixture = board(&[(DREGSCAPE_ZOMBIE, Some(Tiers::EXECUTES))])
             .card(
                 "Dregscape Zombie",
                 0,
@@ -368,7 +360,7 @@ fn dregscape_zombie_unearths_with_haste_and_is_exiled() {
 #[test]
 fn vithian_stinger_can_tap_immediately_after_its_graveyard_move() {
     let mut g = Game::with_trace(
-        board(&[(VITHIAN_STINGER, &[Cell::Unearth])])
+        board(&[(VITHIAN_STINGER, Some(Tiers::EXECUTES))])
             .card(
                 "Vithian Stinger",
                 0,
@@ -426,7 +418,7 @@ fn vithian_stinger_can_tap_immediately_after_its_graveyard_move() {
 #[test]
 fn unearthed_creature_put_on_top_of_its_library_is_exiled_instead() {
     let mut g = Game::with_trace(
-        board(&[(DREGSCAPE_ZOMBIE, &[Cell::Unearth]), (GRIPTIDE, &[])])
+        board(&[(DREGSCAPE_ZOMBIE, Some(Tiers::EXECUTES)), (GRIPTIDE, None)])
             .card(
                 "Dregscape Zombie",
                 0,
@@ -508,17 +500,20 @@ fn regeneration_replaces_destruction_before_unearth_redirects_the_move() {
     let owner = PlayerId(0);
     for regenerate in [false, true] {
         let mut g = Game::with_trace(
-            board(&[(DREGSCAPE_ZOMBIE, &[Cell::Unearth]), (MENDING_TOUCH, &[])])
-                .card("Dregscape Zombie", 0, 0, Zone::Graveyard { owner })
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Mending Touch", 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Murder", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .libraries("Island", 4)
-                .prepare(),
+            board(&[
+                (DREGSCAPE_ZOMBIE, Some(Tiers::EXECUTES)),
+                (MENDING_TOUCH, None),
+            ])
+            .card("Dregscape Zombie", 0, 0, Zone::Graveyard { owner })
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Mending Touch", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Murder", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .libraries("Island", 4)
+            .prepare(),
             TraceMode::Detailed,
         );
         let grave = Driver::object(&g, 0);
@@ -573,7 +568,7 @@ fn regeneration_replaces_destruction_before_unearth_redirects_the_move() {
 fn simulator_plans_evoke_only_from_the_engine_quote() {
     use mtg_sim::policy::{Policy, Strategy};
     for statue in [false, true] {
-        let mut fixture = board(&[(MULLDRIFTER, &[]), (GOD_PHARAOHS_STATUE, &[])])
+        let mut fixture = board(&[(MULLDRIFTER, None), (GOD_PHARAOHS_STATUE, None)])
             .permanent_or_hand("Mulldrifter", 0, 0, true);
         for _ in 0..3 {
             fixture = fixture.permanent_or_hand("Island", 0, 0, false);
@@ -721,7 +716,7 @@ fn evoke_combines_with_locked_keyword_payments() {
 fn flame_jab_retraces_from_the_graveyard_by_discarding_a_land() {
     let game = |land: bool| {
         Game::with_trace(
-            board(&[(FLAME_JAB, &[Cell::Retrace])])
+            board(&[(FLAME_JAB, Some(Tiers::EXECUTES))])
                 .card("Flame Jab", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .permanent_or_hand("Lightning Bolt", 0, 0, true)
@@ -786,7 +781,7 @@ fn flame_jab_retraces_from_the_graveyard_by_discarding_a_land() {
 fn mardu_scout_dash_gives_haste_and_returns_it_at_end_step() {
     for dash in [true, false] {
         let mut g = Game::with_trace(
-            board(&[(MARDU_SCOUT, &[Cell::Dash])])
+            board(&[(MARDU_SCOUT, Some(Tiers::EXECUTES))])
                 .permanent_or_hand("Mardu Scout", 0, 0, true)
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .permanent_or_hand(if dash { "Forest" } else { "Mountain" }, 0, 0, false)
@@ -851,9 +846,9 @@ fn mardu_scout_dash_gives_haste_and_returns_it_at_end_step() {
 fn dash_leaves_a_new_incarnation_on_the_battlefield() {
     let mut g = Game::with_trace(
         board(&[
-            (KOLAGHAN_SKIRMISHER, &[Cell::Dash]),
-            (CLOUDSHIFT, &[]),
-            (MARDU_SCOUT, &[Cell::Dash]),
+            (KOLAGHAN_SKIRMISHER, Some(Tiers::EXECUTES)),
+            (CLOUDSHIFT, None),
+            (MARDU_SCOUT, Some(Tiers::EXECUTES)),
         ])
         .permanent_or_hand("Kolaghan Skirmisher", 0, 0, true)
         .permanent_or_hand("Cloudshift", 0, 0, true)
@@ -922,7 +917,7 @@ fn dash_leaves_a_new_incarnation_on_the_battlefield() {
 fn dash_return_respects_the_commander_replacement_choice() {
     for choose_command_zone in [false, true] {
         let mut g = Game::with_trace(
-            board(&[(KOLAGHAN_STORMS_FURY, &[Cell::Dash])])
+            board(&[(KOLAGHAN_STORMS_FURY, Some(Tiers::EXECUTES))])
                 .permanent_or_hand("Kolaghan, the Storm's Fury", 0, 0, true)
                 .permanent_or_hand("Swamp", 0, 0, false)
                 .permanent_or_hand("Mountain", 0, 0, false)
@@ -985,7 +980,7 @@ fn dash_return_respects_the_commander_replacement_choice() {
 #[test]
 fn glimpse_of_freedom_escapes_by_exiling_five_other_cards() {
     for others in [4u32, 6] {
-        let mut fixture = board(&[(GLIMPSE_OF_FREEDOM, &[Cell::Escape])]).card(
+        let mut fixture = board(&[(GLIMPSE_OF_FREEDOM, Some(Tiers::EXECUTES))]).card(
             "Glimpse of Freedom",
             0,
             0,
@@ -1077,7 +1072,7 @@ fn simulator_plans_graveyard_casts_and_dash_only_from_the_engine_quote() {
             } else {
                 Zone::Hand { owner: PlayerId(0) }
             };
-            let mut fixture = board(&[(record, &[]), (GOD_PHARAOHS_STATUE, &[])])
+            let mut fixture = board(&[(record, None), (GOD_PHARAOHS_STATUE, None)])
                 .card(name, 0, 0, zone)
                 // A land card to discard; the policy may play another first.
                 .permanent_or_hand("Plains", 0, 0, true)
@@ -1167,7 +1162,7 @@ fn simulator_plans_graveyard_casts_and_dash_only_from_the_engine_quote() {
 #[test]
 fn dash_does_not_return_a_phased_out_permanent() {
     let mut g = Game::with_trace(
-        board(&[(MARDU_SCOUT, &[Cell::Dash])])
+        board(&[(MARDU_SCOUT, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Mardu Scout", 0, 0, true)
             .permanent_or_hand("Mountain", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)

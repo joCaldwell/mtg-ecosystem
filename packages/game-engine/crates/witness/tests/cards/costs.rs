@@ -7,7 +7,7 @@
 //! 602.2b, 608.2b, 701.21a, 702.29a, 702.33a/d, 702.34a, 733.1:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::HybridPayment;
-use mtg_contracts::kir::{Cell, Tiers, definition_cells, definition_tiers};
+use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -47,25 +47,16 @@ const UNSPEAKABLE_SYMBOL: &str = record!("a5690d5f-633c-4a1e-afba-5fd79dcbf20e")
 const BEAST_ATTACK: &str = record!("3f5acd90-199c-4ed3-9c8a-eeac4670d876");
 
 /// A two-seat main-phase board whose catalog adds `cards`, each compiled
-/// from frozen source and occupying the named cells. A card with a W10 cell
-/// earns `Executes` only.
-fn board(cards: &[(&str, &[Cell])]) -> Board {
+/// from frozen source and checked against its expected execution tiers, if given.
+fn board(cards: &[(&str, Option<Tiers>)]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &(raw, cells) in cards {
+    for &(raw, expected_tiers) in cards {
         let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen cost witness failed: {result:?}");
         };
-        let occupied = definition_cells(&definition).unwrap();
-        for cell in cells {
-            assert!(
-                occupied.contains(cell),
-                "{} lacks {cell:?}",
-                definition.name
-            );
-        }
-        if !cells.is_empty() {
-            assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
+        if let Some(expected_tiers) = expected_tiers {
+            assert_eq!(definition_tiers(&definition).unwrap(), expected_tiers);
         }
         catalog.definitions.push(*definition);
     }
@@ -176,20 +167,14 @@ fn plus(base: &Quantity, n: i64) -> Quantity {
 /// damage dealt (CR 107.3a, 601.2b, 601.2f).
 #[test]
 fn blaze_announces_x_pays_it_and_deals_that_much_damage() {
-    let prepared = board(&[(
-        BLAZE,
-        &[
-            Cell::XManaCost,
-            Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Damage),
-        ],
-    )])
-    .permanent_or_hand("Blaze", 0, 0, true)
-    .permanent_or_hand("Mountain", 0, 0, false)
-    .permanent_or_hand("Mountain", 0, 0, false)
-    .permanent_or_hand("Mountain", 0, 0, false)
-    .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
-    .libraries("Island", 2)
-    .prepare();
+    let prepared = board(&[(BLAZE, Some(Tiers::EXECUTES))])
+        .permanent_or_hand("Blaze", 0, 0, true)
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .permanent_or_hand("Mountain", 0, 0, false)
+        .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+        .libraries("Island", 2)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let before = life(&g, 1);
     Driver::cast(&mut g, CardId(0));
@@ -250,8 +235,8 @@ fn blaze_announces_x_pays_it_and_deals_that_much_damage() {
 #[test]
 fn hybrid_and_phyrexian_symbols_are_announced_and_paid() {
     let prepared = board(&[
-        (BOROS_RECRUIT, &[Cell::HybridManaCost]),
-        (VAULT_SKIRGE, &[Cell::HybridManaCost]),
+        (BOROS_RECRUIT, Some(Tiers::EXECUTES)),
+        (VAULT_SKIRGE, Some(Tiers::EXECUTES)),
     ])
     .permanent_or_hand("Boros Recruit", 0, 0, true)
     .permanent_or_hand("Plains", 0, 0, false)
@@ -289,7 +274,7 @@ fn hybrid_and_phyrexian_symbols_are_announced_and_paid() {
         (1, HybridPayment::PayTwoLife, false),
         (1, HybridPayment::Mana(Color::B), true),
     ] {
-        let prepared = board(&[(VAULT_SKIRGE, &[Cell::HybridManaCost])])
+        let prepared = board(&[(VAULT_SKIRGE, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Vault Skirge", 0, 0, true)
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
@@ -339,7 +324,7 @@ fn hybrid_and_phyrexian_symbols_are_announced_and_paid() {
 /// drawn card stays hidden from the opponent.
 #[test]
 fn lay_waste_cycles_from_hand_and_draws_privately() {
-    let prepared = board(&[(LAY_WASTE, &[Cell::Cycling])])
+    let prepared = board(&[(LAY_WASTE, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Lay Waste", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Mountain", 0, 0, false)
@@ -385,7 +370,7 @@ fn lay_waste_cycles_from_hand_and_draws_privately() {
 #[test]
 fn tolarian_geyser_reads_whether_its_kicker_was_paid() {
     for kicked in [false, true] {
-        let prepared = board(&[(TOLARIAN_GEYSER, &[Cell::Kicker, Cell::Control])])
+        let prepared = board(&[(TOLARIAN_GEYSER, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Tolarian Geyser", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
@@ -429,7 +414,7 @@ fn tolarian_geyser_reads_whether_its_kicker_was_paid() {
 /// a graveyard cast.
 #[test]
 fn think_twice_flashes_back_from_the_graveyard_into_exile() {
-    let prepared = board(&[(THINK_TWICE, &[Cell::Flashback]), (GUTTERSNIPE, &[])])
+    let prepared = board(&[(THINK_TWICE, Some(Tiers::EXECUTES)), (GUTTERSNIPE, None)])
         .card("Think Twice", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
         .card(
             "Lightning Bolt",
@@ -490,7 +475,7 @@ fn think_twice_flashes_back_from_the_graveyard_into_exile() {
 /// (CR 608.2b, 702.34a).
 #[test]
 fn geistflame_flashback_that_fails_to_resolve_is_exiled() {
-    let prepared = board(&[(GEISTFLAME, &[Cell::Flashback])])
+    let prepared = board(&[(GEISTFLAME, Some(Tiers::EXECUTES))])
         .card("Geistflame", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
         .permanent_or_hand("Lightning Bolt", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
@@ -523,7 +508,7 @@ fn geistflame_flashback_that_fails_to_resolve_is_exiled() {
 /// (CR 601.2b, 601.2h, 701.21a).
 #[test]
 fn bone_splinters_sacrifices_a_creature_as_it_is_cast() {
-    let prepared = board(&[(BONE_SPLINTERS, &[Cell::SpellAdditionalSacrifice])])
+    let prepared = board(&[(BONE_SPLINTERS, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Bone Splinters", 0, 0, true)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
@@ -532,7 +517,7 @@ fn bone_splinters_sacrifices_a_creature_as_it_is_cast() {
     let splinters = Driver::object(&g, 0);
     assert!(!actions(&mut g).contains(&Action::Cast { card: splinters }));
 
-    let prepared = board(&[(BONE_SPLINTERS, &[Cell::SpellAdditionalSacrifice])])
+    let prepared = board(&[(BONE_SPLINTERS, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Bone Splinters", 0, 0, true)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -564,7 +549,7 @@ fn bone_splinters_sacrifices_a_creature_as_it_is_cast() {
 #[test]
 fn greed_pays_life_with_mana_and_is_not_offered_without_it() {
     for start in [20, 1] {
-        let prepared = board(&[(GREED, &[Cell::ActivationPayLife])])
+        let prepared = board(&[(GREED, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Greed", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
             .life(PlayerId(0), start.into())
@@ -592,7 +577,7 @@ fn greed_pays_life_with_mana_and_is_not_offered_without_it() {
 /// activation removes one counter as its cost (CR 122.1, 602.2b).
 #[test]
 fn spike_feeder_removes_its_own_counters_as_a_cost() {
-    let prepared = board(&[(SPIKE_FEEDER, &[Cell::ActivationRemoveCounters])])
+    let prepared = board(&[(SPIKE_FEEDER, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Spike Feeder", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -634,7 +619,7 @@ fn spike_feeder_removes_its_own_counters_as_a_cost() {
 /// mana, together (CR 602.2b, 701.21a).
 #[test]
 fn quagmire_druid_taps_and_sacrifices_a_chosen_creature() {
-    let prepared = board(&[(QUAGMIRE_DRUID, &[Cell::SacrificeCostTap])])
+    let prepared = board(&[(QUAGMIRE_DRUID, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Quagmire Druid", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -673,7 +658,7 @@ fn quagmire_druid_taps_and_sacrifices_a_chosen_creature() {
 #[test]
 fn voracious_null_sacrifices_only_another_creature() {
     for with_bears in [false, true] {
-        let mut b = board(&[(VORACIOUS_NULL, &[Cell::SacrificeCostAnother])])
+        let mut b = board(&[(VORACIOUS_NULL, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Voracious Null", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false);
@@ -714,7 +699,7 @@ fn voracious_null_sacrifices_only_another_creature() {
 /// (CR 701.21a).
 #[test]
 fn krark_clan_engineers_sacrifices_two_artifacts() {
-    let prepared = board(&[(KRARK_CLAN_ENGINEERS, &[Cell::SacrificeCostChoice])])
+    let prepared = board(&[(KRARK_CLAN_ENGINEERS, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Krark-Clan Engineers", 0, 0, false)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Wooden Sphere", 0, 0, false)
@@ -758,20 +743,13 @@ fn krark_clan_engineers_sacrifices_two_artifacts() {
 /// (CR 601.2b), and X stays unbound while it is; X then becomes the damage.
 #[test]
 fn corrosive_gale_announces_its_phyrexian_symbol_before_x() {
-    let prepared = board(&[(
-        CORROSIVE_GALE,
-        &[
-            Cell::XManaCost,
-            Cell::HybridManaCost,
-            Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Damage),
-        ],
-    )])
-    .permanent_or_hand("Corrosive Gale", 0, 0, true)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Storm Crow", 1, 1, false)
-    .permanent_or_hand("Grizzly Bears", 1, 1, false)
-    .prepare();
+    let prepared = board(&[(CORROSIVE_GALE, Some(Tiers::EXECUTES))])
+        .permanent_or_hand("Corrosive Gale", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Storm Crow", 1, 1, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let before = life(&g, 0);
     Driver::cast(&mut g, CardId(0));
@@ -800,7 +778,7 @@ fn corrosive_gale_announces_its_phyrexian_symbol_before_x() {
 /// 602.2b).
 #[test]
 fn unspeakable_symbol_pays_life_after_targets_without_a_mana_window() {
-    let prepared = board(&[(UNSPEAKABLE_SYMBOL, &[Cell::ActivationPayLife])])
+    let prepared = board(&[(UNSPEAKABLE_SYMBOL, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Unspeakable Symbol", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -843,7 +821,7 @@ fn beast_attack_flashback_is_public_on_the_stack_and_its_origin_is_validated() {
         } else {
             Zone::Hand { owner: PlayerId(0) }
         };
-        let prepared = board(&[(BEAST_ATTACK, &[Cell::Flashback])])
+        let prepared = board(&[(BEAST_ATTACK, Some(Tiers::EXECUTES))])
             .card("Beast Attack", 0, 0, origin)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -904,18 +882,11 @@ fn beast_attack_flashback_is_public_on_the_stack_and_its_origin_is_validated() {
 #[test]
 fn corrosive_gale_survives_a_concession_during_its_announcement() {
     for at_x in [false, true] {
-        let prepared = board(&[(
-            CORROSIVE_GALE,
-            &[
-                Cell::XManaCost,
-                Cell::HybridManaCost,
-                Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Damage),
-            ],
-        )])
-        .permanent_or_hand("Corrosive Gale", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .prepare();
+        let prepared = board(&[(CORROSIVE_GALE, Some(Tiers::EXECUTES))])
+            .permanent_or_hand("Corrosive Gale", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
         if at_x {
@@ -988,17 +959,10 @@ fn finish_by_concession(g: &mut Game) {
 /// after the game ends mid-payment.
 #[test]
 fn corrosive_gale_locked_after_concession_keeps_its_announcements() {
-    let prepared = board(&[(
-        CORROSIVE_GALE,
-        &[
-            Cell::XManaCost,
-            Cell::HybridManaCost,
-            Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::Damage),
-        ],
-    )])
-    .permanent_or_hand("Corrosive Gale", 0, 0, true)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .prepare();
+    let prepared = board(&[(CORROSIVE_GALE, Some(Tiers::EXECUTES))])
+        .permanent_or_hand("Corrosive Gale", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     pick(
@@ -1041,7 +1005,7 @@ fn corrosive_gale_locked_after_concession_keeps_its_announcements() {
 /// keeps that target.
 #[test]
 fn locked_tolarian_geyser_keeps_its_target_after_concession() {
-    let prepared = board(&[(TOLARIAN_GEYSER, &[Cell::Kicker])])
+    let prepared = board(&[(TOLARIAN_GEYSER, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Tolarian Geyser", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -1082,7 +1046,7 @@ fn locked_tolarian_geyser_keeps_its_target_after_concession() {
 /// without its lock fails validation even after the game ends.
 #[test]
 fn paid_beast_attack_keeps_its_cost_lock_after_concession() {
-    let prepared = board(&[(BEAST_ATTACK, &[Cell::Flashback])])
+    let prepared = board(&[(BEAST_ATTACK, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Beast Attack", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -1112,7 +1076,7 @@ fn paid_beast_attack_keeps_its_cost_lock_after_concession() {
 /// graveyard with flashback; every other recorded origin fails validation.
 #[test]
 fn beast_attack_rejects_every_impossible_casting_origin() {
-    let prepared = board(&[(BEAST_ATTACK, &[Cell::Flashback])])
+    let prepared = board(&[(BEAST_ATTACK, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Beast Attack", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -1208,7 +1172,7 @@ fn typecycling_searches_only_its_land_type_and_always_shuffles() {
         (SHORELINE_RANGER, "Shoreline Ranger", &[1, 2][..], &[3][..]),
     ] {
         for find in [true, false] {
-            let prepared = board(&[(raw, &[Cell::Typecycling])])
+            let prepared = board(&[(raw, Some(Tiers::EXECUTES))])
                 .seed([7; 32])
                 .permanent_or_hand(name, 0, 0, true)
                 .permanent_or_hand("Island", 0, 0, false)
@@ -1260,7 +1224,7 @@ fn typecycling_searches_only_its_land_type_and_always_shuffles() {
 /// exiled as the cost (CR 113.6j, 602.2a-b, 701.13a).
 #[test]
 fn eternal_student_exiles_itself_from_its_owners_graveyard() {
-    let prepared = board(&[(ETERNAL_STUDENT, &[Cell::GraveyardExileSource])])
+    let prepared = board(&[(ETERNAL_STUDENT, Some(Tiers::EXECUTES))])
         .card(
             "Eternal Student",
             0,
@@ -1326,7 +1290,7 @@ fn eternal_student_exiles_itself_from_its_owners_graveyard() {
 #[test]
 fn rubblebelt_maverick_targets_then_exiles_itself_at_sorcery_speed() {
     for step in [TurnStep::PrecombatMain, TurnStep::Upkeep] {
-        let prepared = board(&[(RUBBLEBELT_MAVERICK, &[Cell::GraveyardExileSource])])
+        let prepared = board(&[(RUBBLEBELT_MAVERICK, Some(Tiers::EXECUTES))])
             .step(step)
             .card(
                 "Rubblebelt Maverick",
@@ -1363,8 +1327,8 @@ fn rubblebelt_maverick_targets_then_exiles_itself_at_sorcery_speed() {
 #[test]
 fn drake_hatchling_activates_only_once_each_turn() {
     let prepared = board(&[
-        (DRAKE_HATCHLING, &[Cell::ActivationRestriction]),
-        (SHU_FARMER, &[Cell::ActivationRestriction]),
+        (DRAKE_HATCHLING, Some(Tiers::EXECUTES)),
+        (SHU_FARMER, Some(Tiers::EXECUTES)),
     ])
     .permanent_or_hand("Drake Hatchling", 0, 0, false)
     .permanent_or_hand("Island", 0, 0, false)
@@ -1414,9 +1378,9 @@ fn printed_windows_gate_activation_by_turn_and_step() {
     ];
     for (step, [gate_ok, farmer_ok, unicorn_ok]) in cases {
         let prepared = board(&[
-            (GATE_TO_PHYREXIA, &[Cell::ActivationRestriction]),
-            (SHU_FARMER, &[Cell::ActivationRestriction]),
-            (STEADFAST_UNICORN, &[Cell::ActivationRestriction]),
+            (GATE_TO_PHYREXIA, Some(Tiers::EXECUTES)),
+            (SHU_FARMER, Some(Tiers::EXECUTES)),
+            (STEADFAST_UNICORN, Some(Tiers::EXECUTES)),
         ])
         .step(step)
         .permanent_or_hand("Gate to Phyrexia", 0, 0, false)
@@ -1453,7 +1417,7 @@ fn printed_windows_gate_activation_by_turn_and_step() {
 fn whispers_of_the_muse_buyback_changes_successful_departure() {
     const WHISPERS: &str = record!("a4a8af4e-8686-45ba-94fd-ccf6cc8adaae");
     for (buyback, can_pay) in [(false, true), (true, true), (true, false)] {
-        let mut fixture = board(&[(WHISPERS, &[Cell::Buyback])]).permanent_or_hand(
+        let mut fixture = board(&[(WHISPERS, Some(Tiers::EXECUTES))]).permanent_or_hand(
             "Whispers of the Muse",
             0,
             0,
@@ -1507,7 +1471,7 @@ fn whispers_of_the_muse_buyback_changes_successful_departure() {
 fn affinity_locks_generic_reduction_before_payment() {
     const SPIRE_GOLEM: &str = record!("bfdc6bbc-7402-40ae-91be-658afca2f145");
     const THOUGHTCAST: &str = record!("cce9bbff-82dc-4b2f-addd-d6715588de20");
-    let mut board = board(&[(SPIRE_GOLEM, &[]), (THOUGHTCAST, &[])])
+    let mut board = board(&[(SPIRE_GOLEM, None), (THOUGHTCAST, None)])
         .permanent_or_hand("Thoughtcast", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Island", 1, 1, false)
@@ -1527,7 +1491,7 @@ fn affinity_locks_generic_reduction_before_payment() {
     settle(&mut g);
 
     let mut g = Game::with_trace(
-        self::board(&[(SPIRE_GOLEM, &[])])
+        self::board(&[(SPIRE_GOLEM, None)])
             .permanent_or_hand("Spire Golem", 0, 0, true)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 1, 1, false)
@@ -1555,9 +1519,9 @@ fn simulator_quotes_sphere_increase_before_affinity_reduction() {
 
     for taxed in [false, true] {
         let mut board = board(&[
-            (SPIRE_GOLEM, &[]),
-            (THOUGHTCAST, &[]),
-            (SPHERE_OF_RESISTANCE, &[]),
+            (SPIRE_GOLEM, None),
+            (THOUGHTCAST, None),
+            (SPHERE_OF_RESISTANCE, None),
         ])
         .permanent_or_hand("Thoughtcast", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false);
@@ -1615,7 +1579,7 @@ fn treasure_cruise_partial_delve_survives_restore() {
     use mtg_sim::policy::{Policy, Strategy};
 
     const CRUISE: &str = record!("5b6bdf5a-2742-4851-92cd-a857a3852836");
-    let mut setup = board(&[(CRUISE, &[])])
+    let mut setup = board(&[(CRUISE, None)])
         .permanent_or_hand("Treasure Cruise", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -1674,7 +1638,7 @@ fn hour_of_reckoning_convokes_white_and_generic() {
     use mtg_sim::policy::{Policy, Strategy};
 
     const HOUR: &str = record!("3bc13640-03f8-4b19-b0a4-7e7cb5271c0c");
-    let mut setup = board(&[(HOUR, &[Cell::Convoke])])
+    let mut setup = board(&[(HOUR, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Hour of Reckoning", 0, 0, true)
         .permanent_or_hand("Leonin Snarecaster", 1, 1, false)
         .permanent_or_hand("Llanowar Elves", 0, 0, false)
@@ -1736,7 +1700,7 @@ fn organic_extinction_improvises_generic_only() {
     use mtg_sim::policy::{Policy, Strategy};
 
     const ORGANIC: &str = record!("d9e24d7c-0907-45c1-b5d3-9fb16a929868");
-    let mut setup = board(&[(ORGANIC, &[Cell::Improvise])])
+    let mut setup = board(&[(ORGANIC, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Organic Extinction", 0, 0, true)
         .permanent_or_hand("Darksteel Relic", 1, 1, false)
         .permanent_or_hand("Leonin Snarecaster", 0, 0, false)

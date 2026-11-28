@@ -37,3 +37,29 @@ mod transform_adventure;
 mod triggers;
 mod verb_operands;
 mod ward;
+
+fn has_verb(
+    definition: &mtg_contracts::Definition,
+    mut predicate: impl FnMut(&mtg_contracts::kir::Verb) -> bool,
+) -> bool {
+    definition
+        .spell_programs()
+        .chain(
+            definition
+                .activated
+                .iter()
+                .flat_map(mtg_contracts::ActivatedAbility::programs),
+        )
+        .chain(
+            definition
+                .triggered
+                .iter()
+                .flat_map(mtg_contracts::TriggeredAbility::programs),
+        )
+        .flat_map(|program| &program.instructions)
+        .any(|mtg_contracts::Instruction::Kernel { node, .. }| {
+            let mut found = false;
+            mtg_contracts::kir::visit_verbs(node, &mut |verb| found |= predicate(verb));
+            found
+        })
+}

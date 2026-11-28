@@ -29,8 +29,6 @@ const XEREX: &str = record!("2e150f97-5688-4559-94b8-86c33fda28a0");
 const TROVE: &str = record!("d604c75e-9d81-49de-80bc-08f4ef3ee975");
 const STALLION: &str = record!("0dc6a90e-c517-445e-9a93-29b3119fb4dc");
 
-const CONDITIONED: &[Cell] = &[Cell::ActivationRestriction];
-
 /// The top stack entry's recorded activation-time counts.
 fn evidence(g: &Game) -> Option<Vec<u32>> {
     match &g.state.rules.stack.last()?.kind {
@@ -79,7 +77,7 @@ fn cast_and_resolve(g: &mut Game, card: u32, target: Option<ObjectId>, pay: &[u3
 /// fail the condition, are rejected.
 #[test]
 fn idol_of_oblivion_draws_after_its_controller_creates_a_token() {
-    let prepared = board(&[(IDOL, CONDITIONED), (ALARM, &[])])
+    let prepared = board(&[(IDOL, Some(Tiers::EXECUTES)), (ALARM, None)])
         .permanent_or_hand("Idol of Oblivion", 0, 0, false)
         .permanent_or_hand("Raise the Alarm", 0, 0, true)
         .permanent_or_hand("Plains", 0, 0, false)
@@ -116,7 +114,7 @@ fn idol_of_oblivion_draws_after_its_controller_creates_a_token() {
 /// only if a creature died this turn." An opponent's creature dying counts.
 #[test]
 fn skirsdag_high_priest_reads_any_creature_dying() {
-    let prepared = board(&[(PRIEST, CONDITIONED)])
+    let prepared = board(&[(PRIEST, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Skirsdag High Priest", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 0, 0, false)
@@ -144,15 +142,18 @@ fn shared_name_conditions_count_one_name() {
         ability: ManaAbilityIdentity::Printed { index },
     };
     for (third, holds) in [("Island", false), ("Forest", true)] {
-        let prepared = board(&[(ATLAS, CONDITIONED), (SCEPTRE, CONDITIONED)])
-            .permanent_or_hand("Endless Atlas", 0, 0, false)
-            .permanent_or_hand("Sceptre of Eternal Glory", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand(third, 0, 0, false)
-            .permanent_or_hand("Sol Ring", 0, 0, false)
-            .libraries("Forest", 3)
-            .prepare();
+        let prepared = board(&[
+            (ATLAS, Some(Tiers::EXECUTES)),
+            (SCEPTRE, Some(Tiers::EXECUTES)),
+        ])
+        .permanent_or_hand("Endless Atlas", 0, 0, false)
+        .permanent_or_hand("Sceptre of Eternal Glory", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand(third, 0, 0, false)
+        .permanent_or_hand("Sol Ring", 0, 0, false)
+        .libraries("Forest", 3)
+        .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
         let [atlas, sceptre] = [0, 1].map(|i| Driver::object(&g, i));
         assert_eq!(actions(&mut g).contains(&activate(atlas, 0)), holds);
@@ -189,12 +190,15 @@ fn opponent_land_conditions_read_one_opponent() {
         (3, 0, false, true),
         (4, 1, true, true),
     ] {
-        let mut b = board(&[(EDGE, CONDITIONED), (WAYFARER, CONDITIONED)])
-            .seats(3)
-            .permanent_or_hand("Tectonic Edge", 0, 0, false)
-            .permanent_or_hand("Weathered Wayfarer", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Command Tower", 1, 1, false);
+        let mut b = board(&[
+            (EDGE, Some(Tiers::EXECUTES)),
+            (WAYFARER, Some(Tiers::EXECUTES)),
+        ])
+        .seats(3)
+        .permanent_or_hand("Tectonic Edge", 0, 0, false)
+        .permanent_or_hand("Weathered Wayfarer", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Command Tower", 1, 1, false);
         for _ in 1..one {
             b = b.permanent_or_hand("Forest", 1, 1, false);
         }
@@ -218,7 +222,7 @@ fn speaker_of_the_heavens_reads_life_above_the_starting_total() {
         (TurnStep::PrecombatMain, 7, true),
         (TurnStep::Upkeep, 9, false),
     ] {
-        let prepared = board(&[(SPEAKER, CONDITIONED)])
+        let prepared = board(&[(SPEAKER, Some(Tiers::EXECUTES))])
             .step(step)
             .permanent_or_hand("Speaker of the Heavens", 0, 0, false)
             .prepare();
@@ -236,16 +240,19 @@ fn speaker_of_the_heavens_reads_life_above_the_starting_total() {
 /// (CR 601.2i).
 #[test]
 fn spell_count_conditions_read_this_turns_casts() {
-    let prepared = board(&[(XEREX, CONDITIONED), (TROVE, CONDITIONED)])
-        .permanent_or_hand("Xerex Strobe-Knight", 0, 0, false)
-        .permanent_or_hand("Potioner's Trove", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, true)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .prepare();
+    let prepared = board(&[
+        (XEREX, Some(Tiers::EXECUTES)),
+        (TROVE, Some(Tiers::EXECUTES)),
+    ])
+    .permanent_or_hand("Xerex Strobe-Knight", 0, 0, false)
+    .permanent_or_hand("Potioner's Trove", 0, 0, false)
+    .permanent_or_hand("Grizzly Bears", 0, 0, true)
+    .permanent_or_hand("Lightning Bolt", 0, 0, true)
+    .permanent_or_hand("Forest", 0, 0, false)
+    .permanent_or_hand("Forest", 0, 0, false)
+    .permanent_or_hand("Mountain", 0, 0, false)
+    .permanent_or_hand("Grizzly Bears", 1, 1, false)
+    .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let [xerex, trove] = [0, 1].map(|i| Driver::object(&g, i));
     let theirs = Driver::object(&g, 7);
@@ -268,7 +275,7 @@ fn spell_count_conditions_read_this_turns_casts() {
 fn stallion_of_ashmouth_counts_card_types_in_its_graveyard() {
     for artifact in [false, true] {
         let grave = Zone::Graveyard { owner: PlayerId(0) };
-        let mut b = board(&[(STALLION, CONDITIONED)])
+        let mut b = board(&[(STALLION, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Stallion of Ashmouth", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -305,7 +312,7 @@ const PIT_IMP: &str = record!("3decbc45-3e79-455f-9d62-878ee31b458d");
 /// a fresh limit (CR 400.7).
 #[test]
 fn pit_imp_activates_at_most_twice_per_object_each_turn() {
-    let prepared = board(&[(PIT_IMP, CONDITIONED)])
+    let prepared = board(&[(PIT_IMP, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Pit Imp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)
@@ -361,7 +368,7 @@ const KEEPER: &str = record!("434e82b5-abd4-41ac-a5b1-2dd01c667374");
 #[test]
 fn formidable_reads_the_total_power_you_control() {
     for dreadmaw in [false, true] {
-        let mut b = board(&[(BEAR, CONDITIONED)])
+        let mut b = board(&[(BEAR, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Dragon-Scarred Bear", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
@@ -407,7 +414,7 @@ fn training_compound_reads_its_own_entry_or_a_basic_land() {
         (false, true, true),
         (true, false, true),
     ] {
-        let mut b = board(&[(COMPOUND, CONDITIONED)])
+        let mut b = board(&[(COMPOUND, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Training Compound", 0, 0, in_hand)
             .permanent_or_hand("Sol Ring", 0, 0, false);
         if basic {
@@ -430,7 +437,7 @@ fn training_compound_reads_its_own_entry_or_a_basic_land() {
 #[test]
 fn bloodline_keeper_counts_five_vampires() {
     for nighthawks in [3usize, 4] {
-        let mut b = board(&[(KEEPER, CONDITIONED)])
+        let mut b = board(&[(KEEPER, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Bloodline Keeper", 0, 0, false)
             .permanent_or_hand("Swamp", 0, 0, false)
             .permanent_or_hand("Vampire Nighthawk", 1, 1, false);
@@ -512,7 +519,7 @@ fn held_turn_history(g: &Game) -> Vec<mtg_core::SeatDelta> {
 #[test]
 fn reversed_treasure_sacrifice_clears_only_its_own_departure() {
     for earlier in [false, true] {
-        let mut b = board(&[(RAPACIOUS_DRAGON, &[])])
+        let mut b = board(&[(RAPACIOUS_DRAGON, None)])
             .permanent_or_hand("Rapacious Dragon", 0, 0, true)
             .permanent_or_hand("Murder", 0, 0, true);
         for _ in 0..5 {
@@ -573,7 +580,7 @@ fn reversed_treasure_sacrifice_clears_only_its_own_departure() {
 #[test]
 fn reversed_mana_sacrifice_does_not_enable_morbid() {
     for earlier in [false, true] {
-        let mut b = board(&[(RAPACIOUS_DRAGON, &[]), (PRIEST, CONDITIONED)])
+        let mut b = board(&[(RAPACIOUS_DRAGON, None), (PRIEST, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Rapacious Dragon", 0, 0, true)
             .permanent_or_hand("Skirsdag High Priest", 0, 0, false)
             .permanent_or_hand("Murder", 0, 0, true)
@@ -695,7 +702,7 @@ fn face_down_permanents_share_no_name() {
 /// resolve.
 #[test]
 fn two_pit_imp_activations_wait_on_the_stack_together() {
-    let prepared = board(&[(PIT_IMP, CONDITIONED)])
+    let prepared = board(&[(PIT_IMP, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Pit Imp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)
@@ -732,7 +739,7 @@ fn two_pit_imp_activations_wait_on_the_stack_together() {
 /// untapped Mountain. Returns the game, Murder, the opposing Bears, my Bears
 /// and one Treasure.
 fn treasure_board() -> (Game, ObjectId, ObjectId, ObjectId, ObjectId) {
-    let mut b = board(&[(RAPACIOUS_DRAGON, &[])])
+    let mut b = board(&[(RAPACIOUS_DRAGON, None)])
         .permanent_or_hand("Rapacious Dragon", 0, 0, true)
         .permanent_or_hand("Murder", 0, 0, true);
     for _ in 0..6 {

@@ -56,20 +56,16 @@ fn castable(g: &mut Game, card: u32) -> bool {
 }
 
 fn wicked_pact(seats: u8) -> Game {
-    let prepared = board(&[(
-        WICKED_PACT,
-        &[Cell::RemoveTargetGroup, Cell::LifeController],
-        Tiers::EXECUTES,
-    )])
-    .seats(seats)
-    .permanent_or_hand("Wicked Pact", 0, 0, true)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 1, 1, false)
-    .permanent_or_hand("Llanowar Elves", seats - 1, seats - 1, false)
-    .permanent_or_hand("Typhoid Rats", 1, 1, false)
-    .prepare();
+    let prepared = board(&[(WICKED_PACT, Tiers::EXECUTES)])
+        .seats(seats)
+        .permanent_or_hand("Wicked Pact", 0, 0, true)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .permanent_or_hand("Llanowar Elves", seats - 1, seats - 1, false)
+        .permanent_or_hand("Typhoid Rats", 1, 1, false)
+        .prepare();
     Game::with_trace(prepared, TraceMode::Detailed)
 }
 
@@ -122,7 +118,7 @@ fn wicked_pact_announces_two_distinct_targets_and_destroys_both() {
 /// announcement needs two distinct legal objects (CR 601.2c).
 #[test]
 fn wicked_pact_is_not_castable_with_one_legal_target() {
-    let prepared = board(&[(WICKED_PACT, &[Cell::RemoveTargetGroup], Tiers::EXECUTES)])
+    let prepared = board(&[(WICKED_PACT, Tiers::EXECUTES)])
         .permanent_or_hand("Wicked Pact", 0, 0, true)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)
@@ -168,7 +164,7 @@ fn wicked_pact_skips_a_departed_target_and_fizzles_when_both_depart() {
 }
 
 fn into_the_void(commander: bool) -> Game {
-    let mut board = board(&[(INTO_THE_VOID, &[Cell::RemoveTargetGroup], Tiers::EXECUTES)])
+    let mut board = board(&[(INTO_THE_VOID, Tiers::EXECUTES)])
         .permanent_or_hand("Into the Void", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
@@ -247,7 +243,7 @@ fn into_the_void_returns_both_and_offers_the_commander_zone() {
 /// resolution, the other is still pumped (CR 608.2b).
 #[test]
 fn symbiosis_pumps_the_remaining_target_after_one_departs() {
-    let prepared = board(&[(SYMBIOSIS, &[Cell::PumpTarget], Tiers::EXECUTES)])
+    let prepared = board(&[(SYMBIOSIS, Tiers::EXECUTES)])
         .seats(3)
         .permanent_or_hand("Symbiosis", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -278,7 +274,7 @@ fn symbiosis_pumps_the_remaining_target_after_one_departs() {
 /// players are offered, the caster included (CR 115.1, 120.3).
 #[test]
 fn lava_spike_offers_players_and_damages_the_chosen_one() {
-    let prepared = board(&[(LAVA_SPIKE, &[Cell::DamageTarget], Tiers::EXECUTES)])
+    let prepared = board(&[(LAVA_SPIKE, Tiers::EXECUTES)])
         .permanent_or_hand("Lava Spike", 0, 0, true)
         .permanent_or_hand("Mountain", 0, 0, false)
         .permanent_or_hand("Grizzly Bears", 1, 1, false)
@@ -319,7 +315,7 @@ fn lava_spike_offers_players_and_damages_the_chosen_one() {
 /// untargeted life loss still happens.
 #[test]
 fn wicked_pact_group_spares_an_indestructible_member() {
-    let prepared = board(&[(WICKED_PACT, &[Cell::RemoveTargetGroup], Tiers::EXECUTES)])
+    let prepared = board(&[(WICKED_PACT, Tiers::EXECUTES)])
         .permanent_or_hand("Wicked Pact", 0, 0, true)
         .permanent_or_hand("Swamp", 0, 0, false)
         .permanent_or_hand("Swamp", 0, 0, false)

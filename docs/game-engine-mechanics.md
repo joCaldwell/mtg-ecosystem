@@ -587,28 +587,25 @@ Hidden hand choices and untargeted multi-object selections reject.
 
 ## Derived capability tiers
 
-Every compiled card is lowered one printed block at a time (`composed: true`,
-`composed_ability_v1`). A definition consists of cells: the audited kernel cells
-`kir::check` names (`kir::Cell`, one `(verb, operand kinds, context)` row each)
-and the reviewed non-kernel surfaces named by their capabilities. Each cell
-carries the tiers it has earned; a definition earns a tier only when every cell
-has (the meet). The tables are `kir::cell_tiers` and `kir::surface_tiers`; no
-card name, Oracle ID or profile appears in them, and a newly opened cell starts
-at `Executes`.
+Each definition earns the tiers shared by all of its checked execution paths
+and required capabilities. `kir::check` derives kernel qualification as it
+proves each operation and its operands. `kir::surface_tiers` provides the
+reviews earned by the named capabilities. New execution paths start at
+`Executes`. A card name, Oracle ID or profile has no role in this decision.
 
 | Tier | Earned when | Admits to |
 | --- | --- | --- |
-| `Executes` | the cell has an executor and a rules test | dynamic headless pods; a runtime fault is the pod's `RulesFault` |
+| `Executes` | the operation has an executor and a rules test | dynamic headless pods; a runtime fault is the pod's `RulesFault` |
 | `HeadlessQualified` | it ran in the pod parity corpus with state validation and snapshot round trips | `--analytics-out` and paired runs |
 | `Search` | its hidden-information behaviour is reviewed for the sampler | profiles requesting search |
 | `Hosting` | every decision it raises has source labels and a client control | profiles requesting hosting |
 
 The three reviews above `Executes` are independent. A rejected hosting or search
-request names the capabilities (`UnreviewedCapabilities`) or kernel cells
-(`UnqualifiedCells`) below its tier.
+request names the capabilities that need review (`UnreviewedCapabilities`)
+or the definitions with an unqualified execution path (`UnqualifiedExecution`).
 
 Fixed draws of one or two cards by the controller or an announced any-player
-target keep their single-draw cells and capabilities: `StepProgress::Sequence`
+target retain the single-draw qualification and capabilities: `StepProgress::Sequence`
 settles one draw attempt per rules transaction (CR 121.2), with its own
 replacement handling, trigger collection, visibility publication and saved
 cursor, so the second attempt has the decision ownership and visibility of a
@@ -623,7 +620,7 @@ second single draw.
 | Target route × stack object | Battlefield permanents/creatures and any-damage targets everywhere; players and own-graveyard cards for spells and triggers; stack targets for spells and activations. |
 | Cost × route | The [costs](#cost-keywords-and-variable-costs) above, only where that announcement route pays the complete cost (CR 602.2b). |
 | Event | An admitted `kir::EventPattern` on a battlefield permanent, with at most one audited intervening condition; reviewed patterns keep their capabilities, others use `EventTriggerV1`. |
-| Static, mana, keyword | Own entry tapped, scoped continuous changes, mana grants, rule statics and P/T CDAs (`characteristic_power_toughness_v1`); the [mana abilities](#mana-abilities) (`kir::mana_ability_cells`); evergreen keywords without parameters. |
+| Static, mana, keyword | Own entry tapped, scoped continuous changes, mana grants, rule statics and P/T CDAs (`characteristic_power_toughness_v1`); the [mana abilities](#mana-abilities) (`kir::mana_ability_tiers`); evergreen keywords without parameters. |
 | Kernel node | A [kernel node](game-engine-catalogs.md#kernel-ir) with checked children, bindings and an executor for its stack context. |
 | Card shell | Normal cards and [two-part cards](#two-part-cards) whose parts have complete bound source and supported spell costs and keywords. |
 

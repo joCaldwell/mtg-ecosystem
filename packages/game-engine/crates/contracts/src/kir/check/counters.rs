@@ -1,4 +1,4 @@
-//! Counter cells (CR 122).
+//! Counter operands (CR 122).
 use super::*;
 
 impl Walk<'_, '_> {
@@ -6,12 +6,12 @@ impl Walk<'_, '_> {
         &self,
         player: &PlayerExpr,
         amount: &Amount,
-    ) -> Result<Cell, KirError> {
+    ) -> Result<(), KirError> {
         if !player.is_you() && *player != PlayerExpr::EachOpponent {
             return unaudited("player counter recipient");
         }
         Self::fixed_at_least(amount, 1, "player counter amount")?;
-        Ok(Cell::PlayerCounters)
+        Ok(())
     }
 }
 

@@ -31,7 +31,7 @@ fn reason(action: ChosenCostAction) -> Reason<Rules> {
 #[test]
 fn typed_discard_is_private_until_paid_and_rejected_without_a_match() {
     for with_creature in [false, true] {
-        let b = board(&[(HOUNDS, &[Cell::ChosenObjectCost])])
+        let b = board(&[(HOUNDS, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Vampire Hounds", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 1, 1, true);
@@ -91,7 +91,7 @@ fn typed_discard_is_private_until_paid_and_rejected_without_a_match() {
 #[test]
 fn discard_two_keeps_the_prefix_private_and_pays_only_on_completion() {
     for hand in [1, 3] {
-        let mut b = board(&[(INFESTATION, &[Cell::ChosenObjectCost])]).permanent_or_hand(
+        let mut b = board(&[(INFESTATION, Some(Tiers::EXECUTES))]).permanent_or_hand(
             "Zombie Infestation",
             0,
             0,
@@ -151,7 +151,7 @@ fn discard_two_keeps_the_prefix_private_and_pays_only_on_completion() {
 
 #[test]
 fn tap_two_targets_first_and_another_activation_can_untap_a_paid_object() {
-    let prepared = board(&[(CLOCK, &[Cell::ChosenObjectCost])])
+    let prepared = board(&[(CLOCK, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Clock of Omens", 0, 0, false)
         .permanent_or_hand("Wooden Sphere", 0, 0, false)
         .permanent_or_hand("Pristine Talisman", 0, 0, false)
@@ -211,7 +211,7 @@ fn tap_two_targets_first_and_another_activation_can_untap_a_paid_object() {
 
 #[test]
 fn written_tap_can_pay_with_the_summoning_sick_source_without_a_symbol() {
-    let prepared = board(&[(BRAMBLESNAP, &[Cell::ChosenObjectCost])])
+    let prepared = board(&[(BRAMBLESNAP, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Bramblesnap", 0, 0, true)
         .permanent_or_hand("Forest", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
@@ -234,7 +234,7 @@ fn written_tap_can_pay_with_the_summoning_sick_source_without_a_symbol() {
 #[test]
 fn evangel_offer_reserves_a_creature_after_funding_mana() {
     for second_creature in [false, true] {
-        let board = board(&[(EVANGEL, &[Cell::ChosenObjectCost])])
+        let board = board(&[(EVANGEL, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Selesnya Evangel", 0, 0, false)
             .permanent_or_hand("Llanowar Elves", 0, 0, false);
         let board = if second_creature {
@@ -270,7 +270,7 @@ fn evangel_offer_reserves_a_creature_after_funding_mana() {
 #[test]
 fn source_symbol_and_chosen_tap_need_different_objects_and_recheck_after_mana() {
     for mana_uses_creature in [false, true] {
-        let prepared = board(&[(EVANGEL, &[Cell::ChosenObjectCost])])
+        let prepared = board(&[(EVANGEL, Some(Tiers::EXECUTES))])
             .permanent_or_hand("Selesnya Evangel", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Llanowar Elves", 0, 0, false)
@@ -302,7 +302,7 @@ fn source_symbol_and_chosen_tap_need_different_objects_and_recheck_after_mana() 
 
 #[test]
 fn source_tap_and_discard_pay_together() {
-    let prepared = board(&[(GOBLIN, &[Cell::ChosenObjectCost])])
+    let prepared = board(&[(GOBLIN, Some(Tiers::EXECUTES))])
         .permanent_or_hand("Rummaging Goblin", 0, 0, false)
         .permanent_or_hand("Mountain", 0, 0, true)
         .libraries("Island", 2)
@@ -324,7 +324,7 @@ fn source_tap_and_discard_pay_together() {
 fn conditional_mana_funds_the_mana_portion_of_a_chosen_object_cost() {
     for (bear_controller, payable) in [(0, true), (1, false)] {
         let yard = Zone::Graveyard { owner: PlayerId(0) };
-        let prepared = board(&[(MINES, &[Cell::ChosenObjectCost]), (LEAFKIN, &[])])
+        let prepared = board(&[(MINES, Some(Tiers::EXECUTES)), (LEAFKIN, None)])
             .permanent_or_hand("Mines of Moria", 0, 0, false)
             .permanent_or_hand("Leafkin Druid", 0, 0, false)
             .permanent_or_hand("Mountain", 0, 0, false)
@@ -354,12 +354,8 @@ fn graveyard_exile_follows_mana_and_moves_only_own_cards() {
     let yard = |owner| Zone::Graveyard {
         owner: PlayerId(owner),
     };
-    let mut b = board(&[(MINES, &[Cell::ChosenObjectCost])]).permanent_or_hand(
-        "Mines of Moria",
-        0,
-        0,
-        false,
-    );
+    let mut b =
+        board(&[(MINES, Some(Tiers::EXECUTES))]).permanent_or_hand("Mines of Moria", 0, 0, false);
     for _ in 0..4 {
         b = b.permanent_or_hand("Mountain", 0, 0, false);
     }
@@ -436,11 +432,11 @@ fn pooled_artifact_mana_funds_a_chosen_discard_cost() {
     let prepared = board(&[
         (
             record!("06600efe-1718-4cc1-b1c0-59c82e2efd73"),
-            &[Cell::ManaSpendRestriction],
+            Some(Tiers::EXECUTES),
         ),
         (
             record!("4baa7847-dfcc-4aa3-aa64-2deeaa3f013b"),
-            &[Cell::ChosenObjectCost],
+            Some(Tiers::EXECUTES),
         ),
     ])
     .permanent_or_hand("Soldevi Machinist", 0, 0, false)

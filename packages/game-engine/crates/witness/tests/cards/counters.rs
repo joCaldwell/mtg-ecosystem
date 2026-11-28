@@ -6,7 +6,7 @@
 //! Pinned CR 107.3, 122.1a-b, 122.3, 613.1f, 613.7c, 602.2b, 701.34a, 704.5f, 704.5q:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::HybridPayment;
-use mtg_contracts::kir::{Cell, CounterKind, Tiers, definition_cells, definition_tiers};
+use mtg_contracts::kir::{CounterKind, Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -27,27 +27,18 @@ const SPONTANEOUS_FLIGHT: &str = record!("04da8c46-9703-47f2-974b-c144464ec380")
 const DARING_FIENDBONDER: &str = record!("0a746c49-cc44-467a-85b7-3c498559aea7");
 
 /// A two-seat main-phase board whose catalog adds `cards`, each compiled
-/// from frozen source and occupying the named cells; a new counter cell
-/// earns `Executes` only.
-fn board(cards: &[(&str, &[Cell])]) -> Board {
+/// from frozen source and checked against its expected execution tiers, if given.
+fn board(cards: &[(&str, Option<Tiers>)]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &(raw, cells) in cards {
+    for &(raw, expected_tiers) in cards {
         let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen counter witness failed: {result:?}");
         };
-        let occupied = definition_cells(&definition).unwrap();
-        for cell in cells {
-            assert!(
-                occupied.contains(cell),
-                "{} lacks {cell:?}: {occupied:?}",
-                definition.name
-            );
-        }
-        if !cells.is_empty() {
+        if let Some(expected_tiers) = expected_tiers {
             assert_eq!(
                 definition_tiers(&definition).unwrap(),
-                Tiers::EXECUTES,
+                expected_tiers,
                 "{}",
                 definition.name
             );
@@ -163,21 +154,16 @@ fn toughness(g: &Game, card: u32) -> Quantity {
 /// 122.1a, 704.5f).
 #[test]
 fn black_suns_zenith_puts_x_minus_one_counters_on_each_creature() {
-    let prepared = board(&[(
-        BLACK_SUNS_ZENITH,
-        &[Cell::Evaluated(
-            mtg_contracts::kir::EvaluatedVerb::PutCounters,
-        )],
-    )])
-    .permanent_or_hand("Black Sun's Zenith", 0, 0, true)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 0, 0, false)
-    .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
-    .libraries("Island", 2)
-    .prepare();
+    let prepared = board(&[(BLACK_SUNS_ZENITH, Some(Tiers::EXECUTES))])
+        .permanent_or_hand("Black Sun's Zenith", 0, 0, true)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+        .libraries("Island", 2)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     let d = expect(&mut g, 0, &Reason::AnnounceX);
@@ -224,14 +210,9 @@ fn black_suns_zenith_puts_x_minus_one_counters_on_each_creature() {
 /// chosen permanent has (CR 122.1a, 701.34a).
 #[test]
 fn contagion_clasp_proliferates_minus_one_counters() {
-    let mut scenario = board(&[(
-        CONTAGION_CLASP,
-        &[Cell::Evaluated(
-            mtg_contracts::kir::EvaluatedVerb::PutCounters,
-        )],
-    )])
-    .permanent_or_hand("Contagion Clasp", 0, 0, true)
-    .permanent_or_hand("Colossal Dreadmaw", 1, 1, false);
+    let mut scenario = board(&[(CONTAGION_CLASP, Some(Tiers::EXECUTES))])
+        .permanent_or_hand("Contagion Clasp", 0, 0, true)
+        .permanent_or_hand("Colossal Dreadmaw", 1, 1, false);
     for _ in 0..6 {
         scenario = scenario.permanent_or_hand("Island", 0, 0, false);
     }
@@ -269,23 +250,15 @@ fn contagion_clasp_proliferates_minus_one_counters() {
 /// a 0/0 that dies (CR 122.3, 602.2b, 704.5f, 704.5q).
 #[test]
 fn scar_annihilates_with_plus_one_counters_and_bounds_their_removal_cost() {
-    let prepared = board(&[
-        (
-            SCAR,
-            &[Cell::Evaluated(
-                mtg_contracts::kir::EvaluatedVerb::PutCounters,
-            )],
-        ),
-        (SPIKE_FEEDER, &[]),
-    ])
-    .permanent_or_hand("Spike Feeder", 0, 0, true)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Scar", 1, 1, true)
-    .permanent_or_hand("Swamp", 1, 1, false)
-    .libraries("Island", 2)
-    .prepare();
+    let prepared = board(&[(SCAR, Some(Tiers::EXECUTES)), (SPIKE_FEEDER, None)])
+        .permanent_or_hand("Spike Feeder", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Scar", 1, 1, true)
+        .permanent_or_hand("Swamp", 1, 1, false)
+        .libraries("Island", 2)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3]);
@@ -354,19 +327,14 @@ fn next_turn(g: &mut Game) {
 /// keeps granting flying in later turns (CR 122.1b, 514.2, 613.1f).
 #[test]
 fn spontaneous_flight_flying_counter_outlasts_its_pump() {
-    let prepared = board(&[(
-        SPONTANEOUS_FLIGHT,
-        &[Cell::Evaluated(
-            mtg_contracts::kir::EvaluatedVerb::PutCounters,
-        )],
-    )])
-    .permanent_or_hand("Spontaneous Flight", 0, 0, true)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 0, 0, false)
-    .libraries("Island", 4)
-    .prepare();
+    let prepared = board(&[(SPONTANEOUS_FLIGHT, Some(Tiers::EXECUTES))])
+        .permanent_or_hand("Spontaneous Flight", 0, 0, true)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .libraries("Island", 4)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let bears = Driver::object(&g, 4);
     Driver::cast(&mut g, CardId(0));
@@ -395,27 +363,22 @@ fn spontaneous_flight_flying_counter_outlasts_its_pump() {
 /// The counter makes the creature survive Murder (CR 122.1b, 702.12b).
 #[test]
 fn daring_fiendbonder_indestructible_counter_survives_destruction() {
-    let prepared = board(&[(
-        DARING_FIENDBONDER,
-        &[Cell::Evaluated(
-            mtg_contracts::kir::EvaluatedVerb::PutCounters,
-        )],
-    )])
-    .card(
-        "Daring Fiendbonder",
-        0,
-        0,
-        Zone::Graveyard { owner: PlayerId(0) },
-    )
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 0, 0, false)
-    .permanent_or_hand("Murder", 1, 1, true)
-    .permanent_or_hand("Swamp", 1, 1, false)
-    .permanent_or_hand("Swamp", 1, 1, false)
-    .permanent_or_hand("Swamp", 1, 1, false)
-    .libraries("Island", 4)
-    .prepare();
+    let prepared = board(&[(DARING_FIENDBONDER, Some(Tiers::EXECUTES))])
+        .card(
+            "Daring Fiendbonder",
+            0,
+            0,
+            Zone::Graveyard { owner: PlayerId(0) },
+        )
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Swamp", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Murder", 1, 1, true)
+        .permanent_or_hand("Swamp", 1, 1, false)
+        .permanent_or_hand("Swamp", 1, 1, false)
+        .permanent_or_hand("Swamp", 1, 1, false)
+        .libraries("Island", 4)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let bears = Driver::object(&g, 3);
     let fiendbonder = Driver::object(&g, 0);
@@ -458,19 +421,14 @@ const TRANQUILIZE: &str = record!("1133633a-b717-42cb-b477-4e18584d876f");
 /// counter instead; with none left it untaps (CR 122.1d, 502.3, 614.1a).
 #[test]
 fn tranquilize_stun_counters_replace_each_untap() {
-    let prepared = board(&[(
-        TRANQUILIZE,
-        &[Cell::Evaluated(
-            mtg_contracts::kir::EvaluatedVerb::PutCounters,
-        )],
-    )])
-    .permanent_or_hand("Tranquilize", 0, 0, true)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Seeker of Skybreak", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 1, 1, false)
-    .libraries("Island", 8)
-    .prepare();
+    let prepared = board(&[(TRANQUILIZE, Some(Tiers::EXECUTES))])
+        .permanent_or_hand("Tranquilize", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Seeker of Skybreak", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .libraries("Island", 8)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let bears = Driver::object(&g, 4);
     let stun = |g: &Game| g.current(bears).unwrap().counter_count(&CounterKind::Stun);
@@ -568,16 +526,10 @@ fn tokens(g: &Game) -> usize {
 /// upkeep's placement: one token, then two more (CR 122.1, 608.2h).
 #[test]
 fn assemble_the_legion_counts_its_own_muster_counters() {
-    let prepared = board(&[(
-        ASSEMBLE_THE_LEGION,
-        &[
-            Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::PutCounters),
-            Cell::Evaluated(mtg_contracts::kir::EvaluatedVerb::CreateTokens),
-        ],
-    )])
-    .permanent_or_hand("Assemble the Legion", 0, 0, false)
-    .libraries("Island", 12)
-    .prepare();
+    let prepared = board(&[(ASSEMBLE_THE_LEGION, Some(Tiers::EXECUTES))])
+        .permanent_or_hand("Assemble the Legion", 0, 0, false)
+        .libraries("Island", 12)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let legion = Driver::object(&g, 0);
     let muster = CounterKind::Named {
@@ -604,13 +556,12 @@ fn assemble_the_legion_counts_its_own_muster_counters() {
 /// counters are read as it last existed (CR 122.1, 608.2h).
 #[test]
 fn barrins_codex_reads_its_last_known_page_counters() {
-    let mut scenario = board(&[(
-        BARRINS_CODEX,
-        &[Cell::Evaluated(
-            mtg_contracts::kir::EvaluatedVerb::PutCounters,
-        )],
-    )])
-    .permanent_or_hand("Barrin's Codex", 0, 0, false);
+    let mut scenario = board(&[(BARRINS_CODEX, Some(Tiers::EXECUTES))]).permanent_or_hand(
+        "Barrin's Codex",
+        0,
+        0,
+        false,
+    );
     for _ in 0..4 {
         scenario = scenario.permanent_or_hand("Island", 0, 0, false);
     }
@@ -660,13 +611,8 @@ const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
 #[test]
 fn grim_affliction_proliferates_both_kinds_on_one_permanent() {
     let prepared = board(&[
-        (
-            GRIM_AFFLICTION,
-            &[Cell::Evaluated(
-                mtg_contracts::kir::EvaluatedVerb::PutCounters,
-            )],
-        ),
-        (SPIKE_FEEDER, &[]),
+        (GRIM_AFFLICTION, Some(Tiers::EXECUTES)),
+        (SPIKE_FEEDER, None),
     ])
     .permanent_or_hand("Spike Feeder", 0, 0, true)
     .permanent_or_hand("Forest", 0, 0, false)
@@ -773,18 +719,13 @@ fn forged_kinds() -> Vec<CounterKind> {
 /// validation and by restore, both on counter-kind admission.
 #[test]
 fn reserved_counter_names_are_rejected_in_state_and_restore() {
-    let prepared = board(&[(
-        TRANQUILIZE,
-        &[Cell::Evaluated(
-            mtg_contracts::kir::EvaluatedVerb::PutCounters,
-        )],
-    )])
-    .permanent_or_hand("Tranquilize", 0, 0, true)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 1, 1, false)
-    .libraries("Island", 4)
-    .prepare();
+    let prepared = board(&[(TRANQUILIZE, Some(Tiers::EXECUTES))])
+        .permanent_or_hand("Tranquilize", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .libraries("Island", 4)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let bears = Driver::object(&g, 3);
     Driver::cast(&mut g, CardId(0));
@@ -829,13 +770,12 @@ fn reserved_counter_names_are_rejected_in_state_and_restore() {
 /// reserved or unexecuted one is rejected by state validation and restore.
 #[test]
 fn retained_source_counter_facts_are_admitted() {
-    let mut scenario = board(&[(
-        BARRINS_CODEX,
-        &[Cell::Evaluated(
-            mtg_contracts::kir::EvaluatedVerb::PutCounters,
-        )],
-    )])
-    .permanent_or_hand("Barrin's Codex", 0, 0, false);
+    let mut scenario = board(&[(BARRINS_CODEX, Some(Tiers::EXECUTES))]).permanent_or_hand(
+        "Barrin's Codex",
+        0,
+        0,
+        false,
+    );
     for _ in 0..4 {
         scenario = scenario.permanent_or_hand("Island", 0, 0, false);
     }
@@ -897,13 +837,8 @@ fn retained_source_counter_facts_are_admitted() {
 #[test]
 fn keyword_counter_timestamps_order_against_ability_loss() {
     let mut scenario = board(&[
-        (
-            SPONTANEOUS_FLIGHT,
-            &[Cell::Evaluated(
-                mtg_contracts::kir::EvaluatedVerb::PutCounters,
-            )],
-        ),
-        (HUMILITY, &[]),
+        (SPONTANEOUS_FLIGHT, Some(Tiers::EXECUTES)),
+        (HUMILITY, None),
     ])
     .permanent_or_hand("Spontaneous Flight", 0, 0, true)
     .permanent_or_hand("Humility", 0, 0, true)
@@ -950,19 +885,14 @@ fn keyword_counter_timestamps_order_against_ability_loss() {
 /// may come from its keyword counters.
 #[test]
 fn flying_counter_creature_deals_combat_damage() {
-    let prepared = board(&[(
-        SPONTANEOUS_FLIGHT,
-        &[Cell::Evaluated(
-            mtg_contracts::kir::EvaluatedVerb::PutCounters,
-        )],
-    )])
-    .permanent_or_hand("Spontaneous Flight", 0, 0, true)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 0, 0, false)
-    .libraries("Island", 4)
-    .prepare();
+    let prepared = board(&[(SPONTANEOUS_FLIGHT, Some(Tiers::EXECUTES))])
+        .permanent_or_hand("Spontaneous Flight", 0, 0, true)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .libraries("Island", 4)
+        .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let bears = Driver::object(&g, 4);
     Driver::cast(&mut g, CardId(0));

@@ -13,11 +13,12 @@
 //!
 //! [`check`] is the only admission decision for a node. It proves every
 //! reference is in scope and of the right kind (CR 608.2b-c, 608.2h), refuses
-//! to count a filtered hidden zone (CR 400.2, 401.2, 402.3), and admits a verb
-//! only in an audited `(verb, operand kind, context)` cell: a cell the core
-//! interpreter executes and whose recovery re-derives the same facts. A
-//! well-scoped node outside the audited cells is rejected with
-//! [`KirError::Unaudited`], never interpreted approximately.
+//! to count a filtered hidden zone (CR 400.2, 401.2, 402.3), and checks
+//! operand classes against the verb’s signature or a native procedure’s
+//! typed constraints. An operand class has the same meaning wherever a slot
+//! accepts it. Unsupported operands and contexts reject with
+//! [`KirError::Unaudited`]. The evaluator and native rule procedures preserve
+//! the scope and exact incarnation proved by the checker during recovery.
 //!
 //! The walk derives the capabilities of each leaf and the continuation
 //! surface it uses. The node's wire shape is derived from its Rust type.

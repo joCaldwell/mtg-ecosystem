@@ -181,6 +181,37 @@ pub struct OperandSlot {
     pub absent: Absent,
 }
 
+impl OperandSlot {
+    pub(super) fn check_class(&self, class: Option<OperandClass>) -> Result<(), KirError> {
+        if class.is_some_and(|class| self.accepts.contains(&class)) {
+            Ok(())
+        } else {
+            Err(KirError::Unaudited(format!(
+                "unsupported {} operand",
+                self.field
+            )))
+        }
+    }
+}
+
+/// CR 701.26, 608.2b, 608.2h: tap and untap consume the same set of live
+/// permanents. The executor reads either a singleton, simultaneous targets
+/// or a battlefield query, with the same availability rules for both verbs.
+pub(super) const TAP_STATUS_SUBJECTS: OperandSlot = OperandSlot {
+    field: "what",
+    role: SlotRole::Subject,
+    sort: Sort::Set,
+    accepts: &[
+        OperandClass::Source,
+        OperandClass::Target,
+        OperandClass::Measure,
+    ],
+    quantity: None,
+    read: ReadTime::StepStart,
+    use_: ObjectUse::ActOnLiveIncarnation,
+    absent: Absent::SkipMember,
+};
+
 pub struct VerbSignature {
     pub verb: EvaluatedVerb,
     pub slots: &'static [OperandSlot],
