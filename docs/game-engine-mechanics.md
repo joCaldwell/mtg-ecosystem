@@ -40,9 +40,9 @@ accepted-input replay with exact identity.
   permit only independent read/write footprints; unsupported composition faults.
   Freeze all loss candidates before simultaneous departures, cleanup and
   adjudication. Restore proves fault reachability. Capacity/budget suspension
-  never invents a win/draw, truncation or partial mutation. A family not yet
-  migrated to canonical actuals keeps its captured pre-event facts and typed
-  `EventOutcome` as authority.
+  never invents a win/draw, truncation or partial mutation. The proposal
+  identifies the operation, and the native settlement records its committed
+  facts for tracing and procedure validation.
 - **Canonical actuals (E1 contract).** Every rules occurrence is one actual
   (`engine/actuals.rs`: `EventId`, `GroupId`, `Origin`, `Lineage`, `Facet`)
   with a member identity, simultaneous group, origin root and lineage; member
@@ -51,8 +51,8 @@ accepted-input replay with exact identity.
   reconciles control and zones, matches triggers and delayed watchers, and binds
   step results, in that order and with or without a listener; trace and views
   project afterwards. Creation, entry, movement, counters, discard, sacrifice,
-  mill, life changes, tap status and draws use it. The specialist damage
-  transaction retains its receipt authority.
+  mill, life changes, tap status, draws and settled damage use it. Positive
+  damage members drive damage triggers, resolving results and combat history.
   - *Origin and lineage.* The root is the cost of a spell, activation, mana
     ability, loyalty ability, resolution payment or entry, or else a resolving
     effect, turn-based, state-based, special action or other rule; it answers
@@ -64,11 +64,10 @@ accepted-input replay with exact identity.
     `Entered`, `Counters`), so an entry counts once whether it arrived by move
     or by creation. Entry counters start at zero on the new incarnation (CR
     122.2, 122.6); annihilation publishes both removals in one group; damage
-    that removes loyalty uses the counter facet for the clamped balance and
-    keeps the specialist damage transaction (CR 120.3c); a zero loyalty payment
-    stamps the use (CR 606.3–4). Procedural leaves (setup, shuffle, mana,
-    cleanup, turn transition) return receipts that never feed history or
-    triggers. `ObjectBefore` captures the complete reversible prior row; a
+    that removes loyalty uses the counter facet for the clamped balance (CR
+    120.3c); a zero loyalty payment stamps the use (CR 606.3–4).
+    Procedural leaves such as setup, shuffle, mana and cleanup retain their
+    settlement facts in the native trace. `ObjectBefore` captures the complete reversible prior row; a
     consumer outliving its batch retains its prior facts, charged in every
     trace mode.
     Discard and sacrifice attach the action to the movement member. Cycling

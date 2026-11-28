@@ -400,20 +400,23 @@ impl RulesTxn {
             .into_iter()
             .map(|event| {
                 let (id, outcome) = match event.actual {
-                    EventOutcome::ZoneAction {
-                        action: ZoneAction::Discard { .. },
+                    EventFacts {
                         movements,
+                        action: Some(ZoneAction::Discard { .. }),
+                        ..
                     } => {
                         let [movement] =
                             movements.try_into().map_err(|_| "missing discarded card")?;
                         (movement.previous, CostOutcome::Moved(movement))
                     }
-                    EventOutcome::Moved { movement } => {
-                        (movement.previous, CostOutcome::Moved(movement))
-                    }
-                    EventOutcome::TapStatus {
-                        object,
-                        tapped: true,
+                    EventFacts {
+                        movement: Some(movement),
+                        ..
+                    } => (movement.previous, CostOutcome::Moved(movement)),
+                    EventFacts {
+                        object: Some(object),
+                        tapped: Some(true),
+                        ..
                     } => (
                         object,
                         CostOutcome::Tapped {

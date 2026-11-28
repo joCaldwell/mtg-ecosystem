@@ -646,7 +646,15 @@ fn top_search_shuffles_the_remainder_and_reveals_only_when_printed() {
                 }
                 Event::Committed {
                     proposed: ProposedEvent::ShuffleLibraryToTop { found, .. },
-                    actual: EventOutcome::LibraryShuffled { count, .. },
+                    actual:
+                        EventFacts {
+                            library:
+                                Some(LibraryChange {
+                                    shuffles: Some(count),
+                                    ..
+                                }),
+                            ..
+                        },
                 } => {
                     assert!(!shuffled);
                     assert_eq!(*count, 1);
@@ -721,7 +729,15 @@ fn ponder_rejects_invalid_completed_reorders_while_waiting_to_shuffle() {
         };
         let [
             InstructionOutcome::Effect {
-                actual: Some(EventOutcome::LibraryTopReordered { looked, top, .. }),
+                actual:
+                    Some(EventFacts {
+                        library:
+                            Some(LibraryChange {
+                                prefix: Some(LibraryPrefixChange::Top { looked, top }),
+                                ..
+                            }),
+                        ..
+                    }),
             },
         ] = frame.outcomes.as_mut_slice()
         else {

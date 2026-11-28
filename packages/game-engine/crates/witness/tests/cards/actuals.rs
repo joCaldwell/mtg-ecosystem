@@ -165,6 +165,7 @@ fn row(seat: PlayerId) -> SeatDelta {
         life_gained: Quantity::zero(),
         cycles: 0,
         draws: 0,
+        combat_damage_sources: Default::default(),
     }
 }
 

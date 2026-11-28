@@ -1486,7 +1486,7 @@ impl RulesTxn {
         frame: &Resolving,
         kind: ResolvedEffectKind,
         block: u32,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         let handles = match &self.entry(frame.stack_id)?.kind {
             StackKind::Activated { source_handles, .. }
             | StackKind::Triggered { source_handles, .. } => source_handles.clone(),
@@ -2007,13 +2007,15 @@ impl RulesTxn {
         } else {
             let tx = self.damage_transaction()?.clone();
             if let DamageContinuation::Kernel { resume } = tx.continuation {
-                let batch = self.commit_batch(
-                    tx.cause,
-                    EventGroup::Occurrence {
-                        proposed: ProposedEvent::CommitDamage { transaction: tx.id },
-                    },
-                )?;
-                return self.finish_kernel_damage(resume, &batch);
+                let (batch, journal) = self.with_actual_journal(|this| {
+                    this.commit_batch(
+                        tx.cause,
+                        EventGroup::Occurrence {
+                            proposed: ProposedEvent::CommitDamage { transaction: tx.id },
+                        },
+                    )
+                })?;
+                return self.finish_kernel_damage(resume, &batch, &journal);
             }
             let actual =
                 self.commit(ProposedEvent::CommitDamage { transaction: tx.id }, tx.cause)?;
@@ -2057,7 +2059,7 @@ impl RulesTxn {
         &mut self,
         event: &ProposedEvent,
         common: Option<&Self>,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         match event {
             ProposedEvent::CreateEffect { effect } => {
                 self.reserve_effect_slot()?;
@@ -2207,8 +2209,9 @@ impl RulesTxn {
                     .ok_or("effect identity limit")?;
                 self.allocate_timestamp(common)?;
                 self.rules_mut().effects.push(*effect.clone());
-                Ok(EventOutcome::EffectCreated {
-                    effect: effect.clone(),
+                Ok(EventFacts {
+                    effect: Some(effect.clone()),
+                    ..Default::default()
                 })
             }
             ProposedEvent::ApplyDamageEffect {
@@ -2245,8 +2248,9 @@ impl RulesTxn {
                 d.amount = a.after.clone();
                 d.applied.push(effect.clone());
                 tx.applications.push(a.clone());
-                Ok(EventOutcome::DamageEffectApplied {
-                    application: Box::new(a),
+                Ok(EventFacts {
+                    application: Some(Box::new(a)),
+                    ..Default::default()
                 })
             }
 
@@ -2273,12 +2277,16 @@ impl RulesTxn {
                     o.marked_damage = Quantity::zero();
                     o.deathtouch_damage = false;
                 }
-                Ok(EventOutcome::EffectsCleaned { expired, previous })
+                Ok(EventFacts {
+                    expired_effects: expired,
+                    cleared_damage: previous,
+                    ..Default::default()
+                })
             }
             _ => Err("not an effects event".into()),
         }
     }
-    fn commit_actual_damage(&mut self, id: DamageTransactionId) -> Result<EventOutcome, String> {
+    fn commit_actual_damage(&mut self, id: DamageTransactionId) -> Result<EventFacts, String> {
         if !matches!(self.state.rules.frame, Frame::DamageEffects { .. }) {
             return Err("damage commit while allocation incomplete".into());
         }
@@ -2334,20 +2342,6 @@ impl RulesTxn {
         }
         // The entire group was validated above, before any recipient/history write.
         let gain_prior = self.fork();
-        if tx.kind == DamageKind::Combat {
-            for hit in &actual {
-                if let DamageRecipient::Player { player } = hit.recipient {
-                    // CR 400.7, 701.27: zone changes create a new object. Turning
-                    // over or transforming the same permanent does not.
-                    self.rules_mut().cast_history[player.0 as usize]
-                        .combat_damage_sources
-                        .insert(ObjectId {
-                            face: CardFace::Front,
-                            ..hit.source.object
-                        });
-                }
-            }
-        }
         let mut results = vec![];
         for ((kind, id), amount) in totals {
             if kind == 0 {
@@ -2372,6 +2366,8 @@ impl RulesTxn {
                 }
             }
         }
+        // Freeze the balances for the native trace. Publication writes the
+        // commander ledger from the same positive combat damage members.
         let mut commander_damage = vec![];
         for ((commander, recipient), amount) in commanders {
             let previous = self
@@ -2382,9 +2378,6 @@ impl RulesTxn {
                 .and_then(|h| h.combat_damage.get(&recipient))
                 .cloned()
                 .unwrap_or_default();
-            self.rules_mut()
-                .commanders
-                .record_damage(commander, recipient, true, &amount)?;
             let mut current = previous.clone();
             current.add(&amount);
             commander_damage.push(CommanderDamageResult {
@@ -2397,13 +2390,16 @@ impl RulesTxn {
         }
         let life_gains = self.damage_keywords(&actual, &source_appearances, &gain_prior)?;
         self.consume_prevention_shields(&tx)?;
-        Ok(EventOutcome::DamageCommitted {
-            life_gains,
-            transaction: id,
-            actual,
-            results,
-            commander_damage,
-            cancelled,
+        Ok(EventFacts {
+            damage: Some(DamageSettlement {
+                transaction: id,
+                hits: actual,
+                results,
+                commander_damage,
+                cancelled,
+                life_gains,
+            }),
+            ..Default::default()
         })
     }
     pub(crate) fn validate_effect_state(&self) -> Result<(), String> {

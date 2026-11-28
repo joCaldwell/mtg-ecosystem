@@ -928,7 +928,9 @@ impl RulesTxn {
                 for event in batch.occurrences {
                     result.events.push(event.id);
                     match &event.actual {
-                        EventOutcome::LifeChanged { change } => {
+                        EventFacts {
+                            life: Some(change), ..
+                        } => {
                             result.players.push(change.player);
                             result
                                 .amount
@@ -936,7 +938,9 @@ impl RulesTxn {
                                 .expect("life projection")
                                 .add(&change.amount());
                         }
-                        EventOutcome::LifeChangeProhibited { .. } => {}
+                        EventFacts {
+                            prevented: true, ..
+                        } => {}
                         _ => return Err("unexpected life change receipt".into()),
                     }
                     outcomes.push(InstructionOutcome::Life {

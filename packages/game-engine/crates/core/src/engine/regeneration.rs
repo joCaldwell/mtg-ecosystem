@@ -148,7 +148,7 @@ impl RulesTxn {
         object: ObjectId,
         proof: &[ShieldMember],
         prior: Option<&PreEventFacts>,
-    ) -> Result<Option<EventOutcome>, String> {
+    ) -> Result<Option<EventFacts>, String> {
         let Some(shield) = self
             .state
             .rules
@@ -187,9 +187,11 @@ impl RulesTxn {
         // The SBA wave separately consumes its checked deathtouch windows.
         self.remove_from_combat(object);
         self.rules_mut().effects.retain(|e| e.id != shield);
-        Ok(Some(EventOutcome::DestructionPrevented {
-            object,
+        Ok(Some(EventFacts {
+            object: Some(object),
             replacement: Some(shield),
+            prevented: true,
+            ..Default::default()
         }))
     }
 }

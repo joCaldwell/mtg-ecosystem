@@ -63,7 +63,7 @@ fn ordered_occurrences_capture_actual_prior_changes_and_nested_lineage() {
         }
     );
     assert!(
-        matches!(receipt.result(&[1,0]),Some(EventOutcome::ManaAdded{amount,..}) if *amount==Quantity::from(1))
+        matches!(receipt.result(&[1,0]),Some(EventFacts { mana: Some(ManaChange { amount: Some(amount), .. }), .. }) if *amount==Quantity::from(1))
     );
     assert!(receipt.result(&[9]).is_none());
     assert_eq!(batches(&game), vec![&receipt]);
@@ -95,7 +95,11 @@ fn simultaneous_independent_moves_share_pre_state_and_return_actual_successors()
     for (i, result) in receipt.occurrences.iter().enumerate() {
         assert_eq!(result.id.path, vec![0, i as u32]);
         assert_eq!(result.before.objects[0].zone, Zone::Battlefield);
-        let EventOutcome::Moved { movement } = &result.actual else {
+        let EventFacts {
+            movement: Some(movement),
+            ..
+        } = &result.actual
+        else {
             panic!()
         };
         assert_eq!(movement.successor.incarnation, 1);
@@ -435,8 +439,8 @@ fn departures_are_one_simultaneous_removal_batch_in_every_trace_mode() {
     assert_eq!(removal.occurrences.len(), 3);
     assert!(removal.occurrences.iter().all(|r| matches!(
         r.actual,
-        EventOutcome::LeftGame {
-            owner: PlayerId(0),
+        EventFacts {
+            player: Some(PlayerId(0)),
             ..
         }
     )));

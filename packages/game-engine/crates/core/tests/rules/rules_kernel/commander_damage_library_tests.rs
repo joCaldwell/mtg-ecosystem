@@ -334,8 +334,11 @@ fn ordinary_top_library_instruction_precedes_existing_order_and_draws_once() {
     );
     assert!(matches!(
         event.occurrences[0].actual,
-        EventOutcome::LibraryTopMoved {
-            previous_top: Some(CardId(12)),
+        EventFacts {
+            library: Some(LibraryChange {
+                previous_top: Some(CardId(12)),
+                ..
+            }),
             ..
         }
     ));

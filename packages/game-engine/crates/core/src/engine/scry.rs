@@ -124,7 +124,7 @@ impl RulesTxn {
         player: PlayerId,
         looked: &[ObjectId],
         top: &[ObjectId],
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         let count = Quantity::from(i64::try_from(looked.len()).map_err(|_| "look limit")?);
         if !self.is_live(player)
             || looked.is_empty()
@@ -142,10 +142,16 @@ impl RulesTxn {
             *slot = object.card;
         }
         self.remember_library_order(player, top)?;
-        Ok(EventOutcome::LibraryTopReordered {
-            player,
-            looked: looked.to_vec(),
-            top: top.to_vec(),
+        Ok(EventFacts {
+            player: Some(player),
+            library: Some(LibraryChange {
+                prefix: Some(LibraryPrefixChange::Top {
+                    looked: looked.to_vec(),
+                    top: top.to_vec(),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
         })
     }
 
@@ -157,7 +163,7 @@ impl RulesTxn {
         looked: &[ObjectId],
         top: &[ObjectId],
         bottom: &[ObjectId],
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         let amount = Quantity::from(i64::try_from(looked.len()).map_err(|_| "scry limit")?);
         // CR 701.22d: an empty library still scries, with nothing looked at.
         if !self.is_live(player)
@@ -168,10 +174,14 @@ impl RulesTxn {
         }
         Self::library_partition(looked, [top, bottom])?;
         if looked.is_empty() {
-            return Ok(EventOutcome::Scried {
-                player,
-                top: vec![],
-                bottom: vec![],
+            return Ok(EventFacts {
+                player: Some(player),
+                library: Some(LibraryChange {
+                    top: vec![],
+                    bottom: vec![],
+                    ..Default::default()
+                }),
+                ..Default::default()
             });
         }
         let library = self
@@ -194,10 +204,14 @@ impl RulesTxn {
             bottom: self.remembered(bottom, &format!("memory-{sequence}-bottom"))?,
         };
         self.remember_library_action(player, action)?;
-        Ok(EventOutcome::Scried {
-            player,
-            top: top.to_vec(),
-            bottom: bottom.to_vec(),
+        Ok(EventFacts {
+            player: Some(player),
+            library: Some(LibraryChange {
+                top: top.to_vec(),
+                bottom: bottom.to_vec(),
+                ..Default::default()
+            }),
+            ..Default::default()
         })
     }
 
@@ -210,7 +224,7 @@ impl RulesTxn {
         top: &[ObjectId],
         graveyard: &[ObjectId],
         before: Option<&PreEventFacts>,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         let amount = Quantity::from(i64::try_from(looked.len()).map_err(|_| "surveil limit")?);
         // CR 701.25d: an empty library still surveils, with nothing looked at.
         if !self.is_live(player)
@@ -221,10 +235,14 @@ impl RulesTxn {
         }
         Self::library_partition(looked, [top, graveyard])?;
         if looked.is_empty() {
-            return Ok(EventOutcome::Surveilled {
-                player,
-                top: vec![],
+            return Ok(EventFacts {
                 movements: vec![],
+                player: Some(player),
+                library: Some(LibraryChange {
+                    top: vec![],
+                    ..Default::default()
+                }),
+                ..Default::default()
             });
         }
         // Put the kept cards back on top first; the moved cards leave from
@@ -249,10 +267,14 @@ impl RulesTxn {
             top: self.remembered(top, &format!("memory-{sequence}-top"))?,
         };
         self.remember_library_action(player, action)?;
-        Ok(EventOutcome::Surveilled {
-            player,
-            top: top.to_vec(),
+        Ok(EventFacts {
             movements,
+            player: Some(player),
+            library: Some(LibraryChange {
+                top: top.to_vec(),
+                ..Default::default()
+            }),
+            ..Default::default()
         })
     }
 
@@ -274,7 +296,7 @@ impl RulesTxn {
         looked: &[ObjectId],
         bottom: &[ObjectId],
         random: bool,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         if !self.is_live(player) || looked.is_empty() {
             return Err("invalid library prefix for bottom placement".into());
         }
@@ -308,10 +330,16 @@ impl RulesTxn {
             }
         };
         self.remember_library_action(player, action)?;
-        Ok(EventOutcome::LibraryPrefixBottomed {
-            player,
-            looked: looked.to_vec(),
-            bottom,
+        Ok(EventFacts {
+            player: Some(player),
+            library: Some(LibraryChange {
+                prefix: Some(LibraryPrefixChange::Bottom {
+                    looked: looked.to_vec(),
+                    bottom,
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
         })
     }
 
@@ -353,7 +381,7 @@ impl RulesTxn {
         &mut self,
         player: PlayerId,
         found: Option<ObjectId>,
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         if !self.is_live(player) {
             return Err("departed library shuffle".into());
         }
@@ -410,7 +438,14 @@ impl RulesTxn {
         if let Some(found) = found {
             self.remember_library_order(player, &[found])?;
         }
-        Ok(EventOutcome::LibraryShuffled { player, count })
+        Ok(EventFacts {
+            player: Some(player),
+            library: Some(LibraryChange {
+                shuffles: Some(count),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
     }
 
     /// CR 701.23e: every player sees the found cards, still in `player`'s
@@ -419,7 +454,7 @@ impl RulesTxn {
         &mut self,
         player: PlayerId,
         objects: &[ObjectId],
-    ) -> Result<EventOutcome, String> {
+    ) -> Result<EventFacts, String> {
         if objects.is_empty()
             || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
             || objects.iter().any(|o| {
@@ -428,9 +463,10 @@ impl RulesTxn {
         {
             return Err("revealed found cards must be in the searcher's library".into());
         }
-        Ok(EventOutcome::FoundRevealed {
-            player,
+        Ok(EventFacts {
+            player: Some(player),
             objects: objects.to_vec(),
+            ..Default::default()
         })
     }
 }

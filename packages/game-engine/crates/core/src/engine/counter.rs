@@ -147,12 +147,17 @@ impl RulesTxn {
                 },
                 self.instruction_cause(&frame, source_block)?,
             )? {
-                EventOutcome::StackObjectCountered { movement, .. } => {
-                    InstructionOutcome::Countered { target, movement }
-                }
-                EventOutcome::CounterPrevented { .. } => {
-                    InstructionOutcome::CounterPrevented { target }
-                }
+                EventFacts {
+                    movement,
+                    stack: Some(StackChange { .. }),
+                    prevented: false,
+                    ..
+                } => InstructionOutcome::Countered { target, movement },
+                EventFacts {
+                    stack: Some(StackChange { .. }),
+                    prevented: true,
+                    ..
+                } => InstructionOutcome::CounterPrevented { target },
                 _ => return Err("missing counter outcome".into()),
             }
         };

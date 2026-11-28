@@ -974,11 +974,7 @@ impl RulesTxn {
         let movements = batch
             .occurrences
             .iter()
-            .filter_map(|occurrence| match &occurrence.actual {
-                EventOutcome::Moved { movement }
-                | EventOutcome::EnteredAttached { movement, .. } => Some(movement.clone()),
-                _ => None,
-            })
+            .filter_map(|occurrence| occurrence.actual.movement.clone())
             .collect::<Vec<_>>();
         if movements.len() != entering.len() + split_hand.len() {
             return Err("search movement invariant".into());
@@ -1985,17 +1981,37 @@ impl RulesTxn {
         let result = match outcome {
             InstructionOutcome::Effect {
                 actual:
-                    Some(EventOutcome::LibraryTopReordered {
-                        player,
-                        looked,
-                        top,
+                    Some(EventFacts {
+                        player: Some(player),
+                        library:
+                            Some(LibraryChange {
+                                prefix: Some(LibraryPrefixChange::Top { looked, top }),
+                                ..
+                            }),
+                        ..
                     }),
             } => Some((player, looked, top)),
             InstructionOutcome::Damage {
-                actual: Some(EventOutcome::LibraryTopReordered { .. }),
+                actual:
+                    Some(EventFacts {
+                        library:
+                            Some(LibraryChange {
+                                prefix: Some(LibraryPrefixChange::Top { .. }),
+                                ..
+                            }),
+                        ..
+                    }),
             }
             | InstructionOutcome::Life {
-                actual: Some(EventOutcome::LibraryTopReordered { .. }),
+                actual:
+                    Some(EventFacts {
+                        library:
+                            Some(LibraryChange {
+                                prefix: Some(LibraryPrefixChange::Top { .. }),
+                                ..
+                            }),
+                        ..
+                    }),
             } => return Err(invalid()),
             InstructionOutcome::Kernel { outcomes } => {
                 for child in outcomes {

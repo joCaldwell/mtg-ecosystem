@@ -200,7 +200,11 @@ impl RulesTxn {
                 EventGroup::Simultaneous { occurrences },
             )?;
             for r in batch.occurrences {
-                if let EventOutcome::Moved { movement } = r.actual {
+                if let EventFacts {
+                    movement: Some(movement),
+                    ..
+                } = r.actual
+                {
                     movements.push(movement);
                 }
             }

@@ -3,9 +3,10 @@
 //! matching, delayed watchers and mana reversal. It records creation,
 //! battlefield entry, movement, counters, discard (including cycling),
 //! sacrifice, mill, life changes, tap status, draw instructions and draw
-//! attempts. The specialist damage transaction retains its receipt authority.
+//! attempts and damage. Damage facts freeze the source, combat kind, amount
+//! and replacement prefix. Only a positive, settled hit is damage dealt.
 //! The runtime invariants in `docs/game-engine-mechanics.md` own the
-//! contract. CR 111.1-2, 111.13, 119.2–10, 121.2, 121.6, 400.7, 508.1f, 603.2c, 603.6a,
+//! contract. CR 111.1-2, 111.13, 119.2–10, 120.4b, 120.8, 121.2, 121.6, 400.7, 508.1f, 603.2c, 603.6a,
 //! 603.10a, 700.4, 701.9, 701.17, 701.21, 701.26, 702.29, 733.1:
 //! <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
 use super::*;
@@ -41,6 +42,7 @@ pub enum FacetKind {
     Mill,
     DrawInstruction,
     Draw,
+    Damage,
 }
 
 /// One facet of one event; it resolves against the published actuals, with
@@ -258,6 +260,16 @@ pub enum Facet {
         player: PlayerId,
         status: DrawStatus,
     },
+    /// CR 120.4b, 120.8: a positive hit after replacement and prevention.
+    /// The frozen assignment and the ordered applications identify what
+    /// changed without treating a fully prevented attempt as dealt damage.
+    Damage {
+        transaction: DamageTransactionId,
+        kind: DamageKind,
+        hit: Box<ActualDamage>,
+        assigned: Quantity,
+        replacements: Vec<EffectKey>,
+    },
 }
 impl Facet {
     pub fn kind(&self) -> FacetKind {
@@ -272,6 +284,7 @@ impl Facet {
             Self::Mill { .. } => FacetKind::Mill,
             Self::DrawInstruction { .. } => FacetKind::DrawInstruction,
             Self::Draw { .. } => FacetKind::Draw,
+            Self::Damage { .. } => FacetKind::Damage,
         }
     }
 }
@@ -400,6 +413,8 @@ pub struct SeatDelta {
     pub cycles: u32,
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     pub draws: u32,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub combat_damage_sources: BTreeSet<ObjectId>,
 }
 impl SeatDelta {
     fn new(seat: PlayerId) -> Self {
@@ -415,6 +430,7 @@ impl SeatDelta {
             life_gained: Quantity::zero(),
             cycles: 0,
             draws: 0,
+            combat_damage_sources: BTreeSet::new(),
         }
     }
     fn is_empty(&self) -> bool {
@@ -471,6 +487,8 @@ impl LedgerDelta {
                 *a = a.checked_add(b).ok_or("turn history count limit")?;
             }
             into.life_gained.add(&row.life_gained);
+            into.combat_damage_sources
+                .extend(row.combat_damage_sources.iter().copied());
         }
         Ok(())
     }
@@ -501,6 +519,8 @@ impl LedgerDelta {
                 .draws
                 .checked_add(row.draws)
                 .ok_or("turn history count limit")?;
+            h.combat_damage_sources
+                .extend(row.combat_damage_sources.iter().copied());
         }
         Ok(())
     }
@@ -520,6 +540,8 @@ impl LedgerDelta {
             h.life_gained.subtract(&row.life_gained);
             h.cycles -= row.cycles;
             h.draws -= row.draws;
+            h.combat_damage_sources
+                .retain(|source| !row.combat_damage_sources.contains(source));
         }
         Ok(())
     }
@@ -546,6 +568,9 @@ impl LedgerDelta {
                 || (row.life_gains == 0) != (row.life_gained == Quantity::zero())
                 || row.cycles > h.cycles
                 || row.draws > h.draws
+                || !row
+                    .combat_damage_sources
+                    .is_subset(&h.combat_damage_sources)
             {
                 return Err("invalid ledger delta".into());
             }
@@ -559,7 +584,7 @@ impl LedgerDelta {
 #[derive(Clone, Debug, Default)]
 pub struct ActualJournal {
     /// Every published member, and one member-0 identity for each occurrence
-    /// of a family still on its `EventOutcome` boundary.
+    /// of a family still on its `EventFacts` boundary.
     pub events: Vec<EventId>,
     pub actuals: Vec<Actual>,
     pub ledger: LedgerDelta,
@@ -633,21 +658,6 @@ impl Origin {
     }
 }
 
-/// The zone changes an occurrence reports, in member order.
-fn movements(actual: &EventOutcome) -> Vec<&MoveOutcome> {
-    match actual {
-        EventOutcome::EnteredAttached { movement, .. }
-        | EventOutcome::Moved { movement }
-        | EventOutcome::StateBasedMoved { movement, .. }
-        | EventOutcome::LibraryTopMoved { movement, .. } => vec![movement],
-        EventOutcome::StackObjectCountered { movement, .. } => movement.iter().collect(),
-        EventOutcome::ZoneAction { movements, .. } | EventOutcome::Surveilled { movements, .. } => {
-            movements.iter().collect()
-        }
-        _ => vec![],
-    }
-}
-
 impl RulesTxn {
     /// Read the settled balances exactly once, at the leaf's commit boundary.
     /// A zone change forgets old counters (CR 122.2), so only the entrant's
@@ -658,7 +668,7 @@ impl RulesTxn {
         id: &OccurrenceId,
         cause: &BatchCause,
         proposed: &ProposedEvent,
-        outcome: &EventOutcome,
+        outcome: &EventFacts,
     ) -> Result<Vec<CounterChange>, String> {
         let putter = match cause {
             BatchCause::Instruction { player, .. }
@@ -728,7 +738,11 @@ impl RulesTxn {
             | ProposedEvent::Untap { object } => permanent(*object, None)?,
             _ => {}
         }
-        if let EventOutcome::DamageCommitted { actual, .. } = outcome {
+        if let EventFacts {
+            damage: Some(DamageSettlement { hits: actual, .. }),
+            ..
+        } = outcome
+        {
             let recipients: BTreeSet<_> = actual
                 .iter()
                 .filter_map(|damage| match damage.recipient {
@@ -750,23 +764,14 @@ impl RulesTxn {
                 }),
             )
         };
-        match outcome {
-            EventOutcome::TokenCopied { objects, .. }
-            | EventOutcome::TokensCreated { objects, .. }
-            | EventOutcome::PredefinedTokensCreated { objects, .. }
-            | EventOutcome::EncoreTokensCreated { objects, .. }
-            | EventOutcome::MyriadTokensCreated { objects, .. } => {
-                for (member, object) in objects.iter().enumerate() {
-                    entry(member, *object)?;
-                }
+        if let Some(creation) = &outcome.creation {
+            for (member, object) in creation.objects.iter().enumerate() {
+                entry(member, *object)?;
             }
-            _ => {
-                for (member, movement) in movements(outcome).into_iter().enumerate() {
-                    if movement.from != Zone::Battlefield
-                        && movement.destination == Zone::Battlefield
-                    {
-                        entry(member, movement.successor)?;
-                    }
+        } else {
+            for (member, movement) in outcome.moves().enumerate() {
+                if movement.from != Zone::Battlefield && movement.destination == Zone::Battlefield {
+                    entry(member, movement.successor)?;
                 }
             }
         }
@@ -852,83 +857,61 @@ impl RulesTxn {
                 self.entered_facet(*object)?,
             ])
         };
-        match &occurrence.actual {
-            EventOutcome::TokenCopied {
-                objects,
-                controller,
-                ..
+        if let Some(creation) = &occurrence.actual.creation {
+            for object in &creation.objects {
+                members.push(created(object, creation.controller)?);
             }
-            | EventOutcome::TokensCreated {
-                objects,
-                controller,
-                ..
-            }
-            | EventOutcome::PredefinedTokensCreated {
-                objects,
-                controller,
-                ..
-            }
-            | EventOutcome::EncoreTokensCreated {
-                objects,
-                controller,
-                ..
-            }
-            | EventOutcome::MyriadTokensCreated {
-                objects,
-                controller,
-                ..
-            } => {
-                for object in objects {
-                    members.push(created(object, *controller)?);
+        } else if let ProposedEvent::LeaveGame {
+            object,
+            departing_owner,
+        } = &occurrence.proposed
+        {
+            let current = before.current(*object)?;
+            members.push(vec![Facet::Moved {
+                object: *object,
+                prior: current
+                    .present_on_battlefield()
+                    .then(|| before.object_before(*object).map(Box::new))
+                    .transpose()?,
+                from: current.zone,
+                to: Destination::LeftGame {
+                    owner: *departing_owner,
+                },
+                successor: None,
+                how: MoveKind::Put,
+                redirect: None,
+            }]);
+        } else {
+            for m in occurrence.actual.moves() {
+                let prior = before
+                    .current(m.previous)
+                    .is_ok_and(|o| o.present_on_battlefield())
+                    .then(|| before.object_before(m.previous).map(Box::new))
+                    .transpose()?;
+                let how = match cause {
+                    BatchCause::SpellCompletion {
+                        stack_id, source, ..
+                    } if m.from == Zone::Stack && *source == m.previous => MoveKind::Resolved {
+                        stack_id: *stack_id,
+                    },
+                    _ => MoveKind::Put,
+                };
+                let mut facets = vec![Facet::Moved {
+                    object: m.previous,
+                    prior,
+                    from: m.from,
+                    to: Destination::Zone(m.destination),
+                    successor: Some(m.successor),
+                    how,
+                    redirect: m.redirect.clone(),
+                }];
+                // CR 603.6a: a move onto the battlefield is an entry and
+                // never a creation, so a resolving permanent-spell copy
+                // enters as a token without a creation facet (CR 111.13).
+                if m.from != Zone::Battlefield && m.destination == Zone::Battlefield {
+                    facets.push(self.entered_facet(m.successor)?);
                 }
-            }
-            EventOutcome::LeftGame { object, owner } => {
-                let current = before.current(*object)?;
-                members.push(vec![Facet::Moved {
-                    object: *object,
-                    prior: current
-                        .present_on_battlefield()
-                        .then(|| before.object_before(*object).map(Box::new))
-                        .transpose()?,
-                    from: current.zone,
-                    to: Destination::LeftGame { owner: *owner },
-                    successor: None,
-                    how: MoveKind::Put,
-                    redirect: None,
-                }]);
-            }
-            actual => {
-                for m in movements(actual) {
-                    let prior = before
-                        .current(m.previous)
-                        .is_ok_and(|o| o.present_on_battlefield())
-                        .then(|| before.object_before(m.previous).map(Box::new))
-                        .transpose()?;
-                    let how = match cause {
-                        BatchCause::SpellCompletion {
-                            stack_id, source, ..
-                        } if m.from == Zone::Stack && *source == m.previous => MoveKind::Resolved {
-                            stack_id: *stack_id,
-                        },
-                        _ => MoveKind::Put,
-                    };
-                    let mut facets = vec![Facet::Moved {
-                        object: m.previous,
-                        prior,
-                        from: m.from,
-                        to: Destination::Zone(m.destination),
-                        successor: Some(m.successor),
-                        how,
-                        redirect: m.redirect.clone(),
-                    }];
-                    // CR 603.6a: a move onto the battlefield is an entry and
-                    // never a creation, so a resolving permanent-spell copy
-                    // enters as a token without a creation facet (CR 111.13).
-                    if m.from != Zone::Battlefield && m.destination == Zone::Battlefield {
-                        facets.push(self.entered_facet(m.successor)?);
-                    }
-                    members.push(facets);
-                }
+                members.push(facets);
             }
         }
         let counter_group = !occurrence.counter_changes.is_empty()
@@ -942,7 +925,10 @@ impl RulesTxn {
         );
         let existing_members = members.len();
         match &occurrence.actual {
-            EventOutcome::ZoneAction { action, .. } => match action {
+            EventFacts {
+                action: Some(action),
+                ..
+            } => match action {
                 ZoneAction::Discard { .. } | ZoneAction::Sacrifice { .. } => {
                     let [member] = members.as_mut_slice() else {
                         return Err("single-card zone action must move one card".into());
@@ -956,22 +942,28 @@ impl RulesTxn {
                     }]);
                 }
             },
-            EventOutcome::TapStatus { object, tapped } => {
+            EventFacts {
+                object: Some(object),
+                tapped: Some(tapped),
+                ..
+            } => {
                 members.push(vec![Facet::TapStatus {
                     object: *object,
                     tapped: *tapped,
                 }]);
             }
-            EventOutcome::DestructionPrevented {
-                object,
+            EventFacts {
+                object: Some(object),
                 replacement: Some(_),
+                prevented: true,
+                ..
             } if !before.current(*object)?.tapped && self.current(*object)?.tapped => {
                 members.push(vec![Facet::TapStatus {
                     object: *object,
                     tapped: true,
                 }]);
             }
-            EventOutcome::AttackersDeclared { attacks } => {
+            EventFacts { attacks, .. } if !attacks.is_empty() => {
                 for (object, _, _) in attacks {
                     if !before.current(*object)?.tapped && self.current(*object)?.tapped {
                         members.push(vec![Facet::TapStatus {
@@ -981,14 +973,50 @@ impl RulesTxn {
                     }
                 }
             }
-            EventOutcome::LifeChanged { change } => {
+            EventFacts {
+                life: Some(change), ..
+            } => {
                 members.push(vec![Facet::Life(change.clone())]);
             }
-            EventOutcome::DamageCommitted {
-                results,
-                life_gains,
+            EventFacts {
+                damage:
+                    Some(DamageSettlement {
+                        transaction,
+                        hits: actual,
+                        results,
+                        life_gains,
+                        ..
+                    }),
                 ..
             } => {
+                let tx = before.damage_transaction()?;
+                if tx.id != *transaction {
+                    return Err("damage transaction identity changed".into());
+                }
+                let mut seen = BTreeSet::new();
+                for hit in actual {
+                    let entry = tx
+                        .entries
+                        .get(hit.id.0 as usize)
+                        .filter(|entry| entry.id == hit.id)
+                        .ok_or("missing prior damage member")?;
+                    if !seen.insert(hit.id)
+                        || hit.amount <= Quantity::zero()
+                        || entry.source != hit.source
+                        || entry.controller != hit.controller
+                        || entry.recipient != hit.recipient
+                        || entry.amount != hit.amount
+                    {
+                        return Err("invalid settled damage member".into());
+                    }
+                    members.push(vec![Facet::Damage {
+                        transaction: *transaction,
+                        kind: tx.kind,
+                        hit: Box::new(hit.clone()),
+                        assigned: entry.original_amount.clone(),
+                        replacements: entry.applied.clone(),
+                    }]);
+                }
                 for result in results {
                     if let DamageRecipient::Player { player } = result.recipient
                         && result.previous != result.current
@@ -1029,7 +1057,13 @@ impl RulesTxn {
         }
         if let ProposedEvent::DrawAttempt { player, .. } = occurrence.proposed {
             match (&occurrence.actual, members.as_mut_slice()) {
-                (EventOutcome::Moved { movement }, [member]) => {
+                (
+                    EventFacts {
+                        movement: Some(movement),
+                        ..
+                    },
+                    [member],
+                ) => {
                     let status = if movement.destination == (Zone::Hand { owner: player }) {
                         DrawStatus::Completed
                     } else {
@@ -1037,7 +1071,7 @@ impl RulesTxn {
                     };
                     member.push(Facet::Draw { player, status });
                 }
-                (EventOutcome::NoMovement, []) => {
+                (EventFacts { movement: None, .. }, []) => {
                     let status = match occurrence.quantities.as_slice() {
                         [] => DrawStatus::Failed,
                         [application]
@@ -1106,8 +1140,9 @@ impl RulesTxn {
                 resolved_effect: redirect.effect,
             }));
         }
-        if let EventOutcome::DestructionPrevented {
+        if let EventFacts {
             replacement: Some(effect),
+            prevented: true,
             ..
         } = &occurrence.actual
         {
@@ -1230,6 +1265,26 @@ impl RulesTxn {
             {
                 LedgerDelta::count(&mut delta.seat(*player).draws)?;
             }
+            if let Some(Facet::Damage {
+                kind: DamageKind::Combat,
+                hit,
+                ..
+            }) = actual.facet(FacetKind::Damage)
+                && let DamageRecipient::Player { player } = hit.recipient
+            {
+                // CR 400.7, 701.27: a new incarnation is a new source.
+                // Turning the same permanent over is not.
+                let source = ObjectId {
+                    face: CardFace::Front,
+                    ..hit.source.object
+                };
+                if !history[player.0 as usize]
+                    .combat_damage_sources
+                    .contains(&source)
+                {
+                    delta.seat(player).combat_damage_sources.insert(source);
+                }
+            }
         }
         delta.seats.retain(|row| !row.is_empty());
         Ok(delta)
@@ -1273,6 +1328,28 @@ impl RulesTxn {
             delta.apply(&mut self.rules_mut().cast_history)?;
         }
         for member in actuals.iter().flatten() {
+            if let Some(Facet::Damage {
+                kind: DamageKind::Combat,
+                hit,
+                ..
+            }) = member.facet(FacetKind::Damage)
+                && let DamageRecipient::Player { player } = hit.recipient
+                && self
+                    .state
+                    .rules
+                    .commanders
+                    .history(hit.source.object.card)
+                    .is_some()
+            {
+                // CR 903.10a tracks the physical commander through zone,
+                // face and controller changes.
+                self.rules_mut().commanders.record_damage(
+                    hit.source.object.card,
+                    player,
+                    true,
+                    &hit.amount,
+                )?;
+            }
             if let Some(Facet::Mill { player, count }) = member.facet(FacetKind::Mill) {
                 self.remember_library_action(
                     *player,

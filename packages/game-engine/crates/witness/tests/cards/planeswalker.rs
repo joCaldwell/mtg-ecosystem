@@ -120,17 +120,23 @@ fn planeswalker_defender_loses_loyalty_and_dies() {
                         return None;
                     };
                     batch.occurrences.iter().find_map(|occurrence| {
-                        matches!(occurrence.actual, EventOutcome::DamageCommitted { .. })
-                            .then(|| {
-                                occurrence.counter_changes.iter().find(|change| {
-                                    change.holder
-                                        == (CounterHolder::Permanent {
-                                            object: jace,
-                                            controller: PlayerId(1),
-                                        })
-                                })
+                        matches!(
+                            occurrence.actual,
+                            EventFacts {
+                                damage: Some(DamageSettlement { .. }),
+                                ..
+                            }
+                        )
+                        .then(|| {
+                            occurrence.counter_changes.iter().find(|change| {
+                                change.holder
+                                    == (CounterHolder::Permanent {
+                                        object: jace,
+                                        controller: PlayerId(1),
+                                    })
                             })
-                            .flatten()
+                        })
+                        .flatten()
                     })
                 })
                 .expect("combat damage loyalty removal");
