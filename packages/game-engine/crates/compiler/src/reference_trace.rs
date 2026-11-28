@@ -120,6 +120,9 @@ pub(crate) struct Trace {
     pub bound: Vec<Bound>,
     pub source: Vec<SourceChoice>,
     pub binder_dependent: bool,
+    /// The account Rust proved in place of the binder's resolution, for the
+    /// sweep to compare with the frozen binder answer.
+    pub proved_account: Option<serde_json::Value>,
 }
 
 thread_local! {
@@ -146,6 +149,14 @@ pub(crate) fn record_binder_dependency() {
     TRACE.with(|trace| {
         if let Some(trace) = trace.borrow_mut().as_mut() {
             trace.binder_dependent = true;
+        }
+    });
+}
+
+pub(crate) fn record_proved_account(account: impl FnOnce() -> serde_json::Value) {
+    TRACE.with(|trace| {
+        if let Some(trace) = trace.borrow_mut().as_mut() {
+            trace.proved_account = Some(account());
         }
     });
 }

@@ -25,6 +25,7 @@ mod events;
 pub(crate) mod keywords;
 mod modal;
 mod printed;
+mod printed_keywords;
 pub(super) mod private_look;
 pub(super) mod resolution_triggers;
 pub(super) mod revealed;
@@ -969,9 +970,14 @@ fn compose(
     }
     let proved_source = !searches.is_empty();
     let r = &card.record;
-    crate::reference_trace::record_binder_dependency();
-    let mut resolution =
-        resolution::Resolution::read(r.resolution.as_deref(), r.resolution_sha256.as_deref())?;
+    // A card Rust accounts for in full never reads the binder.
+    let mut resolution = match source_authority::account(archive, &card)? {
+        Some(account) => account,
+        None => {
+            crate::reference_trace::record_binder_dependency();
+            resolution::Resolution::read(r.resolution.as_deref(), r.resolution_sha256.as_deref())?
+        }
+    };
     resolution.source_blocks(searches.keys().copied());
     if resolution.face_count() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));

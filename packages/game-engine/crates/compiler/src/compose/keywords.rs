@@ -1,4 +1,4 @@
-//! Keyword table: evergreen keywords that are complete without parameters.
+//! Keyword table: keywords that are complete without parameters.
 //!
 //! CR 702.2-702.21 (pinned 2026-09-25). Cycling, kicker and flashback with
 //! their reviewed cost shapes lower to their own rows below; other
@@ -161,6 +161,11 @@ const TABLE: &[(&str, KeywordAbility)] = &[
     ("fear", KeywordAbility::Fear),
     ("skulk", KeywordAbility::Skulk),
 ];
+
+/// A parameterless keyword of the table above.
+pub(super) fn is_parameterless(name: &str) -> bool {
+    TABLE.iter().any(|(table, _)| *table == name)
+}
 
 /// CR 702.14a,c, 305.6: "[basic land type]walk" is landwalk for one basic
 /// land subtype. Other landwalk qualities (nonbasic, snow, legendary, a card

@@ -2008,6 +2008,12 @@ fn a_certified_trigger_header_with_its_condition_reaches_the_trigger_decision() 
 
 const JADE_AVENGER: &str =
     include_str!("../../../../tests/fixtures/phase1-r5/177248b7-f3fd-42f8-b325-2625a2bb28ff.json");
+/// An AST left with only evergreen keywords under a line that still prints
+/// more is rejected by the printed-keyword account.
+const EVERGREEN_LINE_DIFFERS: (&str, &str) = (
+    "compose.printed_keywords",
+    "printed keyword line differs from its keywords",
+);
 const THOR_ODINSON: &str =
     include_str!("../../../../tests/fixtures/phase1-r5/ec9b74d0-e4fe-4764-b628-992a62f2a1cf.json");
 const HUNDRED_TALON_KAMI: &str =
@@ -2145,21 +2151,20 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
                 .unwrap();
             keywords.truncate(kept);
         });
-        // The line-level check sees a partial drop; the face-level check
-        // sees a block left with no triggered keyword at all.
+        // Left with only evergreen keywords, the printed-keyword account sees
+        // a line that no longer spells them; with a prowess kept, the
+        // face-level check sees the dropped triggered instance.
         let failure = lowers(&dropped).unwrap_err();
         let expected = if kept == 2 {
-            "keyword:triggered:printed_instances"
+            EVERGREEN_LINE_DIFFERS
         } else {
-            "keyword:triggered:printed"
+            ("keyword", "keyword:triggered:printed")
         };
-        assert_eq!(
-            (failure.path.as_str(), failure.reason.as_str()),
-            ("keyword", expected)
-        );
+        assert_eq!((failure.path.as_str(), failure.reason.as_str()), expected);
     }
     // Parser-accepted `and` / `, and` / trailing `.` forms must lower intact
-    // and reject with `keyword:triggered:printed_instances` if prowess is dropped.
+    // and reject if prowess is dropped: the evergreen keywords left no longer
+    // spell the printed line.
     let reword_line = |line: &str| {
         changed(THOR_ODINSON, |row| {
             row["source"]["oracle_text"] = json!(line);
@@ -2195,7 +2200,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
         let failure = lowers(&dropped).unwrap_err();
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
-            ("keyword", "keyword:triggered:printed_instances")
+            EVERGREEN_LINE_DIFFERS
         );
     }
     // Protection clauses (any position, separator or terminal period) and
@@ -2357,7 +2362,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
             "Flying, vigilance, prowess's",
             json!([{"keyword": "flying"}, {"keyword": "vigilance"}]),
             json!(["Flying", "Vigilance"]),
-            "keyword:triggered:printed_instances",
+            "",
         ),
     ] {
         let corrupted = changed(THOR_ODINSON, |row| {
@@ -2371,9 +2376,16 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
             cert["segments"][0]["end"] = json!(bytes);
         });
         let failure = lowers(&corrupted).unwrap_err();
+        // An empty reason marks an evergreen-only AST under a line it does
+        // not spell.
+        let expected = if expected_reason.is_empty() {
+            EVERGREEN_LINE_DIFFERS
+        } else {
+            ("keyword", expected_reason)
+        };
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
-            ("keyword", expected_reason),
+            expected,
             "{line}"
         );
     }
@@ -2398,7 +2410,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
         let failure = lowers(&dropped).unwrap_err();
         assert_eq!(
             (failure.path.as_str(), failure.reason.as_str()),
-            ("keyword", "keyword:triggered:printed_instances"),
+            EVERGREEN_LINE_DIFFERS,
             "{line}"
         );
     }
@@ -2732,5 +2744,70 @@ fn mirror_fallback_requires_the_typed_ast() {
     ));
     assert!(
         serde_json::from_value::<SourceTrigger>(json!({"trigger": "no-such-trigger"})).is_err()
+    );
+}
+
+/// CR 702.1a, 702.2–702.21: a vanilla card and a card printing only
+/// parameterless keywords compile from the printed text on both
+/// cuts with no binder read, and on R5 to the same definition with the
+/// binder's resolution absent.
+#[test]
+fn printed_keyword_cards_compile_from_text_without_the_binder() {
+    let (r5, r6) = (
+        accepted_manifest(R5).unwrap(),
+        accepted_manifest(R6).unwrap(),
+    );
+    let traced =
+        |archive, raw: &str| crate::reference_trace::traced_with_source(|| lower(archive, raw));
+    let absent = |raw: &str| {
+        crate::tests::changed_source(raw, |row| {
+            let row = row.as_object_mut().unwrap();
+            row.remove("resolution").unwrap();
+            row.remove("resolutionSha256").unwrap();
+        })
+    };
+    let nighthawk = both_cuts!("feb244f8-bcb1-44cf-9940-2719221a7309");
+    for (old, new) in [
+        // Vampire Nighthawk: "Flying", "Deathtouch", "Lifelink".
+        nighthawk,
+        // Storm Crow: "Flying".
+        both_cuts!("000d5588-5a4c-434e-988d-396632ade42c"),
+        // Underground Sea and Swab Goblin print no ability.
+        both_cuts!("4b22be3a-8ce1-47d1-b82e-6c3ccfb0548b"),
+        both_cuts!("343ecf2f-0bbc-4840-8fb3-f5f61b26e76f"),
+    ] {
+        for (archive, raw) in [(r5, old), (r6, new)] {
+            let (definition, trace) = traced(archive, raw);
+            definition.unwrap();
+            assert!(!trace.binder_dependent);
+            assert!(trace.proved_account.is_some());
+        }
+        // The edited row re-serializes its source, so only provenance moves.
+        let (mut without, with) = (lower(r5, &absent(old)).unwrap(), lower(r5, old).unwrap());
+        without.provenance = with.provenance.clone();
+        assert!(without == with, "{} differs without the binder", with.name);
+    }
+    // Neighbours. A card printing a non-evergreen block keeps the binder:
+    // Spike Feeder reads its resolution and rejects without one.
+    let spike = both_cuts!("5b147eab-39dd-4c2a-8f59-d778037788aa");
+    let (definition, trace) = traced(r5, spike.0);
+    definition.unwrap();
+    assert!(trace.binder_dependent && trace.proved_account.is_none());
+    assert_eq!(
+        lower(r5, &absent(spike.0)).unwrap_err().reason,
+        "composition requires an archive R4 resolution"
+    );
+    // A claimed line that spells its keywords out of order rejects; it
+    // never falls back to the binder.
+    let reordered = changed(nighthawk.0, |row| {
+        row["faces"][0]["result"]["lines"][0]["text"] = json!("Deathtouch");
+    });
+    let failure = lower(r5, &reordered).unwrap_err();
+    assert_eq!(
+        (failure.path.as_str(), failure.reason.as_str()),
+        (
+            "compose.printed_keywords",
+            "printed keyword line differs from its keywords"
+        )
     );
 }
