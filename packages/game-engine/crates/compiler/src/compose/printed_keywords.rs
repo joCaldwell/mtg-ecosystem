@@ -16,11 +16,15 @@
 //! support is the keyword lowerer's question, not this account's.
 //!
 //! **Proof.** From the exact printed text, on R5 and R6 alike: each line
-//! spells exactly its block's keywords, in order, separated by ", " or by
-//! "; " (as the frozen Oracle text prints Giant Solifuge's "Trample; haste;
-//! shroud" and Shu General's "Vigilance; horsemanship"), the first capitalized
-//! (CR 702.1a). A keyword line names no object or player, so its account has
-//! no reference and no step, and its one span is the whole line.
+//! spells exactly its block's keywords, in order, as the keyword lexer reads
+//! them: words and numbers compare, while list separators (",", ";", ".") and
+//! the joining "and" do not (the frozen Oracle text prints comma lists and
+//! Giant Solifuge's "Trample; haste; shroud" alike); any other token
+//! rejects, and the first word is capitalized (CR 702.1a). The line is the
+//! normalized Oracle text the parser read the keyword list from, so the
+//! separators carry no meaning. A keyword line names no object or player,
+//! so its account has no reference and no step, and its one span is the
+//! whole line.
 //!
 //! **Use.** Composition takes this account in place of the archive's
 //! resolution and never reads the binder for a claimed card. A claimed card
@@ -100,7 +104,8 @@ pub(super) fn account(
 
 /// The printed form of one keyword instance this account claims, or `None`
 /// for any other instance (a cost, a quality outside the forms below, or
-/// any further field), which keeps the binder.
+/// any further field), which keeps the binder. A claimed card's account has
+/// no references, so keyword lowerers must never consume resolution refs.
 fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
     let ast::KeywordInstance {
         keyword: name,
