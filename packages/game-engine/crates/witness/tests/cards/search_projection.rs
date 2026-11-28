@@ -211,7 +211,10 @@ fn sampled_equipment_links_follow_mapped_incarnations() {
                 .find(|o| o.oracle_id == bear)
                 .unwrap();
             assert_eq!(gear.attached_to.as_ref(), Some(&host.handle));
-            assert_eq!(host.attachments, [gear.handle.clone()]);
+            assert_eq!(
+                host.attachments.as_slice(),
+                std::slice::from_ref(&gear.handle)
+            );
             assert!(host.keywords.contains(&protection));
         });
     }
