@@ -140,7 +140,9 @@ fn albino_troll_rechecks_the_control_interval_after_departure() {
             board_with(compiled(&[TROLL], false), TurnStep::PrecombatMain)
                 .permanent_or_hand("Albino Troll", 0, 0, false)
                 .permanent_or_hand("Unsummon", 0, 0, true)
-                .permanent_or_hand("Island", 0, 0, false),
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false),
         ),
         TraceMode::Detailed,
     );
