@@ -1766,6 +1766,7 @@ impl Walker<'_> {
             {
                 continue;
             }
+
             let candidate = match named {
                 Named::Target(slot) => (json!({"ref": "target", "slot": slot}), false),
                 Named::Selection => (
@@ -1786,6 +1787,17 @@ impl Walker<'_> {
                     }
                     (json!({"ref": "source"}), true)
                 }
+                // CR 109.2, 608.2h: "that card" is not the permanent a card
+                // became on the battlefield, but the card it was.
+                Named::Produced {
+                    moved,
+                    onto_battlefield: true,
+                } if card => match moved.as_slice() {
+                    [(Named::Target(slot), _)] if !self.permanent_targets.contains(slot) => {
+                        (json!({"ref": "target", "slot": slot}), false)
+                    }
+                    _ => continue,
+                },
                 // A later instruction acts on the new objects; another
                 // reference reads what the instruction named (CR 608.2h).
                 Named::Produced {
