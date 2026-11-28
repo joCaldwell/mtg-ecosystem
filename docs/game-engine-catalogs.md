@@ -299,8 +299,10 @@ capability and tested rules operation only where the algebra cannot express it.
 ### Verb signatures
 
 Draw, life, damage, permanent counter placement, sacrifice, discard, mill,
-token creation (`CreateTokens`), zone changes (`Move`) and temporary
-additional land plays use `kir::signatures`.
+token creation (`CreateTokens`), zone changes (`Move`), temporary additional
+land plays, search, shuffle, library partition, countering, tap, untap,
+destruction and face changes use `kir::signatures`. Native transactions
+that suspend inside a control node resume at the original checked KIR step.
 The resolving spell shuffling itself (CR 608.2n) and the resolution object
 choice stay outside it. `kir::Verb` remains the wire representation. Damage
 prevention and commit, counter placement and graveyard moves retain their

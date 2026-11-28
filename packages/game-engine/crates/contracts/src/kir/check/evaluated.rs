@@ -60,6 +60,38 @@ impl Walk<'_, '_> {
                 ..
             } => self.audit_evaluated_tokens(controller, count, token),
             Evaluated::Move { what, to } => self.audit_move(what, to),
+            Evaluated::TapStatus { what, .. } => {
+                self.check_tap_status(what)?;
+                Ok(Tiers::EXECUTES)
+            }
+            Evaluated::Destroy {
+                what,
+                regeneration_forbidden,
+            } => self.audit_destroy(what, regeneration_forbidden),
+            Evaluated::Counter { what } => {
+                self.audit_counter(what)?;
+                Ok(Tiers::EXECUTES)
+            }
+            Evaluated::Shuffle { player } => {
+                self.audit_shuffle(player)?;
+                Ok(Tiers::EXECUTES)
+            }
+            Evaluated::Search { player, search } => {
+                self.audit_search(player, search)?;
+                Ok(Tiers::EXECUTES)
+            }
+            Evaluated::PartitionLibrary { player, amount, .. } => {
+                self.audit_look(player, amount)?;
+                Ok(Tiers::EXECUTES)
+            }
+            // CR 701.27a,f: a permanent's own ability transforms that permanent.
+            Evaluated::ChangeFace {
+                what: Ref::Source,
+                change: FaceChange::OtherPrintedFace,
+            } if matches!(self.env.context, Context::Activated | Context::Triggered) => {
+                Ok(Tiers::EXECUTES)
+            }
+            Evaluated::ChangeFace { .. } => unaudited("face change operand"),
         }
     }
 

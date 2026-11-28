@@ -565,6 +565,9 @@ impl RulesTxn {
         mut frame: Resolving,
         outcome: InstructionOutcome,
     ) -> Result<(), String> {
+        if frame.procedure.is_some() {
+            return self.finish_evaluated_procedure(frame, outcome);
+        }
         frame.entrant_draw = None;
         frame.fight = None;
         frame.outcomes.push(outcome);
@@ -635,6 +638,9 @@ impl RulesTxn {
         frame: &Resolving,
         children: &[StackId],
     ) -> Result<(), String> {
+        if frame.procedure.is_some() {
+            self.validate_procedure_owner(frame)?;
+        }
         self.validate_trigger_entry(self.entry(frame.stack_id)?)?;
         self.validate_cost_lock(self.entry(frame.stack_id)?)?;
         self.validate_additional_cost_entry(self.entry(frame.stack_id)?)?;

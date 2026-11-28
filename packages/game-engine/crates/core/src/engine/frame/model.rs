@@ -46,6 +46,10 @@ pub struct ManaActivationUndo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Resolving {
+    /// The evaluated step that owns this suspended procedure. Its address
+    /// names the original KIR node and its parent receives the actual result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) procedure: Option<FrameLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entrant_draw: Option<Box<ObjectBefore>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

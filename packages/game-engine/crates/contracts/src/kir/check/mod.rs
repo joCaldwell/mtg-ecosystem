@@ -111,7 +111,6 @@ pub fn check(node: &Node, env: &Env<'_>) -> Result<DerivedRequirements, KirError
     let mut walk = Walk {
         env,
         scan: false,
-        plain_leaf: false,
         bound: vec![],
         steps: Vec::new(),
         direct_sequence_member: false,
@@ -252,7 +251,6 @@ pub fn target_slots(node: &Node) -> BTreeSet<u32> {
     let mut walk = Walk {
         env: &env,
         scan: true,
-        plain_leaf: false,
         bound: vec![],
         steps: Vec::new(),
         direct_sequence_member: false,
@@ -284,8 +282,6 @@ struct Walk<'a, 'e> {
     env: &'a Env<'e>,
     /// Collect references only: no scope, kind or audit judgement.
     scan: bool,
-    /// An ordinary leaf executor reads the invocation, without task bindings.
-    plain_leaf: bool,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
     /// Completed steps of the innermost enclosing `Seq`.
@@ -492,19 +488,6 @@ impl Walk<'_, '_> {
             Ref::EnteringObject => return unaudited("entering-object reference"),
             Ref::LinkedPool { .. } => return unaudited("linked pool reference"),
         };
-        if self.plain_leaf {
-            match reference {
-                Ref::BoundVar { .. } | Ref::StepResult { .. } => {
-                    return unaudited(
-                        "ordinary kernel leaf reads a control binding or step result",
-                    );
-                }
-                Ref::Target { .. } if self.env.targets.len() != 1 => {
-                    return unaudited("nested leaf requires a single announced target");
-                }
-                _ => {}
-            }
-        }
         Ok(found)
     }
 
@@ -1255,15 +1238,11 @@ impl Walk<'_, '_> {
     fn node(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         match node {
             Node::Do(verb) => {
-                let enclosing_leaf =
-                    std::mem::replace(&mut self.plain_leaf, in_control && !verb.is_evaluated());
-                let operands = self.operands(verb);
-                self.plain_leaf = enclosing_leaf;
-                operands?;
+                self.operands(verb)?;
                 if !self.scan {
                     self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
                     if in_control {
-                        Self::audit_nested_leaf(verb)?;
+                        Self::audit_control_verb(verb)?;
                     }
                     verb_capabilities(verb, &mut self.out.capabilities);
                 }
@@ -1769,7 +1748,7 @@ impl Walk<'_, '_> {
         unaudited("choice can suspend with stale candidates")
     }
 
-    fn audit_nested_leaf(verb: &Verb) -> Result<(), KirError> {
+    fn audit_control_verb(verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::Move {
                 to: Destination::OwnerLibraryShuffled,
@@ -1779,8 +1758,7 @@ impl Walk<'_, '_> {
                 to: Destination::BattlefieldWithEffects { .. },
                 ..
             } => unaudited("entry effects require a direct instruction"),
-            // These executors authenticate against top-level instructions
-            // after the temporary leaf program has been removed.
+            // This work needs a checked top-level owner for its durable result.
             Verb::CreateTokens { .. }
             | Verb::ModifyUntil { .. }
             | Verb::RestrictCombat { .. }
@@ -1793,7 +1771,6 @@ impl Walk<'_, '_> {
             Verb::Fight { .. } | Verb::GiveCounters { .. } => {
                 unaudited("keyword action needs a top-level instruction")
             }
-            Verb::Counter { .. } => unaudited("counter requires a direct instruction or payment"),
             Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
             // The completed reorder is validated against its own fixed
             // amount at the resolving instruction's cursor.
@@ -1804,7 +1781,8 @@ impl Walk<'_, '_> {
             Verb::Search { search, .. } if search.random => {
                 unaudited("random card selection needs a top-level instruction")
             }
-            _ => Ok(()),
+            _ if verb.is_evaluated() => Ok(()),
+            _ => unaudited("nested verb requires an evaluated signature"),
         }
     }
 
@@ -1928,16 +1906,18 @@ impl Walk<'_, '_> {
             | Verb::Mill { .. }
             | Verb::Discard { .. }
             | Verb::CreateTokens { .. }
-            | Verb::AdditionalLandPlays { .. } => unreachable!("evaluated verbs have signatures"),
+            | Verb::AdditionalLandPlays { .. }
+            | Verb::Destroy { .. }
+            | Verb::Counter { .. }
+            | Verb::Tap { .. }
+            | Verb::Untap { .. }
+            | Verb::Search { .. }
+            | Verb::Shuffle { .. }
+            | Verb::PartitionLibraryTop { .. }
+            | Verb::ChangeFace { .. } => unreachable!("evaluated verbs have signatures"),
             Verb::GiveCounters { player, amount, .. } => self.audit_player_counters(player, amount),
             Verb::Fight { first, second } => self.audit_fight(first, second),
-            Verb::Destroy {
-                what,
-                regeneration_forbidden,
-            } => return self.audit_destroy(what, *regeneration_forbidden),
-            Verb::Counter { what } => self.audit_counter(what),
             Verb::Move { what, to } => return self.audit_move(what, to),
-            Verb::Tap { what } | Verb::Untap { what } => self.check_tap_status(what),
             Verb::RemoveCounters {
                 from,
                 counter,
@@ -1988,8 +1968,6 @@ impl Walk<'_, '_> {
                     unaudited("destruction replacement duration")
                 }
             },
-            Verb::Search { player, search } => self.audit_search(player, search),
-            Verb::Shuffle { player } => self.audit_shuffle(player),
             Verb::ReorderLibraryTop { player, amount } => self.audit_look(player, amount),
             Verb::LookChooseHand {
                 player,
@@ -2005,7 +1983,6 @@ impl Walk<'_, '_> {
                 }
                 self.audit_look(player, amount)
             }
-            Verb::PartitionLibraryTop { player, amount, .. } => self.audit_look(player, amount),
             Verb::Attach {
                 what: Ref::Source,
                 to: Ref::Target { slot: 0 },
@@ -2032,13 +2009,6 @@ impl Walk<'_, '_> {
             | Verb::CreateDelayedTrigger { .. }
             | Verb::PlayPermission { .. }
             | Verb::SetDesignation { .. } => unaudited("verb"),
-            // CR 701.27a,f: a permanent's own activated or triggered ability
-            // transforms that permanent.
-            Verb::ChangeFace {
-                what: Ref::Source,
-                change: FaceChange::OtherPrintedFace,
-            } if matches!(self.env.context, Context::Activated | Context::Triggered) => Ok(()),
-            Verb::ChangeFace { .. } => unaudited("face change operand"),
         }?;
         Ok(Tiers::EXECUTES)
     }

@@ -2,7 +2,7 @@
 //! costs and cast history intact. CR 702.34a still applies to stack departure.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::Ref;
+use mtg_contracts::kir::{Node, Ref, Verb};
 
 impl RulesTxn {
     pub(super) fn bind_stack_targets(&mut self, cast: Casting) -> Result<(), String> {
@@ -169,30 +169,30 @@ impl RulesTxn {
         cause: &BatchCause,
         group: &EventGroup,
     ) -> Result<(), String> {
-        let (
-            Frame::Resolve { frame },
-            EventGroup::Occurrence {
-                proposed:
-                    ProposedEvent::CounterStackObject {
-                        target,
-                        countering,
-                        domain,
-                    },
-            },
-        ) = (&self.state.rules.frame, group)
+        let EventGroup::Occurrence {
+            proposed:
+                ProposedEvent::CounterStackObject {
+                    target,
+                    countering,
+                    domain,
+                },
+        } = group
         else {
             return Err("counter requires a resolving instruction and single occurrence".into());
         };
-        let instruction = self
-            .program_for(self.entry(frame.stack_id)?)?
-            .instructions
-            .get(frame.cursor as usize);
-        let Some(kernel!(Counter { what } @ block)) = instruction else {
+        let (frame, node, block) = match &self.state.rules.frame {
+            Frame::Resolve { frame } => {
+                let (node, block) = self.resolving_node(frame)?;
+                (frame, node, block)
+            }
+            _ => self.active_kernel_node()?,
+        };
+        let Node::Do(Verb::Counter { what }) = node else {
             return Err("counter requires a counter instruction".into());
         };
         if *countering != frame.stack_id
             || self.counter_binding(frame, *what)? != (*target, *domain, true)
-            || *cause != self.instruction_cause(frame, *block)?
+            || *cause != self.instruction_cause(frame, block)?
         {
             return Err("counter occurrence does not match resolution".into());
         }
@@ -242,7 +242,7 @@ impl RulesTxn {
                 // A targeting trigger announces no target and counters its
                 // event's stack object (CR 702.21a).
                 let entry = self.entry(frame.stack_id)?;
-                let what = if self.original_program_for(entry)?.targets.is_empty()
+                let what = if self.program_for(entry)?.targets.is_empty()
                     && self.event_stack_object(frame.stack_id).is_ok()
                 {
                     Ref::EventStackObject

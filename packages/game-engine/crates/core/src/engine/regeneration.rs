@@ -3,6 +3,7 @@
 //! revealing a shuffle or applying any member of the wave.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_contracts::kir::{Node, Verb};
 use mtg_contracts::kir::{Ref, SetExpr};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,17 +99,13 @@ impl RulesTxn {
             }
             let forbidden = match finish {
                 GroupFinish::Instruction { frame, .. } => {
-                    let instruction = self
-                        .program_for(self.entry(frame.stack_id)?)?
-                        .instructions
-                        .get(frame.cursor as usize)
-                        .ok_or("missing destroy instruction")?;
-                    match instruction {
-                        kernel!(Destroy {
+                    let (node, _) = self.resolving_node(frame)?;
+                    match node {
+                        Node::Do(Verb::Destroy {
                             regeneration_forbidden,
                             ..
                         }) => *regeneration_forbidden,
-                        i if i.target_destroy().is_some() => false,
+                        node if node.target_destroy().is_some() => false,
                         _ => return Err("regeneration requires a destruction producer".into()),
                     }
                 }

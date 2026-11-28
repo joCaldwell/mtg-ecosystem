@@ -64,7 +64,7 @@ Stage 0 fixes the comparisons. Stage 1 and the event sequence E1 → E2 → E3 c
 
 **Runtime trace retirement.** Committed batches are the only native occurrence evidence, and Detailed and Stream share the record format. The sweep counts references to the remaining runtime bridges.
 
-**Runtime bridge retirement.** Actual movement members and event bindings own trigger evidence, sampling resumes from its captured pool, and every scenario supplies its opening library order. The synthetic leaf program remains for nested native verbs.
+**Runtime bridge retirement.** Actual movement members and event bindings own trigger evidence, sampling resumes from its captured pool, and every scenario supplies its opening library order. Nested native verbs evaluate at the original checked step and suspend with a link to that step.
 
 **Pilot cohort.** The five-family, single-face, single-ability, single-sentence, single-step cohort has 439 legal identities / 57 rankable slots; its sorted Oracle IDs, one per line including final LF, pin to `fdf409faa8b0bcf89c169daf39db6383fa17d65aae709e7f8e843b7ff9ac36b0`. Its simple cards isolate operand reuse across materially different verbs. The alternative 481/120 cohort has greater deck exposure but exercises composition, which makes attribution harder, so it is reported as a secondary observation. The sole pilot cutoff is 176, the integer ceiling of 40% of 439. Selectors: `generated/architecture-rfc/scripts/astra_round2.py` (pilot) and `generated/architecture-rfc/scripts/vocab.py` (alternative).
 
