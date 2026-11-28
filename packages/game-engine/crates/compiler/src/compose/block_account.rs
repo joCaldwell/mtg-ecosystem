@@ -1829,12 +1829,25 @@ impl Walker<'_> {
     /// instruction of a permanent's ability, are meant only when nothing
     /// else is named.
     fn antecedent(&self, path: &str, singular: bool, card: bool, one: bool) -> Proof<Value> {
-        let sentence_of = |p: &str| p.split('/').take(3).collect::<Vec<_>>().join("/");
+        // CR 700.2: a mode's instructions are read within the mode.
+        let local = |p: &'_ str| -> (String, String) {
+            match OPTION.find_iter(p).last() {
+                Some(m) => (p[..m.end()].to_owned(), p[m.end()..].to_owned()),
+                None => (String::new(), p.to_owned()),
+            }
+        };
+        let sentence_of = |p: &str| {
+            let (option, rest) = local(p);
+            option + &rest.split('/').take(3).collect::<Vec<_>>().join("/")
+        };
         let mut found: Vec<Value> = vec![];
         let mut near = false;
+        let mut cost_objects = false;
         static DIRECT: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"^/effects/\d+/steps/\d+(/steps/\d+)*/[A-Za-z]+$").unwrap()
+            Regex::new(r"^/effects/\d+/steps/\d+(/steps/\d+)*/([A-Za-z]+|to/ref)$").unwrap()
         });
+        static OPTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/options/\d+").unwrap());
+        let (option, path_local) = local(path);
         // An instruction's own operand, also of an instruction a delayed
         // trigger of this block makes.
         static OPERAND: LazyLock<Regex> = LazyLock::new(|| {
@@ -1850,8 +1863,41 @@ impl Walker<'_> {
             {
                 continue;
             }
+            // CR 700.2: another mode's objects are not this mode's.
+            let (at_option, at_local) = local(at);
+            if !at_option.is_empty() && at_option != option {
+                continue;
+            }
+            if matches!(named, Named::Selection) {
+                // CR 603.4, 608.2c: a condition's objects are what it
+                // checks, not objects its instructions act on.
+                if at.contains("/condition/") || at.starts_with("/trigger/condition") {
+                    continue;
+                }
+                // CR 701.21a: the player an instruction names chooses what
+                // it selects, so does not refer to it.
+                if let Some(step) = step_of(path)
+                    && step_of(at) == Some(step)
+                    && ["who", "chosenBy"]
+                        .iter()
+                        .any(|f| path.starts_with(&format!("{step}/{f}/")))
+                {
+                    continue;
+                }
+            }
+            // CR 601.2h, 602.2b: an object a cost names is an antecedent
+            // only where the instructions name none.
+            if matches!(named, Named::Target(_) | Named::Selection) && at.starts_with("/costs/") {
+                cost_objects = true;
+                continue;
+            }
+            // "It deals 3 damage to target opponent and 3 damage to …": a
+            // recipient is not a later instruction's damage source.
+            let recipient_as_source = at.ends_with("/to/ref") && path.ends_with("/source");
             if matches!(named, Named::Target(_) | Named::Selection)
-                && (!DIRECT.is_match(at) || step_of(at) == step_of(path))
+                && (!DIRECT.is_match(&at_local)
+                    || step_of(at) == step_of(path)
+                    || recipient_as_source)
             {
                 return Err(no("pronoun:not-direct"));
             }
@@ -1918,10 +1964,14 @@ impl Walker<'_> {
                 Named::Produced {
                     moved,
                     onto_battlefield: false,
-                } if !OPERAND.is_match(path) && !moved.is_empty() => match moved.as_slice() {
-                    [(Named::Target(slot), _)] => (json!({"ref": "target", "slot": slot}), false),
-                    _ => return Err(no("pronoun:moved-object")),
-                },
+                } if !OPERAND.is_match(&path_local) && !moved.is_empty() => {
+                    match moved.as_slice() {
+                        [(Named::Target(slot), _)] => {
+                            (json!({"ref": "target", "slot": slot}), false)
+                        }
+                        _ => return Err(no("pronoun:moved-object")),
+                    }
+                }
                 Named::Produced { .. } => (
                     json!({"ref": "step-result", "step": at, "role": "objects"}),
                     false,
@@ -1945,6 +1995,8 @@ impl Walker<'_> {
         }
         if candidates.iter().any(|(_, fallback)| !fallback) {
             candidates.retain(|(_, fallback)| !fallback);
+        } else if cost_objects {
+            return Err(no("pronoun:not-direct"));
         }
         // CR 701.23a: "search their library for a card, put that card (it)
         // onto the battlefield": the pronoun names the card the sentence's
