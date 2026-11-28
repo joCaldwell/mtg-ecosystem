@@ -46,7 +46,11 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => Self::audited_filter(&ZoneExpr::Battlefield, filter).map(|()| Cell::TapSet),
+            } => Self::audited_filter(
+                &ZoneExpr::Battlefield,
+                &self.without_source_exclusion(filter)?,
+            )
+            .map(|()| Cell::TapSet),
             _ => unaudited("verb"),
         }
     }
@@ -76,7 +80,11 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => Self::audited_filter(&ZoneExpr::Battlefield, filter).map(|()| Cell::UntapSet),
+            } => Self::audited_filter(
+                &ZoneExpr::Battlefield,
+                &self.without_source_exclusion(filter)?,
+            )
+            .map(|()| Cell::UntapSet),
             _ => unaudited("verb"),
         }
     }

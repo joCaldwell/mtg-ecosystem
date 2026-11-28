@@ -1154,6 +1154,7 @@ fn compose_face(
         }
         binding_gate(resolution.referenced(&printed), &mut deferred)?;
         binding_gate(resolution.validate_delayed_returns(&printed), &mut deferred)?;
+        binding_gate(resolution.source_exclusions(&printed), &mut deferred)?;
     }
     let types = type_line::parse(
         &source.type_line,

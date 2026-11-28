@@ -841,7 +841,14 @@ impl Walk<'_, '_> {
         }
         match set {
             SetExpr::Matching {
-                zone: zone @ (ZoneExpr::Battlefield | ZoneExpr::Graveyards),
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } => Self::audited_filter(
+                &ZoneExpr::Battlefield,
+                &self.without_source_exclusion(filter)?,
+            ),
+            SetExpr::Matching {
+                zone: zone @ ZoneExpr::Graveyards,
                 filter,
             } => Self::audited_filter(zone, filter),
             SetExpr::One {
@@ -1834,9 +1841,9 @@ impl Walk<'_, '_> {
     /// count of an audited set, the greatest power, toughness or mana value
     /// among an audited battlefield set, or the controller's devotion
     /// (CR 700.5).
-    pub(super) fn audit_verb_amount(amount: &Amount) -> Result<(), KirError> {
+    pub(super) fn audit_verb_amount(&self, amount: &Amount) -> Result<(), KirError> {
         match amount {
-            Amount::Count { set } => Self::audit_verb_count(set),
+            Amount::Count { set } => self.audit_verb_count(set),
             Amount::Greatest {
                 set:
                     SetExpr::Matching {
@@ -1853,7 +1860,7 @@ impl Walk<'_, '_> {
             Amount::Times { factor, of }
                 if *factor > Quantity::from(1) && !matches!(**of, Amount::Times { .. }) =>
             {
-                Self::audit_verb_amount(of)
+                self.audit_verb_amount(of)
             }
             // CR 122.1, 608.2h: the source's own admitted counter kinds.
             Amount::CountersOn {
@@ -1871,10 +1878,17 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn audit_verb_count(set: &SetExpr) -> Result<(), KirError> {
+    fn audit_verb_count(&self, set: &SetExpr) -> Result<(), KirError> {
         match set {
             SetExpr::Matching {
-                zone: zone @ (ZoneExpr::Battlefield | ZoneExpr::Graveyards),
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } => Self::audited_filter(
+                &ZoneExpr::Battlefield,
+                &self.without_source_exclusion(filter)?,
+            ),
+            SetExpr::Matching {
+                zone: zone @ ZoneExpr::Graveyards,
                 filter,
             } => Self::audited_filter(zone, filter),
             SetExpr::Matching {
@@ -1994,7 +2008,7 @@ impl Walk<'_, '_> {
                 && *player == PlayerExpr::you(Context::Spell)
                 && amount.is_resolution_count() =>
             {
-                Self::audit_verb_amount(amount)?;
+                self.audit_verb_amount(amount)?;
                 Ok(Cell::SpellManaCounted)
             }
             Verb::AddMana { .. }
@@ -2024,6 +2038,25 @@ impl Walk<'_, '_> {
     /// The atoms the core can evaluate for a set in this zone (CR 608.2h).
     fn audited_filter(zone: &ZoneExpr, filter: &Pred) -> Result<(), KirError> {
         Self::audit_set_filter(zone, filter, false)
+    }
+
+    /// CR 109.1, 201.5: a permanent's own ability may exclude its exact
+    /// source from a resolving board set ("all other creatures") as one
+    /// top-level conjunct. The kernel set evaluator removes that object
+    /// before reading the rest, which is audited as an ordinary set filter.
+    /// A spell's source is never on the battlefield and its "other" names
+    /// an antecedent, so a spell never carries the exclusion.
+    pub(super) fn without_source_exclusion(&self, filter: &Pred) -> Result<Pred, KirError> {
+        let other = Atom::IsNot {
+            object: Ref::Source,
+        };
+        let rest = Pred(filter.0.iter().filter(|a| **a != other).cloned().collect());
+        if rest.0.len() + 1 < filter.0.len()
+            || (rest.0.len() < filter.0.len() && self.env.context == Context::Spell)
+        {
+            return unaudited("set source exclusion");
+        }
+        Ok(rest)
     }
 
     fn audit_set_filter(zone: &ZoneExpr, filter: &Pred, read_x: bool) -> Result<(), KirError> {

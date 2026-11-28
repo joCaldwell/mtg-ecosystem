@@ -462,17 +462,60 @@ pub(crate) fn variant<T: std::fmt::Debug>(value: &T) -> String {
 
 /// CR 608.2h: an "all"/"each" operand is the set of battlefield permanents
 /// that satisfy its whole filter when the instruction is performed.
+///
+/// CR 109.1, 201.5: a printed "other" in a permanent's own ability
+/// excludes that ability's exact source. Composition proves the referent
+/// for every such operand before lowering
+/// ([`Resolution::source_exclusions`](crate::resolution::Resolution::source_exclusions)); a spell's "other"
+/// names an antecedent instead and rejects here.
 pub(crate) fn lower_board_set(what: &ast::ObjectRef, context: Context) -> Result<SetExpr, Failure> {
     let filter = match what {
         ast::ObjectRef::All(set) => &set.filter,
         ast::ObjectRef::Each(set) => &set.filter,
         other => return Err(operand("set", format!("ref_{}", variant(other)))),
     };
-    Ok(SetExpr::battlefield(lower_filter_for(
-        filter,
-        PlayerExpr::you(context),
-        true,
-    )?))
+    Ok(SetExpr::battlefield(board_filter(filter, context, true)?))
+}
+
+/// The predicate of a battlefield operand read at resolution, ending with
+/// the source exclusion its printed "other" denotes in a permanent's own
+/// ability (CR 109.1, 201.5). Composition proves that referent for every
+/// such operand before lowering; a spell's "other" rejects here.
+pub(crate) fn board_filter(
+    filter: &ast::ObjectFilter,
+    context: Context,
+    announced_bound: bool,
+) -> Result<Pred, Failure> {
+    let mut plain = filter.clone();
+    let other = match plain.other.take() {
+        None => false,
+        Some(true) if context != Context::Spell => true,
+        Some(true) => return Err(operand("filter", "other")),
+        Some(false) => return Err(operand("filter", "other:false")),
+    };
+    let mut pred = lower_filter_for(&plain, PlayerExpr::you(context), announced_bound)?;
+    if other {
+        pred.0.push(Atom::IsNot {
+            object: Ref::Source,
+        });
+    }
+    Ok(pred)
+}
+
+/// The source exclusion a board set ends with, and the set without it.
+fn split_source_exclusion(set: SetExpr) -> (SetExpr, bool) {
+    match set {
+        SetExpr::Matching { zone, mut filter }
+            if filter.0.last()
+                == Some(&Atom::IsNot {
+                    object: Ref::Source,
+                }) =>
+        {
+            filter.0.pop();
+            (SetExpr::Matching { zone, filter }, true)
+        }
+        set => (set, false),
+    }
 }
 
 /// The board sets an end-of-turn pump or a set damage step was reviewed
@@ -482,6 +525,18 @@ pub(crate) fn lower_reviewed_set(
     what: &ast::ObjectRef,
     context: Context,
 ) -> Result<SetExpr, Failure> {
+    // CR 109.1: a source exclusion narrows any reviewed set.
+    let (set, other) = split_source_exclusion(lower_board_set(what, context)?);
+    let mut set = reviewed_set(set, context)?;
+    if other && let SetExpr::Matching { filter, .. } = &mut set {
+        filter.0.push(Atom::IsNot {
+            object: Ref::Source,
+        });
+    }
+    Ok(set)
+}
+
+fn reviewed_set(mut set: SetExpr, context: Context) -> Result<SetExpr, Failure> {
     const REVIEWED: [ObjectSet; 9] = [
         ObjectSet::Creatures,
         ObjectSet::NonlandPermanents,
@@ -493,7 +548,6 @@ pub(crate) fn lower_reviewed_set(
         ObjectSet::FlyingCreatures,
         ObjectSet::NonflyingCreatures,
     ];
-    let mut set = lower_board_set(what, context)?;
     // CR 205.3m, 611.2c: "all non-[subtype] creatures" captures the
     // creatures without that subtype when the P/T effect begins.
     if matches!(&set, SetExpr::Matching { filter, .. }
@@ -2323,6 +2377,12 @@ pub(crate) fn lower_each_filter(
     // CR 205.3a, 608.2h: a board object with either listed subtype
     // contributes one member, even when it has both.
     let any = filter.any_of.take();
+    // CR 109.1: "for each other [permanent]" in a permanent's own ability
+    // excludes its source; the exclusion is proven before lowering.
+    let board = filter
+        .zone
+        .as_deref()
+        .is_none_or(|zone| zone.zone == ast::Zone::Battlefield);
     let count = lower_count_with(
         &ast::AmountCount {
             of: Box::new(filter),
@@ -2330,7 +2390,11 @@ pub(crate) fn lower_each_filter(
         context,
         None,
         |filter| {
-            let mut pred = lower_filter(filter, context)?;
+            let mut pred = if board {
+                board_filter(filter, context, false)?
+            } else {
+                lower_filter(filter, context)?
+            };
             if let Some(alternatives) = any {
                 if alternatives.is_empty()
                     || alternatives
