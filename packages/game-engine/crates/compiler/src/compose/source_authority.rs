@@ -10,6 +10,11 @@
 //!
 //! Families and their supported and rejected shapes:
 //! [`source_action`](super::source_action).
+//!
+//! Account families prove the whole card's reference account instead, which
+//! the general lowering reads in place of the binder's resolution:
+//! [`printed_keywords`](super::printed_keywords) (vanilla and evergreen
+//! keyword cards).
 use super::*;
 use crate::ingest::evidence::CardEvidence;
 use serde_json::{Value, json};
@@ -68,6 +73,15 @@ pub(super) fn select(
         return Ok(None);
     };
     Ok(claim(FAMILIES, &abilities)?.map(|action| Claim { action, types }))
+}
+
+/// The whole-card account an account family proves, if one claims the card.
+/// A claimed card never reads the binder, including on a proof failure.
+pub(super) fn account(
+    archive: &AcceptedArchive,
+    card: &CardSource,
+) -> Result<Option<resolution::Resolution>, Failure> {
+    printed_keywords::account(archive, card)
 }
 
 fn claim(

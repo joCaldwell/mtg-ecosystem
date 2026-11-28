@@ -162,6 +162,11 @@ const TABLE: &[(&str, KeywordAbility)] = &[
     ("skulk", KeywordAbility::Skulk),
 ];
 
+/// A parameterless evergreen keyword of the table above.
+pub(super) fn is_evergreen(name: &str) -> bool {
+    TABLE.iter().any(|(table, _)| *table == name)
+}
+
 /// CR 702.14a,c, 305.6: "[basic land type]walk" is landwalk for one basic
 /// land subtype. Other landwalk qualities (nonbasic, snow, legendary, a card
 /// type) reject.
