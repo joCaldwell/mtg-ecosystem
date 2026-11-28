@@ -563,21 +563,6 @@ pub enum Designation {
     Renowned,
 }
 
-/// A whole reviewed procedure the algebra does not decompose. Each id names
-/// one Comprehensive Rules keyword action, never a card.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum BuiltinId {
-    /// CR 701.34.
-    Proliferate,
-    /// CR 702.85.
-    Cascade,
-    /// CR 702.144.
-    Demonstrate,
-    /// CR 702.75.
-    Hideaway,
-}
-
 /// One game action. A verb acts on every member of its operands as one
 /// A replacement effect installed by a resolving instruction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -595,25 +580,13 @@ pub enum ReplacementRule {
 #[serde(tag = "verb", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Verb {
     /// CR 121.1-121.2.
-    Draw {
-        player: PlayerExpr,
-        amount: Amount,
-    },
+    Draw { player: PlayerExpr, amount: Amount },
     /// CR 119.3.
-    GainLife {
-        player: PlayerExpr,
-        amount: Amount,
-    },
+    GainLife { player: PlayerExpr, amount: Amount },
     /// CR 119.3.
-    LoseLife {
-        player: PlayerExpr,
-        amount: Amount,
-    },
+    LoseLife { player: PlayerExpr, amount: Amount },
     /// CR 120: `source` deals `amount` damage to each recipient.
-    Fight {
-        first: Ref,
-        second: Ref,
-    },
+    Fight { first: Ref, second: Ref },
     Damage {
         source: Ref,
         to: DamageTo,
@@ -627,18 +600,11 @@ pub enum Verb {
         regeneration_forbidden: bool,
     },
     /// CR 400.3, 400.7: a zone change.
-    Move {
-        what: SetExpr,
-        to: Destination,
-    },
+    Move { what: SetExpr, to: Destination },
     /// CR 701.26a.
-    Tap {
-        what: SetExpr,
-    },
+    Tap { what: SetExpr },
     /// CR 701.26b.
-    Untap {
-        what: SetExpr,
-    },
+    Untap { what: SetExpr },
     /// CR 122.
     GiveCounters {
         player: PlayerExpr,
@@ -666,10 +632,7 @@ pub enum Verb {
         tapped: bool,
     },
     /// CR 701.17.
-    Mill {
-        player: PlayerExpr,
-        amount: Amount,
-    },
+    Mill { player: PlayerExpr, amount: Amount },
     /// CR 701.9.
     Discard {
         player: PlayerExpr,
@@ -690,19 +653,14 @@ pub enum Verb {
         greatest_power: bool,
     },
     /// CR 106.4.
-    AddMana {
-        player: PlayerExpr,
-        mana: ManaSpec,
-    },
+    AddMana { player: PlayerExpr, mana: ManaSpec },
     /// CR 701.23.
     Search {
         player: PlayerExpr,
         search: SearchSpec,
     },
     /// CR 701.6.
-    Counter {
-        what: Ref,
-    },
+    Counter { what: Ref },
     /// CR 613.1b.
     GainControl {
         what: SetExpr,
@@ -716,15 +674,9 @@ pub enum Verb {
         until: Until,
     },
     /// CR 305.2, 514.2, 613.11: increase the controller's land-play allowance this turn.
-    AdditionalLandPlays {
-        player: PlayerExpr,
-        amount: Amount,
-    },
+    AdditionalLandPlays { player: PlayerExpr, amount: Amount },
     /// CR 701.3.
-    Attach {
-        what: Ref,
-        to: Ref,
-    },
+    Attach { what: Ref, to: Ref },
     /// CR 611.2c: one continuous effect over the set captured as the verb is
     /// performed. `layer` states where `change` applies (CR 613).
     ModifyUntil {
@@ -740,24 +692,17 @@ pub enum Verb {
         until: Until,
     },
     /// CR 614.1, 615.1, 611.2a: a resolving replacement effect.
-    InstallReplacement {
-        rule: ReplacementRule,
-        until: Until,
-    },
+    InstallReplacement { rule: ReplacementRule, until: Until },
     /// CR 603.7.
     ReturnCapturedExile {},
     /// CR 603.7c: move the captured battlefield incarnation if it is still present.
-    MoveCapturedPermanent {
-        to: CapturedPermanentDestination,
-    },
+    MoveCapturedPermanent { to: CapturedPermanentDestination },
     CreateDelayedTrigger {
         event: DelayedEvent,
         node: Box<Node>,
     },
     /// CR 707.10.
-    CopyStackObject {
-        what: Ref,
-    },
+    CopyStackObject { what: Ref },
     /// CR 601.3: `player` may play or cast the cards of `what` until `until`.
     PlayPermission {
         player: PlayerExpr,
@@ -766,19 +711,13 @@ pub enum Verb {
         until: Until,
     },
     /// CR 701.27.
-    ChangeFace {
-        what: Ref,
-        change: FaceChange,
-    },
+    ChangeFace { what: Ref, change: FaceChange },
     SetDesignation {
         player: PlayerExpr,
         designation: Designation,
     },
     /// CR 701.22.
-    ReorderLibraryTop {
-        player: PlayerExpr,
-        amount: Amount,
-    },
+    ReorderLibraryTop { player: PlayerExpr, amount: Amount },
     /// CR 401.2, 608.2d, 701.20e: privately inspect a library prefix,
     /// choose cards for hand, and put the remainder on the bottom.
     LookChooseHand {
@@ -795,10 +734,5 @@ pub enum Verb {
         destination: LibraryPartitionDestination,
     },
     /// CR 701.24.
-    Shuffle {
-        player: PlayerExpr,
-    },
-    Builtin {
-        id: BuiltinId,
-    },
+    Shuffle { player: PlayerExpr },
 }

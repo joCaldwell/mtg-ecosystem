@@ -21,7 +21,7 @@ fn old_deep_owned_fork(game: &Game) -> Game {
         committed: RulesTxn {
             opening_library_sizes: game.opening_library_sizes,
             prepared: Arc::new(Prepared {
-                match_config: game.prepared.match_config.clone(),
+                match_source: game.prepared.match_source.clone(),
                 catalog: Arc::clone(&game.prepared.catalog),
                 catalog_digest: game.prepared.catalog_digest.clone(),
                 config: game.prepared.config.clone(),

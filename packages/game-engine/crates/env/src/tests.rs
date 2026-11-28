@@ -436,6 +436,37 @@ fn tensor_capacity_resets_with_zero_reward_and_no_rejected_answer() {
     );
 }
 
+#[test]
+fn rejected_action_counts_in_the_active_episode_after_reset() {
+    let source = Source::load(PROFILE, &[], None).unwrap();
+    let mut gym = Gym::new(source, Config::default(), 57, 1, 1).unwrap();
+    gym.advance(None).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            gym.advance(Some(&[-1])).unwrap_err(),
+            "masked action at batch index 0"
+        );
+    }
+    assert_eq!(gym.storage.info[0], 2);
+
+    let view = &mut gym.lanes[0][0].observation.as_mut().unwrap().view;
+    view.objects
+        .resize(mtg_observe::MAX_ENTITIES + 1, view.objects[0].clone());
+    let first_action = |buf: &Storage| buf.ptr_mask.iter().position(|&x| x == 1).unwrap() as i32;
+    gym.advance(Some(&[first_action(&gym.storage)])).unwrap();
+    assert_eq!((gym.storage.done[0], gym.storage.info[0]), (1, 2));
+
+    let opened = gym.lanes[0][0].game.state_digest().unwrap();
+    assert_eq!(
+        gym.advance(Some(&[-1])).unwrap_err(),
+        "masked action at batch index 0"
+    );
+    assert_eq!(gym.lanes[0][0].game.state_digest().unwrap(), opened);
+    assert_eq!((gym.storage.done[0], gym.storage.info[0]), (1, 2));
+    gym.advance(Some(&[first_action(&gym.storage)])).unwrap();
+    assert_eq!((gym.storage.done[0], gym.storage.info[0]), (0, 1));
+}
+
 fn cast_frame(source: &Source) -> (Observation, VisibleObject) {
     let mut lane = Lane::new(source, 57, 0, 0).unwrap();
     lane.run(source, Config::default(), None).unwrap();

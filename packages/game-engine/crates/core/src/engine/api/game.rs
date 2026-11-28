@@ -168,12 +168,12 @@ impl RulesTxn {
                 retained_auxiliary_charge: 0,
                 typed_fault: None,
                 match_state: prepared
-                    .match_config
-                    .as_ref()
-                    .map(|config| {
+                    .match_start()
+                    .map(|(seed, starting_player)| {
                         MatchState::new(
-                            config,
-                            opening_library_sizes[config.starting_player.0 as usize],
+                            seed,
+                            starting_player,
+                            opening_library_sizes[starting_player.0 as usize],
                         )
                     })
                     .or_else(|| prepared.config.initial.seed.map(MatchState::scenario)),
@@ -267,12 +267,7 @@ impl RulesTxn {
             quantity_log: vec![],
             published: None,
         };
-        if let Some(starting) = game
-            .prepared
-            .match_config
-            .as_ref()
-            .map(|config| config.starting_player)
-        {
+        if let Some((_, starting)) = game.prepared.match_start() {
             let rules = game.rules_mut();
             rules.active = Some(starting);
             rules.turn_owner = starting;

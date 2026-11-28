@@ -32,7 +32,7 @@ pub fn witness_scenario(catalog: Catalog, config: ScenarioConfig) -> Prepared {
         profile_digest: digest(&config).unwrap(),
         catalog: std::sync::Arc::new(catalog),
         config,
-        match_config: None,
+        match_source: None,
     }
 }
 

@@ -238,7 +238,8 @@ class SweepTests(unittest.TestCase):
 
     def test_gains_and_losses_survive_an_equal_total_and_corpus_changes_fail(self):
         report = {'pools': {}, 'guardrails': {
-            **{key: {'count': 1} for key in ('kernel_cells', 'mirrored_shape_guards', 'routing_ladder_pairs',
+            **{key: {'count': 1} for key in ('kernel_cells', 'undeclared_or_decomposable_builtins',
+                                            'mirrored_shape_guards', 'routing_ladder_pairs',
                                             'binder_dependent_definitions', 'binder_fields')},
             'mechanic_named_variants': {'Verb': {'count': 1, 'names': ['Dash']}},
         }}
@@ -337,6 +338,27 @@ class SweepTests(unittest.TestCase):
         expected = guardrails(self.out)['kernel_cells']
         self.assertEqual(expected['count'], 0)
         self.assertEqual(expected['names'], [])
+
+    def test_builtin_permits_require_a_rule_and_rationale_on_the_variant(self):
+        self.write_guardrail_sources(self.out)
+        path = self.out / 'contracts/src/kir/verbs.rs'
+        source = path.read_text().replace('enum BuiltinId { Proliferate }', '''
+            enum BuiltinId {
+                /// CR 701.34a.
+                Proliferate,
+                /*
+                /// Non-decomposable (CR 702.85a): Decoy in a block comment.
+                */
+                Cascade,
+                /// Non-decomposable (CR 702.75a):
+                Hideaway,
+                /// Non-decomposable (CR 100.2a): Fixture explanation.
+                Declared,
+            }
+        ''')
+        path.write_text(source)
+        self.assertEqual(guardrails(self.out)['undeclared_or_decomposable_builtins'],
+                         {'count': 3, 'names': ['Cascade', 'Hideaway', 'Proliferate']})
 
     def test_binder_guardrails_distinguish_a_whole_card_from_a_claimed_block(self):
         archive = self.out / 'archive.jsonl'

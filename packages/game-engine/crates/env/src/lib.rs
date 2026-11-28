@@ -61,8 +61,12 @@ impl Gym {
                     &buf.num_mask[64 * i..64 * (i + 1)]
                 };
                 if usize::try_from(action).ok().and_then(|j| mask.get(j)) != Some(&1) {
-                    buf.info[i * 8] = buf.info[i * 8].saturating_add(1);
-                    self.lanes[i % workers][i / workers].illegal = buf.info[i * 8];
+                    let lane = &mut self.lanes[i % workers][i / workers];
+                    lane.illegal = lane.illegal.saturating_add(1);
+                    // A terminal row still reports the finished episode.
+                    if buf.done[i] == 0 {
+                        buf.info[i * 8] = lane.illegal;
+                    }
                     return Err(format!("masked action at batch index {i}"));
                 }
             }

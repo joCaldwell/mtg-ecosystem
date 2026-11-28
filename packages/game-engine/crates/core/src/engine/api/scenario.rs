@@ -160,10 +160,19 @@ impl ScenarioConfig {
         }
     }
 }
+#[derive(Clone)]
+pub enum PreparedMatch {
+    Profile(MatchConfig),
+    Dynamic {
+        seed: [u8; 32],
+        starting_player: PlayerId,
+    },
+}
+
 testkit_fields! {
     #[derive(Clone)]
     pub struct Prepared {
-        pub(in crate::engine) match_config: Option<MatchConfig>,
+        pub(in crate::engine) match_source: Option<PreparedMatch>,
         pub(in crate::engine) catalog: Arc<Catalog>,
         pub(in crate::engine) catalog_digest: String,
         pub(in crate::engine) config: ScenarioConfig,
@@ -183,13 +192,23 @@ impl Prepared {
             catalog_digest,
             config: pod.config,
             profile_digest,
-            match_config: Some(pod.match_config),
+            match_source: Some(PreparedMatch::Profile(pod.match_config)),
         })
     }
+    /// Configuration for a match admitted through a fixed profile.
     pub fn match_config(&self) -> Option<&MatchConfig> {
-        self.match_config.as_ref().filter(|config| {
-            config.profile != DYNAMIC_PROFILE
-                || self.config.commanders.len() == self.config.players as usize
+        match self.match_source.as_ref()? {
+            PreparedMatch::Profile(config) => Some(config),
+            PreparedMatch::Dynamic { .. } => None,
+        }
+    }
+    pub(in crate::engine) fn match_start(&self) -> Option<([u8; 32], PlayerId)> {
+        Some(match self.match_source.as_ref()? {
+            PreparedMatch::Profile(config) => (config.seed, config.starting_player),
+            PreparedMatch::Dynamic {
+                seed,
+                starting_player,
+            } => (*seed, *starting_player),
         })
     }
     pub fn admit(catalog: Catalog, config: ScenarioConfig) -> Result<Self, String> {
@@ -262,7 +281,7 @@ impl Prepared {
         let catalog_digest = digest(&catalog)?;
         let profile_digest = digest(&(SCENARIO_PROFILE, &allowed, &config))?;
         Ok(Self {
-            match_config: None,
+            match_source: None,
             catalog: Arc::new(catalog),
             catalog_digest,
             config,

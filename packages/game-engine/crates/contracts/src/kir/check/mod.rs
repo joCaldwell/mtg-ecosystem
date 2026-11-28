@@ -1241,7 +1241,6 @@ impl Walk<'_, '_> {
                 self.expect(what, &[RefKind::Object], "object").map(drop)
             }
             Verb::SetDesignation { player, .. } | Verb::Shuffle { player } => self.player(player),
-            Verb::Builtin { .. } => Ok(()),
         }
     }
 
@@ -2032,8 +2031,7 @@ impl Walk<'_, '_> {
             | Verb::MoveCapturedPermanent { .. }
             | Verb::CreateDelayedTrigger { .. }
             | Verb::PlayPermission { .. }
-            | Verb::SetDesignation { .. }
-            | Verb::Builtin { .. } => unaudited("verb"),
+            | Verb::SetDesignation { .. } => unaudited("verb"),
             // CR 701.27a,f: a permanent's own activated or triggered ability
             // transforms that permanent.
             Verb::ChangeFace {
@@ -2253,8 +2251,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         | Verb::CreateDelayedTrigger { .. }
         | Verb::PlayPermission { .. }
         | Verb::SetDesignation { .. }
-        | Verb::Shuffle { .. }
-        | Verb::Builtin { .. } => {}
+        | Verb::Shuffle { .. } => {}
     }
 }
 

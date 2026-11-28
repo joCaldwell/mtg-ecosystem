@@ -706,23 +706,15 @@ impl<'a> DynamicPodTemplate<'a> {
             catalog_digest: self.projection.digest().into(),
             admission_digest,
         };
-        // Match initialization uses the private legacy carrier for seed and
-        // starting seat. The role-tagged config above is the replay authority.
-        let match_config = MatchConfig {
-            profile: DYNAMIC_PROFILE.into(),
-            decks: decks.map(|deck| Decklist {
-                commander: deck.commanders[0].clone(),
-                cards: deck.cards.clone(),
-            }),
-            starting_player,
-            seed,
-        };
         let prepared = Prepared {
             config: physical_match_rosters(
                 DYNAMIC_PROFILE,
                 decks.map(|deck| (deck.commanders.as_slice(), deck.physical.as_slice())),
             ),
-            match_config: Some(match_config),
+            match_source: Some(PreparedMatch::Dynamic {
+                seed,
+                starting_player,
+            }),
             catalog: self.projection.shared_catalog(),
             catalog_digest: identity.catalog_digest.clone(),
             profile_digest: identity.admission_digest.clone(),

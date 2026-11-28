@@ -419,7 +419,7 @@ def compare(baseline, candidate):
                  and value is not None and old[key] is not None}
         pool_deltas[pool] = delta
     guardrail_deltas = {}
-    for key in ('kernel_cells', 'mirrored_shape_guards', 'routing_ladder_pairs',
+    for key in ('kernel_cells', 'undeclared_or_decomposable_builtins', 'mirrored_shape_guards', 'routing_ladder_pairs',
                 'binder_dependent_definitions', 'binder_fields'):
         old = before['guardrails'][key]['count']
         new = after['guardrails'][key]['count']
@@ -527,6 +527,7 @@ def markdown(report):
         metrics = run['guardrails']
         lines.extend([*table(['Rust guardrail', 'Count'],
                              [('Audited kernel cells', metrics['kernel_cells']['count']),
+                              ('Undeclared or decomposable builtins', metrics['undeclared_or_decomposable_builtins']['count']),
                               ('Compiler mirror rejection sites', metrics['mirrored_shape_guards']['count']),
                               ('Routing-ladder recognizer pairs', metrics['routing_ladder_pairs']['count']),
                               ('Binder-dependent definitions', display(metrics['binder_dependent_definitions']['count'])),
