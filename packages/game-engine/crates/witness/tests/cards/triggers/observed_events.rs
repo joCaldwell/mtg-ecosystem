@@ -697,17 +697,12 @@ fn optional_destruction_uses_the_announced_target() {
         Driver::cast(&mut game, CardId(0));
         Driver::pay(&mut game, &(3..3 + mana).collect::<Vec<_>>());
         drive(&mut game, &[], |game| {
-            game.pending_decision()
-                .unwrap()
-                .is_some_and(|decision| matches!(decision.reason, Reason::Targets { .. }))
+            matches!(game.next_test_decision().reason, Reason::Targets { .. })
         });
         Driver::pick_object(&mut game, object);
         drive(&mut game, &[], |game| {
             game.state.rules.stack.is_empty()
-                || game
-                    .pending_decision()
-                    .unwrap()
-                    .is_some_and(|decision| decision.reason == Reason::OptionalEffect)
+                || game.next_test_decision().reason == Reason::OptionalEffect
         });
         if indestructible {
             assert!(game.state.rules.stack.is_empty());
