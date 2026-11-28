@@ -171,83 +171,6 @@ pub(crate) struct SourceComparison {
     pub(crate) value: Count,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(tag = "trigger", rename_all = "kebab-case", deny_unknown_fields)]
-#[serde(remote = "Self")]
-pub(crate) enum SourceTrigger {
-    DealsDamage {
-        what: SourceDamageObject,
-        #[serde(default, deserialize_with = "present_bool_field")]
-        combat: Option<bool>,
-        to: serde_json::Value,
-        #[serde(default, deserialize_with = "present_ast_field")]
-        grouping: Option<String>,
-    },
-    Attacks {
-        what: SourceAttacker,
-    },
-    Cast {
-        who: PlayerSelector,
-        what: SourceTypeFilter,
-        #[serde(default, rename = "notFrom", deserialize_with = "present_json_operand")]
-        not_from: Option<serde_json::Value>,
-    },
-    Draws {
-        who: PlayerSelector,
-    },
-    AttacksAndIsntBlocked {
-        what: SourceAttacker,
-    },
-    Phase {
-        phase: String,
-        whose: serde_json::Value,
-    },
-    PutIntoGraveyard {
-        what: TriggerObject,
-        from: String,
-        to: serde_json::Value,
-    },
-    Enters {
-        what: TriggerObject,
-    },
-    BecomesTapped {
-        what: TriggerObject,
-    },
-    TurnedFaceUp {
-        what: TriggerObject,
-    },
-    Dies {
-        what: TriggerObject,
-    },
-    AnyOf {
-        events: Vec<SourceTrigger>,
-    },
-    /// A trigger the complete typed AST holds in a shape no variant above
-    /// holds. The trigger lowerers read only its name and reject it.
-    #[serde(skip)]
-    Unlowered {
-        trigger: String,
-    },
-}
-
-impl<'de> Deserialize<'de> for SourceTrigger {
-    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
-        let raw = serde_json::Value::deserialize(decoder)?;
-        // As for steps: input the typed AST rejects keeps this error.
-        SourceTrigger::deserialize(raw.clone()).or_else(|error| {
-            match (
-                serde_json::from_value::<ast::Trigger>(raw.clone()),
-                raw["trigger"].as_str(),
-            ) {
-                (Ok(_), Some(trigger)) => Ok(Self::Unlowered {
-                    trigger: trigger.to_owned(),
-                }),
-                _ => Err(serde::de::Error::custom(error)),
-            }
-        })
-    }
-}
-
 // Self and complete creature filters have distinct meanings. Event-pronoun
 // sources remain unsupported. Named source references require archive-bound
 // canonicalization to "this" before this strict mirror is decoded.
@@ -578,6 +501,40 @@ pub(crate) fn archived(value: &impl serde::Serialize) -> serde_json::Value {
     serde_json::to_value(value).expect("generated AST values encode")
 }
 
+/// The first archived key of `value` other than its `tag` that is not in
+/// `read`.
+fn unread_key(value: serde_json::Value, tag: &str, read: &[&str]) -> Option<String> {
+    let serde_json::Value::Object(fields) = value else {
+        unreachable!("a tagged AST node encodes as an object");
+    };
+    fields
+        .into_iter()
+        .map(|(field, _)| field)
+        .find(|field| field != tag && !read.contains(&field.as_str()))
+}
+
+/// The readers every trigger lowerer shares over the complete typed trigger.
+pub(crate) trait TriggerRead {
+    /// The archived `trigger` tag.
+    fn name(&self) -> String;
+    /// The first printed field outside `read`, by its archived name: a
+    /// lowerer that reads only `read` must reject the trigger at that field.
+    fn unread(&self, read: &[&str]) -> Option<String>;
+}
+
+impl TriggerRead for ast::Trigger {
+    fn name(&self) -> String {
+        archived(self)["trigger"]
+            .as_str()
+            .expect("every trigger encodes its tag")
+            .to_owned()
+    }
+
+    fn unread(&self, read: &[&str]) -> Option<String> {
+        unread_key(archived(self), "trigger", read)
+    }
+}
+
 /// The step readers every lowerer shares over the complete typed step.
 pub(crate) trait StepRead {
     /// The archived `effect` tag.
@@ -604,13 +561,7 @@ impl StepRead for ast::Effect {
     }
 
     fn unread(&self, read: &[&str]) -> Option<String> {
-        let serde_json::Value::Object(fields) = archived(self) else {
-            unreachable!("an effect encodes as an object");
-        };
-        fields
-            .into_iter()
-            .map(|(field, _)| field)
-            .find(|field| field != "effect" && !read.contains(&field.as_str()))
+        unread_key(archived(self), "effect", read)
     }
 
     fn damage(&self) -> Option<&ast::EffectDamage> {

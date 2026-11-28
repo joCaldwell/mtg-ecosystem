@@ -232,9 +232,8 @@ fn chosen_object_cost_counts_qualities_and_zones_must_match_printed_terms() {
 
 #[test]
 fn event_rows_only_add_self_entry_for_the_cards_own_type() {
-    let enters = |noun: &str| -> SourceTrigger {
-        serde_json::from_value(json!({"trigger":"enters","what":{"ref":"this","noun":noun}}))
-            .unwrap()
+    let enters = |noun: &str| -> ast::Trigger {
+        events::held(&json!({"trigger":"enters","what":{"ref":"this","noun":noun}})).unwrap()
     };
     assert_eq!(
         events::lower(&card(CardKind::Artifact), &enters("artifact")),
@@ -254,9 +253,8 @@ fn event_rows_only_add_self_entry_for_the_cards_own_type() {
         events::lower(&card(CardKind::Creature), &enters("creature")),
         None
     );
-    let dies: SourceTrigger =
-        serde_json::from_value(json!({"trigger":"dies","what":{"ref":"this","noun":"creature"}}))
-            .unwrap();
+    let dies =
+        events::held(&json!({"trigger":"dies","what":{"ref":"this","noun":"creature"}})).unwrap();
     assert_eq!(events::lower(&card(CardKind::Creature), &dies), None);
 }
 
@@ -2643,12 +2641,12 @@ fn unlowered_mirror_shapes_reject_at_their_owner_on_both_cuts() {
         // Exalted Angel: "Whenever this creature deals damage".
         (
             both_cuts!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2"),
-            "trigger:deals-damage:shape",
+            "trigger:deals-damage:to",
         ),
         // Sidisi, Brood Tyrant: creature cards put into your graveyard from your library.
         (
             both_cuts!("3fad7072-21e3-446e-a28f-615038c8bfea"),
-            "trigger:put-into-graveyard:shape",
+            "trigger:put-into-graveyard:grouping",
         ),
         // Power Conduit: "Remove a counter from a permanent you control".
         (
@@ -2723,17 +2721,31 @@ fn unlowered_mirror_shapes_reject_at_their_owner_on_both_cuts() {
     assert_eq!(code(r5, &in_addition), "verb:become:type_operation");
 }
 
-/// Only a shape the complete typed AST holds becomes an unlowered
-/// trigger; anything else keeps the mirror's decode error.
+/// CR 603.2: a typed trigger outside the reviewed forms rejects at the
+/// field no reviewed form reads; a shape the typed AST does not hold never
+/// decodes.
 #[test]
-fn mirror_fallback_requires_the_typed_ast() {
-    assert!(matches!(
-        serde_json::from_value::<SourceTrigger>(json!({"trigger": "deals-damage", "what": {"ref": "this", "noun": "creature"}})),
-        Ok(SourceTrigger::Unlowered { trigger }) if trigger == "deals-damage"
-    ));
-    assert!(
-        serde_json::from_value::<SourceTrigger>(json!({"trigger": "no-such-trigger"})).is_err()
+fn unreviewed_triggers_reject_at_their_field() {
+    let reason = |raw: serde_json::Value| {
+        reviewed_trigger(&serde_json::from_value(raw).unwrap()).unwrap_err().reason
+    };
+    // A deals-damage trigger with no recipient, a controller qualifier past
+    // the enters form, and a form no reviewed lowerer reads.
+    assert_eq!(
+        reason(json!({"trigger": "deals-damage", "what": {"ref": "this", "noun": "creature"}})),
+        "trigger:deals-damage:to"
     );
+    assert_eq!(
+        reason(json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}, "controller": {"player": "you"}})),
+        "trigger:enters:controller"
+    );
+    assert_eq!(
+        reason(json!({"trigger": "becomes-untapped", "what": {"ref": "this", "noun": "creature"}})),
+        "trigger:becomes-untapped:unlowered"
+    );
+    // Neighbour: the reviewed enters form holds.
+    assert!(events::held(&json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}})).is_some());
+    assert!(serde_json::from_value::<ast::Trigger>(json!({"trigger": "no-such-trigger"})).is_err());
 }
 
 /// CR 702.1a, 702.2–702.21: a vanilla card and a card printing only

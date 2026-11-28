@@ -142,12 +142,12 @@ pub(crate) mod source_dies_nonland_destroy {
 pub(crate) mod land_entry_gain_life {
     use super::*;
     pub(crate) fn lower(
-        trigger: &SourceTrigger,
+        trigger: &ast::Trigger,
         effects: &[Sentence],
         intervening: Option<&SourceCondition>,
         block: usize,
     ) -> Result<Option<TriggeredAbility>, Failure> {
-        if !matches!(trigger, SourceTrigger::Enters {what: TriggerObject::This {noun}} if noun == "land")
+        if !matches!(super::triggers::enters(trigger), Some(TriggerObject::This { noun }) if noun == "land")
         {
             return Ok(None);
         }

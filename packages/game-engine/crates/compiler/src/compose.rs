@@ -588,20 +588,27 @@ fn trigger_event(
     block: usize,
     names_source: bool,
 ) -> Result<TriggeredAbility, Failure> {
-    // The reviewed lowerers decode the narrow trigger mirror. The event table
-    // only adds self events the shared lowerer keys to one card type; the
-    // shared trigger lowerer also binds event players, damage quantities and
-    // intervening conditions. A trigger neither admits falls to the general
-    // event table, which never changes a trigger the reviewed lowerers admit.
-    let narrow = serde_json::from_value::<SourceTrigger>(raw.clone());
+    // The reviewed lowerers read the typed trigger in the reviewed forms
+    // (`rules::triggers::reviewed_trigger`). The event table only adds self events the
+    // shared lowerer keys to one card type; the shared trigger lowerer also
+    // binds event players, damage quantities and intervening conditions. A
+    // trigger neither admits falls to the general event table, which never
+    // changes a trigger the reviewed lowerers admit.
+    let typed = serde_json::from_value::<ast::Trigger>(raw.clone());
+    // A trigger outside the reviewed forms takes no reviewed route: only the
+    // general event table may hold it, and otherwise it rejects at the field
+    // no reviewed form reads.
+    let held = match &typed {
+        Ok(trigger) => match crate::operands::null_field(raw, "trigger") {
+            Some(field) => Err(trigger_field(&trigger.name(), &field)),
+            None => reviewed_trigger(trigger).map(|()| trigger),
+        },
+        Err(error) => Err(unsupported("compose.block", error.to_string())),
+    };
     let narrow_condition = condition
         .map(|c| serde_json::from_value::<SourceCondition>(c.clone()))
         .transpose();
-    // A trigger the mirror does not hold takes no reviewed route: only the
-    // general event table may hold it, and otherwise the trigger lowerer
-    // rejects it by name.
-    let unlowered = matches!(narrow, Ok(SourceTrigger::Unlowered { .. }));
-    let table = narrow.as_ref().ok().and_then(|t| events::lower(card, t));
+    let table = held.as_ref().ok().and_then(|t| events::lower(card, t));
     if let [Part::Typed(sentence)] = parts.as_slice()
         && let Some(ability) = events::object_effect(card, raw, condition, sentence, block)?
     {
@@ -611,7 +618,7 @@ fn trigger_event(
     // CR 601.2i: a cast event whose effects include step-table rows binds
     // the reviewed cast pattern here and lowers its rows below, as the
     // general event table's events do.
-    let cast_table = matches!(narrow, Ok(SourceTrigger::Cast { .. }))
+    let cast_table = matches!(held, Ok(ast::Trigger::Cast(_)))
         && parts.iter().any(|part| matches!(part, Part::Table(_)));
     let reviewed_effects = !cast_table
         && !parts.iter().any(|part| match part {
@@ -621,8 +628,7 @@ fn trigger_event(
         });
     if table.is_none()
         && reviewed_effects
-        && !unlowered
-        && let (Ok(t), Ok(c)) = (&narrow, &narrow_condition)
+        && let (Ok(t), Ok(c)) = (&held, &narrow_condition)
     {
         let typed: Vec<Sentence> = parts
             .clone()
@@ -638,8 +644,7 @@ fn trigger_event(
     // ability without it, then add the audited clause.
     if table.is_none()
         && reviewed_effects
-        && !unlowered
-        && let (Ok(t), Some(raw_condition)) = (&narrow, condition)
+        && let (Ok(t), Some(raw_condition)) = (&held, condition)
         && reviewed
             .as_ref()
             .is_none_or(|f| f.path == "abilities.condition")
@@ -661,28 +666,21 @@ fn trigger_event(
             }
         }
     }
-    let event = match (table, &narrow) {
+    let event = match (table, &held) {
         (Some(event), _) => event,
-        (
-            None,
-            Ok(SourceTrigger::Cast {
-                who,
-                what,
-                not_from,
-            }),
-        ) if cast_table => cast_event(who, what, not_from.as_ref())?,
+        (None, Ok(ast::Trigger::Cast(cast))) if cast_table => cast_trigger(cast)?,
         (None, _) => match events::general(card, raw)? {
             Some(event) => event,
             None => {
                 // The reviewed lowerer's rejection names the event; without
                 // one, no event table holds this trigger for these effects.
-                if let Ok(t @ SourceTrigger::Unlowered { .. }) = &narrow
-                    && let Err(failure) = lower_trigger(t, &[], None, block, names_source)
+                if typed.is_ok()
+                    && let Err(failure) = held
                 {
                     return Err(failure);
                 }
                 return Err(reviewed.unwrap_or_else(|| {
-                    match narrow.err().or_else(|| narrow_condition.err()) {
+                    match typed.err().or_else(|| narrow_condition.err()) {
                         Some(error) => unsupported("compose.block", error.to_string()),
                         None => {
                             unsupported("compose.block", "trigger event outside the event tables")
@@ -699,7 +697,7 @@ fn trigger_event(
             match narrow_condition
                 .ok()
                 .flatten()
-                .map(|c| intervening_condition(narrow.as_ref().ok(), &event, Some(&c)))
+                .map(|c| intervening_condition(held.as_ref().ok().copied(), &event, Some(&c)))
             {
                 Some(Ok(Some(reviewed))) => Some(reviewed),
                 _ => Some(events::intervening(raw_condition, &event)?),
