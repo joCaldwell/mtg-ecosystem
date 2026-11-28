@@ -1289,23 +1289,6 @@ impl Walk<'_, '_> {
                         return unaudited("optional choice on behalf of another player");
                     }
                 }
-                // Keep the reviewed target domain for optional destruction.
-                if let Node::Do(Verb::Destroy {
-                    what:
-                        SetExpr::One {
-                            object: Ref::Target { slot },
-                        },
-                    regeneration_forbidden,
-                }) = child.as_ref()
-                {
-                    if !self.scan
-                        && (in_control
-                            || *regeneration_forbidden
-                            || self.domain(*slot)? != TargetDomain::BattlefieldPermanent)
-                    {
-                        return unaudited("optional destroy target domain");
-                    }
-                }
                 // CR 111.2, 608.2d: a controller may create a fixed recipe.
                 // Token recovery recognizes recipes at a direct optional
                 // instruction's child address.

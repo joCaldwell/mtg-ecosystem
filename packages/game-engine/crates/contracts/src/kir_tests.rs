@@ -506,16 +506,12 @@ fn control_rejects_unsupported_operands_and_children() {
         TargetDomain::BattlefieldPermanent,
     )];
     let env = spell(&targets);
-    assert!(
-        !check(&optional_destroy, &env)
-            .unwrap()
-            .capabilities
-            .contains(&Capability::KernelControlV1)
-    );
-    assert!(matches!(
-        check(&Node::Seq(vec![optional_destroy]), &env),
-        Err(KirError::Unaudited(_))
-    ));
+    for node in [optional_destroy.clone(), Node::Seq(vec![optional_destroy])] {
+        let checked = check(&node, &env).unwrap();
+        assert_eq!(checked.tiers, Tiers::EXECUTES);
+        assert!(checked.capabilities.contains(&Capability::KernelControlV1));
+        assert!(check(&node, &spell(&[])).is_err());
+    }
 }
 
 #[test]
