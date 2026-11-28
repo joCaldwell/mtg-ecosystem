@@ -266,7 +266,7 @@ fn permanent(type_line: &str) -> bool {
 }
 
 /// The archived AST in its printed field order.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Node {
     Null,
     Bool(bool),
@@ -727,6 +727,11 @@ struct Walker<'a> {
     refined: Vec<String>,
     /// Zone owners printed "their", named by their instruction's subject.
     their: Vec<String>,
+    /// The printed subjects of the steps that group the instructions being
+    /// walked, innermost last.
+    subjects: Vec<(String, Node)>,
+    /// Target slots whose description names permanents (CR 109.2).
+    permanent_targets: Vec<usize>,
     slots: Vec<String>,
     out: Vec<(String, Value)>,
 }
@@ -906,6 +911,8 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
         source_event: false,
         refined: vec![],
         their: vec![],
+        subjects: vec![],
+        permanent_targets: vec![],
         slots: vec![],
         out: vec![],
     };
@@ -976,7 +983,16 @@ fn their(ability: &Node, path: &str, out: &[(String, Value)]) -> Proof<Value> {
             let who = node_at(ability, step)?.get("who")?;
             singular(who).then_some(())?;
             let subject = format!("{step}/who");
-            out.iter().find(|(p, _)| *p == subject).map(|(_, v)| v)
+            let entry = out.iter().find(|(p, _)| *p == subject).map(|(_, v)| v)?;
+            // "Its controller searches their library": the one player the
+            // instruction evaluated.
+            if entry == &json!({"evaluated": "selection"}) {
+                matches!(who.str("player"), Some("controller" | "owner")).then_some(())?;
+                return Some(
+                    json!({"ref": {"ref": "step-result", "step": subject, "role": "selection"}}),
+                );
+            }
+            Some(entry.clone())
         })
         .collect::<Option<Vec<_>>>()
         .unwrap_or_default();
@@ -988,7 +1004,7 @@ fn their(ability: &Node, path: &str, out: &[(String, Value)]) -> Proof<Value> {
                         .get("ref")
                         .is_some_and(|r| r.get("ref") != Some(&json!("controller")))) =>
         {
-            Ok((*first).clone())
+            Ok(first.clone())
         }
         _ => Err(no("relation:owner=their")),
     }
@@ -1003,8 +1019,21 @@ fn after(step: &str, path: &str) -> bool {
             .captures(p)
             .and_then(|m| m[1].parse::<usize>().ok())
     };
-    match (sentence(step), sentence(path)) {
-        (Some(s), Some(p)) => p > s || (p == s && step_of(path).is_some()),
+    // Step indices from the sentence down: a later step, a member of a
+    // later step, or the step itself; not a step before it or the group
+    // that contains it.
+    let indices = |p: &str| -> Vec<usize> {
+        p.split('/')
+            .skip(2)
+            .filter_map(|key| key.parse().ok())
+            .collect()
+    };
+    match (sentence(step), sentence(path), step_of(path)) {
+        (Some(s), Some(p), _) if p != s => p > s,
+        (Some(_), Some(_), Some(at)) => {
+            // A containing group's indices are a prefix, so they sort first.
+            indices(at) >= indices(step)
+        }
         _ => false,
     }
 }
@@ -1022,6 +1051,39 @@ impl Walker<'_> {
         self.out.push((path, entry));
     }
 
+    /// "Its controller may search their library, put that card onto the
+    /// battlefield, then shuffle": a member instruction's player printed as
+    /// its group's subject is that subject's player, accounted as the
+    /// group's `who` was.
+    fn repeats_subject(&mut self, node: &Node, path: &str, field: Option<&str>) -> bool {
+        let Some((subject, who)) = self.subjects.last() else {
+            return false;
+        };
+        let Some(group) = subject.strip_suffix("/who") else {
+            return false;
+        };
+        if !matches!(field, Some("who" | "owner"))
+            || node != who
+            || !path.starts_with(&format!("{group}/steps/"))
+        {
+            return false;
+        }
+        let copies: Vec<(String, Value)> = self
+            .out
+            .iter()
+            .filter_map(|(at, entry)| {
+                let rest = at.strip_prefix(subject.as_str())?;
+                (rest.is_empty() || rest.starts_with('/'))
+                    .then(|| (format!("{path}{rest}"), entry.clone()))
+            })
+            .collect();
+        if copies.is_empty() {
+            return false;
+        }
+        self.out.extend(copies);
+        true
+    }
+
     fn target(&mut self, node: &Node) -> Proof<usize> {
         let Some(id) = node.str("selectionId").filter(|id| !id.is_empty()) else {
             return Err(no("target:no-selection"));
@@ -1037,6 +1099,14 @@ impl Walker<'_> {
 
     fn walk(&mut self, node: &Node, path: &str, field: Option<&str>, you: You) -> Proof<()> {
         match node {
+            Node::Obj(_) if self.repeats_subject(node, path, field) => Ok(()),
+            Node::Obj(fields) if node.has("effect") && node.has("steps") && node.has("who") => {
+                let who = node.get("who").cloned().unwrap_or(Node::Null);
+                self.subjects.push((format!("{path}/who"), who));
+                let walked = self.object(node, fields, path, field, you);
+                self.subjects.pop();
+                walked
+            }
             Node::Obj(fields) => self.object(node, fields, path, field, you),
             Node::Arr(items) => {
                 for (i, item) in items.iter().enumerate() {
@@ -1255,6 +1325,14 @@ impl Walker<'_> {
                 }
                 "target" => {
                     let slot = self.target(node)?;
+                    // CR 109.2: a description without "card" or a zone
+                    // names a permanent on the battlefield.
+                    if node.get("filter").is_some_and(|f| {
+                        matches!(f.str("cls"), None | Some("permanent")) && !f.has("zone")
+                    }) && !self.permanent_targets.contains(&slot)
+                    {
+                        self.permanent_targets.push(slot);
+                    }
                     self.push(
                         path.to_owned(),
                         json!({"ref": {"ref": "target", "slot": slot}}),
@@ -1297,7 +1375,8 @@ impl Walker<'_> {
                         .iter()
                         .all(|(k, _)| matches!(k.as_str(), "ref" | "noun" | "filter")) =>
                 {
-                    let named = self.antecedent(path, r == "it")?;
+                    let card = node.get("filter").and_then(|f| f.str("cls")) == Some("card");
+                    let named = self.antecedent(path, r == "it", card, r != "them")?;
                     // CR 608.2c: "reveal a card from among them" selects
                     // one of the instruction's objects.
                     if path.ends_with("/fromAmong")
@@ -1502,7 +1581,10 @@ impl Walker<'_> {
     /// instruction. The trigger's own source, and the source named by an
     /// instruction of a permanent's ability, are meant only when nothing
     /// else is named.
-    fn antecedent(&self, path: &str, singular: bool) -> Proof<Value> {
+    fn antecedent(&self, path: &str, singular: bool, card: bool, one: bool) -> Proof<Value> {
+        let sentence_of = |p: &str| p.split('/').take(3).collect::<Vec<_>>().join("/");
+        let mut found: Vec<Value> = vec![];
+        let mut near = false;
         static DIRECT: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"^/effects/\d+/steps/\d+(/steps/\d+)*/[A-Za-z]+$").unwrap()
         });
@@ -1534,6 +1616,12 @@ impl Walker<'_> {
                     continue;
                 }
                 return Err(no("pronoun:refined-group"));
+            }
+            // CR 109.2, 400.7: "that card" names a card, not a targeted
+            // permanent, which is a new object once it leaves the battlefield.
+            if card && matches!(named, Named::Target(slot) if self.permanent_targets.contains(slot))
+            {
+                continue;
             }
             let candidate = match named {
                 Named::Target(slot) => (json!({"ref": "target", "slot": slot}), false),
@@ -1571,12 +1659,32 @@ impl Walker<'_> {
                 Named::Player => continue,
                 _ => return Err(no("pronoun:ambiguous")),
             };
+            if one
+                && matches!(named, Named::Selection)
+                && at.ends_with("/for")
+                && sentence_of(at) == sentence_of(path)
+                && after(step_of(at).unwrap_or_default(), path)
+            {
+                found.push(candidate.0.clone());
+            } else if sentence_of(at) == sentence_of(path) {
+                near = true;
+            }
             if !candidates.contains(&candidate) {
                 candidates.push(candidate);
             }
         }
         if candidates.iter().any(|(_, fallback)| !fallback) {
             candidates.retain(|(_, fallback)| !fallback);
+        }
+        // CR 701.23a: "search their library for a card, put that card (it)
+        // onto the battlefield": the pronoun names the card the sentence's
+        // search found, over objects an earlier sentence named; an object a
+        // later instruction of the sentence made (CR 400.7) may be meant.
+        if let [card] = found.as_slice()
+            && candidates.len() > 1
+            && !near
+        {
+            candidates.retain(|(c, _)| c == card);
         }
         let [(entry, _)] = candidates.as_slice() else {
             return Err(no("pronoun:ambiguous"));
@@ -2266,6 +2374,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "create-delayed-trigger",
             "create-token",
             "damage",
+            "declare-target",
             "destroy",
             "discard",
             "draw",
@@ -2296,6 +2405,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "self-replacement",
             "set-pt",
             "shuffle",
+            "shuffle-into-library",
             "simultaneous",
             "surveil",
             "tap",
