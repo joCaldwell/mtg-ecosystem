@@ -2588,8 +2588,16 @@ fn source_exclusion_requires_the_archive_source_referent() {
 macro_rules! both_cuts {
     ($id:literal) => {
         (
-            include_str!(concat!("../../../../tests/fixtures/phase1-r5/", $id, ".json")),
-            include_str!(concat!("../../../../tests/fixtures/phase1-r6/", $id, ".json")),
+            include_str!(concat!(
+                "../../../../tests/fixtures/phase1-r5/",
+                $id,
+                ".json"
+            )),
+            include_str!(concat!(
+                "../../../../tests/fixtures/phase1-r6/",
+                $id,
+                ".json"
+            )),
         )
     };
 }
@@ -2605,16 +2613,31 @@ fn unlowered_mirror_shapes_reject_at_their_owner_on_both_cuts() {
         let failure = lower(archive, raw).unwrap_err();
         crate::coverage::reason_code(&failure.path, &failure.reason, &serde_json::Value::Null)
     };
-    let (r5, r6) = (accepted_manifest(R5).unwrap(), accepted_manifest(R6).unwrap());
+    let (r5, r6) = (
+        accepted_manifest(R5).unwrap(),
+        accepted_manifest(R6).unwrap(),
+    );
     for ((old, new), expected) in [
         // Archangel Elspeth: "becomes an artifact in addition to its other types".
-        (both_cuts!("0b2481d6-97a0-4f92-b7e5-3451863fd7fb"), "verb:become:shape"),
+        (
+            both_cuts!("0b2481d6-97a0-4f92-b7e5-3451863fd7fb"),
+            "verb:become:shape",
+        ),
         // Counterlash: cast a card from hand without paying.
-        (both_cuts!("16de96d0-a58e-42a7-9a13-45358542a246"), "verb:play-card:shape"),
+        (
+            both_cuts!("16de96d0-a58e-42a7-9a13-45358542a246"),
+            "verb:play-card:shape",
+        ),
         // Exalted Angel: "Whenever this creature deals damage".
-        (both_cuts!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2"), "trigger:deals-damage:shape"),
+        (
+            both_cuts!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2"),
+            "trigger:deals-damage:shape",
+        ),
         // Sidisi, Brood Tyrant: creature cards put into your graveyard from your library.
-        (both_cuts!("3fad7072-21e3-446e-a28f-615038c8bfea"), "trigger:put-into-graveyard:shape"),
+        (
+            both_cuts!("3fad7072-21e3-446e-a28f-615038c8bfea"),
+            "trigger:put-into-graveyard:shape",
+        ),
         // Power Conduit: "Remove a counter from a permanent you control".
         (
             both_cuts!("2e358f7e-c282-4b92-8255-1436c99cda49"),
@@ -2626,8 +2649,14 @@ fn unlowered_mirror_shapes_reject_at_their_owner_on_both_cuts() {
             "cost:source_counter_removal_of_a_variable_count",
         ),
         // Ugin, the Spirit Dragon and Tezzeret the Seeker: [-X].
-        (both_cuts!("eecb3047-a563-441a-9175-200421981ac3"), "compose.cost:loyalty_cost_with_x"),
-        (both_cuts!("4aeafdf3-7828-4114-8c74-3bd46357caec"), "compose.cost:loyalty_cost_with_x"),
+        (
+            both_cuts!("eecb3047-a563-441a-9175-200421981ac3"),
+            "compose.cost:loyalty_cost_with_x",
+        ),
+        (
+            both_cuts!("4aeafdf3-7828-4114-8c74-3bd46357caec"),
+            "compose.cost:loyalty_cost_with_x",
+        ),
     ] {
         assert_eq!(code(r5, old), expected);
         assert_eq!(code(r6, new), expected);
@@ -2652,19 +2681,30 @@ fn unlowered_mirror_shapes_reject_at_their_owner_on_both_cuts() {
     // rejection, never to a lowering. (An X loyalty cost cannot be forged on
     // Jace: the printed-number evidence check rejects it first, so Ugin and
     // Tezzeret above are its witnesses.)
-    let ability = |row: &mut serde_json::Value, block: usize, edit: &dyn Fn(&mut serde_json::Value)| {
-        edit(&mut row["faces"][0]["result"]["abilities"][block]);
-        row["faces"][0]["result"]["lines"][block]["ability"] =
-            row["faces"][0]["result"]["abilities"][block].clone();
-    };
+    let ability =
+        |row: &mut serde_json::Value, block: usize, edit: &dyn Fn(&mut serde_json::Value)| {
+            edit(&mut row["faces"][0]["result"]["abilities"][block]);
+            row["faces"][0]["result"]["lines"][block]["ability"] =
+                row["faces"][0]["result"]["abilities"][block].clone();
+        };
     let variable = changed(spike.0, |row| {
         ability(row, 2, &|a| a["costs"][0]["count"] = json!({"amount": "x"}))
     });
-    assert_eq!(code(r5, &variable), "cost:source_counter_removal_of_a_variable_count");
-    let any_kind = changed(spike.0, |row| ability(row, 2, &|a| a["costs"][0]["counter"] = json!("any")));
-    assert_eq!(code(r5, &any_kind), "cost:source_counter_removal_of_any_counter_kind");
+    assert_eq!(
+        code(r5, &variable),
+        "cost:source_counter_removal_of_a_variable_count"
+    );
+    let any_kind = changed(spike.0, |row| {
+        ability(row, 2, &|a| a["costs"][0]["counter"] = json!("any"))
+    });
+    assert_eq!(
+        code(r5, &any_kind),
+        "cost:source_counter_removal_of_any_counter_kind"
+    );
     let in_addition = changed(animist.0, |row| {
-        ability(row, 0, &|a| a["effects"][0]["steps"][0]["spec"]["inAddition"] = json!("types"))
+        ability(row, 0, &|a| {
+            a["effects"][0]["steps"][0]["spec"]["inAddition"] = json!("types")
+        })
     });
     // CR 205.1b: the mirror holds "in addition to its other types", so the
     // become lowerer, not the decoder, rejects it.
@@ -2679,11 +2719,18 @@ fn mirror_fallback_requires_the_typed_ast() {
         serde_json::from_value::<Step>(json!({"effect": "ring-tempts", "who": {"player": "you"}})),
         Ok(Step::Unlowered { effect }) if effect == "ring-tempts"
     ));
-    assert!(serde_json::from_value::<Step>(json!({"effect": "ring-tempts", "who": {"player": "you"}, "bogus": 1})).is_err());
+    assert!(
+        serde_json::from_value::<Step>(
+            json!({"effect": "ring-tempts", "who": {"player": "you"}, "bogus": 1})
+        )
+        .is_err()
+    );
     assert!(serde_json::from_value::<Step>(json!({"effect": "no-such-effect"})).is_err());
     assert!(matches!(
         serde_json::from_value::<SourceTrigger>(json!({"trigger": "deals-damage", "what": {"ref": "this", "noun": "creature"}})),
         Ok(SourceTrigger::Unlowered { trigger }) if trigger == "deals-damage"
     ));
-    assert!(serde_json::from_value::<SourceTrigger>(json!({"trigger": "no-such-trigger"})).is_err());
+    assert!(
+        serde_json::from_value::<SourceTrigger>(json!({"trigger": "no-such-trigger"})).is_err()
+    );
 }

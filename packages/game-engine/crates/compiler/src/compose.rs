@@ -689,7 +689,9 @@ fn trigger_event(
                 return Err(reviewed.unwrap_or_else(|| {
                     match narrow.err().or_else(|| narrow_condition.err()) {
                         Some(error) => unsupported("compose.block", error.to_string()),
-                        None => unsupported("compose.block", "trigger event outside the event tables"),
+                        None => {
+                            unsupported("compose.block", "trigger event outside the event tables")
+                        }
                     }
                 }));
             }

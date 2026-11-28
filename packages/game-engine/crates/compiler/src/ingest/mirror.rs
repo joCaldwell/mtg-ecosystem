@@ -244,7 +244,9 @@ pub(crate) enum SourceTrigger {
     /// A trigger the complete typed AST holds in a shape no variant above
     /// holds. The trigger lowerers read only its name and reject it.
     #[serde(skip)]
-    Unlowered { trigger: String },
+    Unlowered {
+        trigger: String,
+    },
 }
 
 impl<'de> Deserialize<'de> for SourceTrigger {
@@ -772,7 +774,9 @@ pub(crate) enum Step {
     /// holds. Its effect name is all the step lowerer reads: it rejects the
     /// step by that name, so nothing lowers it.
     #[serde(skip)]
-    Unlowered { effect: String },
+    Unlowered {
+        effect: String,
+    },
 }
 
 impl<'de> Deserialize<'de> for Step {

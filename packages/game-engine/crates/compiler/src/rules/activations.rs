@@ -96,9 +96,9 @@ pub(crate) fn lower_remove_counter_cost(
     let count = serde_json::from_value::<crate::ingest::Count>(count.clone())
         .map_err(|_| unsupported("cost", "source counter removal of a variable count"))?;
     if (from == &serde_json::json!({"ref":"self"})
-            || from.as_object().is_some_and(|o| o.len() == 2)
-                && from["ref"] == "this"
-                && from["noun"].as_str().is_some_and(is_self))
+        || from.as_object().is_some_and(|o| o.len() == 2)
+            && from["ref"] == "this"
+            && from["noun"].as_str().is_some_and(is_self))
         && count.amount == "fixed"
         && count.value > 0
     {

@@ -380,16 +380,12 @@ impl RulesTxn {
             _ => return Err("tap status requires a source or target".into()),
         };
         let Ok(object) = self.current(target) else {
-            return self.finish_instruction(
-                frame,
-                InstructionOutcome::ObjectNoLongerPresent { target },
-            );
+            return self
+                .finish_instruction(frame, InstructionOutcome::ObjectNoLongerPresent { target });
         };
         if !object.present_on_battlefield() {
-            return self.finish_instruction(
-                frame,
-                InstructionOutcome::ObjectNoLongerPresent { target },
-            );
+            return self
+                .finish_instruction(frame, InstructionOutcome::ObjectNoLongerPresent { target });
         }
         // CR 701.26a/b, 609.3: a permanent already in the desired state is a
         // legal target, but cannot be tapped/untapped again. Preserve the
@@ -423,7 +419,11 @@ impl RulesTxn {
         source_block: u32,
     ) -> Result<(), String> {
         let entry = self.entry(frame.stack_id)?;
-        let domain = self.program_for(entry)?.targets.get(slot as usize).map(|t| t.domain);
+        let domain = self
+            .program_for(entry)?
+            .targets
+            .get(slot as usize)
+            .map(|t| t.domain);
         if domain == Some(TargetDomain::BattlefieldCreature) {
             // CR 608.2d: the audit admits "you may destroy" only on a
             // permanent target, so a creature target never carries the choice.
