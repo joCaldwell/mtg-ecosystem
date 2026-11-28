@@ -560,14 +560,13 @@ impl RulesTxn {
             Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => {
                 self.validate_resolving(frame)?
             }
-            Frame::TurnDraw { player, remaining } => {
+            Frame::TurnDraw { player, remaining }
                 if s.rules.turn.step != TurnStep::Draw
                     || s.rules.turn_owner != *player
                     || s.rules.active != self.is_live(*player).then_some(*player)
-                    || *remaining <= Quantity::zero()
-                {
-                    return Err("snapshot turn draw sequence invariant".into());
-                }
+                    || *remaining <= Quantity::zero() =>
+            {
+                return Err("snapshot turn draw sequence invariant".into());
             }
             _ => {}
         }
