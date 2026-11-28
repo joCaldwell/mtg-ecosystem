@@ -3,7 +3,7 @@
 //! 903.9a and 903.10a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Ref, SetExpr};
+use mtg_contracts::kir::Ref;
 
 // See docs/game-engine-board-mechanics.md#movement-sacrifice-and-board-wide-effects.
 // Historical derivations remain linked from docs/game-engine-evidence.md.
@@ -353,107 +353,122 @@ impl RulesTxn {
         Ok(())
     }
 
-    pub(super) fn execute_removal_instruction(
+    /// CR 608.2b, 609.3, 701.26a-b: tap or untap the source or one
+    /// announced target. Targeting was checked once as resolution started;
+    /// the instruction needs that same battlefield incarnation, and no later
+    /// incarnation or new targetability check replaces it.
+    pub(super) fn kernel_tap_one(
         &mut self,
         frame: Resolving,
-        instruction: Instruction,
+        object: Ref,
+        tap: bool,
+        source_block: u32,
     ) -> Result<(), String> {
-        let (event, block) = match instruction {
-            kernel!(Untap { what: SetExpr::One { object } } @ source_block)
-            | kernel!(Tap { what: SetExpr::One { object } } @ source_block) => {
-                let tap = matches!(instruction, kernel!(Tap { .. }));
-                let entry = self.entry(frame.stack_id)?;
-                // CR608.2b checks targeting once as resolution starts. The
-                // instruction still needs that same battlefield incarnation;
-                // no later incarnation or new targetability check replaces it.
-                let target = match object {
-                    Ref::Source => entry.source,
-                    Ref::Target { slot } => {
-                        let target = *self
-                            .bound_object_target(entry, slot as usize)
-                            .ok_or("missing tap-status target")?;
-                        if frame.legal_targets.get(slot as usize) != Some(&true) {
-                            return self.finish_instruction(
-                                frame,
-                                InstructionOutcome::IllegalTarget { target },
-                            );
-                        }
-                        target
-                    }
-                    _ => return Err("tap status requires a source or target".into()),
-                };
-                let Ok(object) = self.current(target) else {
-                    return self.finish_instruction(
-                        frame,
-                        InstructionOutcome::ObjectNoLongerPresent { target },
-                    );
-                };
-                if !object.present_on_battlefield() {
-                    return self.finish_instruction(
-                        frame,
-                        InstructionOutcome::ObjectNoLongerPresent { target },
-                    );
-                }
-                // CR701.26a/b,609.3: a permanent already in the desired
-                // state is a legal target, but cannot be tapped/untapped
-                // again. Preserve the strict event guards and record no change.
-                if object.tapped == tap {
-                    return self
-                        .finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-                }
-                (
-                    if tap {
-                        ProposedEvent::Tap { object: target }
-                    } else {
-                        ProposedEvent::Untap { object: target }
-                    },
-                    source_block,
-                )
-            }
-
-            _ if instruction.target_destroy().is_some() => {
-                let (target_slot, optional, _, source_block) = instruction
-                    .target_destroy()
-                    .ok_or("expected target removal")?;
+        let entry = self.entry(frame.stack_id)?;
+        let target = match object {
+            Ref::Source => entry.source,
+            Ref::Target { slot } => {
                 let target = *self
-                    .bound_object_target(self.entry(frame.stack_id)?, target_slot as usize)
-                    .ok_or("missing removal target")?;
-                if frame.legal_targets.get(target_slot as usize) != Some(&true)
-                    || !self.object_target_legal(
-                        self.entry(frame.stack_id)?,
-                        target_slot as usize,
-                        target,
-                    )?
-                {
+                    .bound_object_target(entry, slot as usize)
+                    .ok_or("missing tap-status target")?;
+                if frame.legal_targets.get(slot as usize) != Some(&true) {
                     return self
                         .finish_instruction(frame, InstructionOutcome::IllegalTarget { target });
                 }
-                if optional {
-                    return self.offer_optional_target_effect(frame, target, source_block);
-                }
-                (
-                    ProposedEvent::DestroyPermanent { object: target },
-                    source_block,
-                )
+                target
             }
-
-            _ => return Err("not removal instruction".into()),
+            _ => return Err("tap status requires a source or target".into()),
         };
-        if matches!(&event, ProposedEvent::DestroyPermanent { .. }) {
-            return self.complete_graveyard_group(
-                self.instruction_cause(&frame, block)?,
-                EventGroup::Occurrence { proposed: event },
-                GroupFinish::Instruction {
-                    frame,
-                    result: GroupResult::ActualEffect,
-                },
-            );
+        let Ok(object) = self.current(target) else {
+            return self
+                .finish_instruction(frame, InstructionOutcome::ObjectNoLongerPresent { target });
+        };
+        if !object.present_on_battlefield() {
+            return self
+                .finish_instruction(frame, InstructionOutcome::ObjectNoLongerPresent { target });
         }
-        let actual = self.commit(event, self.instruction_cause(&frame, block)?)?;
+        // CR 701.26a/b, 609.3: a permanent already in the desired state is a
+        // legal target, but cannot be tapped/untapped again. Preserve the
+        // strict event guards and record no change.
+        if object.tapped == tap {
+            return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
+        }
+        let event = if tap {
+            ProposedEvent::Tap { object: target }
+        } else {
+            ProposedEvent::Untap { object: target }
+        };
+        let actual = self.commit(event, self.instruction_cause(&frame, source_block)?)?;
         self.finish_instruction(
             frame,
             InstructionOutcome::Effect {
                 actual: Some(actual),
+            },
+        )
+    }
+
+    /// CR 608.2b, 608.2d, 701.8a: destroy the announced target of `slot`,
+    /// "you may" when `optional`. A creature-target slot destroys the
+    /// object as a creature (CR 701.8); every other slot rechecks the
+    /// permanent target's legality and may offer the optional choice.
+    pub(super) fn kernel_destroy_target(
+        &mut self,
+        frame: Resolving,
+        slot: u32,
+        optional: bool,
+        source_block: u32,
+    ) -> Result<(), String> {
+        let entry = self.entry(frame.stack_id)?;
+        let domain = self
+            .program_for(entry)?
+            .targets
+            .get(slot as usize)
+            .map(|t| t.domain);
+        if domain == Some(TargetDomain::BattlefieldCreature) {
+            // CR 608.2d: the audit admits "you may destroy" only on a
+            // permanent target, so a creature target never carries the choice.
+            if optional {
+                return Err("optional destroy of a creature target is outside the audit".into());
+            }
+            let target = *entry
+                .targets
+                .get(slot as usize)
+                .ok_or("missing destroy target")?;
+            if frame.legal_targets.get(slot as usize) == Some(&true)
+                && self.is_battlefield_creature(target)?
+            {
+                return self.complete_graveyard_group(
+                    self.instruction_cause(&frame, source_block)?,
+                    EventGroup::Occurrence {
+                        proposed: ProposedEvent::DestroyCreature { object: target },
+                    },
+                    GroupFinish::Instruction {
+                        frame,
+                        result: GroupResult::Effect,
+                    },
+                );
+            }
+            return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
+        }
+        let target = *self
+            .bound_object_target(entry, slot as usize)
+            .ok_or("missing removal target")?;
+        if frame.legal_targets.get(slot as usize) != Some(&true)
+            || !self.object_target_legal(entry, slot as usize, target)?
+        {
+            return self.finish_instruction(frame, InstructionOutcome::IllegalTarget { target });
+        }
+        if optional {
+            return self.offer_optional_target_effect(frame, target, source_block);
+        }
+        self.complete_graveyard_group(
+            self.instruction_cause(&frame, source_block)?,
+            EventGroup::Occurrence {
+                proposed: ProposedEvent::DestroyPermanent { object: target },
+            },
+            GroupFinish::Instruction {
+                frame,
+                result: GroupResult::ActualEffect,
             },
         )
     }

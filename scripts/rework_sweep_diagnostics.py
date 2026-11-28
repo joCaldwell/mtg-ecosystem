@@ -78,7 +78,7 @@ def families(code, kind, block, source, abilities):
         return {shell(source)}
     if code.startswith(('source.power:', 'source.toughness:', 'source.type_line', 'cell:shell', 'subtype:')):
         return {CHAR}
-    if code in {'compose.step.keyword-action', 'compose.step:keyword_action_shape_outside_the_lowering_mirror'}:
+    if code in {'compose.step.keyword-action', 'verb:keyword-action:shape'}:
         actions = {n['action'] for n in walk(ability if block is not None else abilities)
                    if n.get('effect') == 'keyword-action' and isinstance(n.get('action'), str)}
         return {action(a) for a in actions} or {ACTIONS}
@@ -206,7 +206,7 @@ OTHER_CLASSES = {
     'References and operands': re.compile(
         r'(^ref:|^bindings|^operand:|trigger\.what:event_object_|abilities\.effects\.source|damage\.source|verb:damage:source'
         r'|^compose\.step\.(noun|who|from|choose-object|declare-target|attribute|divided|target|count|product|minus|plus|half|minimum|maximum|of|each|counters|controller|distinct-count|opponent-count|counter-count|within|chosen|control|enchanted|attacked|plural|factors|different-colors|multicolored|colorless|nonColors|color-among|manaCostContains|abilityKind|abilitySource|maxTotal|damage-history-total|trigger-event-color|that|keptUntil)$'
-        r'|^(target|targets|filter|amount|set|who):|_shape_outside_the_lowering_mirror|^verb:(sacrifice|draw|discard|destroy|damage|mill|tap|untap|put-counters|remove-counters|gain-life|lose-life|exile|return-to-hand|move-zone|pump|loot|attach|fight|transform|scry|surveil|keyword-action)|^composition:|^cell:)'),
+        r'|^(target|targets|filter|amount|set|who):|^verb:(sacrifice|draw|discard|destroy|damage|mill|tap|untap|put-counters|remove-counters|gain-life|lose-life|exile|return-to-hand|move-zone|pump|loot|attach|fight|transform|scry|surveil|keyword-action)|^composition:|^cell:)'),
     'Verbs with no IR': re.compile(r'^(compose\.step\.|verb:)'),
     'Token specifications': re.compile(
         r'(create-token|create_token|copyOf|token_controller|token_product|amass|offspring|token_definition|^operand:token|^effects\.token|compose\.step\.(predefined|abilities|create-role|incubate|copy-card))'),

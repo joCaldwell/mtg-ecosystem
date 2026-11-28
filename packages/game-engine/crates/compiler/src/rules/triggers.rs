@@ -304,6 +304,9 @@ pub(crate) fn lower_trigger(
         }])
     };
     let pattern=match trigger {
+        SourceTrigger::Unlowered { trigger } => {
+            return Err(unsupported("abilities.trigger", format!("trigger:{trigger}:shape")))
+        }
         SourceTrigger::DealsDamage { what, combat: Some(true), to, grouping:None }
             if *to == serde_json::json!("any") => {
             EventPattern::DealsDamage { source: lower_damage_subject(what)?,

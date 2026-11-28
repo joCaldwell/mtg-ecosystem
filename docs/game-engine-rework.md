@@ -86,6 +86,7 @@ The signed analysis, with every derivation and selector, is `generated/architect
 ## Carried forward from the first audits
 
 - **E3 first cut.** Discard/cycle, sacrifice, mill, life changes and tap/untap publish canonical facets through one history boundary. Draw sequencing and replacement, life-gain and zone replacement generalization, and specialist damage retirement remain open.
+- **Mirror sites and one-target ladder retired.** The lowering mirror decides no rejection: an AST-valid shape it does not hold reaches its single owner and rejects there by name, and one-target destroy, tap and untap dispatch once by node shape. Mirror sites 4 → 0, ladder pairs 2 → 0.
 
 Specific targets from the first engine audits, each assigned to the stage that owns it. Paths are under `packages/game-engine/crates/`.
 

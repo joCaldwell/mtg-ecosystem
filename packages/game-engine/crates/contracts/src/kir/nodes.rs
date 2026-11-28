@@ -255,7 +255,9 @@ impl Node {
         (crate::kir::target_slots(self) == std::collections::BTreeSet::from([slot])).then_some(slot)
     }
 
-    pub(crate) fn optional_target_destroy(&self) -> Option<(&Verb, u32, bool)> {
+    /// CR 608.2d: the verb, slot and regeneration prohibition of a "you may"
+    /// destroy of one announced target.
+    pub fn optional_target_destroy(&self) -> Option<(&Verb, u32, bool)> {
         let Self::Optional { chooser, node } = self else {
             return None;
         };
