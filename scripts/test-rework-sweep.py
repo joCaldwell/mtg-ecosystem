@@ -241,6 +241,7 @@ class SweepTests(unittest.TestCase):
             **{key: {'count': 1} for key in ('kernel_cells', 'undeclared_or_decomposable_builtins',
                                             'mirrored_shape_guards', 'routing_ladder_pairs',
                                             'runtime_bridge_references', 'closed_group_node_references',
+                                            'closed_kir_vocabulary', 'direct_kernel_routes',
                                             'binder_dependent_definitions', 'binder_fields')},
             'mechanic_named_variants': {'Verb': {'count': 1, 'names': ['Dash']}},
         }}
@@ -366,6 +367,33 @@ class SweepTests(unittest.TestCase):
         path.unlink()
         self.assertEqual(guardrails(self.out)['closed_group_node_references'],
                          {'count': 0, 'sites': []})
+
+    def test_closed_vocabulary_and_direct_kernel_route_counts(self):
+        self.write_guardrail_sources(self.out)
+        nodes = self.out / 'contracts/src/kir/nodes.rs'
+        nodes.write_text('''
+            enum Cond { OpponentControlsMore { kind: CardKind }, Exists { set: SetExpr } }
+            enum Payment { Sacrifice {}, DiscardArtifact {} }
+        ''')
+        dispatch = self.out / 'core/src/engine/kir/mod.rs'
+        dispatch.write_text('''
+            fn execute_kernel() {
+                node.verb(); node.optional_target_destroy();
+                // node.target_destroy();
+            }
+        ''')
+        report = guardrails(self.out)
+        self.assertEqual(report['closed_kir_vocabulary'], {
+            'count': 2, 'names': ['Cond::OpponentControlsMore', 'Payment::DiscardArtifact'],
+        })
+        self.assertEqual(report['direct_kernel_routes'], {
+            'count': 1, 'recognizers': ['optional_target_destroy'],
+        })
+        dispatch.write_text('fn execute_kernel() { node.verb(); }')
+        nodes.unlink()
+        report = guardrails(self.out)
+        self.assertEqual(report['closed_kir_vocabulary']['count'], 0)
+        self.assertEqual(report['direct_kernel_routes']['count'], 0)
 
     def test_builtin_permits_require_a_rule_and_rationale_on_the_variant(self):
         self.write_guardrail_sources(self.out)
