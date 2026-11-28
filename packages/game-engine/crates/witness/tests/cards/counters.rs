@@ -483,6 +483,7 @@ fn tranquilize_stun_counters_replace_each_untap() {
     assert_eq!(stun(&g), Quantity::from(3));
     // An untap effect is replaced too.
     let seeker = Driver::object(&g, 3);
+    g.actual_journal = Some(Box::default());
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -510,6 +511,13 @@ fn tranquilize_stun_counters_replace_each_untap() {
     seat_one_turn(&mut g);
     assert!(!g.current(bears).unwrap().tapped);
     assert!(g.current(bears).unwrap().counters.is_empty());
+    let journal = g.actual_journal.take().unwrap();
+    let untaps = journal.actuals.iter().filter(|member| {
+        matches!(member.facet(FacetKind::TapStatus),
+            Some(Facet::TapStatus { object, tapped: false }) if *object == bears)
+    });
+    assert_eq!(untaps.count(), 1);
+    assert_recoverable((&g).into());
 }
 
 const ASSEMBLE_THE_LEGION: &str = record!("6f81bef3-6ca0-4cf4-aa99-7b2813eeef04");

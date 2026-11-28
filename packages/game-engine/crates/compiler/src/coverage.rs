@@ -747,6 +747,7 @@ pub fn reference_trace(archive: &Path, out: &Path) -> Result<Value, CoverageErro
         let mut line = serde_json::json!({
             "oracle_id": row["oracleIdentity"],
             "bound": trace.bound,
+            "binder_dependent": trace.binder_dependent,
         });
         if !trace.source.is_empty() {
             line["source_choices"] = serde_json::json!(trace.source);

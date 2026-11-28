@@ -24,6 +24,8 @@ const ALLEY_GRIFTERS: &str = record!("399af8ea-7a6f-4f43-bd39-dc29a6e75e06");
 const GARRUKS_UPRISING: &str = record!("3127ae9b-a7a7-43ec-89d7-688f8445b33d");
 const SUMALA_RUMBLERS: &str = record!("09189f67-b33f-4775-bfd5-862154da7526");
 const MARAXUS_OF_KELD: &str = record!("af4b67c5-53dc-4e4d-9ec4-fa51cc3cd49a");
+const SPEAKER_OF_THE_HEAVENS: &str = record!("e4bacf1b-0a45-4c73-857d-dffadb7e6fa5");
+const CAT_COLLECTOR: &str = record!("52f1b5a4-62ff-44de-80da-503d4e52d312");
 
 fn power_toughness(g: &Game, object: ObjectId) -> (Option<Quantity>, Option<Quantity>) {
     let c = g.characteristics(object).unwrap();
@@ -162,6 +164,93 @@ fn combat(
         g.respond(d.player, d.id, answer).unwrap();
     }
     panic!("the combat never reached its stop");
+}
+
+/// Speaker of the Heavens attacks without tapping. Its damage and Vampire
+/// Nighthawk's damage simultaneously produce separate gains (CR 508.1f,
+/// 702.20b, 702.15e). Only the first gain matches Cat Collector.
+#[test]
+fn combat_actuals_publish_taps_and_one_lifelink_gain_per_source() {
+    let prepared = prepare(
+        board_with(
+            compiled(&[SPEAKER_OF_THE_HEAVENS, CAT_COLLECTOR], false),
+            TurnStep::BeginningCombat,
+        )
+        .permanent_or_hand("Speaker of the Heavens", 0, 0, false)
+        .permanent_or_hand("Vampire Nighthawk", 0, 0, false)
+        .permanent_or_hand("Cat Collector", 0, 0, false),
+    );
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    let player = PlayerId(0);
+    let defender = PlayerId(1);
+    let speaker = Driver::object(&g, 0);
+    let nighthawk = Driver::object(&g, 1);
+    let collector = Driver::object(&g, 2);
+    g.actual_journal = Some(Box::default());
+    combat(
+        &mut g,
+        &[(speaker, defender), (nighthawk, defender)],
+        &mut Default::default(),
+        |g| g.state.rules.turn.step == TurnStep::EndCombat,
+    );
+    let journal = g.actual_journal.take().unwrap();
+    let taps: Vec<_> = journal
+        .actuals
+        .iter()
+        .filter_map(|member| match member.facet(FacetKind::TapStatus) {
+            Some(Facet::TapStatus { object, tapped }) => Some((*object, *tapped)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(taps, [(nighthawk, true)]);
+    assert!(!g.current(speaker).unwrap().tapped);
+
+    let gains: Vec<_> = journal
+        .actuals
+        .iter()
+        .filter_map(|member| match member.facet(FacetKind::Life) {
+            Some(Facet::Life(change)) if change.current > change.previous => Some((member, change)),
+            _ => None,
+        })
+        .collect();
+    let [(first, speaker_gain), (second, nighthawk_gain)] = gains.as_slice() else {
+        panic!("expected two distinct lifelink gains");
+    };
+    assert_eq!(first.group, second.group);
+    assert!(first.group.is_some());
+    assert_eq!(
+        (
+            speaker_gain.player,
+            speaker_gain.source,
+            speaker_gain.amount()
+        ),
+        (player, Some(speaker), 1.into())
+    );
+    assert_eq!(
+        (
+            nighthawk_gain.player,
+            nighthawk_gain.source,
+            nighthawk_gain.amount()
+        ),
+        (player, Some(nighthawk), 2.into())
+    );
+    let ledger = journal
+        .ledger
+        .seats
+        .iter()
+        .find(|row| row.seat == player)
+        .unwrap();
+    assert_eq!((ledger.life_gains, &ledger.life_gained), (2, &3.into()));
+    assert_eq!(
+        g.events()
+            .iter()
+            .filter(|e| {
+                matches!(e, Event::TriggerCollected { source, .. } if *source == collector)
+            })
+            .count(),
+        1
+    );
+    assert_recoverable((&g).into());
 }
 
 /// The myriad token copies on the battlefield, with the player each attacks.

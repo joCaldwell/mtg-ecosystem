@@ -123,9 +123,10 @@ fn sacrifice_recorded(g: &Game, saga: ObjectId) -> bool {
         matches!(e,
             Event::Committed {
                 proposed: ProposedEvent::Sacrifice { object, player: PlayerId(0) },
-                actual: EventOutcome::Sacrificed { movement, .. },
-            } if *object == saga && movement.previous == saga
-                && movement.destination == (Zone::Graveyard { owner: PlayerId(0) })
+                actual: EventOutcome::ZoneAction { action: ZoneAction::Sacrifice { .. }, movements },
+            } if *object == saga && matches!(movements.as_slice(), [movement]
+                if movement.previous == saga
+                    && movement.destination == (Zone::Graveyard { owner: PlayerId(0) }))
         )
     })
 }

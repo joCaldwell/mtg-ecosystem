@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from rework_sweep_diagnostics import other_class, rejection_phase
-from rework_sweep_guardrails import guardrails
+from rework_sweep_guardrails import binder_guardrails, guardrails
 
 spec = importlib.util.spec_from_file_location('rework_sweep', Path(__file__).with_name('rework-sweep.py'))
 sweep = importlib.util.module_from_spec(spec)
@@ -236,7 +236,8 @@ class SweepTests(unittest.TestCase):
 
     def test_gains_and_losses_survive_an_equal_total_and_corpus_changes_fail(self):
         report = {'pools': {}, 'guardrails': {
-            **{key: {'count': 1} for key in ('kernel_cells', 'mirrored_shape_guards', 'routing_ladder_pairs')},
+            **{key: {'count': 1} for key in ('kernel_cells', 'mirrored_shape_guards', 'routing_ladder_pairs',
+                                            'binder_dependent_definitions', 'binder_fields')},
             'mechanic_named_variants': {'Verb': {'count': 1, 'names': ['Dash']}},
         }}
         old = sweep.Measurement(report, {'a', 'b'}, {'a'}, ('corpus',), {'a': sweep.SUPPORTED, 'b': 'resolve'})
@@ -324,6 +325,23 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(groups['interpreter stages']['count'], 1)
         self.assertIn('Fight', groups['Verb']['all_variants'])
         self.assertEqual(groups['EventOutcome']['names'], ['DeathtouchWindowConsumed'])
+
+    def test_binder_guardrails_distinguish_a_whole_card_from_a_claimed_block(self):
+        archive = self.out / 'archive.jsonl'
+        faces = [{'result': {'lines': [None], 'abilities': [{'kind': 'spell'}]}}]
+        rows = [
+            {'oracleIdentity': 'sole', 'faces': faces, 'binding': {}, 'resolutionSha256': 'hash'},
+            {'oracleIdentity': 'mixed', 'faces': [*faces, *faces]},
+            {'oracleIdentity': 'explicit', 'faces': faces},
+        ]
+        archive.write_text(''.join(json.dumps(row) + '\n' for row in [{}, *rows]))
+        search = {'source_choices': [{'family': 'grouped-search', 'block': 0}]}
+        trace = {'sole': search, 'mixed': search, 'explicit': {**search, 'binder_dependent': True}}
+        result = binder_guardrails(archive, trace, set(trace))
+        self.assertEqual(result['binder_fields'], {'count': 2, 'names': ['binding', 'resolutionSha256']})
+        self.assertEqual(result['binder_dependent_definitions'],
+                         {'count': 2, 'binder_independent': ['sole']})
+        self.assertIsNone(binder_guardrails(archive, None, set(trace))['binder_dependent_definitions']['count'])
 
     def test_guardrails_rejects_missing_kernel_source(self):
         self.write_guardrail_sources(self.out)

@@ -31,7 +31,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "f4ab1f7764a7f370674f4bc87f027ee9120c549caed139b3a3b9a98b2c19a9b5",
+    "e05c174f59d7b3cdf4d61507407bd218d416c871bde70c933c49fb30fb49f459",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -296,6 +296,9 @@ fn sacrificed_mana_receipt() -> String {
                         "creatures_entered": 1,
                         "nonlands_entered": 1,
                         "tokens_created": 1,
+                        "life_gains": 1,
+                        "life_gained": Quantity::from(2),
+                        "cycles": 1,
                     }] }),
                 );
                 true
@@ -1397,6 +1400,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(library_entry_shapes())
         .chain(kernel_choice_shapes())
         .chain(intervening_comparison_shapes())
+        .chain([settled_action_shapes()])
         .chain([{
             let mut sample: Value =
                 serde_json::from_str(&mid_resolution().snapshot().unwrap()).unwrap();
@@ -1451,6 +1455,74 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         SNAPSHOT_PIN,
         &shape_digest(&samples),
     );
+}
+
+/// The bounded resolving outcome and detailed trace carry the same typed
+/// event receipts. Sample their shape without inventing a valid replay.
+fn settled_action_shapes() -> String {
+    let game = mid_resolution();
+    let object = Driver::object(&game, 0);
+    let player = PlayerId(0);
+    let hand = Zone::Hand { owner: player };
+    let graveyard = Zone::Graveyard { owner: player };
+    let life = EventOutcome::LifeChanged {
+        change: LifeChange {
+            player,
+            previous: 40.into(),
+            current: 42.into(),
+            source: None,
+        },
+    };
+    let discard = EventOutcome::ZoneAction {
+        action: ZoneAction::Discard {
+            player,
+            cycled: true,
+        },
+        movements: vec![MoveOutcome {
+            previous: object,
+            successor: ObjectId {
+                incarnation: object.incarnation + 1,
+                ..object
+            },
+            from: hand,
+            destination: graveyard,
+        }],
+    };
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    sample["trace"]["events"] = serde_json::json!([
+        Event::Committed {
+            proposed: ProposedEvent::GainLife {
+                player,
+                amount: 2.into()
+            },
+            actual: life.clone()
+        },
+        Event::Committed {
+            proposed: ProposedEvent::DiscardCard { object, player },
+            actual: discard.clone()
+        },
+        Event::Committed {
+            proposed: ProposedEvent::Untap { object },
+            actual: EventOutcome::TapStatus {
+                object,
+                tapped: false
+            }
+        },
+        Event::Committed {
+            proposed: ProposedEvent::DestroyPermanent { object },
+            actual: EventOutcome::DestructionPrevented {
+                object,
+                replacement: Some(EffectId(1)),
+            },
+        },
+    ]);
+    sample["state"]["frames"][0]["frame"]["outcomes"] = serde_json::json!([
+        InstructionOutcome::Life { actual: Some(life) },
+        InstructionOutcome::Effect {
+            actual: Some(discard)
+        },
+    ]);
+    serde_json::to_string(&sample).unwrap()
 }
 
 /// Fingerprint a saved block decision in the captured search wire shape.

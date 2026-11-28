@@ -115,10 +115,10 @@ fn commander_noncombat_damage_and_life_changes_never_write_combat_history() {
                 if *previous == 40.into() && *current == 37.into()) && commander_damage.is_empty())
     );
     assert!(
-        matches!(receipt.result(&[1]),Some(EventOutcome::LifeLost {previous,current,..}) if *previous==37.into() && *current==33.into())
+        matches!(receipt.result(&[1]),Some(EventOutcome::LifeChanged { change: LifeChange { previous,current, .. } }) if *previous==37.into() && *current==33.into())
     );
     assert!(
-        matches!(receipt.result(&[2]),Some(EventOutcome::LifeGained {previous,current,..}) if *previous==33.into() && *current==37.into())
+        matches!(receipt.result(&[2]),Some(EventOutcome::LifeChanged { change: LifeChange { previous,current, .. } }) if *previous==33.into() && *current==37.into())
     );
     assert_eq!(g.state.rules.commanders, ledger);
 }
@@ -151,10 +151,10 @@ fn ordered_life_events_measure_zero_then_recover_before_state_based_actions() {
         Quantity::zero()
     );
     assert!(
-        matches!(receipt.result(&[0]),Some(EventOutcome::LifeLost {current,..}) if *current==Quantity::zero())
+        matches!(receipt.result(&[0]),Some(EventOutcome::LifeChanged { change: LifeChange { current, .. } }) if *current==Quantity::zero())
     );
     assert!(
-        matches!(receipt.result(&[1]),Some(EventOutcome::LifeGained {previous,current,..}) if *previous==Quantity::zero() && *current==4.into())
+        matches!(receipt.result(&[1]),Some(EventOutcome::LifeChanged { change: LifeChange { previous,current, .. } }) if *previous==Quantity::zero() && *current==4.into())
     );
     assert_eq!(g.state.rules.players[0].life, 4.into());
     assert!(g.is_live(PlayerId(0)));

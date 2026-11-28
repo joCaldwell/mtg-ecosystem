@@ -2031,8 +2031,29 @@ impl RulesTxn {
     ) -> Result<(), String> {
         // A procedure outside a batch (setup) records no lineage.
         self.quantity_log.clear();
-        let actual =
+        let mut actual =
             self.apply_occurrence_with_entry_state(proposed, Some(&before), authority, common)?;
+        // CR 702.29a, d, f: cycling (including typecycling) is a discard
+        // paying the discarded card's own cycling cost.
+        if let (
+            EventOutcome::ZoneAction {
+                action: ZoneAction::Discard { cycled, .. },
+                movements,
+            },
+            BatchCause::AbilityActivation {
+                source, ability, ..
+            },
+        ) = (&mut actual, cause)
+            && movements
+                .first()
+                .is_some_and(|movement| movement.previous == *source)
+        {
+            *cycled = prior
+                .copiable_definition(*source)?
+                .activated
+                .get(*ability as usize)
+                .is_some_and(hand_discard_activation);
+        }
         let quantities = std::mem::take(&mut self.quantity_log);
         let id = OccurrenceId {
             batch,
@@ -2603,7 +2624,10 @@ impl RulesTxn {
                 // CR 702.12b, 701.8b, 614.17c: a forbidden destruction
                 // never reaches Move or its death-to-exile replacement.
                 if self.destruction_is_prevented(*object, before)? {
-                    return Ok(EventOutcome::DestructionPrevented { object: *object });
+                    return Ok(EventOutcome::DestructionPrevented {
+                        object: *object,
+                        replacement: None,
+                    });
                 }
                 if let Some(actual) = self.replace_destruction(*object, shields, before)? {
                     return Ok(actual);
@@ -2626,7 +2650,10 @@ impl RulesTxn {
                 // CR 702.12b, 701.8b, 614.17c: a forbidden destruction
                 // never reaches Move or its death-to-exile replacement.
                 if self.destruction_is_prevented(*object, before)? {
-                    return Ok(EventOutcome::DestructionPrevented { object: *object });
+                    return Ok(EventOutcome::DestructionPrevented {
+                        object: *object,
+                        replacement: None,
+                    });
                 }
                 if let Some(actual) = self.replace_destruction(*object, shields, before)? {
                     return Ok(actual);
@@ -2802,20 +2829,16 @@ impl RulesTxn {
                 let previous = life.clone();
                 if matches!(proposed, ProposedEvent::GainLife { .. }) {
                     life.add(amount);
-                    EventOutcome::LifeGained {
-                        player: *player,
-                        amount: amount.clone(),
-                        previous,
-                        current: life.clone(),
-                    }
                 } else {
                     life.subtract(amount);
-                    EventOutcome::LifeLost {
+                }
+                EventOutcome::LifeChanged {
+                    change: LifeChange {
                         player: *player,
-                        amount: amount.clone(),
                         previous,
                         current: life.clone(),
-                    }
+                        source: None,
+                    },
                 }
             }
             ProposedEvent::CounterStackObject { target, .. } => {
@@ -2923,9 +2946,9 @@ impl RulesTxn {
                 else {
                     return Err("missing sacrifice movement".into());
                 };
-                EventOutcome::Sacrificed {
-                    player: *player,
-                    movement,
+                EventOutcome::ZoneAction {
+                    action: ZoneAction::Sacrifice { player: *player },
+                    movements: vec![movement],
                 }
             }
             ProposedEvent::DiscardCard { object, player } => {
@@ -2945,9 +2968,12 @@ impl RulesTxn {
                 else {
                     return Err("missing discard movement".into());
                 };
-                EventOutcome::CardDiscarded {
-                    player: *player,
-                    movement,
+                EventOutcome::ZoneAction {
+                    action: ZoneAction::Discard {
+                        player: *player,
+                        cycled: false,
+                    },
+                    movements: vec![movement],
                 }
             }
 
@@ -3205,7 +3231,10 @@ impl RulesTxn {
                     .ok_or("missing untap object")?
                     .tapped = false;
                 self.mark_chosen_cost_untapped(*object);
-                EventOutcome::Untapped { object: *object }
+                EventOutcome::TapStatus {
+                    object: *object,
+                    tapped: false,
+                }
             }
             ProposedEvent::ClearMana { player } => {
                 if !self.is_live(*player) {
@@ -3391,7 +3420,10 @@ impl RulesTxn {
                     .get_mut(&object.card)
                     .ok_or("missing tap object")?
                     .tapped = true;
-                EventOutcome::Tapped { object: *object }
+                EventOutcome::TapStatus {
+                    object: *object,
+                    tapped: true,
+                }
             }
             ProposedEvent::AddMana {
                 player,

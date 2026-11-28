@@ -1,11 +1,13 @@
 //! Canonical actuals (E1): one typed record per member of each rules
 //! occurrence, written once at publication and read by history, trigger
-//! matching, delayed watchers and mana reversal. Creation, battlefield entry
-//! zone movement and counters are migrated. The remaining
-//! families keep their `EventOutcome` boundaries until E3.
+//! matching, delayed watchers and mana reversal. It records creation,
+//! battlefield entry, movement, counters, discard (including cycling),
+//! sacrifice, mill, life changes and tap status. Draws and the specialist
+//! damage transaction retain their receipt authorities.
 //! The runtime invariants in `docs/game-engine-mechanics.md` own the
-//! contract. CR 111.1-2, 111.13, 400.7, 603.2c, 603.6a, 603.10a, 700.4,
-//! 733.1: <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
+//! contract. CR 111.1-2, 111.13, 119.2–10, 400.7, 508.1f, 603.2c, 603.6a,
+//! 603.10a, 700.4, 701.9, 701.17, 701.21, 701.26, 702.29, 733.1:
+//! <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
 use super::*;
 use mtg_contracts::kir::CounterKind;
 use tokens::TokenTemplate;
@@ -33,6 +35,10 @@ pub enum FacetKind {
     Created,
     Entered,
     Counters,
+    Life,
+    TapStatus,
+    ZoneAction,
+    Mill,
 }
 
 /// One facet of one event; it resolves against the published actuals, with
@@ -100,6 +106,8 @@ pub struct Lineage {
     pub proposal: OccurrenceId,
     pub original: Box<ProposedEvent>,
     pub applied: Vec<ReplacementKey>,
+    /// A resolved replacement effect, such as a consumed regeneration shield.
+    pub resolved_effect: Option<EffectId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,6 +165,39 @@ impl CounterChange {
     }
 }
 
+/// A settled life change. Damage and lifelink retain their cause on the
+/// containing member, and each lifelink source produces its own gain.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LifeChange {
+    pub player: PlayerId,
+    pub previous: Quantity,
+    pub current: Quantity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<ObjectId>,
+}
+
+/// The action that caused a movement (CR 701.9, 701.17, 701.21, 702.29).
+/// A cycle is one discard with an additional predicate on that same member.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ZoneAction {
+    Discard { player: PlayerId, cycled: bool },
+    Sacrifice { player: PlayerId },
+    Mill { player: PlayerId },
+}
+impl LifeChange {
+    pub fn amount(&self) -> Quantity {
+        let (mut greater, lesser) = if self.current > self.previous {
+            (self.current.clone(), &self.previous)
+        } else {
+            (self.previous.clone(), &self.current)
+        };
+        greater.subtract(lesser);
+        greater
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Facet {
     /// A zone change. `prior` retains the complete row of a permanent that
@@ -187,6 +228,16 @@ pub enum Facet {
         face: CardFace,
     },
     Counters(CounterChange),
+    Life(LifeChange),
+    TapStatus {
+        object: ObjectId,
+        tapped: bool,
+    },
+    ZoneAction(ZoneAction),
+    Mill {
+        player: PlayerId,
+        count: usize,
+    },
 }
 impl Facet {
     pub fn kind(&self) -> FacetKind {
@@ -195,6 +246,10 @@ impl Facet {
             Self::Created { .. } => FacetKind::Created,
             Self::Entered { .. } => FacetKind::Entered,
             Self::Counters(_) => FacetKind::Counters,
+            Self::Life(_) => FacetKind::Life,
+            Self::TapStatus { .. } => FacetKind::TapStatus,
+            Self::ZoneAction(_) => FacetKind::ZoneAction,
+            Self::Mill { .. } => FacetKind::Mill,
         }
     }
 }
@@ -230,10 +285,9 @@ impl Actual {
     /// CR 614.16: an effect root, or any applied replacement.
     pub fn produced_by_effect(&self) -> bool {
         self.origin.root == Root::Effect
-            || self
-                .lineage
-                .as_ref()
-                .is_some_and(|lineage| !lineage.applied.is_empty())
+            || self.lineage.as_ref().is_some_and(|lineage| {
+                !lineage.applied.is_empty() || lineage.resolved_effect.is_some()
+            })
     }
     /// The entered incarnation, when this member entered the battlefield.
     pub fn entrant(&self) -> Option<ObjectId> {
@@ -307,6 +361,12 @@ pub struct SeatDelta {
     pub nonlands_entered: u32,
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     pub tokens_created: u32,
+    #[serde(default, skip_serializing_if = "state::is_zero_count")]
+    pub life_gains: u32,
+    #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
+    pub life_gained: Quantity,
+    #[serde(default, skip_serializing_if = "state::is_zero_count")]
+    pub cycles: u32,
 }
 impl SeatDelta {
     fn new(seat: PlayerId) -> Self {
@@ -318,6 +378,9 @@ impl SeatDelta {
             creatures_entered: 0,
             nonlands_entered: 0,
             tokens_created: 0,
+            life_gains: 0,
+            life_gained: Quantity::zero(),
+            cycles: 0,
         }
     }
     fn is_empty(&self) -> bool {
@@ -367,9 +430,12 @@ impl LedgerDelta {
                 (&mut into.creatures_entered, row.creatures_entered),
                 (&mut into.nonlands_entered, row.nonlands_entered),
                 (&mut into.tokens_created, row.tokens_created),
+                (&mut into.life_gains, row.life_gains),
+                (&mut into.cycles, row.cycles),
             ] {
                 *a = a.checked_add(b).ok_or("turn history count limit")?;
             }
+            into.life_gained.add(&row.life_gained);
         }
         Ok(())
     }
@@ -387,6 +453,15 @@ impl LedgerDelta {
                 .tokens_created
                 .checked_add(row.tokens_created)
                 .ok_or("token history count limit")?;
+            h.life_gains = h
+                .life_gains
+                .checked_add(row.life_gains)
+                .ok_or("turn history count limit")?;
+            h.life_gained.add(&row.life_gained);
+            h.cycles = h
+                .cycles
+                .checked_add(row.cycles)
+                .ok_or("turn history count limit")?;
         }
         Ok(())
     }
@@ -402,6 +477,9 @@ impl LedgerDelta {
             h.creatures_entered.subtract(&q(row.creatures_entered));
             h.nonlands_entered.subtract(&q(row.nonlands_entered));
             h.tokens_created -= row.tokens_created;
+            h.life_gains -= row.life_gains;
+            h.life_gained.subtract(&row.life_gained);
+            h.cycles -= row.cycles;
         }
         Ok(())
     }
@@ -422,6 +500,11 @@ impl LedgerDelta {
                 || !le(row.creatures_entered, &h.creatures_entered)
                 || !le(row.nonlands_entered, &h.nonlands_entered)
                 || row.tokens_created > h.tokens_created
+                || row.life_gains > h.life_gains
+                || row.life_gained > h.life_gained
+                || row.life_gained < q(row.life_gains)
+                || (row.life_gains == 0) != (row.life_gained == Quantity::zero())
+                || row.cycles > h.cycles
             {
                 return Err("invalid ledger delta".into());
             }
@@ -514,12 +597,10 @@ fn movements(actual: &EventOutcome) -> Vec<&MoveOutcome> {
     match actual {
         EventOutcome::EnteredAttached { movement, .. }
         | EventOutcome::Moved { movement }
-        | EventOutcome::Sacrificed { movement, .. }
-        | EventOutcome::CardDiscarded { movement, .. }
         | EventOutcome::StateBasedMoved { movement, .. }
         | EventOutcome::LibraryTopMoved { movement, .. } => vec![movement],
         EventOutcome::StackObjectCountered { movement, .. } => movement.iter().collect(),
-        EventOutcome::Milled { movements, .. } | EventOutcome::Surveilled { movements, .. } => {
+        EventOutcome::ZoneAction { movements, .. } | EventOutcome::Surveilled { movements, .. } => {
             movements.iter().collect()
         }
         _ => vec![],
@@ -807,14 +888,8 @@ impl RulesTxn {
                 }
             }
         }
-        let group = group.cloned().or_else(|| {
-            (!occurrence.counter_changes.is_empty()
-                && members.len() + occurrence.counter_changes.len() > 1)
-                .then(|| GroupId {
-                    batch: occurrence.id.batch,
-                    path: occurrence.id.path.clone(),
-                })
-        });
+        let counter_group = !occurrence.counter_changes.is_empty()
+            && members.len() + occurrence.counter_changes.len() > 1;
         members.extend(
             occurrence
                 .counter_changes
@@ -822,6 +897,86 @@ impl RulesTxn {
                 .cloned()
                 .map(|change| vec![Facet::Counters(change)]),
         );
+        let existing_members = members.len();
+        match &occurrence.actual {
+            EventOutcome::ZoneAction { action, .. } => match action {
+                ZoneAction::Discard { .. } | ZoneAction::Sacrifice { .. } => {
+                    let [member] = members.as_mut_slice() else {
+                        return Err("single-card zone action must move one card".into());
+                    };
+                    member.push(Facet::ZoneAction(*action));
+                }
+                ZoneAction::Mill { player } => {
+                    members.push(vec![Facet::Mill {
+                        player: *player,
+                        count: members.len(),
+                    }]);
+                }
+            },
+            EventOutcome::TapStatus { object, tapped } => {
+                members.push(vec![Facet::TapStatus {
+                    object: *object,
+                    tapped: *tapped,
+                }]);
+            }
+            EventOutcome::DestructionPrevented {
+                object,
+                replacement: Some(_),
+            } if !before.current(*object)?.tapped && self.current(*object)?.tapped => {
+                members.push(vec![Facet::TapStatus {
+                    object: *object,
+                    tapped: true,
+                }]);
+            }
+            EventOutcome::AttackersDeclared { attacks } => {
+                for (object, _, _) in attacks {
+                    if !before.current(*object)?.tapped && self.current(*object)?.tapped {
+                        members.push(vec![Facet::TapStatus {
+                            object: *object,
+                            tapped: true,
+                        }]);
+                    }
+                }
+            }
+            EventOutcome::LifeChanged { change } => {
+                members.push(vec![Facet::Life(change.clone())]);
+            }
+            EventOutcome::DamageCommitted {
+                results,
+                life_gains,
+                ..
+            } => {
+                for result in results {
+                    if let DamageRecipient::Player { player } = result.recipient
+                        && result.previous != result.current
+                    {
+                        members.push(vec![Facet::Life(LifeChange {
+                            player,
+                            previous: result.previous.clone(),
+                            current: result.current.clone(),
+                            source: None,
+                        })]);
+                    }
+                }
+                for gain in life_gains {
+                    members.push(vec![Facet::Life(LifeChange {
+                        player: gain.player,
+                        previous: gain.previous.clone(),
+                        current: gain.current.clone(),
+                        source: Some(gain.source),
+                    })]);
+                }
+            }
+            _ => {}
+        }
+        let group = group.cloned().or_else(|| {
+            (counter_group || (existing_members != members.len() && members.len() > 1)).then(|| {
+                GroupId {
+                    batch: occurrence.id.batch,
+                    path: occurrence.id.path.clone(),
+                }
+            })
+        });
         members
             .into_iter()
             .enumerate()
@@ -848,6 +1003,18 @@ impl RulesTxn {
         occurrence: &OccurrenceResult,
         facets: &[Facet],
     ) -> Result<Option<Lineage>, String> {
+        if let EventOutcome::DestructionPrevented {
+            replacement: Some(effect),
+            ..
+        } = &occurrence.actual
+        {
+            return Ok(Some(Lineage {
+                proposal: occurrence.id.clone(),
+                original: Box::new(occurrence.proposed.clone()),
+                applied: vec![],
+                resolved_effect: Some(*effect),
+            }));
+        }
         let application = facets.iter().find_map(|facet| match facet {
             Facet::Created { .. } => occurrence.quantities.iter().find(|q| q.holder.is_none()),
             Facet::Counters(change) => {
@@ -874,6 +1041,7 @@ impl RulesTxn {
             proposal: occurrence.id.clone(),
             original: Box::new(occurrence.proposed.clone()),
             applied: application.applied.clone(),
+            resolved_effect: None,
         }))
     }
 
@@ -914,6 +1082,20 @@ impl RulesTxn {
             }
             if let Some(Facet::Created { creator, .. }) = actual.facet(FacetKind::Created) {
                 LedgerDelta::count(&mut delta.seat(*creator).tokens_created)?;
+            }
+            if let Some(Facet::Life(change)) = actual.facet(FacetKind::Life)
+                && change.current > change.previous
+            {
+                let row = delta.seat(change.player);
+                LedgerDelta::count(&mut row.life_gains)?;
+                row.life_gained.add(&change.amount());
+            }
+            if let Some(Facet::ZoneAction(ZoneAction::Discard {
+                player,
+                cycled: true,
+            })) = actual.facet(FacetKind::ZoneAction)
+            {
+                LedgerDelta::count(&mut delta.seat(*player).cycles)?;
             }
         }
         delta.seats.retain(|row| !row.is_empty());
@@ -957,7 +1139,14 @@ impl RulesTxn {
         if !delta.is_empty() {
             delta.apply(&mut self.rules_mut().cast_history)?;
         }
-        self.record_unmigrated_history(occurrences)?;
+        for member in actuals.iter().flatten() {
+            if let Some(Facet::Mill { player, count }) = member.facet(FacetKind::Mill) {
+                self.remember_library_action(
+                    *player,
+                    OwnKnowledgeAction::Milled { count: *count },
+                )?;
+            }
+        }
         // 3. CR 110.2, 800.4a: control follows the committed group.
         if reconcile {
             self.reconcile_controllers()?;

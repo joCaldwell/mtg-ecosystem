@@ -85,6 +85,8 @@ The signed analysis, with every derivation and selector, is `generated/architect
 
 ## Carried forward from the first audits
 
+- **E3 first cut.** Discard/cycle, sacrifice, mill, life changes and tap/untap publish canonical facets through one history boundary. Draw sequencing and replacement, life-gain and zone replacement generalization, and specialist damage retirement remain open.
+
 Specific targets from the first engine audits, each assigned to the stage that owns it. Paths are under `packages/game-engine/crates/`.
 
 - **Guardrail for every stage.** Apply the end-state restriction on new mechanic-named variants. Each sweep reports every end-state legacy count, and each stage exit must reduce the outstanding counts from its entry until they reach zero. Each new general construct needs at least two unrelated frozen-source cards and one cross-system interaction witness. Myriad is the cautionary case: about 22 production files and roughly 18 core/contracts files in #286.

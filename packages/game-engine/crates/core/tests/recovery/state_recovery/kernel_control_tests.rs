@@ -314,8 +314,9 @@ fn a_nested_verb_keeps_its_own_player_choice_and_returns_to_the_sequence() {
         };
         assert!(matches!(outcomes.as_slice(), [
             InstructionOutcome::Sacrificed { player: p, movement: Some(movement) },
-            InstructionOutcome::Life { actual: Some(EventOutcome::LifeGained { player: PlayerId(0), amount, .. }) }
-        ] if *p == player && movement.previous == candidates[0] && *amount == Quantity::from(2)));
+            InstructionOutcome::Life { actual: Some(EventOutcome::LifeChanged { change }) }
+        ] if *p == player && movement.previous == candidates[0]
+            && change.player == PlayerId(0) && change.amount() == Quantity::from(2)));
         g.validate_state().unwrap();
         let roundtrip = Game::restore(prepared.clone(), &g.snapshot().unwrap()).unwrap();
         assert_eq!(roundtrip.state_digest().unwrap(), g.state_digest().unwrap());

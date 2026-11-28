@@ -184,8 +184,8 @@ pub mod events;
 pub mod trace;
 pub use actuals::{
     Actual, ActualJournal, ActualRef, CostOf, CounterChange, CounterHolder, Destination, EventId,
-    Facet, FacetKind, GroupId, LedgerDelta, Lineage, MoveKind, Origin, ReplacementKey, Root,
-    SeatDelta, StepRef,
+    Facet, FacetKind, GroupId, LedgerDelta, LifeChange, Lineage, MoveKind, Origin, ReplacementKey,
+    Root, SeatDelta, StepRef, ZoneAction,
 };
 pub use events::*;
 pub use trace::*;

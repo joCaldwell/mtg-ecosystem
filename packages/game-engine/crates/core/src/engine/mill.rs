@@ -54,7 +54,9 @@ impl RulesTxn {
             return Err("invalid mill prefix".into());
         }
         let movements = self.move_library_cards_to_graveyard(player, cards, before, replacement)?;
-        self.remember_mill(player, movements.len())?;
-        Ok(EventOutcome::Milled { player, movements })
+        Ok(EventOutcome::ZoneAction {
+            action: ZoneAction::Mill { player },
+            movements,
+        })
     }
 }
