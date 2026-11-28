@@ -233,8 +233,8 @@ source on the resolving stack object. Under `contracts/src/kir/`, `refs.rs`
 defines the closed reference vocabulary, `PlayerExpr`/`SetExpr`/`Amount` build
 operands from references and `pred.rs` atoms, `verbs.rs` defines one game action
 per `Verb`, and `nodes.rs` composes them (`Do`, `Seq`, `If`, `Optional`,
-`ForEach`, `Choose`, `ChooseObject`, `TapTargets`, `RemoveTargets`,
-`UnlessPays`, `IfPays`, `Delayed`, `Reflexive`).
+`ForEach`, `Choose`, `ChooseSubjects`, `UnlessPays`, `IfPays`, `Delayed`,
+`Reflexive`).
 
 `kir::check(node, env)` is the one admission decision. It proves each
 reference is in scope and has the required sort, rejects a filtered count of a

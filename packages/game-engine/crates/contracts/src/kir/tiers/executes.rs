@@ -417,16 +417,20 @@ fn batch_group_verb(verb: &Verb, count: usize) -> bool {
     )
 }
 
-/// Every reference to the occurrence acts on its set. A preceding move can
-/// supply its result to later steps. A resolution payment may guard a batch
-/// when its payer and payment do not read targets.
+/// One verb consumes the occurrence as a set. Later steps can read its
+/// result. A resolution payment can guard the batch when it reads no targets.
 fn batch_group_node(node: &kir::Node, count: usize) -> bool {
-    if kir::target_slots(node).is_empty() {
-        return true;
-    }
     match node {
         kir::Node::Do(verb) => batch_group_verb(verb, count),
-        kir::Node::Seq(nodes) => nodes.iter().all(|child| batch_group_node(child, count)),
+        kir::Node::Seq(nodes) => {
+            let mut consumers = nodes
+                .iter()
+                .filter(|child| !kir::target_slots(child).is_empty());
+            consumers
+                .next()
+                .is_some_and(|child| batch_group_node(child, count))
+                && consumers.next().is_none()
+        }
         kir::Node::IfPays {
             payer,
             payment: kir::Payment::Sacrifice { .. },
@@ -2537,6 +2541,21 @@ mod tests {
         let p = program(vec![batch.clone()], creatures.clone());
         assert_eq!(p.target_group(), Some(2));
         super::program(&p, Context::Spell, None, false).unwrap();
+        let mut reused = p;
+        reused.instructions = vec![Instruction::Kernel {
+            node: kir::Node::Seq(vec![
+                kir::Node::Do(batch.verb().unwrap().clone()),
+                kir::Node::Do(Verb::Tap {
+                    what: kir::SetExpr::Targets { slots: vec![0, 1] },
+                }),
+            ]),
+            source_block: 0,
+        }];
+        assert!(
+            super::program(&reused, Context::Spell, None, false)
+                .unwrap_err()
+                .contains("group_requires_batch_or_order_free_leaves")
+        );
         let destroy = |slot| Verb::Destroy {
             what: kir::SetExpr::target(slot),
             regeneration_forbidden: false,
