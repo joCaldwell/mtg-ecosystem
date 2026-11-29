@@ -2604,6 +2604,18 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
             {
                 return Err(no("spans:sentences"));
             }
+            // CR 602.5: an activated ability's "Activate only ..." sentence
+            // prints its restriction field, as the final sentence, exactly
+            // when the field is present.
+            if kind == "activated" {
+                let restricted = !matches!(ability.get("restriction"), None | Some(Node::Null));
+                let printed = |(a, b): &(usize, usize)| body[*a..*b].starts_with("Activate ");
+                if limits.iter().filter(|limit| printed(limit)).count() != usize::from(restricted)
+                    || (restricted && !limits.last().is_some_and(printed))
+                {
+                    return Err(no("spans:restriction"));
+                }
+            }
             let mut clauses: Vec<(usize, usize, Vec<String>)> = kept[..n]
                 .iter()
                 .enumerate()
