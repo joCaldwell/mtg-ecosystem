@@ -815,7 +815,30 @@ impl Resolution {
             .get(index)
             .ok_or_else(|| invalid("resolution", "missing block"))?;
         let kind = BlockKind::of(ability);
+        let of = format!("{path}/of");
         Ok(block.refs.iter().find_map(|entry| match entry {
+            // CR 608.2h: "its controller" the account evaluates, whose
+            // object is one of the block's announced targets.
+            RefEntry::Evaluated(e)
+                if e.path == path
+                    && e.scope.is_none()
+                    && ability.pointer(path).and_then(|who| who.get("player"))
+                        == Some(&Value::from("controller")) =>
+            {
+                block.refs.iter().find_map(|entry| match entry {
+                    RefEntry::Ref(r) if r.path == of && r.scope.is_none() => match &*r.r#ref {
+                        ResolvedRef::Target(t) => {
+                            u32::try_from(t.slot)
+                                .ok()
+                                .map(|slot| kir::PlayerExpr::ControllerOf {
+                                    object: kir::Ref::Target { slot },
+                                })
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+            }
             RefEntry::Ref(r) if r.path == path && r.scope.is_none() => match &*r.r#ref {
                 ResolvedRef::Controller(c) if Some(c.role) == kind.controller() => {
                     Some(kir::PlayerExpr::you(context))

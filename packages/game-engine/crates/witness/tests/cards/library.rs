@@ -413,22 +413,102 @@ fn fetch_lands_find_their_lands_after_sacrificing_themselves() {
 }
 
 /// Path to Exile: "Exile target creature. Its controller may search their
-/// library ..." The exiled creature's controller is a player the control
-/// composer cannot bind, so the card rejects whole at `compose.control`.
+/// library for a basic land card, put that card onto the battlefield
+/// tapped, then shuffle." The exiled creature's last-known controller makes
+/// the choice and searches their own library (CR 608.2d, 608.2h).
 #[test]
-fn path_to_exile_rejects_its_unbound_controller() {
-    path_to_exile_rejected();
+fn path_to_exile_offers_the_exiled_creatures_controller_a_basic_land() {
+    for accept in [true, false] {
+        let prepared = board(&[PATH_TO_EXILE])
+            .permanent_or_hand("Path to Exile", 0, 0, true)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .library_card("Forest", 0)
+            .library_card("Grizzly Bears", 1)
+            .library_card("Swamp", 1)
+            .prepare();
+        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+        let target = Driver::object(&g, 2);
+        Driver::cast(&mut g, CardId(0));
+        Driver::pick_object(&mut g, target);
+        Driver::pay(&mut g, &[1]);
+        optional(&mut g, 1, accept);
+        if accept {
+            private_to(&mut g, 1, 2);
+            let mut forged: serde_json::Value =
+                serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+            let frames = &forged["state"]["frames"];
+            let link = forged["state"]["frame"]["frame"]["procedure"]
+                .as_u64()
+                .unwrap() as usize;
+            assert_eq!(frames[link]["task"]["stage"]["stage"], "await_procedure");
+            forged["state"]["frames"][link]["task"]["path"] = serde_json::json!([255]);
+            assert!(Game::restore(g.prepared.as_ref().clone(), &forged.to_string()).is_err());
+            let swamp = Driver::object(&g, 5);
+            answer(&mut g, 1, Reason::SearchLibrary, &[swamp]);
+        }
+        settle(&mut g);
+        assert_eq!(g.state.rules.objects[&target.card].zone, Zone::Exile);
+        let swamp = g.current(Driver::object(&g, 5)).unwrap().clone();
+        if accept {
+            assert_eq!(swamp.zone, Zone::Battlefield);
+            assert!(swamp.tapped);
+            assert_eq!(swamp.controller, PlayerId(1));
+        } else {
+            assert_eq!(swamp.zone, Zone::Library { owner: PlayerId(1) });
+        }
+        assert_eq!(shuffles(&g, 1), u64::from(accept));
+        assert_eq!(shuffles(&g, 0), 0);
+    }
 }
 
-/// Path to Exile compiles to the located `compose.control` rejection.
-#[track_caller]
-fn path_to_exile_rejected() {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, PATH_TO_EXILE);
-    assert!(
-        matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason }
-            if path == "compose.control" && reason == "unbound_player"),
-        "{result:?}"
+/// CR 800.4a: when the exiled creature's controller leaves the game while
+/// their choice waits, the choice is withdrawn and nothing is searched.
+#[test]
+fn path_to_exile_choice_is_withdrawn_when_its_chooser_concedes() {
+    let prepared = board(&[PATH_TO_EXILE])
+        .seats(3)
+        .permanent_or_hand("Path to Exile", 0, 0, true)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .library_card("Swamp", 1)
+        .library_card("Forest", 2)
+        .prepare();
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    let target = Driver::object(&g, 2);
+    Driver::cast(&mut g, CardId(0));
+    Driver::pick_object(&mut g, target);
+    Driver::pay(&mut g, &[1]);
+    let d = next_choice(&mut g);
+    assert_eq!(
+        (d.player, &d.reason),
+        (PlayerId(1), &Reason::OptionalEffect)
     );
+    g.concede(PlayerId(1)).unwrap();
+    settle(&mut g);
+    assert!(!g.is_live(PlayerId(1)));
+    assert_eq!(shuffles(&g, 1), 0);
+
+    // Conceding during the search itself skips it as well.
+    let prepared = board(&[PATH_TO_EXILE])
+        .seats(3)
+        .permanent_or_hand("Path to Exile", 0, 0, true)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .library_card("Swamp", 1)
+        .library_card("Forest", 2)
+        .prepare();
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    Driver::cast(&mut g, CardId(0));
+    let target = Driver::object(&g, 2);
+    Driver::pick_object(&mut g, target);
+    Driver::pay(&mut g, &[1]);
+    optional(&mut g, 1, true);
+    let d = next_choice(&mut g);
+    assert_eq!(d.reason, Reason::SearchLibrary);
+    g.concede(PlayerId(1)).unwrap();
+    settle(&mut g);
+    assert_eq!(shuffles(&g, 1), 0);
 }
 
 /// CR 701.22a: the paid cast trigger partitions the controller's library.
@@ -1225,12 +1305,46 @@ fn looks_at_an_empty_library_are_still_events() {
     }
 }
 
-/// `validate_state` rejects a saved search table whose unselected
-/// candidates changed and a seeded board without its randomness. Its
-/// departed-searcher card, Path to Exile, rejects at its unbound controller.
+/// `validate_state` rejects a departed chooser's choice of another verb, a
+/// saved search table whose unselected candidates changed, and a seeded
+/// board without its randomness.
 #[test]
 fn library_state_rejects_forged_choices_and_lost_randomness() {
-    path_to_exile_rejected();
+    // A departed searcher's choice must still be the search's own variant.
+    let prepared = board(&[PATH_TO_EXILE])
+        .seats(3)
+        .permanent_or_hand("Path to Exile", 0, 0, true)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .library_card("Swamp", 1)
+        .library_card("Forest", 2)
+        .prepare();
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    Driver::cast(&mut g, CardId(0));
+    let target = Driver::object(&g, 2);
+    Driver::pick_object(&mut g, target);
+    Driver::pay(&mut g, &[1]);
+    optional(&mut g, 1, true);
+    assert_eq!(next_choice(&mut g).reason, Reason::SearchLibrary);
+    g.concede(PlayerId(1)).unwrap();
+    let Frame::ResolutionChoice { choice, .. } = &g.state.rules.frame else {
+        panic!("{:?}", g.state.rules.frame)
+    };
+    let ResolutionChoice::Search { source_block, .. } = choice.clone() else {
+        panic!("{choice:?}")
+    };
+    let surveil = ResolutionChoice::PartitionLibraryTop {
+        player: PlayerId(1),
+        looked: vec![Driver::object(&g, 3)],
+        selected: None,
+        top: None,
+        source_block,
+    };
+    // Queued concession, then after the departure itself.
+    forged_choice_rejected(&mut g, &surveil, "queued forged choice variant");
+    through_departure(&mut g, 1);
+    forged_choice_rejected(&mut g, &surveil, "departed forged choice variant");
+
     // A saved search answer keeps its whole offered table.
     let prepared = board(&[RAMPANT_GROWTH])
         .permanent_or_hand("Rampant Growth", 0, 0, true)
