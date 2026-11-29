@@ -106,6 +106,8 @@ fn target_references_need_an_announced_slot_of_the_right_kind() {
 
 #[test]
 fn grouped_trigger_proof_reads_event_subjects_in_nested_programs() {
+    use crate::{Instruction, ManaCost, SpellProgram, SpellTiming};
+
     let program = |node| {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
