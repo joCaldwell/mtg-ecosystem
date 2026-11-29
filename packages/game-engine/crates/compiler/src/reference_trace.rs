@@ -37,49 +37,9 @@ pub enum Resolved {
     },
 }
 
-/// One whole-card library-search decision: its family and every selection it
-/// made, each at its block-relative AST path.
-#[derive(Serialize)]
-pub(crate) struct SourceChoice {
-    pub family: &'static str,
-    pub face: usize,
-    pub block: usize,
-    pub selections: Vec<SourceSelection>,
-}
-
-#[derive(Serialize)]
-pub(crate) struct SourceSelection {
-    pub path: String,
-    #[serde(flatten)]
-    pub selection: Selection,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub(crate) enum Selection {
-    /// CR 109.5.
-    SpellController,
-    Activator,
-    TriggerController,
-    /// CR 201.5: the current ability's source.
-    Source,
-    /// CR 601.2h, 602.2b, 701.21a: the permanent chosen for the cost.
-    ActivationSacrifice,
-    /// CR 701.23a–b: the subset chosen from the searcher's own library.
-    SearchGroup {
-        expression: serde_json::Value,
-    },
-    /// CR 608.2c, 701.23e: the cards found by the earlier search.
-    SearchResult {
-        step: String,
-        expression: serde_json::Value,
-    },
-}
-
 #[derive(Default)]
 pub(crate) struct Trace {
     pub bound: Vec<Bound>,
-    pub source: Vec<SourceChoice>,
     /// The account Rust proved from the printed card, for witnesses that
     /// pin it.
     pub proved_account: Option<serde_json::Value>,
@@ -97,14 +57,6 @@ pub(crate) fn record(bound: impl FnOnce() -> Bound) {
     });
 }
 
-pub(crate) fn record_source(choice: impl FnOnce() -> SourceChoice) {
-    TRACE.with(|trace| {
-        if let Some(trace) = trace.borrow_mut().as_mut() {
-            trace.source.push(choice());
-        }
-    });
-}
-
 pub(crate) fn record_proved_account(account: impl FnOnce() -> serde_json::Value) {
     TRACE.with(|trace| {
         if let Some(trace) = trace.borrow_mut().as_mut() {
@@ -115,11 +67,11 @@ pub(crate) fn record_proved_account(account: impl FnOnce() -> serde_json::Value)
 
 /// Run `work` with recording enabled and return what it recorded.
 pub fn traced<T>(work: impl FnOnce() -> T) -> (T, Vec<Bound>) {
-    let (result, recorded) = traced_with_source(work);
+    let (result, recorded) = traced_record(work);
     (result, recorded.bound)
 }
 
-pub(crate) fn traced_with_source<T>(work: impl FnOnce() -> T) -> (T, Trace) {
+pub(crate) fn traced_record<T>(work: impl FnOnce() -> T) -> (T, Trace) {
     let previous = TRACE.with(|trace| trace.replace(Some(Trace::default())));
     let result = work();
     let recorded = TRACE

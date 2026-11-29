@@ -677,6 +677,34 @@ pub(crate) fn append_spell_effects(
                 "unconsumed conditional instruction",
             ));
         }
+        // CR 701.23a, 701.24a: a search whose reveal or move begins the next
+        // sentence ("Search your library for .... Reveal those cards, put
+        // them into your hand, then shuffle.") is one search run.
+        let joined;
+        let sentence = match (sentence.steps.as_slice(), sentences.peek()) {
+            ([ast::Effect::Search(_)], Some(next))
+                if sentence.bindings.is_empty()
+                    && next.condition.is_none()
+                    && next.condition_kind.is_none()
+                    && next.bindings.is_empty()
+                    && matches!(
+                        next.steps.first(),
+                        Some(ast::Effect::Reveal(_) | ast::Effect::MoveZone(_))
+                    ) =>
+            {
+                let next = sentences.next().expect("peeked");
+                joined = Sentence {
+                    condition: None,
+                    condition_kind: None,
+                    bindings: vec![],
+                    steps: [sentence.steps.as_slice(), &next.steps].concat(),
+                    reads_x: [sentence.reads_x.as_slice(), &next.reads_x].concat(),
+                    introduces: [sentence.introduces.as_slice(), &next.introduces].concat(),
+                };
+                &joined
+            }
+            _ => sentence,
+        };
         if sentence.steps.is_empty() {
             return Err(invalid("effects.steps", "empty instruction group"));
         }
