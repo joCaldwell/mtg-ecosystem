@@ -201,12 +201,6 @@ impl Resolution {
                 let evaluated = typed
                     .get(index)
                     .and_then(|block| evaluated_site(block, path));
-                if matches!(role, Role::Resolved(ResolvedRef::StepResult(result))
-                    if matches!(result.role, vocabulary::StepResultRole::Selection | vocabulary::StepResultRole::Remainder)
-                        && super::compose::revealed::local_reference(ability, path))
-                {
-                    continue;
-                }
                 let admitted = match (evaluated, role) {
                     (Some(kind), Role::Resolved(reference)) => {
                         evaluated_reference(reference, kind, &site)
@@ -1695,8 +1689,35 @@ fn step_producer(
         {
             (result.step.as_str(), "search")
         }
+        // CR 701.20a: the cards a public library-prefix reveal shows.
+        "objects"
+            if ability.pointer(&result.step).is_some_and(|s| {
+                s["effect"] == "reveal" && s["what"]["ref"] == "library-cards"
+            }) =>
+        {
+            (result.step.as_str(), "reveal")
+        }
         "objects" => (result.step.as_str(), "look-at"),
         "remainder" => {
+            // CR 608.2c: the rest of a revealed prefix after an earlier
+            // sentence's selection from among it ("You may put a land card
+            // from among them into your hand. Put the rest ...").
+            let revealed = |p: &str| {
+                ability
+                    .pointer(p)
+                    .is_some_and(|s| s["effect"] == "reveal" && s["what"]["ref"] == "library-cards")
+            };
+            let selects_from_among = |p: &str| {
+                ability
+                    .pointer(&format!("{p}/what/filter/fromAmong/ref"))
+                    .is_some_and(|r| r == "them")
+            };
+            if result.step == order[own]
+                && order[..own].iter().any(|p| revealed(p))
+                && order[..own].iter().any(|p| selects_from_among(p))
+            {
+                return true;
+            }
             // The rest of a pool another member of the same simultaneous step
             // took from first ("one of them ... and the rest").
             let Some(parent) = order[own].rfind("/steps/").map(|i| &order[own][..i]) else {

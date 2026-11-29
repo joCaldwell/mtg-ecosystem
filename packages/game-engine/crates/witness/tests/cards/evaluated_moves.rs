@@ -36,11 +36,6 @@ const FLICKER: &str = record!("19ea326f-45ff-4bc0-a957-7d3f22dd8c6f");
 const GHOSTLY_FLICKER: &str = record!("ad0070db-6454-41cb-861f-8f5b8fc2a3b8");
 const RESTORATION_ANGEL: &str = record!("dfbd3afc-9905-4cff-a4f4-df08a4d0a7fa");
 const MIRACULOUS_RECOVERY: &str = record!("cea73a4b-e10a-4517-a92b-24a08321009f");
-const CHAOS_WARP: &str = record!("07a0cba9-8768-4fd9-a3d5-b0f83b4bf8e8");
-const COILING_ORACLE: &str = record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f");
-const SATYR_WAYFINDER: &str = record!("ead4c01a-e2ae-49c9-95d9-651d81005907");
-const GRISLY_SALVAGE: &str = record!("a89ebf63-63c9-42cd-98b4-ec852cd9b0a8");
-const RASHMI: &str = record!("01a79429-7d57-4a51-9815-a20905ed4707");
 const HOARD_SMELTER: &str = record!("cf9db2be-3c95-45a2-ab85-694e3bd3bf1d");
 const BRAMBLEGUARD_CAPTAIN: &str = record!("104baa4e-a3f3-45dc-979d-4c58b659ba1a");
 const RUIN_GHOST: &str = record!("169705c3-32c1-4628-b108-c37ca5f27e24");
@@ -446,22 +441,6 @@ fn counters_act_on_the_entered_incarnation() {
         game.state.rules.objects[&entered.card].plus_one_counters,
         1.into()
     );
-}
-
-/// Chaos Warp, Coiling Oracle, Satyr Wayfinder, Grisly Salvage and Rashmi
-/// each reveal the top card or cards of a library: the block account
-/// declines that library-cards reference, so each card rejects whole.
-#[test]
-fn revealed_library_cards_reject_at_the_account() {
-    for raw in [
-        CHAOS_WARP,
-        COILING_ORACLE,
-        SATYR_WAYFINDER,
-        GRISLY_SALVAGE,
-        RASHMI,
-    ] {
-        crate::account_rejects(raw, "account:vocabulary:ref=library-cards");
-    }
 }
 
 /// CR 608.2b, 400.7: Unsummon's target left before it resolved, so the

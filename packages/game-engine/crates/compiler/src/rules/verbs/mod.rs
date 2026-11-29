@@ -28,6 +28,7 @@ pub(crate) use prevention::damage_kind;
 mod pump;
 mod regenerate;
 mod return_to_hand;
+pub(crate) mod reveal;
 mod sacrifice;
 mod simultaneous;
 mod tap;
@@ -648,6 +649,12 @@ pub(crate) fn append_spell_effects(
     // CR 608.2d, 701.20e: an optional revealed selection from a private
     // look is the whole block.
     if let Some(instruction) = look::optional(effects, context, source_block) {
+        program.instructions.push(instruction?);
+        return Ok(());
+    }
+    // CR 701.20a-b: a public reveal of the controller's library prefix and
+    // the instructions that read it are the whole block.
+    if let Some(instruction) = reveal::block(effects, context, source_block) {
         program.instructions.push(instruction?);
         return Ok(());
     }

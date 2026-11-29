@@ -425,6 +425,42 @@ def compiler_raw_library_look_sites(sources, strings):
     return {'count': len(sites), 'sites': sites}
 
 
+def compiler_raw_reveal_prefix_sites(sources, strings):
+    """Inventory raw-JSON lowering of public library-prefix reveals.
+
+    A site is a path into the retired `compose::revealed` module, a function in
+    the compiler's lowering modules that takes a `serde_json` `Value` and names
+    the `library-cards` reference, or an `archived(..)` re-encoding inside a
+    function that lowers a typed `Reveal` of `LibraryCards` (a search's
+    reveal of its found cards is not a prefix). The printed account and test
+    modules are not lowering. Typed reveals lower in `rules/verbs/reveal.rs`.
+    """
+    sites = []
+    for path, code in sources.items():
+        if not path.startswith('compiler/src/') or path.startswith('compiler/src/ingest/'):
+            continue
+        line = lambda offset: f'{path}:{code.count(chr(10), 0, offset) + 1}'
+        sites.extend(line(match.start()) for match in re.finditer(r'\bmod\s+revealed\b|\brevealed::', code))
+        lowering = path.startswith(('compiler/src/compose/', 'compiler/src/rules/')) and \
+            not path.endswith('/block_account.rs') and not re.search(r'(?:^|[/_])tests(?:\.rs$|/)', path)
+        if not lowering:
+            continue
+        prefixes = [offset for offset, literal in strings.get(path, ()) if literal == '"library-cards"']
+        for match in re.finditer(r'\bfn\s+\w+\s*(?:<[^>{]*>)?\s*\(', code):
+            opening = code.find('{', match.end())
+            if opening < 0:
+                continue
+            signature = code[match.end():opening]
+            inner = body(code, match.end())
+            end = opening + 1 + len(inner)
+            if re.search(r'\bValue\b', signature) and any(opening < offset < end for offset in prefixes):
+                sites.append(line(match.start()))
+            elif re.search(r'\bEffect::Reveal\b', inner) and re.search(r'\bLibraryCards\b', inner):
+                sites.extend(line(opening + 1 + call.start()) for call in re.finditer(r'\barchived\s*\(', inner))
+    sites = sorted(set(sites))
+    return {'count': len(sites), 'sites': sites}
+
+
 def closed_delayed_event_variants(enums):
     closed = {'NextEndStepAfterExile', 'TargetLeavesAfterExilingSource'}
     names = sorted(name for name in one_enum(enums, 'DelayedEvent', optional=True) if name in closed)
@@ -672,6 +708,7 @@ def guardrails(crates):
         'compiler_unproved_symbol_readings': compiler_unproved_symbol_readings(sources, literals),
         'compiler_raw_resolution_readers': compiler_raw_resolution_readers(sources),
         'compiler_raw_library_look_sites': compiler_raw_library_look_sites(sources, literals),
+        'compiler_raw_reveal_prefix_sites': compiler_raw_reveal_prefix_sites(sources, literals),
         'closed_delayed_event_variants': closed_delayed_event_variants(enums),
         'closed_object_sets': closed_object_sets(enums, sources),
         'split_destruction_route': split_destruction_route(sources),

@@ -1,0 +1,231 @@
+//! Public reveals of the controller's own library prefix (CR 701.20a-b,
+//! 608.2c-d), lowered from typed steps by the shared step lowering.
+//!
+//! Family inventory (the rows consume exactly the printed steps named):
+//!
+//! * "Reveal the top N cards of your library. You may put a [filter] card
+//!   from among them into your hand. Put the rest into your graveyard":
+//!   exactly these three sentences as the whole block, [`Node::RevealTop`]
+//!   over a [`Node::Choose`] of at most one matching revealed card, which
+//!   moves to its owner's hand, then the revealed cards other than the
+//!   chosen one move to their owner's graveyard. The printed "may" is the
+//!   choice's lower bound (CR 608.2d), so control does not wrap this
+//!   optional step ([`shows_prefix`]).
+//!
+//! Unlike a look (CR 701.20e), every player sees the revealed cards while
+//! they stay on top of the library (CR 701.20a-b). The choice and the rest
+//! are both bound to that one reveal before any card moves, so the rest is
+//! the original prefix less the choice even when the chosen card could not
+//! move. Any other player, library, count, consumer sequence, destination
+//! or rider rejects under `verb:reveal:<detail>`; that includes a single
+//! revealed card tested by a condition and a reveal after a shuffle, which
+//! no admitted definition lowers.
+//!
+//! Pinned Comprehensive Rules 2026-09-25:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+use kir::{Destination, Node, SetExpr};
+
+fn reject(detail: &str) -> Failure {
+    step("reveal", detail)
+}
+
+/// The library-prefix reveal a sentence consists of, if it does.
+fn reveal(sentence: &Sentence) -> Option<&ast::EffectReveal> {
+    match sentence.steps.as_slice() {
+        [ast::Effect::Reveal(reveal)]
+            if matches!(reveal.what.as_ref(), ast::ObjectRef::LibraryCards(_)) =>
+        {
+            Some(reveal)
+        }
+        _ => None,
+    }
+}
+
+/// CR 701.20a: a block that begins by revealing a library prefix belongs to
+/// this family. The printed "may" of its choice is the choice's own bound, so
+/// the control peel leaves the block whole.
+pub(crate) fn shows_prefix(first: &Sentence) -> bool {
+    reveal(first).is_some()
+}
+
+fn plain(sentence: &Sentence) -> bool {
+    sentence.condition.is_none()
+        && sentence.condition_kind.is_none()
+        && sentence.bindings.is_empty()
+}
+
+/// "The top N cards of your library", N fixed and positive.
+fn your_prefix(effect: &ast::Effect, reveal: &ast::EffectReveal) -> Result<u32, Failure> {
+    let ast::ObjectRef::LibraryCards(prefix) = reveal.what.as_ref() else {
+        return Err(reject("library_prefix"));
+    };
+    let ast::ObjectRefLibraryCards {
+        position,
+        count,
+        of,
+    } = prefix.as_ref();
+    let (ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top, ast::Amount::Fixed(count)) =
+        (position, count.as_ref())
+    else {
+        return Err(reject("library_prefix"));
+    };
+    if effect.unread(&["who", "what"]).is_some() {
+        return Err(reject("qualified"));
+    }
+    let ast::ZoneRef {
+        zone: ast::Zone::Library,
+        owner,
+        depth: None,
+        position: None,
+    } = of.as_ref()
+    else {
+        return Err(reject("library_owner"));
+    };
+    if !matches!(reveal.who.as_ref(), ast::PlayerRef::You(_))
+        || owner.as_deref() != Some(&Owner::Your)
+    {
+        return Err(reject("library_owner"));
+    }
+    u32::try_from(count.value)
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| reject("count"))
+}
+
+/// "Into your graveyard" / "into your hand".
+fn own_zone(to: &ast::ZoneRef, kind: ast::Zone) -> bool {
+    matches!(
+        to,
+        ast::ZoneRef {
+            zone,
+            owner: Some(owner),
+            depth: None,
+            position: None,
+        } if *zone == kind && **owner == Owner::Your
+    )
+}
+
+/// "You may put a [filter] card from among them into your hand": the
+/// choice's card filter.
+fn choice(sentence: &Sentence) -> Result<ast::ObjectFilter, Failure> {
+    let [step @ ast::Effect::MoveZone(movement)] = sentence.steps.as_slice() else {
+        return Err(reject("selection_action"));
+    };
+    if step.unread(&["what", "to", "optional"]).is_some() || movement.optional.is_none() {
+        return Err(reject("selection"));
+    }
+    let ast::ObjectRef::Filter(selection) = movement.what.as_ref() else {
+        return Err(reject("selection"));
+    };
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to: None,
+        group_constraints: None,
+        random: None,
+    } = selection.as_ref()
+    else {
+        return Err(reject("selection"));
+    };
+    let mut filter = (**filter).clone();
+    if !matches!(count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
+        || !matches!(
+            filter.from_among.take().as_deref(),
+            Some(ast::ObjectRef::Them(_))
+        )
+        || !own_zone(&movement.to, ast::Zone::Hand)
+    {
+        return Err(reject("selection"));
+    }
+    Ok(filter)
+}
+
+/// "Put the rest into your graveyard."
+fn rest_to_graveyard(sentence: &Sentence) -> bool {
+    match sentence.steps.as_slice() {
+        [movement] => matches!(
+            movement.plain_move(),
+            Some(PlainMove {
+                what: ast::ObjectRef::Rest(rest),
+                to,
+                order: None,
+                tapped: None,
+                controller: None,
+                who: None,
+            }) if matches!(rest.as_ref(), ast::ObjectRefRest { of: None, exclude: None })
+                && own_zone(to, ast::Zone::Graveyard)
+        ),
+        _ => false,
+    }
+}
+
+/// Lower a block beginning with a library-prefix reveal, or `None` when the
+/// block does not begin with one ([`shows_prefix`]).
+pub(crate) fn block(
+    effects: &[Sentence],
+    context: Context,
+    source_block: u32,
+) -> Option<Result<Instruction, Failure>> {
+    let first = effects.first()?;
+    let shown = reveal(first)?;
+    Some(lower(effects, first, shown, context, source_block))
+}
+
+fn lower(
+    effects: &[Sentence],
+    first: &Sentence,
+    shown: &ast::EffectReveal,
+    context: Context,
+    source_block: u32,
+) -> Result<Instruction, Failure> {
+    let count = your_prefix(&first.steps[0], shown)?;
+    let [_, choose, rest] = effects else {
+        return Err(reject("consumer_sequence"));
+    };
+    if !effects.iter().all(plain) {
+        return Err(reject("qualified_sentence"));
+    }
+    let filter = lower_card_filter(&choice(choose)?)?;
+    if !rest_to_graveyard(rest) {
+        return Err(reject("remainder"));
+    }
+    Ok(Instruction::Kernel {
+        node: Node::RevealTop {
+            var: 0,
+            player: kir::PlayerExpr::you(context),
+            count,
+            body: Box::new(Node::Choose {
+                var: 1,
+                chooser: kir::PlayerExpr::you(context),
+                from: SetExpr::Revealed {
+                    var: 0,
+                    filter,
+                    except: None,
+                },
+                minimum: kir::Amount::fixed(0),
+                maximum: kir::Amount::fixed(1),
+                body: Box::new(Node::Seq(vec![
+                    Node::Do(Verb::Move {
+                        what: SetExpr::Revealed {
+                            var: 1,
+                            filter: kir::Pred::default(),
+                            except: None,
+                        },
+                        to: Destination::OwnerHand,
+                    }),
+                    Node::Do(Verb::Move {
+                        what: SetExpr::Revealed {
+                            var: 0,
+                            filter: kir::Pred::default(),
+                            except: Some(1),
+                        },
+                        to: Destination::OwnerGraveyard,
+                    }),
+                ])),
+            }),
+        },
+        source_block,
+    })
+}
