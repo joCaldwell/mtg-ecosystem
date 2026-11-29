@@ -112,19 +112,31 @@ fn settle(g: &mut Game) {
 /// unpaid does the controller choose to draw (CR 118.12a, 608.2d).
 #[test]
 fn rhystic_study_offers_the_caster_payment_then_the_controller_draw() {
-    for draw in [true, false] {
+    for (pay, draw) in [(false, true), (false, false), (true, false)] {
         let mut g = Game::new(prepared(&[
             ("Grizzly Bears", 0, true),
             ("Forest", 0, false),
             ("Forest", 0, false),
             ("Rhystic Study", 1, false),
+            ("Forest", 0, false),
         ]));
         cast_bears(&mut g);
         let before = hand(&g, 1);
-        choose(&mut g, 0, false);
-        choose(&mut g, 1, draw);
+        let offer = next_choice(&mut g);
+        assert_eq!(
+            (offer.player, offer.reason),
+            (PlayerId(0), Reason::OptionalEffect)
+        );
+        assert_recoverable((&g).into());
+        choose(&mut g, 0, pay);
+        if pay {
+            Driver::pay(&mut g, &[4]);
+        } else {
+            choose(&mut g, 1, draw);
+        }
         settle(&mut g);
         assert_eq!(hand(&g, 1), before + usize::from(draw));
+        assert_recoverable((&g).into());
     }
 }
 

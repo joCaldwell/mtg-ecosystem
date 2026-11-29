@@ -231,6 +231,7 @@ fn counter_regeneration_mana_leak_offers_the_spell_controller_live_payment() {
         pass_round(&mut game);
         let offer = Driver::request(&mut game, Q);
         assert_eq!((offer.player, offer.reason), (P0, Reason::OptionalEffect));
+        assert_recoverable((&game).into());
         select(
             &mut game,
             Candidate::Flag {
@@ -250,6 +251,7 @@ fn counter_regeneration_mana_leak_offers_the_spell_controller_live_payment() {
             game.state.rules.libraries[&P0].len(),
             if pay { 3 } else { 4 }
         );
+        assert_recoverable((&game).into());
     }
 }
 
