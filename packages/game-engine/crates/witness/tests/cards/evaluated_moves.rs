@@ -41,6 +41,7 @@ const BRAMBLEGUARD_CAPTAIN: &str = record!("104baa4e-a3f3-45dc-979d-4c58b659ba1a
 const RUIN_GHOST: &str = record!("169705c3-32c1-4628-b108-c37ca5f27e24");
 const DISPLACE: &str = record!("334e2147-5944-4558-b2bc-2f2bfb96dfa5");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
+const SILHANA_LEDGEWALKER: &str = record!("5b15dcac-38dc-4957-bc01-40153ea07559");
 const HALLOWED_FOUNTAIN: &str = record!("f1750962-a87c-49f6-b731-02ae971ac6ea");
 
 fn lowered(raw: &str) -> Definition {
@@ -167,15 +168,16 @@ fn actual_movement_result_reenters_under_the_printed_controller() {
     }
 }
 
-/// CR 303.4f, 400.7: an exiled Aura chooses a legal host as it returns.
+/// CR 303.4f, 400.7, 702.11b: an exiled Aura can choose a legal host
+/// with hexproof as it returns.
 #[test]
 fn flickered_aura_chooses_a_new_host() {
     let mut game = Game::new(
-        board_of(vec![lowered(FLICKER)], &[PACIFISM], 4)
+        board_of(vec![lowered(FLICKER)], &[PACIFISM, SILHANA_LEDGEWALKER], 4)
             .permanent_or_hand("Flicker", 0, 0, true)
             .permanent_or_hand("Pacifism", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand("Silhana Ledgewalker", 1, 1, false)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
             .permanent_or_hand("Plains", 0, 0, false)
@@ -184,6 +186,7 @@ fn flickered_aura_chooses_a_new_host() {
     );
     let first_host = Driver::object(&game, 2);
     let next_host = Driver::object(&game, 3);
+    assert!(!game.targetable_by(next_host, PlayerId(0)));
     cast_at(&mut game, 1, 2, &[4, 5]);
     settle(&mut game);
     let aura = Driver::object(&game, 1);
@@ -203,6 +206,7 @@ fn flickered_aura_chooses_a_new_host() {
     assert_eq!(returned.incarnation, aura.incarnation + 2);
     assert_eq!(game.zone(returned), Some(Zone::Battlefield));
     assert_eq!(game.current(returned).unwrap().attached_to, Some(next_host));
+    assert_recoverable((&game).into());
 }
 
 /// CR 110.2a, 614.12: the incoming controller chooses whether to pay life.

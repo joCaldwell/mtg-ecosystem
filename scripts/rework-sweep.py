@@ -412,6 +412,7 @@ def compare(baseline, candidate):
                 'compiler_source_action_sites',
                 'dead_status_proposal_sites', 'split_token_creation_route', 'split_tap_status_route',
                 'dead_life_freeze_state_sites',
+                'split_entry_proposal_sites', 'unselected_mana_payment_proposal_sites',
                 'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts', 'closed_mana_restrictions',
                 'binder_fields', 'retired_cut_references'):
         old = before['guardrails'][key]['count']
@@ -550,6 +551,8 @@ def markdown(report):
                               ('Split token creation route', metrics['split_token_creation_route']['count']),
                               ('Split tap status route', metrics['split_tap_status_route']['count']),
                               ('Dead life-freeze state sites', metrics['dead_life_freeze_state_sites']['count']),
+                              ('Split entry proposal sites', metrics['split_entry_proposal_sites']['count']),
+                              ('Unselected mana payment proposal sites', metrics['unselected_mana_payment_proposal_sites']['count']),
                               ('Closed mana restriction variants', metrics['closed_mana_restrictions']['count']),
                               ('Binder fields', metrics['binder_fields']['count']),
                               ('Retired R4 cut references', metrics['retired_cut_references']['count']),

@@ -192,6 +192,10 @@ pub trait GameTestkit {
         cause: BatchCause,
         group: EventGroup,
     ) -> Result<CommittedBatch, String>;
+    fn commit_chosen_aura_entries(
+        &mut self,
+        entries: &[(ObjectId, Option<ObjectId>)],
+    ) -> Result<CommittedBatch, String>;
     fn commit_combat_damage(
         &mut self,
         damage: Vec<DamageOccurrence>,
@@ -640,6 +644,22 @@ impl GameTestkit for Game {
         group: EventGroup,
     ) -> Result<CommittedBatch, String> {
         RulesTxn::commit_batch(self, cause, group)
+    }
+    fn commit_chosen_aura_entries(
+        &mut self,
+        entries: &[(ObjectId, Option<ObjectId>)],
+    ) -> Result<CommittedBatch, String> {
+        RulesTxn::commit_entry_group(
+            self,
+            BatchCause::Fixture,
+            PlayerId(0),
+            entries,
+            false,
+            None,
+            &[],
+            &[],
+            vec![],
+        )
     }
     /// Private assignment fixture. Commit through the same transaction as
     /// combat, then return to the caller's frame for the remaining assertions.

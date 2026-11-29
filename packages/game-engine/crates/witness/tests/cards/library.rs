@@ -305,6 +305,13 @@ fn rampant_growth_offers_basic_lands_and_always_shuffles() {
             assert!(island.tapped);
             assert_eq!(island.controller, PlayerId(0));
             assert_eq!(library(&g, 0).len(), 3);
+            assert!(g.trace().occurrences().any(|row| {
+                matches!(&row.proposed, ProposedEvent::Move { object, destination: Zone::Battlefield }
+                    if *object == lands[0])
+                    && row.actual.movement.as_ref().is_some_and(|movement| {
+                        movement.successor == island.id && movement.destination == Zone::Battlefield
+                    })
+            }));
         } else {
             assert_eq!(island.zone, Zone::Library { owner: PlayerId(0) });
             assert_eq!(library(&g, 0).len(), 4);
@@ -328,6 +335,7 @@ fn rampant_growth_offers_basic_lands_and_always_shuffles() {
                     .all(|o| !matches!(o.zone, Zone::Library { .. }))
             );
         }
+        assert_recoverable((&g).into());
     }
 }
 
