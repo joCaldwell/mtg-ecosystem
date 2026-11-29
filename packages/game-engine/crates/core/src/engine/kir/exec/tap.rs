@@ -1,4 +1,5 @@
-//! CR 701.26, 608.2h.
+//! Tap and untap effects settle the evaluated battlefield members together.
+//! CR 400.7, 608.2b/h, 609.3 and 701.26.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
 

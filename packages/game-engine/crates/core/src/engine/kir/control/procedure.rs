@@ -21,10 +21,6 @@ impl RulesTxn {
             task: Box::new(task.clone()),
         }));
         match operands {
-            Evaluated::TapStatus {
-                what: SetExpr::One { object },
-                tap,
-            } => self.kernel_tap_one(frame, *object, tap, block),
             Evaluated::TapStatus { what, tap } => {
                 let objects = match self.evaluated_objects(&task, what)? {
                     Resolved::Present(objects) => objects,

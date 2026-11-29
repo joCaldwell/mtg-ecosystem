@@ -3,7 +3,6 @@
 //! 903.9a and 903.10a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::Ref;
 
 // See docs/game-engine-board-mechanics.md#movement-sacrifice-and-board-wide-effects.
 // Historical derivations remain linked from docs/game-engine-evidence.md.
@@ -353,59 +352,5 @@ impl RulesTxn {
             return Err("snapshot removal target facts invariant".into());
         }
         Ok(())
-    }
-
-    /// CR 608.2b, 609.3, 701.26a-b: tap or untap the source or one
-    /// announced target. Targeting was checked once as resolution started;
-    /// the instruction needs that same battlefield incarnation, and no later
-    /// incarnation or new targetability check replaces it.
-    pub(super) fn kernel_tap_one(
-        &mut self,
-        frame: Resolving,
-        object: Ref,
-        tap: bool,
-        source_block: u32,
-    ) -> Result<(), String> {
-        let entry = self.entry(frame.stack_id)?;
-        let target = match object {
-            Ref::Source => entry.source,
-            Ref::Target { slot } => {
-                let target = *self
-                    .bound_object_target(entry, slot as usize)
-                    .ok_or("missing tap-status target")?;
-                if frame.legal_targets.get(slot as usize) != Some(&true) {
-                    return self
-                        .finish_instruction(frame, InstructionOutcome::IllegalTarget { target });
-                }
-                target
-            }
-            _ => return Err("tap status requires a source or target".into()),
-        };
-        let Ok(object) = self.current(target) else {
-            return self
-                .finish_instruction(frame, InstructionOutcome::ObjectNoLongerPresent { target });
-        };
-        if !object.present_on_battlefield() {
-            return self
-                .finish_instruction(frame, InstructionOutcome::ObjectNoLongerPresent { target });
-        }
-        // CR 701.26a/b, 609.3: a permanent already in the desired state is a
-        // legal target, but cannot be tapped/untapped again. Preserve the
-        // strict event guards and record no change.
-        if object.tapped == tap {
-            return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-        }
-        let event = if tap {
-            ProposedEvent::Tap { object: target }
-        } else {
-            ProposedEvent::Untap { object: target }
-        };
-        let actual = self.commit(event, self.instruction_cause(&frame, source_block)?)?;
-        self.finish_instruction(
-            frame,
-            InstructionOutcome::Effect {
-                actual: Some(actual),
-            },
-        )
     }
 }

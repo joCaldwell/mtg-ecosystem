@@ -266,12 +266,13 @@ fn blinking_spirit_returns_its_own_battlefield_incarnation_once() {
 }
 
 /// Horseshoe Crab: "{U}: Untap this creature." after Icy Manipulator taps
-/// it (CR 701.26b).
+/// it. A second resolution on the untapped Crab changes no status (CR 701.26b).
 #[test]
 fn horseshoe_crab_untaps_itself() {
     let prepared = board(&[(HORSESHOE_CRAB, Tiers::EXECUTES)])
         .permanent_or_hand("Horseshoe Crab", 0, 0, false)
         .permanent_or_hand("Icy Manipulator", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Island", 0, 0, false)
         .prepare();
@@ -287,12 +288,19 @@ fn horseshoe_crab_untaps_itself() {
     Driver::pay(&mut g, &[3]);
     settle(&mut g);
     assert!(!g.current(crab).unwrap().tapped);
+    activate(&mut g, 0, 0);
+    Driver::pay(&mut g, &[4]);
+    settle(&mut g);
+    assert!(!g.current(crab).unwrap().tapped);
     let journal = g.actual_journal.take().unwrap();
     let changes: Vec<_> = journal
         .actuals
         .iter()
         .filter_map(|member| match member.facet(FacetKind::TapStatus) {
-            Some(Facet::TapStatus { object, tapped }) if *object == crab => Some(*tapped),
+            Some(Facet::TapStatus { object, tapped }) if *object == crab => {
+                assert!(member.group.is_some());
+                Some(*tapped)
+            }
             _ => None,
         })
         .collect();
