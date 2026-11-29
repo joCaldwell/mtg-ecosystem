@@ -17,12 +17,14 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 mod source_exclusions;
+mod span_fields;
 mod step_inventory;
 mod step_producers;
 mod target_evidence;
 mod vocabulary;
 use serde_json::Value;
 pub(super) use source_exclusions::other_polarity;
+pub(super) use span_fields::SpanFields;
 pub(super) use step_inventory::entries as step_entries;
 pub(super) use target_evidence::Paths as AbilityPaths;
 pub(crate) use vocabulary::{
@@ -568,11 +570,17 @@ impl Resolution {
     /// by whitespace; every field they name exists in the block AST; every
     /// top-level sentence has a segment of its own; a bullet mark is the only
     /// trivia; an ability word is printed as `Word —`.
-    pub(super) fn spans(&self, index: usize, text: &str, ability: &Value) -> Result<(), Failure> {
+    pub(super) fn spans(
+        &self,
+        index: usize,
+        text: &str,
+        ability: &ast::Ability,
+    ) -> Result<(), Failure> {
         let block = self
             .blocks()?
             .get(index)
             .ok_or_else(|| unsupported("resolution", "resolution does not cover the AST blocks"))?;
+        let fields = SpanFields::new(ability);
         let certificate = &block.spans.certificate;
         let wrong = |why: &str| unsupported("resolution.spans", why.to_owned());
         if usize::try_from(certificate.bytes).ok() != Some(text.len()) {
@@ -612,7 +620,7 @@ impl Resolution {
                         return Err(wrong("span names no AST field"));
                     }
                     for field in &f.fields {
-                        if ability.pointer(field).is_none() {
+                        if !fields.contains(field) {
                             return Err(wrong("span names a missing AST field"));
                         }
                         printed_fields.insert(field.split('/').nth(1).unwrap_or("").to_owned());
@@ -625,8 +633,9 @@ impl Resolution {
                             sentences.insert(i.parse::<usize>().map_err(|_| wrong("index"))?);
                         }
                         if field == "/abilityWord"
-                            && ability["abilityWord"]
-                                .as_str()
+                            && fields
+                                .block
+                                .ability_word
                                 .is_none_or(|word| printed != format!("{word} —"))
                         {
                             return Err(wrong("ability word span differs from the AST"));
@@ -642,15 +651,15 @@ impl Resolution {
         // A block field no printed token produced (an added restriction, a
         // condition) is not the printed block.
         if !printed_fields.contains("")
-            && ability.as_object().is_some_and(|fields| {
-                fields
-                    .keys()
-                    .any(|key| key != "kind" && !printed_fields.contains(key))
-            })
+            && fields
+                .block
+                .fields
+                .iter()
+                .any(|key| !printed_fields.contains(*key))
         {
             return Err(wrong("an AST field has no printed text"));
         }
-        let effects = ability["effects"].as_array().map_or(0, Vec::len);
+        let effects = fields.block.effects.map_or(0, <[_]>::len);
         if sentences != (0..effects).collect() {
             return Err(wrong(
                 "a printed sentence and an AST sentence do not correspond",
