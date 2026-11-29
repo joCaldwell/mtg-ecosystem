@@ -9,6 +9,8 @@ const VELA: &str = record!("185e34f0-60ae-4b07-94ac-96cef11b1604");
 const BRANDYWINE_FARMER: &str = record!("0fea3406-e5c7-4d5c-9890-6f1bc04a7cb8");
 const MACH_1: &str = record!("75810ce7-328c-4512-8e36-fd3badbd3997");
 const ZULAPORT_CUTTHROAT: &str = record!("76b003e0-15af-4f22-bdf2-1ade5430964a");
+const BLOOD_ARTIST: &str = record!("blood-artist");
+const FALKENRATH_NOBLE: &str = record!("3739b179-bc81-4737-8376-66a57e16b942");
 
 fn tokens(g: &Game, seat: u8) -> usize {
     g.state
@@ -128,7 +130,7 @@ fn event_alternatives_self_or_another_creature_leaves() {
 fn event_alternatives_self_or_another_creature_you_control_dies() {
     let mut g = Game::with_trace(
         prepare(
-            board(&[ZULAPORT_CUTTHROAT], TurnStep::PrecombatMain)
+            board_with(compiled(&[ZULAPORT_CUTTHROAT], false), TurnStep::PrecombatMain)
                 .permanent_or_hand("Zulaport Cutthroat", 0, 0, false)
                 .permanent_or_hand("Grizzly Bears", 0, 0, false)
                 .permanent_or_hand("Grizzly Bears", 1, 1, false)
@@ -168,6 +170,256 @@ fn event_alternatives_self_or_another_creature_you_control_dies() {
     }
     assert_eq!(collected(&g, cutthroat), 2);
     assert_recoverable((&g).into());
+}
+
+/// Each seat's library on the wipe board: a search root's own library is
+/// what remains of a 99-card library after the opening seven.
+const WIPE_LIBRARY: usize = 92;
+
+/// Answer one wipe-board decision: seat 0 casts Infest once, pays with its
+/// Swamps and aims each trigger at seat 1; everything else passes or keeps
+/// the offered order.
+fn wipe_answer(d: &Decision<Rules>, cast: &mut bool, paid: &mut usize) -> Answer {
+    match &d.reason {
+        Reason::Priority if !*cast && d.player == PlayerId(0) => {
+            *cast = true;
+            let infest = d
+                .candidates
+                .iter()
+                .find(|c| matches!(c, Candidate::Action { action: Action::Cast { .. } }))
+                .expect("Infest is castable")
+                .clone();
+            d.pick_one(&infest).unwrap()
+        }
+        Reason::Priority => mtg_witness::temporary::pass(d),
+        Reason::Mana { .. } if *paid < 3 => {
+            *paid += 1;
+            let source = d
+                .candidates
+                .iter()
+                .position(|c| matches!(c, Candidate::Action { action: Action::ActivateMana { .. } }))
+                .expect("an untapped Swamp");
+            Answer::Pay {
+                pay: PayAnswer::Activate {
+                    source: u32::try_from(source).unwrap(),
+                },
+            }
+        }
+        Reason::Mana { .. } => Answer::Pay {
+            pay: PayAnswer::Finish {
+                undo_on_failure: true,
+            },
+        },
+        // The three Swamps' {B}{B}{B} pays {1}{B}{B} exactly.
+        Reason::SpendMana { .. } => {
+            let Shape::Pay {
+                pool: ManaPool { unrestricted, .. },
+                ..
+            } = &d.shape
+            else {
+                panic!("a spend decision pays");
+            };
+            Answer::Pay {
+                pay: PayAnswer::Spend {
+                    unrestricted: unrestricted.clone(),
+                },
+            }
+        }
+        Reason::Targets { .. } => d.entity_targets(vec![TargetEntity::Player {
+            player: PlayerId(1),
+        }]),
+        Reason::OrderTriggers => Answer::Order {
+            order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
+        },
+        other => panic!("unexpected wipe decision {other:?}"),
+    }
+}
+
+/// A sampled-world query run to completion.
+fn settled(sample: &SampledGame, mut query: QueryResult, budget: Budget) -> QueryValue {
+    loop {
+        match query {
+            QueryResult::Complete(value) => return value,
+            QueryResult::Incomplete { work, .. } => query = sample.resume_work(work, budget),
+            _ => panic!("sample query rejected"),
+        }
+    }
+}
+
+/// The wipe has resolved and every trigger it caused has too.
+fn wiped(g: &Game, cast: bool) -> bool {
+    cast && g.state.rules.stack.is_empty()
+        && g.state.rules.pending_triggers.is_empty()
+        && matches!(g.state.rules.frame, Frame::Priority)
+}
+
+/// Blood Artist and Falkenrath Noble: "Whenever this creature or another
+/// creature dies, target player loses 1 life and you gain 1 life."
+/// Zulaport Cutthroat: "Whenever this creature or another creature you
+/// control dies, each opponent loses 1 life and you gain 1 life." Infest gives every creature -2/-2, so each
+/// source, a Grizzly Bears of seat 0 and one of seat 1 die in one
+/// state-based event. Each source looks back and triggers once for every
+/// matching death, itself included (CR 603.2c, 603.10a, 704.3, 704.5f);
+/// the opponent's Bears is the negative neighbour of the "you control" row.
+/// Blood Artist is admitted for search and hosting, and the same wipe runs
+/// in a search-reconstructed world at both quanta.
+#[test]
+fn event_alternatives_simultaneous_wipe_triggers_for_each_death_under_search() {
+    for (raw, name, triggers, expected) in [
+        (BLOOD_ARTIST, "Blood Artist", 3, Tiers::SEARCH_HOSTING),
+        (FALKENRATH_NOBLE, "Falkenrath Noble", 3, Tiers::HOSTING),
+        (ZULAPORT_CUTTHROAT, "Zulaport Cutthroat", 2, Tiers::EXECUTES),
+    ] {
+        let definitions = compiled(&[raw], false);
+        // The Noble's other rows admit hosting only; a death of a creature
+        // you control also derives the Executes-only sacrifice row.
+        assert_eq!(definition_tiers(&definitions[0]).unwrap(), expected);
+        let search = expected.admits(kir::ExecutionTier::Search);
+        let mut alone = FixtureCatalog::Witness.get().clone();
+        alone.definitions = definitions.clone();
+        let mut profile = match_profile("commander-foundations-v1").unwrap().clone();
+        for (tier, searched) in [
+            (kir::ExecutionTier::Search, true),
+            (kir::ExecutionTier::Hosting, false),
+        ] {
+            (profile.search, profile.hosted) = (searched, !searched);
+            assert_eq!(
+                profile.validate_requested_features(&alone).is_ok(),
+                expected.admits(tier)
+            );
+        }
+        (profile.search, profile.hosted) = (true, true);
+        // Any other union stays outside search: an artifact alternative.
+        let mut broader = definitions[0].clone();
+        let mtg_contracts::TriggerCondition::Event {
+            pattern: EventPattern::Dies { object },
+            ..
+        } = &mut broader.triggered[0].condition
+        else {
+            panic!("{name} is a death trigger");
+        };
+        let [kir::Atom::AnyOf { alternatives }] = object.0.as_mut_slice() else {
+            panic!("{name} is a death union");
+        };
+        alternatives[1].0.push(kir::Atom::Type {
+            kind: CardKind::Artifact,
+        });
+        broader.capabilities = broader.requirements();
+        alone.definitions = vec![broader];
+        assert!(matches!(
+            profile.validate_requested_features(&alone),
+            Err(ProfileError::UnreviewedCapabilities { capabilities, .. })
+                if capabilities.contains(&Capability::EventTriggerV1)
+        ));
+
+        let prepared = Board::new(catalog_with(definitions), "wipe-under-search")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand(name, 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand("Infest", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .libraries("Island", WIPE_LIBRARY)
+            .prepare();
+        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+        assert_eq!(Driver::request(&mut g, u64::MAX).reason, Reason::Priority);
+        let root = SearchWorldWitness::new(&g);
+        let creatures = [0, 1, 2].map(|card| Driver::object(&g, card));
+        let source = creatures[0];
+        let (ours, theirs) = (life(&g, 0), life(&g, 1));
+        let (mut cast, mut paid) = (false, 0);
+        for _ in 0..256 {
+            let d = Driver::request(&mut g, u64::MAX);
+            if wiped(&g, cast) {
+                break;
+            }
+            let answer = wipe_answer(&d, &mut cast, &mut paid);
+            g.respond(d.player, d.id, answer).unwrap();
+        }
+        assert!(wiped(&g, cast));
+        checked(&g);
+        for creature in creatures {
+            assert!(g.current(creature).is_err());
+        }
+        assert_eq!(collected(&g, source), triggers);
+        assert_eq!(life(&g, 0), plus(&ours, triggers as i64));
+        assert_eq!(life(&g, 1), plus(&theirs, -(triggers as i64)));
+        assert_recoverable((&g).into());
+        if !search {
+            continue;
+        }
+
+        // The same wipe in a sampled world built from a search capture.
+        let island = oracle_id(&g.prepared.catalog, "Island").to_owned();
+        for quantum in [1, u64::MAX] {
+            let budget = Budget::new(quantum);
+            let capture = root.capture(PlayerId(0), budget).unwrap();
+            let proposal = WorldProposal {
+                proposal_version: formats::PROPOSAL_VERSION,
+                context_id: capture.context_id().into(),
+                sampler_version: SEARCH_SAMPLER.into(),
+                world_index: 0,
+                seats: std::array::from_fn(|seat| SeatHypothesis {
+                    hidden_hand: vec![],
+                    ordered_library: (0..WIPE_LIBRARY)
+                        .map(|index| HypotheticalCard {
+                            symbol: format!("island-{seat}-{index}"),
+                            oracle_id: island.clone(),
+                        })
+                        .collect(),
+                }),
+                future_seed: [31; 32],
+            };
+            let mut built = root.build(&capture, proposal, budget);
+            let mut sample = loop {
+                match built {
+                    SampleBuildOutcome::Complete { game, .. } => break game,
+                    SampleBuildOutcome::Incomplete { work, .. } => built = work.resume(budget),
+                    SampleBuildOutcome::Rejected(reason) => panic!("sample build: {reason:?}"),
+                }
+            };
+            let (mut cast, mut paid) = (false, 0);
+            for _ in 0..4096 {
+                let d = match sample.advance(budget) {
+                    Advance::Suspended { .. } => continue,
+                    Advance::AwaitingDecision(d) => d,
+                    other => panic!("sample advance: {other:?}"),
+                };
+                if wiped(sample.test_game(), cast) {
+                    break;
+                }
+                let answer = wipe_answer(&d, &mut cast, &mut paid);
+                let query = sample.player_decision_for(d.player, budget);
+                let QueryValue::Decision(Some(viewed)) = settled(&sample, query, budget) else {
+                    panic!("sample decision for {:?}", d.player);
+                };
+                let response = sample.check_player_response(d.player, viewed.id, answer, budget);
+                let QueryValue::Validated(receipt) = settled(&sample, response, budget) else {
+                    panic!("sample response to {:?}", d.reason);
+                };
+                sample.submit_validated(receipt).unwrap();
+            }
+            let world = sample.test_game();
+            assert!(wiped(world, cast));
+            world.validate_state().unwrap();
+            assert_eq!(life(world, 0), plus(&ours, triggers as i64));
+            assert_eq!(life(world, 1), plus(&theirs, -(triggers as i64)));
+            let snapshot = sample.snapshot().unwrap();
+            let mut restored = root.restore(&capture, &snapshot, budget);
+            loop {
+                match restored {
+                    SampleRestoreOutcome::Complete(again) => {
+                        assert_eq!(again.snapshot().unwrap(), snapshot);
+                        break;
+                    }
+                    SampleRestoreOutcome::Incomplete { work, .. } => restored = work.resume(budget),
+                    SampleRestoreOutcome::Rejected(reason) => panic!("sample restore: {reason:?}"),
+                }
+            }
+        }
+    }
 }
 
 /// Brandywine Farmer: "When this creature enters or leaves the battlefield,
