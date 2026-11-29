@@ -933,15 +933,10 @@ fn lane1_counter_target_rechecks_after_annihilation() {
     );
 }
 
-/// Grave Pact's "each other player" is a filtered player set, and Assault
-/// Intercessor's "that player loses 2 life" an ambiguous "that player";
-/// the block account declines both, so each rejects whole.
+/// Assault Intercessor's "that player loses 2 life" is an ambiguous "that
+/// player"; the block account declines it, so the card rejects whole.
 #[test]
-fn lane1_death_player_cards_reject_their_unproved_players() {
-    crate::account_rejects(
-        record!("6f4ac4a4-53ec-4bc9-8f5c-d4b801d867b2"),
-        "account:vocabulary:player=filtered",
-    );
+fn lane1_death_player_card_rejects_its_ambiguous_player() {
     crate::account_rejects(
         record!("3ba19659-461f-482c-b882-b4fca7d5d1f8"),
         "account:player:that-player:ambiguous",

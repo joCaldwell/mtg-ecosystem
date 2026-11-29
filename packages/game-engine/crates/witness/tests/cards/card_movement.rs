@@ -25,6 +25,7 @@ const WHEEL_OF_FORTUNE: &str = record!("a8abd966-de7b-46a3-8ac7-8747ab35653a");
 const HYMN: &str = record!("992d9a72-d34d-47d7-96fb-37f0efb515ef");
 const SYPHON_MIND: &str = record!("abc37d6c-6300-47b5-a679-9db5b83eb54f");
 const GERRARDS_VERDICT: &str = record!("670b5dfb-ffdf-43ed-acc3-855006e352fc");
+const GRAVE_PACT: &str = record!("6f4ac4a4-53ec-4bc9-8f5c-d4b801d867b2");
 const INDEX: &str = record!("613b824e-39d1-4c6e-a19c-c915abdc860b");
 const RECKLESS_HANDLING: &str = record!("f1ea7dc5-01cb-4780-947c-08ea9324c52f");
 const RESURRECTION: &str = record!("837417d8-8260-486d-a3ed-3b5711eaf34a");
@@ -837,6 +838,70 @@ fn syphon_mind_draws_for_each_card_the_other_players_discarded() {
     }
     assert_eq!(first.zone(Driver::object(&first, 5)), Some(graveyard(1)));
     assert_eq!(second.zone(Driver::object(&second, 6)), Some(graveyard(1)));
+}
+
+/// CR 101.4, 102.2, 603.2, 701.21a: when a creature Grave Pact's controller
+/// controls dies, each other player sacrifices a creature of their own
+/// choice; its controller sacrifices nothing.
+#[test]
+fn grave_pact_makes_each_other_player_sacrifice_a_creature_of_their_choice() {
+    let graveyard = |seat| Zone::Graveyard {
+        owner: PlayerId(seat),
+    };
+    let mut first = Game::new(
+        board(&[GRAVE_PACT])
+            .seats(3)
+            .card("Grave Pact", 0, 0, Zone::Battlefield)
+            .card("Grizzly Bears", 0, 0, Zone::Battlefield)
+            .card("Llanowar Elves", 0, 0, Zone::Battlefield)
+            .card("Lightning Bolt", 0, 0, Zone::Hand { owner: PlayerId(0) })
+            .card("Mountain", 0, 0, Zone::Battlefield)
+            .card("Grizzly Bears", 1, 1, Zone::Battlefield)
+            .card("Llanowar Elves", 1, 1, Zone::Battlefield)
+            .card("Grizzly Bears", 2, 2, Zone::Battlefield)
+            .prepare(),
+    );
+    Driver::cast(&mut first, CardId(3));
+    let targets = Driver::request(&mut first, u64::MAX);
+    let bears = Driver::object(&first, 1);
+    first
+        .respond(targets.player, targets.id, targets.targets(vec![bears]))
+        .unwrap();
+    Driver::pay(&mut first, &[4]);
+    let choice = next_choice(&mut first);
+    // CR 101.4: the opponents choose in APNAP order, each seeing the
+    // choices before theirs.
+    assert_eq!(
+        (choice.player, &choice.reason),
+        (PlayerId(1), &Reason::ForcedSacrifice { previous: vec![] })
+    );
+    let (bear, elves) = (Driver::object(&first, 5), Driver::object(&first, 6));
+    assert_eq!(objects(&choice), vec![bear, elves]);
+    assert_recoverable((&first).into());
+    let mut second = first.fork();
+    Driver::pick_object(&mut first, bear);
+    Driver::pick_object(&mut second, elves);
+    for game in [&mut first, &mut second] {
+        let last = next_choice(game);
+        assert!(
+            matches!(&last.reason, Reason::ForcedSacrifice { previous } if previous.len() == 1)
+                && last.player == PlayerId(2),
+            "{last:?}"
+        );
+        let only = Driver::object(game, 7);
+        assert_eq!(objects(&last), vec![only]);
+        Driver::pick_object(game, only);
+        settle(game);
+        assert_eq!(game.zone(Driver::object(game, 1)), Some(graveyard(0)));
+        assert_eq!(game.zone(Driver::object(game, 2)), Some(Zone::Battlefield));
+        assert_eq!(game.zone(Driver::object(game, 7)), Some(graveyard(2)));
+    }
+    // A moved card is a new object (CR 400.7); read each card's current one.
+    let zone = |game: &Game, card| game.zone(Driver::object(game, card));
+    assert_eq!(zone(&first, 5), Some(graveyard(1)));
+    assert_eq!(zone(&first, 6), Some(Zone::Battlefield));
+    assert_eq!(zone(&second, 6), Some(graveyard(1)));
+    assert_eq!(zone(&second, 5), Some(Zone::Battlefield));
 }
 
 /// CR 608.2c, 701.9c: the gain counts only land cards among the target

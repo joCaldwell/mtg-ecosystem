@@ -11,7 +11,7 @@
 //! | --- | --- | --- |
 //! | `this`/`self` | the source | CR 201.5 |
 //! | `target`, `target-player`/`-opponent`, `any-target` | a target slot, one per distinct selection in printed order | CR 115.1, 601.2c |
-//! | a filter, `each`, `all`, zone cards, a commander; each/an opponent, a player, a controller or owner relation | an evaluated selection | CR 109.4, 608.2h |
+//! | a filter, `each`, `all`, zone cards, a commander; each/an opponent, each other player (no teams: each opponent), a player, a controller or owner relation | an evaluated selection | CR 102.2, 102.3, 109.4, 608.2h |
 //! | `you`, and "you"/"your" in a control, owner, turn or phase relation | the block's controller | CR 109.5 |
 //! | every cost's payer; `{T}`'s source; a milled or discarded-hand cost's zone owner | the controller; the source | CR 118.1, 601.2h, 602.2b |
 //! | an unprinted creator or recipient of tokens, counters or a zone move; your (next) turn | the controller | CR 109.5, 111.2 |
@@ -405,6 +405,7 @@ const DATA: &[&str] = &[
 /// vocabulary, as `field` or `field=value`.
 fn unadmitted(node: &Node, field: Option<&str>) -> Option<String> {
     match node {
+        Node::Obj(_) if each_other_player(node) => None,
         Node::Obj(fields) => fields.iter().find_map(|(key, value)| {
             let printed = NAMES.contains(&key.as_str())
                 && match value {
@@ -440,6 +441,24 @@ fn unadmitted(node: &Node, field: Option<&str>) -> Option<String> {
         }
         Node::Null | Node::Number => None,
     }
+}
+
+/// CR 102.2, 102.3, 806.1, 903.2: "each other player" is a player-set word:
+/// the each-player base with only "other", every player but the block's
+/// controller. With no teams (two-player and Free-for-All Commander), every
+/// other player is an opponent, so the typed lowering reads it as each
+/// opponent. Its base and `other` are the phrase, not a source exclusion; any
+/// other player filter stays outside the vocabulary.
+fn each_other_player(node: &Node) -> bool {
+    let Node::Obj(fields) = node else {
+        return false;
+    };
+    fields.len() == 3
+        && node.str("player") == Some("filtered")
+        && matches!(node.get("base"), Some(base @ Node::Obj(f))
+            if f.len() == 1 && base.str("player") == Some("each-player"))
+        && matches!(node.get("filter"), Some(Node::Obj(f))
+            if matches!(f.as_slice(), [(key, Node::Bool(true))] if key == "other"))
 }
 
 /// Why the account names no proof for a block: the located shape it declines.
@@ -1769,6 +1788,16 @@ impl Walker<'_> {
                     if !path.starts_with("/trigger") {
                         self.evaluated_players = true;
                     }
+                }
+                // Its base and filter are the phrase itself: each player,
+                // less the controller.
+                "filtered" if each_other_player(node) => {
+                    self.push(path.to_owned(), json!({"evaluated": "selection"}));
+                    self.push(format!("{path}/base"), json!({"evaluated": "selection"}));
+                    if !path.starts_with("/trigger") {
+                        self.evaluated_players = true;
+                    }
+                    return Ok(());
                 }
                 // CR 603.2: "that player" is the trigger's player, or the one
                 // target player the block named.

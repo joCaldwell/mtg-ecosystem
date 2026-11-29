@@ -438,6 +438,24 @@ def closed_object_sets(enums, sources):
     return {'count': len(names), 'names': sorted(names)}
 
 
+def compiler_source_action_sites(sources):
+    """Inventory the whole-card source-action authority.
+
+    Draw, mill, gain-life, lose-life, discard and their linked count once had
+    a second, whole-card lowering registered ahead of the block account and
+    the shared typed step lowering. A site is a code reference to its
+    `source_authority` registry or `source_action` module outside test
+    modules. Those actions lower only through `rules/verbs/`.
+    """
+    sites = []
+    for path, code in sources.items():
+        if not path.startswith('compiler/src/') or re.search(r'(?:^|[/_])tests(?:\.rs$|/)', path):
+            continue
+        sites.extend(f'{path}:{code.count(chr(10), 0, match.start()) + 1}'
+                     for match in re.finditer(r'\bsource_(?:authority|action)\b', code))
+    sites = sorted(set(sites))
+    return {'count': len(sites), 'sites': sites}
+
 def split_destruction_route(sources):
     """Count the separate singleton executor and creature destruction proposal."""
     pattern = re.compile(r'\b(?:kernel_destroy_target|DestroyCreature)\b')
@@ -630,6 +648,7 @@ def guardrails(crates):
         'closed_delayed_event_variants': closed_delayed_event_variants(enums),
         'closed_object_sets': closed_object_sets(enums, sources),
         'split_destruction_route': split_destruction_route(sources),
+        'compiler_source_action_sites': compiler_source_action_sites(sources),
         'dead_status_proposal_sites': dead_status_proposal_sites(sources),
         'split_token_creation_route': split_token_creation_route(sources),
         'split_tap_status_route': split_tap_status_route(sources),
