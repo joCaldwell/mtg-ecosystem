@@ -18,17 +18,54 @@ impl RulesTxn {
         if self.current(source)?.controller != controller {
             return Err("Aura completion controller mismatch".into());
         }
-        self.commit(
-            ProposedEvent::EnterAttached {
-                object: source,
-                target,
-            },
+        self.commit_entry_batch(
             BatchCause::SpellCompletion {
                 stack_id,
                 player: controller,
                 source,
             },
+            EventGroup::Occurrence {
+                proposed: ProposedEvent::Move {
+                    object: source,
+                    destination: Zone::Battlefield,
+                },
+            },
+            &[(
+                source,
+                events::EntryOverride {
+                    attached_to: Some(target),
+                    ..Default::default()
+                },
+            )],
         )?;
+        Ok(())
+    }
+
+    /// CR 303.4f–i, 608.3c: either a choice made on entry or the legal
+    /// target of a resolving Aura spell establishes its attachment.
+    pub(super) fn validate_aura_entry(
+        &self,
+        object: ObjectId,
+        target: ObjectId,
+    ) -> Result<(), String> {
+        let source = self.current(object)?;
+        let characteristics = self.structural_characteristics(object)?;
+        let owner = self.state.rules.cards[&object.card].owner;
+        let chosen = source.zone == Zone::Exile
+            || matches!(source.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner);
+        if !(source.zone == Zone::Stack || chosen)
+            || characteristics.kind != CardKind::Enchantment
+            || characteristics.subtypes != ["Aura"]
+            || !self.is_live(source.controller)
+            || !self.attachment_target_type_valid(object, target)?
+            || !self
+                .current(target)
+                .is_ok_and(|o| o.present_on_battlefield() && self.is_live(o.controller))
+            || (!chosen && !self.targetable_by(target, source.controller)?)
+            || self.protected_from(target, &characteristics)?
+        {
+            return Err("invalid attached Aura entry".into());
+        }
         Ok(())
     }
 

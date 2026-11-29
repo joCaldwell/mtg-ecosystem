@@ -248,6 +248,7 @@ class SweepTests(unittest.TestCase):
                                             'split_destruction_route', 'compiler_source_action_sites', 'compiler_source_search_sites',
                                             'dead_status_proposal_sites', 'split_token_creation_route', 'split_tap_status_route',
                                             'dead_life_freeze_state_sites',
+                                            'split_entry_proposal_sites', 'unselected_mana_payment_proposal_sites',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions', 'binder_fields',
@@ -701,6 +702,24 @@ class SweepTests(unittest.TestCase):
         view.write_text('struct Player { life: Quantity }\n')
         contracts.write_text('enum Capability { TrampleV1 }\n')
         self.assertEqual(guardrails(self.out)['dead_life_freeze_state_sites'], {'count': 0, 'sites': []})
+
+    def test_entry_and_payment_proposal_sites_count_only_retired_variants(self):
+        self.write_guardrail_sources(self.out)
+        events = self.out / 'core/src/engine/event.rs'
+        events.write_text('enum ProposedEvent { EnterTapped {}, EnterAttached {}, PayMana {} }\n'
+                          'fn apply() { ProposedEvent::EnterAttached {}; }\n'
+                          '// ProposedEvent::PayMana {}\n')
+        metrics = guardrails(self.out)
+        self.assertEqual(metrics['split_entry_proposal_sites'], {'count': 2, 'sites': [
+            'core/src/engine/event.rs:1', 'core/src/engine/event.rs:2',
+        ]})
+        self.assertEqual(metrics['unselected_mana_payment_proposal_sites'], {'count': 1, 'sites': [
+            'core/src/engine/event.rs:1',
+        ]})
+        events.write_text('enum ProposedEvent { Move {}, PayManaSelected {} }\n')
+        metrics = guardrails(self.out)
+        self.assertEqual(metrics['split_entry_proposal_sites'], {'count': 0, 'sites': []})
+        self.assertEqual(metrics['unselected_mana_payment_proposal_sites'], {'count': 0, 'sites': []})
 
     def test_dead_instruction_contracts_count_operands_and_known_recognizers(self):
         self.write_guardrail_sources(self.out)

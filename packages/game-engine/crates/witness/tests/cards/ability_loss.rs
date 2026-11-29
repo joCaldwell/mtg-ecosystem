@@ -1052,17 +1052,29 @@ fn pre_e2_simultaneous_auras_read_the_common_attachment_host() {
     ]);
     assert_recoverable((&g).into());
     let host = object(&g, 2);
-    let occurrences = [0, 1].map(|id| ProposedEvent::EnterAttached {
-        object: object(&g, id),
-        target: host,
-    });
-    g.commit_batch(
-        BatchCause::Fixture,
-        EventGroup::Simultaneous {
-            occurrences: occurrences.into(),
-        },
-    )
-    .unwrap();
+    let entries = [0, 1].map(|id| (object(&g, id), Some(host)));
+    let batch = g.commit_chosen_aura_entries(&entries).unwrap();
+    assert!(matches!(batch.group, EventGroup::Simultaneous { .. }));
+    for occurrence in &batch.occurrences {
+        assert!(matches!(
+            occurrence.proposed,
+            ProposedEvent::Move {
+                destination: Zone::Battlefield,
+                ..
+            }
+        ));
+        assert_eq!(
+            occurrence.actual.attachment.as_ref().unwrap().target,
+            Some(host)
+        );
+        assert!(
+            occurrence
+                .before
+                .objects
+                .iter()
+                .any(|row| row.object == host)
+        );
+    }
     let rows = [0, 1].map(|id| g.current(object(&g, id)).unwrap());
     assert!(rows.iter().all(|row| row.attached_to == Some(host)));
     assert_eq!(rows[0].attachment_timestamp, rows[1].attachment_timestamp);
