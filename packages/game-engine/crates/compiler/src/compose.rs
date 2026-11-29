@@ -35,7 +35,6 @@ mod sagas;
 mod source_action;
 mod source_authority;
 mod source_search;
-mod steps;
 #[cfg(test)]
 mod tests;
 mod turn_facts;
@@ -1359,47 +1358,34 @@ fn compose_face(
                         );
                     }
                     let program = definition.spell.as_mut().expect("spell program");
-                    if !steps::declared_sacrifice_result(&effects, program, &mut slots, label)?
-                        && !steps::declared_shuffle(&effects, &site, program, &mut slots, label)?
-                    {
-                        let peeled = control::peel(&effects)?;
-                        let (before, before_slots) = (program.clone(), slots.clone());
-                        let lower =
-                            |program: &mut SpellProgram,
-                             slots: &mut BTreeMap<String, u32>,
-                             sentences: &[serde_json::Value]| {
-                                append_effects(
-                                    program,
-                                    parts(sentences)?,
-                                    block,
-                                    slots,
-                                    Context::Spell,
-                                    |typed| {
-                                        validate_damage_sources(typed, DamageSourceBinding::Spell)
-                                    },
-                                    PlayerBinding::Unbound,
-                                )
-                            };
-                        lower(program, &mut slots, &peeled.sentences)?;
-                        let base = before.instructions.len();
-                        control::apply(
-                            &peeled,
-                            &site,
-                            &mut program.instructions,
-                            base,
-                            |prefix| {
-                                let (mut scratch, mut scratch_slots) =
-                                    (before.clone(), before_slots.clone());
-                                lower(&mut scratch, &mut scratch_slots, prefix)?;
-                                Ok(scratch.instructions.len() - base)
-                            },
-                        )?;
-                        control::admitted(
-                            &peeled,
-                            &program.instructions[base..],
-                            &control_env(Context::Spell, &program.targets, None),
-                        )?;
-                    }
+                    let peeled = control::peel(&effects)?;
+                    let (before, before_slots) = (program.clone(), slots.clone());
+                    let lower = |program: &mut SpellProgram,
+                                 slots: &mut BTreeMap<String, u32>,
+                                 sentences: &[serde_json::Value]| {
+                        append_effects(
+                            program,
+                            parts(sentences)?,
+                            block,
+                            slots,
+                            Context::Spell,
+                            |typed| validate_damage_sources(typed, DamageSourceBinding::Spell),
+                            PlayerBinding::Unbound,
+                        )
+                    };
+                    lower(program, &mut slots, &peeled.sentences)?;
+                    let base = before.instructions.len();
+                    control::apply(&peeled, &site, &mut program.instructions, base, |prefix| {
+                        let (mut scratch, mut scratch_slots) =
+                            (before.clone(), before_slots.clone());
+                        lower(&mut scratch, &mut scratch_slots, prefix)?;
+                        Ok(scratch.instructions.len() - base)
+                    })?;
+                    control::admitted(
+                        &peeled,
+                        &program.instructions[base..],
+                        &control_env(Context::Spell, &program.targets, None),
+                    )?;
                 }
                 Block::Loyalty { cost, effects } => {
                     // CR 606.4: fixed printed loyalty change is the sole cost.

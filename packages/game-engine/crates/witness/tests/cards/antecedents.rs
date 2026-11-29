@@ -1,4 +1,4 @@
-//! Frozen R5 witnesses for pronoun antecedents and a spell's stack mana value.
+//! Frozen archive witnesses for pronoun antecedents and a spell's stack mana value.
 //! CR 202.3e, 400.7, 603.2c, 603.10a, 608.2b-c, 608.2f, 608.2h.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::CounterKind;
@@ -79,6 +79,58 @@ fn drive(game: &mut Game, mut targets: impl FnMut(&Decision<Rules>) -> Answer) {
         game.respond(request.player, request.id, answer).unwrap();
     }
     panic!("no empty-stack priority");
+}
+
+/// CR 601.2c, 608.2b, 608.2h: announce a creature you control, then use
+/// both of its current stats if it is still a legal target on resolution.
+#[test]
+fn predators_rapport_reads_both_current_stats_of_its_declared_target() {
+    let manifest = include_str!(
+        "../../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
+    );
+    let raw = include_str!(
+        "../../../../tests/fixtures/phase1-r7/7121b877-d262-4627-acd8-a159f8a779b1.json"
+    );
+    let result = mtg_witness::compile(manifest, raw);
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("frozen Predator's Rapport witness failed: {result:?}");
+    };
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog.definitions.push(*definition);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+
+    for (response, mana, gain) in [("Giant Growth", "Forest", 10), ("Unsummon", "Island", 0)] {
+        let prepared = Board::new(catalog.clone(), "r4-verb-operands")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Predator's Rapport", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand(response, 0, 0, true)
+            .permanent_or_hand(mana, 0, 0, false)
+            .libraries("Forest", 4)
+            .prepare();
+        let mut game = Game::with_trace(prepared, TraceMode::Detailed);
+        let target = Driver::object(&game, 4);
+        let mut expected = life(&game, 0);
+        expected.add(&gain.into());
+        Driver::cast(&mut game, CardId(0));
+        let decision = Driver::request(&mut game, 1);
+        assert_eq!(decision.candidates, [Candidate::Object { object: target }]);
+        Driver::pick_object(&mut game, target);
+        Driver::pay(&mut game, &[1, 2, 3]);
+        Driver::cast(&mut game, CardId(6));
+        Driver::pick_object(&mut game, target);
+        Driver::pay(&mut game, &[7]);
+        drive(&mut game, |request| {
+            panic!("unexpected target choice: {request:?}")
+        });
+        assert_eq!(life(&game, 0), expected, "response: {response}");
+    }
 }
 
 /// "Tap up to one target creature. You gain life equal to that creature's
