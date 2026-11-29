@@ -3425,9 +3425,10 @@ mod tests {
     /// The pinned account of the record's card (taken from the frozen R5
     /// resolution when the binder retired; every account since has matched).
     fn pinned(raw: &str) -> Value {
-        let accounts: Value =
-            serde_json::from_str(include_str!("../../../../tests/fixtures/proved-accounts.json"))
-                .unwrap();
+        let accounts: Value = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/proved-accounts.json"
+        ))
+        .unwrap();
         let id = serde_json::from_str::<Value>(raw).unwrap()["oracleIdentity"].clone();
         accounts[id.as_str().unwrap()]["faces"].clone()
     }
@@ -3542,6 +3543,12 @@ mod tests {
                     ),
                     include_str!(concat!("../../../../tests/fixtures/phase1-r6/", $id, ".json")),
                 ),
+                (
+                    include_str!(
+                        "../../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
+                    ),
+                    include_str!(concat!("../../../../tests/fixtures/phase1-r7/", $id, ".json")),
+                ),
             ]
         };
     }
@@ -3611,7 +3618,7 @@ mod tests {
     /// Negative neighbours: a pronoun after its object moved, an ambiguous
     /// antecedent, an indirect target pronoun, an X no ability announces and
     /// an ambiguous "that player" each reject the whole card, located at
-    /// `account`, on both cuts.
+    /// `account`, on every cut.
     #[test]
     fn whole_cards_with_unproved_references_reject_at_the_account() {
         let neighbours = [

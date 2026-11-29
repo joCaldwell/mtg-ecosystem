@@ -76,7 +76,9 @@ fn validate_registry(archives: Vec<AcceptedArchive>) -> Result<Vec<AcceptedArchi
     let mut identities = std::collections::BTreeSet::new();
     for a in &archives {
         if a.candidate && (!a.cut.is_schema5() || a.pending || !a.record_sha256.is_empty()) {
-            return Err("a candidate cut must be a measured schema-5 cut without record pins".into());
+            return Err(
+                "a candidate cut must be a measured schema-5 cut without record pins".into(),
+            );
         }
         match (a.cut, a.pending, &a.r6) {
             (ArchiveCut::R6, true, None)
@@ -310,6 +312,38 @@ mod tests {
             .unwrap()
             .candidate = true;
         assert!(validate_registry(r5).is_err());
+    }
+
+    #[test]
+    fn r7_header_pins_its_r6_baseline_and_carries_no_binder_summary() {
+        let r7 = accepted_archives()
+            .unwrap()
+            .iter()
+            .find(|entry| entry.cut == ArchiveCut::R7)
+            .unwrap();
+        assert!(!r7.candidate && !r7.pending && !r7.record_sha256.is_empty());
+        let header = include_str!(
+            "../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
+        );
+        assert_eq!(accepted_manifest(header).unwrap(), r7);
+        let registry = accepted_archives().unwrap();
+        let m: serde_json::Value = strict_read(header).unwrap();
+        assert!(validate_header(&m, r7, registry).is_ok());
+        let reject = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut m = m.clone();
+            change(&mut m);
+            validate_header(&m, r7, registry).is_err()
+        };
+        // The baseline must be a promoted R6 cut.
+        let r5 = registry.iter().find(|a| a.cut == ArchiveCut::R5).unwrap();
+        assert!(reject(
+            &|m| m["baseline"]["manifestSha256"] = r5.manifest_sha256.clone().into()
+        ));
+        assert!(reject(&|m| m["baseline"]["cut"] = "r5".into()));
+        assert!(reject(&|m| m["cut"] = "r6".into()));
+        for key in ["legacy", "bindingSummary", "resolutionSummary"] {
+            assert!(reject(&|m| m[key] = serde_json::json!({})), "{key}");
+        }
     }
 
     #[test]

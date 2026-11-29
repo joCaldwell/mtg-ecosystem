@@ -488,10 +488,14 @@ mod tests {
         row.pointer_mut(block_path).unwrap()["nodes"][0]["basis"] = json!("recorded");
         let view = |row: &mut Value| {
             rehash(row);
-            verify_row(&row.to_string(), ArchiveCut::R6, &mut printed::NameClaims::default())
-                .unwrap()
-                .evidence
-                .unwrap()
+            verify_row(
+                &row.to_string(),
+                ArchiveCut::R6,
+                &mut printed::NameClaims::default(),
+            )
+            .unwrap()
+            .evidence
+            .unwrap()
         };
         let card = view(&mut row);
         let block = card.block(0, 0, "test draw").unwrap();
@@ -571,7 +575,12 @@ mod tests {
     fn every_printed_integrity_check_rejects_its_own_mutation() {
         let mut baseline = print_row("Example target three", "~ target three");
         rehash(&mut baseline);
-        verify_row(&baseline.to_string(), ArchiveCut::R6, &mut printed::NameClaims::default()).unwrap();
+        verify_row(
+            &baseline.to_string(),
+            ArchiveCut::R6,
+            &mut printed::NameClaims::default(),
+        )
+        .unwrap();
         let mutations = [
             ("P1", "/printedSha256".to_owned(), json!("stale")),
             ("P2", "/printed/faces/0/original/bytes".to_owned(), json!(2)),
@@ -622,9 +631,13 @@ mod tests {
             if check != "P1" {
                 rehash(&mut row);
             }
-            let err = verify_row(&row.to_string(), ArchiveCut::R6, &mut printed::NameClaims::default())
-                .err()
-                .unwrap();
+            let err = verify_row(
+                &row.to_string(),
+                ArchiveCut::R6,
+                &mut printed::NameClaims::default(),
+            )
+            .err()
+            .unwrap();
             assert_eq!(
                 err.path.rsplit(['.', '/']).next(),
                 Some(check),
@@ -636,9 +649,13 @@ mod tests {
         let mut row = baseline;
         row["source"]["oracle_text"] = "Example target twice".into();
         row["sourceSha256"] = sha256(row["source"].to_string().as_bytes()).into();
-        let err = verify_row(&row.to_string(), ArchiveCut::R6, &mut printed::NameClaims::default())
-            .err()
-            .unwrap();
+        let err = verify_row(
+            &row.to_string(),
+            ArchiveCut::R6,
+            &mut printed::NameClaims::default(),
+        )
+        .err()
+        .unwrap();
         assert!(err.path.ends_with("/P2"), "{err:?}");
     }
 
@@ -651,7 +668,12 @@ mod tests {
             json!({"path":"","basis":"hull","span":[[0,0,4]],"clauses":[[0,0,1],[0,3,4]]});
         *baseline.pointer_mut(&format!("{nodes}/1/span")).unwrap() = json!([[0, 1, 3]]);
         rehash(&mut baseline);
-        verify_row(&baseline.to_string(), ArchiveCut::R6, &mut printed::NameClaims::default()).unwrap();
+        verify_row(
+            &baseline.to_string(),
+            ArchiveCut::R6,
+            &mut printed::NameClaims::default(),
+        )
+        .unwrap();
         let mutations = [
             (
                 "overlap with a child",
@@ -693,9 +715,13 @@ mod tests {
             let mut row = baseline.clone();
             *row.pointer_mut(&format!("{nodes}/0/clauses")).unwrap() = clauses;
             rehash(&mut row);
-            let err = verify_row(&row.to_string(), ArchiveCut::R6, &mut printed::NameClaims::default())
-                .err()
-                .unwrap();
+            let err = verify_row(
+                &row.to_string(),
+                ArchiveCut::R6,
+                &mut printed::NameClaims::default(),
+            )
+            .err()
+            .unwrap();
             assert!(
                 err.path.ends_with("P6") && err.reason.contains(reason),
                 "{name}: {err:?}"
@@ -705,9 +731,13 @@ mod tests {
         let mut row = baseline.clone();
         *row.pointer_mut(&format!("{nodes}/0/span")).unwrap() = json!([[0, 0, 3]]);
         rehash(&mut row);
-        let err = verify_row(&row.to_string(), ArchiveCut::R6, &mut printed::NameClaims::default())
-            .err()
-            .unwrap();
+        let err = verify_row(
+            &row.to_string(),
+            ArchiveCut::R6,
+            &mut printed::NameClaims::default(),
+        )
+        .err()
+        .unwrap();
         assert!(
             err.path.ends_with("P6") && err.reason.contains("clause run outside the hull span"),
             "{err:?}"
@@ -716,9 +746,13 @@ mod tests {
         let mut row = baseline;
         *row.pointer_mut(&format!("{nodes}/0/clauses")).unwrap() = json!([[0, 0, 1]]);
         rehash(&mut row);
-        let err = verify_row(&row.to_string(), ArchiveCut::R6, &mut printed::NameClaims::default())
-            .err()
-            .unwrap();
+        let err = verify_row(
+            &row.to_string(),
+            ArchiveCut::R6,
+            &mut printed::NameClaims::default(),
+        )
+        .err()
+        .unwrap();
         assert!(
             err.path.ends_with("P6") && err.reason.contains("hull differs"),
             "{err:?}"
@@ -764,8 +798,13 @@ mod tests {
             "recordType": "card", "status":"excluded","reason":"layout:token",
             "sourceIndex":0,"oracleIdentity":ID,"source":row["source"],"sourceSha256":row["sourceSha256"],
         });
-        let verify =
-            |value: &Value| verify_row(&value.to_string(), ArchiveCut::R6, &mut printed::NameClaims::default());
+        let verify = |value: &Value| {
+            verify_row(
+                &value.to_string(),
+                ArchiveCut::R6,
+                &mut printed::NameClaims::default(),
+            )
+        };
         assert!(verify(&excluded).is_ok());
         excluded["printed"] = Value::Null;
         assert_eq!(verify(&excluded).err().unwrap().path, "printed.P1");

@@ -1153,7 +1153,14 @@ mod guard_tests {
         let mut record: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
             serde_json::from_str(&embedded_file(Path::new("phase1-r5/island.json")).unwrap())
                 .unwrap();
-        for key in ["binding", "bindingSha256", "resolution", "resolutionSha256", "astSha256", "faces"] {
+        for key in [
+            "binding",
+            "bindingSha256",
+            "resolution",
+            "resolutionSha256",
+            "astSha256",
+            "faces",
+        ] {
             record.remove(key);
         }
         record.insert(

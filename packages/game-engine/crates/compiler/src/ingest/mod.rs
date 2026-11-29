@@ -185,7 +185,9 @@ impl CardSource {
 pub(crate) fn read_card(archive: &AcceptedArchive, record: &str) -> Result<CardSource, Failure> {
     let r: Record = match archive.cut {
         ArchiveCut::R4 | ArchiveCut::R5 => decode(record, "record")?,
-        ArchiveCut::R6 | ArchiveCut::R7 => r6::RecordR6::read(record, archive.cut)?.into_legacy()?,
+        ArchiveCut::R6 | ArchiveCut::R7 => {
+            r6::RecordR6::read(record, archive.cut)?.into_legacy()?
+        }
     };
     if r.record_type != "card" {
         return Err(invalid("recordType", "expected card record"));

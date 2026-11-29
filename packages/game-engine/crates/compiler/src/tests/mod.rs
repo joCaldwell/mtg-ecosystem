@@ -1,9 +1,9 @@
 //! Compiler unit tests: exact frozen rows and targeted shape/rejection cases.
 use super::*;
 
+mod account_reference_tests;
 mod board_filter_tests;
 mod operand_tests;
-mod account_reference_tests;
 
 #[test]
 fn bounded_token_types_preserve_single_type_bytes() {

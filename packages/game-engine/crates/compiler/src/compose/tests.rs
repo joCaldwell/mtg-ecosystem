@@ -2661,9 +2661,10 @@ fn printed_keyword_cards_compile_from_text_without_the_binder() {
 /// The pinned account of a frozen record's card
 /// (`tests/fixtures/proved-accounts.json`).
 fn pinned_account(raw: &str) -> serde_json::Value {
-    let accounts: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../tests/fixtures/proved-accounts.json"))
-            .unwrap();
+    let accounts: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/proved-accounts.json"
+    ))
+    .unwrap();
     let id = serde_json::from_str::<serde_json::Value>(raw).unwrap()["oracleIdentity"].clone();
     accounts[id.as_str().unwrap()]["faces"].clone()
 }

@@ -63,8 +63,10 @@ pub(super) fn discover(
     let [(face, parsed)] = card.faces.as_slice() else {
         return Ok(BTreeMap::new());
     };
-    if !matches!(archive.cut, ArchiveCut::R5 | ArchiveCut::R6 | ArchiveCut::R7)
-        || !parsed.abilities.get().contains("\"search\"")
+    if !matches!(
+        archive.cut,
+        ArchiveCut::R5 | ArchiveCut::R6 | ArchiveCut::R7
+    ) || !parsed.abilities.get().contains("\"search\"")
     {
         return Ok(BTreeMap::new());
     }

@@ -27,9 +27,11 @@ const HALL_OF_ECHOES: usize = 33217;
 const HALFLING: usize = 37759;
 
 fn verified(raw: &str) -> Result<CardEvidence, Failure> {
-    Ok(verify_row(raw, ArchiveCut::R6, &mut printed::NameClaims::default())?
-        .evidence
-        .unwrap())
+    Ok(
+        verify_row(raw, ArchiveCut::R6, &mut printed::NameClaims::default())?
+            .evidence
+            .unwrap(),
+    )
 }
 
 fn block(row: &Value, index: usize) -> &Value {
@@ -78,10 +80,7 @@ fn rehash(row: &mut Value) -> String {
         result["abilities"] = json!(ast);
         row["astSha256"] = sha256(json!([ast]).to_string().as_bytes()).into();
     }
-    for (value, hash) in [
-        ("source", "sourceSha256"),
-        ("printed", "printedSha256"),
-    ] {
+    for (value, hash) in [("source", "sourceSha256"), ("printed", "printedSha256")] {
         row[hash] = sha256(row[value].to_string().as_bytes()).into();
     }
     row.to_string()
