@@ -422,6 +422,36 @@ def compiler_raw_account_resolution_sites(sources, strings):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_raw_printed_clause_sites(sources, strings):
+    """Count raw AST reads and re-encodings in printed-clause proof."""
+    reader = 'compiler/src/compose/printed.rs'
+    compose = 'compiler/src/compose.rs'
+    literal = re.compile(r'(?:[\w)\]]\[|\.(?:get|get_mut|remove)\()\s*$')
+    checks = {
+        'Value': r'\bValue\b',
+        'pointer': r'\.pointer(?:_mut)?\s*\(',
+        'JSON': r'\b(?:json!|from_value|archived|to_value)\s*\(',
+        'serialized carrier': r'\bability\.to_string\s*\(',
+    }
+    sites = []
+    for path, source in sources.items():
+        if path == reader or path.startswith(reader.removesuffix('.rs') + '/'):
+            if re.search(r'(?:^|[/_])tests(?:\.rs$|/)', path):
+                continue
+            if tests := re.search(r'^#\[cfg\(test\)\]\s*mod\s+', source, re.M):
+                source = source[:tests.start()]
+            sites.extend(f'{path}:{source.count(chr(10), 0, offset) + 1} literal field'
+                         for offset, _ in strings.get(path, ())
+                         if offset < len(source) and literal.search(source[max(0, offset - 60):offset]))
+            sites.extend(f'{path}:{source.count(chr(10), 0, match.start()) + 1} {kind}'
+                         for kind, pattern in checks.items() for match in re.finditer(pattern, source))
+        elif path == compose:
+            raw_read = r'\b(?:numbers_printed|bind_evaluated_choosers)\s*\([^;\n]*\braw\.get\(\)|\bruns\(ast\.chars\(\)\)'
+            sites.extend(f'{path}:{source.count(chr(10), 0, match.start()) + 1} serialized carrier'
+                         for match in re.finditer(raw_read, source))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_raw_library_look_sites(sources, strings):
     """Inventory raw-JSON lowering of private library looks.
 
@@ -1027,6 +1057,7 @@ def guardrails(crates):
         'compiler_unproved_symbol_readings': compiler_unproved_symbol_readings(sources, literals),
         'compiler_raw_resolution_readers': compiler_raw_resolution_readers(sources),
         'compiler_raw_account_resolution_sites': compiler_raw_account_resolution_sites(sources, literals),
+        'compiler_raw_printed_clause_sites': compiler_raw_printed_clause_sites(sources, literals),
         'compiler_raw_library_look_sites': compiler_raw_library_look_sites(sources, literals),
         'compiler_raw_library_shape_sites': compiler_raw_library_shape_sites(sources),
         'compiler_raw_operand_retirement_sites': compiler_raw_operand_retirement_sites(sources),

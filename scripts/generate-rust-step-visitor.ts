@@ -23,7 +23,7 @@ interface StepVariant {
 // fields that can reach a node, using the keys of the archive decoder.
 function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, StepVariant[]>): string {
   const names = [...structs.keys(), ...unions.keys()];
-  const dependencies = (type: string | undefined) => type?.match(/\b[A-Z]\w*\b/g) ?? [];
+  const dependencies = (type: string | undefined) => type?.match(/\b(?:[A-Z]\w*|i64)\b/g) ?? [];
   const isSteps = ({ key, type }: StepField) => key === "steps" && type === "Vec<Effect>";
   const nodes = new Map([
     ["Ability", "Ability"],
@@ -63,6 +63,85 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["CascadeExiledCards", "CascadeExiledCards"],
     ["TextReplacement", "TextReplacement"],
   ]);
+  // Integer literals used by the printed clause proof. The mixed number/X
+  // unions reach i64 through their Number variants.
+  const numericEnums = new Map<string, readonly (readonly [string, number])[]>([
+    ["SignedAmountSign", [["N1", 1], ["Minus1", -1]]],
+    ["AbilityLoyaltyCostSign", [["N0", 0], ["N1", 1], ["Minus1", -1]]],
+  ]);
+  const counterSpecs = new Set([
+    "CounterSpec",
+    "ObjectFilterCounterConstraintsItemCounterCounterSpec",
+    "EffectDoubleCountersCounterCounterSpec",
+  ]);
+  // Literal discriminants are stripped from the payload by the decoder.
+  // Emit their clause at the discriminant's archive path.
+  const clauseTags = new Map<string, [string, string]>([
+    ["EffectOptionalGroup", ["effect", "May"]],
+    ["EffectGrantPlayPermission", ["effect", "May"]],
+    ["EffectAdditionalLandPlays", ["effect", "May"]],
+    ["StaticEffectAdditionalLandPlays", ["static", "May"]],
+    ["StaticEffectEntryChoice", ["static", "May"]],
+    ["StaticEffectMustAttack", ["static", "Condition"]],
+    ["EffectCreateReplacement", ["effect", "Would"]],
+    ["StaticEffectReplacement", ["static", "Would"]],
+    ["DurationAsLongAs", ["duration", "Duration"]],
+    ["EffectGrantPlayPermissionDurationAsLongAs", ["duration", "Duration"]],
+    ["CombatRuleAttackRequirement", ["rule", "Condition"]],
+    ["CombatRuleBlockRequirement", ["rule", "Condition"]],
+    ["CombatRuleBlockedRequirement", ["rule", "Condition"]],
+    ["PlayerCombatRuleAttackRequirement", ["rule", "Condition"]],
+  ]);
+  function printedMembers(name: string, fields: StepField[]): string[] {
+    const tags = clauseTags.get(name);
+    const clause = (key: string, fact: string) =>
+      `walk.clause(path, "${key}", PrintedClause::${fact});`;
+    const result = tags ? [clause(tags[0], tags[1])] : [];
+    const conditionKind = fields.find(field => field.key === "conditionKind");
+    for (const { key, field, type } of fields) {
+      const child = `self.${field}`;
+      const present = type.startsWith("Option<") ? `${child}.is_some()` : "";
+      const onlyIf = (predicate: string, fact: string) => {
+        const write = clause(key, fact);
+        result.push(predicate ? `if walk.printed.is_some() && ${predicate} { ${write} }` : write);
+      };
+      const trueFlag = type === "True" ? "" : type === "Option<True>" ? present
+        : type === "bool" ? child : type === "Option<bool>" ? `${child} == Some(true)` : undefined;
+      if (key === "optional" && trueFlag !== undefined) onlyIf(trueFlag, "May");
+      if (key === "upTo" && trueFlag !== undefined) onlyIf(trueFlag, "Limit");
+      if (key === "allowRepeat" || key === "permission") onlyIf(present, "May");
+      if (key === "countered") onlyIf(present, "Condition");
+      if (key === "conditionalCount") {
+        onlyIf(present, "May");
+        onlyIf(present, "Condition");
+      }
+      if (key === "conditionKind") {
+        if (type === "Option<LitIf>") {
+          onlyIf(present, "Condition");
+        } else if (type === "Option<SentenceConditionKind>") {
+          onlyIf(`${child} == Some(SentenceConditionKind::If)`, "Condition");
+          onlyIf(`${child} == Some(SentenceConditionKind::Unless)`, "Unless");
+        } else {
+          throw new Error(`${name}: unsupported condition kind ${type}`);
+        }
+      }
+      if (key === "condition" && (type === "Box<Condition>" || type === "Option<Box<Condition>>") && tags?.[0] !== "duration")
+        onlyIf([present, conditionKind && `self.${conditionKind.field}.is_none()`].filter(Boolean).join(" && "), "Condition");
+      if (key === "declined" && type === "Box<StaticEffectEntryChoiceDeclined>")
+        onlyIf("", "Condition");
+      if (key === "eventScope" && type === "Box<DamagePreventionEventScope>")
+        onlyIf(`${child}.sources == DamagePreventionEventScopeSources::Each && ${child}.recipients == DamagePreventionEventScopeSources::Each`, "Would");
+    }
+    return result;
+  }
+  const clauses = new Map<string, string[]>();
+  for (const [name, fields] of structs) {
+    const members = printedMembers(name, fields);
+    if (members.length) clauses.set(name, members);
+  }
+  for (const name of clauseTags.keys()) {
+    if (!clauses.has(name)) throw new Error(`${name}: missing printed-clause carrier`);
+  }
   const closure = (seeds: Iterable<string>) => {
     const reachable = new Set(seeds);
     const reaches = (type: string | undefined) => dependencies(type).some(name => reachable.has(name));
@@ -78,7 +157,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   };
   const stepTypes = closure([]);
   const abilityTypes = closure(nodes.keys());
-  const canVisit = closure([...nodes.keys(), ...operandNodes.keys()]);
+  const operandTypes = closure([...nodes.keys(), ...operandNodes.keys()]);
+  const canVisit = closure([...operandTypes, "i64", "Int", ...counterSpecs, ...numericEnums.keys(), ...clauses.keys()]);
   const visits = (type: string | undefined) => dependencies(type).some(name => canVisit.has(name));
 
   const reachable = new Set<string>();
@@ -96,7 +176,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   const visitType = (type: string) => {
     const tuple = type.match(/^\(([^(),]+, [^(),]+(?:, [^(),]+)?)\)$/);
     if (tuple && tuple[1].split(", ").every(visits)) return;
-    if (!/^(?:(?:Vec|Box|Option)<)*[A-Z]\w*>*$/.test(type))
+    if (!/^(?:(?:Vec|Box|Option)<)*(?:[A-Z]\w*|i64|Int<-?\d+>)>*$/.test(type))
       throw new Error(`unsupported step visitor field ${type}`);
   };
   const visit = "fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>)";
@@ -104,15 +184,29 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     const kind = nodes.get(name);
     const operand = operandNodes.get(name);
     const abilityType = abilityTypes.has(name);
-    const prune = !abilityType ? "        if !walk.operands { return; }"
+    const prune = !operandTypes.has(name) ? "        if walk.printed.is_none() { return; }"
+      : !abilityType ? "        if !walk.operands { return; }"
       : stepTypes.has(name) ? "" : "        if walk.steps_only { return; }";
     const node = kind ?? operand;
     const call = node ? `walk.node(path, AbilityNode::${node}(self));` : "";
     const observe = operand && abilityType ? `        if walk.operands { ${call} }` : call && `        ${call}`;
-    const content = [prune, observe, body].filter(Boolean).join("\n");
+    const facts = clauses.get(name)?.map(fact => `        ${fact}`).join("\n");
+    const content = [prune, observe, facts, body].filter(Boolean).join("\n");
     return `impl Visit for ${name} {\n    ${visit} {\n${content}\n    }\n}`;
   };
   const impls = names.filter(name => reachable.has(name)).map(name => {
+    if (counterSpecs.has(name)) {
+      // The two power/toughness counter names (CR 122.1a) each print a one.
+      // An arbitrary name containing digits cannot supply an integer.
+      return emit(name, '        if matches!(self.r#type.as_str(), "+1/+1" | "-1/-1") {\n            at(path, "type", |path| walk.number(path, 1));\n        }');
+    }
+    const numeric = numericEnums.get(name);
+    if (numeric) {
+      if (unions.get(name)?.map(({ variant }) => variant).join() !== numeric.map(([variant]) => variant).join())
+        throw new Error(`${name}: printed integer cases differ from decoder`);
+      const arms = numeric.map(([variant, value]) => `            Self::${variant} => ${value},`);
+      return emit(name, `        walk.number(path, match self {\n${arms.join("\n")}\n        });`);
+    }
     const fields = structs.get(name);
     if (fields) {
       return emit(name, fields.filter(field => isSteps(field) || visits(field.type)).map(field => {
@@ -122,7 +216,9 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
         const key = JSON.stringify(field.key.replaceAll("~", "~0").replaceAll("/", "~1"));
         const child = `self.${field.field}`;
         const call = isSteps(field) ? `visit_list(&${child}, path, walk)` : `${child}.visit(path, walk)`;
-        return `        at(path, ${key}, |path| ${call});`;
+        const visit = `at(path, ${key}, |path| ${call});`;
+        return dependencies(field.type).some(type => operandTypes.has(type)) || isSteps(field)
+          ? `        ${visit}` : `        if walk.printed.is_some() { ${visit} }`;
       }).join("\n"));
     }
     const variants = unions.get(name)!;
@@ -147,6 +243,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
 
   return `// @generated by scripts/generate-rust-step-visitor.ts; do not edit.
 use super::generated::*;
+use super::Int;
 use std::fmt::{Display, Write as _};
 
 /// A typed node and its archive path in an ability or effect.
@@ -178,10 +275,27 @@ pub enum AbilityNode<'a> {
 ${[...operandNodes].map(([type, node]) => `    ${node}(&'a ${type}),`).join("\n")}
 }
 
+/// A word or phrase whose semantic carrier is certified at an archive path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrintedClause {
+    May,
+    Condition,
+    Unless,
+    Limit,
+    Duration,
+    Would,
+}
+
+#[derive(Clone, Copy)]
+pub enum PrintedCarrier {
+    Number(i64),
+    Clause(PrintedClause),
+}
+
 impl Ability {
     /// Visit typed instructions and operands at their block-relative paths.
     pub fn visit_nodes<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: false, node: &mut node });
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: false, node: &mut node, printed: None });
     }
 
     /// Visit every instruction in a typed step list at its block-relative path.
@@ -192,14 +306,19 @@ impl Ability {
                 step(path, effect);
             }
         };
-        self.visit(&mut String::new(), &mut Walk { steps_only: true, operands: false, node: &mut visitor });
+        self.visit(&mut String::new(), &mut Walk { steps_only: true, operands: false, node: &mut visitor, printed: None });
+    }
+
+    /// Visit typed printed-clause carriers and integers at their archive paths.
+    pub fn visit_printed(&self, mut fact: impl FnMut(&str, PrintedCarrier)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut |_, _| {}, printed: Some(&mut fact) });
     }
 }
 
 impl Effect {
     /// Visit an instruction and its nested operands at their step-relative paths.
     pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut node });
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut node, printed: None });
     }
 
     /// The archive spelling of this instruction's discriminant.
@@ -214,16 +333,31 @@ trait Visit {
     ${visit};
 }
 
+type PrintedVisitor<'f> = &'f mut dyn FnMut(&str, PrintedCarrier);
+
 struct Walk<'f, 'a> {
     steps_only: bool,
     operands: bool,
     node: &'f mut dyn FnMut(&str, AbilityNode<'a>),
+    printed: Option<PrintedVisitor<'f>>,
 }
 
 impl<'a> Walk<'_, 'a> {
     fn node(&mut self, path: &str, node: AbilityNode<'a>) {
         if !self.steps_only || matches!(node, AbilityNode::Step(_)) {
             (self.node)(path, node);
+        }
+    }
+
+    fn number(&mut self, path: &str, number: i64) {
+        if let Some(visit) = &mut self.printed {
+            visit(path, PrintedCarrier::Number(number));
+        }
+    }
+
+    fn clause(&mut self, path: &mut String, field: &str, clause: PrintedClause) {
+        if let Some(visit) = &mut self.printed {
+            at(path, field, |path| visit(path, PrintedCarrier::Clause(clause)));
         }
     }
 }
@@ -254,6 +388,18 @@ impl<T: Visit> Visit for Vec<T> {
         for (index, child) in self.iter().enumerate() {
             at(path, index, |path| child.visit(path, walk));
         }
+    }
+}
+
+impl Visit for i64 {
+    ${visit} {
+        walk.number(path, *self);
+    }
+}
+
+impl<const N: i64> Visit for Int<N> {
+    ${visit} {
+        walk.number(path, N);
     }
 }
 

@@ -567,45 +567,6 @@ fn limit_trigger(ability: &mut TriggeredAbility, once: bool, grouped: bool) -> R
     Ok(())
 }
 
-/// Every number printed in a block, outside mana symbols, reminder text and
-/// quoted abilities, must occur in that block's AST. A changed amount whose
-/// printed number the AST no longer carries is rejected rather than lowered
-/// against its text.
-fn numbers_printed(line: &str, ast: &str) -> Result<(), Failure> {
-    fn runs(text: impl Iterator<Item = char>) -> BTreeSet<String> {
-        let (mut found, mut run) = (BTreeSet::new(), String::new());
-        for c in text.chain([' ']) {
-            if c.is_ascii_digit() {
-                run.push(c);
-            } else if !run.is_empty() {
-                found.insert(std::mem::take(&mut run));
-            }
-        }
-        found
-    }
-    let (mut reminder, mut braces, mut quoted) = (0usize, 0usize, false);
-    let printed = runs(line.chars().map(|c| {
-        let outside = reminder == 0 && braces == 0 && !quoted;
-        match c {
-            '(' if !quoted => reminder += 1,
-            ')' if !quoted => reminder = reminder.saturating_sub(1),
-            '"' if reminder == 0 => quoted = !quoted,
-            '{' => braces += 1,
-            '}' => braces = braces.saturating_sub(1),
-            _ if outside => return c,
-            _ => {}
-        }
-        ' '
-    }));
-    if !printed.is_subset(&runs(ast.chars())) {
-        return Err(unsupported(
-            "compose.effects",
-            "a printed number is absent from the AST",
-        ));
-    }
-    Ok(())
-}
-
 /// The kernel scope a block's control nodes are attributed under. X is
 /// admitted here; definition admission decides it (CR 107.3).
 fn control_env<'a>(
@@ -916,14 +877,18 @@ fn compose_face(
             let label = source_block(block)?;
             let line = &result.lines[block].text;
             resolution.spans(block, line, &printed[block])?;
-            let bound = if line.contains("you may have ") || line.contains("You may have ") {
-                printed::bind_evaluated_choosers(raw.get(), line, &resolution.segments(block)?)?
-            } else {
-                None
-            };
-            let lowering = bound.as_deref().unwrap_or(raw.get());
-            let mut ability: Block = serde_json::from_str(lowering)
+            let segments = resolution.segments(block)?;
+            let mut ability: Block = serde_json::from_str(raw.get())
                 .map_err(|e| unsupported("compose.block", e.to_string()))?;
+            if (line.contains("you may have ") || line.contains("You may have "))
+                && let Block::Chapter { effects, .. }
+                | Block::Spell { effects, .. }
+                | Block::Loyalty { effects, .. }
+                | Block::Activated { effects, .. }
+                | Block::Triggered { effects, .. } = &mut ability
+            {
+                printed::bind_evaluated_choosers(effects, line, &segments);
+            }
             // CR 702.21a: ward instances lower whole from the typed AST; every
             // other keyword instance is admitted by name before a row reads it.
             if let Block::Keywords {
@@ -934,7 +899,7 @@ fn compose_face(
                     keywords::admit(keyword)?;
                 }
             }
-            numbers_printed(line, raw.get())?;
+            printed::numbers_printed(line, &typed_blocks[block], &segments)?;
             let (activated, triggered) = (definition.activated.len(), definition.triggered.len());
             // A spell's printed blocks share one program; each announces its own
             // targets after the earlier blocks' (CR 601.2c).
@@ -1284,8 +1249,8 @@ fn compose_face(
                         )?);
                         return printed::choices_printed(
                             &result.lines[block].text,
-                            &printed[block],
-                            &resolution.segments(block)?,
+                            &typed_blocks[block],
+                            &segments,
                         );
                     }
                     let program = definition.spell.as_mut().expect("spell program");
@@ -1438,11 +1403,7 @@ fn compose_face(
                         ability.modal = Some(modal);
                         labels.activated.push(label);
                         definition.activated.push(ability);
-                        return printed::choices_printed(
-                            text,
-                            &printed[block],
-                            &resolution.segments(block)?,
-                        );
+                        return printed::choices_printed(text, &typed_blocks[block], &segments);
                     }
                     if let Some(mana) =
                         conditional_mana::lower(&effects, &costs, kind, block, &|path| {
@@ -1610,8 +1571,8 @@ fn compose_face(
                     ability_word(&word, &result.lines[block].text)?;
                     printed::intervening_if(
                         &result.lines[block].text,
-                        &printed[block],
-                        &resolution.segments(block)?,
+                        &typed_blocks[block],
+                        &segments,
                     )?;
                     // CR 603.3c, 700.2: modes are chosen as the trigger is
                     // put on the stack.
@@ -1645,11 +1606,7 @@ fn compose_face(
                         limit_trigger(&mut ability, once_each_turn, grouped)?;
                         labels.triggered.push(label);
                         definition.triggered.push(ability);
-                        return printed::choices_printed(
-                            text,
-                            &printed[block],
-                            &resolution.segments(block)?,
-                        );
+                        return printed::choices_printed(text, &typed_blocks[block], &segments);
                     }
                     let site = control::Site {
                         resolution,
@@ -1709,11 +1666,7 @@ fn compose_face(
             // print exactly the choices, limits and conditions its AST
             // carries, sentence by sentence (`printed`). Checked once lowering
             // succeeded, so a block a table cannot lower keeps that blocker.
-            printed::choices_printed(
-                &result.lines[block].text,
-                &printed[block],
-                &resolution.segments(block)?,
-            )?;
+            printed::choices_printed(&result.lines[block].text, &typed_blocks[block], &segments)?;
             // CR 601.2c: the block's announced targets are the resolution's
             // block-relative slots.
             {
