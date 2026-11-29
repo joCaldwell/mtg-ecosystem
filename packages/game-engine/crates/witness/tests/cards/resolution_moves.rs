@@ -835,7 +835,6 @@ fn a_random_selection_rejects_a_forged_player_choice() {
         .library_card("Island", 0)
         .library_card("Island", 1)
         .prepare();
-    let source_block = g_source_block(&prepared);
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     let fengraf = Driver::object(&g, 0);
     Driver::action(
@@ -857,7 +856,6 @@ fn a_random_selection_rejects_a_forged_player_choice() {
                 frame: resolving,
                 choice: ResolutionChoice::Search {
                     player: PlayerId(0),
-                    source_block,
                     found: vec![],
                 },
             };
@@ -882,22 +880,6 @@ fn a_random_selection_rejects_a_forged_player_choice() {
         }
     }
     panic!("the random return never resolved");
-}
-
-/// The block of Haunted Fengraf's random return.
-fn g_source_block(prepared: &Prepared) -> u32 {
-    let fengraf = prepared
-        .catalog
-        .definitions
-        .iter()
-        .find(|d| d.name == "Haunted Fengraf")
-        .unwrap();
-    let [Instruction::Kernel { source_block, .. }] =
-        fengraf.activated[0].program.instructions.as_slice()
-    else {
-        panic!("one random instruction")
-    };
-    *source_block
 }
 
 /// Replaces every `found` set inside the saved frame; returns how many.

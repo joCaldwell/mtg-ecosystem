@@ -113,7 +113,7 @@ impl RulesTxn {
             verb,
             Verb::ReorderLibraryTop { .. } | Verb::LookChooseHand { .. }
         ) {
-            return self.kernel_library(frame, verb, source_block);
+            return self.kernel_library(frame, verb);
         }
         match verb {
             Verb::GiveCounters {

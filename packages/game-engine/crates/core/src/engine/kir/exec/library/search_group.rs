@@ -39,7 +39,6 @@ impl RulesTxn {
         mut found: Vec<ObjectId>,
         chosen: Vec<ObjectId>,
         search: &SearchSpec,
-        source_block: u32,
     ) -> Result<(), String> {
         let bounds = self.search_bounds(player, search)?;
         let stop = chosen.is_empty();
@@ -48,15 +47,11 @@ impl RulesTxn {
             return Err("invalid grouped search answer".into());
         }
         if stop || found.len() == bounds.maximum {
-            return self.complete_search(frame, player, found, source_block);
+            return self.complete_search(frame, player, found);
         }
         self.rules_mut().frame = Frame::ResolutionChoice {
             frame,
-            choice: ResolutionChoice::Search {
-                player,
-                source_block,
-                found,
-            },
+            choice: ResolutionChoice::Search { player, found },
         };
         Ok(())
     }

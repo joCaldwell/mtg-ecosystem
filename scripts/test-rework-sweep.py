@@ -240,7 +240,8 @@ class SweepTests(unittest.TestCase):
         report = {'pools': {}, 'guardrails': {
             **{key: {'count': 1} for key in ('kernel_cells', 'undeclared_or_decomposable_builtins',
                                             'mirrored_shape_guards', 'routing_ladder_pairs',
-                                            'runtime_bridge_references', 'closed_group_node_references',
+                                            'runtime_bridge_references', 'library_continuation_block_copies',
+                                            'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions',
                                             'binder_dependent_definitions', 'binder_fields')},
@@ -382,6 +383,22 @@ class SweepTests(unittest.TestCase):
         world.write_text('let game = RulesTxn::with_trace(prepared, TraceMode::Off);\n'
                          'game.rules_mut().cast_history = projection.history;\n')
         self.assertEqual(guardrails(self.out)['sampled_world_shortcuts']['count'], 0)
+
+    def test_library_continuation_guardrail_excludes_other_commander_choices(self):
+        self.write_guardrail_sources(self.out)
+        engine = self.out / 'core/src/engine'
+        (engine / 'actions.rs').write_text(
+            'enum ResolutionChoice { Search { source_block: u32 }, Subjects {} }\n')
+        (engine / 'commander.rs').write_text(
+            'enum CommanderContinuation { BoardReturn { source_block: u32 },\n'
+            '    Search { source_block: u32 }, LookHand {} }\n')
+        sample = engine / 'seat_sample.rs'
+        sample.write_text('struct SearchSample { source_block: u32 }\n')
+        self.assertEqual(guardrails(self.out)['library_continuation_block_copies'], {
+            'count': 3, 'names': ['CommanderContinuation::Search', 'ResolutionChoice::Search', 'SearchSample'],
+        })
+        sample.write_text('struct SearchSample { player: PlayerId }\n')
+        self.assertEqual(guardrails(self.out)['library_continuation_block_copies']['count'], 2)
 
     def test_closed_group_reference_guardrail_counts_source_lines(self):
         self.write_guardrail_sources(self.out)

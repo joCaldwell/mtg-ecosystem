@@ -34,7 +34,6 @@ pub enum CommanderContinuation {
         found: Vec<ObjectId>,
         remaining: Vec<ObjectId>,
         choices: Vec<(ObjectId, bool)>,
-        source_block: u32,
     },
     /// CR 903.9b: each selected commander can go to the command zone
     /// instead of hand. The unselected cards still go to the bottom.
@@ -43,7 +42,6 @@ pub enum CommanderContinuation {
         player: PlayerId,
         partition: LookPartition,
         choices: Vec<(ObjectId, bool)>,
-        source_block: u32,
     },
     Draw {
         player: PlayerId,
@@ -290,24 +288,22 @@ impl RulesTxn {
                 found,
                 mut remaining,
                 mut choices,
-                source_block,
             } => {
                 if remaining.first() != Some(&object) {
                     return Err("search commander choice order".into());
                 }
                 remaining.remove(0);
                 choices.push((object, to_command));
-                self.continue_search(frame, player, found, remaining, choices, source_block)?;
+                self.continue_search(frame, player, found, remaining, choices)?;
             }
             CommanderContinuation::LookHand {
                 frame,
                 player,
                 partition,
                 mut choices,
-                source_block,
             } => {
                 choices.push((object, to_command));
-                self.route_look_selection(frame, player, partition, choices, source_block)?;
+                self.route_look_selection(frame, player, partition, choices)?;
             }
             CommanderContinuation::Draw { player, remaining } => {
                 if present {
@@ -492,20 +488,13 @@ impl RulesTxn {
                     found,
                     remaining,
                     choices,
-                    source_block,
                 } => {
                     self.validate_resolving(frame)?;
                     if *player != owner
                         || current.zone != self.search_source(frame, owner)?
                         || *destination != (Zone::Hand { owner })
                         || !self.valid_search_continuation(
-                            *object,
-                            frame,
-                            *player,
-                            found,
-                            remaining,
-                            choices,
-                            *source_block,
+                            *object, frame, *player, found, remaining, choices,
                         )?
                     {
                         return Err("snapshot commander search continuation invariant".into());
@@ -516,19 +505,11 @@ impl RulesTxn {
                     player,
                     partition,
                     choices,
-                    source_block,
                 } => {
                     self.validate_resolving(frame)?;
                     if *player != owner
                         || *destination != (Zone::Hand { owner })
-                        || !self.valid_look_commander(
-                            frame,
-                            owner,
-                            partition,
-                            choices,
-                            *object,
-                            *source_block,
-                        )?
+                        || !self.valid_look_commander(frame, owner, partition, choices, *object)?
                     {
                         return Err("snapshot commander library selection invariant".into());
                     }
