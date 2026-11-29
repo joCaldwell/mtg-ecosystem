@@ -29,8 +29,19 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["Ability", "Ability"],
     ["Sentence", "Sentence"],
     ["Condition", "Condition"],
+    ["Cost", "Cost"],
+    ["Trigger", "Trigger"],
     ["Effect", "Effect"],
     ["ObjectRef", "Object"],
+    ["ObjectFilter", "Filter"],
+    ["TriggerCastWhatObjectFilter", "CastFilter"],
+    ["StaticEffectCastRestrictionWhat", "CastRestrictionObject"],
+    ["StaticEffectCommanderPregameChoiceWhat", "PregameChoiceObject"],
+    ["StaticEffectPaymentRestrictionWhat", "PaymentRestrictionObject"],
+    ["UnanimousChoiceDamageSource", "UnanimousChoiceSource"],
+    ["AmountLifeLostOnEntryWhat", "EntryObject"],
+    ["EffectGainAbilitiesWhatRecipient", "AbilityRecipient"],
+    ["EffectGrantCastKeywordWhat", "CastKeywordRecipient"],
     ["PlayerRef", "Player"],
     ["DamageTarget", "DamageTarget"],
     ["ObjectFilterZoneChangeHistoryFromZoneRefOwner", "ZoneOwner"],
@@ -65,8 +76,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   if (!reachable.has("Ability") || !reachable.has("Effect")) throw new Error("missing ability step lists");
 
   const visitType = (type: string) => {
-    const pair = type.match(/^\(([^(),]+), ([^(),]+)\)$/);
-    if (pair && visits(pair[1]) && visits(pair[2])) return;
+    const tuple = type.match(/^\(([^(),]+, [^(),]+(?:, [^(),]+)?)\)$/);
+    if (tuple && tuple[1].split(", ").every(visits)) return;
     if (!/^(?:(?:Vec|Box|Option)<)*[A-Z]\w*>*$/.test(type))
       throw new Error(`unsupported step visitor field ${type}`);
   };
@@ -121,10 +132,21 @@ pub enum AbilityNode<'a> {
     Ability(&'a Ability),
     Sentence(&'a Sentence),
     Condition(&'a Condition),
+    Cost(&'a Cost),
+    Trigger(&'a Trigger),
     /// A direct member of a step list, visited before the list's descendants.
     Step(&'a Effect),
     Effect(&'a Effect),
     Object(&'a ObjectRef),
+    Filter(&'a ObjectFilter),
+    CastFilter(&'a TriggerCastWhatObjectFilter),
+    CastRestrictionObject(&'a StaticEffectCastRestrictionWhat),
+    PregameChoiceObject(&'a StaticEffectCommanderPregameChoiceWhat),
+    PaymentRestrictionObject(&'a StaticEffectPaymentRestrictionWhat),
+    UnanimousChoiceSource(&'a UnanimousChoiceDamageSource),
+    EntryObject(&'a AmountLifeLostOnEntryWhat),
+    AbilityRecipient(&'a EffectGainAbilitiesWhatRecipient),
+    CastKeywordRecipient(&'a EffectGrantCastKeywordWhat),
     Player(&'a PlayerRef),
     DamageTarget(&'a DamageTarget),
     ZoneOwner(&'a ObjectFilterZoneChangeHistoryFromZoneRefOwner),
@@ -207,6 +229,14 @@ impl<A: Visit, B: Visit> Visit for (A, B) {
     ${visit} {
         at(path, 0, |path| self.0.visit(path, walk));
         at(path, 1, |path| self.1.visit(path, walk));
+    }
+}
+
+impl<A: Visit, B: Visit, C: Visit> Visit for (A, B, C) {
+    ${visit} {
+        at(path, 0, |path| self.0.visit(path, walk));
+        at(path, 1, |path| self.1.visit(path, walk));
+        at(path, 2, |path| self.2.visit(path, walk));
     }
 }
 

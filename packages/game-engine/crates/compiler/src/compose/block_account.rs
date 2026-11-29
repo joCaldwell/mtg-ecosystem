@@ -91,6 +91,8 @@ use serde::de::{MapAccess, SeqAccess, Visitor};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
+mod object_evidence;
+
 /// The account Rust proves for `card`, or the located shape it declines,
 /// which rejects the card.
 pub(super) fn account(card: &CardSource) -> Result<resolution::Resolution, Failure> {
@@ -149,7 +151,10 @@ fn face_account(
     {
         let pruned = without_closed_riders(whole, typed);
         let ability = pruned.as_ref().unwrap_or(whole);
-        let paths = AbilityPaths::new(typed);
+        let mut paths = AbilityPaths::new(typed);
+        if pruned.is_some() {
+            paths.omit_subtree("/effects/0/steps/0/riders");
+        }
         if let Some(field) = unadmitted(ability, None, "", &paths) {
             return Ok(Err(Decline(format!("vocabulary:{field}"))));
         }
@@ -322,10 +327,6 @@ impl Node {
     fn is_scalar(&self) -> bool {
         !matches!(self, Node::Arr(_) | Node::Obj(_))
     }
-    /// `{"ref": "this"}` or `{"ref": "self"}`, with any noun.
-    fn is_this(&self) -> bool {
-        matches!(self.str("ref"), Some("this" | "self"))
-    }
 }
 
 impl<'de> Deserialize<'de> for Node {
@@ -461,14 +462,6 @@ fn unadmitted(
     }
 }
 
-/// CR 701.20a-b: a public reveal of a library prefix in place. Like a look
-/// (CR 701.20e), it produces the revealed cards as the objects later
-/// instructions of the block name ("them", "it", "the rest").
-fn reveals_prefix(node: &Node) -> bool {
-    node.str("effect") == Some("reveal")
-        && node.get("what").and_then(|what| what.str("ref")) == Some("library-cards")
-}
-
 /// Why the account names no proof for a block: the located shape it declines.
 #[derive(Debug)]
 struct Decline(String);
@@ -527,16 +520,6 @@ const ENTRY_STATICS: &[&str] = &[
     "enters-tapped",
     "enters-with-counters",
     "entry-choice",
-];
-const EVALUATED_OBJECTS: &[&str] = &[
-    "all",
-    "card-extraction-group",
-    "commander",
-    "each",
-    "filter",
-    "from-pool",
-    "library-cards",
-    "zone-cards",
 ];
 /// "It's still a land.": the restated types of an animated object.
 static STILL: LazyLock<Regex> =
@@ -687,60 +670,6 @@ const INTRINSIC_PAYMENTS: &[&str] = &[
     "forage",
     "waterbend",
 ];
-/// Actions that move an object to another zone (CR 400.7).
-const ZONE_MOVES: &[&str] = &[
-    "destroy",
-    "discard",
-    "exile",
-    "move-zone",
-    "phase-out",
-    "put-into-graveyard",
-    "put-on-library",
-    "return-to-hand",
-    "sacrifice",
-    "shuffle-into-library",
-];
-/// Instructions after which a named object is a new object.
-const NEW_OBJECT_MOVES: &[&str] = &[
-    "discard",
-    "exile",
-    "move-zone",
-    "phase-out",
-    "put-into-graveyard",
-    "put-on-library",
-    "put-onto-battlefield",
-    "return",
-    "return-to-battlefield",
-    "return-to-hand",
-    "sacrifice",
-    "shuffle-into-library",
-];
-/// Instructions that bring objects into the block no reference names: a
-/// created token, milled, scried or surveilled cards, a keyword action's
-/// tokens.
-const INTRODUCING: &[&str] = &["create-token", "keyword-action", "mill", "scry", "surveil"];
-/// CR 400.7, 608.2c: instructions whose result is the objects they moved,
-/// made or looked at, which a later pronoun names.
-const PRODUCING: &[&str] = &[
-    "copy-card",
-    "create-token",
-    "draw",
-    "exile",
-    "look-at",
-    "mill",
-    "move-zone",
-    "scan-library",
-];
-const LEAVE_TRIGGERS: &[&str] = &[
-    "dies",
-    "enters-or-dies",
-    "enters-or-leaves",
-    "leaves",
-    "leaves-zone",
-    "put-into-graveyard",
-    "put-into-zone",
-];
-
 #[derive(Clone, Copy, PartialEq)]
 enum You {
     Role(&'static str),
@@ -801,15 +730,13 @@ struct Walker<'a> {
     named: Vec<(Named, String)>,
     /// The class of the event's object a trigger describes without a
     /// reference ("whenever you cast a spell").
-    event_class: Option<String>,
+    event_class: Option<ast::ObjectFilterCls>,
     /// The selections the block's sacrifices choose (CR 701.21a).
     sacrificed: Vec<String>,
     /// The instructions of delayed triggers whose events have objects.
     delayed_events: Vec<String>,
     /// The trigger names the creature blocking the source.
     blocked_by: bool,
-    /// The card types each described object's printed description names.
-    described: Vec<(String, Vec<String>)>,
     moved_before: bool,
     /// An instruction introduced an object no reference names.
     introduced: bool,
@@ -833,49 +760,6 @@ struct Walker<'a> {
     granted: Vec<(String, Value)>,
     slots: Vec<String>,
     out: Vec<(String, Value)>,
-}
-
-/// The card types an object's printed description names, when it names
-/// them as one plain list.
-fn described_types(node: &Node) -> Option<Vec<String>> {
-    let description = match node.get("filter") {
-        Some(filter) => filter,
-        None if node.has("cls") && !node.has("ref") => node,
-        None => return None,
-    };
-    let Some(Node::Arr(types)) = description.get("types") else {
-        return None;
-    };
-    types
-        .iter()
-        .map(|t| match t {
-            Node::Str(t) => Some(t.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-fn moves_source(node: &Node, skip_trigger: bool) -> bool {
-    match node {
-        Node::Obj(fields) => {
-            let moves = ["cost", "effect"]
-                .iter()
-                .any(|k| node.str(k).is_some_and(|e| ZONE_MOVES.contains(&e)))
-                && node.get("what").is_some_and(Node::is_this);
-            let leaves = node
-                .str("trigger")
-                .is_some_and(|t| LEAVE_TRIGGERS.contains(&t))
-                && node.get("what").is_some_and(Node::is_this);
-            moves
-                || leaves
-                || fields
-                    .iter()
-                    .filter(|(k, _)| !(skip_trigger && k == "trigger"))
-                    .any(|(_, v)| moves_source(v, false))
-        }
-        Node::Arr(items) => items.iter().any(|item| moves_source(item, false)),
-        _ => false,
-    }
 }
 
 /// CR 608.2c-d: "If you do"/"If you don't" refers to the one optional
@@ -987,9 +871,10 @@ fn refs(
         "static"
             if ability.get("effect").is_some_and(|e| {
                 e.str("static") == Some("play-permission")
-                    && e.get("permission")
-                        .and_then(|p| p.get("what"))
-                        .is_some_and(Node::is_this)
+                    && matches!(
+                        object_evidence::reference(paths, "/effect/permission/what"),
+                        Some(object_evidence::Reference::Source)
+                    )
             }) =>
         {
             "card-owner"
@@ -1012,9 +897,13 @@ fn refs(
             .get("effect")
             .and_then(|e| e.str("static"))
             .is_some_and(|s| ENTRY_STATICS.contains(&s)),
-        "triggered" => trigger.is_some_and(|t| {
-            t.str("trigger") == Some("enters") && t.get("what").is_some_and(Node::is_this)
-        }),
+        "triggered" => {
+            matches!(paths.trigger("/trigger"), Some(ast::Trigger::Enters(_)))
+                && matches!(
+                    object_evidence::reference(paths, "/trigger/what"),
+                    Some(object_evidence::Reference::Source)
+                )
+        }
         _ => false,
     };
     let x_announced = match kind {
@@ -1042,18 +931,15 @@ fn refs(
         x_announced,
         bound_x: None,
         payer: None,
-        moved: moves_source(ability, true),
-        left: trigger.is_some_and(|t| {
-            t.str("trigger")
-                .is_some_and(|t| LEAVE_TRIGGERS.contains(&t))
-                && t.get("what").is_some_and(Node::is_this)
-        }),
+        moved: object_evidence::moves_source(paths),
+        left: paths
+            .trigger("/trigger")
+            .is_some_and(object_evidence::departure),
         named: vec![],
         event_class: None,
         delayed_events: vec![],
         sacrificed: vec![],
         blocked_by: trigger.is_some_and(|t| t.has("by")),
-        described: vec![],
         moved_before: false,
         introduced: false,
         source_moved: false,
@@ -1390,18 +1276,15 @@ impl Walker<'_> {
         field: Option<&str>,
         mut you: You,
     ) -> Proof<()> {
-        if node.str("condition") == Some("kicked") {
+        use ast::ObjectRef;
+        use object_evidence::{self as evidence, Reference};
+
+        if matches!(self.paths.condition(path), Some(ast::Condition::Kicked(_))) {
             self.kicked = Some(format!("{path}/what"));
         }
-        if let Some(types) = described_types(node) {
-            self.described.push((path.to_owned(), types));
-        }
-        if (node.str("cost") == Some("sacrifice") || node.str("effect") == Some("sacrifice"))
-            && node
-                .get("what")
-                .and_then(|w| w.str("ref"))
-                .is_some_and(|r| EVALUATED_OBJECTS.contains(&r))
-        {
+        let cost = self.paths.cost(path);
+        let effect = self.paths.effect(path);
+        if evidence::selects_sacrifice(cost, effect) {
             self.sacrificed.push(format!("{path}/what"));
         }
         // CR 113.10: an ability a static grants in quotes is accounted as
@@ -1563,32 +1446,23 @@ impl Walker<'_> {
         }
         // CR 400.7: a moved object is a new object; a source a cost moved
         // is known only by its last known information (CR 608.2h).
-        if node.str("cost").is_some_and(|c| ZONE_MOVES.contains(&c))
-            && node.get("what").is_some_and(Node::is_this)
-        {
+        if cost.is_some_and(evidence::cost_moves_source) {
             self.source_moved = true;
         }
         let in_trigger = path.starts_with("/trigger");
-        let reference = node.str("ref");
+        let printed_ref = node.str("ref");
+        let reference = evidence::reference(self.paths, path);
         // CR 603.2: "whenever you cast a Spirit spell" describes the event's
         // object without a reference.
-        // "They gain haste": a recipient pronoun is "them".
-        if let [(key, Node::Str(word))] = fields
-            && key == "recipient"
-            && word == "they"
-        {
-            let named = self.antecedent(path, false, false, false, None, &[])?;
-            self.push(path.to_owned(), json!({ "ref": named }));
-            return Ok(());
-        }
-        if path == "/trigger/what" && reference.is_none() {
-            self.event_class = node.str("cls").map(str::to_owned);
+        if path == "/trigger/what" {
+            self.event_class = self.paths.filter_class(path);
         }
         // CR 109.2, 603.2: a pronoun for the source names no other object.
         let mut names_source = false;
-        if let Some(r) = reference {
-            match r {
-                "this" | "self" => {
+        if let Some(reference) = reference {
+            match reference {
+                Reference::Source => {
+                    names_source = true;
                     self.source_event |= path == "/trigger/what";
                     // CR 603.2, 603.6c: the event names the source; the
                     // source a trigger mentions otherwise is still the source.
@@ -1604,13 +1478,13 @@ impl Walker<'_> {
                     self.push(path.to_owned(), json!({"ref": {"ref": "source"}}));
                 }
                 // CR 115.4: "any target" is a target.
-                "target" | "any-target" => {
+                Reference::Object(object @ (ObjectRef::Target(_) | ObjectRef::AnyTarget(_))) => {
                     let slot = self.target(path)?;
                     // CR 109.2: a description without "card" or a zone
                     // names a permanent on the battlefield.
                     if matches!(
-                        self.paths.object(path),
-                        Some(ast::ObjectRef::Target(target))
+                        object,
+                        ObjectRef::Target(target)
                             if matches!(target.filter.cls, None | Some(ast::ObjectFilterCls::Permanent))
                                 && target.filter.zone.is_none()
                     ) && !self.permanent_targets.contains(&slot)
@@ -1629,7 +1503,7 @@ impl Walker<'_> {
                     self.named.push((named, path.to_owned()));
                 }
                 // CR 301.5f, 303.4m: what the source is attached to.
-                "enchanted" | "equipped" | "fortified" => {
+                Reference::Object(ObjectRef::Variant29(_) | ObjectRef::Fortified(_)) => {
                     if self.moved || self.left || self.source_moved {
                         return Err(no("attached:source-moved"));
                     }
@@ -1643,7 +1517,7 @@ impl Walker<'_> {
                     };
                     self.named.push((named, path.to_owned()));
                 }
-                r if EVALUATED_OBJECTS.contains(&r) => {
+                Reference::Object(object) if evidence::evaluated(object) => {
                     self.push(path.to_owned(), json!({"evaluated": "selection"}));
                     // CR 509.1h: the creature a "becomes blocked by"
                     // trigger names is its event's object, the blocker.
@@ -1660,25 +1534,26 @@ impl Walker<'_> {
                 }
                 // CR 702.33d: "if it was kicked" asks of the source, the
                 // permanent the kicked spell became.
-                "it" if self.source_event
-                    && fields.len() == 1
-                    && self.kicked.as_deref() == Some(path) =>
+                Reference::Object(ObjectRef::It(_))
+                    if self.source_event && self.kicked.as_deref() == Some(path) =>
                 {
                     self.push(path.to_owned(), json!({"ref": {"ref": "source"}}));
                     names_source = true;
                 }
-                "it" | "that" | "them"
-                    if fields.iter().all(|(k, v)| {
-                        matches!(k.as_str(), "ref" | "noun" | "filter")
-                            || (k == "plural" && r == "that" && *v == Node::Bool(true))
-                    }) =>
-                {
-                    let card = node.get("filter").and_then(|f| f.str("cls")) == Some("card");
-                    let types = described_types(node).unwrap_or_default();
-                    let cls = node.get("filter").and_then(|f| f.str("cls"));
-                    // "Those cards" is "them" with a noun.
-                    let one = r != "them" && !node.has("plural");
-                    let named = self.antecedent(path, r == "it", card, one, cls, &types)?;
+                Reference::Object(ObjectRef::It(_) | ObjectRef::That(_) | ObjectRef::Them(_))
+                | Reference::EntryObject => {
+                    let (it, one, description) = match reference {
+                        Reference::Object(ObjectRef::That(that)) => {
+                            (false, that.plural.is_none(), Some(that.filter.as_ref()))
+                        }
+                        Reference::Object(ObjectRef::Them(_)) => (false, false, None),
+                        _ => (true, true, None),
+                    };
+                    let cls = description.and_then(|filter| filter.cls);
+                    let types = description
+                        .and_then(|filter| filter.types.as_deref())
+                        .unwrap_or_default();
+                    let named = self.antecedent(path, it, one, cls, types)?;
                     // CR 608.2c: "reveal a card from among them" ("put one
                     // of them") selects one of the instruction's objects.
                     if (path.ends_with("/fromAmong") || path.ends_with("/pool"))
@@ -1694,10 +1569,8 @@ impl Walker<'_> {
                 // CR 608.2c: "the rest" are the objects of the one group a
                 // selection was drawn from that the selection left, as the
                 // remainder of the instruction that moves them.
-                "rest"
-                    if fields
-                        .iter()
-                        .all(|(k, _)| matches!(k.as_str(), "ref" | "noun" | "filter")) =>
+                Reference::Object(ObjectRef::Rest(rest))
+                    if rest.of.is_none() && rest.exclude.is_none() =>
                 {
                     let [_] = self.refined.as_slice() else {
                         return Err(no("rest:group"));
@@ -1710,17 +1583,8 @@ impl Walker<'_> {
                 }
                 // CR 701.21a: "the sacrificed creature" is the one object
                 // the block's sacrifice selected.
-                "related"
-                    if node.str("number") == Some("singular")
-                        && node.get("relation").is_some_and(|relation| {
-                            relation.str("relation") == Some("event-result")
-                                && relation.str("event") == Some("sacrifice")
-                                && relation.str("scope") == Some("contextual")
-                                && matches!(relation, Node::Obj(f) if f.len() == 3)
-                        })
-                        && fields.iter().all(|(k, _)| {
-                            matches!(k.as_str(), "ref" | "number" | "filter" | "relation")
-                        }) =>
+                Reference::Object(ObjectRef::Related(related))
+                    if resolution::contextual_sacrifice(related) =>
                 {
                     let [step] = self.sacrificed.as_slice() else {
                         return Err(no("related:sacrificed"));
@@ -1737,8 +1601,16 @@ impl Walker<'_> {
                         json!({"ref": {"ref": "step-result", "step": step, "role": "selection"}}),
                     );
                 }
-                r => return Err(Decline(format!("ref:{r}"))),
+                // "They gain haste": a recipient pronoun is "them".
+                Reference::Recipient => {
+                    let named = self.antecedent(path, false, false, None, &[])?;
+                    self.push(path.to_owned(), json!({ "ref": named }));
+                    return Ok(());
+                }
+                _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }
+        } else if let Some(printed) = printed_ref {
+            return Err(Decline(format!("ref:{printed}")));
         } else if let Some(printed) = node.str("player") {
             use ast::PlayerRef;
             match self.paths.player(path) {
@@ -1882,7 +1754,7 @@ impl Walker<'_> {
             let you = controller(you)?;
             self.push(format!("{path}/whose"), json!({"ref": you}));
         }
-        let implicit_who = match self.paths.effect(path) {
+        let implicit_who = match effect {
             Some(ast::Effect::CreateToken(step)) => step.who.is_none(),
             Some(ast::Effect::MoveZone(step)) => step.who.is_none(),
             Some(ast::Effect::PutCounters(step)) => step.who.is_none(),
@@ -1919,14 +1791,13 @@ impl Walker<'_> {
                 json!({"derived": {"relation": "owner", "of": of}}),
             );
         }
-        if reference.is_some_and(|r| !matches!(r, "this" | "self")) && !names_source {
+        if reference.is_some() && !names_source {
             self.mentioned = true;
         }
         // Later pronouns may name what this instruction introduced, or the
         // new object a moved one became (CR 400.7).
-        let effect = node.str("effect");
         if step_of(path) == Some(path)
-            && (effect.is_some_and(|e| PRODUCING.contains(&e)) || reveals_prefix(node))
+            && let Some(produced) = effect.and_then(evidence::produced)
         {
             // The instruction's objects replace what it named, which stays
             // known by its last known information (CR 608.2h).
@@ -1937,11 +1808,14 @@ impl Walker<'_> {
             self.named = kept;
             // CR 701.20a: the revealed prefix is the instruction's objects,
             // not an earlier object it moved.
-            let moved = if reveals_prefix(node) { vec![] } else { moved };
+            let moved = if produced == evidence::Produced::RevealedPrefix {
+                vec![]
+            } else {
+                moved
+            };
             // CR 400.7: a card put onto the battlefield is known afterwards
             // only as the new permanent.
-            let onto_battlefield =
-                node.get("to").and_then(|to| to.str("zone")) == Some("battlefield");
+            let onto_battlefield = produced == evidence::Produced::Battlefield;
             self.named.push((
                 Named::Produced {
                     moved,
@@ -1949,13 +1823,9 @@ impl Walker<'_> {
                 },
                 path.to_owned(),
             ));
-        } else {
-            if effect.is_some_and(|e| INTRODUCING.contains(&e)) {
-                self.introduced = true;
-            }
-            if effect.is_some_and(|e| NEW_OBJECT_MOVES.contains(&e)) {
-                self.moved_before = true;
-            }
+        } else if let Some(effect) = effect {
+            self.introduced |= evidence::introduces(effect);
+            self.moved_before |= evidence::blocks_prior_object(effect);
         }
         (self.bound_x, self.payer) = scope;
         Ok(())
@@ -1983,11 +1853,11 @@ impl Walker<'_> {
         &self,
         path: &str,
         singular: bool,
-        card: bool,
         one: bool,
-        cls: Option<&str>,
+        cls: Option<ast::ObjectFilterCls>,
         types: &[String],
     ) -> Proof<Value> {
+        let card = cls == Some(ast::ObjectFilterCls::Card);
         // CR 700.2: a mode's instructions are read within the mode.
         let local = |p: &'_ str| -> (String, String) {
             match OPTION.find_iter(p).last() {
@@ -2196,7 +2066,10 @@ impl Walker<'_> {
                 near = true;
             }
             if !types.is_empty()
-                && let Some((_, described)) = self.described.iter().find(|(p, _)| p == at)
+                && let Some(described) = self
+                    .paths
+                    .filter(&format!("{at}/filter"))
+                    .and_then(|filter| filter.types.as_deref())
             {
                 if types.iter().all(|t| described.contains(t)) {
                     agree = true;
@@ -2210,8 +2083,8 @@ impl Walker<'_> {
         }
         // "Whenever you cast a spell, ... that spell's mana value": a noun
         // restating the described class names the event's object.
-        if let Some(class) = &self.event_class
-            && cls == Some(class.as_str())
+        if cls.is_some()
+            && cls == self.event_class
             && let Some(role) = self.trigger
             && !self.grouped
         {
@@ -3765,6 +3638,65 @@ mod tests {
         assert_eq!(
             test_refs(reflexive, true).unwrap_err().0,
             "scope:nested-ability"
+        );
+    }
+
+    #[test]
+    fn departure_trigger_scope_does_not_hide_nested_movement() {
+        let ability = |steps: Vec<Value>| {
+            ast::Ability::deserialize(json!({"kind":"triggered",
+                "trigger":{"trigger":"dies","what":{"ref":"this","noun":"creature"}},
+                "effects":[{"steps":steps}]
+            }))
+            .unwrap()
+        };
+        let plain = ability(vec![]);
+        let paths = AbilityPaths::new(&plain);
+        assert!(
+            paths
+                .trigger("/trigger")
+                .is_some_and(object_evidence::departure)
+        );
+        assert!(!object_evidence::moves_source(&paths));
+
+        let delayed = json!({"effect":"create-delayed-trigger",
+            "trigger":{"trigger":"dies","what":{"ref":"self"}},
+            "effects":[], "occurrence":"next","targets":"delayed-ability"});
+        let exile = json!({"effect":"exile","what":{"ref":"self"}});
+        let grouped = json!({"effect":"optional-group","who":{"player":"you"},"steps":[exile]});
+        for step in [delayed, grouped] {
+            let nested = ability(vec![step]);
+            assert!(object_evidence::moves_source(&AbilityPaths::new(&nested)));
+        }
+    }
+
+    #[test]
+    fn contextual_sacrifice_needs_one_accounted_selection() {
+        let cost = json!({"cost":"sacrifice","what":{"ref":"filter",
+            "filter":{"types":["creature"]},"count":{"amount":"fixed","value":1}}});
+        let source = json!({"ref":"related","number":"singular","filter":{"types":["creature"]},
+            "relation":{"relation":"event-result","event":"sacrifice","scope":"contextual"}});
+        let ability = |costs: Vec<Value>, source: Value| {
+            json!({"kind":"activated", "costs":costs, "effects":[{"steps":[{"effect":"damage",
+                "source":source, "to":{"to":"any-target","selectionId":"victim"},
+                "amount":{"amount":"fixed","value":1}}]}]})
+        };
+        let refs = test_refs(ability(vec![cost.clone()], source.clone()), true).unwrap();
+        assert!(refs.contains(&json!({"path":"/effects/0/steps/0/source",
+            "ref":{"ref":"step-result","step":"/costs/0/what","role":"selection"}})));
+        let mut historical = source.clone();
+        historical["relation"]["period"] = json!("this-turn");
+        assert_eq!(
+            test_refs(ability(vec![cost.clone()], historical), true)
+                .unwrap_err()
+                .0,
+            "ref:related"
+        );
+        assert_eq!(
+            test_refs(ability(vec![cost.clone(), cost], source), true)
+                .unwrap_err()
+                .0,
+            "related:sacrificed"
         );
     }
 

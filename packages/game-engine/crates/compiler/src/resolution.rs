@@ -940,12 +940,16 @@ fn operand_site<'a>(
     operand_site(child, parts)
 }
 
-pub(crate) fn sacrifice_cost_object(related: &ast::ObjectRefRelated) -> bool {
+pub(crate) fn contextual_sacrifice(related: &ast::ObjectRefRelated) -> bool {
     related.number == ast::ObjectRefCopyResultNumber::Singular
         && matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
             if event.event == ast::ObjectRelationEventResultEvent::Sacrifice
                 && event.scope == ast::ObjectRelationEventResultScope::Contextual
                 && event.period.is_none() && event.who.is_none())
+}
+
+pub(crate) fn sacrifice_cost_object(related: &ast::ObjectRefRelated) -> bool {
+    contextual_sacrifice(related)
         && present_fields(&related.filter) == ["types"]
         && related
             .filter
