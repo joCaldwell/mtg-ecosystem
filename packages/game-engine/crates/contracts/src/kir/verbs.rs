@@ -517,14 +517,6 @@ pub enum DelayedEvent {
     NextEndStep,
     #[serde(deserialize_with = "no_operands")]
     NextTurnUpkeep,
-    /// CR 400.7j: exile this one announced creature and remember its successor.
-    NextEndStepAfterExile {
-        slot: u32,
-    },
-    /// CR 400.7e/j, 603.10a: exile this source's death successor and watch one permanent.
-    TargetLeavesAfterExilingSource {
-        slot: u32,
-    },
     NextUpkeep {
         of: PlayerExpr,
     },
@@ -693,8 +685,6 @@ pub enum Verb {
     },
     /// CR 614.1, 615.1, 611.2a: a resolving replacement effect.
     InstallReplacement { rule: ReplacementRule, until: Until },
-    /// CR 603.7.
-    ReturnCapturedExile {},
     /// CR 603.7c: move the captured battlefield incarnation if it is still present.
     MoveCapturedPermanent { to: CapturedPermanentDestination },
     CreateDelayedTrigger {

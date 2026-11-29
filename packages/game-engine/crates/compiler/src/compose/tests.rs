@@ -2929,3 +2929,154 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
     assert_eq!(failure.path, "compose.control");
     assert_eq!(failure.reason, "empty_wrapped_range");
 }
+
+#[test]
+fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
+    let r7 = include_str!(
+        "../../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
+    );
+    let crackshot = include_str!(
+        "../../../../tests/fixtures/phase1-r7/b1ce2971-fffa-40b3-9bfd-29afdb929e74.json"
+    );
+    let self_attacks = EventPattern::Attacks {
+        attacker: Pred::source(),
+    };
+    for (raw, archive, pattern, cost, target) in [
+        (
+            SPARKTONGUE_DRAGON,
+            R5,
+            EventPattern::self_enters(),
+            "{2}{R}",
+            TargetDomain::AnyDamageTarget,
+        ),
+        (
+            crackshot,
+            r7,
+            self_attacks,
+            "{2}{W}",
+            TargetDomain::BattlefieldCreature,
+        ),
+    ] {
+        assert!(matches!(
+            compile(archive, raw),
+            CompileResult::Unsupported { path, reason }
+                if path == "account" && reason == "account:vocabulary:effect=create-reflexive-trigger"
+        ));
+        let row: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let line = row["faces"][0]["result"]["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|line| line["ability"]["kind"] == "triggered")
+            .unwrap();
+        let printed = &line["ability"];
+        let effects = printed["effects"].as_array().unwrap();
+        let text = line["text"].as_str().unwrap();
+        let start = text.find("you may pay ").unwrap();
+        let when = text.find("When you do, ").unwrap();
+        let resolution = resolution::Resolution::proved(
+            serde_json::from_value(json!({
+                "artifactKind":"oracle-resolution", "schemaVersion":1,
+                "faces":[{"sourceFaceIndex":0,"blocks":[{
+                    "refs":[], "steps":[], "spans":{"certificate":{"bytes":text.len(),"segments":[
+                        {"start":0,"end":start,"fields":["/trigger"]},
+                        {"start":start,"end":when-1,"fields":["/effects/0"]},
+                        {"start":when,"end":text.len(),"fields":["/effects/1"]}
+                    ]}}
+                }]}]
+            }))
+            .unwrap(),
+        );
+        let site = control::Site {
+            resolution: &resolution,
+            index: 0,
+            printed,
+            context: Context::Triggered,
+        };
+        let Some(Part::Reflexive(payment, body)) = reflexive_part(effects, &site, text).unwrap()
+        else {
+            panic!("frozen payment and reflexive body");
+        };
+        assert_eq!(payment, mana_cost(cost).unwrap());
+        let condition = TriggerCondition::on(pattern);
+        let instruction =
+            resolution_triggers::lower_reflexive(payment.clone(), &body, &condition, 0).unwrap();
+        let Instruction::Kernel {
+            node: kir::Node::Reflexive { program, .. },
+            source_block: 0,
+        } = instruction
+        else {
+            panic!("a separate one-shot ability");
+        };
+        assert_eq!(program.targets.len(), 1);
+        assert_eq!(program.targets[0].domain, target);
+        match &program.instructions[..] {
+            [
+                Instruction::Kernel {
+                    node:
+                        kir::Node::Do(kir::Verb::Damage {
+                            source: kir::Ref::Source,
+                            ..
+                        }),
+                    ..
+                },
+            ] if target == TargetDomain::AnyDamageTarget => {
+                let other_death = TriggerCondition::on(EventPattern::Dies {
+                    object: Pred::creatures(),
+                });
+                assert!(matches!(
+                    resolution_triggers::lower_reflexive(payment, &body, &other_death, 0),
+                    Err(failure) if failure.unsupported && failure.reason == "verb:create-reflexive-trigger:damage_source"
+                ));
+            }
+            [
+                Instruction::Kernel {
+                    node: kir::Node::Do(kir::Verb::Tap { .. }),
+                    ..
+                },
+            ] if target == TargetDomain::BattlefieldCreature => (),
+            instructions => panic!("unexpected reflexive body: {instructions:?}"),
+        }
+        let mut bad = effects.clone();
+        bad[1]["steps"][0]["event"]["performed"] = json!(false);
+        assert!(matches!(
+            reflexive_part(&bad, &site, text),
+            Err(failure) if failure.unsupported && failure.reason == "verb:create-reflexive-trigger:payment_then_trigger"
+        ));
+        bad = effects.clone();
+        bad[0]["steps"][0]["times"] = json!(null);
+        assert!(matches!(
+            reflexive_part(&bad, &site, text),
+            Err(failure) if failure.unsupported && failure.reason == "explicit null in a step: times"
+        ));
+    }
+}
+
+#[test]
+fn typed_delayed_departure_requires_an_event_and_capture() {
+    let lucius = include_str!(
+        "../../../../tests/fixtures/phase1-r5/fa726aac-f4ae-4e34-ac08-36c1f50215f3.json"
+    );
+    assert!(matches!(
+        compile(R5, lucius),
+        CompileResult::Unsupported { path, reason }
+            if path == "account" && reason == "account:vocabulary:zone=exile"
+    ));
+    let row: serde_json::Value = serde_json::from_str(lucius).unwrap();
+    let ast::Effect::CreateDelayedTrigger(delayed) = serde_json::from_value(
+        row["faces"][0]["result"]["abilities"][1]["effects"][1]["steps"][0].clone(),
+    )
+    .unwrap() else {
+        panic!("frozen departure trigger");
+    };
+    assert!(matches!(
+        resolution_triggers::delayed(&delayed, Context::Triggered, 1),
+        Err(failure) if failure.unsupported && failure.path == "effects.steps" && failure.reason == "verb:create-delayed-trigger:departure_capture"
+    ));
+    for name in [
+        "next_end_step_after_exile",
+        "target_leaves_after_exiling_source",
+    ] {
+        assert!(serde_json::from_value::<kir::DelayedEvent>(json!({"at":name,"slot":0})).is_err());
+    }
+}

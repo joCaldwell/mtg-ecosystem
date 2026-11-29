@@ -959,14 +959,6 @@ impl Walk<'_, '_> {
     fn delayed(&mut self, event: &DelayedEvent) -> Result<(), KirError> {
         match event {
             DelayedEvent::NextUpkeep { of } => self.player(of),
-            DelayedEvent::NextEndStepAfterExile { slot }
-            | DelayedEvent::TargetLeavesAfterExilingSource { slot } => self
-                .expect(
-                    &Ref::Target { slot: *slot },
-                    &[RefKind::Object],
-                    "exile target",
-                )
-                .map(|_| ()),
             _ => Ok(()),
         }
     }
@@ -974,7 +966,7 @@ impl Walk<'_, '_> {
     /// Scope and type of every operand of a verb. Total over [`Verb`].
     fn operands(&mut self, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::ReturnCapturedExile {} | Verb::MoveCapturedPermanent { .. } => Ok(()),
+            Verb::MoveCapturedPermanent { .. } => Ok(()),
             Verb::Discard { player, amount, .. } => {
                 self.player(player)?;
                 if let Some(amount) = amount {
@@ -1492,11 +1484,6 @@ impl Walk<'_, '_> {
                 capture_from,
                 program,
             } => {
-                if let DelayedEvent::NextEndStepAfterExile { slot }
-                | DelayedEvent::TargetLeavesAfterExilingSource { slot } = event
-                {
-                    self.out.target_slots.insert(*slot);
-                }
                 if self.scan {
                     return Ok(());
                 }
@@ -1505,28 +1492,38 @@ impl Walk<'_, '_> {
                 }
                 let child = resolution_trigger_body(program)?;
                 match (event, capture_from, child) {
-                    (DelayedEvent::NextEndStepAfterExile { slot }, None, Node::Do(Verb::ReturnCapturedExile {}))
-                        if self.creature_target(*slot)? && program.targets.is_empty() => {}
-                    (DelayedEvent::TargetLeavesAfterExilingSource { slot }, None, Node::Do(Verb::ReturnCapturedExile {}))
-                        if self.env.context == Context::Triggered
-                            && self.env.event.is_some_and(|event| matches!(event.pattern(), EventPattern::Dies { object }
-                                if *object == Pred::source() || *event.pattern() == EventPattern::self_dies()))
-                            && self.creature_target(*slot)?
-                            && program.targets.is_empty() => {}
-                    (DelayedEvent::NextEndStep, Some(_), Node::Do(Verb::MoveCapturedPermanent {
-                        to: CapturedPermanentDestination::Exile,
-                    }))
-                        if self.env.context == Context::Activated && program.targets.is_empty() => {}
-                    (DelayedEvent::NextUpkeep { of }, None, Node::Do(Verb::Discard { player, amount: Some(amount), random: true }))
-                        if *of == PlayerExpr::you(self.env.context) && *player == PlayerExpr::you(Context::Triggered)
-                            && amount.as_fixed().is_some_and(|n| *n > Quantity::zero())
-                            && program.targets.is_empty() => {
+                    (
+                        DelayedEvent::NextEndStep,
+                        Some(_),
+                        Node::Do(Verb::MoveCapturedPermanent {
+                            to: CapturedPermanentDestination::Exile,
+                        }),
+                    ) if self.env.context == Context::Activated && program.targets.is_empty() => {}
+                    (
+                        DelayedEvent::NextUpkeep { of },
+                        None,
+                        Node::Do(Verb::Discard {
+                            player,
+                            amount: Some(amount),
+                            random: true,
+                        }),
+                    ) if *of == PlayerExpr::you(self.env.context)
+                        && *player == PlayerExpr::you(Context::Triggered)
+                        && amount.as_fixed().is_some_and(|n| *n > Quantity::zero())
+                        && program.targets.is_empty() =>
+                    {
                         self.resolution_trigger_child(program, child)?;
                     }
-                    (DelayedEvent::NextEndStep | DelayedEvent::NextTurnUpkeep | DelayedEvent::NextUpkeep { .. },
-                        None, Node::Do(Verb::Draw { player, amount }))
-                        if player.is_you() && amount.as_fixed().is_some_and(|n| *n > Quantity::zero())
-                            && program.targets.is_empty() => {
+                    (
+                        DelayedEvent::NextEndStep
+                        | DelayedEvent::NextTurnUpkeep
+                        | DelayedEvent::NextUpkeep { .. },
+                        None,
+                        Node::Do(Verb::Draw { player, amount }),
+                    ) if player.is_you()
+                        && amount.as_fixed().is_some_and(|n| *n > Quantity::zero())
+                        && program.targets.is_empty() =>
+                    {
                         if let DelayedEvent::NextUpkeep { of } = event
                             && *of != PlayerExpr::you(self.env.context)
                         {
@@ -1535,7 +1532,10 @@ impl Walk<'_, '_> {
                         self.resolution_trigger_child(program, child)?;
                     }
                     (DelayedEvent::NextEndStep, None, Node::Do(Verb::CreateTokens { .. }))
-                        if program.targets.is_empty() => self.resolution_trigger_child(program, child)?,
+                        if program.targets.is_empty() =>
+                    {
+                        self.resolution_trigger_child(program, child)?
+                    }
                     _ => return unaudited("delayed trigger event and body"),
                 }
                 self.resolution_trigger();
@@ -1901,7 +1901,6 @@ impl Walk<'_, '_> {
             Verb::AddMana { .. }
             | Verb::CopyStackObject { .. }
             | Verb::Attach { .. }
-            | Verb::ReturnCapturedExile {}
             | Verb::MoveCapturedPermanent { .. }
             | Verb::CreateDelayedTrigger { .. }
             | Verb::PlayPermission { .. }
@@ -2113,7 +2112,6 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         | Verb::Search { .. }
         | Verb::CopyStackObject { .. }
         | Verb::Attach { .. }
-        | Verb::ReturnCapturedExile {}
         | Verb::MoveCapturedPermanent { .. }
         | Verb::CreateDelayedTrigger { .. }
         | Verb::PlayPermission { .. }

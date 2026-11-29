@@ -33,7 +33,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "4fd0972f0275bc28e56dcd3abcb2677a694d9c65baad45ad1896bbc2bb705201",
+    "16ba98f04f437fcf7bd3cfd85eb81b0b920ab4f349e891546408643b9b382571",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1557,7 +1557,12 @@ fn registered_move_capture() -> Game {
     assert_eq!(game.zone(Driver::object(&game, 0)), Some(Zone::Battlefield));
     let snapshot = game.snapshot().unwrap();
     assert!(snapshot.contains("\"exile_on_leave\":true"));
-    assert!(snapshot.contains("\"capture\":{"));
+    let wire: Value = serde_json::from_str(&snapshot).unwrap();
+    let rows = wire["state"]["resolution_triggers"].as_object().unwrap();
+    assert_eq!(rows.len(), 1);
+    let registration = rows.values().next().unwrap();
+    assert!(registration["capture"].is_object());
+    assert!(registration.get("watched").is_none());
     game
 }
 
