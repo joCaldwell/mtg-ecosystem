@@ -16,7 +16,7 @@ pub(super) fn lower(
     token: &ast::TokenSpec,
     for_each: Option<&ast::ObjectFilter>,
 ) -> Result<Instruction, Failure> {
-    let (token, tapped) = recipe(&archived(token))?;
+    let (token, tapped) = recipe(token)?;
     let count = amount(cx, count, for_each)?;
     let controller = match who {
         None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
@@ -36,27 +36,26 @@ pub(super) fn lower(
 /// CR 111.10: the predefined artifact tokens with standard templates; CR
 /// 111.3-111.4: a creature token with exactly its printed characteristics.
 /// Returns whether the tokens enter tapped (CR 614.1c).
-fn recipe(token: &serde_json::Value) -> Result<(kir::TokenSpec, bool), Failure> {
-    let object = token.as_object().ok_or_else(|| operand("token", "shape"))?;
-    if object.contains_key("copyOf") {
-        return Err(operand("token", "copy_of"));
-    }
-    if !object.contains_key("predefined") {
-        let spec: SourceToken = typed(token, "token")?;
-        return Ok((
-            kir::TokenSpec::Creature {
-                spec: lower_creature_token(&spec)?,
-            },
-            spec.tapped == Some(true),
-        ));
-    }
+fn recipe(token: &ast::TokenSpec) -> Result<(kir::TokenSpec, bool), Failure> {
+    let predefined = match token {
+        ast::TokenSpec::CopyOf(_) => return Err(operand("token", "copy_of")),
+        ast::TokenSpec::SpecifiedTokenSpec(spec) => {
+            return Ok((
+                kir::TokenSpec::Creature {
+                    spec: lower_creature_token(spec)?,
+                },
+                spec.tapped == Some(true),
+            ));
+        }
+        ast::TokenSpec::Predefined(predefined) => predefined,
+    };
     let ast::TokenSpecPredefined {
         predefined,
         tapped,
         attacking,
         attacking_defender,
         blocking,
-    } = typed(token, "token")?;
+    } = predefined.as_ref();
     if attacking.is_some() || attacking_defender.is_some() || blocking.is_some() {
         return Err(operand("token", "attacking"));
     }
@@ -65,9 +64,9 @@ fn recipe(token: &serde_json::Value) -> Result<(kir::TokenSpec, bool), Failure> 
         ast::PredefinedTokenName::Gold => PredefinedToken::Gold,
         ast::PredefinedTokenName::Food => PredefinedToken::Food,
         ast::PredefinedTokenName::Clue => PredefinedToken::Clue,
-        other => return Err(operand("token", format!("predefined:{}", variant(&other)))),
+        other => return Err(operand("token", format!("predefined:{}", variant(other)))),
     };
-    Ok((kir::TokenSpec::Predefined { kind }, tapped == Some(true)))
+    Ok((kir::TokenSpec::Predefined { kind }, *tapped == Some(true)))
 }
 
 /// CR 107.3, 608.2h: how many tokens, as an amount the executor reads when

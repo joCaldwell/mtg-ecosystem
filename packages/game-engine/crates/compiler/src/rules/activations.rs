@@ -360,20 +360,6 @@ fn rider(effect: &ast::Effect, is_self: &dyn Fn(&str) -> bool) -> Result<kir::No
     Ok(node)
 }
 
-// CR 106.6: archive-side callers share the typed spending lowerer.
-pub(crate) fn lower_spend_restriction(
-    restriction: Option<&serde_json::Value>,
-    riders: Option<&serde_json::Value>,
-) -> Result<Option<ManaUnitRule>, Failure> {
-    let restriction = restriction
-        .map(|value| typed(value, "mana.restriction"))
-        .transpose()?;
-    let riders: Option<Vec<_>> = riders
-        .map(|value| typed(value, "mana.riders"))
-        .transpose()?;
-    lower_spend_rule(restriction.as_ref(), riders.as_deref())
-}
-
 /// CR 106.6: prove the permit and spend-time rider for each unit of mana.
 pub(crate) fn lower_spend_rule(
     restriction: Option<&ast::ManaSpendingRestriction>,
@@ -406,10 +392,7 @@ pub(crate) fn lower_spend_rule(
         None => None,
         Some([ast::ManaSpendingRider::Effect(rider)])
             if rider.mana == ast::ManaSpendingRiderEffectMana::That
-                && archived(&rider.effects)
-                    == serde_json::json!([{"steps":[{"effect":"cant",
-                        "what":{"ref":"that","filter":{"cls":"spell"}},
-                        "action":"be-countered"}]}]) =>
+                && cannot_counter_purchased_spell(&rider.effects) =>
         {
             let [purchase] = rider.spent_on.as_slice() else {
                 return Err(unsupported("mana", "unsupported spend-time rider"));
@@ -426,6 +409,45 @@ pub(crate) fn lower_spend_rule(
         return Err(unsupported("mana", "unsupported spend predicate"));
     }
     Ok(Some(rule))
+}
+
+fn cannot_counter_purchased_spell(effects: &[ast::Sentence]) -> bool {
+    let [
+        ast::Sentence {
+            condition: None,
+            condition_kind: None,
+            condition_position: None,
+            otherwise: None,
+            bindings: None,
+            after_conditional: None,
+            steps,
+        },
+    ] = effects
+    else {
+        return false;
+    };
+    let [ast::Effect::Cant(cant)] = steps.as_slice() else {
+        return false;
+    };
+    let ast::EffectCant {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        what,
+        action,
+    } = cant.as_ref()
+    else {
+        return false;
+    };
+    matches!(action.as_ref(), ast::CantAction::BeCountered)
+        && matches!(what.as_ref(), ast::ObjectRef::That(that)
+            if matches!(that.as_ref(), ast::ObjectRefThat { filter, plural: None }
+                if filter.cls == Some(ast::ObjectFilterCls::Spell)
+                    && present_fields(filter) == ["cls"]))
 }
 
 fn spend_purchase(purchase: &ast::ManaSpendingUse) -> Result<ManaSpendPermit, Failure> {
@@ -659,6 +681,38 @@ mod spending_tests {
     fn lower(uses: serde_json::Value) -> Result<Option<ManaUnitRule>, Failure> {
         let restriction = typed(&json!({"restriction": "only", "uses": uses}), "restriction")?;
         lower_spend_rule(Some(&restriction), None)
+    }
+
+    #[test]
+    fn spend_rider_requires_the_bare_singular_purchased_spell() {
+        let rider = json!({
+            "rider": "effect",
+            "mana": "that",
+            "spentOn": [{"use": "cast", "filter": {"cls": "spell"}}],
+            "effects": [{"steps": [{"effect": "cant", "action": "be-countered",
+                "what": {"ref": "that", "filter": {"cls": "spell"}}}]}],
+        });
+        let lower = |value| {
+            let rider = serde_json::from_value(value).unwrap();
+            lower_spend_rule(None, Some(&[rider]))
+        };
+        assert!(lower(rider.clone()).is_ok());
+
+        let mut extra_fields = rider.clone();
+        extra_fields["effects"][0]["bindings"] = json!([]);
+        assert!(lower(extra_fields).is_err());
+
+        let mut optional = rider.clone();
+        optional["effects"][0]["steps"][0]["optional"] = json!(true);
+        assert!(lower(optional).is_err());
+
+        let mut plural = rider.clone();
+        plural["effects"][0]["steps"][0]["what"]["plural"] = json!(true);
+        assert!(lower(plural).is_err());
+
+        let mut filtered = rider;
+        filtered["effects"][0]["steps"][0]["what"]["filter"]["types"] = json!(["creature"]);
+        assert!(lower(filtered).is_err());
     }
 
     #[test]

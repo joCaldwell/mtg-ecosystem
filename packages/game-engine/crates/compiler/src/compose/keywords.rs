@@ -330,7 +330,7 @@ fn parameters(keyword: &ast::KeywordInstance) -> Vec<&'static str> {
 
 /// A keyword instance with no parameters, such as the bare printed
 /// changeling (CR 702.73a).
-pub(super) fn bare(keyword: &ast::KeywordInstance) -> bool {
+pub(crate) fn bare(keyword: &ast::KeywordInstance) -> bool {
     parameters(keyword).is_empty()
 }
 

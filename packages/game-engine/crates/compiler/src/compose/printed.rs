@@ -216,11 +216,11 @@ fn member(parent: &Value, key: &str, child: &Value, kind: Option<&str>, found: &
 }
 
 fn conditional_mana_rider(step: &Value) -> bool {
-    step["effect"] == "add-mana"
-        && step.get("riders").is_some_and(|riders| {
-            crate::rules::lower_spend_restriction(step.get("restriction"), Some(riders))
-                .is_ok_and(|rule| rule.is_some_and(|rule| rule.permits_resolution_payment()))
-        })
+    let Ok(ast::Effect::AddMana(mana)) = ast::Effect::deserialize(step) else {
+        return false;
+    };
+    crate::rules::lower_spend_rule(mana.restriction.as_deref(), mana.riders.as_deref())
+        .is_ok_and(|rule| rule.is_some_and(|rule| rule.permits_resolution_payment()))
 }
 
 // CR 601.2c: "any number of target" has no printed bound. Preserve

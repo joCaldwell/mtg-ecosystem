@@ -16,21 +16,6 @@ where
     T::deserialize(deserializer).map(Some)
 }
 
-// Raw JSON operands still require presence to survive decoding. Their lowering
-// operators validate supported shapes; explicit null must never mean omission.
-pub(crate) fn present_json_operand<'de, D>(
-    deserializer: D,
-) -> Result<Option<serde_json::Value>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value = serde_json::Value::deserialize(deserializer)?;
-    if value.is_null() {
-        return Err(serde::de::Error::custom("expected a non-null JSON operand"));
-    }
-    Ok(Some(value))
-}
-
 // CR 113.10, 611.2a/c and 613.1f: gained keyword abilities share the
 // ordinary captured-target grant operation. The complete program is validated
 // by contracts; this decoder must never discard an unreviewed ability or field.
@@ -73,72 +58,91 @@ impl Introduced {
             source: self.source || other.source,
         }
     }
+}
 
-    /// Scan one archived step. Pronouns and the trigger's own event object
-    /// name nothing new, and "this"/"self" names only the source; every
-    /// other object reference, and every step that creates, reveals or
-    /// moves cards it does not target, introduces a candidate. A "this
-    /// <type>" inside a quoted granted ability names the object that has
-    /// that ability, not this block's source (CR 113.10, 700.7), so it never
-    /// counts as naming the source.
-    pub(crate) fn of_step(step: &serde_json::Value) -> Self {
-        fn walk(value: &serde_json::Value, quoted: bool, out: &mut Introduced) {
-            match value {
-                serde_json::Value::Object(object) => {
-                    let quoted =
-                        quoted || object.get("gained").and_then(|g| g.as_str()) == Some("quoted");
-                    match object.get("ref").and_then(|r| r.as_str()) {
-                        Some("it" | "that" | "them" | "trigger-event-object") => {}
-                        Some("this" | "self") => out.source |= !quoted,
-                        Some("target" | "any-target") => out.object_target = true,
-                        Some(_) => out.other = true,
-                        None => {}
-                    }
-                    if object.get("to").and_then(|t| t.as_str()) == Some("any-target") {
-                        out.object_target = true;
-                    }
-                    if object
-                        .get("effect")
-                        .and_then(|e| e.as_str())
-                        .is_some_and(|effect| {
-                            matches!(
-                                effect,
-                                "create-token"
-                                    | "copy-card"
-                                    | "copy-stack-object"
-                                    | "manifest"
-                                    | "manifest-dread"
-                                    | "cloak"
-                                    | "amass"
-                                    | "incubate"
-                                    | "create-role"
-                                    | "discover"
-                                    | "explore"
-                                    | "search"
-                                    | "reveal"
-                                    | "look-at"
-                                    | "choose-object"
-                                    | "draw"
-                                    | "discard"
-                                    | "mill"
-                                    | "surveil"
-                                    | "connive"
-                                    | "learn"
-                            )
-                        })
-                    {
-                        out.other = true;
-                    }
-                    object.values().for_each(|v| walk(v, quoted, out));
-                }
-                serde_json::Value::Array(items) => items.iter().for_each(|v| walk(v, quoted, out)),
-                _ => {}
-            }
+/// Read the facts shared by the legacy sentence decoder and typed composition.
+/// CR 107.3: X can occur in a nested amount or an ability parameter.
+/// CR 113.10, 700.7: "this" in a quoted ability names its own source.
+pub(crate) fn step_facts(step: &ast::Effect) -> (bool, Introduced) {
+    use ast::AbilityNode::*;
+    let mut introduces = Introduced::default();
+    let mut reads_x = false;
+    let mut quote: Option<String> = None;
+    step.visit_operands(|path, node| {
+        if quote.as_ref().is_some_and(|prefix| {
+            path != prefix
+                && !path
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        }) {
+            quote = None;
         }
-        let mut out = Self::default();
-        walk(step, false, &mut out);
-        out
-    }
+        match node {
+            Amount(ast::Amount::X(_))
+            | KeywordAmount(ast::KeywordInstanceAmount::X)
+            | LoyaltyCostAmount(ast::AbilityLoyaltyCostAmount::X) => reads_x = true,
+            GainedAbility(ast::GainedAbility::Quoted(_)) if quote.is_none() => {
+                quote = Some(path.to_owned());
+            }
+            Object(ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_))
+            | CastRestrictionObject(_)
+            | PregameChoiceObject(_)
+            | PaymentRestrictionObject(_)
+            | UnanimousChoiceSource(_) => introduces.source |= quote.is_none(),
+            Object(
+                ast::ObjectRef::It(_)
+                | ast::ObjectRef::That(_)
+                | ast::ObjectRef::Them(_)
+                | ast::ObjectRef::TriggerEventObject(_),
+            ) => {}
+            Object(ast::ObjectRef::Target(_) | ast::ObjectRef::AnyTarget(_))
+            | DamageTarget(ast::DamageTarget::AnyTarget(_)) => introduces.object_target = true,
+            // Preserve the antecedent check for every other named reference,
+            // including the special operand types outside ObjectRef.
+            Object(_)
+            | OtherThan(ast::ObjectFilterOtherThan::AffectedObject(_))
+            | TargetedBySource(ast::ObjectRefTargetedBySource::AffectedObject(_))
+            | TargetCountOf(ast::AmountTargetCountOf::AffectedObject(_))
+            | TimesCastWhat(ast::AmountTimesCastWhat::AffectedObject(_))
+            | CountersRef(_)
+            | CascadeExiledCards(_) => introduces.other = true,
+            // The archive check also counted this spelling in a free-text
+            // replacement operand. That instruction remains unsupported.
+            TextReplacement(replacement) if replacement.to.as_deref() == Some("any-target") => {
+                introduces.object_target = true;
+            }
+            Effect(effect)
+                if matches!(
+                    effect.tag(),
+                    "create-token"
+                        | "copy-card"
+                        | "copy-stack-object"
+                        | "manifest"
+                        | "manifest-dread"
+                        | "cloak"
+                        | "amass"
+                        | "incubate"
+                        | "create-role"
+                        | "discover"
+                        | "explore"
+                        | "search"
+                        | "reveal"
+                        | "look-at"
+                        | "choose-object"
+                        | "draw"
+                        | "discard"
+                        | "mill"
+                        | "surveil"
+                        | "connive"
+                        | "learn"
+                ) =>
+            {
+                introduces.other = true;
+            }
+            _ => {}
+        }
+    });
+    (reads_x, introduces)
 }
 
 #[derive(Deserialize)]
@@ -160,25 +164,6 @@ struct SentenceFields {
 impl TryFrom<serde_json::Value> for Sentence {
     type Error = serde_json::Error;
     fn try_from(value: serde_json::Value) -> Result<Self, Self::Error> {
-        /// An `{"amount": "x"}` operand anywhere inside the step.
-        fn reads_x(value: &serde_json::Value) -> bool {
-            match value {
-                serde_json::Value::Object(object) => {
-                    object.get("amount").and_then(|a| a.as_str()) == Some("x")
-                        || object.values().any(reads_x)
-                }
-                serde_json::Value::Array(items) => items.iter().any(reads_x),
-                _ => false,
-            }
-        }
-        let reads = value["steps"]
-            .as_array()
-            .map(|steps| steps.iter().map(reads_x).collect())
-            .unwrap_or_default();
-        let introduces = value["steps"]
-            .as_array()
-            .map(|steps| steps.iter().map(Introduced::of_step).collect())
-            .unwrap_or_default();
         // The generated decoders read an explicit null as an absent
         // optional field; a printed step never spells a term as null.
         if let Some(field) = value
@@ -195,12 +180,13 @@ impl TryFrom<serde_json::Value> for Sentence {
             bindings,
             steps,
         } = serde_json::from_value(value)?;
+        let (reads_x, introduces) = steps.iter().map(step_facts).unzip();
         Ok(Self {
             condition,
             condition_kind,
             bindings,
             steps,
-            reads_x: reads,
+            reads_x,
             introduces,
         })
     }
@@ -347,43 +333,7 @@ pub(crate) struct PlainMove<'a> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SourceToken {
-    pub(crate) colors: Vec<String>,
-    pub(crate) supertypes: Vec<String>,
-    pub(crate) types: Vec<String>,
-    pub(crate) subtypes: Vec<String>,
-    pub(crate) keywords: Vec<serde_json::Value>,
-    pub(crate) power: Option<serde_json::Value>,
-    pub(crate) toughness: Option<serde_json::Value>,
-    /// Printed modifiers the token lowerer reads or rejects by name.
-    #[serde(default, deserialize_with = "present_json_operand")]
-    pub(crate) name: Option<serde_json::Value>,
-    #[serde(default, deserialize_with = "present_json_operand")]
-    pub(crate) abilities: Option<serde_json::Value>,
-    #[serde(default, deserialize_with = "present_bool_field")]
-    pub(crate) tapped: Option<bool>,
-    #[serde(default, deserialize_with = "present_bool_field")]
-    pub(crate) attacking: Option<bool>,
-    #[serde(
-        default,
-        rename = "attackingDefender",
-        deserialize_with = "present_json_operand"
-    )]
-    pub(crate) attacking_defender: Option<serde_json::Value>,
-    #[serde(default, deserialize_with = "present_json_operand")]
-    pub(crate) blocking: Option<serde_json::Value>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "restriction", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum SourceActivationRestriction {
     OnceEachTurn {},
-}
-
-// Optional AST flags may be omitted, but a present value must be a boolean.
-pub(crate) fn present_bool_field<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<bool>, D::Error> {
-    bool::deserialize(deserializer).map(Some)
 }
