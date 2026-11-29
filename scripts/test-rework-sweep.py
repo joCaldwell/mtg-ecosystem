@@ -244,6 +244,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
+                                            'split_destruction_route',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions', 'binder_fields',
@@ -568,6 +569,18 @@ class SweepTests(unittest.TestCase):
         operands.write_text('fn lower_board_set() {}\n')
         query.write_text('fn matches_zone_pred() {}\n')
         self.assertEqual(guardrails(self.out)['closed_object_sets'], {'count': 0, 'names': []})
+
+    def test_split_destruction_route_counts_executor_and_proposal_sites(self):
+        self.write_guardrail_sources(self.out)
+        removal = self.out / 'core/src/removal.rs'
+        removal.write_text('fn kernel_destroy_target() { ProposedEvent::DestroyCreature {}; }\n'
+                           'enum LocalProposal { DestroyCreature {}, DestroyPermanent {} }\n'
+                           '// ProposedEvent::DestroyCreature {}\n')
+        self.assertEqual(guardrails(self.out)['split_destruction_route'], {'count': 2, 'sites': [
+            'core/src/removal.rs:1', 'core/src/removal.rs:2',
+        ]})
+        removal.write_text('fn destroy_set() { ProposedEvent::DestroyPermanent {}; }\n')
+        self.assertEqual(guardrails(self.out)['split_destruction_route'], {'count': 0, 'sites': []})
 
     def test_dead_instruction_contracts_count_operands_and_known_recognizers(self):
         self.write_guardrail_sources(self.out)

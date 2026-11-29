@@ -186,10 +186,7 @@ impl RulesTxn {
             return self.complete_zone_change_group(
                 self.instruction_cause(&frame, block)?,
                 EventGroup::Simultaneous { occurrences },
-                GroupFinish::Instruction {
-                    frame,
-                    result: GroupResult::DestroySet,
-                },
+                GroupFinish::Instruction { frame },
             );
         }
         let mut movements = vec![];

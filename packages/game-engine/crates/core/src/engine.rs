@@ -29,7 +29,7 @@ pub use commander_policy::policy_digest;
 pub use phasing::{PhaseReturn, PhasingSchedule};
 pub mod regeneration;
 pub mod zone_change;
-pub use zone_change::{GroupFinish, GroupResult, ZoneChangeGroup};
+pub use zone_change::{GroupFinish, ZoneChangeGroup};
 pub mod face_down;
 pub mod hideaway;
 pub use hideaway::HideawayLink;
