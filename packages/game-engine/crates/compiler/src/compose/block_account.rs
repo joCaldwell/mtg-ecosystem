@@ -86,13 +86,17 @@
 use super::*;
 use crate::resolution::AbilityPaths;
 use crate::resolution::{
-    BlockResolutionSpans, LitBullet, SpanCertificate, SpanSegment, SpanSegmentFields,
-    SpanSegmentTrivia,
+    BlockResolutionSpans, ControllerRole, LitBullet, LitSelection, PlayerRelation, RefEntry,
+    RefEntryDerived, RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRef,
+    ResolvedRefAnnouncedX, ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController,
+    ResolvedRefEventObject, ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource,
+    ResolvedRefStepResult, ResolvedRefTarget, SpanCertificate, SpanSegment, SpanSegmentFields,
+    SpanSegmentTrivia, StepResultRole, entry_path,
 };
 use crate::rules::each_other_player;
 use regex::Regex;
 use serde::de::{MapAccess, SeqAccess, Visitor};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::LazyLock;
 
 mod object_evidence;
@@ -192,10 +196,8 @@ fn face_account(
         {
             return Ok(Err(no("keywords:unspelled")));
         }
-        let invalid_account =
-            |e: serde_json::Error| invalid("compose.block_account", e.to_string());
         blocks.push(resolution::BlockResolution {
-            refs: serde_json::from_value(Value::Array(refs)).map_err(invalid_account)?,
+            refs,
             steps: resolution::step_entries(typed)?,
             spans: Box::new(spans),
         });
@@ -507,16 +509,16 @@ const ACTIVATED_OR_TRIGGERED_KEYWORDS: &[&str] = &[
 /// additional cost a keyword prints; CR 116.2c, 702.37c: turning a face-down
 /// permanent up is the special-action player's; CR 702.21a: ward's cost is
 /// paid by the player whose spell or ability targets the permanent.
-const KEYWORD_PAYERS: &[(&str, &str)] = &[
-    ("buyback", "prospective-caster"),
-    ("dash", "prospective-caster"),
-    ("escape", "prospective-caster"),
-    ("evoke", "prospective-caster"),
-    ("flashback", "prospective-caster"),
-    ("kicker", "prospective-caster"),
-    ("megamorph", "special-action-player"),
-    ("morph", "special-action-player"),
-    ("ward", "becomes-target"),
+const KEYWORD_PAYERS: &[(&str, You)] = &[
+    ("buyback", You::Role(ControllerRole::ProspectiveCaster)),
+    ("dash", You::Role(ControllerRole::ProspectiveCaster)),
+    ("escape", You::Role(ControllerRole::ProspectiveCaster)),
+    ("evoke", You::Role(ControllerRole::ProspectiveCaster)),
+    ("flashback", You::Role(ControllerRole::ProspectiveCaster)),
+    ("kicker", You::Role(ControllerRole::ProspectiveCaster)),
+    ("megamorph", You::Role(ControllerRole::SpecialActionPlayer)),
+    ("morph", You::Role(ControllerRole::SpecialActionPlayer)),
+    ("ward", You::Prospective),
 ];
 /// Statics whose player is a prospective controller or caster.
 const PROSPECTIVE_STATICS: &[&str] = &["alternative-cost", "entry-copy"];
@@ -587,22 +589,62 @@ fn created_token(sentence: &Node) -> Option<usize> {
     }
 }
 
-/// Roots the instruction and binding paths a reference names at `at`.
-fn reroot(value: &mut Value, at: &str) {
-    match value {
-        Value::Object(fields) => {
-            for (key, value) in fields.iter_mut() {
-                match value {
-                    Value::String(inner) if matches!(key.as_str(), "id" | "step") => {
-                        *inner = format!("{at}{inner}");
-                    }
-                    _ => reroot(value, at),
-                }
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(|item| reroot(item, at)),
-        _ => {}
+fn source() -> ResolvedRef {
+    ResolvedRef::Source(Box::new(ResolvedRefSource {}))
+}
+
+fn target_ref(slot: i64) -> ResolvedRef {
+    ResolvedRef::Target(Box::new(ResolvedRefTarget { slot }))
+}
+
+fn event_object(role: &str) -> ResolvedRef {
+    ResolvedRef::EventObject(Box::new(ResolvedRefEventObject { role: role.into() }))
+}
+
+fn event_player_ref(role: &str) -> ResolvedRef {
+    ResolvedRef::EventPlayer(Box::new(ResolvedRefEventPlayer { role: role.into() }))
+}
+
+fn step_result(step: impl Into<String>, role: StepResultRole) -> ResolvedRef {
+    ResolvedRef::StepResult(Box::new(ResolvedRefStepResult {
+        step: step.into(),
+        role,
+    }))
+}
+
+fn bound_var(id: &str) -> ResolvedRef {
+    ResolvedRef::BoundVar(Box::new(ResolvedRefBoundVar { id: id.into() }))
+}
+
+fn announced_x() -> ResolvedRef {
+    ResolvedRef::AnnouncedX(Box::new(ResolvedRefAnnouncedX {}))
+}
+
+fn reference_entry(path: String, reference: ResolvedRef) -> RefEntry {
+    RefEntry::Ref(Box::new(RefEntryRef {
+        path,
+        scope: None,
+        r#ref: Box::new(reference),
+    }))
+}
+
+fn path_and_scope(entry: &mut RefEntry) -> (&mut String, &mut Option<String>) {
+    match entry {
+        RefEntry::Ref(row) => (&mut row.path, &mut row.scope),
+        RefEntry::Derived(row) => (&mut row.path, &mut row.scope),
+        RefEntry::Evaluated(row) => (&mut row.path, &mut row.scope),
     }
+}
+
+/// Root the instruction and binding paths a reference names at its grant.
+fn reroot(reference: &mut ResolvedRef, at: &str) {
+    let path = match reference {
+        ResolvedRef::StepResult(result) => &mut result.step,
+        ResolvedRef::LinkedResult(result) => &mut result.step,
+        ResolvedRef::BoundVar(binding) => &mut binding.id,
+        _ => return,
+    };
+    path.insert_str(0, at);
 }
 
 /// A quoted ability a static grants.
@@ -654,11 +696,11 @@ const OTHER_PLAYERS: &[&str] = &[
 ];
 /// CR 102.2, 102.3: a relation word naming the block controller's
 /// opponents or the other players, by the field that prints it.
-const DERIVED_PLAYERS: &[(&str, &str, &str)] = &[
-    ("control", "opponent", "opponents"),
-    ("control", "not-you", "other-players"),
-    ("owner", "an-opponent", "opponents"),
-    ("whose", "each-opponent", "opponents"),
+const DERIVED_PLAYERS: &[(&str, &str, PlayerRelation)] = &[
+    ("control", "opponent", PlayerRelation::Opponents),
+    ("control", "not-you", PlayerRelation::OtherPlayers),
+    ("owner", "an-opponent", PlayerRelation::Opponents),
+    ("whose", "each-opponent", PlayerRelation::Opponents),
 ];
 /// Triggers whose event measures a quantity: damage dealt or life changed.
 const MEASURED_TRIGGERS: &[&str] = &[
@@ -679,7 +721,7 @@ const INTRINSIC_PAYMENTS: &[&str] = &[
 ];
 #[derive(Clone, Copy, PartialEq)]
 enum You {
-    Role(&'static str),
+    Role(ControllerRole),
     /// A prospective controller this account does not bind.
     Prospective,
 }
@@ -687,7 +729,7 @@ enum You {
 #[derive(Clone, PartialEq)]
 enum Named {
     Source,
-    Target(usize),
+    Target(i64),
     /// Named in the trigger condition but not its subject.
     Event,
     /// The trigger's subject (CR 603.2): the source or what it is attached
@@ -716,7 +758,7 @@ struct Walker<'a> {
     grouped: bool,
     /// The players "that player" may name: the trigger's, then each target
     /// player.
-    players: Vec<Value>,
+    players: Vec<ResolvedRef>,
     /// An instruction evaluated a player selection.
     evaluated_players: bool,
     /// The face's entry choices other blocks make.
@@ -729,7 +771,7 @@ struct Walker<'a> {
     /// The sentence binding that defines X ("where X is ..."), in scope.
     bound_x: Option<String>,
     /// A keyword cost's payer other than a controller.
-    payer: Option<Value>,
+    payer: Option<ResolvedRef>,
     /// The source moves to another zone outside its trigger.
     moved: bool,
     /// The trigger is the source leaving the battlefield.
@@ -760,13 +802,13 @@ struct Walker<'a> {
     /// walked, innermost last.
     subjects: Vec<(String, &'a ast::PlayerRef)>,
     /// Target slots whose description names permanents (CR 109.2).
-    permanent_targets: Vec<usize>,
+    permanent_targets: Vec<i64>,
     /// The object of a "kicked" condition.
     kicked: Option<String>,
     /// The accounted references of quoted abilities the block grants.
-    granted: Vec<(String, Value)>,
+    granted: Vec<RefEntry>,
     slots: Vec<String>,
-    out: Vec<(String, Value)>,
+    out: Vec<RefEntry>,
 }
 
 /// CR 608.2c-d: "If you do"/"If you don't" refers to the one optional
@@ -819,7 +861,7 @@ fn decisions_linked(node: &Node) -> bool {
 /// names, by the trigger's kernel role (CR 500.1: a step's player is the
 /// active player; CR 601.2, 602.2: the caster or activator) or else its
 /// discriminant.
-fn event_player(trigger: &ast::Trigger) -> Option<Value> {
+fn event_player(trigger: &ast::Trigger) -> Option<ResolvedRef> {
     use ast::{PlayerRef, Trigger, TriggerDealsDamageTo, TriggerVariant37Whose, TurnOwner};
     let named = |who: &PlayerRef| matches!(who, PlayerRef::APlayer(_) | PlayerRef::AnOpponent(_));
     let role = match trigger {
@@ -841,7 +883,7 @@ fn event_player(trigger: &ast::Trigger) -> Option<Value> {
         }
         _ => return None,
     };
-    Some(json!({"ref": "event-player", "role": role}))
+    Some(event_player_ref(role))
 }
 
 /// Whether a cost's mana symbols include X.
@@ -855,9 +897,11 @@ fn x_symbol(node: &Node) -> bool {
     }
 }
 
-fn controller(you: You) -> Proof<Value> {
+fn controller(you: You) -> Proof<ResolvedRef> {
     match you {
-        You::Role(role) => Ok(json!({"ref": "controller", "role": role})),
+        You::Role(role) => Ok(ResolvedRef::Controller(Box::new(ResolvedRefController {
+            role,
+        }))),
         You::Prospective => Err(no("player:prospective")),
     }
 }
@@ -869,10 +913,10 @@ fn refs(
     permanent: bool,
     x_cost: bool,
     linked: &[Choice],
-) -> Proof<Vec<Value>> {
+) -> Proof<Vec<RefEntry>> {
     let kind = ability.str("kind").unwrap_or_default();
     let role = match kind {
-        "spell" => "spell-controller",
+        "spell" => ControllerRole::SpellController,
         // CR 108.4a, 109.5: a permission to play the card itself works
         // from a zone where it has no controller; "you" is its owner.
         "static"
@@ -884,13 +928,15 @@ fn refs(
                     )
             }) =>
         {
-            "card-owner"
+            ControllerRole::CardOwner
         }
-        "static" => "static-controller",
+        "static" => ControllerRole::StaticController,
         // CR 601.2b, 601.2f-h: the player casting the spell announces and
         // pays its additional costs.
-        "additional-cost" => "prospective-caster",
-        "activated" | "triggered" | "chapter" | "loyalty" | "keywords" => "ability-controller",
+        "additional-cost" => ControllerRole::ProspectiveCaster,
+        "activated" | "triggered" | "chapter" | "loyalty" | "keywords" => {
+            ControllerRole::AbilityController
+        }
         _ => return Err(no("block:kind")),
     };
     let trigger = ability.get("trigger");
@@ -967,26 +1013,20 @@ fn refs(
     walker.walk(ability, "", None, You::Role(role))?;
     for path in std::mem::take(&mut walker.their) {
         let subject = their(paths, &path, &walker.out)?;
-        walker.push(path, subject);
+        walker.out.push(subject);
     }
     // CR 113.10: a granted ability's references belong to its own scope.
     if walker
         .out
         .iter()
-        .any(|(path, _)| path.contains("/abilities/"))
+        .any(|row| entry_path(row).contains("/abilities/"))
     {
         return Err(no("scope:granted-ability"));
     }
     walker.out.append(&mut walker.granted);
     let mut out = walker.out;
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(out
-        .into_iter()
-        .map(|(path, mut entry)| {
-            entry["path"] = json!(path);
-            entry
-        })
-        .collect())
+    out.sort_by(|a, b| entry_path(a).cmp(entry_path(b)));
+    Ok(out)
 }
 
 /// CR 109.5: a zone owner printed "their" names the one third-person
@@ -995,7 +1035,7 @@ fn refs(
 /// unprinted subject ("its owner's library" prints the same word), "you"
 /// (whose zones are "your"), a subject of several players (each owns their
 /// own zone) and one chosen or evaluated as it resolves are not accounted.
-fn their(paths: &AbilityPaths<'_>, path: &str, out: &[(String, Value)]) -> Proof<Value> {
+fn their(paths: &AbilityPaths<'_>, path: &str, out: &[RefEntry]) -> Proof<RefEntry> {
     if !paths.their_zone(path) {
         return Err(no("relation:owner=their"));
     }
@@ -1027,30 +1067,34 @@ fn their(paths: &AbilityPaths<'_>, path: &str, out: &[(String, Value)]) -> Proof
                 ast::PlayerRef::TargetOpponent(target) if target.count.is_some() => return None,
                 _ => {}
             }
-            let entry = out.iter().find(|(p, _)| *p == subject).map(|(_, v)| v)?;
+            let entry = out.iter().find(|entry| entry_path(entry) == subject)?;
             // "Its controller searches their library": the one player the
             // instruction evaluated.
-            if entry == &json!({"evaluated": "selection"}) {
+            if matches!(entry, RefEntry::Evaluated(_)) {
                 matches!(
                     who,
                     ast::PlayerRef::Controller(_) | ast::PlayerRef::Owner(_)
                 )
                 .then_some(())?;
-                return Some(
-                    json!({"ref": {"ref": "step-result", "step": subject, "role": "selection"}}),
-                );
+                return Some(reference_entry(
+                    path.to_owned(),
+                    step_result(subject, StepResultRole::Selection),
+                ));
             }
-            Some(entry.clone())
+            let mut entry = entry.clone();
+            *path_and_scope(&mut entry).0 = path.to_owned();
+            Some(entry)
         })
         .collect::<Option<Vec<_>>>()
         .unwrap_or_default();
     match named.as_slice() {
         [first, rest @ ..]
             if rest.iter().all(|v| v == first)
-                && (first.get("derived").is_some()
-                    || first
-                        .get("ref")
-                        .is_some_and(|r| r.get("ref") != Some(&json!("controller")))) =>
+                && match first {
+                    RefEntry::Ref(row) => !matches!(&*row.r#ref, ResolvedRef::Controller(_)),
+                    RefEntry::Derived(_) => true,
+                    RefEntry::Evaluated(_) => false,
+                } =>
         {
             Ok(first.clone())
         }
@@ -1095,8 +1139,28 @@ fn step_of(path: &str) -> Option<&str> {
 }
 
 impl Walker<'_> {
-    fn push(&mut self, path: String, entry: Value) {
-        self.out.push((path, entry));
+    fn refer(&mut self, path: String, reference: ResolvedRef) {
+        self.out.push(reference_entry(path, reference));
+    }
+
+    fn derive(&mut self, path: String, relation: PlayerRelation, of: ResolvedRef) {
+        self.out.push(RefEntry::Derived(Box::new(RefEntryDerived {
+            path,
+            scope: None,
+            derived: Box::new(RefEntryDerivedDerived {
+                relation,
+                of: Box::new(of),
+            }),
+        })));
+    }
+
+    fn evaluated(&mut self, path: String) {
+        self.out
+            .push(RefEntry::Evaluated(Box::new(RefEntryEvaluated {
+                path,
+                scope: None,
+                evaluated: LitSelection::Selection,
+            })));
     }
 
     /// "Its controller may search their library, put that card onto the
@@ -1116,13 +1180,17 @@ impl Walker<'_> {
         {
             return false;
         }
-        let copies: Vec<(String, Value)> = self
+        let copies: Vec<_> = self
             .out
             .iter()
-            .filter_map(|(at, entry)| {
-                let rest = at.strip_prefix(subject.as_str())?;
-                (rest.is_empty() || rest.starts_with('/'))
-                    .then(|| (format!("{path}{rest}"), entry.clone()))
+            .filter_map(|entry| {
+                let rest = entry_path(entry).strip_prefix(subject.as_str())?;
+                if !(rest.is_empty() || rest.starts_with('/')) {
+                    return None;
+                }
+                let mut copy = entry.clone();
+                *path_and_scope(&mut copy).0 = format!("{path}{rest}");
+                Some(copy)
             })
             .collect();
         if copies.is_empty() {
@@ -1144,55 +1212,60 @@ impl Walker<'_> {
             .ability(path)
             .ok_or_else(|| no("scope:granted-ability"))?;
         for mut entry in refs(ability, &AbilityPaths::new(typed), true, false, &[])? {
-            let inner = entry["path"].as_str().unwrap_or_default().to_owned();
-            entry.as_object_mut().map(|e| e.remove("path"));
-            // The ability's own paths, in its references and scopes, are
-            // paths of the granting block.
-            for part in ["ref", "derived"] {
-                if let Some(value) = entry.get_mut(part) {
-                    reroot(value, path);
+            // Its references and scopes are paths in the granting block.
+            let implicit_scope = match &mut entry {
+                RefEntry::Ref(row) => {
+                    reroot(&mut row.r#ref, path);
+                    match &*row.r#ref {
+                        ResolvedRef::Source(_) => Some(grant),
+                        ResolvedRef::Controller(_)
+                        | ResolvedRef::Target(_)
+                        | ResolvedRef::BoundVar(_) => Some(path),
+                        ResolvedRef::StepResult(result)
+                            if matches!(
+                                result.role,
+                                StepResultRole::Selection | StepResultRole::Remainder
+                            ) =>
+                        {
+                            Some(path)
+                        }
+                        // CR 702.21a: ward's payer is of the ward trigger's event.
+                        ResolvedRef::EventPlayer(event) if event.role == "becomes-target" => {
+                            Some(path)
+                        }
+                        _ => None,
+                    }
                 }
-            }
-            if let Some(at) = entry["scope"].as_str() {
-                entry["scope"] = json!(format!("{path}{at}"));
-                self.granted.push((format!("{path}{inner}"), entry));
-                continue;
-            }
-            let scope = match entry["ref"]["ref"].as_str() {
-                Some("source") => Some(grant),
-                Some("controller" | "target" | "bound-var") => Some(path),
-                Some("step-result")
-                    if matches!(
-                        entry["ref"]["role"].as_str(),
-                        Some("selection" | "remainder")
-                    ) =>
-                {
+                RefEntry::Derived(row) => {
+                    reroot(&mut row.derived.of, path);
                     Some(path)
                 }
-                // CR 702.21a: ward's payer is of the ward trigger's event.
-                Some("event-player") if entry["ref"]["role"] == "becomes-target" => Some(path),
-                _ if entry.get("derived").is_some() => Some(path),
-                _ => None,
+                RefEntry::Evaluated(_) => None,
             };
-            if let Some(scope) = scope {
-                entry["scope"] = json!(scope);
+            let (inner, scope) = path_and_scope(&mut entry);
+            inner.insert_str(0, path);
+            if let Some(at) = scope {
+                at.insert_str(0, path);
+            } else {
+                *scope = implicit_scope.map(str::to_owned);
             }
-            self.granted.push((format!("{path}{inner}"), entry));
+            self.granted.push(entry);
         }
         Ok(())
     }
 
-    fn target(&mut self, path: &str) -> Proof<usize> {
+    fn target(&mut self, path: &str) -> Proof<i64> {
         let Some(id) = self.paths.selection_id(path).filter(|id| !id.is_empty()) else {
             return Err(no("target:no-selection"));
         };
-        Ok(match self.slots.iter().position(|s| s == id) {
+        let slot = match self.slots.iter().position(|s| s == id) {
             Some(slot) => slot,
             None => {
                 self.slots.push(id.to_owned());
                 self.slots.len() - 1
             }
-        })
+        };
+        i64::try_from(slot).map_err(|_| no("target:slot"))
     }
 
     fn walk(&mut self, node: &Node, path: &str, field: Option<&str>, you: You) -> Proof<()> {
@@ -1223,10 +1296,15 @@ impl Walker<'_> {
                 self.object(node, fields, path, field, you)?;
                 let inner = format!("{path}/");
                 if self.slots.len() > slots
-                    || self.out[before..].iter().any(|(at, entry)| {
-                        at.starts_with(&inner)
-                            && (entry.get("derived").is_some()
-                                || entry["ref"]["ref"] == "bound-var")
+                    || self.out[before..].iter().any(|entry| {
+                        entry_path(entry).starts_with(&inner)
+                            && match entry {
+                                RefEntry::Derived(_) => true,
+                                RefEntry::Ref(row) => {
+                                    matches!(&*row.r#ref, ResolvedRef::BoundVar(_))
+                                }
+                                RefEntry::Evaluated(_) => false,
+                            }
                     })
                 {
                     return Err(no("scope:nested-ability"));
@@ -1244,7 +1322,7 @@ impl Walker<'_> {
                 let field = field.unwrap_or_default();
                 if YOUR.contains(&(field, word.as_str())) {
                     let you = controller(you)?;
-                    self.push(path.to_owned(), json!({"ref": you}));
+                    self.refer(path.to_owned(), you);
                 } else if field == "owner"
                     && word == "its-owner"
                     && (path.ends_with("/to/owner") || path.ends_with("/library/owner"))
@@ -1258,10 +1336,7 @@ impl Walker<'_> {
                     .map(|(_, _, relation)| relation)
                 {
                     let of = controller(you)?;
-                    self.push(
-                        path.to_owned(),
-                        json!({"derived": {"relation": relation, "of": of}}),
-                    );
+                    self.derive(path.to_owned(), *relation, of);
                 } else if field == "owner" && word == "their" {
                     self.their.push(path.to_owned());
                 } else if RELATION_FIELDS.contains(&field) && OTHER_PLAYERS.contains(&word.as_str())
@@ -1324,9 +1399,7 @@ impl Walker<'_> {
                 .filter(|c| names_choice(node, &c.category))
                 .collect();
             let entry = match own.as_slice() {
-                [choice] => {
-                    json!({"ref": {"ref": "step-result", "role": "choice", "step": choice.step}})
-                }
+                [choice] => step_result(&choice.step, StepResultRole::Choice),
                 [] => match self
                     .linked
                     .iter()
@@ -1334,18 +1407,17 @@ impl Walker<'_> {
                     .collect::<Vec<_>>()
                     .as_slice()
                 {
-                    [choice] => json!({"ref": {
-                        "ref": "linked-result",
-                        "block": choice.block,
-                        "step": choice.step,
-                        "role": "choice",
-                    }}),
+                    [choice] => ResolvedRef::LinkedResult(Box::new(ResolvedRefLinkedResult {
+                        block: i64::try_from(choice.block).map_err(|_| no("choice:block"))?,
+                        step: choice.step.clone(),
+                        role: StepResultRole::Choice,
+                    })),
                     [] => return Err(no("choice:unmade")),
                     _ => return Err(no("choice:ambiguous")),
                 },
                 _ => return Err(no("choice:ambiguous")),
             };
-            self.push(path.to_owned(), entry);
+            self.refer(path.to_owned(), entry);
             return Ok(());
         }
         if node
@@ -1362,7 +1434,7 @@ impl Walker<'_> {
             .str("static")
             .is_some_and(|s| ENTRY_STATICS.contains(&s))
         {
-            you = You::Role("entering-controller");
+            you = You::Role(ControllerRole::EnteringController);
         }
         if node.has("variableDefinitions") {
             return Err(no("binding:variables"));
@@ -1394,18 +1466,18 @@ impl Walker<'_> {
             {
                 return Err(no("amount:that-much"));
             }
-            self.push(
+            self.refer(
                 path.to_owned(),
-                json!({"ref": {"ref": "step-result", "step": "/trigger", "role": "quantity"}}),
+                step_result("/trigger", StepResultRole::Quantity),
             );
         }
         if node.str("amount") == Some("x") {
             let entry = match (&self.bound_x, self.x_announced) {
-                (Some(id), false) => json!({"ref": "bound-var", "id": id}),
-                (None, true) => json!({"ref": "announced-x"}),
+                (Some(id), false) => bound_var(id),
+                (None, true) => announced_x(),
                 _ => return Err(no("binding:x-unannounced")),
             };
-            self.push(path.to_owned(), json!({"ref": entry}));
+            self.refer(path.to_owned(), entry);
         }
         if x_symbol(node) {
             let Some(Node::Arr(symbols)) = node.get("symbols") else {
@@ -1418,13 +1490,13 @@ impl Walker<'_> {
                 &self.bound_x,
                 self.kind == "activated" && field == Some("costs"),
             ) {
-                (None, true) => json!({"ref": "announced-x"}),
-                (Some(id), false) => json!({"ref": "bound-var", "id": id}),
+                (None, true) => announced_x(),
+                (Some(id), false) => bound_var(id),
                 _ => return Err(no("binding:x-symbol")),
             };
             for (i, symbol) in symbols.iter().enumerate() {
                 if matches!(symbol, Node::Str(x) if x == "X") {
-                    self.push(format!("{path}/symbols/{i}"), json!({ "ref": entry }));
+                    self.refer(format!("{path}/symbols/{i}"), entry.clone());
                 }
             }
         }
@@ -1441,13 +1513,13 @@ impl Walker<'_> {
             }
             you = match paid {
                 // CR 702.21a: the player whose spell or ability targets it.
-                Some((_, "becomes-target")) => {
-                    self.payer = Some(json!({"ref": "event-player", "role": "becomes-target"}));
+                Some((_, You::Prospective)) => {
+                    self.payer = Some(event_player_ref("becomes-target"));
                     You::Prospective
                 }
-                Some((_, role)) => You::Role(role),
-                None if activated => You::Role("ability-controller"),
-                None => You::Role("static-controller"),
+                Some((_, role)) => *role,
+                None if activated => You::Role(ControllerRole::AbilityController),
+                None => You::Role(ControllerRole::StaticController),
             };
         }
         // CR 400.7: a moved object is a new object; a source a cost moved
@@ -1481,7 +1553,7 @@ impl Walker<'_> {
                     if self.left && !in_trigger {
                         return Err(no("source:left"));
                     }
-                    self.push(path.to_owned(), json!({"ref": {"ref": "source"}}));
+                    self.refer(path.to_owned(), source());
                 }
                 // CR 115.4: "any target" is a target.
                 Reference::Object(object @ (ObjectRef::Target(_) | ObjectRef::AnyTarget(_))) => {
@@ -1497,10 +1569,7 @@ impl Walker<'_> {
                     {
                         self.permanent_targets.push(slot);
                     }
-                    self.push(
-                        path.to_owned(),
-                        json!({"ref": {"ref": "target", "slot": slot}}),
-                    );
+                    self.refer(path.to_owned(), target_ref(slot));
                     let named = if in_trigger {
                         Named::Event
                     } else {
@@ -1513,7 +1582,10 @@ impl Walker<'_> {
                     if self.moved || self.left || self.source_moved {
                         return Err(no("attached:source-moved"));
                     }
-                    self.push(path.to_owned(), json!({"ref": {"ref": "attached-to"}}));
+                    self.refer(
+                        path.to_owned(),
+                        ResolvedRef::AttachedTo(Box::new(ResolvedRefAttachedTo {})),
+                    );
                     let named = if path == "/trigger/what" {
                         Named::EventObject { alias: true }
                     } else if in_trigger {
@@ -1524,7 +1596,7 @@ impl Walker<'_> {
                     self.named.push((named, path.to_owned()));
                 }
                 Reference::Object(object) if evidence::evaluated(object) => {
-                    self.push(path.to_owned(), json!({"evaluated": "selection"}));
+                    self.evaluated(path.to_owned());
                     // CR 509.1h: the creature a "becomes blocked by"
                     // trigger names is its event's object, the blocker.
                     let named = if path == "/trigger/what"
@@ -1543,7 +1615,7 @@ impl Walker<'_> {
                 Reference::Object(ObjectRef::It(_))
                     if self.source_event && self.kicked.as_deref() == Some(path) =>
                 {
-                    self.push(path.to_owned(), json!({"ref": {"ref": "source"}}));
+                    self.refer(path.to_owned(), source());
                     names_source = true;
                 }
                 Reference::Object(ObjectRef::It(_) | ObjectRef::That(_) | ObjectRef::Them(_))
@@ -1563,14 +1635,14 @@ impl Walker<'_> {
                     // CR 608.2c: "reveal a card from among them" ("put one
                     // of them") selects one of the instruction's objects.
                     if (path.ends_with("/fromAmong") || path.ends_with("/pool"))
-                        && named["role"] == "objects"
-                        && let Some(step) = named["step"].as_str()
+                        && let ResolvedRef::StepResult(result) = &named
+                        && result.role == StepResultRole::Objects
                     {
-                        self.refined.push(step.to_owned());
+                        self.refined.push(result.step.clone());
                     }
-                    names_source = named == json!({"ref": "source"})
-                        || (self.source_event && named["ref"] == "event-object");
-                    self.push(path.to_owned(), json!({"ref": named}));
+                    names_source = matches!(named, ResolvedRef::Source(_))
+                        || (self.source_event && matches!(named, ResolvedRef::EventObject(_)));
+                    self.refer(path.to_owned(), named);
                 }
                 // CR 608.2c: "the rest" are the objects of the one group a
                 // selection was drawn from that the selection left, as the
@@ -1582,9 +1654,9 @@ impl Walker<'_> {
                         return Err(no("rest:group"));
                     };
                     let step = step_of(path).ok_or_else(|| no("rest:step"))?;
-                    self.push(
+                    self.refer(
                         path.to_owned(),
-                        json!({"ref": {"ref": "step-result", "step": step, "role": "remainder"}}),
+                        step_result(step, StepResultRole::Remainder),
                     );
                 }
                 // CR 701.21a: "the sacrificed creature" is the one object
@@ -1602,15 +1674,15 @@ impl Walker<'_> {
                     {
                         return Err(no("related:sacrificed"));
                     }
-                    self.push(
+                    self.refer(
                         path.to_owned(),
-                        json!({"ref": {"ref": "step-result", "step": step, "role": "selection"}}),
+                        step_result(step, StepResultRole::Selection),
                     );
                 }
                 // "They gain haste": a recipient pronoun is "them".
                 Reference::Recipient => {
                     let named = self.antecedent(path, false, false, None, &[])?;
-                    self.push(path.to_owned(), json!({ "ref": named }));
+                    self.refer(path.to_owned(), named);
                     return Ok(());
                 }
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
@@ -1622,16 +1694,13 @@ impl Walker<'_> {
             match self.paths.player(path) {
                 Some(PlayerRef::You(_)) => {
                     let you = controller(you)?;
-                    self.push(path.to_owned(), json!({"ref": you}));
+                    self.refer(path.to_owned(), you);
                 }
                 Some(PlayerRef::TargetPlayer(_) | PlayerRef::TargetOpponent(_)) => {
                     let slot = self.target(path)?;
-                    self.push(
-                        path.to_owned(),
-                        json!({"ref": {"ref": "target", "slot": slot}}),
-                    );
+                    self.refer(path.to_owned(), target_ref(slot));
                     self.named.push((Named::Player, path.to_owned()));
-                    let candidate = json!({"ref": "target", "slot": slot});
+                    let candidate = target_ref(slot);
                     if !self.players.contains(&candidate) {
                         self.players.push(candidate);
                     }
@@ -1644,7 +1713,7 @@ impl Walker<'_> {
                     | PlayerRef::EachPlayer(_)
                     | PlayerRef::Owner(_),
                 ) => {
-                    self.push(path.to_owned(), json!({"evaluated": "selection"}));
+                    self.evaluated(path.to_owned());
                     if !path.starts_with("/trigger") {
                         self.evaluated_players = true;
                     }
@@ -1652,8 +1721,8 @@ impl Walker<'_> {
                 // Its base and filter are the phrase itself: each player,
                 // less the controller.
                 Some(player) if each_other_player(player) => {
-                    self.push(path.to_owned(), json!({"evaluated": "selection"}));
-                    self.push(format!("{path}/base"), json!({"evaluated": "selection"}));
+                    self.evaluated(path.to_owned());
+                    self.evaluated(format!("{path}/base"));
                     if !path.starts_with("/trigger") {
                         self.evaluated_players = true;
                     }
@@ -1663,7 +1732,7 @@ impl Walker<'_> {
                 // target player the block named.
                 Some(PlayerRef::ThatPlayer(_) | PlayerRef::They(_)) => {
                     let player = self.that_player()?;
-                    self.push(path.to_owned(), json!({"ref": player}));
+                    self.refer(path.to_owned(), player);
                 }
                 // CR 506.2, 508.1b: the defending player is the player the
                 // attacking creature attacks: the attacker of an attack or
@@ -1673,14 +1742,11 @@ impl Walker<'_> {
                         (
                             "triggered",
                             Some(t @ ("attacks" | "attacks-and-isnt-blocked" | "becomes-blocked")),
-                        ) if !self.grouped => json!({"ref": "event-object", "role": t}),
-                        ("static", _) => json!({"ref": "source"}),
+                        ) if !self.grouped => event_object(t),
+                        ("static", _) => source(),
                         _ => return Err(no("player:defending-player")),
                     };
-                    self.push(
-                        path.to_owned(),
-                        json!({"derived": {"relation": "defending", "of": of}}),
-                    );
+                    self.derive(path.to_owned(), PlayerRelation::Defending, of);
                 }
                 _ => return Err(Decline(format!("player:{printed}"))),
             }
@@ -1688,10 +1754,7 @@ impl Walker<'_> {
             match to {
                 "any-target" => {
                     let slot = self.target(path)?;
-                    self.push(
-                        path.to_owned(),
-                        json!({"ref": {"ref": "target", "slot": slot}}),
-                    );
+                    self.refer(path.to_owned(), target_ref(slot));
                 }
                 "object" | "player" | "each" => {}
                 to => return Err(Decline(format!("to:{to}"))),
@@ -1711,9 +1774,10 @@ impl Walker<'_> {
                     // "Unless its controller pays": the controller the
                     // condition evaluates is the payer.
                     ast::PlayerRef::Controller(_) => {
-                        self.payer = Some(json!({
-                            "ref": "step-result", "step": format!("{path}/who"), "role": "selection"
-                        }));
+                        self.payer = Some(step_result(
+                            format!("{path}/who"),
+                            StepResultRole::Selection,
+                        ));
                     }
                     _ => return Err(no("payer:condition")),
                 },
@@ -1731,20 +1795,20 @@ impl Walker<'_> {
                 Some(payer) => payer.clone(),
                 None => controller(you)?,
             };
-            self.push(format!("{path}/payer"), json!({"ref": payer.clone()}));
+            self.refer(format!("{path}/payer"), payer.clone());
             if cost == "mill" || (cost == "discard" && node.str("what") == Some("hand")) {
-                self.push(format!("{path}/zone-owner"), json!({"ref": payer}));
+                self.refer(format!("{path}/zone-owner"), payer);
             }
             // CR 107.5, 107.6: {T} and {Q} are this object's own.
             if matches!(cost, "tap-self" | "untap-self") {
-                self.push(format!("{path}/source"), json!({"ref": {"ref": "source"}}));
+                self.refer(format!("{path}/source"), source());
             }
         }
         // CR 508.1: "whenever you attack" is its controller declaring
         // attackers.
         if node.str("trigger") == Some("you-attack") && !node.has("who") {
             let you = controller(you)?;
-            self.push(format!("{path}/who"), json!({"ref": you}));
+            self.refer(format!("{path}/who"), you);
         }
         let your_turn = matches!(node.str("condition"), Some("your-turn" | "not-your-turn"))
             || matches!(
@@ -1758,7 +1822,7 @@ impl Walker<'_> {
             );
         if your_turn && !node.has("whose") {
             let you = controller(you)?;
-            self.push(format!("{path}/whose"), json!({"ref": you}));
+            self.refer(format!("{path}/whose"), you);
         }
         let implicit_who = match effect {
             Some(ast::Effect::CreateToken(step)) => step.who.is_none(),
@@ -1768,7 +1832,7 @@ impl Walker<'_> {
         };
         if implicit_who {
             let you = controller(you)?;
-            self.push(format!("{path}/who"), json!({"ref": you}));
+            self.refer(format!("{path}/who"), you);
         }
         for (key, child) in fields {
             let you = if key == "what" && node.has("static") {
@@ -1794,17 +1858,17 @@ impl Walker<'_> {
                 continue;
             }
             let what = format!("{path}/what");
-            let of = match self.out.iter().rev().find(|(at, _)| *at == what) {
-                Some((_, entry)) if entry.get("ref").is_some() => entry["ref"].clone(),
-                Some((_, entry)) if entry.get("evaluated").is_some() => {
-                    json!({"ref": "step-result", "step": what, "role": "selection"})
-                }
+            let of = match self
+                .out
+                .iter()
+                .rev()
+                .find(|entry| entry_path(entry) == what)
+            {
+                Some(RefEntry::Ref(row)) => row.r#ref.as_ref().clone(),
+                Some(RefEntry::Evaluated(_)) => step_result(what, StepResultRole::Selection),
                 _ => return Err(no(&format!("{key}:owner-of"))),
             };
-            self.push(
-                format!("{path}/{key}"),
-                json!({"derived": {"relation": "owner", "of": of}}),
-            );
+            self.derive(format!("{path}/{key}"), PlayerRelation::Owner, of);
         }
         if reference.is_some() && !names_source {
             self.mentioned = true;
@@ -1849,7 +1913,7 @@ impl Walker<'_> {
     /// CR 603.2: "that player" is the trigger's player, or the one target
     /// player the block named, while no instruction evaluated a player
     /// selection.
-    fn that_player(&self) -> Proof<Value> {
+    fn that_player(&self) -> Proof<ResolvedRef> {
         let [player] = self.players.as_slice() else {
             return Err(no("player:that-player:ambiguous"));
         };
@@ -1871,7 +1935,7 @@ impl Walker<'_> {
         one: bool,
         cls: Option<ast::ObjectFilterCls>,
         types: &[String],
-    ) -> Proof<Value> {
+    ) -> Proof<ResolvedRef> {
         let card = cls == Some(ast::ObjectFilterCls::Card);
         // CR 700.2: a mode's instructions are read within the mode.
         let local = |p: &'_ str| -> (String, String) {
@@ -1884,7 +1948,7 @@ impl Walker<'_> {
             let (option, rest) = local(p);
             option + &rest.split('/').take(3).collect::<Vec<_>>().join("/")
         };
-        let mut found: Vec<Value> = vec![];
+        let mut found: Vec<ResolvedRef> = vec![];
         let mut near = false;
         let mut cost_objects = false;
         static DIRECT: LazyLock<Regex> = LazyLock::new(|| {
@@ -1906,10 +1970,10 @@ impl Walker<'_> {
         {
             return Err(no("pronoun:delayed-event"));
         }
-        let mut candidates: Vec<(Value, bool)> = vec![];
+        let mut candidates: Vec<(ResolvedRef, bool)> = vec![];
         // Candidates whose descriptions name other card types than the
         // pronoun's noun ("that creature").
-        let mut disagree: Vec<Value> = vec![];
+        let mut disagree: Vec<ResolvedRef> = vec![];
         let mut agree = false;
         for (named, at) in &self.named {
             // An object's own description ("from among them") cannot name
@@ -2005,17 +2069,14 @@ impl Walker<'_> {
             }
 
             let candidate = match named {
-                Named::Target(slot) => (json!({"ref": "target", "slot": slot}), false),
-                Named::Selection => (
-                    json!({"ref": "step-result", "step": at, "role": "selection"}),
-                    false,
-                ),
+                Named::Target(slot) => (target_ref(*slot), false),
+                Named::Selection => (step_result(at, StepResultRole::Selection), false),
                 // CR 509.1h: with a blocker as the event's object, the
                 // blocked source is the source.
                 Named::EventObject { alias: true }
                     if self.blocked_by && self.trigger == Some("becomes-blocked") =>
                 {
-                    (json!({"ref": "source"}), true)
+                    (source(), true)
                 }
                 Named::EventObject { alias } => {
                     let role = self.trigger.ok_or_else(|| no("pronoun:event"))?;
@@ -2023,7 +2084,7 @@ impl Walker<'_> {
                     if self.grouped {
                         return Err(no("pronoun:event-group"));
                     }
-                    (json!({"ref": "event-object", "role": role}), *alias)
+                    (event_object(role), *alias)
                 }
                 Named::Source if self.permanent && self.kind != "spell" => {
                     if self.left {
@@ -2037,7 +2098,7 @@ impl Walker<'_> {
                         && !at.ends_with("/source")
                         && sentence_of(at) != sentence_of(path)
                         && !path.starts_with(&format!("{}/", sentence_of(at)));
-                    (json!({"ref": "source"}), !earlier)
+                    (source(), !earlier)
                 }
                 // CR 109.2, 608.2h: "that card" is not the permanent a card
                 // became on the battlefield, but the card it was.
@@ -2046,7 +2107,7 @@ impl Walker<'_> {
                     onto_battlefield: true,
                 } if card => match moved.as_slice() {
                     [(Named::Target(slot), _)] if !self.permanent_targets.contains(slot) => {
-                        (json!({"ref": "target", "slot": slot}), false)
+                        (target_ref(*slot), false)
                     }
                     _ => continue,
                 },
@@ -2057,16 +2118,11 @@ impl Walker<'_> {
                     onto_battlefield: false,
                 } if !OPERAND.is_match(&path_local) && !moved.is_empty() => {
                     match moved.as_slice() {
-                        [(Named::Target(slot), _)] => {
-                            (json!({"ref": "target", "slot": slot}), false)
-                        }
+                        [(Named::Target(slot), _)] => (target_ref(*slot), false),
                         _ => return Err(no("pronoun:moved-object")),
                     }
                 }
-                Named::Produced { .. } => (
-                    json!({"ref": "step-result", "step": at, "role": "objects"}),
-                    false,
-                ),
+                Named::Produced { .. } => (step_result(at, StepResultRole::Objects), false),
                 Named::Player => continue,
                 _ => return Err(no("pronoun:ambiguous")),
             };
@@ -2103,7 +2159,7 @@ impl Walker<'_> {
             && let Some(role) = self.trigger
             && !self.grouped
         {
-            let candidate = (json!({"ref": "event-object", "role": role}), false);
+            let candidate = (event_object(role), false);
             if !candidates.contains(&candidate) {
                 candidates.push(candidate);
             }
@@ -2139,8 +2195,11 @@ impl Walker<'_> {
             let source = format!("{step}/source");
             self.out
                 .iter()
-                .find(|(at, _)| *at == source)
-                .map(|(_, value)| &value["ref"])
+                .find(|entry| entry_path(entry) == source)
+                .and_then(|entry| match entry {
+                    RefEntry::Ref(row) => Some(row.r#ref.as_ref()),
+                    _ => None,
+                })
         });
         if path.contains("/amount")
             && subject != Some(entry)
@@ -2159,7 +2218,10 @@ impl Walker<'_> {
         }
         // CR 400.7, 608.2h: a source a cost moved is known only by its last
         // known information, as a damage source.
-        if self.source_moved && entry == &json!({"ref": "source"}) && !path.ends_with("/source") {
+        if self.source_moved
+            && matches!(entry, ResolvedRef::Source(_))
+            && !path.ends_with("/source")
+        {
             return Err(no("pronoun:source-moved"));
         }
         Ok(entry.clone())
@@ -2201,7 +2263,7 @@ impl Walker<'_> {
         ) {
             return Err(no("other:target"));
         }
-        self.push(path.to_owned(), json!({"ref": {"ref": "source"}}));
+        self.refer(path.to_owned(), source());
         Ok(())
     }
 }
@@ -3478,6 +3540,7 @@ const VALUES: &[(&str, &[&str])] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     const SOULS_ATTENDANT: &str = include_str!(
         "../../../../tests/fixtures/phase1-r5/045a9d3d-c20d-427f-a77b-0bffc6f55526.json"
@@ -3506,7 +3569,12 @@ mod tests {
     fn test_refs(ability: Value, permanent: bool) -> Proof<Vec<Value>> {
         let typed = ast::Ability::deserialize(&ability).unwrap();
         let raw = serde_json::from_value(ability).unwrap();
-        refs(&raw, &AbilityPaths::new(&typed), permanent, false, &[])
+        Ok(
+            refs(&raw, &AbilityPaths::new(&typed), permanent, false, &[])?
+                .into_iter()
+                .map(|entry| serde_json::to_value(entry).unwrap())
+                .collect(),
+        )
     }
 
     /// The record's first block, in archive order, and its printed line.
