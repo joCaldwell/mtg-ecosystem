@@ -2328,6 +2328,36 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
                 && rest.is_empty()
         }
     };
+    let creates_creatures = || {
+        ability.programs().flat_map(|p| &p.instructions).any(|i| {
+            matches!(
+                i,
+                kernel!(CreateTokens {
+                    token: kir::TokenSpec::Creature { .. },
+                    ..
+                })
+            )
+        })
+    };
+    // "This or another creature" leaves "another" in the creature alternative.
+    let another_creature = Pred(vec![
+        creature.clone(),
+        Atom::IsNot {
+            object: kir::Ref::Source,
+        },
+    ]);
+    let self_or_creature_dies = |p: &Pred| match p.0.as_slice() {
+        [Atom::AnyOf { alternatives }] => match alternatives.as_slice() {
+            [this, other]
+                if *this == Pred::source()
+                    && (creature_dies(other) || *other == another_creature) =>
+            {
+                Some(other.clone())
+            }
+            _ => None,
+        },
+        _ => None,
+    };
     let event = match pattern {
         E::SagaChapter { .. } => Capability::SagaV1,
         E::Enters { .. } if *pattern == E::self_enters() => Capability::SelfEntersBattlefieldV1,
@@ -2338,15 +2368,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             Capability::ControlledLandEntryV1
         }
         E::Dies { .. } if *pattern == E::self_dies() => {
-            if ability.programs().flat_map(|p| &p.instructions).any(|i| {
-                matches!(
-                    i,
-                    kernel!(CreateTokens {
-                        token: kir::TokenSpec::Creature { .. },
-                        ..
-                    })
-                )
-            }) {
+            if creates_creatures() {
                 caps.push(Capability::SacrificeV1);
             }
             Capability::SelfDiesV1
@@ -2356,6 +2378,17 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             if object.names_you() {
                 caps.push(Capability::SacrificeV1);
             }
+            Capability::CreatureDiesV1
+        }
+        // CR 603.2c, 603.10a: "this or another creature [you control] dies" is
+        // one death event matched by either reviewed row, so it carries both.
+        // Only exactly [this, <creature row>]; any other union is unreviewed.
+        E::Dies { object } if self_or_creature_dies(object).is_some() => {
+            let other = self_or_creature_dies(object).unwrap();
+            if creates_creatures() || other.names_you() {
+                caps.push(Capability::SacrificeV1);
+            }
+            caps.push(Capability::SelfDiesV1);
             Capability::CreatureDiesV1
         }
         E::BecomesTapped { .. } if *pattern == E::self_becomes_tapped() => {
