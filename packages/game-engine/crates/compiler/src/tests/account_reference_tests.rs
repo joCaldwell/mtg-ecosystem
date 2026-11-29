@@ -1,4 +1,5 @@
-//! Exact frozen R4 records exercise both refreshed operand graphs and row pins.
+//! Synthetic proved accounts exercise the reference table: each resolved role
+//! either has a lowering in its block or rejects naming the role and block.
 use super::*;
 use serde_json::{Value, json};
 
@@ -10,8 +11,7 @@ fn event_player_block(role: &str, scope: Option<&str>) -> resolution::Resolution
         entry["scope"] = json!(scope);
     }
     let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{"sourceFaceIndex":0,
-        "blocks":[{"refs":[entry],"steps":[],"spans":{"unsupported":"synthetic"},"engineFeatures":[],
-        "residuals":[]}]}],"residuals":[],"complete":true});
+        "blocks":[{"refs":[entry],"steps":[],"spans":{"certificate":{"bytes":0,"segments":[]}}}]}]});
     resolution::Resolution::proved(serde_json::from_value(card).unwrap())
 }
 
@@ -24,7 +24,7 @@ fn kernel_event_players_belong_to_the_trigger_that_supplies_them() {
     let upkeep = block(json!({"trigger":"phase","phase":"upkeep","whose":"each-player"}));
     let cast = block(json!({"trigger":"cast","who":{"player":"an-opponent"}}));
     let draws = block(json!({"trigger":"draws","who":{"player":"an-opponent"}}));
-    // CR 102.1, 603.2: the binder's spelling is the kernel role the trigger supplies.
+    // CR 102.1, 603.2: the account's spelling is the kernel role the trigger supplies.
     for (role, trigger, condition) in [
         (
             "active-player",
@@ -92,8 +92,7 @@ fn kernel_event_players_belong_to_the_trigger_that_supplies_them() {
 /// One block with a single resolved reference entry.
 fn reference_block(path: &str, resolved: Value) -> resolution::Resolution {
     let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{"sourceFaceIndex":0,
-        "blocks":[{"refs":[{"path":path,"ref":resolved}],"steps":[],"spans":{"unsupported":"synthetic"},
-        "engineFeatures":[],"residuals":[]}]}],"residuals":[],"complete":true});
+        "blocks":[{"refs":[{"path":path,"ref":resolved}],"steps":[],"spans":{"certificate":{"bytes":0,"segments":[]}}}]}]});
     resolution::Resolution::proved(serde_json::from_value(card).unwrap())
 }
 

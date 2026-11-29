@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { Condition } from "../src/ast.ts";
-import { lex, parseOracleText, analyzeCardBindings } from "../src/index.ts";
+import { lex, parseOracleText } from "../src/index.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseCondition } from "../src/parser/refs.ts";
 
@@ -123,13 +123,4 @@ it("rejects unsupported histories, fresh condition targets, and present-tense un
   const result = parseCondition(c);
   assert.equal(result, null);
   assert.equal(c.pos, 0);
-});
-
-it("reports unresolved event linkage instead of guessing the preceding movement", () => {
-  const parsed = parseOracleText("Look at the top card of your library. If you don't put the card onto the battlefield, put it into your hand.", "Fixture");
-  assert.ok(parsed.ok);
-  const report = analyzeCardBindings({ identity: "outcome-fixture", source: { name: "Fixture", layout: "normal", type_line: "Instant" },
-    faces: [{ sourceFaceIndex: 0, result: parsed }] });
-  assert.equal(report.fullyBound, false);
-  assert.ok(report.diagnostics.some(d => d.message.includes("named movement outcome")));
 });

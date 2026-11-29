@@ -5,7 +5,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseOracleText } from "../src/parser/index.ts";
 import { parseAmount, parseFilter, parseObjectRef, parsePlayerRef, parsePossessivePlayer, parseZoneRef } from "../src/parser/refs.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Oracle fixtures from Scryfall bulk SHA256
 // 5e97d5c4b94e8a080ec4615bbee6cc4528333ed921e47dd1d16990a28870ff60:
@@ -138,18 +137,5 @@ describe("relative characteristic predicates and prior type choices", () => {
       { kind: "static", abilityWord: undefined, effect: { static: "as-enters", what: { ref: "this", noun: "enchantment" }, effects: [{ steps: [{ effect: "choose-value", who: { player: "you" }, category: "creature-type" }] }] } },
       { kind: "triggered", abilityWord: undefined, condition: undefined, trigger: { trigger: "any-of", events: [{ trigger: "enters", what }, { trigger: "attacks", what, alone: undefined, whom: undefined }] }, effects: [{ steps: [{ effect: "draw", who: { player: "you" }, amount: fixed(1) }] }] },
     ]);
-  });
-  it("keeps linked-choice obligations unresolved and binds the enchanted player to the attachment", () => {
-    const enchanted = parsed("Enchanted player draws a card.", "Binding fixture");
-    const attached = analyzeCardBindings({ identity: "fixture", source: { name: "Binding fixture", layout: "normal", type_line: "Enchantment — Aura" }, faces: [{ sourceFaceIndex: 0, result: enchanted }] });
-    // CR 303.4b, 303.4m: the player this Aura is attached to.
-    assert.equal(attached.fullyBound, true, JSON.stringify(attached.diagnostics));
-    assert.ok(attached.nodes.some(node => node.node === "derived-object" && node.role === "attached-to"));
-    for (const [text, needle] of [["Creatures of the chosen type get +1/+1.", "linked choice"]]) {
-      const result = parsed(text, "Binding fixture");
-      const graph = analyzeCardBindings({ identity: "fixture", source: { name: "Binding fixture", layout: "normal", type_line: "Enchantment — Aura" }, faces: [{ sourceFaceIndex: 0, result }] });
-      assert.equal(graph.fullyBound, false);
-      assert.ok(graph.diagnostics.some(diagnostic => diagnostic.code === "unsupported-reference" && diagnostic.message.includes(needle)), JSON.stringify(graph));
-    }
   });
 });

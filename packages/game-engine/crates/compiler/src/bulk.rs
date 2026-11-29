@@ -81,7 +81,6 @@ struct SourceBytes {
     source_index: u32,
     source_sha256: String,
     ast_sha256: Option<String>,
-    binding_sha256: Option<String>,
 }
 
 const BUFFER: usize = 64 * 1024;
@@ -222,7 +221,6 @@ fn intake(
             source_index: source_bytes.source_index,
             source_sha256: source_bytes.source_sha256,
             ast_sha256: source_bytes.ast_sha256,
-            binding_sha256: source_bytes.binding_sha256,
             status,
             reason_code,
         });

@@ -6,7 +6,6 @@ import { parseTrigger } from '../src/parser/triggers.ts';
 import { parseTriggerGate } from '../src/parser/trigger-gates.ts';
 import { Cursor } from '../src/parser/cursor.ts';
 import { lex } from '../src/lexer.ts';
-import { analyzeCardBindings } from '../src/semantic/bindings.ts';
 
 // Pinned actual Oracle text; CR603.1/4/10 and702.171 distinguish event-time
 // gates, intervening-if checks, event snapshots, and saddled designations.
@@ -105,11 +104,5 @@ describe('while-qualified trigger events retain local timing and subject scope',
     const header = new Cursor(lex('Whenever this creature attacks while inventing a mechanic'));
     assert.equal(parseTrigger(header), null);
     assert.equal(header.pos, 0);
-  });
-  it('keeps event snapshot and subject-status scopes explicitly unresolved by the binder', () => {
-    const result = parse('Whenever this creature attacks while saddled, tap target creature.', true);
-    const analysis = analyzeCardBindings({ identity: 'trigger-fixture', source: { name: 'Trigger fixture', layout: 'normal', type_line: 'Creature — Beast' }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(analysis.fullyBound, false);
-    assert.ok(analysis.diagnostics.some(d => d.code === 'unsupported-scope' && /event-time conditions/.test(d.message)));
   });
 });

@@ -5,7 +5,7 @@
 //! loyalty or keyword block whose AST is built only from the vocabulary in
 //! [`FIELDS`] and [`VALUES`] (colors, types, subtypes, supertypes and
 //! counter kinds are data and pass as printed). Each reference resolves
-//! locally, with no binder verdict:
+//! locally, from the AST and the printed text alone:
 //!
 //! | AST reference | Account | Rules |
 //! | --- | --- | --- |
@@ -81,8 +81,7 @@
 //! structure the account certifies. A text, count or keyword line that
 //! disagrees with the AST rejects.
 //!
-//! **Use.** Composition takes this account for every card in place of the
-//! archive's resolution; no binder verdict is read, and a declined card
+//! **Use.** Composition takes this account for every card; a declined card
 //! rejects with no fallback.
 use super::*;
 use regex::Regex;
@@ -113,8 +112,6 @@ pub(super) fn account(
         "artifactKind": "oracle-resolution",
         "schemaVersion": 1,
         "faces": faces,
-        "residuals": [],
-        "complete": true,
     });
     crate::reference_trace::record_proved_account(|| account.clone());
     let account = serde_json::from_value(account)
@@ -181,8 +178,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<Vec<Val
             "refs": refs,
             "steps": steps,
             "spans": spans,
-            "engineFeatures": [],
-            "residuals": [],
+
         }));
     }
     Ok(Ok(blocks))
@@ -3426,8 +3422,18 @@ mod tests {
         }
     }
 
+    /// The pinned account of the record's card (taken from the frozen R5
+    /// resolution when the binder retired; every account since has matched).
+    fn pinned(raw: &str) -> Value {
+        let accounts: Value =
+            serde_json::from_str(include_str!("../../../../tests/fixtures/proved-accounts.json"))
+                .unwrap();
+        let id = serde_json::from_str::<Value>(raw).unwrap()["oracleIdentity"].clone();
+        accounts[id.as_str().unwrap()]["faces"].clone()
+    }
+
     fn archived(raw: &str) -> Value {
-        serde_json::from_str::<Value>(raw).unwrap()["resolution"]["faces"][0]["blocks"][0].clone()
+        pinned(raw)[0]["blocks"][0].clone()
     }
 
     fn proved(ability: &Node, text: &str, permanent: bool) -> Proof<Value> {
@@ -3435,16 +3441,14 @@ mod tests {
             "refs": refs(ability, permanent, false, &[])?,
             "steps": steps(ability),
             "spans": spans(ability, text)?,
-            "engineFeatures": [],
-            "residuals": [],
         }))
     }
 
     /// CR 109.5, 201.5, 602.1, 603.1, 608.2c, 700.2: an "another" trigger
     /// filter, modal bullets with targets, and a discard cost each prove
-    /// exactly the archived account of their block.
+    /// exactly the pinned account of their block.
     #[test]
-    fn printed_blocks_prove_their_archived_account() {
+    fn printed_blocks_prove_their_pinned_account() {
         for raw in [SOULS_ATTENDANT, DAWNBRINGER_CLERIC, VAMPIRE_HOUNDS] {
             let (ability, text) = block(raw);
             assert_eq!(unadmitted(&ability, None), None);
@@ -3550,10 +3554,10 @@ mod tests {
     }
 
     /// Two unrelated frozen cards for each reference family the account
-    /// proves: on both cuts each lowers, and its whole-card account is the
-    /// archive's frozen resolution.
+    /// proves: on every cut each lowers, and its whole-card account is the
+    /// pinned account.
     #[test]
-    fn whole_cards_prove_the_frozen_resolution_on_both_cuts() {
+    fn whole_cards_prove_the_pinned_account_on_every_cut() {
         let families = [
             // CR 301.5a, 303.4a: what the source is attached to.
             ("attached-to", cuts!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330")), // Pacifism
@@ -3599,9 +3603,7 @@ mod tests {
                     matches!(result, crate::CompileResult::Lowered { .. }),
                     "{family} cut {cut}: {result:?}"
                 );
-                let frozen =
-                    serde_json::from_str::<Value>(raw).unwrap()["resolution"]["faces"].clone();
-                assert_eq!(account.unwrap()["faces"], frozen, "{family} cut {cut}");
+                assert_eq!(account.unwrap()["faces"], pinned(raw), "{family} cut {cut}");
             }
         }
     }

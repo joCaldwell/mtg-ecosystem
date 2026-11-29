@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { parseOracleText } from '../src/index.ts';
-import { analyzeCardBindings } from '../src/semantic/bindings.ts';
 import { lex } from '../src/lexer.ts';
 import { Cursor } from '../src/parser/cursor.ts';
 import { parseSentences } from '../src/parser/effects.ts';
@@ -24,11 +23,11 @@ function abilities(text: string, name?: string, typeLine?: string) {
 }
 
 describe('sequential library scans', () => {
-  it('binds frozen Creative Technique to the first nonland and only its exile successor', () => {
+  it('parses frozen Creative Technique\'s scan, exile and cast instructions', () => {
     const fixture = new URL('./fixtures/ramos/c336b735-3e6b-471e-be7a-84d7402ae2f5.json', import.meta.url);
     const row = readFileSync(fixture, 'utf8').trim();
     assert.equal(createHash('sha256').update(row).digest('hex'), 'a7440993de664d72cc9c3a85a5628363e48272a4fc5b1a7208b4c394e3dba55d');
-    const { source, oracleIdentity: identity, status } = JSON.parse(row);
+    const { source, status } = JSON.parse(row);
     assert.equal(status, 'unsupported');
     const text: string = source.oracle_text;
     const parse = (oracle: string) => parseOracleText(oracle, source.name, { typeLine: source.type_line, includeSourceProvenance: true });
@@ -50,39 +49,6 @@ describe('sequential library scans', () => {
         } }] },
       ] },
     ]);
-    const bind = (result: ReturnType<typeof parse>) => analyzeCardBindings({ identity, source, faces: [{ sourceFaceIndex: 0, result }] });
-    const graph = bind(result);
-    assert.deepEqual(graph.diagnostics, []);
-    assert.equal(graph.referencesBound, true);
-    assert.deepEqual(graph.engineFeatures.map(need => need.feature), ['demonstrate', 'reveal-and-cast']);
-    assert.equal(graph.fullyBound, false);
-    assert.equal(graph.executable, false);
-    const keyword = graph.nodes.find(node => node.node === 'keyword-ability');
-    assert.ok(keyword?.node === 'keyword-ability' && keyword.keyword === 'demonstrate');
-    assert.deepEqual(keyword.abilities, ['triggered']);
-    assert.ok(graph.nodes.some(node => node.id === keyword.you && node.node === 'runtime-player' && node.role === 'trigger-controller'));
-    const events = graph.nodes.filter(node => node.node === 'event');
-    assert.deepEqual(events.map(event => event.operation), ['shuffle', 'scan-library', 'exile', 'move-zone', 'play-card']);
-    const [shuffle, reveal, exile, bottom, cast] = events;
-    const [controller] = shuffle.inputs;
-    assert.deepEqual(reveal.inputs, [controller]);
-    const results = graph.nodes.filter(node => node.node === 'event-result');
-    const pool = results.find(node => node.event === reveal.id && node.cardinality === 'many');
-    const hit = results.find(node => node.event === reveal.id && node.cardinality === 'one');
-    assert.ok(pool?.identity === 'same-objects');
-    assert.ok(hit?.identity === 'same-objects' && hit.subsetOf === pool.id && hit.availability === 'if-produced');
-    assert.deepEqual(hit.description, nonland);
-    assert.deepEqual(exile.inputs, [hit.id]);
-    const remainder = graph.nodes.find(node => node.node === 'remainder');
-    assert.ok(remainder?.node === 'remainder' && remainder.pool === pool.id && remainder.excluding === hit.id);
-    assert.deepEqual(bottom.inputs, [remainder.id]);
-    const successor = results.find(node => node.event === exile.id && node.identity === 'zone-successors');
-    assert.ok(successor?.cardinality === 'one' && successor.availability === 'if-produced');
-    assert.deepEqual(cast.inputs, [successor.id, controller]);
-    assert.equal(cast.requiresResult, successor.id);
-    assert.equal(cast.optional, true);
-    assert.equal(cast.decider, controller);
-    assert.ok(graph.references.some(ref => ref.path === cast.path + '/instruction/what' && ref.binding === 'bound' && ref.target === successor.id));
 
     for (const changed of [
       text.replace('Shuffle your library, then reveal', 'Reveal'),
@@ -91,14 +57,8 @@ describe('sequential library scans', () => {
       text.replace('a nonland card.', 'a nonland cards.'),
       text.replace('a nonland card.', 'a nonland card from your graveyard.'),
     ]) assert.equal(parse(changed).ok, false, changed);
-    // A valid change in the source still parses, but no longer establishes
-    // the complete, supported scan/exile/cast binding.
     const plural = parse(text.replace('cast the exiled card', 'cast the exiled cards'));
     assert.ok(plural.ok);
-    const unsupported = bind(plural);
-    assert.equal(unsupported.referencesBound, false);
-    assert.ok(unsupported.diagnostics.some(d => d.code === 'cardinality-mismatch' || d.code === 'ambiguous-antecedent'));
-    assert.ok(!unsupported.engineFeatures.some(need => need.feature === 'reveal-and-cast'));
   });
   it('keeps Treasure Hunt full revealed pool separate from its nonland stopping match', () => {
     assert.deepEqual(abilities('Reveal cards from the top of your library until you reveal a nonland card, then put all cards revealed this way into your hand.'), [{
@@ -166,18 +126,6 @@ describe('sequential library scans', () => {
     assert.equal(parseSentences(c, ctx), null);
     assert.equal(c.pos, 0);
     assert.equal(JSON.stringify(ctx), original);
-  });
-  it('binds the stopping card to the matching subset of the scan', () => {
-    const result = parseOracleText('Reveal cards from the top of your library until you reveal a land card. Put that card into your hand.', 'Scan test');
-    assert.ok(result.ok);
-    const binding = analyzeCardBindings({ identity: 'scan-test', source: { name: 'Scan test', layout: 'normal', type_line: 'Sorcery', mana_cost: '{G}' }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(binding.fullyBound, false);
-    assert.equal(binding.referencesBound, true, JSON.stringify(binding.diagnostics));
-    const scan = binding.nodes.find(node => node.node === 'library-scan');
-    const moved = binding.references.find(ref => ref.path.endsWith('/effects/1/steps/0/what'));
-    assert.ok(scan && moved?.binding === 'bound');
-    assert.equal(moved.target, scan.matches);
-    assert.notEqual(moved.target, scan.pool);
   });
 });
 

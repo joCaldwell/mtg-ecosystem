@@ -23,10 +23,16 @@ pub(super) struct RecordR6 {
     faces: Vec<FaceR6>,
     #[serde(default, deserialize_with = "present")]
     ast_sha256: Option<String>,
-    binding: Box<RawValue>,
-    binding_sha256: String,
-    resolution: Box<RawValue>,
-    resolution_sha256: String,
+    /// The retired binder's fields: an R6 row carries them and Rust never
+    /// reads or checks them (R7 drops them).
+    #[serde(default, rename = "binding")]
+    _binding: serde::de::IgnoredAny,
+    #[serde(default, rename = "bindingSha256")]
+    _binding_sha256: serde::de::IgnoredAny,
+    #[serde(default, rename = "resolution")]
+    _resolution: serde::de::IgnoredAny,
+    #[serde(default, rename = "resolutionSha256")]
+    _resolution_sha256: serde::de::IgnoredAny,
     printed: Box<RawValue>,
     printed_sha256: String,
 }
@@ -105,8 +111,8 @@ impl RecordR6 {
             .into(),
             faces,
             ast_sha256: self.ast_sha256,
-            binding: self.binding,
-            binding_sha256: self.binding_sha256,
+            _binding: serde::de::IgnoredAny,
+            _binding_sha256: serde::de::IgnoredAny,
             _resolution: serde::de::IgnoredAny,
             _resolution_sha256: serde::de::IgnoredAny,
         })
@@ -123,7 +129,8 @@ fn failure(error: Failure) -> String {
 /// generator only to change the legacy AST decoder and its freeze pin.
 /// The registered grammar batch 2 cut (`35757d79…`) is that generator;
 /// binder registry tranche 2 moved it again only to add `Serialize` to the
-/// legacy AST. `v4_generator_entry_is_this_printed_decoder` proves the
+/// legacy AST, and the binder's retirement only to drop the resolution types
+/// from it. `v4_generator_entry_is_this_printed_decoder` proves the
 /// equality; when it fails the printed decoder changed and the older entries
 /// must go.
 const ACCEPTED_PRINTED_GENERATORS: [&str; 3] = [
@@ -289,14 +296,6 @@ fn verify_row(raw: &str, claims: &mut printed::NameClaims) -> Result<RowIdentity
             }
             if sha256(r.printed.get().as_bytes()) != r.printed_sha256 {
                 return Err(invalid("printed.P1", "printed SHA-256 mismatch"));
-            }
-            if sha256(r.binding.get().as_bytes()) != r.binding_sha256
-                || sha256(r.resolution.get().as_bytes()) != r.resolution_sha256
-            {
-                return Err(invalid(
-                    "record",
-                    "legacy binding or resolution SHA-256 mismatch",
-                ));
             }
             let evidence = PrintedCard::decode(r.printed.get())
                 .map_err(|e| invalid("printed.P1", e.to_string()))?;

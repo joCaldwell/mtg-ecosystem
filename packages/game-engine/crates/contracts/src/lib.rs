@@ -1738,7 +1738,6 @@ pub struct SourceProvenance {
     pub source_index: u32,
     pub source_sha256: String,
     pub ast_sha256: String,
-    pub binding_sha256: String,
     /// Verified printed evidence hash when it governed semantic resolution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub printed_sha256: Option<String>,

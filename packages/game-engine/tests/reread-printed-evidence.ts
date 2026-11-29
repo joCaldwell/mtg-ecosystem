@@ -2,11 +2,7 @@
 // Send freshly read legacy and printed bytes to the Rust verifier on stdout.
 import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
-import {
-  analyzeCardBindings,
-  parseOracleTextWithPrintedEvidence,
-} from "../../oracle-parser/src/index.ts";
-import { resolveCard } from "../../oracle-parser/src/semantic/resolution.ts";
+import { parseOracleTextWithPrintedEvidence } from "../../oracle-parser/src/index.ts";
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
@@ -28,15 +24,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   row.status = capture.result.ok ? "parsed" : "unsupported";
   if (capture.result.ok) row.astSha256 = digest([capture.result.abilities]);
   else delete row.astSha256;
-
-  const input = {
-    identity: row.oracleIdentity,
-    source,
-    faces: [{ sourceFaceIndex: 0, result: capture.result }],
-  };
-  row.binding = analyzeCardBindings(input);
-  row.bindingSha256 = digest(row.binding);
-  row.resolution = resolveCard(input, row.binding);
-  row.resolutionSha256 = digest(row.resolution);
+  // The retired binder's fields are not reproduced; Rust never reads them.
+  for (const key of ["binding", "bindingSha256", "resolution", "resolutionSha256"]) delete row[key];
   process.stdout.write(JSON.stringify(row) + "\n");
 }

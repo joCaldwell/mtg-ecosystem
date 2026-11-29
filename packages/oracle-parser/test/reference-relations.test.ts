@@ -5,7 +5,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseOracleText } from "../src/parser/index.ts";
 import { isPluralPlayerRef, isTargetedPlayerRef, parseFilter, parseObjectRef, parsePlayerRef } from "../src/parser/refs.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Oracle fixtures: Tinybones, Trinket Thief; Fractured Identity; Stifle;
 // Talon of Pain; Abstruse Archaic; Greater Werewolf; Urborg Panther.
@@ -104,13 +103,6 @@ describe("player eligibility retains quantifiers and target identity", () => {
       { effect: "exile", what: { ref: "target", filter: { nonTypes: ["land"], cls: "permanent" }, count: fixed(1), selectionId: "line:0:1" } },
       { effect: "create-token", count: fixed(1), token: { copyOf: { ref: "it" } }, who: { player: "filtered", base: { player: "each-player" }, filter: { otherThan: { player: "controller", of: { ref: "it" } } } } },
     ]);
-  });
-  it("does not claim that base-target binding resolves candidate-player predicates", () => {
-    const result = parsed("Target player with no cards in hand draws a card.");
-    const graph = analyzeCardBindings({ identity: "fixture", source: { name: "Fixture", layout: "normal", type_line: "Sorcery" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(graph.fullyBound, false);
-    assert.ok(graph.diagnostics.some(d => d.code === "unsupported-scope" && d.message.includes("per-candidate")), JSON.stringify(graph));
-    assert.ok(graph.nodes.some(n => n.node === "selection" && n.selection === "target" && "player" in n.expression && n.expression.player === "target-player" && n.expression.selectionId === "line:0:0"));
   });
 });
 

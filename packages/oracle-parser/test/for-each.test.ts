@@ -6,7 +6,6 @@ import { Cursor } from "../src/parser/cursor.ts";
 import { parseForEach } from "../src/parser/for-each.ts";
 import { parseSentences } from "../src/parser/effects.ts";
 import { parseOracleText } from "../src/parser/index.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Actual Scryfall wording: Dismantling Wave, Seasoned Pyromancer,
 // Hollowhenge Overlord, Graveyard Glutton, Rhys the Redeemed, Fighting Chance.
@@ -128,16 +127,5 @@ describe("explicit per-member instruction scopes", () => {
         ...perInstruction, each: { ref: "each", filter: { types: ["creature"] } }, effects: [{ steps: [{ effect: "draw", who: you, amount: one }] }],
       }] }],
     }]);
-  });
-  it("binds per-opponent destruction targets at announcement without exporting the individual targets", () => {
-    const result = parsed("For each opponent, destroy up to one target creature that player controls.");
-    const graph = analyzeCardBindings({ identity: "loop", source: { name: "Fixture", layout: "normal", type_line: "Sorcery" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(graph.fullyBound, false);
-    assert.equal(graph.referencesBound, true, JSON.stringify(graph.diagnostics));
-    const group = graph.nodes.find(node => node.node === "group-instruction");
-    const target = graph.nodes.find(node => node.node === "selection" && node.selection === "target");
-    assert.ok(group?.execution.kind === "for-each" && target?.node === "selection");
-    assert.equal(target.perMember, group.execution.member);
-    assert.ok(!graph.nodes.some(node => node.node === "eligible-target-group"));
   });
 });

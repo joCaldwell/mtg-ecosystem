@@ -20,10 +20,12 @@ pub(crate) struct Record {
     pub(crate) status: String,
     pub(crate) faces: Vec<Face>,
     pub(crate) ast_sha256: Option<String>,
-    pub(crate) binding: Box<RawValue>,
-    pub(crate) binding_sha256: String,
-    /// The binder's resolution (archive R4 onward) and its hash. Rust proves
-    /// its own account from the printed card and never reads them.
+    /// The retired binder's fields on R4 to R6 rows. Rust proves its own
+    /// account from the printed card and never reads or checks them.
+    #[serde(default, rename = "binding")]
+    _binding: serde::de::IgnoredAny,
+    #[serde(default, rename = "bindingSha256")]
+    _binding_sha256: serde::de::IgnoredAny,
     #[serde(default, rename = "resolution")]
     _resolution: serde::de::IgnoredAny,
     #[serde(default, rename = "resolutionSha256")]
@@ -188,13 +190,8 @@ pub(crate) fn read_card(archive: &AcceptedArchive, record: &str) -> Result<CardS
     if r.record_type != "card" {
         return Err(invalid("recordType", "expected card record"));
     }
-    if sha256(r.source.get().as_bytes()) != r.source_sha256
-        || sha256(r.binding.get().as_bytes()) != r.binding_sha256
-    {
-        return Err(invalid(
-            "record",
-            "source or diagnostic binding hash mismatch",
-        ));
+    if sha256(r.source.get().as_bytes()) != r.source_sha256 {
+        return Err(invalid("record", "source hash mismatch"));
     }
     let source: Source = decode(r.source.get(), "source")?;
     if source.oracle_id != r.oracle_identity || source.id.is_empty() || source.name.is_empty() {

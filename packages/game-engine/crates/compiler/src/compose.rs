@@ -980,8 +980,7 @@ fn compose(
     if resolution.face_count() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));
     }
-    for (index, (_, face)) in card.faces.iter().enumerate() {
-        resolution.cover_control(index, face.abilities.get())?;
+    for (_, face) in &card.faces {
         if face.abilities.get().contains("\"final-chapter-ability\"") {
             let abilities: Vec<serde_json::Value> = decode(face.abilities.get(), "abilities")?;
             if abilities
@@ -995,7 +994,6 @@ fn compose(
             }
         }
     }
-    binding_gate(resolution.complete(), &mut deferred)?;
     let mut lowered = Vec::new();
     for (index, face) in std::mem::take(&mut card.faces).into_iter().enumerate() {
         resolution.select_face(index)?;

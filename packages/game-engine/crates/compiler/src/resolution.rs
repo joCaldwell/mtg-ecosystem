@@ -1,37 +1,30 @@
-//! Archive R4 resolution: the parser's authoritative, block-relative account
-//! of every reference (closed `Ref` vocabulary), every printed step (its event
+//! The account Rust proved from the printed card: a block-relative record of
+//! every reference (closed `Ref` vocabulary), every printed step (its event
 //! or structural scope) and every printed token (the span certificate). The
-//! compositional lowerer reads these instead of rebuilding or pattern-matching
-//! the diagnostic reference graph, and instead of counting printed punctuation.
-//! Each check below rejects with the exact residual, role or field it found.
+//! compositional lowerer reads it instead of rebuilding a reference graph or
+//! counting printed punctuation, and each check below rejects with the exact
+//! role or field it found.
 //!
-//! Families proven here: pronoun and event-object referents, step scopes,
+//! Families checked here: pronoun and event-object referents, step scopes,
 //! span coverage, and source exclusion ("other"/"another" in a permanent's
-//! own ability, CR 109.1, 201.5), which lowers only when the archive resolves
-//! the mention to the source or to the proven previous-step subject; spell
-//! text and any other referent reject at `ref:other:unproved:<kind>`.
+//! own ability, CR 109.1, 201.5), which lowers only when the account names
+//! the source or the proven previous-step subject; spell text and any other
+//! referent reject at `ref:other:unproved:<kind>`.
 //!
 //! CR 102.1, 109.5, 113.7a, 201.5, 601.2c, 603.2, 608.2c, 608.2h, 700.2 (pinned 2026-09-25).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use crate::ast::{
-    BlockResolution, BlockResolutionSpans, CardResolution, ControllerRole, RefEntry, ResolvedRef,
-    SpanSegment, StepEntry,
-};
+mod vocabulary;
 use serde_json::Value;
+pub(crate) use vocabulary::{
+    BlockResolution, CardResolution, ControllerRole, RefEntry, ResolvedRef, SpanSegment, StepEntry,
+};
 
 /// The verified resolution of a card, with a selected face's printed blocks.
 pub(super) struct Resolution {
     card: CardResolution,
     face: usize,
-    control: BTreeMap<(usize, usize), ControlCoverage>,
     source_blocks: BTreeSet<usize>,
-}
-
-#[derive(Default)]
-struct ControlCoverage {
-    references: BTreeSet<String>,
-    steps: BTreeSet<String>,
 }
 
 /// CR 106.6: the riders of a mana ability's spending restriction that the
@@ -50,42 +43,9 @@ pub(super) fn closed_rider(ability: &Value) -> Option<&'static str> {
     .then_some(RIDERS)
 }
 
-fn draw_players_after_draw(ability: &Value, path: &str) -> bool {
-    let Some((steps, suffix)) = path.rsplit_once("/steps/") else {
-        return false;
-    };
-    let Some(index) = suffix
-        .strip_suffix("/who")
-        .and_then(|i| i.parse::<usize>().ok())
-        .and_then(|i| i.checked_sub(1))
-    else {
-        return false;
-    };
-    let Some(who) = ability.pointer(path) else {
-        return false;
-    };
-    matches!(typed::<ast::PlayerRef>(who, "player"),
-        Ok(ast::PlayerRef::Filtered(who))
-            if matches!(&*who.base, ast::PlayerRef::EachPlayer(_))
-                && who.random.is_none()
-                && crate::rules::card_result::reads_draw_players(&who.filter))
-        && ability
-            .pointer(&format!("{steps}/steps/{index}"))
-            .is_some_and(|step| step["effect"] == "draw" && step["who"]["player"] == "each-player")
-}
-
-fn counted_iteration_site(ability: &Value, path: &str, fields: &[&str]) -> bool {
-    fields.iter().any(|field| {
-        path.strip_suffix(field)
-            .and_then(|parent| ability.pointer(parent))
-            .and_then(super::compose::control::counted_step)
-            .is_some()
-    })
-}
-
 /// CR 608.2d, 205.3m: the local creature type choice used by the next
 /// instruction. The evaluator independently proves the type and scope.
-fn local_creature_type_choice(site: &Site<'_>, result: &ast::ResolvedRefStepResult) -> bool {
+fn local_creature_type_choice(site: &Site<'_>, result: &vocabulary::ResolvedRefStepResult) -> bool {
     if result.role.as_str() != "choice"
         || !site.path.ends_with("/chosenType")
         || site.operand != Some(&serde_json::json!({"choice":"chosen-type"}))
@@ -125,7 +85,7 @@ fn local_creature_type_choice(site: &Site<'_>, result: &ast::ResolvedRefStepResu
 }
 
 /// CR 608.2c/d, 701.20e: the private inspection lowerer proves the
-/// whole resolving block before discharging its local binder verdicts.
+/// whole resolving block, so its effect references need no table row.
 fn certified_private_look(ability: &Value) -> bool {
     ability["effects"].as_array().is_some_and(|effects| {
         super::compose::private_look::candidate(effects)
@@ -139,7 +99,6 @@ impl Resolution {
         Self {
             card,
             face: 0,
-            control: BTreeMap::new(),
             source_blocks: BTreeSet::new(),
         }
     }
@@ -151,87 +110,6 @@ impl Resolution {
 
     fn source_bound(&self, face: usize, block: usize) -> bool {
         face == 0 && self.source_blocks.contains(&block)
-    }
-
-    /// CR 121.2, 608.2c/h: Rust binds actual draw participants and reduces
-    /// complete instruction-wise counts. The frozen binder had no terms for
-    /// those scopes. CR 109.1: Rust also binds a conjoined predicate's
-    /// repeated "each/all other" subject from the preceding step
-    /// ([`source_excluded`]). All other residuals still go through
-    /// validation.
-    pub(super) fn cover_control(&mut self, face: usize, raw: &str) -> Result<(), Failure> {
-        let printed: Value = decode(raw, "abilities")?;
-        let Some(printed) = printed.as_array() else {
-            return Ok(());
-        };
-        let Some(blocks) = self.card.faces[face].blocks.as_ref() else {
-            return Ok(());
-        };
-        for (index, (ability, block)) in printed.iter().zip(blocks).enumerate() {
-            if block.residuals.is_empty() {
-                continue;
-            }
-            let private_look = certified_private_look(ability);
-            let mut covered = ControlCoverage::default();
-            let mut residuals = BTreeSet::new();
-            for reference in &block.refs {
-                if let RefEntry::Unresolved(entry) = reference
-                    && ((private_look
-                        && entry.path.starts_with("/effects/")
-                        && matches!(
-                            entry.unresolved.as_str(),
-                            "unsupported-scope"
-                                | "unsupported-reference"
-                                | "missing-antecedent"
-                                | "ambiguous-antecedent"
-                                | "cardinality-mismatch"
-                                | "unresolved-dependency"
-                        ))
-                        || (entry.unresolved == "unsupported-scope"
-                            && (draw_players_after_draw(ability, &entry.path)
-                                || counted_iteration_site(
-                                    ability,
-                                    &entry.path,
-                                    &["/each", "/each/filter/control", "/effects/0/steps/0/who"],
-                                ))))
-                {
-                    residuals.extend([
-                        format!("diagnostic:{}", entry.unresolved),
-                        format!("ref:{}", entry.unresolved),
-                    ]);
-                    covered.references.insert(entry.path.clone());
-                }
-                // CR 109.1, 608.2c: the binder left the repeated subject of
-                // a conjoined predicate unbound, and its "other" mention
-                // unsupported. Rust proves both from the preceding step.
-                if let RefEntry::Unresolved(entry) = reference
-                    && entry.unresolved == "unresolved-dependency"
-                    && !matches!(BlockKind::of(ability), BlockKind::Spell)
-                    && shared_subject(ability, &entry.path).is_some()
-                    && source_excluded(ability, block, &entry.path)
-                {
-                    residuals.extend([
-                        "diagnostic:unresolved-dependency".to_owned(),
-                        "diagnostic:unsupported-reference".to_owned(),
-                        "ref:unresolved-dependency".to_owned(),
-                    ]);
-                    covered.references.insert(entry.path.clone());
-                }
-            }
-            for step in &block.steps {
-                if let StepEntry::Unaccounted(entry) = step
-                    && (private_look && entry.path.starts_with("/effects/")
-                        || counted_iteration_site(ability, &entry.path, &["/effects/0/steps/0"]))
-                {
-                    residuals.insert(format!("step:{}", entry.ast_effect.as_str()));
-                    covered.steps.insert(entry.path.clone());
-                }
-            }
-            if block.residuals.iter().cloned().collect::<BTreeSet<_>>() == residuals {
-                self.control.insert((face, index), covered);
-            }
-        }
-        Ok(())
     }
 
     pub(super) fn face_count(&self) -> usize {
@@ -260,33 +138,6 @@ impl Resolution {
             .blocks
             .as_deref()
             .ok_or_else(|| unsupported("resolution", "face:unparsed"))
-    }
-
-    /// Every reference resolved in the closed vocabulary, every step
-    /// accounted for and every token attributed; otherwise the first exact
-    /// residual (card-level first, then by block).
-    pub(super) fn complete(&self) -> Result<(), Failure> {
-        let first = self.card.residuals.first().or_else(|| {
-            self.card
-                .faces
-                .iter()
-                .enumerate()
-                .flat_map(|(face, f)| {
-                    f.blocks
-                        .iter()
-                        .flatten()
-                        .enumerate()
-                        .filter(move |(block, _)| {
-                            !self.control.contains_key(&(face, *block))
-                                && !self.source_bound(face, *block)
-                        })
-                })
-                .find_map(|(_, b)| b.residuals.first())
-        });
-        match first {
-            Some(residual) => Err(unsupported("resolution", residual)),
-            None => Ok(()),
-        }
     }
 
     /// Every resolved reference of every block, looked up in the reference
@@ -324,17 +175,6 @@ impl Resolution {
                     }
                     RefEntry::Derived(d) => (&d.path, d.scope.as_deref(), Role::Unbound),
                     RefEntry::Evaluated(e) => (&e.path, e.scope.as_deref(), Role::Unbound),
-                    RefEntry::Unresolved(u)
-                        if self
-                            .control
-                            .get(&(self.face, index))
-                            .is_some_and(|covered| covered.references.contains(&u.path)) =>
-                    {
-                        continue;
-                    }
-                    RefEntry::Unresolved(u) => {
-                        return Err(unsupported("resolution", format!("ref:{}", u.unresolved)));
-                    }
                 };
                 let site = Site {
                     kind,
@@ -356,7 +196,7 @@ impl Resolution {
                     .get(index)
                     .and_then(|block| evaluated_site(block, path));
                 if matches!(role, Role::Resolved(ResolvedRef::StepResult(result))
-                    if matches!(result.role, ast::StepResultRole::Selection | ast::StepResultRole::Remainder)
+                    if matches!(result.role, vocabulary::StepResultRole::Selection | vocabulary::StepResultRole::Remainder)
                         && super::compose::revealed::local_reference(ability, path))
                 {
                     continue;
@@ -679,17 +519,11 @@ impl Resolution {
                         e.event.as_str() == e.ast_effect.as_str(),
                     ),
                     StepEntry::Scope(s) => (&s.path, s.ast_effect.as_str(), true),
-                    StepEntry::Unaccounted(u) => (&u.path, u.ast_effect.as_str(), false),
                 };
                 if steps.get(path.as_str()).map(String::as_str) != Some(effect) {
                     return Err(mismatch("step", path));
                 }
-                if !accounted
-                    && !self
-                        .control
-                        .get(&(self.face, index))
-                        .is_some_and(|covered| covered.steps.contains(path))
-                {
+                if !accounted {
                     unaccounted.push((index, path.clone(), effect.to_string()));
                 }
             }
@@ -697,7 +531,7 @@ impl Resolution {
         Ok(unaccounted)
     }
 
-    /// CR 201.5: an archived `{"ref":"self"}` resolved to this exact source
+    /// CR 201.5: an AST `{"ref":"self"}` the account resolved to this exact source
     /// becomes the lowerer's `{"ref":"this","noun":N}`. A damage source's
     /// `self` keeps its encoding; its operator lowers it to this incarnation.
     pub(super) fn canonical_abilities(&self, raw: &str, noun: &str) -> Result<String, Failure> {
@@ -728,11 +562,10 @@ impl Resolution {
             .blocks()?
             .get(index)
             .ok_or_else(|| invalid("resolution", "missing block"))?;
-        let BlockResolutionSpans::Certificate(c) = &*block.spans else {
-            return Err(unsupported("resolution", "spans:uncertified"));
-        };
         let offset = |n: i64| usize::try_from(n).map_err(|_| invalid("resolution.spans", "offset"));
-        c.certificate
+        block
+            .spans
+            .certificate
             .segments
             .iter()
             .filter_map(|segment| match segment {
@@ -795,7 +628,7 @@ impl Resolution {
             && payer.is_some_and(|entry| {
                 matches!(entry, RefEntry::Ref(r) if r.scope.is_none()
                 && matches!(&*r.r#ref, ResolvedRef::StepResult(p)
-                    if p.step == who && p.role == crate::ast::StepResultRole::Selection))
+                    if p.step == who && p.role == vocabulary::StepResultRole::Selection))
             }))
     }
 
@@ -854,7 +687,7 @@ impl Resolution {
             // controller of one of the block's announced targets.
             RefEntry::Derived(d) if d.path == path && d.scope.is_none() => {
                 match (&d.derived.relation, &*d.derived.of) {
-                    (crate::ast::PlayerRelation::Controller, ResolvedRef::Target(t)) => {
+                    (vocabulary::PlayerRelation::Controller, ResolvedRef::Target(t)) => {
                         u32::try_from(t.slot)
                             .ok()
                             .map(|slot| kir::PlayerExpr::ControllerOf {
@@ -878,15 +711,7 @@ impl Resolution {
             .blocks()?
             .get(index)
             .ok_or_else(|| unsupported("resolution", "resolution does not cover the AST blocks"))?;
-        let certificate = match &*block.spans {
-            BlockResolutionSpans::Certificate(c) => &c.certificate,
-            BlockResolutionSpans::Unsupported(u) => {
-                return Err(unsupported(
-                    "resolution",
-                    format!("spans:{}", u.unsupported),
-                ));
-            }
-        };
+        let certificate = &block.spans.certificate;
         let wrong = |why: &str| unsupported("resolution.spans", why.to_owned());
         if usize::try_from(certificate.bytes).ok() != Some(text.len()) {
             return Err(wrong("certificate length differs from the block text"));
@@ -1030,13 +855,13 @@ impl BlockKind {
 }
 
 /// CR 607.2d: the consuming term reads the unique printed choice on this
-/// face. Verify the frozen archive's producer against the actual source AST.
+/// face. Verify the account's producer against the actual source AST.
 fn linked_entry_choice(
     abilities: &Value,
     site: &Site<'_>,
-    link: &ast::ResolvedRefLinkedResult,
+    link: &vocabulary::ResolvedRefLinkedResult,
 ) -> bool {
-    if site.scope.is_some() || link.role != ast::StepResultRole::Choice {
+    if site.scope.is_some() || link.role != vocabulary::StepResultRole::Choice {
         return false;
     }
     let category = match (site.kind, site.path) {
@@ -1122,7 +947,7 @@ impl Site<'_> {
     }
 
     /// The reference is printed inside a static's quoted ability, and the
-    /// archive scoped it to that ability.
+    /// account scoped it to that ability.
     fn quoted_ability(&self) -> bool {
         self.kind == BlockKind::Static
             && self.scope.is_some_and(|scope| {
@@ -1404,7 +1229,7 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
         && at.ability.pointer("/effects/1/steps/0/mana/mana") == Some(&Value::from("chosen-color"))
     {
         return matches!(resolved, Some(ResolvedRef::StepResult(result))
-            if result.step == "/effects/0/steps/0" && result.role == crate::ast::StepResultRole::Choice
+            if result.step == "/effects/0/steps/0" && result.role == vocabulary::StepResultRole::Choice
                 && at.ability.pointer("/effects/0/steps/0/effect") == Some(&Value::from("choose-value")));
     }
     // Rows every operand word shares: a printed selection is an announced
@@ -1504,9 +1329,6 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
         Some(ResolvedRef::BoundVar(v)) => word_row(word, at, |at| {
             at.effects_operand() && v.id.starts_with("/effects/")
         }),
-        Some(ResolvedRef::LinkedPool(p)) => word_row(word, at, |at| {
-            at.effects_operand() && p.id.starts_with("/effects/")
-        }),
         // Only the typed entry-choice producers above bind across blocks.
         Some(ResolvedRef::LinkedResult(_)) => false,
         Some(ResolvedRef::Controller(_)) => {
@@ -1528,21 +1350,23 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
                 && at.scope.is_none()
                 && matches!(word, Some("equipped" | "enchanted"))
         }
-        Some(
-            ResolvedRef::EventObject(_)
-            | ResolvedRef::EnteringObject(_)
-            | ResolvedRef::AnnouncedX(_),
-        ) => word_row(word, at, |_| false),
+        Some(ResolvedRef::EventObject(_) | ResolvedRef::AnnouncedX(_)) => {
+            word_row(word, at, |_| false)
+        }
     }
 }
 
 /// R5's step locator is checked against the printed scope. The result
 /// consumer resolves the noun, cardinality and public incarnation in KIR.
-fn local_movement_result(ability: &Value, path: &str, result: &ast::ResolvedRefStepResult) -> bool {
+fn local_movement_result(
+    ability: &Value,
+    path: &str,
+    result: &vocabulary::ResolvedRefStepResult,
+) -> bool {
     let Some((consumer, field)) = path.rsplit_once('/') else {
         return false;
     };
-    if result.role != ast::StepResultRole::Objects
+    if result.role != vocabulary::StepResultRole::Objects
         || ability.pointer(consumer).is_none_or(|step| {
             !matches!(
                 (step["effect"].as_str(), field),
@@ -1624,7 +1448,6 @@ fn entry_path(entry: &RefEntry) -> &str {
         RefEntry::Ref(r) => &r.path,
         RefEntry::Derived(d) => &d.path,
         RefEntry::Evaluated(e) => &e.path,
-        RefEntry::Unresolved(u) => &u.path,
     }
 }
 
@@ -1638,16 +1461,13 @@ fn describe(entry: &RefEntry) -> String {
             ResolvedRef::AttachedTo(_) => "attached-to".into(),
             ResolvedRef::EventObject(e) => format!("event-object:{}", e.role),
             ResolvedRef::EventPlayer(e) => format!("event-player:{}", e.role),
-            ResolvedRef::EnteringObject(_) => "entering-object".into(),
             ResolvedRef::StepResult(s) => format!("step-result:{}", s.role.as_str()),
             ResolvedRef::BoundVar(_) => "bound-var".into(),
-            ResolvedRef::LinkedPool(_) => "linked-pool".into(),
             ResolvedRef::LinkedResult(_) => "linked-result".into(),
             ResolvedRef::AnnouncedX(_) => "announced-x".into(),
         },
         RefEntry::Derived(d) => format!("derived:{}", d.derived.relation.as_str()),
         RefEntry::Evaluated(_) => "evaluated".into(),
-        RefEntry::Unresolved(u) => format!("unresolved:{}", u.unresolved),
     }
 }
 
@@ -1804,7 +1624,7 @@ fn step_operand(path: &str) -> Option<(usize, usize, &str)> {
 }
 
 /// CR 109.1, 201.5: the "other" of the set at `path` excludes the source
-/// of the block's own ability. Either the archive's mention resolves to
+/// of the block's own ability. Either the account's mention resolves to
 /// the source, or (CR 608.2c) the set is the shared subject of the
 /// preceding step of the same instruction, printed once for both verbs
 /// ("other creatures you control get +1/+1 and gain trample"), whose
@@ -1864,7 +1684,7 @@ fn collect_operands(value: &Value, path: String, out: &mut Vec<String>) {
                 out.push(path.clone());
             }
             for (key, child) in object {
-                // Scalar player relations the archive always resolves: a
+                // Scalar player relations the account always resolves: a
                 // controlled or owned zone/object and an owner's destination.
                 if matches!(
                     (key.as_str(), child.as_str()),
@@ -1908,7 +1728,7 @@ fn delayed_dies_exile(ability: &Value) -> bool {
 fn delayed_dies_producer(
     ability: &Value,
     consumer: &str,
-    result: &crate::ast::ResolvedRefStepResult,
+    result: &vocabulary::ResolvedRefStepResult,
 ) -> bool {
     consumer == "/effects/1/steps/0/effects/0/steps/0/what"
         && result.role.as_str() == "objects"
@@ -1922,7 +1742,7 @@ fn delayed_dies_producer(
 fn delayed_exile_producer(
     ability: &Value,
     consumer: &str,
-    result: &crate::ast::ResolvedRefStepResult,
+    result: &vocabulary::ResolvedRefStepResult,
 ) -> bool {
     let Some((sequence, index)) = consumer
         .strip_prefix("/effects/")
@@ -1951,7 +1771,7 @@ fn step_producer(
     block: &BlockResolution,
     ability: &Value,
     consumer: &str,
-    result: &crate::ast::ResolvedRefStepResult,
+    result: &vocabulary::ResolvedRefStepResult,
 ) -> bool {
     let order: Vec<&str> = block
         .steps
@@ -1959,7 +1779,6 @@ fn step_producer(
         .map(|entry| match entry {
             StepEntry::Event(e) => e.path.as_str(),
             StepEntry::Scope(s) => s.path.as_str(),
-            StepEntry::Unaccounted(u) => u.path.as_str(),
         })
         .collect();
     // The consumer's own step: the longest step path enclosing the operand.
@@ -2021,8 +1840,7 @@ mod linked_result_tests {
     /// One block whose single reference resolves to `entry`.
     fn block(entry: Value) -> Resolution {
         let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{"sourceFaceIndex":0,
-            "blocks":[{"refs":[entry],"steps":[],"spans":{"unsupported":"synthetic"},"engineFeatures":[],
-            "residuals":[]}]}],"residuals":[],"complete":true});
+            "blocks":[{"refs":[entry],"steps":[],"spans":{"certificate":{"bytes":0,"segments":[]}}}]}]});
         Resolution::proved(serde_json::from_value(card).unwrap())
     }
 

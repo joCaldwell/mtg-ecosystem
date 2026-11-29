@@ -313,24 +313,12 @@ fn dual_spell_record(back: &str) -> String {
     let mut back_face = back["faces"][0].clone();
     back_face["sourceFaceIndex"] = json!(1);
     front["faces"].as_array_mut().unwrap().push(back_face);
-    let mut back_resolution = back["resolution"]["faces"][0].clone();
-    back_resolution["sourceFaceIndex"] = json!(1);
-    front["resolution"]["faces"]
-        .as_array_mut()
-        .unwrap()
-        .push(back_resolution);
     let abilities = json!([
         front["faces"][0]["result"]["abilities"],
         front["faces"][1]["result"]["abilities"],
     ]);
     front["astSha256"] = json!(sha256(abilities.to_string().as_bytes()));
-    for (key, hash) in [
-        ("source", "sourceSha256"),
-        ("resolution", "resolutionSha256"),
-        ("binding", "bindingSha256"),
-    ] {
-        front[hash] = json!(sha256(front[key].to_string().as_bytes()));
-    }
+    front["sourceSha256"] = json!(sha256(front["source"].to_string().as_bytes()));
     front.to_string()
 }
 

@@ -5,7 +5,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseCondition } from "../src/parser/refs.ts";
 import { parseOracleText } from "../src/parser/index.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Conditions. Clauses are taken from the
 // cached Oracle corpus; card names are noted per test.
@@ -32,12 +31,6 @@ function abilities(text: string, typeLine: string, name = "W2 fixture"): Ability
   assert.equal(parsed.ok, true, JSON.stringify(parsed.lines));
   return JSON.parse(JSON.stringify(parsed.abilities));
 }
-function fullyBound(text: string, typeLine: string): boolean {
-  const result = parseOracleText(text, "Test", { typeLine, includeSourceProvenance: true });
-  assert.equal(result.ok, true, JSON.stringify(result.lines));
-  return analyzeCardBindings({ identity: "test", source: { name: "Test", layout: "normal", type_line: typeLine },
-    faces: [{ sourceFaceIndex: 0, result }] }).fullyBound;
-}
 
 describe("number of opponents (CR 102.2-102.3)", () => {
   it("counts players, not their permanents (Spire Garden, Luxury Suite)", () => {
@@ -55,23 +48,6 @@ describe("number of opponents (CR 102.2-102.3)", () => {
     rejected("you have two opponents");
     rejected("you have two or more opponents' creatures");
     rejected("you have two or more teammates");
-  });
-});
-
-describe("condition nodes stay visible to reference analysis", () => {
-  it("keeps history and unsupported quantified conditions from fully bound status", () => {
-    for (const clause of ["it's day", "you've completed a dungeon", "you have a full party",
-      "you've drawn two or more cards this turn", "you gained life this turn",
-      "you've committed a crime this turn", "you control more creatures than each other player",
-      "this is the second time this ability has resolved this turn",
-      "this ability has been activated four or more times this turn"])
-      assert.equal(fullyBound(`At the beginning of your upkeep, if ${clause}, you gain 1 life.`, "Enchantment"), false, clause);
-  });
-
-  it("binds the controller in plain state queries", () => {
-    for (const clause of ["you have ten or more life", "you're the monarch", "you have the city's blessing",
-      "you have two or more opponents"])
-      assert.equal(fullyBound(`At the beginning of your upkeep, if ${clause}, you gain 1 life.`, "Enchantment"), true, clause);
   });
 });
 
@@ -147,10 +123,6 @@ describe("the zone a permanent entered from (CR 400.7, 603.6a)", () => {
     rejected("it entered from graveyard");
     rejected("it entered from the battlefield");
     rejected("it entered from");
-  });
-
-  it("does not report an entry origin as fully bound", () => {
-    assert.equal(fullyBound("When this creature enters, if it entered from your graveyard, you gain 1 life.", "Creature — Zombie"), false);
   });
 });
 

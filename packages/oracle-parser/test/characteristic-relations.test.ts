@@ -4,7 +4,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseOracleText } from "../src/parser/index.ts";
 import { parseFilter, parseObjectRef, parseObjectSelection } from "../src/parser/refs.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 const n = (value: number) => ({ amount: "fixed", value } as const);
 const you = { player: "you" } as const;
 function parsed(text: string, name?: string) {
@@ -91,13 +90,6 @@ describe("characteristic comparisons retain both sides and their scope", () => {
   it("retains separate targets in a relational eligibility test", () => {
     const text = "Destroy target creature with the same name as target creature.";
     const result = parseOracleText(text, "Relation fixture", { includeSourceProvenance: true }); assert.ok(result.ok);
-    const graph = analyzeCardBindings({ identity: "relation-fixture", source: { name: "Relation fixture", layout: "normal", type_line: "Sorcery" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(graph.fullyBound, false);
-    assert.equal(graph.referencesBound, true, JSON.stringify(graph.diagnostics));
-    const comparison = graph.nodes.find(node => node.node === "characteristic-predicate");
-    assert.ok(comparison?.timing === "target-legality" && comparison.operand.kind === "object");
-    assert.notEqual(comparison.subject, comparison.operand.object);
-    assert.equal(graph.nodes.filter(node => node.node === "selection" && node.selection === "target").length, 2);
     assert.equal(new Set(JSON.stringify(result).match(/line:0:\d+/g)).size, 2);
   });
 });

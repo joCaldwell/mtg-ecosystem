@@ -6,7 +6,6 @@ import { Cursor } from "../src/parser/cursor.ts";
 import { parseComparison, parseCondition, parseObjectRef, parseObjectSelection } from "../src/parser/refs.ts";
 import { parseGroupConstraint } from "../src/parser/selection-constraints.ts";
 import { parseOracleText } from "../src/parser/index.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Oracle fixtures: Patch Up, Protean Hulk, Ormos, Archive Keeper,
 // Fabrication Foundry, Mossbridge Troll and Ecological Appreciation.
@@ -126,13 +125,10 @@ describe("selection grammar scopes and diagnostics", () => {
       "Choose one or three cards with different names.", "Choose two cards with different names or total mana value 3 or less."])
       assert.equal(parseOracleText(text).ok, false, text);
   });
-  it("preserves target identities but diagnoses unimplemented collective binding scopes", () => {
+  it("preserves target identities in collective selection syntax", () => {
     const text = "Return up to two target creature cards with total mana value 3 or less from your graveyard to your hand.";
     const result = parseOracleText(text, "Group Fixture", { includeSourceProvenance: true });
     assert.ok(result.ok);
     assert.match(JSON.stringify(result.abilities), /"selectionId":"line:0:4"/);
-    const graph = analyzeCardBindings({ identity: "group-fixture", source: { name: "Group Fixture", layout: "normal" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(graph.fullyBound, false);
-    assert.ok(graph.diagnostics.some(d => d.code === "unsupported-scope" && d.message.includes("Collective selection")));
   });
 });
