@@ -263,8 +263,7 @@ pub(crate) fn decode_sentence(raw: &serde_json::Value) -> Result<Sentence, Failu
             "per-player choice for listed permanent types needs APNAP selection and complement",
         ));
     }
-    serde_json::from_value(control::counted_instruction(raw))
-        .map_err(|e| unsupported("compose.step", e.to_string()))
+    serde_json::from_value(raw.clone()).map_err(|e| unsupported("compose.step", e.to_string()))
 }
 
 /// Sentence conditions have no block table row; the shared step lowerer

@@ -15,8 +15,8 @@
 //!   Its body is made of verbs whose feasibility the continuation decides
 //!   before offering the choice (CR 701.26a: tapping a tapped permanent is
 //!   impossible).
-//! * CR 118.12a: "unless [player] pays" is [`Node::UnlessPays`] for
-//!   fixed mana, life or a single artifact discard.
+//! * CR 118.12a: a typed "unless [player] pays" sentence is
+//!   [`Node::UnlessPays`] for fixed mana, life or a single artifact discard.
 //! * CR 118.12, 608.2c: the typed "[player] may pay [cost]. If they
 //!   do/don't, ..." pair is [`Node::IfPays`] / [`Node::UnlessPays`] over
 //!   the next sentence.
@@ -45,54 +45,6 @@ fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
 }
 
-/// CR 111.2, 121.2, 608.2h: a single instruction to create identical
-/// tokens or draw cards for each member reads one count. Token creation
-/// is one event, and the evaluator makes individual attempts for draws.
-/// Other instruction-wise bodies can need bound members and a transaction.
-pub(super) fn counted_instruction(sentence: &Value) -> Value {
-    let mut lowered = sentence.clone();
-    let Some(steps) = lowered.get_mut("steps").and_then(Value::as_array_mut) else {
-        return lowered;
-    };
-    for step in steps {
-        if let Some(action) = counted_step(step) {
-            *step = action;
-        }
-    }
-    lowered
-}
-
-pub(crate) fn counted_step(step: &Value) -> Option<Value> {
-    if step.as_object()?.len() != 4
-        || step["effect"] != "for-each"
-        || step["processing"] != "instruction-wise"
-        || step["each"]["ref"] != "each"
-        || step["each"].as_object()?.len() != 2
-        || !step["each"]["filter"].is_object()
-    {
-        return None;
-    }
-    let [body] = step["effects"].as_array()?.as_slice() else {
-        return None;
-    };
-    let [action] = body["steps"].as_array()?.as_slice() else {
-        return None;
-    };
-    if body.as_object()?.len() != 1
-        || !matches!(action["effect"].as_str(), Some("draw" | "create-token"))
-        || action.get("forEach").is_some()
-        || action.get("optional").is_some()
-        || action
-            .get("who")
-            .is_some_and(|who| who != &serde_json::json!({"player": "you"}))
-    {
-        return None;
-    }
-    let mut action = action.clone();
-    action["forEach"] = step["each"]["filter"].clone();
-    Some(action)
-}
-
 /// One printed control construct over core steps `[start, end)` of core
 /// sentence `sentence`. `depth` orders wraps over the same range: a
 /// sentence condition encloses a group, which encloses a step choice.
@@ -116,6 +68,10 @@ enum Kind {
         path: String,
         step: PaymentStep,
         unless: bool,
+    },
+    UnlessPays {
+        path: String,
+        condition: Box<ast::ConditionPays>,
     },
     /// The step's original instruction precedes its replacement.
     Instead { path: String },
@@ -195,17 +151,36 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
                 kind,
             });
         } else if fields.contains_key("condition") {
-            let unless = match fields.get("conditionKind").and_then(Value::as_str) {
-                Some("if") => false,
-                Some("unless") => true,
-                _ => return reject("condition_kind"),
+            let path = format!("/effects/{index}");
+            let kind = if let Ok(typed) = ast::Sentence::deserialize(sentence)
+                && let Some(ast::Condition::Pays(condition)) = typed.condition.map(|c| *c)
+            {
+                match typed.condition_kind {
+                    Some(ast::SentenceConditionKind::Unless) => {}
+                    Some(ast::SentenceConditionKind::If) => return reject("condition:pays"),
+                    None => return reject("condition_kind"),
+                }
+                if condition.multiplier.is_some() {
+                    return reject("payment_shape");
+                }
+                Kind::UnlessPays {
+                    path: format!("{path}/condition"),
+                    condition,
+                }
+            } else {
+                let unless = match fields.get("conditionKind").and_then(Value::as_str) {
+                    Some("if") => false,
+                    Some("unless") => true,
+                    _ => return reject("condition_kind"),
+                };
+                if !matches!(
+                    fields.get("conditionPosition"),
+                    None | Some(Value::String(_))
+                ) {
+                    return reject("condition_position");
+                }
+                Kind::Condition { path, unless }
             };
-            if !matches!(
-                fields.get("conditionPosition"),
-                None | Some(Value::String(_))
-            ) {
-                return reject("condition_position");
-            }
             for key in ["condition", "conditionKind", "conditionPosition"] {
                 core.remove(key);
             }
@@ -217,10 +192,7 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
                 start: 0,
                 end: steps.len(),
                 depth: 0,
-                kind: Kind::Condition {
-                    path: format!("/effects/{index}"),
-                    unless,
-                },
+                kind,
             });
         } else if fields.contains_key("conditionKind") || fields.contains_key("conditionPosition") {
             return reject("condition_kind");
@@ -526,20 +498,15 @@ impl Site<'_> {
                     }
                 }
             }
+            // CR 118.12a: the named player's refusal applies the body.
+            Kind::UnlessPays { path, condition } => Node::UnlessPays {
+                payer: self.payer(path, &condition.who, &node)?,
+                payment: payment(&condition.cost)?,
+                node,
+            },
             Kind::Condition { path, unless } => {
                 let sentence = self.sentence(path)?;
                 let condition = &sentence["condition"];
-                // CR 118.12a: "unless [player] pays [cost]".
-                if *unless && condition["condition"] == "pays" {
-                    return Ok(Node::UnlessPays {
-                        payer: self.payer(path, condition, &node)?,
-                        payment: payment(
-                            &Vec::<ast::Cost>::deserialize(&condition["cost"])
-                                .map_err(|_| unsupported("compose.control", "payment_shape"))?,
-                        )?,
-                        node,
-                    });
-                }
                 let condition = if condition["condition"] == "count"
                     && condition
                         .as_object()
@@ -586,21 +553,21 @@ impl Site<'_> {
 
     /// The payer the condition names; the cost's implicit payer, when the
     /// resolution records one, is the same player.
-    fn payer(&self, path: &str, condition: &Value, node: &Node) -> Result<PlayerExpr, Failure> {
-        let fields = condition.as_object().map(Map::len);
-        if fields != Some(3) || condition["cost"].as_array().map(Vec::len) != Some(1) {
-            return reject("payment_shape");
-        }
-        let who = format!("{path}/condition/who");
-        let implicit = format!("{path}/condition/cost/0/payer");
+    fn payer(
+        &self,
+        path: &str,
+        player: &ast::PlayerRef,
+        node: &Node,
+    ) -> Result<PlayerExpr, Failure> {
+        let who = format!("{path}/who");
+        let implicit = format!("{path}/cost/0/payer");
         // The printed payer is an evaluated selection of the
         // controller of a separately bound target. Keep both references
         // tied to the counter's own target (CR 118.12a, 608.2h).
         if let Node::Do(Verb::Counter {
             what: object @ Ref::Target { slot },
         }) = node
-            && condition["who"].as_object().map(Map::len) == Some(2)
-            && condition["who"]["player"] == "controller"
+            && matches!(player, ast::PlayerRef::Controller(_))
             && self
                 .resolution
                 .binds_target_player_selection(self.index, &who, &implicit, *slot)?
@@ -1173,6 +1140,34 @@ mod tests {
         let mut repeated = pay;
         repeated["steps"][0]["forEach"] = json!({"types": ["creature"]});
         assert!(paid_sentence(&repeated, Some(&paid)).is_none());
+    }
+
+    #[test]
+    fn unless_pays_uses_one_fixed_resolution_payment_condition() {
+        let mut sentence = json!({
+            "conditionKind": "unless",
+            "condition": {
+                "condition": "pays", "who": {"player": "you"},
+                "cost": [{"cost": "mana", "symbols": ["1"]}]
+            },
+            "steps": [{
+                "effect": "draw", "who": {"player": "you"},
+                "amount": {"amount": "fixed", "value": 1}
+            }]
+        });
+        let peeled = peel(std::slice::from_ref(&sentence)).unwrap();
+        assert!(matches!(peeled.wraps.as_slice(), [wrap]
+            if matches!(&wrap.kind, Kind::UnlessPays { path, condition }
+                if path == "/effects/0/condition"
+                    && matches!(payment(&condition.cost), Ok(Payment::Generic { .. })))));
+        sentence["condition"]["multiplier"] = json!({"amount": "fixed", "value": 2});
+        let Err(failure) = peel(&[sentence]) else {
+            panic!("a repeated payment needs its own lowering");
+        };
+        assert_eq!(
+            (failure.path.as_str(), failure.reason.as_str()),
+            ("compose.control", "payment_shape")
+        );
     }
 
     #[test]
