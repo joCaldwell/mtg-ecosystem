@@ -85,6 +85,10 @@
 //! rejects with no fallback.
 use super::*;
 use crate::resolution::AbilityPaths;
+use crate::resolution::{
+    BlockResolutionSpans, LitBullet, SpanCertificate, SpanSegment, SpanSegmentFields,
+    SpanSegmentTrivia,
+};
 use crate::rules::each_other_player;
 use regex::Regex;
 use serde::de::{MapAccess, SeqAccess, Visitor};
@@ -180,6 +184,9 @@ fn face_account(
         if let Err(decline) = printed_symbols(value, &line.text, &spans) {
             return Ok(Err(decline));
         }
+        if let Err(reason) = super::printed::action_operands(typed, &line.text, &spans) {
+            return Ok(Err(no(&reason)));
+        }
         if let ast::Ability::Keywords(block) = typed
             && !printed_keywords::proved(block, &line.text)?
         {
@@ -190,7 +197,7 @@ fn face_account(
         blocks.push(resolution::BlockResolution {
             refs: serde_json::from_value(Value::Array(refs)).map_err(invalid_account)?,
             steps: resolution::step_entries(typed)?,
-            spans: serde_json::from_value(spans).map_err(invalid_account)?,
+            spans: Box::new(spans),
         });
     }
     Ok(Ok(blocks))
@@ -2217,7 +2224,7 @@ fn self_replacement(effect: &Node) -> Option<usize> {
 /// Clause pieces of `text` at `separator` (followed by a space or the end)
 /// outside quotes and parentheses, each with its separator, leading
 /// whitespace skipped.
-fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
+pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
     let mut pieces = vec![];
     let (mut depth, mut quote, mut start) = (0i32, false, None);
     let mut chars = text.char_indices().peekable();
@@ -2288,7 +2295,7 @@ enum Owner {
 }
 
 /// The block's span certificate over its printed line.
-fn spans(ability: &Node, text: &str) -> Proof<Value> {
+fn spans(ability: &Node, text: &str) -> Proof<BlockResolutionSpans> {
     static LIST_TAIL: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^ (([^,. ]+, )*(or|and|and/or) |non[a-z-]+[ ,])").unwrap());
     static LIMIT: LazyLock<Regex> = LazyLock::new(|| {
@@ -2528,14 +2535,29 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
             base += line.len() + 1;
         }
     }
-    let segments: Vec<Value> = out
+    let offset = |value| i64::try_from(value).map_err(|_| no("spans:offset"));
+    let segments = out
         .into_iter()
-        .map(|(start, end, owner)| match owner {
-            Owner::Fields(fields) => json!({"start": start, "end": end, "fields": fields}),
-            Owner::Bullet => json!({"start": start, "end": end, "trivia": "bullet"}),
+        .map(|(start, end, owner)| {
+            let (start, end) = (offset(start)?, offset(end)?);
+            Ok(match owner {
+                Owner::Fields(fields) => {
+                    SpanSegment::Fields(Box::new(SpanSegmentFields { start, end, fields }))
+                }
+                Owner::Bullet => SpanSegment::Trivia(Box::new(SpanSegmentTrivia {
+                    start,
+                    end,
+                    trivia: LitBullet::Bullet,
+                })),
+            })
         })
-        .collect();
-    Ok(json!({"certificate": {"bytes": text.len(), "segments": segments}}))
+        .collect::<Proof<_>>()?;
+    Ok(BlockResolutionSpans {
+        certificate: Box::new(SpanCertificate {
+            bytes: offset(text.len())?,
+            segments,
+        }),
+    })
 }
 
 /// CR 107.4, 107.5, 107.6, 107.14: the symbols a block prints, proved
@@ -2558,31 +2580,30 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
 /// with no reading (`{Q}`, whose cost is outside the vocabulary, a `{P}`
 /// mode cost, `{TK}`, an X count of `{E}`) or a
 /// read symbol the clause does not print declines the block.
-fn printed_symbols(ability: &Value, text: &str, spans: &Value) -> Proof<()> {
+fn printed_symbols(ability: &Value, text: &str, spans: &BlockResolutionSpans) -> Proof<()> {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?:\b(two|three|four|five|six|seven|eight|nine|ten) )?\{([^{}]+)\}").unwrap()
     });
     const WORDS: [&str; 9] = [
         "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
     ];
-    let Some(Value::Array(segments)) = spans.pointer("/certificate/segments") else {
-        return Err(no("symbols:spans"));
-    };
-    let owned: Vec<(usize, usize, Vec<String>)> = segments
+    let owned: Vec<_> = spans
+        .certificate
+        .segments
         .iter()
-        .filter_map(|segment| {
-            let fields = segment.get("fields")?.as_array()?;
-            let fields = fields
-                .iter()
-                .map(|f| f.as_str().map(str::to_owned))
-                .collect::<Option<_>>()?;
-            Some((
-                segment["start"].as_u64()? as usize,
-                segment["end"].as_u64()? as usize,
-                fields,
+        .filter_map(|segment| match segment {
+            SpanSegment::Fields(fields) => Some(fields),
+            SpanSegment::Trivia(_) => None,
+        })
+        .map(|segment| {
+            let offset = |value| usize::try_from(value).map_err(|_| no("symbols:spans"));
+            Ok((
+                offset(segment.start)?,
+                offset(segment.end)?,
+                &segment.fields,
             ))
         })
-        .collect();
+        .collect::<Proof<_>>()?;
     let mut groups: Vec<(&[String], BTreeMap<String, u64>)> = vec![];
     for (_, _, fields) in &owned {
         if !groups.iter().any(|(g, _)| *g == fields.as_slice()) {
@@ -2606,7 +2627,7 @@ fn printed_symbols(ability: &Value, text: &str, spans: &Value) -> Proof<()> {
     }
     let pointers: Vec<&str> = owned
         .iter()
-        .flat_map(|(_, _, f)| f)
+        .flat_map(|(_, _, f)| f.iter())
         .map(String::as_str)
         .collect();
     for (fields, printed) in &groups {

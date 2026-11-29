@@ -579,6 +579,70 @@ fn linked_counts_read_the_cards_discarded_this_way_on_both_cuts() {
 }
 
 #[test]
+fn printed_recipients_and_counts_belong_to_their_action() {
+    let r5 = accepted_manifest(R5).unwrap();
+    let r6 = accepted_manifest(R6).unwrap();
+    let sign = (
+        include_str!(
+            "../../../../tests/fixtures/phase1-r5/c6207f6a-a624-4754-88f5-dbe700c841ff.json"
+        ),
+        include_str!(
+            "../../../../tests/fixtures/phase1-r6/c6207f6a-a624-4754-88f5-dbe700c841ff.json"
+        ),
+    );
+    for (old, new) in [sign, (SYPHON_R5, SYPHON_R6)] {
+        assert_eq!(lower(r5, old).unwrap().spell, lower(r6, new).unwrap().spell);
+    }
+    let rejects = |raw, change: fn(&mut serde_json::Value), suffix| {
+        let changed = changed(raw, |row| {
+            change(&mut row["faces"][0]["result"]["abilities"][0]["effects"]);
+        });
+        let failure = lower(r5, &changed).unwrap_err();
+        assert_eq!(failure.path, "account");
+        assert_eq!(failure.reason, format!("account:printed:{suffix}"));
+    };
+    // The draw's two cards cannot prove the other action's printed 2 life.
+    rejects(
+        sign.0,
+        |effects| effects[0]["steps"][1]["amount"]["value"] = json!(3),
+        "count:/effects/0/steps/1",
+    );
+    // The subject of "and loses" still names the announced target.
+    rejects(
+        sign.0,
+        |effects| effects[0]["steps"][1]["who"] = json!({"player": "you"}),
+        "recipient:/effects/0/steps/1",
+    );
+    rejects(
+        SYPHON_R5,
+        |effects| effects[0]["steps"][0]["who"] = json!({"player": "each-player"}),
+        "recipient:/effects/0/steps/0",
+    );
+    rejects(
+        SYPHON_R5,
+        |effects| effects[1]["steps"][0]["amount"]["value"] = json!(2),
+        "count:/effects/1/steps/0",
+    );
+    // A fixed draw cannot erase the printed multiplier. The linked result
+    // must also preserve the card qualification from the same clause.
+    rejects(
+        SYPHON_R5,
+        |effects| {
+            effects[1]["steps"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("forEach");
+        },
+        "count:/effects/1/steps/0",
+    );
+    rejects(
+        VERDICT_R5,
+        |effects| effects[1]["steps"][0]["forEach"]["types"] = json!(["creature"]),
+        "count:/effects/1/steps/0",
+    );
+}
+
+#[test]
 fn each_other_player_is_the_only_filtered_player_the_account_admits() {
     let r5 = accepted_manifest(R5).unwrap();
     // CR 102.2, 806.1, 903.2: each other player discards; every other
@@ -3645,13 +3709,13 @@ fn a_search_joins_only_a_plain_next_sentence_that_moves_its_cards() {
         }),
         "ref:step-result:selection:triggered",
     );
-    // A draw is not the search's move, so the search stands alone.
+    // A substituted draw lacks any printed action in the certified sentence.
     rejects(
         &changed(LOTUSLIGHT_DANCERS, |row| {
             next(row)["steps"][0] = json!({"effect": "draw", "who": {"player": "you"},
                 "amount": {"amount": "fixed", "value": 1}});
         }),
-        "verb:search:found_cards",
+        "account:printed:action:/effects/1/steps/0",
     );
 }
 
