@@ -7,6 +7,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
+use mtg_contracts::mana_spend::{ManaSpendEffect, ManaSpendPermit, ManaUnitRule};
+
 const ALL_COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 
 fn fixed_amount(value: &serde_json::Value) -> Result<Quantity, Failure> {
@@ -416,6 +418,182 @@ pub(crate) fn lower_spend_restriction(
     Err(unsupported("mana", "unsupported spend restriction"))
 }
 
+fn lower_spend_rule(
+    restriction: Option<&ast::ManaSpendingRestriction>,
+    riders: Option<&[ast::ManaSpendingRider]>,
+) -> Result<Option<ManaUnitRule>, Failure> {
+    let permit = match restriction {
+        None if riders.is_none() => return Ok(None),
+        None => vec![
+            ManaSpendPermit::Spell {
+                filter: Pred::default(),
+            },
+            ManaSpendPermit::Activation {
+                source: Pred::default(),
+                battlefield: false,
+            },
+            ManaSpendPermit::Resolution {},
+        ],
+        Some(restriction)
+            if restriction.restriction == ast::ManaSpendingRestrictionRestriction::Only =>
+        {
+            restriction
+                .uses
+                .iter()
+                .map(spend_purchase)
+                .collect::<Result<_, _>>()?
+        }
+        Some(_) => return Err(unsupported("mana", "unsupported spend restriction")),
+    };
+    let on_spend = match riders {
+        None => None,
+        Some([ast::ManaSpendingRider::Effect(rider)])
+            if rider.mana == ast::ManaSpendingRiderEffectMana::That
+                && archived(&rider.effects)
+                    == serde_json::json!([{"steps":[{"effect":"cant",
+                        "what":{"ref":"that","filter":{"cls":"spell"}},
+                        "action":"be-countered"}]}]) =>
+        {
+            let [purchase] = rider.spent_on.as_slice() else {
+                return Err(unsupported("mana", "unsupported spend-time rider"));
+            };
+            let ManaSpendPermit::Spell { filter } = spend_purchase(purchase)? else {
+                return Err(unsupported("mana", "unsupported spend-time rider"));
+            };
+            Some(ManaSpendEffect::CannotBeCountered { spell: filter })
+        }
+        Some(_) => return Err(unsupported("mana", "unsupported spend-time rider")),
+    };
+    let rule = ManaUnitRule::new(permit, on_spend);
+    if !rule.valid_production() {
+        return Err(unsupported("mana", "unsupported spend predicate"));
+    }
+    Ok(Some(rule))
+}
+
+fn spend_purchase(purchase: &ast::ManaSpendingUse) -> Result<ManaSpendPermit, Failure> {
+    use ast::{ManaSpendingUse, ObjectFilterCls};
+    match purchase {
+        ManaSpendingUse::Cast(cast)
+            if cast.from.is_none()
+                && matches!(cast.filter.cls, None | Some(ObjectFilterCls::Spell)) =>
+        {
+            let mut filter = cast.filter.as_ref().clone();
+            filter.cls = None;
+            Ok(ManaSpendPermit::Spell {
+                filter: spend_filter(filter, kir::Context::Spell)?,
+            })
+        }
+        ManaSpendingUse::Activate(activate) if activate.ability_keyword.is_none() => {
+            let Some(source) = activate.source.as_deref() else {
+                return Ok(ManaSpendPermit::Activation {
+                    source: Pred::default(),
+                    battlefield: false,
+                });
+            };
+            let mut source = source.clone();
+            let battlefield = match source.cls.take() {
+                // CR 109.2: a bare type or subtype denotes a permanent.
+                None | Some(ObjectFilterCls::Permanent) => true,
+                // CR 113.7: a source of an ability can be in any zone.
+                Some(ObjectFilterCls::Source) => false,
+                _ => return Err(unsupported("mana", "unsupported spend source class")),
+            };
+            Ok(ManaSpendPermit::Activation {
+                source: spend_filter(source, kir::Context::Activated)?,
+                battlefield,
+            })
+        }
+        _ => Err(unsupported("mana", "unsupported spend purchase")),
+    }
+}
+
+fn spend_filter(mut filter: ast::ObjectFilter, context: kir::Context) -> Result<Pred, Failure> {
+    if filter.cls.is_some() {
+        return Err(unsupported("mana", "class in spend predicate group"));
+    }
+    let chosen_type = filter.chosen_type.take();
+    let all_of = filter.all_of.take();
+    let any_of = filter.any_of.take();
+    let mut pred = crate::operands::lower_filter(&filter, context)?;
+    if let Some(all_of) = all_of {
+        match crate::operands::type_alternatives(&all_of, "spend") {
+            Ok(kinds) => pred.0.push(Atom::AnyType { kinds }),
+            Err(_) if !all_of.is_empty() => {
+                for group in all_of {
+                    let group = spend_filter(group, context)?;
+                    if group.is_empty() {
+                        return Err(unsupported("mana", "empty spend predicate conjunct"));
+                    }
+                    pred.0.extend(group.0);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if let Some(any_of) = any_of {
+        if any_of.len() < 2 {
+            return Err(unsupported("mana", "spend predicate alternatives"));
+        }
+        let alternatives: Vec<_> = any_of
+            .into_iter()
+            .map(|filter| spend_filter(filter, context))
+            .collect::<Result<_, _>>()?;
+        if alternatives.iter().any(Pred::is_empty) {
+            return Err(unsupported("mana", "empty spend predicate alternative"));
+        }
+        pred.0.push(Atom::AnyOf { alternatives });
+    }
+    if let Some(chosen) = chosen_type {
+        if chosen.kind.is_some()
+            || !pred.0.contains(&Atom::Type {
+                kind: CardKind::Creature,
+            })
+        {
+            return Err(unsupported("mana", "unsupported choice in spend predicate"));
+        }
+        pred.0.push(Atom::SourceChosenCreatureType {});
+    }
+    Ok(pred)
+}
+
+#[cfg(test)]
+mod spending_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn lower(uses: serde_json::Value) -> Result<Option<ManaUnitRule>, Failure> {
+        let restriction = typed(&json!({"restriction": "only", "uses": uses}), "restriction")?;
+        lower_spend_rule(Some(&restriction), None)
+    }
+
+    #[test]
+    fn purchase_filters_prove_their_characteristics_and_scope() {
+        let rule = lower(json!([
+            {"use": "cast", "filter": {"cls": "spell", "allOf": [{"anyOf": [
+                {"subtypes": ["Dwarf"]}, {"subtypes": ["Equipment"]}, {"subtypes": ["Saga"]}
+            ]}]}},
+            {"use": "activate", "source": {"types": ["artifact"]}}
+        ]))
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            rule.permit.as_slice(),
+            [
+                ManaSpendPermit::Spell { filter: Pred(atoms) },
+                ManaSpendPermit::Activation { battlefield: true, .. },
+            ] if matches!(atoms.as_slice(), [Atom::AnyOf { alternatives }] if alternatives.len() == 3)
+        ));
+        for uses in [
+            json!([{"use": "activate", "abilityKeyword": "equip"}]),
+            json!([{"use": "cast", "filter": {"status": ["tapped"]}}]),
+            json!([{"use": "cast", "filter": {"cls": "card"}}]),
+        ] {
+            assert!(lower(uses).is_err());
+        }
+    }
+}
+
 pub(crate) fn lower_mana_ability(
     costs: &[SourceCost],
     effects: &[Sentence],
@@ -504,6 +682,11 @@ pub(crate) fn lower_mana_ability(
         added.restriction.as_deref().map(archived).as_ref(),
         added.riders.as_ref().map(archived).as_ref(),
     )?;
+    debug_assert_eq!(
+        lower_spend_rule(added.restriction.as_deref(), added.riders.as_deref())
+            .expect("admitted mana spending has a typed rule"),
+        spend_restriction.map(ManaSpendRestriction::unit_rule),
+    );
     let riders = steps
         .map(|step| {
             if matches!(step, ast::Effect::AddMana(_)) {
