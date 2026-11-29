@@ -152,7 +152,7 @@ pub fn run(
             let mut result = Ok(());
             game.drain_trace(&mut |record| {
                 if let mtg_core::EvidenceRecord::Batch { batch } = &record.record {
-                    stream_losses.extend(batch_losses(batch));
+                    stream_losses.extend(batch.player_losses());
                 }
                 if result.is_ok() {
                     result = sink.record(record);
@@ -379,17 +379,7 @@ fn verify_replay(
     {
         return Err("duplicate or incomplete actual player-loss proof".into());
     }
-    let mut remaining = 4usize;
-    let mut survivor_counts = vec![4];
-    for event in g.trace().diagnostics() {
-        if let mtg_core::Event::PlayersLost { losses } = event {
-            remaining = remaining
-                .checked_sub(losses.len())
-                .ok_or("invalid loss wave count")?;
-            survivor_counts.push(remaining);
-        }
-    }
-    if survivor_counts != e.survivor_counts {
+    if survivor_counts(&g)? != e.survivor_counts {
         return Err("replayed survivor sequence mismatch".into());
     }
     if matches!(e.trace_mode, TraceMode::Detailed | TraceMode::Stream) && loss_facts != e.losses {
@@ -420,16 +410,25 @@ fn verify_terminal_result(game: &Game, e: &Evidence) -> Result<(), String> {
     Ok(())
 }
 fn losses(game: &Game) -> Vec<(PlayerId, mtg_core::PlayerLossReason)> {
-    game.trace().batches().flat_map(batch_losses).collect()
+    game.trace()
+        .batches()
+        .flat_map(mtg_core::CommittedBatch::player_losses)
+        .collect()
 }
 
-fn batch_losses(
-    batch: &mtg_core::CommittedBatch,
-) -> impl Iterator<Item = (PlayerId, mtg_core::PlayerLossReason)> {
-    batch
-        .occurrences
-        .iter()
-        .filter_map(|occurrence| Some((occurrence.actual.player?, occurrence.actual.loss?)))
+fn survivor_counts(game: &Game) -> Result<Vec<usize>, String> {
+    let mut remaining = 4usize;
+    let mut counts = vec![remaining];
+    for batch in game.trace().batches() {
+        let lost = batch.player_losses().count();
+        if lost != 0 {
+            remaining = remaining
+                .checked_sub(lost)
+                .ok_or("invalid loss wave count")?;
+            counts.push(remaining);
+        }
+    }
+    Ok(counts)
 }
 // Only newline-delimited, typed host records are executable. This is a recovery
 // format, never a player-facing observation or a general state import.

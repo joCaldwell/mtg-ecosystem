@@ -416,6 +416,14 @@ impl EventSink for AnalyticsSink<'_> {
                         _ => {}
                     }
                 }
+                let losses = batch.player_losses();
+                self.remaining = self
+                    .remaining
+                    .checked_sub(losses.clone().count())
+                    .ok_or("invalid analytics loss wave")?;
+                for (player, _) in losses {
+                    facts[seat(player)].placement = Some(self.remaining + 1);
+                }
             }
             EvidenceRecord::Event { event } => match event.as_ref() {
                 Event::SpellCast { stack_id } => {
@@ -448,15 +456,6 @@ impl EventSink for AnalyticsSink<'_> {
                         .or_else(|| self.casting.get(target).map(|&(_, card)| card))
                     {
                         self.copied_spells.insert(*copy, card);
-                    }
-                }
-                Event::PlayersLost { losses } => {
-                    self.remaining = self
-                        .remaining
-                        .checked_sub(losses.len())
-                        .ok_or("invalid analytics loss wave")?;
-                    for (player, _) in losses {
-                        facts[seat(*player)].placement = Some(self.remaining + 1);
                     }
                 }
                 _ => {}

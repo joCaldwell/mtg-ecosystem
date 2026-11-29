@@ -2,14 +2,6 @@
 use super::*;
 
 fn retained(game: &Game, config: MatchConfig) -> Evidence {
-    let mut remaining = 4usize;
-    let mut survivor_counts = vec![4];
-    for event in game.trace().diagnostics() {
-        if let mtg_core::Event::PlayersLost { losses } = event {
-            remaining -= losses.len();
-            survivor_counts.push(remaining);
-        }
-    }
     Evidence {
         config,
         policy: Policy::Develop,
@@ -29,7 +21,7 @@ fn retained(game: &Game, config: MatchConfig) -> Evidence {
         turns: game.turn().number,
         final_state_sha256: game.state_digest().unwrap(),
         surviving_seats: game.live_players(),
-        survivor_counts,
+        survivor_counts: survivor_counts(game).unwrap(),
         elapsed_millis: 0,
     }
 }
@@ -112,6 +104,11 @@ fn foundations_stream_delivers_every_record_through_terminal_triggers() {
     );
     assert!(!evidence.losses.is_empty());
     assert_eq!(evidence.losses, losses(&detailed));
+    assert_eq!(
+        evidence.survivor_counts,
+        survivor_counts(&detailed).unwrap()
+    );
+    assert_eq!(verify_replay(&catalog, &evidence).unwrap(), evidence.losses);
     assert!(
         detailed
             .trace()

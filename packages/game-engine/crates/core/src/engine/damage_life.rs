@@ -168,7 +168,6 @@ impl RulesTxn {
     ) -> Vec<PlayerId> {
         self.live_players()
             .into_iter()
-            .filter(|p| self.targetable_player(*p))
             .filter(|p| domain == TargetDomain::AnyPlayer || *p != controller)
             .collect()
     }
@@ -217,7 +216,7 @@ impl RulesTxn {
 
     pub(crate) fn entity_legal(&self, target: TargetEntity) -> Result<bool, String> {
         match target {
-            TargetEntity::Player { player } => Ok(self.targetable_player(player)),
+            TargetEntity::Player { player } => Ok(self.is_live(player)),
             TargetEntity::Object { object } => self.is_permanent_damage_recipient(object),
         }
     }
@@ -225,7 +224,6 @@ impl RulesTxn {
         let mut out: Vec<TargetEntity> = self
             .live_players()
             .into_iter()
-            .filter(|p| self.targetable_player(*p))
             .map(|player| TargetEntity::Player { player })
             .collect();
         if let Ok(entry) = self.top() {

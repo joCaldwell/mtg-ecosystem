@@ -341,7 +341,6 @@ pub trait GameTestkit {
         target: TargetEntity,
     ) -> Result<PlayerTargetEntity, String>;
     fn player_graveyard_card(&self, object: &Object, player: PlayerId) -> bool;
-    fn player_protected(&self, player: PlayerId) -> bool;
     fn preflight_trigger_emission(&mut self, additional: usize) -> Result<(), String>;
     fn prepare_combat_damage(&mut self, damage: Vec<DamageOccurrence>) -> Result<(), String>;
     fn program(&self) -> Result<&SpellProgram, String>;
@@ -409,7 +408,6 @@ pub trait GameTestkit {
     fn step(&mut self) -> Result<(), String>;
     fn target_is_creature(&self, object: ObjectId) -> bool;
     fn targetable_by(&self, object: ObjectId, controller: PlayerId) -> bool;
-    fn targetable_player(&self, player: PlayerId) -> bool;
 
     fn targeting_characteristics<'a>(
         &'a self,
@@ -983,9 +981,6 @@ impl GameTestkit for Game {
     fn player_graveyard_card(&self, object: &Object, player: PlayerId) -> bool {
         RulesTxn::player_graveyard_card(self, object, player)
     }
-    fn player_protected(&self, player: PlayerId) -> bool {
-        RulesTxn::player_protected(self, player)
-    }
     fn preflight_trigger_emission(&mut self, additional: usize) -> Result<(), String> {
         RulesTxn::preflight_trigger_emission(self, additional)
     }
@@ -1112,9 +1107,6 @@ impl GameTestkit for Game {
     }
     fn targetable_by(&self, object: ObjectId, controller: PlayerId) -> bool {
         RulesTxn::targetable_by(self, object, controller).unwrap()
-    }
-    fn targetable_player(&self, player: PlayerId) -> bool {
-        RulesTxn::targetable_player(self, player)
     }
 
     fn targeting_characteristics<'a>(

@@ -190,10 +190,7 @@ impl RulesTxn {
             let present = match spec.domain {
                 TargetDomain::PlayerGraveyardCards { .. } => false,
                 TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
-                    self.live_players()
-                        .into_iter()
-                        .any(|p| self.targetable_player(p))
-                        || legal_object(spec)?
+                    !self.live_players().is_empty() || legal_object(spec)?
                 }
                 domain @ (TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer) => {
                     !self.eligible_players(domain, player).is_empty()

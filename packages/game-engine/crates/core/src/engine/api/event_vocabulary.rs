@@ -423,9 +423,6 @@ pub enum Event {
         stack_id: StackId,
     },
     GameDrawn,
-    PlayersLost {
-        losses: Vec<(PlayerId, PlayerLossReason)>,
-    },
     PlayerDeparted {
         player: PlayerId,
     },
