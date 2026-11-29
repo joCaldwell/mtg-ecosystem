@@ -160,17 +160,14 @@ and the power/toughness slash need a checked field meaning with a bound fact.
 An undischarged field or unconsumed occurrence, such as an omitted qualifier,
 rejects the card with an original byte range.
 
-Whole-card source authorities register in order in
-[`compose/source_authority.rs`](../packages/game-engine/crates/compiler/src/compose/source_authority.rs);
-composition asks the registry before reading any legacy resolution, and two
-families claiming one card is a registration fault. Each family's module
-rustdoc owns its supported and rejected shapes. See
-[player actions](../packages/game-engine/crates/compiler/src/compose/source_action.rs)
-and [grouped library searches](../packages/game-engine/crates/compiler/src/compose/source_search.rs).
-An isolated search block selects its own source authority while sibling
-blocks keep their own proofs. Schema-5 cuts derive every covered run from the
-recorded node and fact citations and record the consumed `printed_sha256` in
-definition provenance; the exact R5 sentence remains only as the R5 proof.
+[Grouped library searches](../packages/game-engine/crates/compiler/src/compose/source_search.rs)
+are the one whole-card source family, and its module rustdoc owns its
+supported and rejected shapes. An isolated search block takes this proof while
+sibling blocks keep the block account. Schema-5 cuts derive every covered run
+from the recorded node and fact citations and record the consumed
+`printed_sha256` in definition provenance; the exact R5 sentence remains only
+as the R5 proof. Player actions such as draw, mill, life and discard lower
+only through the block account and the shared step lowering.
 
 Run the frozen witness and mutation harness against the pinned candidate with
 `MTG_R6_VERIFIER_ROWS` set to its path. Verifier-only mutations rehash their
