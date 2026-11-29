@@ -21,9 +21,9 @@
 //!   do/don't, ..." pair is [`Node::IfPays`] / [`Node::UnlessPays`] over
 //!   the next sentence.
 //!   A controller's optional sacrifice of one creature uses the same route.
-//! * CR 614.15: an "instead" step that changes only the amount of the
+//! * CR 614.15: a typed "instead" step that changes only the amount of the
 //!   original effect is one [`Node::If`] with both branches.
-//! * CR 608.2c: "if"/"unless" is [`Node::If`] over a board condition the
+//! * CR 608.2c: typed "if"/"unless" is [`Node::If`] over a condition the
 //!   continuation evaluates on resolution: counts of permanents a player
 //!   controls (CR 109.5), exact turn history for graveyard casts and
 //!   activations (CR 601.2i, 602.2b), and Boolean combinations.
@@ -61,7 +61,7 @@ struct Wrap {
 enum Kind {
     /// The chooser's printed player path, or the imperative "you".
     Optional { who: Option<String> },
-    /// `path` is the printed sentence; its condition is read on lowering.
+    /// `path` points to the condition in the printed reference account.
     Condition { path: String, unless: bool },
     /// The exact preceding typed payment and its printed reference paths.
     Pays {
@@ -138,6 +138,8 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
             }
             core.insert("steps".into(), Value::Array(steps.clone()));
         }
+        let typed = ast::Sentence::deserialize(sentence)
+            .map_err(|error| unsupported("compose.step", error.to_string()))?;
         // CR 608.2c: where the condition is printed does not change it.
         if let Some(kind) = payment.take() {
             for key in ["condition", "conditionKind"] {
@@ -150,36 +152,23 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
                 depth: 0,
                 kind,
             });
-        } else if fields.contains_key("condition") {
-            let path = format!("/effects/{index}");
-            let kind = if let Ok(typed) = ast::Sentence::deserialize(sentence)
-                && let Some(ast::Condition::Pays(condition)) = typed.condition.map(|c| *c)
-            {
-                match typed.condition_kind {
-                    Some(ast::SentenceConditionKind::Unless) => {}
-                    Some(ast::SentenceConditionKind::If) => return reject("condition:pays"),
-                    None => return reject("condition_kind"),
+        } else if let Some(condition) = typed.condition {
+            let condition_kind = typed
+                .condition_kind
+                .ok_or_else(|| unsupported("compose.control", "condition_kind"))?;
+            let unless = condition_kind == ast::SentenceConditionKind::Unless;
+            let path = format!("/effects/{index}/condition");
+            let kind = match *condition {
+                ast::Condition::Pays(condition) => {
+                    if !unless {
+                        return reject("condition:pays");
+                    }
+                    if condition.multiplier.is_some() {
+                        return reject("payment_shape");
+                    }
+                    Kind::UnlessPays { path, condition }
                 }
-                if condition.multiplier.is_some() {
-                    return reject("payment_shape");
-                }
-                Kind::UnlessPays {
-                    path: format!("{path}/condition"),
-                    condition,
-                }
-            } else {
-                let unless = match fields.get("conditionKind").and_then(Value::as_str) {
-                    Some("if") => false,
-                    Some("unless") => true,
-                    _ => return reject("condition_kind"),
-                };
-                if !matches!(
-                    fields.get("conditionPosition"),
-                    None | Some(Value::String(_))
-                ) {
-                    return reject("condition_position");
-                }
-                Kind::Condition { path, unless }
+                _ => Kind::Condition { path, unless },
             };
             for key in ["condition", "conditionKind", "conditionPosition"] {
                 core.remove(key);
@@ -194,7 +183,7 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
                 depth: 0,
                 kind,
             });
-        } else if fields.contains_key("conditionKind") || fields.contains_key("conditionPosition") {
+        } else if typed.condition_kind.is_some() || typed.condition_position.is_some() {
             return reject("condition_kind");
         }
         sentences.push(Value::Object(core));
@@ -311,32 +300,13 @@ fn peel_step(
         }
         // CR 614.15: select the event before applying either alternative.
         Some("self-replacement") => {
-            if step["original"]["effect"] == "add-mana" {
-                return Err(unsupported(
-                    "compose.mana-replacement",
-                    "conditional production requires a checked mana evaluator",
-                ));
-            }
-            let Some([replacement]) = step["instead"].as_array().map(Vec::as_slice) else {
-                return reject("self_replacement_shape");
-            };
-            let original = &step["original"];
-            // Reuse the original announcement and restrict this row to
-            // replacements that vary only the amount of the same action.
-            let mut equivalent = replacement.clone();
-            let (Some(amount), Some(fields)) = (original.get("amount"), equivalent.as_object_mut())
+            let ast::Effect::SelfReplacement(replacement) = ast::Effect::deserialize(step)
+                .map_err(|_| unsupported("compose.control", "self_replacement_shape"))?
             else {
                 return reject("self_replacement_shape");
             };
-            if fields.insert("amount".into(), amount.clone()).is_none()
-                || step.as_object().map(Map::len) != Some(5)
-                || step["targetPolicy"] != "retain-original"
-                || equivalent != *original
-                || original.get("optional").is_some()
-            {
-                return reject("self_replacement_shape");
-            }
-            steps.extend([original.clone(), replacement.clone()]);
+            let (original, replacement) = instead(*replacement)?;
+            steps.extend([archived(&original), archived(&replacement)]);
             wraps.push(Wrap {
                 sentence,
                 start,
@@ -374,6 +344,60 @@ fn peel_step(
     Ok(())
 }
 
+/// CR 614.15: amount-only alternatives retain the same announcement and
+/// differ only in the amount they apply. The typed comparison includes
+/// every player, source, target and effect qualifier.
+fn instead(replacement: ast::EffectSelfReplacement) -> Result<(ast::Effect, ast::Effect), Failure> {
+    let ast::EffectSelfReplacementOriginal::Effect(original) = *replacement.original else {
+        return reject("self_replacement_shape");
+    };
+    if matches!(original.as_ref(), ast::Effect::AddMana(_)) {
+        return Err(unsupported(
+            "compose.mana-replacement",
+            "conditional production requires a checked mana evaluator",
+        ));
+    }
+    let ast::EffectSelfReplacement {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        original: _,
+        condition: _,
+        instead,
+        target_policy: ast::EffectSelfReplacementTargetPolicy::RetainOriginal,
+        replacement_choice: None,
+        ability_word: None,
+    } = replacement
+    else {
+        return reject("self_replacement_shape");
+    };
+    let ast::EffectSelfReplacementInstead::Array(alternatives) = *instead else {
+        return reject("self_replacement_shape");
+    };
+    let Ok([alternative]) = <[ast::Effect; 1]>::try_from(alternatives) else {
+        return reject("self_replacement_shape");
+    };
+    let mut equivalent = alternative.clone();
+    use ast::Effect as E;
+    let (optional, amount, other) = match (original.as_ref(), &mut equivalent) {
+        (E::Damage(a), E::Damage(b)) => (a.optional, &a.amount, &mut b.amount),
+        (E::Draw(a), E::Draw(b)) => (a.optional, &a.amount, &mut b.amount),
+        (E::Mill(a), E::Mill(b)) => (a.optional, &a.amount, &mut b.amount),
+        (E::Variant99(a), E::Variant99(b)) => (a.optional, &a.amount, &mut b.amount),
+        (E::Variant111(a), E::Variant111(b)) => (a.optional, &a.amount, &mut b.amount),
+        _ => return reject("self_replacement_shape"),
+    };
+    *other = amount.clone();
+    if optional.is_some() || equivalent != *original {
+        return reject("self_replacement_shape");
+    }
+    Ok((*original, alternative))
+}
+
 /// What lowering a block's peeled control needs from its block.
 pub(super) struct Site<'a> {
     pub resolution: &'a resolution::Resolution,
@@ -390,10 +414,15 @@ impl Site<'_> {
             .ok_or_else(|| unsupported("compose.control", "unbound_player"))
     }
 
-    fn sentence(&self, path: &str) -> Result<&Value, Failure> {
-        self.printed
+    /// Read the original operand at its certified reference path. The core
+    /// steps may have canonicalized source references before peeling.
+    fn printed_condition(&self, path: &str) -> Result<ast::Condition, Failure> {
+        let printed = self
+            .printed
             .pointer(path)
-            .ok_or_else(|| invalid("compose.control", "missing sentence"))
+            .ok_or_else(|| invalid("compose.control", "missing condition"))?;
+        ast::Condition::deserialize(printed)
+            .map_err(|_| unsupported("compose.control", "condition_shape"))
     }
 
     fn node(
@@ -414,7 +443,7 @@ impl Site<'_> {
                 return reject("self_replacement_instructions");
             }
             return Ok(Node::If {
-                condition: self.condition(path, self.sentence(path)?)?,
+                condition: self.condition(path, &self.printed_condition(path)?)?,
                 then: Box::new(replacement),
                 otherwise: Some(Box::new(original)),
             });
@@ -505,22 +534,16 @@ impl Site<'_> {
                 node,
             },
             Kind::Condition { path, unless } => {
-                let sentence = self.sentence(path)?;
-                let condition = &sentence["condition"];
-                let condition = if condition["condition"] == "count"
-                    && condition
-                        .as_object()
-                        .is_some_and(|fields| fields.len() == 3)
-                {
-                    let filter = typed::<ast::ObjectFilter>(&condition["of"], "condition")?;
-                    let Some((family, filter)) = crate::rules::card_result::card_result(&filter)?
+                let printed = self.printed_condition(path)?;
+                let condition = if let ast::Condition::Count(count) = &printed {
+                    let Some((family, filter)) = crate::rules::card_result::card_result(&count.of)?
                     else {
                         return reject("count_condition");
                     };
                     let producer = crate::rules::card_result::producer(siblings, family)?;
                     let step = u32::try_from(producer)
                         .map_err(|_| invalid("compose.control", "step index overflow"))?;
-                    let (cmp, value) = comparison(&condition["comparison"])?;
+                    let (cmp, value) = compare_fixed(&count.comparison)?;
                     *uses_result = true;
                     Cond::Compare {
                         left: kir::Amount::Count {
@@ -534,7 +557,7 @@ impl Site<'_> {
                         right: kir::Amount::Fixed { value },
                     }
                 } else {
-                    self.condition(&format!("{path}/condition"), condition)?
+                    self.condition(path, &printed)?
                 };
                 Node::If {
                     condition: if *unless {
@@ -595,90 +618,101 @@ impl Site<'_> {
     }
 
     /// CR 608.2c, 109.5: a board condition the continuation reads.
-    fn condition(&self, path: &str, condition: &Value) -> Result<Cond, Failure> {
-        let fields = condition.as_object().map(Map::len).unwrap_or(0);
-        match condition["condition"].as_str() {
-            Some("not") if fields == 2 => Ok(Cond::Not {
-                condition: Box::new(self.condition(&format!("{path}/of"), &condition["of"])?),
+    fn condition(&self, path: &str, condition: &ast::Condition) -> Result<Cond, Failure> {
+        use ast::Condition as C;
+        match condition {
+            C::Not(clause) => Ok(Cond::Not {
+                condition: Box::new(self.condition(&format!("{path}/of"), &clause.of)?),
             }),
-            Some("all-of") if fields == 2 => {
-                let parts = condition["conditions"]
-                    .as_array()
-                    .filter(|parts| parts.len() >= 2)
-                    .ok_or_else(|| unsupported("compose.control", "all_of_shape"))?;
-                Ok(Cond::All {
-                    conditions: parts
-                        .iter()
-                        .enumerate()
-                        .map(|(i, part)| self.condition(&format!("{path}/conditions/{i}"), part))
-                        .collect::<Result<_, _>>()?,
-                })
-            }
-            Some("any-of") if fields == 2 => {
-                let parts = condition["conditions"]
-                    .as_array()
-                    .filter(|parts| parts.len() >= 2)
-                    .ok_or_else(|| unsupported("compose.control", "any_of_shape"))?;
-                Ok(Cond::Not {
-                    condition: Box::new(Cond::All {
-                        conditions: parts
-                            .iter()
-                            .enumerate()
-                            .map(|(i, part)| {
-                                Ok(Cond::Not {
-                                    condition: Box::new(
-                                        self.condition(&format!("{path}/conditions/{i}"), part)?,
-                                    ),
-                                })
-                            })
-                            .collect::<Result<_, Failure>>()?,
-                    }),
-                })
-            }
-            Some("cast-count" | "player-action-history")
-                if fields
-                    == (if condition["condition"] == "cast-count" {
-                        6
-                    } else {
-                        5
+            C::Conditions(clause) => {
+                let any = clause.condition == ast::ConditionConditionsCondition::AnyOf;
+                if clause.conditions.len() < 2 {
+                    return reject(if any { "any_of_shape" } else { "all_of_shape" });
+                }
+                let conditions = clause
+                    .conditions
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| {
+                        let condition = self.condition(&format!("{path}/conditions/{i}"), item)?;
+                        Ok(if any {
+                            Cond::Not {
+                                condition: Box::new(condition),
+                            }
+                        } else {
+                            condition
+                        })
                     })
-                    && condition["during"] == "this-turn"
-                    && condition["who"] == serde_json::json!({"player":"you"})
+                    .collect::<Result<_, Failure>>()?;
+                let all = Cond::All { conditions };
+                Ok(if any {
+                    Cond::Not {
+                        condition: Box::new(all),
+                    }
+                } else {
+                    all
+                })
+            }
+            C::CastCount(clause)
+                if matches!(
+                    clause.who.as_ref(),
+                    ast::AmountPlayerActionCountWho::PlayerRef(player)
+                        if matches!(player.as_ref(), ast::PlayerRef::You(_))
+                ) && clause.during == ast::ConditionCastCountDuring::ThisTurn
                     && self.player(&format!("{path}/who"))?.is_you() =>
             {
-                let graveyard = serde_json::json!({"zone":"graveyard","owner":"any"});
-                let fact = match condition["condition"].as_str() {
-                    Some("cast-count")
-                        if condition["what"] == serde_json::json!({"cls":"spell"})
-                            && condition["from"] == graveyard =>
-                    {
-                        kir::TurnFact::SpellsCastFromGraveyard
-                    }
-                    Some("player-action-history")
-                        if condition["action"]
-                            == serde_json::json!({
-                                "action":"activate",
-                                "what":{"cls":"ability","abilitySource":{
-                                    "ref":"filter","filter":{"cls":"card","zone":graveyard},
-                                    "count":{"amount":"fixed","value":1}
-                                }}
-                            }) =>
-                    {
-                        kir::TurnFact::AbilitiesActivatedFromGraveyard
-                    }
-                    _ => return reject("graveyard_history_shape"),
+                if clause.what.cls != Some(ast::ObjectFilterCls::Spell)
+                    || present_fields(&clause.what) != ["cls"]
+                    || !any_graveyard(clause.from.as_deref())
+                {
+                    return reject("graveyard_history_shape");
+                }
+                let (cmp, value) = compare_fixed(&clause.comparison)?;
+                Ok(Cond::TurnHistory {
+                    fact: kir::TurnFact::SpellsCastFromGraveyard,
+                    cmp,
+                    value,
+                })
+            }
+            C::PlayerActionHistory(clause)
+                if matches!(clause.who.as_ref(), ast::PlayerRef::You(_))
+                    && clause.during == ast::ConditionLifeChangeDuring::ThisTurn
+                    && self.player(&format!("{path}/who"))?.is_you() =>
+            {
+                let ast::PlayerHistoryAction::Activate(action) = clause.action.as_ref() else {
+                    return reject("graveyard_history_shape");
                 };
-                let (cmp, value) = comparison(&condition["comparison"])?;
-                Ok(Cond::TurnHistory { fact, cmp, value })
+                let Some(source) = action.what.ability_source.as_deref().and_then(one_object)
+                else {
+                    return reject("graveyard_history_shape");
+                };
+                if action.what.cls != Some(ast::ObjectFilterCls::Ability)
+                    || present_fields(&action.what) != ["cls", "ability_source"]
+                    || source.cls != Some(ast::ObjectFilterCls::Card)
+                    || present_fields(source) != ["cls", "zone"]
+                    || !any_graveyard(source.zone.as_deref())
+                {
+                    return reject("graveyard_history_shape");
+                }
+                let (cmp, value) = compare_fixed(&clause.comparison)?;
+                Ok(Cond::TurnHistory {
+                    fact: kir::TurnFact::AbilitiesActivatedFromGraveyard,
+                    cmp,
+                    value,
+                })
             }
             // CR 608.2h: "if it was a creature card" reads the announced
             // graveyard incarnation, even after the preceding exile.
-            Some("is-filter")
-                if *condition
-                    == serde_json::json!({
-                        "condition":"is-filter", "time":"previous", "what":{"ref":"it"},
-                        "filter":{"types":["creature"],"cls":"card"}
-                    }) =>
+            C::IsFilter(clause)
+                if clause.time.is_some()
+                    && matches!(clause.what.as_ref(), ast::ObjectRef::It(_))
+                    && clause.filter.cls == Some(ast::ObjectFilterCls::Card)
+                    && clause
+                        .filter
+                        .types
+                        .as_deref()
+                        .is_some_and(|types| types == ["creature"])
+                    && present_fields(&clause.filter) == ["types", "cls"] =>
             {
                 let slot = self
                     .resolution
@@ -691,23 +725,16 @@ impl Site<'_> {
                     }]),
                 })
             }
-            // "If you control a [filter]": at least one such permanent.
-            Some("control") if fields == 3 => {
-                let what = &condition["what"];
-                if what.as_object().map(Map::len) != Some(3)
-                    || what["ref"] != "filter"
-                    || what["count"] != serde_json::json!({"amount": "fixed", "value": 1})
-                {
-                    return reject("control_shape");
-                }
+            C::Control(clause) if clause.time.is_none() && clause.as_of.is_none() => {
+                let filter = one_object(&clause.what)
+                    .ok_or_else(|| unsupported("compose.control", "control_shape"))?;
                 Ok(Cond::Exists {
-                    set: self.controlled(&format!("{path}/who"), &what["filter"])?,
+                    set: self.controlled(&format!("{path}/who"), filter)?,
                 })
             }
-            // "If you control N or more [filter]".
-            Some("control-count") if fields == 4 => {
-                let set = self.controlled(&format!("{path}/who"), &condition["of"])?;
-                let (cmp, value) = comparison(&condition["comparison"])?;
+            C::ControlCount(clause) => {
+                let set = self.controlled(&format!("{path}/who"), &clause.of)?;
+                let (cmp, value) = compare_fixed(&clause.comparison)?;
                 Ok(Cond::Compare {
                     left: kir::Amount::Count { set },
                     cmp,
@@ -716,43 +743,68 @@ impl Site<'_> {
             }
             // CR 702.33d: "if this spell was kicked" reads the spell's own
             // declared kicker cost.
-            Some("kicked")
-                if fields == 3
-                    && self.context == Context::Spell
-                    && condition["what"] == serde_json::json!({"ref": "this", "noun": "spell"})
-                    && condition["comparison"]
-                        == serde_json::json!({"op": "ge", "value": {"amount": "fixed", "value": 1}}) =>
+            C::Kicked(clause)
+                if self.context == Context::Spell
+                    && clause.kicker_cost.is_none()
+                    && matches!(clause.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell")
+                    && clause.comparison.op == ast::ComparisonOp::Ge
+                    && is_one(&clause.comparison.value) =>
             {
                 Ok(Cond::CostPaid {
                     identity: super::keywords::KICKER.into(),
                 })
             }
-            _ if matches!(
-                ast::Condition::deserialize(condition),
-                Ok(ast::Condition::YouDo(_) | ast::Condition::YouDont(_))
-            ) =>
-            {
-                reject("you_do")
-            }
-            Some(other) => Err(unsupported("compose.control", format!("condition:{other}"))),
-            None => reject("condition_shape"),
+            C::YouDo(_) | C::YouDont(_) => reject("you_do"),
+            other => Err(unsupported(
+                "compose.control",
+                format!("condition:{}", variant(other)),
+            )),
         }
     }
 
     /// The permanents the player at `who` controls matching `filter`.
-    fn controlled(&self, who: &str, filter: &Value) -> Result<SetExpr, Failure> {
+    fn controlled(&self, who: &str, filter: &ast::ObjectFilter) -> Result<SetExpr, Failure> {
         let player = self.player(who)?;
         if !player.is_you() {
             return reject("controller");
         }
-        if filter.get("control").is_some() || filter.get("zone").is_some() {
+        if filter.control.is_some() || filter.zone.is_some() {
             return reject("control_filter");
         }
-        let filter: ast::ObjectFilter = typed(filter, "filter")?;
-        let mut pred = lower_filter(&filter, self.context)?;
+        let mut pred = lower_filter(filter, self.context)?;
         pred.0.push(kir::Atom::ControlledBy { player });
         Ok(SetExpr::battlefield(pred))
     }
+}
+
+fn is_one(amount: &ast::Amount) -> bool {
+    matches!(amount, ast::Amount::Fixed(one) if one.value == 1)
+}
+
+fn one_object(reference: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
+    let ast::ObjectRef::Filter(filter) = reference else {
+        return None;
+    };
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to: None,
+        group_constraints: None,
+        random: None,
+    } = filter.as_ref()
+    else {
+        return None;
+    };
+    is_one(count).then_some(filter)
+}
+
+fn any_graveyard(zone: Option<&ast::ZoneRef>) -> bool {
+    matches!(zone, Some(ast::ZoneRef {
+        zone: ast::Zone::Graveyard,
+        owner: Some(owner),
+        position: None,
+        depth: None,
+    }) if matches!(owner.as_ref(), ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any))
 }
 
 /// CR 608.2d, 701.26a: the verbs an optional choice may wrap. A player
@@ -891,26 +943,31 @@ fn payment(costs: &[ast::Cost]) -> Result<Payment, Failure> {
 /// A fixed comparison: `ge`, `le` and `eq` directly, `gt`/`lt` as their
 /// inclusive integer neighbour.
 pub(super) fn comparison(comparison: &Value) -> Result<(Cmp, Quantity), Failure> {
-    let value = &comparison["value"];
-    let fixed = (comparison.as_object().map(Map::len) == Some(2)
-        && value.as_object().map(Map::len) == Some(2)
-        && value["amount"] == "fixed")
-        .then(|| value["value"].as_i64())
-        .flatten()
-        .filter(|n| *n >= 0)
-        .ok_or_else(|| unsupported("compose.control", "comparison_shape"))?;
-    let (cmp, n) = match comparison["op"].as_str() {
-        Some("ge") => (Cmp::AtLeast, fixed),
-        Some("gt") => (
+    let comparison = ast::Comparison::deserialize(comparison)
+        .map_err(|_| unsupported("compose.control", "comparison_shape"))?;
+    compare_fixed(&comparison)
+}
+
+fn compare_fixed(comparison: &ast::Comparison) -> Result<(Cmp, Quantity), Failure> {
+    let ast::Amount::Fixed(fixed) = comparison.value.as_ref() else {
+        return reject("comparison_shape");
+    };
+    let fixed = fixed.value;
+    if fixed < 0 {
+        return reject("comparison_shape");
+    }
+    let (cmp, n) = match comparison.op {
+        ast::ComparisonOp::Ge => (Cmp::AtLeast, fixed),
+        ast::ComparisonOp::Gt => (
             Cmp::AtLeast,
             fixed
                 .checked_add(1)
                 .ok_or_else(|| unsupported("compose.control", "comparison_range"))?,
         ),
-        Some("le") => (Cmp::AtMost, fixed),
-        Some("lt") if fixed > 0 => (Cmp::AtMost, fixed - 1),
-        Some("eq") => (Cmp::Exactly, fixed),
-        _ => return reject("comparison_op"),
+        ast::ComparisonOp::Le => (Cmp::AtMost, fixed),
+        ast::ComparisonOp::Lt if fixed > 0 => (Cmp::AtMost, fixed - 1),
+        ast::ComparisonOp::Eq => (Cmp::Exactly, fixed),
+        ast::ComparisonOp::Lt => return reject("comparison_op"),
     };
     Ok((cmp, Quantity::from(n)))
 }
@@ -1168,6 +1225,37 @@ mod tests {
             (failure.path.as_str(), failure.reason.as_str()),
             ("compose.control", "payment_shape")
         );
+    }
+
+    #[test]
+    fn self_replacement_changes_only_the_amount_of_the_same_action() {
+        let mut step = json!({
+            "effect": "self-replacement",
+            "original": {
+                "effect": "draw", "who": {"player": "you"},
+                "amount": {"amount": "fixed", "value": 2}
+            },
+            "instead": [{
+                "effect": "draw", "who": {"player": "you"},
+                "amount": {"amount": "fixed", "value": 3}
+            }],
+            "condition": {
+                "condition": "kicked", "what": {"ref": "this", "noun": "spell"},
+                "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 1}}
+            },
+            "targetPolicy": "retain-original"
+        });
+        let peel_one = |step: &Value| peel(&[json!({"steps": [step]})]);
+        let peeled = peel_one(&step).unwrap();
+        assert!(matches!(peeled.wraps.as_slice(), [wrap]
+            if (wrap.start, wrap.end) == (0, 2)
+            && matches!(&wrap.kind, Kind::Instead { path }
+                if path == "/effects/0/steps/0/condition")));
+        step["instead"][0]["who"] = json!({"player": "each-opponent"});
+        let Err(failure) = peel_one(&step) else {
+            panic!("a replacement with a different player was admitted");
+        };
+        assert_eq!(failure.reason, "self_replacement_shape");
     }
 
     #[test]

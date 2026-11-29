@@ -460,7 +460,9 @@ fn thirst_for_knowledge_offers_artifact_or_two_unrestricted_discards() {
 
 #[test]
 fn dega_sanctuary_replaces_the_original_life_gain() {
-    for both_colors in [true, false] {
+    // CR 608.2c, 614.15: the outer if requires one controlled color. The
+    // replacement requires both controlled colors and applies once.
+    for (black, red, gain) in [(false, false, 0), (true, false, 2), (true, true, 4)] {
         let mut board = Board::new(
             FixtureCatalog::Witness.get().clone(),
             "dega-sanctuary-upkeep",
@@ -469,8 +471,11 @@ fn dega_sanctuary_replaces_the_original_life_gain() {
         .life(PlayerId(0), LIFE.into())
         .step(TurnStep::Untap)
         .permanent_or_hand("Dega Sanctuary", 0, 0, false)
-        .permanent_or_hand("Royal Assassin", 0, 0, false);
-        if both_colors {
+        .permanent_or_hand("Kamahl, Pit Fighter", 1, 1, false);
+        if black {
+            board = board.permanent_or_hand("Royal Assassin", 0, 0, false);
+        }
+        if red {
             board = board.permanent_or_hand("Kamahl, Pit Fighter", 0, 0, false);
         }
         let mut g = Game::new(board.libraries("Forest", 4).prepare());
@@ -484,10 +489,59 @@ fn dega_sanctuary_replaces_the_original_life_gain() {
             Driver::pass(&mut g);
         }
         assert_eq!(g.state.rules.turn.step, TurnStep::Upkeep);
-        assert_eq!(g.state.rules.stack.len(), 1);
+        assert_eq!(g.state.rules.stack.len(), usize::from(black));
+        assert_recoverable((&g).into());
         settle(&mut g);
-        assert_eq!(life(&g, 0), (LIFE + if both_colors { 4 } else { 2 }).into());
-        checked(&g);
+        assert_eq!(life(&g, 0), (LIFE + gain).into());
+        assert_recoverable((&g).into());
+    }
+}
+
+/// CR 702.33d, 614.15, 121.2: the announced kicker selects one draw amount.
+#[test]
+fn field_research_draws_only_the_selected_amount() {
+    const FIELD_RESEARCH: &str =
+        include_str!("../../../../../tests/fixtures/bb377cf8-29ee-489e-86a9-93f4dc2ae02e.json");
+    let mtg_compiler::CompileResult::Lowered { definition } =
+        mtg_witness::compile(mtg_witness::R5_MANIFEST, FIELD_RESEARCH)
+    else {
+        panic!("frozen Field Research failed to compile");
+    };
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog.definitions.push(*definition);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    for kicked in [false, true] {
+        let mut board = Board::new(catalog.clone(), "field-research-kicker")
+            .step(TurnStep::PrecombatMain)
+            .seats(2)
+            .permanent_or_hand("Field Research", 0, 0, true);
+        for land in ["Island", "Forest", "Forest", "Island", "Forest", "Forest"] {
+            board = board.permanent_or_hand(land, 0, 0, false);
+        }
+        let mut g = Game::new(board.libraries("Forest", 5).prepare());
+        Driver::cast(&mut g, CardId(0));
+        let cost = next_choice(&mut g);
+        assert_eq!(
+            (cost.player, cost.reason),
+            (PlayerId(0), Reason::AdditionalCosts)
+        );
+        let picks = if kicked { vec![0] } else { vec![] };
+        g.respond(cost.player, cost.id, Answer::Pick { picks: vec![picks] })
+            .unwrap();
+        Driver::pay(
+            &mut g,
+            if kicked {
+                &[1, 2, 3, 4, 5, 6]
+            } else {
+                &[1, 2, 3]
+            },
+        );
+        assert_recoverable((&g).into());
+        settle(&mut g);
+        assert_eq!(hand(&g, 0), if kicked { 3 } else { 2 });
+        assert_recoverable((&g).into());
     }
 }
 
