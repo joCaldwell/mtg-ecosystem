@@ -176,10 +176,11 @@ fn krenko_counts_goblins_as_the_ability_resolves() {
         let mut g = game(
             board(&[KRENKO_MOB_BOSS, GOBLIN_PIKER])
                 .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Krenko, Mob Boss", 0, 0, false)
+                .permanent_or_hand("Krenko, Mob Boss", 1, 0, false)
                 .permanent_or_hand("Goblin Piker", 0, 0, false)
                 .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Soul's Attendant", 0, 0, false),
+                .permanent_or_hand("Soul's Attendant", 0, 0, false)
+                .commander(CardId(1)),
         );
         assert!(crate::has_verb(
             g.copiable_definition(Driver::object(&g, 1)).unwrap(),
@@ -224,6 +225,14 @@ fn krenko_counts_goblins_as_the_ability_resolves() {
         assert_eq!(triggered, expected, "one trigger per token");
         let goblins = tokens(&g, P0, "Goblin Token");
         assert_eq!(goblins.len(), expected, "respond {respond}");
+        // CR 111.2, 903.3: the borrowed commander's controller creates
+        // and owns the tokens. Commander designation stays with the card.
+        assert_eq!(g.state.rules.cards[&krenko.card].owner, P1);
+        assert!(g.commander_ledger().history(krenko.card).is_some());
+        for goblin in &goblins {
+            assert_eq!(g.state.rules.cards[&goblin.id.card].owner, P0);
+            assert!(g.commander_ledger().history(goblin.id.card).is_none());
+        }
         let created = g
             .trace
             .records

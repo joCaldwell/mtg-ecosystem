@@ -474,6 +474,15 @@ def dead_status_proposal_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def split_token_creation_route(sources):
+    """Count separate proposal variants for recipe tokens and token copies."""
+    pattern = re.compile(r'\b(?:CreateCreatureTokens|CreatePredefinedTokens|CreateTokenCopy)\b')
+    sites = {f'{name}:{code.count(chr(10), 0, match.start()) + 1}'
+             for name, code in sources.items() if name.startswith('core/src/')
+             for match in pattern.finditer(code)}
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def dead_instruction_contracts(sources):
     operands = {'ActionRecipient', 'CascadeThreshold', 'CounterRecipient', 'EffectRecipient',
                 'LibraryRemainder', 'LifeRecipient', 'ManaResolutionQuantity', 'PlayWindow',
@@ -632,6 +641,7 @@ def guardrails(crates):
         'split_destruction_route': split_destruction_route(sources),
         'compiler_source_action_sites': compiler_source_action_sites(sources),
         'dead_status_proposal_sites': dead_status_proposal_sites(sources),
+        'split_token_creation_route': split_token_creation_route(sources),
         'dead_instruction_contracts': dead_instruction_contracts(sources),
         'dead_effect_carriers': {
             'count': effect_carriers['count'] + visible_carriers['count'],
