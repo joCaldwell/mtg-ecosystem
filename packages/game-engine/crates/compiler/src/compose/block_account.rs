@@ -163,6 +163,9 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<Vec<Val
             Ok(spans) => spans,
             Err(decline) => return Ok(Err(decline)),
         };
+        if let Err(decline) = printed_symbols(value, &line.text, &spans) {
+            return Ok(Err(decline));
+        }
         if let ast::Ability::Keywords(block) = typed
             && !printed_keywords::proved(block, &line.text)?
         {
@@ -2618,6 +2621,175 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
         })
         .collect();
     Ok(json!({"certificate": {"bytes": text.len(), "segments": segments}}))
+}
+
+/// CR 107.4, 107.5, 107.6, 107.14: the symbols a block prints, proved
+/// clause by clause against the AST fields its span certificate assigns
+/// to that clause.
+///
+/// | Printed | AST reading |
+/// | --- | --- |
+/// | a mana symbol (`{2}`, `{G}`, `{C}`, `{S}`, `{X}`, hybrid `{W/B}`, `{2/U}`, Phyrexian `{U/P}`) | one entry of a `symbols` array, spelled as printed |
+/// | `{T}` | a `tap-self` cost |
+/// | `{E}` | one unit of a fixed `get-counters` energy count |
+/// | "two" … "ten" before a symbol | that many of it ("Add six {G}") |
+///
+/// An "… instead" sentence folded onto a self-replacement step prints its
+/// condition and replacement; the sentence before it prints the original
+/// (CR 614.1a, 614.6).
+///
+/// A clause's printed symbols, quoted abilities included, must equal the
+/// symbols its fields read, excluding fields another clause owns. A symbol
+/// with no reading (`{Q}`, whose cost is outside the vocabulary, a `{P}`
+/// mode cost, `{TK}`, an X count of `{E}`) or a
+/// read symbol the clause does not print declines the block.
+fn printed_symbols(ability: &Value, text: &str, spans: &Value) -> Proof<()> {
+    static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:\b(two|three|four|five|six|seven|eight|nine|ten) )?\{([^{}]+)\}").unwrap()
+    });
+    const WORDS: [&str; 9] = [
+        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    ];
+    let Some(Value::Array(segments)) = spans.pointer("/certificate/segments") else {
+        return Err(no("symbols:spans"));
+    };
+    let owned: Vec<(usize, usize, Vec<String>)> = segments
+        .iter()
+        .filter_map(|segment| {
+            let fields = segment.get("fields")?.as_array()?;
+            let fields = fields
+                .iter()
+                .map(|f| f.as_str().map(str::to_owned))
+                .collect::<Option<_>>()?;
+            Some((
+                segment["start"].as_u64()? as usize,
+                segment["end"].as_u64()? as usize,
+                fields,
+            ))
+        })
+        .collect();
+    let mut groups: Vec<(&[String], BTreeMap<String, u64>)> = vec![];
+    for (_, _, fields) in &owned {
+        if !groups.iter().any(|(g, _)| *g == fields.as_slice()) {
+            groups.push((fields, BTreeMap::new()));
+        }
+    }
+    for token in TOKEN.captures_iter(text) {
+        let at = token.get(2).map_or(0, |m| m.start());
+        let Some((_, _, fields)) = owned.iter().find(|(a, b, _)| *a <= at && at < *b) else {
+            return Err(no("symbols:outside-clause"));
+        };
+        let count = token
+            .get(1)
+            .and_then(|w| WORDS.iter().position(|n| *n == w.as_str()))
+            .map_or(1, |i| i as u64 + 2);
+        let (_, printed) = groups
+            .iter_mut()
+            .find(|(g, _)| *g == fields.as_slice())
+            .unwrap();
+        *printed.entry(format!("{{{}}}", &token[2])).or_default() += count;
+    }
+    let pointers: Vec<&str> = owned
+        .iter()
+        .flat_map(|(_, _, f)| f)
+        .map(String::as_str)
+        .collect();
+    for (fields, printed) in &groups {
+        let mut read = BTreeMap::new();
+        for field in fields.iter() {
+            let node = ability.pointer(field).ok_or_else(|| no("symbols:field"))?;
+            let others: Vec<&str> = pointers
+                .iter()
+                .copied()
+                .filter(|p| {
+                    p.len() > field.len()
+                        && p.starts_with(field.as_str())
+                        && p[field.len()..].starts_with('/')
+                })
+                .collect();
+            if node.get("effect").and_then(Value::as_str) == Some("self-replacement") {
+                // CR 614.1a, 614.6: the "… instead" sentence prints the
+                // replacement; the sentence before it prints the original.
+                for part in ["condition", "instead"] {
+                    if let Some(part_node) = node.get(part) {
+                        read_symbols(part_node, &format!("{field}/{part}"), &others, &mut read)?;
+                    }
+                }
+            } else {
+                read_symbols(node, field, &others, &mut read)?;
+            }
+        }
+        if read != *printed {
+            let unread = printed
+                .iter()
+                .any(|(s, n)| read.get(s).is_none_or(|r| r < n));
+            return Err(no(if unread {
+                "symbols:unread"
+            } else {
+                "symbols:unprinted"
+            }));
+        }
+    }
+    Ok(())
+}
+
+/// The printed symbols `node` reads, skipping the subtrees at `others`.
+fn read_symbols(
+    node: &Value,
+    path: &str,
+    others: &[&str],
+    out: &mut BTreeMap<String, u64>,
+) -> Proof<()> {
+    if others.contains(&path) {
+        // A folded self-replacement leaves its original to this clause.
+        return match (
+            node.get("effect").and_then(Value::as_str),
+            node.get("original"),
+        ) {
+            (Some("self-replacement"), Some(original)) => {
+                read_symbols(original, &format!("{path}/original"), others, out)
+            }
+            _ => Ok(()),
+        };
+    }
+    match node {
+        Value::Object(fields) => {
+            if fields.get("cost").and_then(Value::as_str) == Some("tap-self") {
+                *out.entry("{T}".into()).or_default() += 1;
+            }
+            if fields.get("effect").and_then(Value::as_str) == Some("get-counters")
+                && node.pointer("/counter/type").and_then(Value::as_str) == Some("energy")
+            {
+                let count = (node.pointer("/count/amount").and_then(Value::as_str)
+                    == Some("fixed"))
+                .then(|| node.pointer("/count/value").and_then(Value::as_u64))
+                .flatten()
+                .ok_or_else(|| no("symbols:energy-count"))?;
+                *out.entry("{E}".into()).or_default() += count;
+            }
+            for (key, value) in fields {
+                let path = format!("{path}/{}", esc(key));
+                if key == "symbols" {
+                    let Value::Array(symbols) = value else {
+                        return Err(no("symbols:shape"));
+                    };
+                    for symbol in symbols {
+                        let symbol = symbol.as_str().ok_or_else(|| no("symbols:shape"))?;
+                        *out.entry(format!("{{{symbol}}}")).or_default() += 1;
+                    }
+                } else {
+                    read_symbols(value, &path, others, out)?;
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                read_symbols(item, &format!("{path}/{i}"), others, out)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Every field name a claimed block may carry.
