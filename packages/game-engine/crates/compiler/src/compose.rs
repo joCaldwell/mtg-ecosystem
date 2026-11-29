@@ -174,11 +174,10 @@ struct LoyaltyCost {
     amount: serde_json::Value,
 }
 
-/// One printed sentence: either the shared typed mirror or step-table rows.
+/// Typed sentences and the whole-block shapes that need their own proofs.
 #[derive(Clone)]
 enum Part {
     Typed(Sentence),
-    Table(Vec<serde_json::Value>),
     Revealed(Vec<serde_json::Value>),
     Reflexive(ManaCost, serde_json::Value),
     Departure(SpellProgram),
@@ -216,9 +215,7 @@ fn quoted_ability(
         .into_iter()
         .map(|p| match p {
             Part::Typed(s) => Ok(s),
-            Part::Table(_) | Part::Revealed(_) | Part::Reflexive(..) | Part::Departure(_) => {
-                Err(quoted())
-            }
+            Part::Revealed(_) | Part::Reflexive(..) | Part::Departure(_) => Err(quoted()),
         })
         .collect::<Result<_, _>>()?;
     let mana =
@@ -232,21 +229,7 @@ fn parts(effects: &[serde_json::Value]) -> Result<Vec<Part>, Failure> {
     }
     effects
         .iter()
-        .map(|sentence| {
-            // A table sentence carries nothing but its steps: no condition,
-            // no bindings, and every step claimed by a row.
-            if let Some(object) = sentence.as_object()
-                && object.len() == 1
-                && let Some(steps) = object.get("steps").and_then(|s| s.as_array())
-                && !steps.is_empty()
-                && steps
-                    .iter()
-                    .all(|step| steps::claims(step) || resolution_triggers::is_delayed(step))
-            {
-                return Ok(Part::Table(steps.clone()));
-            }
-            decode_sentence(sentence).map(Part::Typed)
-        })
+        .map(|sentence| decode_sentence(sentence).map(Part::Typed))
         .collect()
 }
 
@@ -267,22 +250,6 @@ pub(crate) fn decode_sentence(raw: &serde_json::Value) -> Result<Sentence, Failu
         .map_err(|e| unsupported("compose.step", e.to_string()))
 }
 
-/// A reviewed trigger lowers typed sentences only. A sentence of step table
-/// rows (predefined tokens) is also a typed sentence the shared step
-/// lowerer reads (CR 111.10); any other part needs a table event.
-fn reviewed_sentence(part: Part) -> Result<Sentence, Failure> {
-    let table = || unsupported("compose.step", "step table rows require a table event");
-    match part {
-        Part::Typed(sentence) => Ok(sentence),
-        // Only predefined-token rows reach here: a part with a delayed row
-        // takes the table route (`reviewed_effects`).
-        Part::Table(steps) => {
-            serde_json::from_value(serde_json::json!({ "steps": steps })).map_err(|_| table())
-        }
-        Part::Revealed(_) | Part::Reflexive(..) | Part::Departure(_) => Err(table()),
-    }
-}
-
 /// Sentence conditions have no block table row; the shared step lowerer
 /// would reject them later, but reject here with a stable reason. X
 /// bindings ("where X is ...") lower in the shared step lowerer.
@@ -299,11 +266,7 @@ fn plain_sentences(effects: &[Sentence]) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Lower one block's sentences in printed order (CR 608.2c). A block made
-/// only of typed sentences uses the shared lowerer once, as one whole
-/// would. A block with table sentences lowers sentence by sentence; a typed
-/// damage pronoun is then rejected because its antecedent could be a table
-/// step the shared binder cannot see.
+/// Lower one block's sentences together, in printed order (CR 608.2c).
 fn append_effects(
     program: &mut SpellProgram,
     parts: Vec<Part>,
@@ -313,65 +276,22 @@ fn append_effects(
     damage: impl Fn(&[Sentence]) -> Result<(), Failure>,
     scope: impl Into<Scope>,
 ) -> Result<(), Failure> {
-    let mut scope = scope.into();
-    if parts.iter().all(|p| matches!(p, Part::Typed(_))) {
-        let typed: Vec<Sentence> = parts
-            .into_iter()
-            .map(|p| match p {
-                Part::Typed(s) => s,
-                Part::Table(_) | Part::Revealed(_) | Part::Reflexive(..) | Part::Departure(_) => {
-                    unreachable!("all parts are typed")
-                }
-            })
-            .collect();
-        plain_sentences(&typed)?;
-        damage(&typed)?;
-        return append_spell_effects(program, &typed, block, slots, scope, context);
+    if let [Part::Revealed(effects)] = parts.as_slice() {
+        return revealed::lower(effects, program, slots, context, source_block(block)?);
     }
-    let label = source_block(block)?;
-    for part in parts {
-        match part {
-            Part::Typed(sentence) => {
-                if sentence.steps.iter().any(|step| {
-                    matches!(step, ast::Effect::Modal(_))
-                        || step.damage().is_some_and(|damage| {
-                            matches!(damage.source.as_ref(), ast::ObjectRef::It(_))
-                        })
-                }) {
-                    return Err(unsupported(
-                        "compose.effects",
-                        "pronoun source or modal step beside a table step",
-                    ));
-                }
-                let sentence = [sentence];
-                plain_sentences(&sentence)?;
-                damage(&sentence)?;
-                append_spell_effects(program, &sentence, block, slots, scope, context)?;
-                for introduced in &sentence[0].introduces {
-                    scope.prior = scope.prior.join(*introduced);
-                }
-            }
-            Part::Table(steps) => {
-                for step in &steps {
-                    scope.prior = scope.prior.join(crate::ingest::Introduced::of_step(step));
-                    let instruction = if resolution_triggers::is_delayed(step) {
-                        resolution_triggers::delayed(step, program, context, label)?
-                    } else {
-                        steps::lower(step, context, label)?
-                    };
-                    program.instructions.push(instruction);
-                }
-            }
-            Part::Revealed(effects) => revealed::lower(&effects, program, slots, context, label)?,
-            Part::Reflexive(..) | Part::Departure(_) => {
-                return Err(unsupported(
-                    "compose.step",
-                    "reflexive trigger requires a parent trigger",
-                ));
-            }
-        }
-    }
-    Ok(())
+    let typed = parts
+        .into_iter()
+        .map(|part| match part {
+            Part::Typed(sentence) => Ok(sentence),
+            Part::Revealed(_) | Part::Reflexive(..) | Part::Departure(_) => Err(unsupported(
+                "compose.step",
+                "effect requires its whole-block lowering",
+            )),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    plain_sentences(&typed)?;
+    damage(&typed)?;
+    append_spell_effects(program, &typed, block, slots, scope, context)
 }
 
 fn activation(
@@ -617,27 +537,17 @@ fn trigger_event(
         return Ok(ability);
     }
     let mut reviewed = None;
-    // CR 601.2i: a cast event whose effects include step-table rows binds
-    // the reviewed cast pattern here and lowers its rows below, as the
-    // general event table's events do.
-    let cast_table = matches!(held, Ok(ast::Trigger::Cast(_)))
-        && parts.iter().any(|part| matches!(part, Part::Table(_)));
-    let reviewed_effects = !cast_table
-        && !parts.iter().any(|part| match part {
-            Part::Typed(_) => false,
-            Part::Table(steps) => steps.iter().any(resolution_triggers::is_delayed),
-            Part::Revealed(_) | Part::Reflexive(..) | Part::Departure(_) => true,
-        });
+    let reviewed_effects: Option<Vec<Sentence>> = parts
+        .iter()
+        .map(|part| match part {
+            Part::Typed(sentence) => Some(sentence.clone()),
+            Part::Revealed(_) | Part::Reflexive(..) | Part::Departure(_) => None,
+        })
+        .collect();
     if table.is_none()
-        && reviewed_effects
-        && let (Ok(t), Ok(c)) = (&held, &narrow_condition)
+        && let (Some(effects), Ok(t), Ok(c)) = (&reviewed_effects, &held, &narrow_condition)
     {
-        let typed: Vec<Sentence> = parts
-            .clone()
-            .into_iter()
-            .map(reviewed_sentence)
-            .collect::<Result<_, _>>()?;
-        match lower_trigger(t, &typed, c.as_ref(), block, names_source) {
+        match lower_trigger(t, effects, c.as_ref(), block, names_source) {
             Ok(ability) => return Ok(ability),
             Err(failure) => reviewed = Some(failure),
         }
@@ -645,18 +555,12 @@ fn trigger_event(
     // An intervening clause the reviewed lowerer does not read: lower the
     // ability without it, then add the audited clause.
     if table.is_none()
-        && reviewed_effects
-        && let (Ok(t), Some(raw_condition)) = (&held, condition)
+        && let (Some(effects), Ok(t), Some(raw_condition)) = (&reviewed_effects, &held, condition)
         && reviewed
             .as_ref()
             .is_none_or(|f| f.path == "abilities.condition")
     {
-        let typed: Vec<Sentence> = parts
-            .clone()
-            .into_iter()
-            .map(reviewed_sentence)
-            .collect::<Result<_, _>>()?;
-        match lower_trigger(t, &typed, None, block, names_source) {
+        match lower_trigger(t, effects, None, block, names_source) {
             Ok(mut ability) => {
                 let intervening = events::intervening(raw_condition, ability.condition.pattern())?;
                 let TriggerCondition::Event { intervening_if, .. } = &mut ability.condition;
@@ -670,7 +574,6 @@ fn trigger_event(
     }
     let event = match (table, &held) {
         (Some(event), _) => event,
-        (None, Ok(ast::Trigger::Cast(cast))) if cast_table => cast_trigger(cast)?,
         (None, _) => match events::general(card, raw)? {
             Some(event) => event,
             None => {
@@ -1796,10 +1699,7 @@ fn compose_face(
                         .iter()
                         .map(|p| match p {
                             Part::Typed(s) => Some(s.clone()),
-                            Part::Table(_)
-                            | Part::Revealed(_)
-                            | Part::Reflexive(..)
-                            | Part::Departure(_) => None,
+                            Part::Revealed(_) | Part::Reflexive(..) | Part::Departure(_) => None,
                         })
                         .collect();
                     // A mana ability has no resolution-time control (CR 605.3b).

@@ -2749,3 +2749,98 @@ fn activation_and_intervening_if_read_the_same_turn_fact() {
         assert!(read(&unsupported).is_err());
     }
 }
+
+#[test]
+fn delayed_registration_and_tokens_share_the_typed_effect_path() {
+    let token = json!({
+        "effect": "create-token", "count": {"amount": "fixed", "value": 2},
+        "token": {"predefined": "Treasure"}
+    });
+    let delayed = json!({
+        "effect": "create-delayed-trigger",
+        "trigger": {"trigger": "phase-in-turn", "phase": "upkeep", "turn": {"turn": "next"}},
+        "occurrence": "next", "nextOnly": true, "targets": "enclosing-ability",
+        "effects": [{"steps": [{
+            "effect": "draw", "who": {"player": "you"}, "amount": {"amount": "fixed", "value": 1}
+        }]}]
+    });
+    let lower = |token: &serde_json::Value, delayed: &serde_json::Value| {
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        append_effects(
+            &mut program,
+            parts(&[json!({"steps": [token, delayed]})])?,
+            3,
+            &mut BTreeMap::new(),
+            Context::Spell,
+            |_| Ok(()),
+            PlayerBinding::Unbound,
+        )?;
+        Ok::<_, Failure>(program.instructions)
+    };
+    let instructions = lower(&token, &delayed).unwrap();
+    let [
+        create,
+        Instruction::Kernel {
+            node:
+                kir::Node::Delayed {
+                    event,
+                    capture_from,
+                    program,
+                },
+            source_block,
+        },
+    ] = instructions.as_slice()
+    else {
+        panic!("expected creation followed by delayed registration: {instructions:?}");
+    };
+    assert_eq!(
+        *create,
+        Instruction::create_tokens(
+            Context::Spell,
+            2,
+            kir::TokenSpec::Predefined {
+                kind: PredefinedToken::Treasure
+            },
+            3,
+        )
+    );
+    assert_eq!(*event, kir::DelayedEvent::NextTurnUpkeep);
+    assert_eq!(*capture_from, None);
+    assert_eq!(*source_block, 3);
+    assert!(
+        matches!(program.instructions.as_slice(), [Instruction::Kernel {
+        node: kir::Node::Do(kir::Verb::Draw { player, amount }),
+        source_block: 3,
+    }] if *player == PlayerExpr::you(Context::Triggered) && amount.as_fixed() == Some(&1.into()))
+    );
+
+    let mut repeating = delayed.clone();
+    repeating["occurrence"] = json!("each");
+    let mut no_next = delayed.clone();
+    no_next.as_object_mut().unwrap().remove("nextOnly");
+    let mut qualified = delayed.clone();
+    qualified["trigger"]["turn"]["whose"] = json!({"player": "you"});
+    let mut targeted = delayed.clone();
+    targeted["triggerTargets"] = json!("enclosing-ability");
+    let mut unproved_return = delayed;
+    unproved_return["trigger"] =
+        json!({"trigger": "phase", "phase": "end-step", "whose": "each-player"});
+    unproved_return["effects"][0]["steps"][0] = json!({
+        "effect": "move-zone", "what": {"ref": "that", "filter": {"cls": "card"}},
+        "to": {"zone": "battlefield"}, "controller": "owner"
+    });
+    for (bad, field) in [
+        (repeating, "occurrence"),
+        (no_next, "nextOnly"),
+        (qualified, "trigger"),
+        (targeted, "triggerTargets"),
+        (unproved_return, "unproved_capture"),
+    ] {
+        let failure = lower(&token, &bad).unwrap_err();
+        assert_eq!(failure.path, "effects.steps");
+        assert_eq!(
+            failure.reason,
+            format!("verb:create-delayed-trigger:{field}")
+        );
+    }
+}
