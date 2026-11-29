@@ -18,6 +18,7 @@
 use super::*;
 mod step_inventory;
 mod step_producers;
+mod target_evidence;
 mod vocabulary;
 use serde_json::Value;
 pub(super) use step_inventory::entries as step_entries;
@@ -163,6 +164,12 @@ impl Resolution {
             let kind = BlockKind::of(ability);
             let typed_ability = typed.get(index);
             let inspection = typed_ability.is_some_and(certified_inspection);
+            let movement = typed_ability.filter(|_| {
+                block.refs.iter().any(|entry| {
+                    matches!(entry, RefEntry::Ref(r) if matches!(&*r.r#ref,
+                        ResolvedRef::StepResult(s) if s.role == vocabulary::StepResultRole::Objects))
+                })
+            }).map(target_evidence::Paths::new);
             for entry in &block.refs {
                 let (path, scope, role) = match entry {
                     RefEntry::Ref(r) => (&r.path, r.scope.as_deref(), Role::Resolved(&r.r#ref)),
@@ -183,6 +190,7 @@ impl Resolution {
                     kind,
                     ability,
                     typed_ability,
+                    movement: movement.as_ref(),
                     block,
                     path,
                     scope,
@@ -290,7 +298,7 @@ impl Resolution {
     pub(super) fn target_slots(
         &self,
         index: usize,
-        ability: &Value,
+        ability: &ast::Ability,
         targets: &[TargetSpec],
     ) -> Result<(), Failure> {
         self.target_slots_with_reflexive(index, ability, targets, None)
@@ -299,7 +307,7 @@ impl Resolution {
     pub(super) fn target_slots_with_reflexive(
         &self,
         index: usize,
-        ability: &Value,
+        ability: &ast::Ability,
         targets: &[TargetSpec],
         reflexive: Option<&[TargetSpec]>,
     ) -> Result<(), Failure> {
@@ -307,98 +315,7 @@ impl Resolution {
             .blocks()?
             .get(index)
             .ok_or_else(|| invalid("resolution", "missing block"))?;
-        for entry in &block.refs {
-            let RefEntry::Ref(r) = entry else { continue };
-            let expression = ability.pointer(&r.path);
-            let ResolvedRef::Target(t) = &*r.r#ref else {
-                // The typed operand check already authenticated the event subject.
-                if matches!(&*r.r#ref, ResolvedRef::EventObject(_))
-                    || matches!(&*r.r#ref, ResolvedRef::StepResult(result)
-                        if local_movement_result(ability, &r.path, result))
-                {
-                    continue;
-                }
-                // CR 608.2b-c: other singular follow-up object effects
-                // consume an announced antecedent.
-                if expression.is_some_and(|e| matches!(e["ref"].as_str(), Some("it" | "that")))
-                    && r.path.rsplit_once('/').is_some_and(|(step, operand)| {
-                        matches!(operand, "what" | "on")
-                            && ability.pointer(step).is_some_and(|s| {
-                                matches!(
-                                    s["effect"].as_str(),
-                                    Some(
-                                        "gain-abilities"
-                                            | "gain-control"
-                                            | "pump"
-                                            | "put-counters"
-                                            | "set-characteristics"
-                                            | "untap"
-                                    )
-                                )
-                            })
-                    })
-                {
-                    return Err(unsupported(
-                        "resolution",
-                        format!("object follow-up {} needs an announced target", r.path),
-                    ));
-                }
-                continue;
-            };
-            let targets = match (reflexive, r.scope.as_deref()) {
-                (Some(nested), Some("/effects/1/steps/0"))
-                    if r.path.starts_with("/effects/1/steps/0/effects/") =>
-                {
-                    nested
-                }
-                _ => targets,
-            };
-            let fight_antecedent = r.path.rsplit_once('/').is_some_and(|(parent, field)| {
-                field == "a"
-                    && ability.pointer(parent).is_some_and(|step| {
-                        step["effect"] == "fight"
-                            && matches!(step["a"]["ref"].as_str(), Some("it" | "that"))
-                    })
-            });
-            let announced = match expression.and_then(|e| e["selectionId"].as_str()) {
-                Some(selection) => targets.iter().find(|s| s.selection_id == selection),
-                None => match targets {
-                    [sole] => Some(sole),
-                    // The choice-result of a declared group denotes its one
-                    // printed selection (slot zero), not each synthetic member.
-                    [first, rest @ ..]
-                        if r.path == "/effects/2/steps/0/what"
-                            && expression.is_some_and(|v| v["ref"] == "choice-result")
-                            && ability
-                                .pointer("/effects/0/steps/0/effect")
-                                .is_some_and(|v| v == "declare-target")
-                            && ability
-                                .pointer("/effects/0/steps/0/what/selectionId")
-                                .and_then(Value::as_str)
-                                == Some(first.selection_id.as_str())
-                            && rest.iter().enumerate().all(|(i, t)| {
-                                t.selection_id == format!("{}/{}", first.selection_id, i + 1)
-                            }) =>
-                    {
-                        Some(first)
-                    }
-                    // The fight lowerer bound the preceding creature effect's
-                    // sole occurrence before it introduced the second fighter.
-                    [first, _] if fight_antecedent => Some(first),
-                    _ => None,
-                },
-            };
-            if announced.is_none_or(|s| i64::from(s.slot) != t.slot) {
-                return Err(unsupported(
-                    "resolution",
-                    format!(
-                        "target reference {} disagrees with the announced slots",
-                        r.path
-                    ),
-                ));
-            }
-        }
-        Ok(())
+        target_evidence::verify(block, ability, targets, reflexive)
     }
 
     /// The resolution and the AST describe the same clauses: every
@@ -845,6 +762,7 @@ struct Site<'a> {
     kind: BlockKind,
     ability: &'a Value,
     typed_ability: Option<&'a ast::Ability>,
+    movement: Option<&'a target_evidence::Paths<'a>>,
     block: &'a BlockResolution,
     path: &'a str,
     scope: Option<&'a str>,
@@ -1257,7 +1175,9 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
             word.is_none_or(|w| (w == "rest") == (s.role.as_str() == "remainder"))
                 && word_row(word, at, |at| {
                     at.effects_operand()
-                        && (local_movement_result(at.ability, at.path, s)
+                        && (at
+                            .movement
+                            .is_some_and(|paths| paths.movement_result(at.path, s))
                             || at.typed_ability.is_some_and(|ability| {
                                 step_producers::proves_link(at.block, ability, at.path, s)
                             }))
@@ -1291,64 +1211,6 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
             word_row(word, at, |_| false)
         }
     }
-}
-
-/// R5's step locator is checked against the printed scope. The result
-/// consumer resolves the noun, cardinality and public incarnation in KIR.
-fn local_movement_result(
-    ability: &Value,
-    path: &str,
-    result: &vocabulary::ResolvedRefStepResult,
-) -> bool {
-    let Some((consumer, field)) = path.rsplit_once('/') else {
-        return false;
-    };
-    if result.role != vocabulary::StepResultRole::Objects
-        || ability.pointer(consumer).is_none_or(|step| {
-            !matches!(
-                (step["effect"].as_str(), field),
-                (Some("move-zone"), "what") | (Some("put-counters"), "on")
-            )
-        })
-    {
-        return false;
-    }
-    let Some(producer) = ability.pointer(&result.step) else {
-        return false;
-    };
-    let zone = match producer["effect"].as_str() {
-        Some("exile") => kir::ResultZone::Exile,
-        Some("move-zone") if producer["to"]["zone"] == "battlefield" => {
-            kir::ResultZone::Battlefield
-        }
-        _ => return false,
-    };
-    // The two steps share the same direct sequence, including a sequence
-    // within a printed optional group or chosen mode.
-    fn position(path: &str) -> Option<(&str, usize, usize)> {
-        let (sentence_path, step) = path.rsplit_once("/steps/")?;
-        let (effects_path, sentence) = sentence_path.rsplit_once('/')?;
-        if let Ok(sentence) = sentence.parse() {
-            Some((effects_path, sentence, step.parse().ok()?))
-        } else {
-            None
-        }
-    }
-    let Some((producer_scope, sentence, step)) = position(&result.step) else {
-        return false;
-    };
-    let Some((consumer_scope, next_sentence, next_step)) = position(consumer) else {
-        return false;
-    };
-    producer_scope == consumer_scope
-        && (sentence, step) < (next_sentence, next_step)
-        && ability
-            .pointer(path)
-            .cloned()
-            .and_then(|raw| serde_json::from_value(raw).ok())
-            .is_some_and(|object| {
-                crate::rules::card_result::movement_mention(&object, zone).is_some()
-            })
 }
 
 /// CR 109.5: a controller resolved with no scope in a block with a
