@@ -417,8 +417,8 @@ impl EventSink for AnalyticsSink<'_> {
                     facts[seat(player)].placement = Some(self.remaining + 1);
                 }
             }
-            EvidenceRecord::Event { event } => match event.as_ref() {
-                Event::SpellCast { stack_id } => {
+            EvidenceRecord::Event { event } => {
+                if let Event::SpellCast { stack_id } = event.as_ref() {
                     let &(player, card) = self
                         .casting
                         .get(stack_id)
@@ -440,8 +440,7 @@ impl EventSink for AnalyticsSink<'_> {
                         }
                     }
                 }
-                _ => {}
-            },
+            }
         }
         Ok(())
     }
