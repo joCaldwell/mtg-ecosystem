@@ -24,7 +24,6 @@ pub(crate) use vocabulary::{
 pub(super) struct Resolution {
     card: CardResolution,
     face: usize,
-    source_blocks: BTreeSet<usize>,
 }
 
 /// CR 106.6: the riders of a mana ability's spending restriction that the
@@ -102,20 +101,7 @@ fn certified_inspection(ability: &Value) -> bool {
 impl Resolution {
     /// The account Rust proved from the printed card.
     pub(super) fn proved(card: CardResolution) -> Self {
-        Self {
-            card,
-            face: 0,
-            source_blocks: BTreeSet::new(),
-        }
-    }
-
-    /// Single-face blocks which the selected source authority proved in full.
-    pub(super) fn source_blocks(&mut self, blocks: impl IntoIterator<Item = usize>) {
-        self.source_blocks.extend(blocks);
-    }
-
-    fn source_bound(&self, face: usize, block: usize) -> bool {
-        face == 0 && self.source_blocks.contains(&block)
+        Self { card, face: 0 }
     }
 
     pub(super) fn face_count(&self) -> usize {
@@ -160,9 +146,6 @@ impl Resolution {
         typed: &[ast::Ability],
     ) -> Result<(), Failure> {
         for (index, block) in self.blocks()?.iter().enumerate() {
-            if self.source_bound(self.face, index) {
-                continue;
-            }
             let ability = &abilities[index];
             let kind = BlockKind::of(ability);
             let inspection = certified_inspection(ability);
@@ -233,9 +216,6 @@ impl Resolution {
     /// lowerer owns.
     pub(super) fn source_exclusions(&self, abilities: &Value) -> Result<(), Failure> {
         for (index, block) in self.blocks()?.iter().enumerate() {
-            if self.source_bound(self.face, index) {
-                continue;
-            }
             let ability = &abilities[index];
             let kind = BlockKind::of(ability);
             if matches!(kind, BlockKind::Static | BlockKind::Other) {
@@ -270,9 +250,6 @@ impl Resolution {
     /// ([`closed_rider`]).
     pub(super) fn referenced(&self, abilities: &Value) -> Result<(), Failure> {
         for (index, block) in self.blocks()?.iter().enumerate() {
-            if self.source_bound(self.face, index) {
-                continue;
-            }
             let resolved: BTreeSet<&str> = block.refs.iter().map(entry_path).collect();
             let mut operands = Vec::new();
             collect_operands(&abilities[index], String::new(), &mut operands);
@@ -431,9 +408,6 @@ impl Resolution {
             ));
         }
         for (index, (ability, block)) in printed.iter().zip(blocks).enumerate() {
-            if self.source_bound(self.face, index) {
-                continue;
-            }
             let mismatch = |what: &str, path: &str| {
                 unsupported(
                     "resolution",
@@ -484,10 +458,6 @@ impl Resolution {
         let list: Vec<Box<RawValue>> = decode(raw, "abilities")?;
         let mut out = Vec::with_capacity(list.len());
         for (index, ability) in list.iter().enumerate() {
-            if self.source_bound(self.face, index) {
-                out.push(ability.get().to_owned());
-                continue;
-            }
             let block = blocks.get(index).ok_or_else(|| {
                 unsupported("resolution", "resolution does not cover the AST blocks")
             })?;
@@ -1712,9 +1682,11 @@ fn step_producer(
                     .pointer(&format!("{p}/what/filter/fromAmong/ref"))
                     .is_some_and(|r| r == "them")
             };
+            // The selection must come after the latest reveal and before
+            // this step, so "the rest" is the rest of that prefix.
+            let reveal = order[..own].iter().rposition(|p| revealed(p));
             if result.step == order[own]
-                && order[..own].iter().any(|p| revealed(p))
-                && order[..own].iter().any(|p| selects_from_among(p))
+                && reveal.is_some_and(|r| order[r + 1..own].iter().any(|p| selects_from_among(p)))
             {
                 return true;
             }

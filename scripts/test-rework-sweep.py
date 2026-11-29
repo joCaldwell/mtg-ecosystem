@@ -245,7 +245,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
-                                            'split_destruction_route', 'compiler_source_action_sites',
+                                            'split_destruction_route', 'compiler_source_action_sites', 'compiler_source_search_sites',
                                             'dead_status_proposal_sites', 'split_token_creation_route', 'split_tap_status_route',
                                             'dead_life_freeze_state_sites',
                                             'split_entry_proposal_sites', 'unselected_mana_payment_proposal_sites',
@@ -648,6 +648,28 @@ class SweepTests(unittest.TestCase):
         ]})
         compose.write_text('mod source_search;\nfn f() { block_account::account(card); }\n')
         self.assertEqual(guardrails(self.out)['compiler_source_action_sites'], {'count': 0, 'sites': []})
+
+    def test_compiler_source_search_sites_count_module_trace_and_exemption_outside_tests(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose.rs'
+        resolution = self.out / 'compiler/src/resolution.rs'
+        trace = self.out / 'compiler/src/reference_trace.rs'
+        compose.write_text('mod source_search;\nfn f() { let s = source_search::discover(a); }\n'
+                           'fn g() { resolution.source_blocks(s); }\n// the source of a search\n')
+        resolution.write_text('fn source_blocks(&mut self) {}\n')
+        trace.write_text('struct SourceChoice;\nstruct SourceSelection;\nfn record_source() {}\n')
+        tests = self.out / 'compiler/src/compose/tests.rs'
+        tests.parent.mkdir(parents=True, exist_ok=True)
+        tests.write_text('fn t() { source_search::parse(); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_source_search_sites']['sites'], [
+            'compiler/src/compose.rs:1', 'compiler/src/compose.rs:2', 'compiler/src/compose.rs:3',
+            'compiler/src/reference_trace.rs:1', 'compiler/src/reference_trace.rs:2',
+            'compiler/src/reference_trace.rs:3', 'compiler/src/resolution.rs:1',
+        ])
+        compose.write_text('fn f() { library::search(cx, steps); }\n')
+        resolution.unlink()
+        trace.write_text('fn record() {}\n')
+        self.assertEqual(guardrails(self.out)['compiler_source_search_sites'], {'count': 0, 'sites': []})
 
     def test_dead_status_proposal_sites_count_tags_and_handlers(self):
         self.write_guardrail_sources(self.out)
