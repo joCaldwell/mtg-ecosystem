@@ -69,7 +69,7 @@ impl RulesTxn {
             .restricted_mana
             .iter()
             .filter(|unit| {
-                let rule = unit.restriction.unit_rule();
+                let rule = &unit.restriction;
                 match &use_on {
                     ManaUse::Spell(spell) => rule.permits_spell(spell),
                     ManaUse::Activation {
@@ -640,7 +640,7 @@ impl RulesTxn {
             ManaUse::Spell(spell) => cast
                 .spending_restricted
                 .iter()
-                .any(|unit| unit.restriction.unit_rule().prevents_countering(&spell)),
+                .any(|unit| unit.restriction.prevents_countering(&spell)),
             _ => false,
         };
         let proposed = {

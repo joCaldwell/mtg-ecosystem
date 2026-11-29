@@ -227,15 +227,26 @@ fn sampled_mana_preserves_exact_payment_permissions() {
             record!("215fd0b4-5817-4335-a0ed-1694e44bde41"),
             "Omen Hawker",
             None,
-            ManaSpendRestriction::ActivatedAbility,
+            ManaUnitRule::new(
+                vec![ManaSpendPermit::Activation {
+                    source: mtg_contracts::kir::Pred::default(),
+                    battlefield: false,
+                }],
+                None,
+            ),
         ),
         (
             record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361"),
             "Ancient Ziggurat",
             Some(Color::G),
-            ManaSpendRestriction::SpellType {
-                kind: CardKind::Creature,
-            },
+            ManaUnitRule::new(
+                vec![ManaSpendPermit::Spell {
+                    filter: mtg_contracts::kir::Pred(vec![mtg_contracts::kir::Atom::Type {
+                        kind: CardKind::Creature,
+                    }]),
+                }],
+                None,
+            ),
         ),
     ] {
         let mut game = board(raw, name, false);

@@ -378,7 +378,13 @@ pub(crate) fn format_projection_capture() -> String {
     game.state.rules.players[0]
         .restricted_mana
         .push(mtg_contracts::mana_spend::RestrictedMana {
-            restriction: mtg_contracts::ManaSpendRestriction::ActivatedAbility,
+            restriction: mtg_contracts::ManaUnitRule::new(
+                vec![mtg_contracts::ManaSpendPermit::Activation {
+                    source: mtg_contracts::kir::Pred::default(),
+                    battlefield: false,
+                }],
+                None,
+            ),
             color: mtg_contracts::Color::C,
             amount: 2.into(),
         });

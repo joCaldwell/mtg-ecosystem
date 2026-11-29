@@ -4,7 +4,7 @@
 use super::*;
 
 pub(super) fn credit(pool: &mut Vec<RestrictedMana>, unit: &RestrictedMana) {
-    match pool.binary_search_by_key(&unit.key(), RestrictedMana::key) {
+    match pool.binary_search_by(|bucket| bucket.key().cmp(&unit.key())) {
         Ok(index) => pool[index].amount.add(&unit.amount),
         Err(index) => pool.insert(index, unit.clone()),
     }

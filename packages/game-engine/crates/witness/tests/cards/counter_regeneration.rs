@@ -779,22 +779,49 @@ fn activation_mana_is_eligible_only_for_activation_while_rider_mana_can_pay_reso
 
 #[test]
 fn ranked_frozen_spend_restrictions_compile() {
+    use mtg_contracts::kir::{Atom, Pred};
+    let spell = |filter| ManaSpendPermit::Spell { filter };
+    let ability = |source| ManaSpendPermit::Activation {
+        source,
+        battlefield: true,
+    };
+    let artifact = Pred(vec![Atom::Type {
+        kind: CardKind::Artifact,
+    }]);
+    let creature = Pred::creatures();
+    let colorless = Pred(
+        [Color::W, Color::U, Color::B, Color::R, Color::G]
+            .map(|color| Atom::NotColor { color })
+            .into(),
+    );
+    let mut eldrazi = colorless.clone();
+    eldrazi.0.push(Atom::Subtype {
+        subtype: "Eldrazi".into(),
+    });
+    let legendary = Pred(vec![Atom::Legendary]);
     for (raw, expected) in [
         (
             record!("7fab8d65-af51-47d3-8f10-2676bf6e8ba3"),
-            mtg_contracts::ManaSpendRestriction::ColorlessEldraziSpellOrAbility,
+            ManaUnitRule::new(vec![spell(eldrazi.clone()), ability(eldrazi)], None),
         ),
         (
             record!("8ea46945-d5ab-4209-b473-4769e7b8b962"),
-            mtg_contracts::ManaSpendRestriction::ColorlessSpell,
+            ManaUnitRule::new(vec![spell(colorless)], None),
         ),
         (
             record!("b36accb4-cde6-4b1d-b549-8c975cfa999d"),
-            mtg_contracts::ManaSpendRestriction::ArtifactSpellOrArtifactAbility,
+            ManaUnitRule::new(vec![spell(artifact.clone()), ability(artifact)], None),
+        ),
+        (
+            record!("de75e5dd-8a52-406c-b55c-96d686885500"),
+            ManaUnitRule::new(vec![spell(creature.clone()), ability(creature)], None),
         ),
         (
             record!("f9d3b046-0b95-4103-a630-4b3fb88bb60b"),
-            mtg_contracts::ManaSpendRestriction::LegendarySpellUncounterable,
+            ManaUnitRule::new(
+                vec![spell(legendary.clone())],
+                Some(ManaSpendEffect::CannotBeCountered { spell: legendary }),
+            ),
         ),
     ] {
         let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
@@ -805,7 +832,7 @@ fn ranked_frozen_spend_restrictions_compile() {
             definition
                 .mana_abilities
                 .iter()
-                .any(|ability| ability.spend_restriction == Some(expected))
+                .any(|ability| ability.spend_restriction.as_ref() == Some(&expected))
         );
     }
 }

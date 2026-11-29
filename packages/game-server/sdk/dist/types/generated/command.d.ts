@@ -85,41 +85,144 @@ export type PayAnswer =
  */
 export type Color = "W" | "U" | "B" | "R" | "G" | "C";
 /**
+ * CR 106.6, 101.2: an effect on the spell the unit was spent to cast.
+ *
  * This interface was referenced by `CommandEnvelope`'s JSON-Schema
- * via the `definition` "ManaSpendRestriction".
+ * via the `definition` "ManaSpendEffect".
  */
-export type ManaSpendRestriction =
-  | (
-      | "activated_ability"
-      | "artifact_spell_or_artifact_ability"
-      | "artifact_ability"
-      | "colorless_spell"
-      | "colorless_eldrazi_spell_or_ability"
-      | "legendary_spell_uncounterable"
-      | "instant_or_sorcery_uncounterable"
-      | "colorless_spell_or_activated_ability"
-      | "creature_spell_or_battlefield_creature_ability"
-    )
+export type ManaSpendEffect = {
+  effect: "cannot_be_countered";
+  spell: Pred;
+};
+/**
+ * One conjunct of an object predicate. Card types, supertypes and subtypes
+ * are the object's current ones (CR 205, 613.1d); colors are current colors
+ * (CR 105, 613.1e); power, toughness and keywords are fully derived
+ * (CR 613.4, 613.1f).
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "Atom".
+ */
+export type Atom =
   | {
-      spell_type: {
-        kind: CardKind;
-      };
+      atom: "type";
+      kind: CardKind;
     }
   | {
-      spell_subtypes: {
-        /**
-         * @minItems 3
-         * @maxItems 3
-         */
-        any_of: [ManaSpellSubtype, ManaSpellSubtype, ManaSpellSubtype];
-      };
+      atom: "not_type";
+      kind: CardKind;
     }
   | {
-      creature_type: {
-        ability_sources: boolean;
-        on_spend?: ManaSpendRider | null;
-        selection: CreatureTypeSpend;
-      };
+      atom: "any_type";
+      kinds: CardKind[];
+    }
+  | {
+      atom: "subtype";
+      subtype: string;
+    }
+  | {
+      atom: "not_subtype";
+      subtype: string;
+    }
+  | {
+      atom: "legendary";
+    }
+  | {
+      atom: "not_legendary";
+    }
+  | {
+      atom: "basic";
+    }
+  | {
+      atom: "not_basic";
+    }
+  | {
+      atom: "color";
+      color: Color;
+    }
+  | {
+      atom: "not_color";
+      color: Color;
+    }
+  | {
+      atom: "source_chosen_color";
+    }
+  | {
+      atom: "source_chosen_creature_type";
+    }
+  | {
+      atom: "controlled_by";
+      player: PlayerExpr;
+    }
+  | {
+      atom: "controller_took_source_combat_damage";
+    }
+  | {
+      atom: "owned_by";
+      player: PlayerExpr;
+    }
+  | {
+      atom: "commander_of";
+      player: PlayerExpr;
+    }
+  | {
+      atom: "tapped";
+    }
+  | {
+      atom: "untapped";
+    }
+  | {
+      atom: "attacking";
+    }
+  | {
+      atom: "blocking";
+    }
+  | {
+      atom: "token";
+    }
+  | {
+      atom: "not_token";
+    }
+  | {
+      atom: "keyword";
+      keyword: KeywordAbility;
+    }
+  | {
+      atom: "not_keyword";
+      keyword: KeywordAbility;
+    }
+  | {
+      atom: "power";
+      cmp: Cmp;
+      value: Amount;
+    }
+  | {
+      atom: "toughness";
+      cmp: Cmp;
+      value: Amount;
+    }
+  | {
+      atom: "mana_value";
+      cmp: Cmp;
+      value: Amount;
+    }
+  | {
+      atom: "counters";
+      cmp: Cmp;
+      counter?: CounterKind | null;
+      value: ExactQuantity;
+    }
+  | {
+      atom: "is";
+      object: Ref;
+    }
+  | {
+      atom: "is_not";
+      object: Ref;
+    }
+  | {
+      alternatives: Pred[];
+      atom: "any_of";
     };
 /**
  * This interface was referenced by `CommandEnvelope`'s JSON-Schema
@@ -128,32 +231,423 @@ export type ManaSpendRestriction =
 export type CardKind = "land" | "creature" | "instant" | "sorcery" | "enchantment" | "artifact" | "planeswalker";
 /**
  * This interface was referenced by `CommandEnvelope`'s JSON-Schema
- * via the `definition` "ManaSpellSubtype".
+ * via the `definition` "PlayerExpr".
  */
-export type ManaSpellSubtype = "dwarf" | "equipment" | "saga";
-/**
- * This interface was referenced by `CommandEnvelope`'s JSON-Schema
- * via the `definition` "ManaSpendRider".
- */
-export type ManaSpendRider = "uncounterable_spell";
-/**
- * The checked link in printed abilities and the bound value in produced mana.
- *
- * This interface was referenced by `CommandEnvelope`'s JSON-Schema
- * via the `definition` "CreatureTypeSpend".
- */
-export type CreatureTypeSpend =
-  | ("source_choice" | "unchosen")
+export type PlayerExpr =
   | {
-      chosen: CreatureType;
+      player: "is";
+      who: Ref;
+    }
+  | {
+      object: Ref;
+      player: "controller_of";
+    }
+  | {
+      object: Ref;
+      player: "owner_of";
+    }
+  | {
+      player: "each_opponent";
+    }
+  | {
+      player: "each_player";
     };
 /**
- * A validated choice from CR 205.3m, serialized by its printed name.
+ * The closed reference vocabulary. Every operand that is not a literal is
+ * built from these, and the reference binder emits exactly these.
  *
  * This interface was referenced by `CommandEnvelope`'s JSON-Schema
- * via the `definition` "CreatureType".
+ * via the `definition` "Ref".
  */
-export type CreatureType = string;
+export type Ref =
+  | {
+      ref: "source";
+    }
+  | {
+      ref: "controller";
+      role: ControllerRole;
+    }
+  | {
+      ref: "target";
+      slot: number;
+    }
+  | {
+      ref: "attached_to";
+    }
+  | {
+      ref: "event_object";
+      role: EventObjectRole;
+    }
+  | {
+      ref: "event_player";
+      role: EventPlayerRole;
+    }
+  | {
+      ref: "entering_object";
+    }
+  | {
+      ref: "step_result";
+      role: StepRole;
+      step: number;
+    }
+  | {
+      ref: "cost_result";
+      role: StepRole;
+    }
+  | {
+      id: number;
+      ref: "bound_var";
+    }
+  | {
+      id: number;
+      ref: "linked_pool";
+    }
+  | {
+      ref: "announced_x";
+    }
+  | {
+      ref: "event_amount";
+    }
+  | {
+      ref: "event_stack_object";
+    };
+/**
+ * Whose "you" a controller reference means (CR 109.5). The role is fixed by
+ * where the text is printed, so a reference states it instead of leaving the
+ * reader to infer it from the surrounding ability.
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "ControllerRole".
+ */
+export type ControllerRole =
+  | "spell_controller"
+  | "ability_controller"
+  | "static_controller"
+  | "entering_controller"
+  | "prospective_caster"
+  | "special_action_player"
+  | "card_owner"
+  | "ability_holder";
+/**
+ * The object an event reference names (CR 603.2, 603.10).
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "EventObjectRole".
+ */
+export type EventObjectRole =
+  | (
+      | "entered"
+      | "died"
+      | "dealt_damage"
+      | "damaged"
+      | "cast_spell"
+      | "tapped_for_mana"
+      | "attacked"
+      | "blocked"
+      | "sacrificed"
+      | "left_battlefield"
+    )
+  | "blocker";
+/**
+ * The player an event reference names.
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "EventPlayerRole".
+ */
+export type EventPlayerRole =
+  | ("damaged_player" | "controller_of_event_object")
+  | "caster"
+  | "activating_player"
+  | "drawing_player"
+  | "defending_player"
+  | "active_player";
+/**
+ * What an earlier step of the same node produced.
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "StepRole".
+ */
+export type StepRole = "objects" | "player" | "amount";
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "KeywordAbility".
+ */
+export type KeywordAbility =
+  | "flash"
+  | "hexproof"
+  | "shroud"
+  | "defender"
+  | "flying"
+  | "reach"
+  | "vigilance"
+  | "haste"
+  | "lifelink"
+  | "deathtouch"
+  | "indestructible"
+  | "trample"
+  | "first strike"
+  | "double strike"
+  | "menace"
+  | "plainswalk"
+  | "islandwalk"
+  | "swampwalk"
+  | "mountainwalk"
+  | "forestwalk"
+  | "protection_from_white"
+  | "protection_from_blue"
+  | "protection_from_black"
+  | "protection_from_red"
+  | "protection_from_green"
+  | "protection_from_each_color"
+  | "protection_from_everything"
+  | "intimidate"
+  | "shadow"
+  | "horsemanship"
+  | "fear"
+  | "skulk"
+  | "flanking";
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "Cmp".
+ */
+export type Cmp = "at_least" | "at_most" | "exactly";
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "Amount".
+ */
+export type Amount =
+  | {
+      amount: "fixed";
+      value: ExactQuantity;
+    }
+  | {
+      amount: "var";
+      of: Ref;
+    }
+  | {
+      amount: "count";
+      set: SetExpr;
+    }
+  | {
+      amount: "count_chosen_creature_type";
+      set: SetExpr;
+      var: number;
+    }
+  | {
+      amount: "stat_of";
+      object: Ref;
+      stat: Stat;
+    }
+  | {
+      amount: "greatest";
+      set: SetExpr;
+      stat: Stat;
+    }
+  | {
+      amount: "times";
+      factor: ExactQuantity;
+      of: Amount;
+    }
+  | {
+      amount: "devotion";
+      colors: Color[];
+      player: PlayerExpr;
+    }
+  | {
+      amount: "life_of";
+      player: PlayerExpr;
+    }
+  | {
+      amount: "counters_on";
+      counter?: CounterKind | null;
+      object: Ref;
+    }
+  | {
+      amount: "blockers_of";
+      beyond: number;
+      object: Ref;
+    }
+  | {
+      amount: "opponents_attacked";
+    }
+  | {
+      amount: "other_casts_mana_value";
+      caster: PlayerExpr;
+    }
+  | {
+      amount: "sum";
+      terms: Amount[];
+    }
+  | {
+      amount: "difference";
+      minuend: Amount;
+      subtrahend: Amount;
+    }
+  | {
+      amount: "half";
+      of: Amount;
+      round_up?: boolean;
+    }
+  | {
+      amount: "total";
+      set: SetExpr;
+      stat: Stat;
+    }
+  | {
+      amount: "upkeeps_in_control";
+      object: Ref;
+      player: PlayerExpr;
+    }
+  | {
+      amount: "distinct";
+      characteristic: DistinctCharacteristic;
+      set: SetExpr;
+    };
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "SetExpr".
+ */
+export type SetExpr =
+  | {
+      object: Ref;
+      set: "one";
+    }
+  | {
+      filter: Pred;
+      set: "matching";
+      zone: ZoneExpr;
+    }
+  | {
+      pool: Ref;
+      set: "pool";
+    }
+  | {
+      set: "targets";
+      slots: number[];
+    }
+  | {
+      set: "live_result";
+      step: number;
+      zone: ResultZone;
+    }
+  | {
+      except?: number | null;
+      filter: Pred;
+      set: "revealed";
+      var: number;
+    }
+  | {
+      /**
+       * The destination recorded by the action, even if the object later left it.
+       */
+      destination?: ZoneExpr | null;
+      filter: Pred;
+      set: "result";
+      step: number;
+    };
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "ZoneExpr".
+ */
+export type ZoneExpr =
+  | {
+      zone: "battlefield";
+    }
+  | {
+      zone: "graveyards";
+    }
+  | {
+      of: PlayerExpr;
+      zone: "graveyard";
+    }
+  | {
+      of: PlayerExpr;
+      zone: "hand";
+    }
+  | {
+      of: PlayerExpr;
+      zone: "library";
+    }
+  | {
+      zone: "exile";
+    }
+  | {
+      zone: "stack";
+    };
+/**
+ * The public destination whose exact successor a later instruction names.
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "ResultZone".
+ */
+export type ResultZone = "battlefield" | "exile";
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "Stat".
+ */
+export type Stat = "power" | "toughness" | "mana_value";
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "CounterKind".
+ */
+export type CounterKind =
+  | {
+      counter: "plus_one_plus_one";
+    }
+  | {
+      counter: "loyalty";
+    }
+  | {
+      counter: "minus_one_minus_one";
+    }
+  | {
+      counter: "keyword";
+      keyword: KeywordAbility;
+    }
+  | {
+      counter: "stun";
+    }
+  | {
+      counter: "lore";
+    }
+  | {
+      counter: "named";
+      name: string;
+    };
+/**
+ * The characteristic an [`Amount::Distinct`] counts the values of.
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "DistinctCharacteristic".
+ */
+export type DistinctCharacteristic = "card_type" | "basic_land_type" | "color";
+/**
+ * A conjunction of atoms. The empty predicate admits every object of the
+ * zone it is evaluated in.
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "Pred".
+ */
+export type Pred = Atom[];
+/**
+ * CR 601.2h, 602.2b, 608.2d: purchases whose cost a mana unit can pay.
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "ManaSpendPermit".
+ */
+export type ManaSpendPermit =
+  | {
+      filter: Pred;
+      purchase: "spell";
+    }
+  | {
+      battlefield: boolean;
+      purchase: "activation";
+      source: Pred;
+    }
+  | {
+      purchase: "resolution";
+    };
 /**
  * This interface was referenced by `CommandEnvelope`'s JSON-Schema
  * via the `definition` "DecimalU64Counter".
@@ -173,5 +667,16 @@ export interface CommandEnvelope {
 export interface RestrictedMana {
   amount: ExactQuantity;
   color: Color;
-  restriction: ManaSpendRestriction;
+  restriction: ManaUnitRule;
+}
+/**
+ * CR 106.6: permissions form a disjunction over purchases. A spend effect
+ * applies to the paid spell only when this exact unit pays part of its cost.
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "ManaUnitRule".
+ */
+export interface ManaUnitRule {
+  on_spend?: ManaSpendEffect | null;
+  permit: ManaSpendPermit[];
 }

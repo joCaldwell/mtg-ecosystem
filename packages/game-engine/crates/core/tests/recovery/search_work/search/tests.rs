@@ -635,18 +635,47 @@ fn restricted_pool_buckets_are_budget_invariant_and_rebuilt_in_sampled_worlds() 
         color,
         amount: Quantity::from(amount),
     };
-    let own = vec![bucket(ManaSpendRestriction::ActivatedAbility, Color::C, 2)];
-    let other = vec![
-        bucket(ManaSpendRestriction::ColorlessSpell, Color::C, 1),
+    let own = vec![bucket(
+        ManaUnitRule::new(
+            vec![ManaSpendPermit::Activation {
+                source: mtg_contracts::kir::Pred::default(),
+                battlefield: false,
+            }],
+            None,
+        ),
+        Color::C,
+        2,
+    )];
+    let mut other = vec![
         bucket(
-            ManaSpendRestriction::SpellType {
-                kind: CardKind::Artifact,
-            },
+            ManaUnitRule::new(
+                vec![ManaSpendPermit::Spell {
+                    filter: mtg_contracts::kir::Pred(
+                        [Color::W, Color::U, Color::B, Color::R, Color::G]
+                            .map(|color| mtg_contracts::kir::Atom::NotColor { color })
+                            .into(),
+                    ),
+                }],
+                None,
+            ),
+            Color::C,
+            1,
+        ),
+        bucket(
+            ManaUnitRule::new(
+                vec![ManaSpendPermit::Spell {
+                    filter: mtg_contracts::kir::Pred(vec![mtg_contracts::kir::Atom::Type {
+                        kind: CardKind::Artifact,
+                    }]),
+                }],
+                None,
+            ),
             Color::W,
             3,
         ),
     ];
     game.state.rules.players[0].restricted_mana = own.clone();
+    other.sort_by(|a, b| a.key().cmp(&b.key()));
     game.state.rules.players[2].restricted_mana = other.clone();
     game.validate_state().unwrap();
     for viewer in game.live_players() {

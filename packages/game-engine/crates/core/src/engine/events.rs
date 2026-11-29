@@ -3552,7 +3552,7 @@ impl RulesTxn {
                     let pool = &self.state.rules.players[player.0 as usize].restricted_mana;
                     if pool.len() == restricted_mana::MAX_RESTRICTED_BUCKETS
                         && pool
-                            .binary_search_by_key(&(*rule, *color), RestrictedMana::key)
+                            .binary_search_by(|bucket| bucket.key().cmp(&(rule, *color)))
                             .is_err()
                     {
                         return Err(self.capacity_error(
@@ -3572,7 +3572,7 @@ impl RulesTxn {
                     restricted_mana::credit(
                         &mut p.restricted_mana,
                         &RestrictedMana {
-                            restriction: *restriction,
+                            restriction: restriction.clone(),
                             color: *color,
                             amount: amount.clone(),
                         },
@@ -3585,7 +3585,7 @@ impl RulesTxn {
                     mana: Some(ManaChange {
                         color: Some(*color),
                         amount: Some(amount.clone()),
-                        restriction: *restriction,
+                        restriction: restriction.clone(),
                         ..Default::default()
                     }),
                     ..Default::default()

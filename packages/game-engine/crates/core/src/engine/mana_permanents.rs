@@ -1416,19 +1416,21 @@ impl RulesTxn {
         // ability still resolves (113.7a); AddMana uses that current identity.
         let source = self.object_id(a.source.card).unwrap_or(a.source);
         let mut children = vec![];
+        let kind = match receipt.source.entry_selection {
+            Some(EntrySelection::CreatureType { kind }) => Some(kind),
+            _ => None,
+        };
+        let restriction = a
+            .ability
+            .spend_restriction
+            .clone()
+            .map(|rule| rule.bind_creature_type(kind));
         for (color, amount) in units {
-            let restriction = a.ability.spend_restriction.map(|rule| {
-                let kind = match receipt.source.entry_selection {
-                    Some(EntrySelection::CreatureType { kind }) => Some(kind),
-                    _ => None,
-                };
-                rule.bind_creature_type(kind)
-            });
-            if let Some(restriction) = restriction {
+            if let Some(restriction) = &restriction {
                 restricted_mana::credit(
                     &mut receipt.produced_restricted,
                     &RestrictedMana {
-                        restriction,
+                        restriction: restriction.clone(),
                         color,
                         amount: amount.clone(),
                     },
@@ -1442,7 +1444,7 @@ impl RulesTxn {
                     color,
                     amount,
                     source,
-                    restriction,
+                    restriction: restriction.clone(),
                 },
             });
         }

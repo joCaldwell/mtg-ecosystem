@@ -7,8 +7,6 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-use mtg_contracts::mana_spend::{ManaSpendEffect, ManaSpendPermit, ManaUnitRule};
-
 const ALL_COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 
 fn fixed_amount(value: &serde_json::Value) -> Result<Quantity, Failure> {
@@ -322,100 +320,18 @@ fn rider(effect: &ast::Effect, is_self: &dyn Fn(&str) -> bool) -> Result<kir::No
     Ok(node)
 }
 
-// CR 106.6: only exact, whole spending predicates and riders lower.
+// CR 106.6: archive-side callers share the typed spending lowerer.
 pub(crate) fn lower_spend_restriction(
     restriction: Option<&serde_json::Value>,
     riders: Option<&serde_json::Value>,
-) -> Result<Option<ManaSpendRestriction>, Failure> {
-    use ManaSpendRestriction as R;
-    use serde_json::json;
-    let only = |uses| json!({"restriction": "only", "uses": uses});
-    let cast = |filter| json!({"use": "cast", "filter": filter});
-    let activated = |source| json!({"use": "activate", "source": source});
-    let restriction_matches = |uses| restriction == Some(&only(uses));
-    let artifact = json!({"types": ["artifact"]});
-    let artifact_spell = json!({"types": ["artifact"], "cls": "spell"});
-    let legendary = json!({"supertypes": ["legendary"], "cls": "spell"});
-    let instant_or_sorcery = json!({"allOf": [{"anyOf": [{"types":["instant"]}, {"types":["sorcery"]}]}], "cls":"spell"});
-    let cant_counter = |uses| {
-        json!([{
-            "rider":"effect", "mana":"that", "spentOn":uses,
-            "effects":[{"steps":[{"effect":"cant","what":{"ref":"that","filter":{"cls":"spell"}},"action":"be-countered"}]}]
-        }])
-    };
-    // CR 607.2d, 106.6: bind the printed choice when the mana is produced,
-    // then evaluate its permission and any rider at that exact payment.
-    let chosen_filter = |cls| {
-        json!({"types":["creature"],"cls":cls,
-        "chosenType":{"choice":"chosen-type"}})
-    };
-    let chosen_spell = json!([cast(chosen_filter("spell"))]);
-    let chosen_spell_or_ability = json!([
-        cast(chosen_filter("spell")),
-        activated(chosen_filter("source"))
-    ]);
-    let chosen = |ability_sources, on_spend| R::CreatureType {
-        selection: mtg_contracts::mana_spend::CreatureTypeSpend::SourceChoice,
-        ability_sources,
-        on_spend,
-    };
-    if let Some(riders) = riders {
-        let uses = json!([cast(legendary)]);
-        return if restriction_matches(uses.clone()) && *riders == cant_counter(uses) {
-            Ok(Some(R::LegendarySpellUncounterable))
-        } else if restriction_matches(chosen_spell.clone()) && *riders == cant_counter(chosen_spell)
-        {
-            Ok(Some(chosen(
-                false,
-                Some(mtg_contracts::mana_spend::ManaSpendRider::UncounterableSpell),
-            )))
-        } else if restriction.is_none()
-            && *riders == cant_counter(json!([cast(instant_or_sorcery)]))
-        {
-            Ok(Some(R::InstantOrSorceryUncounterable))
-        } else {
-            Err(unsupported("mana", "unsupported spend-time rider"))
-        };
-    }
-    if restriction.is_none() {
-        return Ok(None);
-    }
-    if restriction_matches(chosen_spell) {
-        return Ok(Some(chosen(false, None)));
-    }
-    if restriction_matches(chosen_spell_or_ability) {
-        return Ok(Some(chosen(true, None)));
-    }
-    if restriction_matches(json!([{"use":"activate"}])) {
-        return Ok(Some(R::ActivatedAbility));
-    }
-    if restriction_matches(json!([cast(artifact_spell), activated(artifact.clone())])) {
-        return Ok(Some(R::ArtifactSpellOrArtifactAbility));
-    }
-    if restriction_matches(json!([activated(artifact)])) {
-        return Ok(Some(R::ArtifactAbility));
-    }
-    if restriction_matches(json!([cast(json!({"colorless":true,"cls":"spell"}))])) {
-        return Ok(Some(R::ColorlessSpell));
-    }
-    if restriction_matches(json!([
-        cast(json!({"colorless":true,"subtypes":["Eldrazi"],"cls":"spell"})),
-        activated(json!({"colorless":true,"subtypes":["Eldrazi"]}))
-    ])) {
-        return Ok(Some(R::ColorlessEldraziSpellOrAbility));
-    }
-    for (name, kind) in [
-        ("creature", CardKind::Creature),
-        ("artifact", CardKind::Artifact),
-        ("enchantment", CardKind::Enchantment),
-        ("instant", CardKind::Instant),
-        ("sorcery", CardKind::Sorcery),
-    ] {
-        if restriction_matches(json!([cast(json!({"types":[name],"cls":"spell"}))])) {
-            return Ok(Some(R::SpellType { kind }));
-        }
-    }
-    Err(unsupported("mana", "unsupported spend restriction"))
+) -> Result<Option<ManaUnitRule>, Failure> {
+    let restriction = restriction
+        .map(|value| typed(value, "mana.restriction"))
+        .transpose()?;
+    let riders: Option<Vec<_>> = riders
+        .map(|value| typed(value, "mana.riders"))
+        .transpose()?;
+    lower_spend_rule(restriction.as_ref(), riders.as_deref())
 }
 
 fn lower_spend_rule(
@@ -557,43 +473,6 @@ fn spend_filter(mut filter: ast::ObjectFilter, context: kir::Context) -> Result<
     Ok(pred)
 }
 
-#[cfg(test)]
-mod spending_tests {
-    use super::*;
-    use serde_json::json;
-
-    fn lower(uses: serde_json::Value) -> Result<Option<ManaUnitRule>, Failure> {
-        let restriction = typed(&json!({"restriction": "only", "uses": uses}), "restriction")?;
-        lower_spend_rule(Some(&restriction), None)
-    }
-
-    #[test]
-    fn purchase_filters_prove_their_characteristics_and_scope() {
-        let rule = lower(json!([
-            {"use": "cast", "filter": {"cls": "spell", "allOf": [{"anyOf": [
-                {"subtypes": ["Dwarf"]}, {"subtypes": ["Equipment"]}, {"subtypes": ["Saga"]}
-            ]}]}},
-            {"use": "activate", "source": {"types": ["artifact"]}}
-        ]))
-        .unwrap()
-        .unwrap();
-        assert!(matches!(
-            rule.permit.as_slice(),
-            [
-                ManaSpendPermit::Spell { filter: Pred(atoms) },
-                ManaSpendPermit::Activation { battlefield: true, .. },
-            ] if matches!(atoms.as_slice(), [Atom::AnyOf { alternatives }] if alternatives.len() == 3)
-        ));
-        for uses in [
-            json!([{"use": "activate", "abilityKeyword": "equip"}]),
-            json!([{"use": "cast", "filter": {"status": ["tapped"]}}]),
-            json!([{"use": "cast", "filter": {"cls": "card"}}]),
-        ] {
-            assert!(lower(uses).is_err());
-        }
-    }
-}
-
 pub(crate) fn lower_mana_ability(
     costs: &[SourceCost],
     effects: &[Sentence],
@@ -678,15 +557,8 @@ pub(crate) fn lower_mana_ability(
     } else {
         production(&mana, &you)?
     };
-    let spend_restriction = lower_spend_restriction(
-        added.restriction.as_deref().map(archived).as_ref(),
-        added.riders.as_ref().map(archived).as_ref(),
-    )?;
-    debug_assert_eq!(
-        lower_spend_rule(added.restriction.as_deref(), added.riders.as_deref())
-            .expect("admitted mana spending has a typed rule"),
-        spend_restriction.map(ManaSpendRestriction::unit_rule),
-    );
+    let spend_restriction =
+        lower_spend_rule(added.restriction.as_deref(), added.riders.as_deref())?;
     let riders = steps
         .map(|step| {
             if matches!(step, ast::Effect::AddMana(_)) {
@@ -740,4 +612,41 @@ pub(crate) fn lower_mana_ability(
         riders,
         source_block: source_block(block)?,
     }))
+}
+
+#[cfg(test)]
+mod spending_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn lower(uses: serde_json::Value) -> Result<Option<ManaUnitRule>, Failure> {
+        let restriction = typed(&json!({"restriction": "only", "uses": uses}), "restriction")?;
+        lower_spend_rule(Some(&restriction), None)
+    }
+
+    #[test]
+    fn purchase_filters_prove_their_characteristics_and_scope() {
+        let rule = lower(json!([
+            {"use": "cast", "filter": {"cls": "spell", "allOf": [{"anyOf": [
+                {"subtypes": ["Dwarf"]}, {"subtypes": ["Equipment"]}, {"subtypes": ["Saga"]}
+            ]}]}},
+            {"use": "activate", "source": {"types": ["artifact"]}}
+        ]))
+        .unwrap()
+        .unwrap();
+        assert!(matches!(
+            rule.permit.as_slice(),
+            [
+                ManaSpendPermit::Spell { filter: Pred(atoms) },
+                ManaSpendPermit::Activation { battlefield: true, .. },
+            ] if matches!(atoms.as_slice(), [Atom::AnyOf { alternatives }] if alternatives.len() == 3)
+        ));
+        for uses in [
+            json!([{"use": "activate", "abilityKeyword": "equip"}]),
+            json!([{"use": "cast", "filter": {"status": ["tapped"]}}]),
+            json!([{"use": "cast", "filter": {"cls": "card"}}]),
+        ] {
+            assert!(lower(uses).is_err());
+        }
+    }
 }

@@ -171,7 +171,7 @@ pub struct ManaChange {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub removed_entry: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub restriction: Option<ManaSpendRestriction>,
+    pub restriction: Option<ManaUnitRule>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<ManaCost>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]

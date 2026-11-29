@@ -171,7 +171,8 @@ mod tests {
     use super::*;
     use crate::{catalog::ObservationCatalog, number_bound};
     use mtg_contracts::{
-        CURRENT_IR_VERSION, ManaSpendRestriction, RULES_EDITION, RULES_SHA256, RestrictedMana,
+        CURRENT_IR_VERSION, ManaSpendPermit, ManaUnitRule, RULES_EDITION, RULES_SHA256,
+        RestrictedMana,
     };
     use std::sync::Arc;
 
@@ -240,7 +241,13 @@ mod tests {
 
     fn restricted_unit() -> RestrictedMana {
         RestrictedMana {
-            restriction: ManaSpendRestriction::ActivatedAbility,
+            restriction: ManaUnitRule::new(
+                vec![ManaSpendPermit::Activation {
+                    source: mtg_contracts::kir::Pred::default(),
+                    battlefield: false,
+                }],
+                None,
+            ),
             color: Color::U,
             amount: 1.into(),
         }

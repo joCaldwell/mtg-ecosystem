@@ -243,7 +243,7 @@ pub enum ProposedEvent {
         amount: Quantity,
         source: ObjectId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        restriction: Option<ManaSpendRestriction>,
+        restriction: Option<ManaUnitRule>,
     },
     PayMana {
         player: PlayerId,
