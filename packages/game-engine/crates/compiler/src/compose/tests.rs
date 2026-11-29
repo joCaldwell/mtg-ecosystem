@@ -2859,3 +2859,73 @@ fn delayed_registration_on_self_death_uses_source_identity() {
         }]
     ));
 }
+
+/// CR 601.2c, 608.2c, 701.24c: a standalone declaration announces one
+/// target. Its owner and the object moved both come from that announcement.
+#[test]
+fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
+    let raw: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/phase1-r5/049d2e18-8fa9-44d9-8618-f675592cb624.json"
+    ))
+    .unwrap();
+    let effects = raw["faces"][0]["result"]["abilities"][0]["effects"]
+        .as_array()
+        .unwrap();
+    let lower = |effects: &[serde_json::Value]| {
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        append_effects(
+            &mut program,
+            parts(effects)?,
+            0,
+            &mut BTreeMap::new(),
+            Context::Spell,
+            |_| Ok(()),
+            PlayerBinding::Unbound,
+        )?;
+        Ok::<_, Failure>(program)
+    };
+    let program = lower(effects).unwrap();
+    assert_eq!(program.targets.len(), 1);
+    assert!(!program.optional_target);
+    assert_eq!(
+        program.instructions,
+        [Instruction::act(
+            kir::Verb::Move {
+                what: kir::SetExpr::target(0),
+                to: kir::Destination::OwnerLibraryShuffled,
+            },
+            0,
+        )]
+    );
+
+    let failure = lower(&effects[1..]).unwrap_err();
+    assert_eq!(failure.reason, "operand:object:unbound_antecedent");
+
+    let mut optional = effects.to_vec();
+    optional[0]["steps"][0]["what"]["upTo"] = json!(true);
+    let failure = lower(&optional).unwrap_err();
+    assert_eq!(failure.reason, "verb:declare-target:mandatory_permanent");
+
+    let mut controlled = effects.to_vec();
+    controlled[0]["steps"][0]["optional"] = json!(true);
+    let peeled = control::peel(&controlled).unwrap();
+    let mut program = lower(&peeled.sentences).unwrap();
+    let resolution = resolution::Resolution::proved(
+        serde_json::from_value(json!({
+            "artifactKind": "oracle-resolution", "schemaVersion": 1, "faces": [],
+        }))
+        .unwrap(),
+    );
+    let site = control::Site {
+        resolution: &resolution,
+        index: 0,
+        printed: &serde_json::Value::Null,
+        context: Context::Spell,
+    };
+    let failure = control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
+        Ok(lower(prefix)?.instructions.len())
+    })
+    .unwrap_err();
+    assert_eq!(failure.path, "compose.control");
+    assert_eq!(failure.reason, "empty_wrapped_range");
+}

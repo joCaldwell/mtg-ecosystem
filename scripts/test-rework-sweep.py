@@ -241,6 +241,7 @@ class SweepTests(unittest.TestCase):
                                             'dead_effect_carriers', 'redundant_loss_trace_records',
                                             'compiler_wording_duplication',
                                             'compiler_step_table_sites',
+                                            'compiler_declared_clause_sites',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions', 'binder_fields',
@@ -431,6 +432,20 @@ class SweepTests(unittest.TestCase):
         composer.write_text('fn route() { lower_step(effect); }\n')
         steps.write_text('fn declared_shuffle() {}\n')
         self.assertEqual(guardrails(self.out)['compiler_step_table_sites'], {'count': 0, 'sites': []})
+
+    def test_compiler_declared_clause_guardrail_counts_both_shortcuts(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose'
+        compose.mkdir(parents=True, exist_ok=True)
+        composer = compose.with_suffix('.rs')
+        composer.write_text('fn route() { steps::declared_shuffle(); steps::declared_sacrifice_result(); }\n'
+                            '// steps::declared_shuffle()\n')
+        steps = compose / 'steps.rs'
+        steps.write_text('fn declared_shuffle() {}\nfn declared_sacrifice_result() {}\n')
+        self.assertEqual(guardrails(self.out)['compiler_declared_clause_sites']['count'], 4)
+        composer.write_text('fn route() { append_effects(); }\n')
+        steps.unlink()
+        self.assertEqual(guardrails(self.out)['compiler_declared_clause_sites'], {'count': 0, 'sites': []})
 
     def test_dead_carrier_guardrails_cover_native_and_visible_declarations(self):
         self.write_guardrail_sources(self.out)
