@@ -84,6 +84,8 @@
 //! **Use.** Composition takes this account for every card; a declined card
 //! rejects with no fallback.
 use super::*;
+use crate::resolution::AbilityPaths;
+use crate::rules::each_other_player;
 use regex::Regex;
 use serde::de::{MapAccess, SeqAccess, Visitor};
 use serde_json::{Value, json};
@@ -147,7 +149,8 @@ fn face_account(
     {
         let pruned = without_closed_riders(whole, typed);
         let ability = pruned.as_ref().unwrap_or(whole);
-        if let Some(field) = unadmitted(ability, None) {
+        let paths = AbilityPaths::new(typed);
+        if let Some(field) = unadmitted(ability, None, "", &paths) {
             return Ok(Err(Decline(format!("vocabulary:{field}"))));
         }
         let linked: Vec<_> = entry_choices
@@ -157,6 +160,7 @@ fn face_account(
             .collect();
         let refs = match refs(
             ability,
+            &paths,
             permanent,
             source.mana_cost.contains("{X}"),
             &linked,
@@ -409,9 +413,14 @@ const DATA: &[&str] = &[
 
 /// The first field or structural value of `node` outside the account's
 /// vocabulary, as `field` or `field=value`.
-fn unadmitted(node: &Node, field: Option<&str>) -> Option<String> {
+fn unadmitted(
+    node: &Node,
+    field: Option<&str>,
+    path: &str,
+    paths: &AbilityPaths<'_>,
+) -> Option<String> {
     match node {
-        Node::Obj(_) if each_other_player(node) => None,
+        Node::Obj(_) if paths.player(path).is_some_and(each_other_player) => None,
         Node::Obj(fields) => fields.iter().find_map(|(key, value)| {
             let printed = NAMES.contains(&key.as_str())
                 && match value {
@@ -421,12 +430,15 @@ fn unadmitted(node: &Node, field: Option<&str>) -> Option<String> {
             if printed {
                 None
             } else if FIELDS.contains(&key.as_str()) {
-                unadmitted(value, Some(key))
+                unadmitted(value, Some(key), &format!("{path}/{}", esc(key)), paths)
             } else {
                 Some(key.clone())
             }
         }),
-        Node::Arr(items) => items.iter().find_map(|item| unadmitted(item, field)),
+        Node::Arr(items) => items
+            .iter()
+            .enumerate()
+            .find_map(|(index, item)| unadmitted(item, field, &format!("{path}/{index}"), paths)),
         Node::Str(_) | Node::Bool(_) => {
             let Some(field) = field else {
                 return Some("<scalar>".into());
@@ -455,24 +467,6 @@ fn unadmitted(node: &Node, field: Option<&str>) -> Option<String> {
 fn reveals_prefix(node: &Node) -> bool {
     node.str("effect") == Some("reveal")
         && node.get("what").and_then(|what| what.str("ref")) == Some("library-cards")
-}
-
-/// CR 102.2, 102.3, 806.1, 903.2: "each other player" is a player-set word:
-/// the each-player base with only "other", every player but the block's
-/// controller. With no teams (two-player and Free-for-All Commander), every
-/// other player is an opponent, so the typed lowering reads it as each
-/// opponent. Its base and `other` are the phrase, not a source exclusion; any
-/// other player filter stays outside the vocabulary.
-fn each_other_player(node: &Node) -> bool {
-    let Node::Obj(fields) = node else {
-        return false;
-    };
-    fields.len() == 3
-        && node.str("player") == Some("filtered")
-        && matches!(node.get("base"), Some(base @ Node::Obj(f))
-            if f.len() == 1 && base.str("player") == Some("each-player"))
-        && matches!(node.get("filter"), Some(Node::Obj(f))
-            if matches!(f.as_slice(), [(key, Node::Bool(true))] if key == "other"))
 }
 
 /// Why the account names no proof for a block: the located shape it declines.
@@ -544,15 +538,6 @@ const EVALUATED_OBJECTS: &[&str] = &[
     "library-cards",
     "zone-cards",
 ];
-const EVALUATED_PLAYERS: &[&str] = &[
-    "a-player",
-    "an-opponent",
-    "controller",
-    "each-opponent",
-    "each-player",
-    "owner",
-];
-const TARGET_PLAYERS: &[&str] = &["target-opponent", "target-player"];
 /// "It's still a land.": the restated types of an animated object.
 static STILL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(It's still an? [a-z]+|They're still [a-z]+s)\.$").unwrap());
@@ -695,7 +680,6 @@ const MEASURED_TRIGGERS: &[&str] = &[
     "player-dealt-damage",
 ];
 /// Effects whose unprinted creator or recipient is the controller.
-const IMPLICIT_WHO: &[&str] = &["create-token", "move-zone", "put-counters"];
 const INTRINSIC_PAYMENTS: &[&str] = &[
     "blight",
     "choice",
@@ -788,6 +772,7 @@ enum Named {
 }
 
 struct Walker<'a> {
+    paths: &'a AbilityPaths<'a>,
     kind: &'a str,
     /// The trigger's discriminant, the role of its event object.
     trigger: Option<&'a str>,
@@ -839,7 +824,7 @@ struct Walker<'a> {
     their: Vec<String>,
     /// The printed subjects of the steps that group the instructions being
     /// walked, innermost last.
-    subjects: Vec<(String, Node)>,
+    subjects: Vec<(String, &'a ast::PlayerRef)>,
     /// Target slots whose description names permanents (CR 109.2).
     permanent_targets: Vec<usize>,
     /// The object of a "kicked" condition.
@@ -943,25 +928,27 @@ fn decisions_linked(node: &Node) -> bool {
 /// names, by the trigger's kernel role (CR 500.1: a step's player is the
 /// active player; CR 601.2, 602.2: the caster or activator) or else its
 /// discriminant.
-fn event_player(trigger: &Node) -> Option<Value> {
-    let kind = trigger.str("trigger")?;
-    let named = match trigger.get("who") {
-        Some(who @ Node::Obj(fields)) => {
-            fields.len() == 1 && matches!(who.str("player"), Some("a-player" | "an-opponent"))
+fn event_player(trigger: &ast::Trigger) -> Option<Value> {
+    use ast::{PlayerRef, Trigger, TriggerDealsDamageTo, TriggerVariant37Whose, TurnOwner};
+    let named = |who: &PlayerRef| matches!(who, PlayerRef::APlayer(_) | PlayerRef::AnOpponent(_));
+    let role = match trigger {
+        Trigger::Cast(cast) if named(&cast.who) => "caster",
+        Trigger::Draws(draws) if named(&draws.who) => "draws",
+        Trigger::DealsDamage(damage)
+            if damage.recipients.is_none()
+                && damage.to.as_deref() == Some(&TriggerDealsDamageTo::Any) =>
+        {
+            "deals-damage"
         }
-        _ => false,
-    };
-    let damaged =
-        kind == "deals-damage" && trigger.str("to") == Some("any") && !trigger.has("recipients");
-    let each_turn =
-        kind == "phase" && matches!(trigger.str("whose"), Some("each-player" | "each-opponent"));
-    if !(named && matches!(kind, "cast" | "draws")) && !damaged && !each_turn {
-        return None;
-    }
-    let role = match kind {
-        "phase" => "active-player",
-        "cast" => "caster",
-        other => other,
+        Trigger::Variant37(phase)
+            if matches!(
+                &*phase.whose,
+                TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer | TurnOwner::EachOpponent)
+            ) =>
+        {
+            "active-player"
+        }
+        _ => return None,
     };
     Some(json!({"ref": "event-player", "role": role}))
 }
@@ -985,7 +972,13 @@ fn controller(you: You) -> Proof<Value> {
 }
 
 /// The block's reference account, sorted by path.
-fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Proof<Vec<Value>> {
+fn refs(
+    ability: &Node,
+    paths: &AbilityPaths<'_>,
+    permanent: bool,
+    x_cost: bool,
+    linked: &[Choice],
+) -> Proof<Vec<Value>> {
     let kind = ability.str("kind").unwrap_or_default();
     let role = match kind {
         "spell" => "spell-controller",
@@ -1032,10 +1025,16 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
         _ => permanent && x_cost && entering,
     };
     let mut walker = Walker {
+        paths,
         kind,
         trigger: trigger.and_then(|t| t.str("trigger")),
         grouped: trigger.is_some_and(|t| t.has("grouping")),
-        players: trigger.and_then(event_player).into_iter().collect(),
+        players: match paths.ability("") {
+            Some(ast::Ability::Triggered(block)) => {
+                event_player(&block.trigger).into_iter().collect()
+            }
+            _ => vec![],
+        },
         linked,
         choices: vec![],
         evaluated_players: false,
@@ -1074,7 +1073,7 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
     }
     walker.walk(ability, "", None, You::Role(role))?;
     for path in std::mem::take(&mut walker.their) {
-        let subject = their(ability, &path, &walker.out)?;
+        let subject = their(paths, &path, &walker.out)?;
         walker.push(path, subject);
     }
     // CR 113.10: a granted ability's references belong to its own scope.
@@ -1097,51 +1096,53 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
         .collect())
 }
 
-/// The node at JSON pointer `path` below `node`.
-fn node_at<'n>(node: &'n Node, path: &str) -> Option<&'n Node> {
-    path.split('/').skip(1).try_fold(node, |n, key| match n {
-        Node::Arr(items) => items.get(key.parse::<usize>().ok()?),
-        _ => n.get(key),
-    })
-}
-
 /// CR 109.5: a zone owner printed "their" names the one third-person
 /// player its instruction's subject names: the step's printed `who`, or, in
 /// a sentence binding, the one `who` every step of the sentence prints. An
 /// unprinted subject ("its owner's library" prints the same word), "you"
 /// (whose zones are "your"), a subject of several players (each owns their
 /// own zone) and one chosen or evaluated as it resolves are not accounted.
-fn their(ability: &Node, path: &str, out: &[(String, Value)]) -> Proof<Value> {
-    static BINDING: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^/effects/(\d+)/bindings/").unwrap());
+fn their(paths: &AbilityPaths<'_>, path: &str, out: &[(String, Value)]) -> Proof<Value> {
+    if !paths.their_zone(path) {
+        return Err(no("relation:owner=their"));
+    }
     let steps: Vec<String> = match step_of(path) {
         Some(step) => vec![step.to_owned()],
         None => {
-            let sentence = BINDING
-                .captures(path)
-                .and_then(|m| m[1].parse::<usize>().ok())
+            let (sentence, _) = path
+                .strip_prefix("/effects/")
+                .and_then(|path| path.split_once("/bindings/"))
+                .filter(|(index, _)| index.parse::<usize>().is_ok())
                 .ok_or_else(|| no("relation:owner=their"))?;
-            match node_at(ability, &format!("/effects/{sentence}/steps")) {
-                Some(Node::Arr(steps)) => (0..steps.len())
-                    .map(|i| format!("/effects/{sentence}/steps/{i}"))
-                    .collect(),
-                _ => vec![],
-            }
+            let sentence_path = format!("/effects/{sentence}");
+            let sentence = paths
+                .sentence(&sentence_path)
+                .ok_or_else(|| no("relation:owner=their"))?;
+            (0..sentence.steps.len())
+                .map(|i| format!("{sentence_path}/steps/{i}"))
+                .collect()
         }
     };
-    // A counted player selection may name several players.
-    let singular = |who: &Node| !who.has("count");
     let named = steps
         .iter()
         .map(|step| {
-            let who = node_at(ability, step)?.get("who")?;
-            singular(who).then_some(())?;
             let subject = format!("{step}/who");
+            let who = paths.player(&subject)?;
+            // A counted player selection may name several players.
+            match who {
+                ast::PlayerRef::TargetPlayer(target) if target.count.is_some() => return None,
+                ast::PlayerRef::TargetOpponent(target) if target.count.is_some() => return None,
+                _ => {}
+            }
             let entry = out.iter().find(|(p, _)| *p == subject).map(|(_, v)| v)?;
             // "Its controller searches their library": the one player the
             // instruction evaluated.
             if entry == &json!({"evaluated": "selection"}) {
-                matches!(who.str("player"), Some("controller" | "owner")).then_some(())?;
+                matches!(
+                    who,
+                    ast::PlayerRef::Controller(_) | ast::PlayerRef::Owner(_)
+                )
+                .then_some(())?;
                 return Some(
                     json!({"ref": {"ref": "step-result", "step": subject, "role": "selection"}}),
                 );
@@ -1209,7 +1210,7 @@ impl Walker<'_> {
     /// battlefield, then shuffle": a member instruction's player printed as
     /// its group's subject is that subject's player, accounted as the
     /// group's `who` was.
-    fn repeats_subject(&mut self, node: &Node, path: &str, field: Option<&str>) -> bool {
+    fn repeats_subject(&mut self, path: &str, field: Option<&str>) -> bool {
         let Some((subject, who)) = self.subjects.last() else {
             return false;
         };
@@ -1217,7 +1218,7 @@ impl Walker<'_> {
             return false;
         };
         if !matches!(field, Some("who" | "owner"))
-            || node != who
+            || self.paths.player(path) != Some(*who)
             || !path.starts_with(&format!("{group}/steps/"))
         {
             return false;
@@ -1245,7 +1246,11 @@ impl Walker<'_> {
     /// and instruction results need no scope.
     fn quoted(&mut self, ability: &Node, path: &str) -> Proof<()> {
         let grant = path.strip_suffix("/ability").unwrap_or(path);
-        for mut entry in refs(ability, true, false, &[])? {
+        let typed = self
+            .paths
+            .ability(path)
+            .ok_or_else(|| no("scope:granted-ability"))?;
+        for mut entry in refs(ability, &AbilityPaths::new(typed), true, false, &[])? {
             let inner = entry["path"].as_str().unwrap_or_default().to_owned();
             entry.as_object_mut().map(|e| e.remove("path"));
             // The ability's own paths, in its references and scopes, are
@@ -1284,8 +1289,8 @@ impl Walker<'_> {
         Ok(())
     }
 
-    fn target(&mut self, node: &Node) -> Proof<usize> {
-        let Some(id) = node.str("selectionId").filter(|id| !id.is_empty()) else {
+    fn target(&mut self, path: &str) -> Proof<usize> {
+        let Some(id) = self.paths.selection_id(path).filter(|id| !id.is_empty()) else {
             return Err(no("target:no-selection"));
         };
         Ok(match self.slots.iter().position(|s| s == id) {
@@ -1298,15 +1303,16 @@ impl Walker<'_> {
     }
 
     fn walk(&mut self, node: &Node, path: &str, field: Option<&str>, you: You) -> Proof<()> {
+        if let (Node::Obj(fields), Some(ast::Effect::OptionalGroup(group))) =
+            (node, self.paths.effect(path))
+        {
+            self.subjects.push((format!("{path}/who"), &group.who));
+            let walked = self.object(node, fields, path, field, you);
+            self.subjects.pop();
+            return walked;
+        }
         match node {
-            Node::Obj(_) if self.repeats_subject(node, path, field) => Ok(()),
-            Node::Obj(fields) if node.has("effect") && node.has("steps") && node.has("who") => {
-                let who = node.get("who").cloned().unwrap_or(Node::Null);
-                self.subjects.push((format!("{path}/who"), who));
-                let walked = self.object(node, fields, path, field, you);
-                self.subjects.pop();
-                walked
-            }
+            Node::Obj(_) if self.repeats_subject(path, field) => Ok(()),
             // CR 603.7, 603.12: a delayed or reflexive trigger is an ability
             // of its own; the targets it chooses, its relations and bound
             // values take its scope, which the account does not model. The
@@ -1599,12 +1605,15 @@ impl Walker<'_> {
                 }
                 // CR 115.4: "any target" is a target.
                 "target" | "any-target" => {
-                    let slot = self.target(node)?;
+                    let slot = self.target(path)?;
                     // CR 109.2: a description without "card" or a zone
                     // names a permanent on the battlefield.
-                    if node.get("filter").is_some_and(|f| {
-                        matches!(f.str("cls"), None | Some("permanent")) && !f.has("zone")
-                    }) && !self.permanent_targets.contains(&slot)
+                    if matches!(
+                        self.paths.object(path),
+                        Some(ast::ObjectRef::Target(target))
+                            if matches!(target.filter.cls, None | Some(ast::ObjectFilterCls::Permanent))
+                                && target.filter.zone.is_none()
+                    ) && !self.permanent_targets.contains(&slot)
                     {
                         self.permanent_targets.push(slot);
                     }
@@ -1730,14 +1739,15 @@ impl Walker<'_> {
                 }
                 r => return Err(Decline(format!("ref:{r}"))),
             }
-        } else if let Some(player) = node.str("player") {
-            match player {
-                "you" => {
+        } else if let Some(printed) = node.str("player") {
+            use ast::PlayerRef;
+            match self.paths.player(path) {
+                Some(PlayerRef::You(_)) => {
                     let you = controller(you)?;
                     self.push(path.to_owned(), json!({"ref": you}));
                 }
-                p if TARGET_PLAYERS.contains(&p) => {
-                    let slot = self.target(node)?;
+                Some(PlayerRef::TargetPlayer(_) | PlayerRef::TargetOpponent(_)) => {
+                    let slot = self.target(path)?;
                     self.push(
                         path.to_owned(),
                         json!({"ref": {"ref": "target", "slot": slot}}),
@@ -1748,7 +1758,14 @@ impl Walker<'_> {
                         self.players.push(candidate);
                     }
                 }
-                p if EVALUATED_PLAYERS.contains(&p) => {
+                Some(
+                    PlayerRef::APlayer(_)
+                    | PlayerRef::AnOpponent(_)
+                    | PlayerRef::Controller(_)
+                    | PlayerRef::EachOpponent(_)
+                    | PlayerRef::EachPlayer(_)
+                    | PlayerRef::Owner(_),
+                ) => {
                     self.push(path.to_owned(), json!({"evaluated": "selection"}));
                     if !path.starts_with("/trigger") {
                         self.evaluated_players = true;
@@ -1756,7 +1773,7 @@ impl Walker<'_> {
                 }
                 // Its base and filter are the phrase itself: each player,
                 // less the controller.
-                "filtered" if each_other_player(node) => {
+                Some(player) if each_other_player(player) => {
                     self.push(path.to_owned(), json!({"evaluated": "selection"}));
                     self.push(format!("{path}/base"), json!({"evaluated": "selection"}));
                     if !path.starts_with("/trigger") {
@@ -1766,14 +1783,14 @@ impl Walker<'_> {
                 }
                 // CR 603.2: "that player" is the trigger's player, or the one
                 // target player the block named.
-                "that-player" | "they" if fields.len() == 1 => {
+                Some(PlayerRef::ThatPlayer(_) | PlayerRef::They(_)) => {
                     let player = self.that_player()?;
                     self.push(path.to_owned(), json!({"ref": player}));
                 }
                 // CR 506.2, 508.1b: the defending player is the player the
                 // attacking creature attacks: the attacker of an attack or
                 // block trigger's event, or a static's source.
-                "defending-player" if fields.len() == 1 => {
+                Some(PlayerRef::DefendingPlayer(_)) => {
                     let of = match (self.kind, self.trigger) {
                         (
                             "triggered",
@@ -1787,12 +1804,12 @@ impl Walker<'_> {
                         json!({"derived": {"relation": "defending", "of": of}}),
                     );
                 }
-                p => return Err(Decline(format!("player:{p}"))),
+                _ => return Err(Decline(format!("player:{printed}"))),
             }
         } else if let (Some(to), Some("to")) = (node.str("to"), field) {
             match to {
                 "any-target" => {
-                    let slot = self.target(node)?;
+                    let slot = self.target(path)?;
                     self.push(
                         path.to_owned(),
                         json!({"ref": {"ref": "target", "slot": slot}}),
@@ -1806,25 +1823,26 @@ impl Walker<'_> {
         // player: "that player" pays as the named player, "its controller"
         // as the controller the condition evaluates; a player chosen as it
         // resolves ("unless any player pays {2}") is not accounted.
-        if field == Some("condition") && node.has("cost") {
-            match node.get("who") {
-                Some(who @ Node::Obj(f)) if f.len() == 1 && who.str("player") == Some("you") => {}
-                Some(who @ Node::Obj(f))
-                    if f.len() == 1
-                        && matches!(who.str("player"), Some("that-player" | "they")) =>
-                {
-                    self.payer = Some(self.that_player()?);
+        if field == Some("condition") {
+            match self.paths.condition(path) {
+                Some(ast::Condition::Pays(pays)) => match &*pays.who {
+                    ast::PlayerRef::You(_) => {}
+                    ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_) => {
+                        self.payer = Some(self.that_player()?);
+                    }
+                    // "Unless its controller pays": the controller the
+                    // condition evaluates is the payer.
+                    ast::PlayerRef::Controller(_) => {
+                        self.payer = Some(json!({
+                            "ref": "step-result", "step": format!("{path}/who"), "role": "selection"
+                        }));
+                    }
+                    _ => return Err(no("payer:condition")),
+                },
+                Some(ast::Condition::AlternativeCostPaid(_) | ast::Condition::Variant27(_)) => {
+                    return Err(no("payer:condition"));
                 }
-                // "Unless its controller pays": the controller the
-                // condition evaluates is the payer.
-                Some(who @ Node::Obj(f))
-                    if f.len() == 2 && who.str("player") == Some("controller") && who.has("of") =>
-                {
-                    self.payer = Some(json!({
-                        "ref": "step-result", "step": format!("{path}/who"), "role": "selection"
-                    }));
-                }
-                _ => return Err(no("payer:condition")),
+                _ => {}
             }
         }
         if let Some(cost) = node.str("cost") {
@@ -1864,11 +1882,13 @@ impl Walker<'_> {
             let you = controller(you)?;
             self.push(format!("{path}/whose"), json!({"ref": you}));
         }
-        if node
-            .str("effect")
-            .is_some_and(|e| IMPLICIT_WHO.contains(&e))
-            && !node.has("who")
-        {
+        let implicit_who = match self.paths.effect(path) {
+            Some(ast::Effect::CreateToken(step)) => step.who.is_none(),
+            Some(ast::Effect::MoveZone(step)) => step.who.is_none(),
+            Some(ast::Effect::PutCounters(step)) => step.who.is_none(),
+            _ => false,
+        };
+        if implicit_who {
             let you = controller(you)?;
             self.push(format!("{path}/who"), json!({"ref": you}));
         }
@@ -3566,6 +3586,23 @@ mod tests {
     const SCAVENGING_OOZE: &str = include_str!(
         "../../../../tests/fixtures/phase1-r5/1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67.json"
     );
+    const ELDRITCH_PACT: &str = include_str!(
+        "../../../../tests/fixtures/phase1-r5/281ea9b6-055a-4274-90b3-c74311a6f863.json"
+    );
+    const SPARKTONGUE_DRAGON: &str = include_str!(
+        "../../../../tests/fixtures/phase1-r5/1817acd5-5ed0-47b8-8e56-4715a488867e.json"
+    );
+
+    fn first_ability(raw: &str) -> Value {
+        let row: Value = serde_json::from_str(raw).unwrap();
+        row["faces"][0]["result"]["abilities"][0].clone()
+    }
+
+    fn test_refs(ability: Value, permanent: bool) -> Proof<Vec<Value>> {
+        let typed = ast::Ability::deserialize(&ability).unwrap();
+        let raw = serde_json::from_value(ability).unwrap();
+        refs(&raw, &AbilityPaths::new(&typed), permanent, false, &[])
+    }
 
     /// The record's first block, in archive order, and its printed line.
     fn block(raw: &str) -> (Node, String) {
@@ -3623,11 +3660,9 @@ mod tests {
 
     fn proved(raw: &str, permanent: bool) -> Proof<Value> {
         let (ability, text) = block(raw);
-        let row: Value = serde_json::from_str(raw).unwrap();
-        let typed: ast::Ability =
-            serde_json::from_value(row["faces"][0]["result"]["abilities"][0].clone()).unwrap();
+        let typed = ast::Ability::deserialize(&first_ability(raw)).unwrap();
         Ok(json!({
-            "refs": refs(&ability, permanent, false, &[])?,
+            "refs": refs(&ability, &AbilityPaths::new(&typed), permanent, false, &[])?,
             "steps": resolution::step_entries(&typed).unwrap(),
             "spans": spans(&ability, &text)?,
         }))
@@ -3640,7 +3675,11 @@ mod tests {
     fn printed_blocks_prove_their_pinned_account() {
         for raw in [SOULS_ATTENDANT, DAWNBRINGER_CLERIC, VAMPIRE_HOUNDS] {
             let (ability, _) = block(raw);
-            assert_eq!(unadmitted(&ability, None), None);
+            let typed = ast::Ability::deserialize(&first_ability(raw)).unwrap();
+            assert_eq!(
+                unadmitted(&ability, None, "", &AbilityPaths::new(&typed)),
+                None
+            );
             assert_eq!(proved(raw, true).unwrap(), archived(raw));
         }
     }
@@ -3649,7 +3688,7 @@ mod tests {
     fn unproved_shapes_decline() {
         // CR 110.4: "another" in a nonpermanent's ability names no source.
         let (attendant, text) = block(SOULS_ATTENDANT);
-        assert!(refs(&attendant, false, false, &[]).is_err());
+        assert!(test_refs(first_ability(SOULS_ATTENDANT), false).is_err());
         // CR 400.7, 608.2h: "it" in the condition after an exile is the
         // exiled target, known by its last known information.
         assert_eq!(
@@ -3659,62 +3698,97 @@ mod tests {
         // A field outside the vocabulary.
         let unknown =
             SOULS_ATTENDANT.replace(r#""optional":true"#, r#""optional":true,"unvocabulary":1"#);
-        assert!(unadmitted(&block(&unknown).0, None).is_some());
+        let typed = ast::Ability::deserialize(&first_ability(SOULS_ATTENDANT)).unwrap();
+        assert!(unadmitted(&block(&unknown).0, None, "", &AbilityPaths::new(&typed)).is_some());
         // A sentence the AST does not carry, and a missing modal bullet.
         assert!(spans(&attendant, &format!("{text} Draw a card.")).is_err());
         let (cleric, cleric_text) = block(DAWNBRINGER_CLERIC);
         let (shortened, _) = cleric_text.rsplit_once('\n').unwrap();
         assert!(spans(&cleric, shortened).is_err());
         // CR 608.2c-d: "If you do" after a sentence with two optional steps.
-        let two_optional: Node = serde_json::from_str(
-            r#"{"kind": "spell", "effects": [
-                {"steps": [{"effect": "draw", "optional": true}, {"effect": "discard", "optional": true}]},
-                {"steps": [{"effect": "draw"}], "condition": {"condition": "you-do"}}]}"#,
-        )
-        .unwrap();
-        assert!(refs(&two_optional, false, false, &[]).is_err());
-        let one_optional: Node = serde_json::from_str(
-            r#"{"kind": "spell", "effects": [
-                {"steps": [{"effect": "draw", "optional": true}]},
-                {"steps": [{"effect": "draw"}], "condition": {"condition": "you-do"}}]}"#,
-        )
-        .unwrap();
-        assert!(refs(&one_optional, false, false, &[]).is_ok());
+        let one = json!({"amount":"fixed","value":1});
+        let draw = json!({"effect":"draw","who":{"player":"you"},"amount":one});
+        let mut optional = draw.clone();
+        optional["optional"] = json!(true);
+        let spell = |effects: Vec<Value>| json!({"kind":"spell","effects":effects});
+        let conditional = json!({"steps":[draw],"condition":{"condition":"you-do"}});
+        assert!(
+            test_refs(
+                spell(vec![
+                    json!({"steps":[optional, optional]}),
+                    conditional.clone()
+                ]),
+                false
+            )
+            .is_err()
+        );
+        assert!(test_refs(spell(vec![json!({"steps":[optional]}), conditional]), false).is_ok());
         // A pronoun after a created token, or after a cost moved the
         // source, names no earlier object (CR 400.7, 608.2c).
-        let after_token: Node = serde_json::from_str(
-            r#"{"kind": "spell", "effects": [
-                {"steps": [{"effect": "tap", "what": {"ref": "target", "selectionId": "t"}}]},
-                {"steps": [{"effect": "create-token"}]},
-                {"steps": [{"effect": "pump", "what": {"ref": "it"}}]}]}"#,
-        )
-        .unwrap();
-        assert!(refs(&after_token, false, false, &[]).is_err());
-        let without_token: Node = serde_json::from_str(
-            r#"{"kind": "spell", "effects": [
-                {"steps": [{"effect": "tap", "what": {"ref": "target", "selectionId": "t"}}]},
-                {"steps": [{"effect": "pump", "what": {"ref": "it"}}]}]}"#,
-        )
-        .unwrap();
-        assert!(refs(&without_token, false, false, &[]).is_ok());
-        let sacrificed: Node = serde_json::from_str(
-            r#"{"kind": "activated", "costs": [{"cost": "sacrifice", "what": {"ref": "this"}}],
-                "effects": [{"steps": [{"effect": "pump", "what": {"ref": "it"}}]}]}"#,
-        )
-        .unwrap();
-        assert!(refs(&sacrificed, true, false, &[]).is_err());
-        let fanatic: Node = serde_json::from_str(
-            r#"{"kind": "activated", "costs": [{"cost": "sacrifice", "what": {"ref": "this"}}],
-                "effects": [{"steps": [{"effect": "damage", "source": {"ref": "it"}}]}]}"#,
-        )
-        .unwrap();
-        assert!(refs(&fanatic, true, false, &[]).is_ok());
-        // CR 113.10: a granted ability's references are its own.
-        let granted: Node = serde_json::from_str(
-            r#"{"kind": "static", "static": "grant", "abilities": [{"cost": "tap-self"}]}"#,
-        )
-        .unwrap();
-        assert!(refs(&granted, true, false, &[]).is_err());
+        let tap = json!({"steps":[{"effect":"tap","what":{"ref":"target",
+            "filter":{"types":["creature"]},"count":one,"selectionId":"t"}}]});
+        let token = json!({"steps":[{"effect":"create-token","count":one,
+            "token":{"colors":[],"supertypes":[],"types":["creature"],"subtypes":[],
+                "keywords":[],"power":one,"toughness":one}}]});
+        let change = json!({"sign":1,"amount":one});
+        let pump = json!({"effect":"pump","what":{"ref":"it"},"power":change,"toughness":change});
+        let pump_sentence = json!({"steps":[pump]});
+        assert!(
+            test_refs(
+                spell(vec![tap.clone(), token, pump_sentence.clone()]),
+                false
+            )
+            .is_err()
+        );
+        assert!(test_refs(spell(vec![tap, pump_sentence]), false).is_ok());
+        let sacrifice = |step: Value| {
+            json!({"kind":"activated",
+            "costs":[{"cost":"sacrifice","what":{"ref":"this","noun":"creature"}}],
+            "effects":[{"steps":[step]}]})
+        };
+        assert!(test_refs(sacrifice(pump), true).is_err());
+        let damage = json!({"effect":"damage","source":{"ref":"it"},"amount":one,
+            "to":{"to":"any-target","selectionId":"victim"}});
+        assert!(test_refs(sacrifice(damage), true).is_ok());
+
+        // CR 603.12: this account cannot borrow a reflexive ability's new target.
+        let row: Value = serde_json::from_str(SPARKTONGUE_DRAGON).unwrap();
+        let mut reflexive = row["faces"][0]["result"]["abilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|ability| ability["kind"] == "triggered")
+            .unwrap()
+            .clone();
+        reflexive["effects"][1]["steps"][0]["effects"][0]["steps"][0]["source"] =
+            json!({"ref":"this","noun":"creature"});
+        assert_eq!(
+            test_refs(reflexive, true).unwrap_err().0,
+            "scope:nested-ability"
+        );
+    }
+
+    #[test]
+    fn a_zone_owner_needs_one_shared_player_selection() {
+        let ability = first_ability(ELDRITCH_PACT);
+        let refs = test_refs(ability.clone(), false).unwrap();
+        for path in [
+            "/effects/0/steps/0/who",
+            "/effects/0/steps/1/who",
+            "/effects/0/bindings/0/value/of/zone/owner",
+        ] {
+            assert!(refs.contains(&json!({"path":path,"ref":{"ref":"target","slot":0}})));
+        }
+        let mut different = ability.clone();
+        different["effects"][0]["steps"][1]["who"]["selectionId"] = json!("another-selection");
+        let mut counted = ability;
+        counted["effects"][0]["steps"][0]["who"]["count"] = json!({"amount":"fixed","value":2});
+        for unproved in [different, counted] {
+            assert_eq!(
+                test_refs(unproved, false).unwrap_err().0,
+                "relation:owner=their"
+            );
+        }
     }
 
     macro_rules! cuts {

@@ -112,6 +112,48 @@ fn stable_rereads(sentence: &Sentence, x: &kir::Amount) -> Result<(), Failure> {
     Ok(())
 }
 
+/// CR 102.2, 102.3, 806.1, 903.2: "each other player" is a player-set word:
+/// the each-player base with only "other", every player but the block's
+/// controller. With no teams (two-player and Free-for-All Commander), every
+/// other player is an opponent, so the typed lowering reads it as each
+/// opponent. Its base and `other` are the phrase, not a source exclusion; any
+/// other player filter stays outside the vocabulary.
+pub(crate) fn each_other_player(player: &ast::PlayerRef) -> bool {
+    let ast::PlayerRef::Filtered(filtered) = player else {
+        return false;
+    };
+    let ast::PlayerRefFiltered {
+        base,
+        filter,
+        random,
+    } = &**filtered;
+    random.is_none()
+        && matches!(&**base, ast::PlayerRef::EachPlayer(_))
+        && matches!(
+            &**filter,
+            ast::PlayerFilter {
+                all_of: None,
+                damage_history: None,
+                hand_size: None,
+                life_total: None,
+                counter_constraints: None,
+                controls: None,
+                life_change: None,
+                chose_option: None,
+                cast_history: None,
+                attack_history: None,
+                other_than: None,
+                other: Some(_),
+                attacking_player: None,
+                preceding_action: None,
+                event_results: None,
+                friend_or_foe: None,
+                searched: None,
+                voted_for: None,
+            }
+        )
+}
+
 fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     match who {
         ast::PlayerRef::ThatPlayer(_) if let Some(player) = antecedent::player_target(cx) => {
@@ -157,37 +199,7 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
         {
             card_result::players_who_drew(cx, &filtered.filter)
         }
-        // CR 102.2–3: in the supported free-for-all game, each other
-        // player is an opponent. Reject every additional player qualifier.
-        ast::PlayerRef::Filtered(filtered)
-            if matches!(&*filtered.base, ast::PlayerRef::EachPlayer(_))
-                && filtered.random.is_none()
-                && matches!(
-                    &*filtered.filter,
-                    ast::PlayerFilter {
-                        other: Some(_),
-                        all_of: None,
-                        damage_history: None,
-                        hand_size: None,
-                        life_total: None,
-                        counter_constraints: None,
-                        controls: None,
-                        life_change: None,
-                        chose_option: None,
-                        cast_history: None,
-                        attack_history: None,
-                        other_than: None,
-                        attacking_player: None,
-                        preceding_action: None,
-                        event_results: None,
-                        friend_or_foe: None,
-                        searched: None,
-                        voted_for: None,
-                    }
-                ) =>
-        {
-            Ok(PlayerExpr::EachOpponent)
-        }
+        player if each_other_player(player) => Ok(PlayerExpr::EachOpponent),
         ast::PlayerRef::TargetOpponent(target) => match target.as_ref() {
             ast::PlayerRefTargetOpponent {
                 count: None,

@@ -10,4 +10,6 @@ pub(crate) use activations::*;
 pub(crate) use procedures::*;
 pub(crate) use statics::*;
 pub(crate) use triggers::*;
-pub(crate) use verbs::{append_spell_effects, card_result, look, reads_only, reveal};
+pub(crate) use verbs::{
+    append_spell_effects, card_result, each_other_player, look, reads_only, reveal,
+};

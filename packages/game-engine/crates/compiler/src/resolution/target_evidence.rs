@@ -4,10 +4,10 @@ use super::vocabulary::{ResolvedRefStepResult, StepResultRole};
 use super::*;
 
 /// Paths in the original ability, before source-reference canonicalization.
-pub(super) struct Paths<'a>(BTreeMap<String, ast::AbilityNode<'a>>);
+pub(crate) struct Paths<'a>(BTreeMap<String, ast::AbilityNode<'a>>);
 
 impl<'a> Paths<'a> {
-    pub(super) fn new(ability: &'a ast::Ability) -> Self {
+    pub(crate) fn new(ability: &'a ast::Ability) -> Self {
         let mut nodes = BTreeMap::new();
         ability.visit_nodes(|path, node| {
             if !matches!(node, ast::AbilityNode::Step(_)) {
@@ -17,21 +17,58 @@ impl<'a> Paths<'a> {
         Self(nodes)
     }
 
-    fn object(&self, path: &str) -> Option<&'a ast::ObjectRef> {
+    pub(crate) fn ability(&self, path: &str) -> Option<&'a ast::Ability> {
+        match self.0.get(path)? {
+            ast::AbilityNode::Ability(ability) => Some(ability),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn sentence(&self, path: &str) -> Option<&'a ast::Sentence> {
+        match self.0.get(path)? {
+            ast::AbilityNode::Sentence(sentence) => Some(sentence),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn condition(&self, path: &str) -> Option<&'a ast::Condition> {
+        match self.0.get(path)? {
+            ast::AbilityNode::Condition(condition) => Some(condition),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn player(&self, path: &str) -> Option<&'a ast::PlayerRef> {
+        match self.0.get(path)? {
+            ast::AbilityNode::Player(player) => Some(player),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn their_zone(&self, path: &str) -> bool {
+        matches!(
+            self.0.get(path),
+            Some(ast::AbilityNode::ZoneOwner(
+                ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Their
+            ))
+        )
+    }
+
+    pub(crate) fn object(&self, path: &str) -> Option<&'a ast::ObjectRef> {
         match self.0.get(path)? {
             ast::AbilityNode::Object(object) => Some(object),
             _ => None,
         }
     }
 
-    fn effect(&self, path: &str) -> Option<&'a ast::Effect> {
+    pub(crate) fn effect(&self, path: &str) -> Option<&'a ast::Effect> {
         match self.0.get(path)? {
             ast::AbilityNode::Effect(effect) => Some(effect),
             _ => None,
         }
     }
 
-    fn selection_id(&self, path: &str) -> Option<&'a str> {
+    pub(crate) fn selection_id(&self, path: &str) -> Option<&'a str> {
         use ast::{AbilityNode, DamageTarget, ObjectRef, PlayerRef};
         match self.0.get(path)? {
             AbilityNode::Object(ObjectRef::Target(target)) => target.selection_id.as_deref(),
@@ -87,14 +124,9 @@ impl<'a> Paths<'a> {
             object,
             Some(ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::ChoiceResult(_))
         ) || matches!(
-            self.0.get(path),
-            Some(
-                ast::AbilityNode::Player(ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_))
-                    | ast::AbilityNode::ZoneOwner(
-                        ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Their
-                    )
-            )
-        );
+            self.player(path),
+            Some(ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_))
+        ) || self.their_zone(path);
         if !antecedent {
             return None;
         }
