@@ -82,14 +82,18 @@ impl<'a> Paths<'a> {
                 .find(|target| target.selection_id == selection);
         }
         let object = self.object(path);
+        // The account ties a zone owner's "their" to its printed subject.
         let antecedent = matches!(
             object,
             Some(ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::ChoiceResult(_))
         ) || matches!(
             self.0.get(path),
-            Some(ast::AbilityNode::Player(
-                ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_)
-            ))
+            Some(
+                ast::AbilityNode::Player(ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_))
+                    | ast::AbilityNode::ZoneOwner(
+                        ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Their
+                    )
+            )
         );
         if !antecedent {
             return None;
@@ -304,6 +308,44 @@ mod tests {
                 &child,
                 &outer_target,
                 Some(&outer_target)
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_zone_owner_can_follow_the_announced_player() {
+        let spell = ability(
+            include_str!(
+                "../../../../tests/fixtures/phase1-r5/281ea9b6-055a-4274-90b3-c74311a6f863.json"
+            ),
+            "spell",
+        );
+        let slot = TargetSpec {
+            slot: 0,
+            selection_id: "line:0:0".to_owned(),
+            chooser: Chooser::Controller,
+            stage: EvaluationStage::Announcement,
+            domain: TargetDomain::AnyPlayer,
+            filter: None,
+        };
+        let owner = "/effects/0/bindings/0/value/of/zone/owner";
+        let non_operand = "/effects/0/bindings/0/value/of/zone";
+        assert!(
+            verify(
+                &block(owner, None),
+                &spell,
+                std::slice::from_ref(&slot),
+                None
+            )
+            .is_ok()
+        );
+        assert!(
+            verify(
+                &block(non_operand, None),
+                &spell,
+                std::slice::from_ref(&slot),
+                None
             )
             .is_err()
         );

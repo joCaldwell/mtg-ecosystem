@@ -11,6 +11,7 @@ pub enum AbilityNode<'a> {
     Object(&'a ObjectRef),
     Player(&'a PlayerRef),
     DamageTarget(&'a DamageTarget),
+    ZoneOwner(&'a ObjectFilterZoneChangeHistoryFromZoneRefOwner),
 }
 
 impl Ability {
@@ -7764,6 +7765,7 @@ impl Visit for DamageHistoryPredicate {
 impl Visit for ObjectFilterZoneChangeHistoryFromZoneRefOwner {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        walk.node(path, AbilityNode::ZoneOwner(self));
         if let Self::PlayerRef(member) = self {
             member.visit(path, walk);
         }

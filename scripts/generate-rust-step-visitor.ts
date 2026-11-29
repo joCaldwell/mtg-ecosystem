@@ -30,6 +30,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["ObjectRef", "Object"],
     ["PlayerRef", "Player"],
     ["DamageTarget", "DamageTarget"],
+    ["ObjectFilterZoneChangeHistoryFromZoneRefOwner", "ZoneOwner"],
   ]);
   const closure = (seeds: Iterable<string>) => {
     const reachable = new Set(seeds);
@@ -120,6 +121,7 @@ pub enum AbilityNode<'a> {
     Object(&'a ObjectRef),
     Player(&'a PlayerRef),
     DamageTarget(&'a DamageTarget),
+    ZoneOwner(&'a ObjectFilterZoneChangeHistoryFromZoneRefOwner),
 }
 
 impl Ability {
