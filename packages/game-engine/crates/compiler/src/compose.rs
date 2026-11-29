@@ -870,7 +870,7 @@ fn compose_face(
             resolution.referenced(&printed, &typed_blocks),
             &mut deferred,
         )?;
-        binding_gate(resolution.source_exclusions(&printed), &mut deferred)?;
+        binding_gate(resolution.source_exclusions(&typed_blocks), &mut deferred)?;
     }
     let types = type_line::parse(
         &source.type_line,

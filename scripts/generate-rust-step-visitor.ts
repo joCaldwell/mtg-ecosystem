@@ -43,6 +43,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["EffectGainAbilitiesWhatRecipient", "AbilityRecipient"],
     ["EffectGrantCastKeywordWhat", "CastKeywordRecipient"],
     ["PlayerRef", "Player"],
+    ["PlayerFilter", "PlayerFilter"],
+    ["VoteChoicesPlayers", "VotePlayers"],
     ["DamageTarget", "DamageTarget"],
     ["ObjectFilterZoneChangeHistoryFromZoneRefOwner", "ZoneOwner"],
   ]);
@@ -169,6 +171,8 @@ pub enum AbilityNode<'a> {
     AbilityRecipient(&'a EffectGainAbilitiesWhatRecipient),
     CastKeywordRecipient(&'a EffectGrantCastKeywordWhat),
     Player(&'a PlayerRef),
+    PlayerFilter(&'a PlayerFilter),
+    VotePlayers(&'a VoteChoicesPlayers),
     DamageTarget(&'a DamageTarget),
     ZoneOwner(&'a ObjectFilterZoneChangeHistoryFromZoneRefOwner),
 ${[...operandNodes].map(([type, node]) => `    ${node}(&'a ${type}),`).join("\n")}
