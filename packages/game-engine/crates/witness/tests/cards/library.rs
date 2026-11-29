@@ -441,6 +441,8 @@ fn path_to_exile_offers_the_exiled_creatures_controller_a_basic_land() {
         Driver::cast(&mut g, CardId(0));
         Driver::pick_object(&mut g, target);
         Driver::pay(&mut g, &[1]);
+        assert_eq!(next_choice(&mut g).reason, Reason::OptionalEffect);
+        assert_recoverable((&g).into());
         optional(&mut g, 1, accept);
         if accept {
             private_to(&mut g, 1, 2);

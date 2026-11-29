@@ -215,6 +215,7 @@ fn growth_spiral_hand_choice_reveals_nothing_to_other_seats() {
         let mut g = growth_spiral(hidden);
         let d = card_choice(&mut g, offered, 0, u32::from(!offered.is_empty()));
         let waiting = serde_json::to_string(&observation(&g, 1)).unwrap();
+        assert_recoverable((&g).into());
         choose(&mut g, &d, &[]);
         settle(&mut g);
         assert_eq!(zone(&g, 3), HAND);
@@ -338,6 +339,7 @@ fn grapple_with_the_past_returns_a_creature_or_land_after_milling() {
         Driver::pay(&mut g, &[1, 2]);
         let d = card_choice(&mut g, &[4, 5, 6], 0, 1);
         assert_eq!(zone(&g, 3), GRAVEYARD);
+        assert_recoverable((&g).into());
         choose(&mut g, &d, pick.as_slice());
         if pick == Some(6) {
             let d = next_choice(&mut g);

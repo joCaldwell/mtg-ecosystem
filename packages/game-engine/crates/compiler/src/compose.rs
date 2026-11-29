@@ -204,15 +204,8 @@ fn quoted_ability(
     if !peeled.is_plain() {
         return Err(quoted());
     }
-    let typed: Vec<Sentence> = parts(&peeled.sentences)?
-        .into_iter()
-        .map(|p| match p {
-            Part::Typed(s) => Ok(s),
-            Part::Reflexive(..) => Err(quoted()),
-        })
-        .collect::<Result<_, _>>()?;
-    let mana =
-        lower_mana_ability(&costs, &typed, None, block, kind, &|_| false)?.ok_or_else(quoted)?;
+    let mana = lower_mana_ability(&costs, &peeled.sentences, None, block, kind, &|_| false)?
+        .ok_or_else(quoted)?;
     Ok(QuotedAbility::Mana(mana))
 }
 
@@ -266,6 +259,50 @@ pub(crate) fn decode_sentence(raw: &serde_json::Value) -> Result<Sentence, Failu
     serde_json::from_value(raw.clone()).map_err(|e| unsupported("compose.step", e.to_string()))
 }
 
+/// Project the control-free typed steps into the shared lowerer's sentence.
+fn core_sentence(
+    steps: Vec<ast::Effect>,
+    bindings: Option<Vec<ast::SentenceBindingsItem>>,
+) -> Result<Sentence, Failure> {
+    // Same operand facts as the archive decoder. Compute them on each core
+    // step once: children and replacement branches now have separate slots,
+    // and a removed chooser's references are no longer part of the action.
+    fn reads_x(value: &serde_json::Value) -> bool {
+        use serde_json::Value;
+        match value {
+            Value::Object(fields) => {
+                fields.get("amount").and_then(Value::as_str) == Some("x")
+                    || fields.values().any(reads_x)
+            }
+            Value::Array(items) => items.iter().any(reads_x),
+            _ => false,
+        }
+    }
+    let mut x = Vec::with_capacity(steps.len());
+    let mut introduces = Vec::with_capacity(steps.len());
+    for step in &steps {
+        if matches!(step, ast::Effect::ChooseObject(choice)
+            if choice.per_permanent_type.as_ref().is_some_and(|each| each.types.is_some()))
+        {
+            return Err(unsupported(
+                "compose.step",
+                "per-player choice for listed permanent types needs APNAP selection and complement",
+            ));
+        }
+        let evidence = archived(step);
+        x.push(reads_x(&evidence));
+        introduces.push(Introduced::of_step(&evidence));
+    }
+    Ok(Sentence {
+        condition: None,
+        condition_kind: None,
+        bindings: bindings.unwrap_or_default().iter().map(archived).collect(),
+        steps,
+        reads_x: x,
+        introduces,
+    })
+}
+
 /// Sentence conditions have no block table row; the shared step lowerer
 /// would reject them later, but reject here with a stable reason. X
 /// bindings ("where X is ...") lower in the shared step lowerer.
@@ -302,9 +339,21 @@ fn append_effects(
             )),
         })
         .collect::<Result<Vec<_>, _>>()?;
-    plain_sentences(&typed)?;
-    damage(&typed)?;
-    append_spell_effects(program, &typed, block, slots, scope, context)
+    append_typed_effects(program, &typed, block, slots, context, damage, scope)
+}
+
+fn append_typed_effects(
+    program: &mut SpellProgram,
+    sentences: &[Sentence],
+    block: usize,
+    slots: &mut BTreeMap<String, u32>,
+    context: Context,
+    damage: impl Fn(&[Sentence]) -> Result<(), Failure>,
+    scope: impl Into<Scope>,
+) -> Result<(), Failure> {
+    plain_sentences(sentences)?;
+    damage(sentences)?;
+    append_spell_effects(program, sentences, block, slots, scope, context)
 }
 
 fn activation(
@@ -1317,10 +1366,10 @@ fn compose_face(
                     let (before, before_slots) = (program.clone(), slots.clone());
                     let lower = |program: &mut SpellProgram,
                                  slots: &mut BTreeMap<String, u32>,
-                                 sentences: &[serde_json::Value]| {
-                        append_effects(
+                                 sentences: &[Sentence]| {
+                        append_typed_effects(
                             program,
-                            parts(sentences)?,
+                            sentences,
                             block,
                             slots,
                             Context::Spell,
@@ -1487,29 +1536,20 @@ fn compose_face(
                         return Ok(());
                     }
                     let peeled = control::peel(&effects)?;
-                    let core = parts(&peeled.sentences)?;
-                    let parts = core;
-                    // CR 605.1a: a mana ability is recognised from its complete
-                    // typed cost, production and restriction, never a table row.
-                    let typed: Option<Vec<Sentence>> = parts
-                        .iter()
-                        .map(|p| match p {
-                            Part::Typed(s) => Some(s.clone()),
-                            Part::Reflexive(..) => None,
-                        })
-                        .collect();
-                    // A mana ability has no resolution-time control (CR 605.3b).
-                    let mana = match &typed {
-                        Some(_) if !peeled.is_plain() => None,
-                        Some(typed) => lower_mana_ability(
+                    // CR 605.1a, 605.3b: mana abilities use the complete
+                    // typed cost, production and restriction, without
+                    // resolution-time control.
+                    let mana = if peeled.is_plain() {
+                        lower_mana_ability(
                             &costs,
-                            typed,
+                            &peeled.sentences,
                             mana_restriction.as_ref(),
                             block,
                             kind,
                             &|noun| card.is_self(noun),
-                        )?,
-                        None => None,
+                        )?
+                    } else {
+                        None
                     };
                     if let Some(mut mana) = mana {
                         if !cost_changes.is_empty() {
@@ -1535,17 +1575,17 @@ fn compose_face(
                         labels.mana.push(label);
                         definition.mana_abilities.push(mana);
                     } else {
-                        let lower = |parts| {
+                        let lower = |sentences: &[Sentence]| {
                             activation(
                                 &card,
                                 &costs,
-                                parts,
+                                sentences.iter().cloned().map(Part::Typed).collect(),
                                 timing,
                                 block,
                                 &result.lines[block].text,
                             )
                         };
-                        let mut ability = lower(parts)?;
+                        let mut ability = lower(&peeled.sentences)?;
                         if spell_kind && ability.functioning_zone == FunctioningZone::Battlefield {
                             return Err(unsupported(
                                 "compose.block",
@@ -1565,7 +1605,7 @@ fn compose_face(
                             &site,
                             &mut ability.program.instructions,
                             0,
-                            |prefix| Ok(lower(self::parts(prefix)?)?.program.instructions.len()),
+                            |prefix| Ok(lower(prefix)?.program.instructions.len()),
                         )?;
                         control::admitted(
                             &peeled,
@@ -1683,8 +1723,14 @@ fn compose_face(
                         trigger(&card, &event, vec![part], condition.as_ref(), block)?
                     } else {
                         let peeled = control::peel(&effects)?;
-                        let lower = |sentences: &[serde_json::Value]| {
-                            trigger(&card, &event, parts(sentences)?, condition.as_ref(), block)
+                        let lower = |sentences: &[Sentence]| {
+                            trigger(
+                                &card,
+                                &event,
+                                sentences.iter().cloned().map(Part::Typed).collect(),
+                                condition.as_ref(),
+                                block,
+                            )
                         };
                         let mut ability = lower(&peeled.sentences)?;
                         control::apply(
