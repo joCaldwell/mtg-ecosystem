@@ -23,17 +23,11 @@ pub use build_input::engine_build_input;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 mod activated_artifact_draw;
 
-pub mod activated_source_keyword;
 pub use activated_artifact_draw::activated_artifact_draw_ability;
 
 mod controller_library;
 
 pub mod equipped_trigger;
-pub mod impulse_play;
-
-pub use impulse_play::PlayWindow;
-pub mod resolution_mana;
-pub use resolution_mana::ManaResolutionQuantity;
 pub mod predefined_tokens;
 pub use predefined_tokens::PredefinedToken;
 
@@ -681,90 +675,6 @@ impl ObjectSet {
         SetExpr::battlefield(kir::Pred(atoms))
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum EffectRecipient {
-    Controller,
-    TargetController { target_slot: u32 },
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum TargetAmount {
-    Fixed {
-        amount: Quantity,
-    },
-    Attribute {
-        target_slot: u32,
-        attribute: TargetAttribute,
-    },
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TargetAttribute {
-    Power,
-    ManaValue,
-}
-/// Controller means the frozen invocation controller (CR 109.5), not the
-/// current controller of its physical source. Target refers to AnyPlayer.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum LifeRecipient {
-    /// Frozen optional actor supplied by the trigger event; never the turn owner.
-    EventPlayer,
-    EachOpponent,
-    Controller,
-    Target {
-        target_slot: u32,
-    },
-}
-impl LifeRecipient {
-    /// The kernel player this recipient denotes for "you" in `context`. An
-    /// event player needs the role its event supplies and is not converted.
-    pub fn kernel(&self, context: Context) -> Option<PlayerExpr> {
-        match self {
-            Self::Controller => Some(PlayerExpr::you(context)),
-            Self::Target { target_slot } => Some(PlayerExpr::target(*target_slot)),
-            Self::EachOpponent => Some(PlayerExpr::EachOpponent),
-            Self::EventPlayer => None,
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum LibraryRemainder {
-    Bottom,
-    Graveyard,
-}
-impl<'de> Deserialize<'de> for LibraryRemainder {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        match String::deserialize(deserializer)?.as_str() {
-            "bottom" => Ok(Self::Bottom),
-            "graveyard" => Ok(Self::Graveyard),
-            _ => Err(serde::de::Error::custom(
-                "unsupported library remainder destination",
-            )),
-        }
-    }
-}
-/// Resolution actions use a separate binding domain from draw/life. The event
-/// player is the frozen damaged player of a source-damage trigger (CR 603.2c).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ActionRecipient {
-    Controller,
-    EventPlayer,
-}
-impl<'de> Deserialize<'de> for ActionRecipient {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // Match the schema's string vocabulary; serde's externally tagged
-        // unit-object alternative is not an executable recipient encoding.
-        match String::deserialize(deserializer)?.as_str() {
-            "controller" => Ok(Self::Controller),
-            "event_player" => Ok(Self::EventPlayer),
-            _ => Err(serde::de::Error::custom("unsupported action recipient")),
-        }
-    }
-}
 /// CR 111.3–4: precisely defined creature tokens, never copied card definitions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -844,12 +754,6 @@ impl CreatureToken {
         }
         Ok(())
     }
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "recipient", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CounterRecipient {
-    Source,
-    Target { target_slot: u32 },
 }
 /// Fixed signed power/toughness changes belonging to one complete creature effect.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1026,12 +930,6 @@ impl Instruction {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "amount", rename_all = "snake_case", deny_unknown_fields)]
-pub enum SacrificeDamageAmount {
-    Fixed { value: Quantity },
-    SacrificedPower,
-}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SacrificeFilter {
@@ -1613,11 +1511,6 @@ impl ActivatedAbility {
     pub fn programs(&self) -> impl Iterator<Item = &SpellProgram> {
         modal_programs(&self.program, self.modal.as_ref())
     }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum CascadeThreshold {
-    SourceSpellManaValue,
 }
 /// CR 603.2: an ordinary triggered ability's event, and the intervening
 /// "if" it checks when the event occurs and again as it resolves (CR 603.4).

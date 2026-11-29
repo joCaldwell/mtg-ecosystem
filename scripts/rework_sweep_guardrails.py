@@ -396,6 +396,19 @@ def closed_delayed_event_variants(enums):
     return {'count': len(names), 'names': names}
 
 
+def dead_instruction_contracts(sources):
+    operands = {'ActionRecipient', 'CascadeThreshold', 'CounterRecipient', 'EffectRecipient',
+                'LibraryRemainder', 'LifeRecipient', 'ManaResolutionQuantity', 'PlayWindow',
+                'SacrificeDamageAmount', 'TargetAmount', 'TargetAttribute'}
+    recognizers = {'activated_source_keyword': 'keywords', 'impulse_play': 'candidate',
+                   'resolution_mana': 'candidate'}
+    names = [name for path, code in sources.items() if path.startswith('contracts/src/')
+             for name in re.findall(r'\b(?:enum|struct|type)\s+(\w+)', code) if name in operands]
+    names.extend(f'{module}::{function}' for module, function in recognizers.items()
+                 if re.search(rf'\bfn\s+{function}\b', sources.get(f'contracts/src/{module}.rs', '')))
+    return {'count': len(names), 'names': sorted(names)}
+
+
 def retired_carriers(sources, file, declaration, owner, retired):
     code = sources.get(file, '')
     start = code.find(declaration)
@@ -536,6 +549,7 @@ def guardrails(crates):
         'compiler_unproved_symbol_readings': compiler_unproved_symbol_readings(sources, literals),
         'compiler_raw_resolution_readers': compiler_raw_resolution_readers(sources),
         'closed_delayed_event_variants': closed_delayed_event_variants(enums),
+        'dead_instruction_contracts': dead_instruction_contracts(sources),
         'dead_effect_carriers': {
             'count': effect_carriers['count'] + visible_carriers['count'],
             'names': effect_carriers['names'] + visible_carriers['names'],
