@@ -127,142 +127,18 @@ fn grammar_batch_two_hydra_that_was_not_a_resolving_spell_uses_zero() {
     assert_recoverable((&game).into());
 }
 
+/// Laboratory Drudge's "activated an ability of a card in a graveyard this
+/// turn" is an action history the block account declines.
 #[test]
-fn grammar_batch_two_drudge_reads_both_graveyard_actions_and_ignores_hand_casts() {
-    let cases = [
-        (
-            "Think Twice",
-            "fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4",
-            true,
-            false,
-            2,
-        ),
-        (
-            "Think Twice",
-            "fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4",
-            false,
-            false,
-            1,
-        ),
-        (
-            "Dregscape Zombie",
-            "be9d1346-4416-4ade-ae84-7a4121e0bd12",
-            true,
-            true,
-            1,
-        ),
-    ];
-    for (name, id, from_graveyard, activating, expected_draws) in cases {
-        let raw = mtg_compiler::fixtures::FILES
-            .iter()
-            .find(|(path, _)| *path == format!("phase1-r5/{id}.json"))
-            .unwrap()
-            .1;
-        let zone = if from_graveyard {
-            Zone::Graveyard { owner: PlayerId(0) }
-        } else {
-            Zone::Hand { owner: PlayerId(0) }
-        };
-        let mut game = Game::new(
-            board(DRUDGE, Some(raw), TurnStep::PrecombatMain)
-                .permanent_or_hand("Laboratory Drudge", 0, 0, false)
-                .card(name, 0, 0, zone)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .libraries("Island", 5)
-                .prepare(),
-        );
-        if activating {
-            let object = Driver::object(&game, 1);
-            Driver::action(&mut game, Action::ActivateAbility { object, ability: 0 });
-            Driver::pay(&mut game, &[2]);
-        } else {
-            Driver::cast(&mut game, CardId(1));
-            Driver::pay(&mut game, if from_graveyard { &[2, 3, 4] } else { &[2, 3] });
-        }
-        resolve(&mut game);
-        for _ in 0..100 {
-            let request = Driver::request(&mut game, 1);
-            if game.turn().step == TurnStep::End && request.reason == Reason::Priority {
-                break;
-            }
-            match request.reason {
-                Reason::Priority => Driver::pass(&mut game),
-                Reason::Attackers => Driver::answer(&mut game, 1, request.attack(vec![])),
-                Reason::OrderTriggers => Driver::answer(
-                    &mut game,
-                    1,
-                    Answer::Order {
-                        order: (0..u32::try_from(request.candidates.len()).unwrap()).collect(),
-                    },
-                ),
-                _ => panic!("unexpected turn decision {request:?}"),
-            }
-        }
-        assert_eq!(game.turn().step, TurnStep::End);
-        resolve(&mut game);
-        assert_eq!(game.state.rules.cast_history[0].draws, expected_draws);
-        assert_recoverable((&game).into());
-    }
+fn grammar_batch_two_drudge_rejects_its_graveyard_activation_history() {
+    crate::account_rejects_in(HEADER, DRUDGE, "account:vocabulary:action=activate");
 }
 
+/// Steel Hellkite's "whose controller was dealt combat damage by this
+/// creature" is a controller match the block account declines.
 #[test]
-fn grammar_batch_two_hellkite_uses_actual_combat_damage_and_exact_mana_value() {
-    let mut game = Game::new(
-        board(HELLKITE, None, TurnStep::PrecombatMain)
-            .permanent_or_hand("Steel Hellkite", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 2, 1, false)
-            .permanent_or_hand("Grizzly Bears", 2, 2, false)
-            .permanent_or_hand("Sol Ring", 1, 1, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .libraries("Island", 3)
-            .prepare(),
-    );
-    let object = Driver::object(&game, 0);
-    Driver::action(&mut game, Action::ActivateAbility { object, ability: 0 });
-    Driver::pay(&mut game, &[4, 5]);
-    resolve(&mut game);
-    for _ in 0..100 {
-        let request = Driver::request(&mut game, 1);
-        if game.turn().step == TurnStep::PostcombatMain && request.reason == Reason::Priority {
-            break;
-        }
-        match request.reason {
-            Reason::Priority => Driver::pass(&mut game),
-            Reason::Attackers => {
-                Driver::answer(&mut game, 1, request.attack(vec![(object, PlayerId(1))]))
-            }
-            Reason::Blockers => Driver::answer(&mut game, 1, request.block(vec![])),
-            _ => panic!("unexpected combat decision {request:?}"),
-        }
-    }
-    assert_eq!(game.turn().step, TurnStep::PostcombatMain);
-    assert_eq!(game.state.rules.players[1].life, 34.into());
-    let wipe = Action::ActivateAbility { object, ability: 1 };
-    Driver::action(&mut game, wipe.clone());
-    choose_x(&mut game, 2);
-    Driver::pay(&mut game, &[6, 7]);
-    resolve(&mut game);
-    assert_eq!(
-        game.zone(Driver::object(&game, 1)),
-        Some(Zone::Graveyard { owner: PlayerId(2) })
-    );
-    for id in [2, 3] {
-        assert_eq!(
-            game.zone(Driver::object(&game, id)),
-            Some(Zone::Battlefield)
-        );
-    }
-    assert!(
-        priority(&mut game)
-            .index(&Candidate::Action { action: wipe })
-            .is_none()
-    );
-    assert_recoverable((&game).into());
+fn grammar_batch_two_hellkite_rejects_its_damaged_controller_match() {
+    crate::account_rejects_in(HEADER, HELLKITE, "account:vocabulary:controllerMatches");
 }
 
 #[test]

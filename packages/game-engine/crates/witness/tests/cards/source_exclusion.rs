@@ -2,8 +2,9 @@
 //! (CR 109.1, 201.5): board sets read at resolution (CR 608.2h), a choice
 //! among "another creature you control" (CR 608.2d), and "for each other
 //! [creature]" counts. The pronoun "it" of a pump names the source or the
-//! trigger's event object (CR 608.2c, 603.10). Every case lowers from frozen
-//! R5 source; spell "other" and unproved exclusions reject by name.
+//! trigger's event object (CR 608.2c, 603.10). Every positive case lowers
+//! from frozen R5 source; spell "other", an "other" pump subject and
+//! unproved exclusions reject by name.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_compiler::CompileResult;
 use mtg_contracts::kir::{Tiers, definition_tiers};
@@ -79,14 +80,6 @@ fn tapped(g: &Game, card: u32) -> bool {
 fn pt(g: &Game, card: u32) -> (Quantity, Quantity) {
     let c = g.characteristics(object(g, card)).unwrap();
     (c.power.unwrap(), c.toughness.unwrap())
-}
-
-fn keywords(g: &Game, card: u32) -> Vec<KeywordAbility> {
-    let id = object(g, card);
-    g.visible_object(PlayerId(0), g.current(id).unwrap())
-        .unwrap()
-        .unwrap()
-        .keywords
 }
 
 /// State validation, an exact snapshot round trip and journal recovery at
@@ -182,44 +175,14 @@ fn novablast_wurm_destroys_every_other_creature() {
     checked(&g);
 }
 
-/// Earthshaker Giant: "other creatures you control get +3/+3 and gain
-/// trample". Both verbs read the one printed subject, excluding the Giant.
+/// Earthshaker Giant's and Syr Vondam's "other creatures you control get
+/// ... and gain ..." pump and grant over one "other" subject, a context the
+/// block account declines, so both reject whole.
 #[test]
-fn earthshaker_giant_pumps_and_grants_only_its_other_creatures() {
-    let board = board(&[EARTHSHAKER])
-        .permanent_or_hand("Earthshaker Giant", 0, 0, true)
-        .permanent_or_hand("Llanowar Elves", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false);
-    let mut g = Game::new(lands(board, "Forest", 6).prepare());
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[3, 4, 5, 6, 7, 8]);
-    settle(&mut g);
-    assert_eq!(pt(&g, 0), (6.into(), 6.into()));
-    assert_eq!(pt(&g, 1), (4.into(), 4.into()));
-    assert!(keywords(&g, 1).contains(&KeywordAbility::Trample));
-    assert_eq!(pt(&g, 2), (2.into(), 2.into()));
-    assert!(!keywords(&g, 2).contains(&KeywordAbility::Trample));
-    checked(&g);
-}
-
-/// Syr Vondam: "other creatures you control get +1/+0 and gain deathtouch"
-/// on attack. Vondam itself is unchanged.
-#[test]
-fn syr_vondam_attack_pumps_only_its_other_creatures() {
-    let mut g = Game::new(
-        board(&[VONDAM])
-            .permanent_or_hand("Syr Vondam, the Lucent", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Llanowar Elves", 1, 1, false)
-            .prepare(),
-    );
-    attack(&mut g, &[0], no_choice);
-    assert_eq!(pt(&g, 0), (4.into(), 4.into()));
-    assert_eq!(pt(&g, 1), (3.into(), 2.into()));
-    assert!(keywords(&g, 1).contains(&KeywordAbility::Deathtouch));
-    assert_eq!(pt(&g, 2), (1.into(), 1.into()));
-    assert!(!keywords(&g, 2).contains(&KeywordAbility::Deathtouch));
-    checked(&g);
+fn other_creature_pump_and_grant_rejects_its_other_context() {
+    for raw in [EARTHSHAKER, VONDAM] {
+        crate::account_rejects(raw, "account:other:context");
+    }
 }
 
 /// Yarok's Wavecrasher: "return another creature you control to its owner's
@@ -385,14 +348,10 @@ fn vile_deacon_pumps_itself_by_every_cleric() {
 }
 
 /// A spell's "other" names its announced target, which no board set
-/// excludes; it stays a located rejection, as does a nested spell "other".
+/// excludes: the block account declines Sigil Blessing's "other" context
+/// and Chandra's Ignition's "its power", whose pronoun is not direct.
 #[test]
 fn spell_other_rejects_by_name() {
-    for (raw, code) in [(SIGIL, "filter"), (IGNITION, "ref:other:unproved:spell")] {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
-        let CompileResult::Unsupported { path, reason } = &result else {
-            panic!("spell other lowered: {result:?}");
-        };
-        assert!(format!("{path} {reason}").contains(code), "{path} {reason}");
-    }
+    crate::account_rejects(SIGIL, "account:other:context");
+    crate::account_rejects(IGNITION, "account:pronoun:not-direct");
 }

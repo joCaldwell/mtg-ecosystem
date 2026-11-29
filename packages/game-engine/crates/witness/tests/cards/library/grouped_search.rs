@@ -145,86 +145,15 @@ fn finish(game: &mut Game, quantum: u64) {
     panic!("search did not finish");
 }
 
+/// Krosan Verge's "a Forest card and a Plains card" and Lotuslight Dancers'
+/// "a black card, a green card, and a blue card" are card-extraction groups
+/// the block account declines, so both reject whole on both cuts.
 #[test]
-fn grouped_search_allocates_distinct_cards_to_overlapping_qualities() {
-    for mode in TRACE_MODES {
-        for quantum in [1, u64::MAX] {
-            let mut game = Game::with_trace(
-                grouped_board(KROSAN_VERGE, &[TEMPLE_GARDEN])
-                    .permanent_or_hand("Krosan Verge", 0, 0, false)
-                    .permanent_or_hand("Island", 0, 0, false)
-                    .permanent_or_hand("Island", 0, 0, false)
-                    .library_card("Temple Garden", 0)
-                    .library_card("Forest", 0)
-                    .library_card("Island", 0)
-                    .library_card("Forest", 1)
-                    .prepare(),
-                mode,
-            );
-            let object = Driver::object(&game, 0);
-            Driver::action(&mut game, Action::ActivateAbility { object, ability: 0 });
-            Driver::pay(&mut game, &[1, 2]);
-            search(&mut game, quantum, &[3, 4], Some(3));
-            assert_eq!(library(&game, 0).len(), 3, "the first card has not moved");
-            // The dual land can fill either slot, leaving Forest legal.
-            search(&mut game, quantum, &[4], Some(4));
-            let entry = Driver::request(&mut game, quantum);
-            assert_eq!(entry.reason, Reason::OptionalEffect);
-            assert_recoverable((&game).into());
-            let decline = entry
-                .pick_one(&Candidate::Flag {
-                    flag: Flag::Decline,
-                })
-                .unwrap();
-            game.respond(entry.player, entry.id, decline).unwrap();
-            finish(&mut game, quantum);
-            assert_eq!(
-                game.zone(Driver::object(&game, 0)),
-                Some(Zone::Graveyard { owner: PlayerId(0) })
-            );
-            for id in [3, 4] {
-                let land = game.current(Driver::object(&game, id)).unwrap();
-                assert_eq!((land.zone, land.tapped), (Zone::Battlefield, true));
-            }
-            assert_eq!(library(&game, 0), [CardId(5)]);
-
-            let mut game = Game::with_trace(
-                grouped_board(LOTUSLIGHT_DANCERS, &[])
-                    .permanent_or_hand("Lotuslight Dancers", 0, 0, true)
-                    .permanent_or_hand("Swamp", 0, 0, false)
-                    .permanent_or_hand("Forest", 0, 0, false)
-                    .permanent_or_hand("Island", 0, 0, false)
-                    .permanent_or_hand("Island", 0, 0, false)
-                    .permanent_or_hand("Island", 0, 0, false)
-                    .library_card("Yargle and Multani", 0)
-                    .library_card("Murder", 0)
-                    .library_card("Storm Crow", 0)
-                    .library_card("Murder", 0)
-                    .library_card("Forest", 0)
-                    .library_card("Forest", 1)
-                    .prepare(),
-                mode,
-            );
-            Driver::cast(&mut game, CardId(0));
-            Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
-            search(&mut game, quantum, &[6, 7, 8, 9], Some(7));
-            // Only the black slot matches Murder, and it is already filled.
-            search(&mut game, quantum, &[6, 8], Some(6));
-            search(&mut game, quantum, &[8], Some(8));
-            finish(&mut game, quantum);
-            for id in [6, 7, 8] {
-                assert_eq!(
-                    game.zone(Driver::object(&game, id)),
-                    Some(Zone::Graveyard { owner: PlayerId(0) })
-                );
-            }
-            assert_eq!(
-                library(&game, 0)
-                    .into_iter()
-                    .collect::<std::collections::BTreeSet<_>>(),
-                [CardId(9), CardId(10)].into_iter().collect()
-            );
-        }
+fn grouped_search_rejects_overlapping_quality_groups_at_the_account() {
+    for (r5, r6) in [KROSAN_VERGE, LOTUSLIGHT_DANCERS] {
+        let reason = "account:vocabulary:ref=card-extraction-group";
+        crate::account_rejects(r5, reason);
+        crate::account_rejects_in(R6, r6, reason);
     }
 }
 

@@ -24,6 +24,19 @@ macro_rules! frozen {
     };
 }
 
+/// Both cuts of a frozen card reject at `path` with `reason`.
+#[track_caller]
+fn rejects((r5, r6): (&str, &str), path: &str, reason: &str) {
+    for (manifest, raw) in [(mtg_witness::R5_MANIFEST, r5), (R6, r6)] {
+        let result = mtg_witness::compile(manifest, raw);
+        assert!(
+            matches!(&result, mtg_compiler::CompileResult::Unsupported { path: actual, reason: why }
+                if actual == path && why == reason),
+            "expected {path} {reason}, got {result:?}"
+        );
+    }
+}
+
 fn scenario(cards: &[(&str, &str)]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for &(r5, r6) in cards {
@@ -162,91 +175,46 @@ fn color_cardinality_is_shared_by_move_and_sacrifice() {
     }
 }
 
+/// Villainous Wrath's subject-relative count feeds its life loss. Chaotic
+/// Backlash's "permanents they control" has an ambiguous "they", which the
+/// block account declines.
 #[test]
-fn subject_relative_counts_feed_life_loss_and_damage() {
-    for (card, name, loss) in [
-        (
-            frozen!("1c7c1867-20cb-4035-bb2a-42760edf0a55"),
-            "Villainous Wrath",
-            3,
-        ),
-        (
-            frozen!("be6cb3e6-7492-4e30-83a9-9bc413e50cdc"),
-            "Chaotic Backlash",
-            4,
-        ),
-    ] {
-        let mut game = Game::new(
-            scenario(&[card])
-                .permanent_or_hand(name, 0, 0, true)
-                .permanent_or_hand("Soul's Attendant", 1, 1, false)
-                .permanent_or_hand("Storm Crow", 1, 1, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Storm Crow", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .prepare(),
-        );
-        Driver::cast(&mut game, CardId(0));
-        pick_player(&mut game, PlayerId(1));
-        Driver::pay(&mut game, &[5, 6, 7, 8, 9]);
-        resolve(&mut game);
-        assert_eq!(game.state.rules.players[0].life, 40.into());
-        assert_eq!(game.state.rules.players[1].life, (40 - loss).into());
-    }
-}
-
-#[test]
-fn a_mill_destination_read_counts_only_matching_moved_cards() {
+fn subject_relative_counts_feed_life_loss() {
+    rejects(
+        frozen!("be6cb3e6-7492-4e30-83a9-9bc413e50cdc"),
+        "account",
+        "account:player:that-player:ambiguous",
+    );
     let mut game = Game::new(
-        scenario(&[frozen!("49b84c50-ca0a-4947-8225-ae41aa08e1f1")])
-            .permanent_or_hand("Coerced Confession", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
+        scenario(&[frozen!("1c7c1867-20cb-4035-bb2a-42760edf0a55")])
+            .permanent_or_hand("Villainous Wrath", 0, 0, true)
+            .permanent_or_hand("Soul's Attendant", 1, 1, false)
+            .permanent_or_hand("Storm Crow", 1, 1, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand("Storm Crow", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
             .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .library_card("Grizzly Bears", 1)
-            .library_card("Forest", 1)
-            .library_card("Storm Crow", 1)
-            .library_card("Forest", 0)
-            .library_card("Forest", 0)
-            .library_card("Island", 0)
             .prepare(),
     );
     Driver::cast(&mut game, CardId(0));
-    let request = Driver::request(&mut game, 1);
-    assert_eq!(request.reason, Reason::ManaCostChoices);
-    Driver::answer(
-        &mut game,
-        1,
-        request
-            .pick_one(&Candidate::HybridPayment {
-                payment: HybridPayment::Mana(Color::U),
-            })
-            .unwrap(),
-    );
     pick_player(&mut game, PlayerId(1));
-    Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
+    Driver::pay(&mut game, &[5, 6, 7, 8, 9]);
     resolve(&mut game);
-    for id in 6..9 {
-        assert_eq!(
-            game.zone(Driver::object(&game, id)),
-            Some(Zone::Graveyard { owner: PlayerId(1) })
-        );
-    }
-    for id in 9..11 {
-        assert_eq!(
-            game.zone(Driver::object(&game, id)),
-            Some(Zone::Hand { owner: PlayerId(0) })
-        );
-    }
-    assert_eq!(
-        game.zone(Driver::object(&game, 11)),
-        Some(Zone::Library { owner: PlayerId(0) })
+    assert_eq!(game.state.rules.players[0].life, 40.into());
+    assert_eq!(game.state.rules.players[1].life, 37.into());
+}
+
+/// Coerced Confession's "put into their graveyard this way" relates the
+/// milled cards to an owner "their", which the block account declines.
+#[test]
+fn a_mill_destination_read_rejects_its_their_graveyard_owner() {
+    rejects(
+        frozen!("49b84c50-ca0a-4947-8225-ae41aa08e1f1"),
+        "account",
+        "account:relation:owner=their",
     );
 }
 
@@ -429,31 +397,33 @@ fn that_player_discards_after_their_damage() {
 
 #[test]
 fn unproved_result_and_player_shapes_are_located() {
-    for (card, code) in [
+    for (card, path, reason) in [
         (
             frozen!("90e46d04-9d53-4a24-aff0-f8c61e1db97d"),
-            "per_player_controller",
+            "account",
+            "account:player:that-player:ambiguous",
         ),
         (
             frozen!("b17ea905-0696-4e58-b564-557e87236e27"),
-            "operand:filter:relation",
+            "account",
+            "account:vocabulary:event=destroy",
         ),
         (
             frozen!("e5223a09-f732-4747-8914-e6546ab0ef4c"),
-            "graveyard_entry_owner",
+            "operand",
+            "operand:set:graveyard_entry_owner",
         ),
         (
             frozen!("a46f9136-b904-403e-b263-e99c9a2fe2ec"),
-            "operand:amount:counter_count:recipient",
+            "account",
+            "account:vocabulary:effect=double-counters",
         ),
         (
             frozen!("c4d36522-3ace-4bfb-bf2d-1a366f458698"),
-            "unbound event player",
+            "account",
+            "account:player:that-player:ambiguous",
         ),
     ] {
-        for (manifest, raw) in [(mtg_witness::R5_MANIFEST, card.0), (R6, card.1)] {
-            let result = mtg_witness::compile(manifest, raw);
-            assert!(format!("{result:?}").contains(code), "{result:?}");
-        }
+        rejects(card, path, reason);
     }
 }

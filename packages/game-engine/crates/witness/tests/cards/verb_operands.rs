@@ -900,95 +900,29 @@ fn lane1_counter_target_rechecks_after_annihilation() {
     );
 }
 
+/// Grave Pact's "each other player" is a filtered player set, and Assault
+/// Intercessor's "that player loses 2 life" an ambiguous "that player";
+/// the block account declines both, so each rejects whole.
 #[test]
-fn lane1_death_player_uses_the_old_controller_and_each_other_excludes_you() {
-    let setup = board(&[
+fn lane1_death_player_cards_reject_their_unproved_players() {
+    crate::account_rejects(
         record!("6f4ac4a4-53ec-4bc9-8f5c-d4b801d867b2"),
+        "account:vocabulary:player=filtered",
+    );
+    crate::account_rejects(
         record!("3ba19659-461f-482c-b882-b4fca7d5d1f8"),
-        record!("6556a15b-be4b-45ea-867d-3a8e26202b42"),
-    ])
-    .permanent_or_hand("Grave Pact", 0, 0, false)
-    .permanent_or_hand("Assault Intercessor", 0, 0, false)
-    .permanent_or_hand("Fume Spitter", 0, 0, false)
-    .permanent_or_hand("Grizzly Bears", 1, 2, false)
-    .libraries("Forest", 4)
-    .prepare();
-    let mut game = Game::with_trace(setup, TraceMode::Detailed);
-    let own_life = game.state.rules.players[0].life.clone();
-    let owners_life = game.state.rules.players[1].life.clone();
-    let mut controllers_life = game.state.rules.players[2].life.clone();
-    controllers_life.subtract(&2.into());
-    let bear = Driver::object(&game, 3);
-    let spitter = Driver::object(&game, 2);
-    Driver::action(
-        &mut game,
-        Action::ActivateAbility {
-            object: spitter,
-            ability: 0,
-        },
+        "account:player:that-player:ambiguous",
     );
-    Driver::pick_object(&mut game, bear);
-    let mut chose = false;
-    for _ in 0..32 {
-        let request = Driver::request(&mut game, 1);
-        match request.reason {
-            Reason::ForcedSacrifice { .. } => {
-                assert_eq!(request.player, PlayerId(2));
-                assert_eq!(request.objects_offered(), vec![bear]);
-                Driver::answer(&mut game, 1, request.pick_object(bear));
-                chose = true;
-            }
-            Reason::Priority if game.state.rules.stack.is_empty() => break,
-            Reason::Priority => Driver::pass(&mut game),
-            reason => panic!("unexpected decision {reason:?}"),
-        }
-    }
-    assert!(chose);
-    assert!(game.state.rules.stack.is_empty());
-    assert_eq!(game.state.rules.objects[&CardId(1)].zone, Zone::Battlefield);
-    assert_eq!(
-        game.state.rules.objects[&CardId(3)].zone,
-        Zone::Graveyard { owner: PlayerId(1) }
-    );
-    assert_eq!(game.state.rules.players[0].life, own_life);
-    assert_eq!(game.state.rules.players[1].life, owners_life);
-    assert_eq!(game.state.rules.players[2].life, controllers_life);
-    assert_recoverable((&game).into());
 }
 
+/// Tectonic Hazard's "each creature they control" has an ambiguous "they",
+/// which the block account declines.
 #[test]
-fn lane1_relative_set_reads_opponents_and_their_permanents() {
-    let setup = board(&[record!("9097243a-39fa-4e18-8316-c0e57699c783")])
-        .permanent_or_hand("Tectonic Hazard", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 2, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 1, false)
-        .libraries("Forest", 4)
-        .prepare();
-    let mut game = Game::with_trace(setup, TraceMode::Detailed);
-    let mut expected: Vec<_> = game
-        .state
-        .rules
-        .players
-        .iter()
-        .map(|p| p.life.clone())
-        .collect();
-    for life in &mut expected[1..] {
-        life.subtract(&1.into());
-    }
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1]);
-    resolve(&mut game);
-    assert!(
-        game.state
-            .rules
-            .players
-            .iter()
-            .zip(expected)
-            .all(|(p, life)| p.life == life)
+fn lane1_relative_set_rejects_its_ambiguous_they() {
+    crate::account_rejects(
+        record!("9097243a-39fa-4e18-8316-c0e57699c783"),
+        "account:player:that-player:ambiguous",
     );
-    assert_eq!(game.state.rules.objects[&CardId(2)].marked_damage, 0.into());
-    assert_eq!(game.state.rules.objects[&CardId(3)].marked_damage, 1.into());
 }
 
 #[test]
@@ -1069,16 +1003,14 @@ fn lane1_defender_set_drives_life_loss_and_damage() {
     }
 }
 
+/// End the Festivities' "each creature and planeswalker they control" has
+/// the same ambiguous "they" and rejects at the block account.
 #[test]
-fn lane1_rejects_the_same_operand_when_archive_evidence_is_incomplete() {
-    let result = mtg_witness::compile(
-        mtg_witness::R5_MANIFEST,
+fn lane1_rejects_the_same_operand_at_its_ambiguous_they() {
+    crate::account_rejects(
         record!("09618da4-6e2d-4047-96d7-0576c0754e7d"),
+        "account:player:that-player:ambiguous",
     );
-    assert!(matches!(result,
-        mtg_compiler::CompileResult::Unsupported { path, reason }
-        if path == "resolution" && reason == "diagnostic:missing-antecedent"
-    ));
 }
 
 #[test]

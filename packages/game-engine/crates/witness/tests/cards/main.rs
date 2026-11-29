@@ -68,7 +68,14 @@ fn has_verb(
 /// `account` with the declined shape, and never lowers through another path.
 #[track_caller]
 fn account_rejects(raw: &str, reason: &str) {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+    account_rejects_in(mtg_witness::R5_MANIFEST, raw, reason);
+}
+
+/// [`account_rejects`] for a record compiled under `manifest`, such as an
+/// R6 cut's copy of the card.
+#[track_caller]
+fn account_rejects_in(manifest: &str, raw: &str, reason: &str) {
+    let result = mtg_witness::compile(manifest, raw);
     assert!(
         matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason: actual }
             if path == "account" && actual == reason),

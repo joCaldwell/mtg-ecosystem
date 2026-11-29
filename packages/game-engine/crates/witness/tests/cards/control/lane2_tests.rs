@@ -28,10 +28,18 @@ fn board(records: (&str, &str), seats: u8, step: TurnStep) -> Board {
         .step(step)
 }
 
+const R6: &str = include_str!(
+    "../../../../../tests/fixtures/archive-manifest-r6-candidate-6a4226a5e7c5ed8d0044770ac4ededc8c2e5586217b80e53b454dd4a9f952b37.json"
+);
+
+/// Both cuts of a frozen card reject at the block account with `reason`.
+#[track_caller]
+fn rejects((r5, r6): (&str, &str), reason: &str) {
+    crate::account_rejects(r5, reason);
+    crate::account_rejects_in(R6, r6, reason);
+}
+
 fn catalog(records: &[(&str, &str)]) -> mtg_contracts::Catalog {
-    let r6 = include_str!(
-        "../../../../../tests/fixtures/archive-manifest-r6-candidate-6a4226a5e7c5ed8d0044770ac4ededc8c2e5586217b80e53b454dd4a9f952b37.json"
-    );
     let compile = |manifest, record| {
         let result = mtg_witness::compile(manifest, record);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
@@ -42,7 +50,7 @@ fn catalog(records: &[(&str, &str)]) -> mtg_contracts::Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for &(r5_record, r6_record) in records {
         let old = compile(mtg_witness::R5_MANIFEST, r5_record);
-        let new = compile(r6, r6_record);
+        let new = compile(R6, r6_record);
         assert_eq!(old.spell, new.spell);
         assert_eq!(old.modal_spell, new.modal_spell);
         assert_eq!(old.activated, new.activated);
@@ -296,96 +304,51 @@ fn lane2_distant_melody_binds_the_type_at_resolution() {
     assert_eq!(hand(&game, PlayerId(0)), 2);
 }
 
+/// Kwain's "each player who drew a card this way gains 1 life" is a
+/// filtered player set the block account declines, on both cuts.
 #[test]
-fn lane2_kwain_every_player_declines_from_their_empty_library() {
-    let records = frozen!("ce6a85b5-e249-4582-a6be-ce200da5fd53");
-    let catalog = catalog(&[records]);
-    let mut game = Game::new(
-        board(records, 4, TurnStep::PrecombatMain)
-            .permanent_or_hand("Kwain, Itinerant Meddler", 0, 0, false)
-            .prepare(),
+fn lane2_kwain_rejects_its_unproved_filtered_players() {
+    rejects(
+        frozen!("ce6a85b5-e249-4582-a6be-ce200da5fd53"),
+        "account:vocabulary:player=filtered",
     );
-    let initial_lives = game
-        .state
-        .rules
-        .players
-        .iter()
-        .map(|p| p.life.clone())
-        .collect::<Vec<_>>();
-    let kwain = Driver::object(&game, 0);
-    Driver::action(
-        &mut game,
-        Action::ActivateAbility {
-            object: kwain,
-            ability: 0,
-        },
-    );
-    let mut policy = Strategy::new(&catalog, Policy::Develop, [0; 4]);
-    for seat in 0..4 {
-        let choice = next_resolution_choice(&mut game);
-        assert_eq!(choice.player, PlayerId(seat));
-        assert_eq!(
-            choice.reason,
-            Reason::OptionalResolution {
-                previous: (0..seat).map(|prior| (PlayerId(prior), false)).collect(),
-            }
-        );
-        let observation = observe(&game, choice.player);
-        let answer = policy.choose_with_game(&observation, &game).unwrap();
-        assert_eq!(
-            answer,
-            choice
-                .pick_one(&Candidate::Flag {
-                    flag: Flag::Decline
-                })
-                .unwrap()
-        );
-        game.respond(choice.player, choice.id, answer).unwrap();
-    }
-    settle(&mut game);
-    for seat in 0..4 {
-        assert_eq!(hand(&game, PlayerId(seat)), 0);
-        assert_eq!(
-            game.state.rules.players[usize::from(seat)].life,
-            initial_lives[usize::from(seat)]
-        );
-    }
 }
 
+/// The seeded Develop policy casts Distant Melody, draws for each Bear, and
+/// plays on to the end of the game with only validated responses. Kwain
+/// rejects at the block account.
 #[test]
-fn lane2_seeded_sim_policy_resolves_distant_melody_and_kwain() {
-    let catalog = catalog(&[
-        frozen!("ac6c5852-71c7-4f19-8c87-ccb345052862"),
+fn lane2_seeded_sim_policy_resolves_distant_melody() {
+    rejects(
         frozen!("ce6a85b5-e249-4582-a6be-ce200da5fd53"),
-    ]);
+        "account:vocabulary:player=filtered",
+    );
+    let catalog = catalog(&[frozen!("ac6c5852-71c7-4f19-8c87-ccb345052862")]);
     let mut game = Game::with_trace(
         Board::new(catalog.clone(), "lane2-policy-witness")
             .step(TurnStep::PrecombatMain)
             .seed([47; 32])
             .permanent_or_hand("Distant Melody", 0, 0, true)
-            .permanent_or_hand("Kwain, Itinerant Meddler", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Island", 0, 0, false)
-            .libraries("Island", 4)
+            .libraries("Island", 3)
             .prepare(),
         TraceMode::Detailed,
     );
-    let initial_life = game.state.rules.players[0].life.clone();
     let mut seen_type = false;
-    let mut accepts = 0;
-    let mut resolved_both = false;
+    let mut resolved = false;
     let mut policy = Strategy::new(&catalog, Policy::Develop, [0; 4]);
     for _ in 0..512 {
         let boundary = match Driver::settle(&mut game, 1024) {
             Advance::AwaitingDecision(decision) => decision,
-            Advance::Finished { .. } | Advance::Draw if resolved_both => return,
+            Advance::Finished { .. } | Advance::Draw if resolved => return,
             other => panic!("unexpected seeded simulation outcome {other:?}"),
         };
-        if !resolved_both && seen_type && accepts == 4 && game.state.rules.stack.is_empty() {
+        if !resolved && seen_type && game.state.rules.stack.is_empty() {
             let draws = |card| {
                 game.trace()
                     .records
@@ -409,31 +372,12 @@ fn lane2_seeded_sim_policy_resolves_distant_melody_and_kwain() {
                     .collect::<Vec<_>>()
             };
             assert_eq!(draws(CardId(0)), vec![PlayerId(0); 2]);
-            assert_eq!(draws(CardId(1)), (0..4).map(PlayerId).collect::<Vec<_>>());
-            let mut life = initial_life.clone();
-            life.add(&1.into());
-            for player in &game.state.rules.players {
-                assert_eq!(player.life, life);
-            }
-            resolved_both = true;
+            resolved = true;
         }
         let observation = observe(&game, boundary.player);
         let answer = policy.choose_with_game(&observation, &game).unwrap();
-        match boundary.reason {
-            Reason::ChooseCreatureType => seen_type = true,
-            Reason::OptionalResolution { .. } if !resolved_both => {
-                assert_eq!(
-                    answer,
-                    boundary
-                        .pick_one(&Candidate::Flag { flag: Flag::Accept })
-                        .unwrap(),
-                    "{:?} for seat {:?}",
-                    boundary.reason,
-                    boundary.player
-                );
-                accepts += 1;
-            }
-            _ => {}
+        if boundary.reason == Reason::ChooseCreatureType {
+            seen_type = true;
         }
         let request = observation.decision.unwrap();
         let QueryResult::Complete(QueryValue::Validated(response)) =
@@ -449,169 +393,13 @@ fn lane2_seeded_sim_policy_resolves_distant_melody_and_kwain() {
     panic!("the seeded simulation did not finish within 512 decisions");
 }
 
+/// Fiery Confluence's "you may choose the same mode more than once" is a
+/// repeat allowance the block account declines, so it rejects whole.
 #[test]
-fn lane2_kwain_collects_in_apnap_order_then_uses_actual_drawers() {
-    let mut game = Game::new(
-        board(
-            frozen!("ce6a85b5-e249-4582-a6be-ce200da5fd53"),
-            4,
-            TurnStep::PrecombatMain,
-        )
-        .permanent_or_hand("Kwain, Itinerant Meddler", 0, 0, false)
-        .libraries("Forest", 4)
-        .prepare(),
-    );
-    let initial_life = game.state.rules.players[0].life.clone();
-    let kwain = Driver::object(&game, 0);
-    Driver::action(
-        &mut game,
-        Action::ActivateAbility {
-            object: kwain,
-            ability: 0,
-        },
-    );
-    for seat in 0..4 {
-        let choice = next_resolution_choice(&mut game);
-        assert_eq!(
-            (choice.player, &choice.reason),
-            (
-                PlayerId(seat),
-                &Reason::OptionalResolution {
-                    previous: (0..seat)
-                        .map(|prior| (PlayerId(prior), prior % 2 != 0))
-                        .collect(),
-                }
-            )
-        );
-        assert_recoverable((&game).into());
-        for viewer in 0..4 {
-            assert_eq!(
-                hand(&game, PlayerId(viewer)),
-                0,
-                "draws started before choices finished"
-            );
-            let QueryResult::Complete(QueryValue::Observation(observation)) =
-                game.observe(PlayerId(viewer), Budget::unlimited())
-            else {
-                panic!("missing permitted view");
-            };
-            assert_eq!(observation.decision.is_some(), viewer == seat);
-        }
-        answer(
-            &mut game,
-            choice,
-            Candidate::Flag {
-                flag: if seat % 2 == 0 {
-                    Flag::Decline
-                } else {
-                    Flag::Accept
-                },
-            },
-        );
-    }
-    settle(&mut game);
-    for seat in 0..4 {
-        assert_eq!(hand(&game, PlayerId(seat)), usize::from(seat % 2));
-        let mut expected = initial_life.clone();
-        expected.add(&i64::from(seat % 2).into());
-        assert_eq!(game.state.rules.players[usize::from(seat)].life, expected);
-        let QueryResult::Complete(QueryValue::Observation(observation)) =
-            game.observe(PlayerId(seat), Budget::unlimited())
-        else {
-            panic!("missing permitted view");
-        };
-        assert!(observation.view.objects.iter().all(|object| {
-            !matches!(object.zone, Zone::Hand { owner } if owner != PlayerId(seat))
-        }));
-    }
-}
-
-#[test]
-fn lane2_fiery_confluence_performs_three_copies_of_one_mode() {
-    let mut game = Game::new(
-        board(
-            frozen!("3c22e031-4804-4c31-bd3c-c3f29d456b34"),
-            2,
-            TurnStep::PrecombatMain,
-        )
-        .permanent_or_hand("Fiery Confluence", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .libraries("Forest", 2)
-        .prepare(),
-    );
-    let mut expected = game.state.rules.players[1].life.clone();
-    expected.subtract(&6.into());
-    Driver::cast(&mut game, CardId(0));
-    let request = Driver::request(&mut game, 1);
-    let choice = request
-        .candidates
-        .iter()
-        .find(|c| {
-            matches!(c, Candidate::Modes { labels, .. }
-        if labels.len() == 3 && labels.iter().all(|l| l.contains("2 damage to each opponent")))
-        })
-        .unwrap()
-        .clone();
-    assert_recoverable((&game).into());
-    answer(&mut game, request, choice);
-    Driver::pay(&mut game, &[1, 2, 3, 4]);
-    settle(&mut game);
-    assert_eq!(game.state.rules.players[1].life, expected);
-}
-
-#[test]
-fn lane2_fiery_confluence_preserves_repeat_modes_in_public_view_and_tensor() {
-    let records = frozen!("3c22e031-4804-4c31-bd3c-c3f29d456b34");
-    let observer = mtg_observe::catalog::ObservationCatalog::new(catalog(&[records]).into());
-    let mut game = Game::new(
-        board(records, 2, TurnStep::PrecombatMain)
-            .permanent_or_hand("Fiery Confluence", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Sol Ring", 1, 1, false)
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    let request = Driver::request(&mut game, 1);
-    let observation = observe(&game, request.player);
-    let decision = observation.decision.as_ref().unwrap();
-    let index = request.candidates.iter().position(|candidate| {
-        matches!(candidate, Candidate::Modes { chosen_modes, .. } if chosen_modes == &[0, 0, 2])
-    }).unwrap();
-    let Step::Choose(choices) = Composer::compose(decision, &[], None).unwrap() else {
-        panic!("expected a mode decision");
-    };
-    let row = mtg_observe::encode(&observer, &observation, 0, &choices, true).unwrap();
-    let packed = 0o311;
-    assert_eq!(row.cand[index][3], packed);
-    let choice = request.candidates[index].clone();
-    answer(&mut game, request, choice);
-    let artifact = Driver::object(&game, 5);
-    Driver::pick_object(&mut game, artifact);
-    Driver::pay(&mut game, &[1, 2, 3, 4]);
-    Driver::pass(&mut game);
-    let request = Driver::request(&mut game, 1);
-    assert_eq!(request.player, PlayerId(1));
-    let observation = observe(&game, request.player);
-    let stack = observation.view.stack.last().unwrap();
-    assert_eq!(stack.mode_mask, Some(0b101));
-    assert_eq!(stack.chosen_modes.as_deref(), Some([0, 0, 2].as_slice()));
-    let Step::Choose(choices) =
-        Composer::compose(observation.decision.as_ref().unwrap(), &[], None).unwrap()
-    else {
-        panic!("expected opponent priority");
-    };
-    let row = mtg_observe::encode(&observer, &observation, 0, &choices, true).unwrap();
-    assert_eq!(row.ent_num[observation.view.objects.len()][22], packed);
-    settle(&mut game);
-    assert_eq!(
-        game.zone(Driver::object(&game, 5)),
-        Some(Zone::Graveyard { owner: PlayerId(1) })
+fn lane2_fiery_confluence_rejects_its_repeatable_modes() {
+    rejects(
+        frozen!("3c22e031-4804-4c31-bd3c-c3f29d456b34"),
+        "account:vocabulary:allowRepeat",
     );
 }
 
@@ -660,39 +448,12 @@ fn lane2_scour_for_scrap_keeps_the_search_pronoun_in_its_mode() {
     }
 }
 
+/// Hollowhenge Overlord's "for each creature you control that's a Wolf or
+/// a Werewolf" is a for-each effect the block account declines.
 #[test]
-fn lane2_hollowhenge_counts_each_matching_creature_once() {
-    let mut game = Game::new(
-        board(
-            frozen!("0e2418f8-2f32-4f79-8ce7-44eae8e764cb"),
-            2,
-            TurnStep::Untap,
-        )
-        .permanent_or_hand("Hollowhenge Overlord", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Hollowhenge Overlord", 1, 1, false)
-        .libraries("Forest", 2)
-        .prepare(),
+fn lane2_hollowhenge_rejects_its_for_each_token_count() {
+    rejects(
+        frozen!("0e2418f8-2f32-4f79-8ce7-44eae8e764cb"),
+        "account:vocabulary:effect=for-each",
     );
-    for _ in 0..=game.live_players().len() {
-        Driver::request(&mut game, 1);
-        if game.state.rules.turn.step == TurnStep::Upkeep {
-            break;
-        }
-        Driver::pass(&mut game);
-    }
-    assert_eq!(game.state.rules.stack.len(), 1);
-    settle(&mut game);
-    let tokens = game
-        .state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone == Zone::Battlefield
-                && o.controller == PlayerId(0)
-                && game.state.rules.tokens.contains_key(&o.id.card)
-        })
-        .count();
-    assert_eq!(tokens, 1);
 }
