@@ -244,7 +244,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
-                                            'split_destruction_route',
+                                            'split_destruction_route', 'compiler_source_action_sites',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions', 'binder_fields',
@@ -581,6 +581,20 @@ class SweepTests(unittest.TestCase):
         ]})
         removal.write_text('fn destroy_set() { ProposedEvent::DestroyPermanent {}; }\n')
         self.assertEqual(guardrails(self.out)['split_destruction_route'], {'count': 0, 'sites': []})
+
+    def test_compiler_source_action_sites_count_registry_references_outside_tests(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose.rs'
+        compose.write_text('mod source_action;\nmod source_authority;\n'
+                           'fn f() { source_authority::select(card); }\n')
+        tests = self.out / 'compiler/src/compose/tests.rs'
+        tests.parent.mkdir(parents=True, exist_ok=True)
+        tests.write_text('fn t() { source_action::draw(); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_source_action_sites'], {'count': 3, 'sites': [
+            'compiler/src/compose.rs:1', 'compiler/src/compose.rs:2', 'compiler/src/compose.rs:3',
+        ]})
+        compose.write_text('mod source_search;\nfn f() { block_account::account(card); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_source_action_sites'], {'count': 0, 'sites': []})
 
     def test_dead_instruction_contracts_count_operands_and_known_recognizers(self):
         self.write_guardrail_sources(self.out)

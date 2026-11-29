@@ -31,8 +31,6 @@ mod printed_keywords;
 pub(super) mod resolution_triggers;
 pub(super) mod revealed;
 mod sagas;
-mod source_action;
-mod source_authority;
 mod source_search;
 #[cfg(test)]
 mod tests;
@@ -716,11 +714,6 @@ fn compose(
     mut deferred: Option<&mut Blockers>,
 ) -> Result<Definition, Failure> {
     let mut card = ingest::read_card(archive, record)?;
-    // Select the whole-card authority before decoding any resolution verdict,
-    // projection or segment. A compound ability keeps its existing authority.
-    if let Some(claim) = source_authority::select(&card)? {
-        return source_authority::compose(archive, &mut card, claim, evidence);
-    }
     let mut searches = source_search::discover(archive, &card, evidence)?;
     // A sole claimed spell has no untouched block that requires the account.
     if searches
@@ -766,7 +759,7 @@ fn compose(
     }
     // Rust accounts for every reference; a card it cannot account for is
     // rejected at the shape it declined.
-    let mut resolution = source_authority::account(&card)?;
+    let mut resolution = block_account::account(&card)?;
     resolution.source_blocks(searches.keys().copied());
     if resolution.face_count() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));

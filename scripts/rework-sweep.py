@@ -408,6 +408,7 @@ def compare(baseline, candidate):
                 'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
                 'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                 'closed_delayed_event_variants', 'closed_object_sets', 'split_destruction_route',
+                'compiler_source_action_sites',
                 'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts', 'closed_mana_restrictions',
                 'binder_fields', 'retired_cut_references'):
         old = before['guardrails'][key]['count']
@@ -540,6 +541,7 @@ def markdown(report):
                               ('Closed delayed-event variants', metrics['closed_delayed_event_variants']['count']),
                               ('Closed object sets and paths', metrics['closed_object_sets']['count']),
                               ('Split destruction route', metrics['split_destruction_route']['count']),
+                              ('Compiler source-action sites', metrics['compiler_source_action_sites']['count']),
                               ('Closed mana restriction variants', metrics['closed_mana_restrictions']['count']),
                               ('Binder fields', metrics['binder_fields']['count']),
                               ('Retired R4 cut references', metrics['retired_cut_references']['count']),
