@@ -85,6 +85,7 @@ struct OwnedCapture {
     capture_version: u32,
     profile: PublicSearchProfile,
     context: OwnedCapturedContext,
+    projection: SampledWorldProjection,
     own_knowledge: Vec<OwnKnowledgeAction>,
     known_bottom: Vec<RememberedCard>,
     known_hands: Vec<KnownHandMemory>,
@@ -95,6 +96,7 @@ fn assert_old_capture(g: &Game, c: &SearchCapture) {
         capture_version,
         profile,
         context,
+        projection,
         own_knowledge,
         known_bottom,
         known_hands,
@@ -111,6 +113,7 @@ fn assert_old_capture(g: &Game, c: &SearchCapture) {
             observation,
             permitted_history: old.clone(),
         },
+        projection,
         own_knowledge,
         known_bottom,
         known_hands,
@@ -249,4 +252,136 @@ fn shared_capture_still_rejects_foreign_history_viewers_and_stale_or_foreign_wor
         bad.capture_search(PlayerId(0), Budget::unlimited()),
         CaptureOutcome::Rejected(SearchRejection::UnsupportedHistory(_))
     ));
+}
+
+#[test]
+fn sampled_world_and_restore_retain_nonzero_turn_history() {
+    use crate::search_adversarial::{build, proposal, root_with_public_lands, sample_restore};
+
+    let root = root_with_public_lands();
+    let viewer = PlayerId(0);
+    let capture = complete(&root);
+    let rules = &root.state.rules;
+    assert!(rules.cast_history[0].draws > 0);
+    assert!(rules.players.iter().all(|player| player.upkeeps > 0));
+    let stamps = capture
+        .data()
+        .context
+        .observation
+        .view
+        .objects
+        .iter()
+        .filter(|object| object.zone == Zone::Battlefield)
+        .map(|object| {
+            let id = root.resolve_handle(viewer, &object.handle).unwrap();
+            let upkeep = root.object_before(id).unwrap().control_upkeeps;
+            (object.handle.clone(), upkeep)
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        stamps
+            .iter()
+            .any(|(_, upkeep)| upkeep.is_some_and(|n| n > 0))
+    );
+
+    for quantum in [1, u64::MAX] {
+        let (sample, map) = build(&capture, proposal(&capture, false), quantum);
+        let restored = sample_restore(&capture, &sample.snapshot().unwrap(), quantum).unwrap();
+        for world in [&sample, &restored] {
+            let game = world.test_game();
+            assert_eq!(game.state.rules.cast_history, rules.cast_history);
+            for (actual, expected) in game.state.rules.players.iter().zip(&rules.players) {
+                assert_eq!(actual.upkeeps, expected.upkeeps);
+            }
+            for (handle, upkeep) in &stamps {
+                let handle = map.object(handle).unwrap();
+                let id = game.resolve_handle(viewer, &handle).unwrap();
+                assert_eq!(game.object_before(id).unwrap().control_upkeeps, *upkeep);
+            }
+        }
+    }
+}
+
+#[test]
+fn combat_source_history_rejects_at_the_ledger_row() {
+    let mut game = crate::search_adversarial::root_with_public_lands();
+    let id = game
+        .state
+        .rules
+        .objects
+        .values()
+        .find(|object| object.zone == Zone::Battlefield)
+        .unwrap()
+        .id;
+    game.state.rules.cast_history[1]
+        .combat_damage_sources
+        .insert(id);
+    let outcome = game.capture_search(PlayerId(0), Budget::unlimited());
+    let CaptureOutcome::Rejected(SearchRejection::UnsupportedHistory(path)) = outcome else {
+        panic!("combat source identities should reject at capture");
+    };
+    assert_eq!(path, "cast_history[1].combat_damage_sources");
+}
+
+#[test]
+fn face_down_root_rejects_without_exporting_the_card_identity() {
+    let mut game = crate::search_adversarial::root_with_public_lands();
+    let object = game
+        .state
+        .rules
+        .objects
+        .values()
+        .find(|o| o.zone == Zone::Battlefield && o.controller == PlayerId(1))
+        .unwrap()
+        .id;
+    game.state
+        .rules
+        .objects
+        .get_mut(&object.card)
+        .unwrap()
+        .face_down = true;
+    let QueryResult::Complete(QueryValue::Observation(observation)) =
+        game.observe(PlayerId(0), Budget::unlimited())
+    else {
+        panic!("root observation");
+    };
+    let view = observation.view;
+    let row = view.objects.iter().position(|o| o.face_down).unwrap();
+    assert!(view.objects[row].oracle_id.is_empty());
+    let before = game.state_digest().unwrap();
+    let result = game.capture_search(PlayerId(0), Budget::unlimited());
+    let CaptureOutcome::Rejected(SearchRejection::UnsupportedHistory(path)) = result else {
+        panic!("face-down card should reject at capture");
+    };
+    assert_eq!(path, format!("observation.view.objects[{row}].visibility"));
+    assert_eq!(game.state_digest().unwrap(), before);
+    game.state
+        .rules
+        .objects
+        .get_mut(&object.card)
+        .unwrap()
+        .face_down = false;
+    let index = game.state.knowledge.visibility[0].history.len();
+    game.state.knowledge.visibility[0].history.push_public(view);
+    let result = game.capture_search(PlayerId(0), Budget::unlimited());
+    let CaptureOutcome::Rejected(SearchRejection::UnsupportedHistory(path)) = result else {
+        panic!("past face-down card should reject at capture");
+    };
+    assert_eq!(
+        path,
+        format!("permitted_history[{index}].objects[{row}].visibility")
+    );
+}
+
+pub(crate) fn format_projection_capture() -> String {
+    let mut game = crate::search_adversarial::root_with_public_lands();
+    game.state.rules.players[0]
+        .restricted_mana
+        .push(mtg_contracts::mana_spend::RestrictedMana {
+            restriction: mtg_contracts::ManaSpendRestriction::ActivatedAbility,
+            color: mtg_contracts::Color::C,
+            amount: 2.into(),
+        });
+    let capture = complete(&game);
+    canonical(capture.data()).unwrap()
 }

@@ -38,6 +38,32 @@ const WORK_PIN: (u32, &str) = (
     71,
     "5f071e11dd1a310b17ad5138750df874ff9213dfe6ff6cd4a1efde04714ffd82",
 );
+const CAPTURE_PIN: (u32, &str) = (
+    3,
+    "1abd80190bf5cbee39d5ba2571a87c57b155616436cfc0223aba1d05652519bc",
+);
+
+#[test]
+fn capture_shape_fingerprint_is_pinned_to_capture_version() {
+    let wire = crate::search_work::search::shared_history_tests::format_projection_capture();
+    let mut value: Value = serde_json::from_str(&wire).unwrap();
+    let battlefield = value["projection"]["battlefield"].as_object_mut().unwrap();
+    // Opaque handles index the supplemental root facts.
+    assert!(!battlefield.is_empty());
+    *battlefield = std::mem::take(battlefield)
+        .into_values()
+        .enumerate()
+        .map(|(index, facts)| (index.to_string(), facts))
+        .collect();
+    let actual = shape_digest(&[canonical(&value).unwrap()]);
+    check(
+        "SearchCaptureData",
+        "CAPTURE_VERSION",
+        CAPTURE_VERSION,
+        CAPTURE_PIN,
+        &actual,
+    );
+}
 
 fn check(format: &str, constant: &str, version: u32, pin: (u32, &str), actual: &str) {
     if pin == (version, actual) {

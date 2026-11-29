@@ -1,3 +1,4 @@
+use super::projection::BattlefieldHistory;
 use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,7 +94,8 @@ pub struct SampleBuildWork {
     cursor: usize,
     unused: BTreeMap<(PlayerId, String), BTreeSet<CardId>>,
     symbols: BTreeSet<String>,
-    mapping: Vec<(ObjectHandle, ObjectId)>,
+    assigned: Vec<ObjectId>,
+    mapping: BTreeMap<String, ObjectId>,
     origin_id: String,
 }
 impl SampledGame {
@@ -110,14 +112,7 @@ impl SampledGame {
     }
 }
 impl SampleBuildWork {
-    pub(super) fn start_for_restore(
-        catalog: Catalog,
-        capture: &SearchCapture,
-        proposal: WorldProposal,
-    ) -> Result<Self, SearchRejection> {
-        Self::new(catalog, capture, proposal)
-    }
-    fn new(
+    pub(super) fn new(
         catalog: Catalog,
         capture: &SearchCapture,
         proposal: WorldProposal,
@@ -154,15 +149,25 @@ impl SampleBuildWork {
             seed: proposal.future_seed,
         };
         let prepared = Prepared::admit_pod(catalog, config).map_err(|e| invalid(e.to_string()))?;
+        Self::from_admitted(prepared, capture, proposal)
+    }
+    pub(super) fn from_admitted(
+        prepared: Prepared,
+        capture: &SearchCapture,
+        proposal: WorldProposal,
+    ) -> Result<Self, SearchRejection> {
+        let data = capture.data();
         let mut game = RulesTxn::with_trace(prepared, TraceMode::Off);
         let origin_id = digest(&(capture.context_id(), &proposal)).map_err(invariant)?;
         let view = &data.context.observation.view;
-        // All scalar future-relevant facts are public. All inert fields remain
-        // the explicitly reviewed fresh-origin values from RulesTxn::new: empty
-        // stack/passes/effects/combat/queues/journal, zero counters, no failed
-        // draws or pending fresh Commander opportunities. Setup is NOT rerun.
+        let projection = &data.projection;
+        // Root admission proves empty in-flight state. The capture carries the
+        // battlefield and turn facts that remain live after that boundary.
         game.rules_mut().objects.clear();
         game.rules_mut().libraries.clear();
+        game.rules_mut().cast_history = projection.cast_history.clone();
+        game.rules_mut().timestamps =
+            TimestampAllocator::after_projection(projection.timestamp_count);
         game.rules_mut().active = view.active;
         game.rules_mut().turn_owner = view.turn_owner;
         game.rules_mut().turn = view.turn.clone();
@@ -183,6 +188,7 @@ impl SampleBuildWork {
         game.state.knowledge.visibility[view.viewer.0 as usize].own_knowledge =
             data.own_knowledge.clone();
         for row in &view.players {
+            let history = &projection.players[usize::from(row.player.0)];
             game.rules_mut()
                 .match_state
                 .as_mut()
@@ -195,16 +201,16 @@ impl SampleBuildWork {
                 .ok_or_else(|| invariant("public player"))?;
             p.life_frozen_until_next_turn = row.life_frozen_until_next_turn;
             p.life = row.life.clone();
-            p.mana = row.mana.clone();
-            // CR 106.4a-b, 106.6: the public pool, restricted buckets included.
-            p.restricted_mana = row.restricted_mana.clone();
+            p.upkeeps = history.upkeeps;
+            p.mana = history.mana.clone();
+            p.restricted_mana = history.restricted_mana.clone();
             p.status = row.status;
             // A fresh search root has no in-flight invocation or triggers
             // that could retain a reference to an already departed player.
             p.last_known = (row.status == PlayerStatus::Left).then(|| PlayerLastKnown {
                 life: row.life.clone(),
-                mana: row.mana.clone(),
-                restricted_mana: row.restricted_mana.clone(),
+                mana: history.mana.clone(),
+                restricted_mana: history.restricted_mana.clone(),
                 hand_count: 0,
                 graveyard: vec![],
                 devotion: vec![],
@@ -236,16 +242,6 @@ impl SampleBuildWork {
         }
         let mut rows = vec![];
         for object in &view.objects {
-            if object.phased_out {
-                return Err(invariant(
-                    "world reconstruction requires private phasing return authority",
-                ));
-            }
-            if matches!(object.zone, Zone::Library { .. } | Zone::Stack)
-                || matches!(object.zone,Zone::Hand{owner} if owner!=view.viewer)
-            {
-                return Err(invariant("capture contains hidden or stack object"));
-            }
             rows.push(Assignment {
                 owner: object.owner,
                 oracle_id: object.oracle_id.clone(),
@@ -317,11 +313,12 @@ impl SampleBuildWork {
             capture: capture.clone(),
             proposal: Box::new(proposal),
             game: Box::new(game),
+            assigned: Vec::with_capacity(rows.len()),
             rows,
             cursor: 0,
             unused,
             symbols: BTreeSet::new(),
-            mapping: vec![],
+            mapping: BTreeMap::new(),
             origin_id,
         })
     }
@@ -349,7 +346,7 @@ impl SampleBuildWork {
         }
     }
     fn unit(&mut self) -> Result<Option<RootHandleMap>, SearchRejection> {
-        if let Some(row) = self.rows.get(self.cursor) {
+        if let Some(row) = self.rows.get(self.assigned.len()) {
             if let Some(symbol) = &row.symbol
                 && (symbol.is_empty() || symbol.len() > 128 || !self.symbols.insert(symbol.clone()))
             {
@@ -367,6 +364,14 @@ impl SampleBuildWork {
                 card: id,
                 incarnation: 0,
             };
+            if let Some(v) = &row.visible {
+                self.mapping.insert(v.handle.0.clone(), object);
+            }
+            self.assigned.push(object);
+            return Ok(None);
+        }
+        if let Some(row) = self.rows.get(self.cursor) {
+            let object = self.assigned[self.cursor];
             let (controller, tapped, ready, marked) = match &row.visible {
                 Some(v) => (
                     v.controller,
@@ -376,41 +381,49 @@ impl SampleBuildWork {
                 ),
                 None => (row.owner, false, false, Quantity::zero()),
             };
-            let turn = self.game.state.rules.turn.number;
-            // The permitted root has no relative timestamps. Allocate in
-            // input row order for repeatable sampling. Stage 6 needs a reviewed
-            // projection of the ordering facts for timestamp-sensitive search.
-            let timestamp = if row.zone == Zone::Battlefield {
-                Some(self.game.allocate_timestamp(None).map_err(invariant)?)
+            let history = if row.zone == Zone::Battlefield {
+                let v = row
+                    .visible
+                    .as_ref()
+                    .ok_or_else(|| invariant("battlefield permission"))?;
+                self.capture
+                    .data()
+                    .projection
+                    .battlefield
+                    .get(&v.handle.0)
+                    .ok_or_else(|| invariant("battlefield projection"))?
+                    .clone()
             } else {
-                None
+                BattlefieldHistory::default()
             };
-            let entered = row.visible.as_ref().is_some_and(|v| v.entered_this_turn);
-            let keyword_rank = self.game.apnap_rank(controller);
+            let attached_to = history
+                .attached_to
+                .map(|target| {
+                    self.mapping
+                        .get(&target.0)
+                        .copied()
+                        .ok_or_else(|| invariant("sampled attachment target"))
+                })
+                .transpose()?;
             self.game.rules_mut().objects.insert(
-                id,
+                object.card,
                 Object {
-                    entry_selection: None,
+                    entry_selection: row.visible.as_ref().and_then(|v| v.entry_selection),
                     hideaway: None,
                     phased_out: None,
-                    attached_to: None,
-                    attachment_timestamp: None,
-                    battlefield_entry_timestamp: timestamp.filter(|_| entered),
-                    battlefield_entry_turn: entered.then_some(turn),
-                    // CR 702.30a: echo history is not in the permitted
-                    // view, and echo is outside the reviewed search tier.
-                    control_upkeeps: (row.zone == Zone::Battlefield).then_some(0),
-                    keyword_timestamp: timestamp,
-                    keyword_rank,
-                    plus_one_counters: Quantity::zero(),
-                    loyalty_counters: Quantity::zero(),
-                    loyalty_used_turn: None,
-                    counters: vec![],
+                    attached_to,
+                    attachment_timestamp: history.attachment_timestamp,
+                    battlefield_entry_timestamp: history.battlefield_entry_timestamp,
+                    battlefield_entry_turn: history.battlefield_entry_turn,
+                    control_upkeeps: history.control_upkeeps,
+                    keyword_timestamp: history.keyword_timestamp,
+                    keyword_rank: history.keyword_rank,
+                    plus_one_counters: history.plus_one_counters,
+                    loyalty_counters: history.loyalty_counters,
+                    loyalty_used_turn: history.loyalty_used_turn,
+                    counters: history.counters,
                     transforms: 0,
                     adventure_player: None,
-                    // Rebuilds even the viewer's own face-down permanents face
-                    // up; face-down cards are outside the reviewed search tier,
-                    // and this must change before they are promoted to it.
                     face_down: false,
                     deathtouch_damage: false,
                     exile_on_leave: false,
@@ -430,10 +443,7 @@ impl SampleBuildWork {
                     .libraries
                     .entry(row.owner)
                     .or_default()
-                    .push(id);
-            }
-            if let Some(v) = &row.visible {
-                self.mapping.push((v.handle.clone(), object));
+                    .push(object.card);
             }
             self.cursor += 1;
             return Ok(None);
@@ -461,7 +471,7 @@ impl SampleBuildWork {
             .iter()
             .map(|(h, id)| {
                 Ok((
-                    h.clone(),
+                    ObjectHandle(h.clone()),
                     self.game.handle_for(viewer, *id).map_err(invariant)?,
                 ))
             })
@@ -495,13 +505,19 @@ impl RootHandleMap {
             sampled: Box::new(sampled),
         };
         let mut renamed = map.sampled.clone();
-        for object in &mut renamed.view.objects {
-            object.handle = map
-                .objects
+        let rename = |handle: &ObjectHandle| {
+            map.objects
                 .iter()
-                .find(|(_, h)| *h == object.handle)
+                .find(|(_, h)| h == handle)
                 .map(|(h, _)| h.clone())
-                .ok_or_else(|| invariant("root handle bijection"))?;
+                .ok_or_else(|| invariant("root handle bijection"))
+        };
+        for object in &mut renamed.view.objects {
+            object.handle = rename(&object.handle)?;
+            object.attached_to = object.attached_to.as_ref().map(rename).transpose()?;
+            for attachment in &mut object.attachments {
+                *attachment = rename(attachment)?;
+            }
         }
         renamed
             .view
@@ -593,7 +609,15 @@ impl RootHandleMap {
                 })
                 .collect::<Result<_, SearchRejection>>()?;
         }
-        if renamed != map.captured || map.objects.len() != map.captured.view.objects.len() {
+        let normalize_attachments = |observation: &mut Observation| {
+            for object in &mut observation.view.objects {
+                object.attachments.sort_by(|a, b| a.0.cmp(&b.0));
+            }
+        };
+        let mut expected = map.captured.clone();
+        normalize_attachments(&mut renamed);
+        normalize_attachments(&mut expected);
+        if renamed != expected || map.objects.len() != map.captured.view.objects.len() {
             return Err(invariant(
                 "sample root projection differs from permitted capture",
             ));
