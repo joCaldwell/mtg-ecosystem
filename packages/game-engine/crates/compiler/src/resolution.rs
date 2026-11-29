@@ -16,11 +16,13 @@
 //! CR 102.1, 109.5, 113.7a, 201.5, 601.2c, 603.2, 608.2c, 608.2h, 700.2 (pinned 2026-09-25).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+mod source_exclusions;
 mod step_inventory;
 mod step_producers;
 mod target_evidence;
 mod vocabulary;
 use serde_json::Value;
+pub(super) use source_exclusions::other_polarity;
 pub(super) use step_inventory::entries as step_entries;
 pub(super) use target_evidence::Paths as AbilityPaths;
 pub(crate) use vocabulary::{
@@ -229,37 +231,33 @@ impl Resolution {
     /// 109.1, 201.5 name the source object): the exclusion every resolving
     /// "each/all other" set or "for each other" count of a block names. In
     /// a permanent's own ability Rust proves it is the ability's source
-    /// ([`source_excluded`]); the operand lowerer then excludes
+    /// ([`source_exclusions`]); the operand lowerer then excludes
     /// [`kir::Ref::Source`]. Every such site outside the trigger and costs,
     /// including nested bodies (reflexive, class level, granted ability),
     /// must be proven, so a site whose "other" names a target rejects here.
     /// A spell's "other" names an antecedent instead: this rejects every
     /// spell site except a top-level step operand, which the operand
     /// lowerer owns.
-    pub(super) fn source_exclusions(&self, abilities: &Value) -> Result<(), Failure> {
-        for (index, block) in self.blocks()?.iter().enumerate() {
-            let ability = &abilities[index];
-            let kind = BlockKind::of(ability);
-            if matches!(kind, BlockKind::Static | BlockKind::Other) {
-                continue;
-            }
-            let mut sites = Vec::new();
-            collect_other_sets(ability, String::new(), &mut sites);
-            let resolving =
-                |site: &&String| !["/trigger", "/costs"].iter().any(|p| site.starts_with(p));
-            for site in sites.iter().filter(resolving) {
-                let top_level = site.starts_with("/effects/") && step_operand(site).is_some();
-                let proven = match kind {
-                    BlockKind::Spell if top_level => continue,
-                    BlockKind::Spell => false,
-                    _ => source_excluded(ability, block, site),
-                };
-                if !proven {
-                    return Err(unsupported(
-                        "resolution",
-                        format!("ref:other:unproved:{}", kind.name()),
-                    ));
-                }
+    pub(super) fn source_exclusions(&self, abilities: &[ast::Ability]) -> Result<(), Failure> {
+        let blocks = self.blocks()?;
+        if abilities.len() != blocks.len() {
+            return Err(unsupported(
+                "resolution",
+                "resolution does not cover the AST blocks",
+            ));
+        }
+        for (ability, block) in abilities.iter().zip(blocks) {
+            let kind = match ability {
+                ast::Ability::Spell(_) => BlockKind::Spell,
+                ast::Ability::Activated(_) | ast::Ability::Loyalty(_) => BlockKind::Activated,
+                ast::Ability::Triggered(_) | ast::Ability::Chapter(_) => BlockKind::Triggered,
+                _ => continue,
+            };
+            if !source_exclusions::proved(kind, ability, block) {
+                return Err(unsupported(
+                    "resolution",
+                    format!("ref:other:unproved:{}", kind.name()),
+                ));
             }
         }
         Ok(())
@@ -1352,102 +1350,6 @@ fn canonical(
 /// source or a printed target.
 const PRONOUNS: [&str; 4] = ["it", "that", "them", "rest"];
 
-/// The pointers of every `{"ref":"each"|"all"|"filter"}` operand whose
-/// filter prints "other" (any value), and of every "for each [filter]"
-/// count that prints it.
-fn collect_other_sets(value: &Value, path: String, out: &mut Vec<String>) {
-    match value {
-        Value::Object(object) => {
-            if object
-                .get("forEach")
-                .is_some_and(|filter| filter.get("other").is_some())
-            {
-                out.push(format!("{path}/forEach"));
-            }
-            if matches!(
-                object.get("ref").and_then(Value::as_str),
-                Some("each" | "all" | "filter")
-            ) && object
-                .get("filter")
-                .and_then(Value::as_object)
-                .is_some_and(|filter| filter.contains_key("other"))
-            {
-                out.push(path.clone());
-            }
-            for (key, child) in object {
-                collect_other_sets(child, format!("{path}/{key}"), out);
-            }
-        }
-        Value::Array(items) => {
-            for (i, child) in items.iter().enumerate() {
-                collect_other_sets(child, format!("{path}/{i}"), out);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// `/effects/E/steps/S/FIELD` as `(E, S, FIELD)`: an operand of a step of
-/// the block's own instructions, not of a nested body.
-fn step_operand(path: &str) -> Option<(usize, usize, &str)> {
-    let rest = path.strip_prefix("/effects/")?;
-    let (effect, rest) = rest.split_once("/steps/")?;
-    let (step, field) = rest.split_once('/')?;
-    if field.contains('/') {
-        return None;
-    }
-    Some((effect.parse().ok()?, step.parse().ok()?, field))
-}
-
-/// CR 109.1, 201.5: the "other" of the set at `path` excludes the source
-/// of the block's own ability. Either the account's mention resolves to
-/// the source, or (CR 608.2c) the set is the shared subject of the
-/// preceding step of the same instruction, printed once for both verbs
-/// ("other creatures you control get +1/+1 and gain trample"), whose
-/// exclusion is itself proven. Any other referent is unproved.
-fn source_excluded(ability: &Value, block: &BlockResolution, path: &str) -> bool {
-    let Some(mention) = other_mention(ability, path) else {
-        return false;
-    };
-    let entries: Vec<_> = block
-        .refs
-        .iter()
-        .filter(|entry| entry_path(entry) == mention)
-        .collect();
-    match entries.as_slice() {
-        [RefEntry::Ref(entry)] => matches!(&*entry.r#ref, ResolvedRef::Source(_)),
-        [] => shared_subject(ability, path).is_some_and(|previous| {
-            ability.pointer(&mention) == Some(&Value::Bool(true))
-                && source_excluded(ability, block, &previous)
-        }),
-        _ => false,
-    }
-}
-
-/// The pointer of the "other" an operand prints: in its filter, or in the
-/// operand itself when it is a "for each [filter]" count.
-fn other_mention(ability: &Value, path: &str) -> Option<String> {
-    let operand = ability.pointer(path)?;
-    if operand
-        .get("filter")
-        .is_some_and(|filter| filter.get("other").is_some())
-    {
-        Some(format!("{path}/filter/other"))
-    } else {
-        operand
-            .get("other")
-            .is_some()
-            .then(|| format!("{path}/other"))
-    }
-}
-
-/// The preceding step's identical operand of a step operand, if any.
-fn shared_subject(ability: &Value, path: &str) -> Option<String> {
-    let (effect, step, field) = step_operand(path)?;
-    let previous = format!("/effects/{effect}/steps/{}/{field}", step.checked_sub(1)?);
-    (ability.pointer(&previous)? == ability.pointer(path)?).then_some(previous)
-}
-
 /// Every operand object that names a reference (`ref`) or a player.
 fn collect_operands(value: &Value, path: String, out: &mut Vec<String>) {
     match value {
@@ -1575,6 +1477,60 @@ mod tests {
         let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{"sourceFaceIndex":0,
             "blocks":[{"refs":[entry],"steps":[],"spans":{"certificate":{"bytes":0,"segments":[]}}}]}]});
         Resolution::proved(serde_json::from_value(card).unwrap())
+    }
+
+    #[test]
+    fn other_set_can_share_only_the_immediately_preceding_subject() {
+        let set = json!({"ref":"all","filter":{"types":["creature"],"other":true}});
+        let tap = |what| json!({"effect":"tap","what":what});
+        let ability = |first, second, separate| {
+            let effects = if separate {
+                json!([{"steps":[tap(first)]},{"steps":[tap(second)]}])
+            } else {
+                json!([{"steps":[tap(first),tap(second)]}])
+            };
+            ast::Ability::deserialize(json!({"kind":"activated","costs":[],"effects":effects}))
+                .unwrap()
+        };
+        let account =
+            |referent| block(json!({"path":"/effects/0/steps/0/what/filter/other","ref":referent}));
+        let source = account(json!({"ref":"source"}));
+        let identical = ability(set.clone(), set.clone(), false);
+        source
+            .source_exclusions(std::slice::from_ref(&identical))
+            .unwrap();
+        let target = account(json!({"ref":"target","slot":0}));
+        let mut different = set.clone();
+        different["filter"]["types"] = json!(["artifact"]);
+        let mut negative = set.clone();
+        negative["filter"]["other"] = json!(false);
+        for result in [
+            target.source_exclusions(&[identical]),
+            source.source_exclusions(&[ability(set.clone(), different, false)]),
+            source.source_exclusions(&[ability(negative.clone(), negative, false)]),
+            source.source_exclusions(&[ability(set.clone(), set, true)]),
+        ] {
+            assert_eq!(result.unwrap_err().reason, "ref:other:unproved:activated");
+        }
+    }
+
+    #[test]
+    fn spells_delegate_only_direct_other_counts_to_the_operand_lowerer() {
+        let draw = json!({"effect":"draw", "who":{"player":"you"},
+            "forEach":{"types":["creature"],"other":true},
+            "amount":{"amount":"fixed","value":1}});
+        let spell = |step| {
+            ast::Ability::deserialize(json!({"kind":"spell","effects":[{"steps":[step]}]})).unwrap()
+        };
+        let account = block(json!({"path":"/effects/0/steps/0/forEach/other",
+            "ref":{"ref":"source"}}));
+        account.source_exclusions(&[spell(draw.clone())]).unwrap();
+        let nested = spell(json!({"effect":"optional-group","who":{"player":"you"},
+            "steps":[draw]}));
+        assert_eq!(
+            account.source_exclusions(&[nested]).unwrap_err().reason,
+            "ref:other:unproved:spell"
+        );
     }
 
     /// CR 607.2d, 601.2h: another block's linked result decodes and is

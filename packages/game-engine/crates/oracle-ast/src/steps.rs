@@ -24,6 +24,8 @@ pub enum AbilityNode<'a> {
     AbilityRecipient(&'a EffectGainAbilitiesWhatRecipient),
     CastKeywordRecipient(&'a EffectGrantCastKeywordWhat),
     Player(&'a PlayerRef),
+    PlayerFilter(&'a PlayerFilter),
+    VotePlayers(&'a VoteChoicesPlayers),
     DamageTarget(&'a DamageTarget),
     ZoneOwner(&'a ObjectFilterZoneChangeHistoryFromZoneRefOwner),
     Amount(&'a Amount),
@@ -832,6 +834,7 @@ impl Visit for PlayerFilterVotedFor {
 impl Visit for PlayerFilter {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        walk.node(path, AbilityNode::PlayerFilter(self));
         at(path, "allOf", |path| self.all_of.visit(path, walk));
         at(path, "damageHistory", |path| self.damage_history.visit(path, walk));
         at(path, "handSize", |path| self.hand_size.visit(path, walk));
@@ -4770,6 +4773,13 @@ impl Visit for VoteChoicesObjects {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "filter", |path| self.filter.visit(path, walk));
+    }
+}
+
+impl Visit for VoteChoicesPlayers {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        walk.node(path, AbilityNode::VotePlayers(self));
     }
 }
 
@@ -8957,8 +8967,10 @@ impl Visit for LandPlayAllowanceAdditional {
 impl Visit for VoteChoices {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        if let Self::Objects(member) = self {
-            member.visit(path, walk);
+        match self {
+            Self::Objects(member) => member.visit(path, walk),
+            Self::Players(member) => member.visit(path, walk),
+            _ => {}
         }
     }
 }

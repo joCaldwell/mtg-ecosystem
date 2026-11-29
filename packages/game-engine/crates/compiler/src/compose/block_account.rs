@@ -1263,7 +1263,6 @@ impl Walker<'_> {
                 }
                 Ok(())
             }
-            Node::Bool(true) if field == Some("other") => self.other(path),
             _ => Ok(()),
         }
     }
@@ -1770,7 +1769,16 @@ impl Walker<'_> {
             } else {
                 you
             };
-            self.walk(child, &format!("{path}/{}", esc(key)), Some(key), you)?;
+            let child_path = format!("{path}/{}", esc(key));
+            if key == "other" {
+                match resolution::other_polarity(self.paths, path) {
+                    Some(true) => self.other(path, &child_path)?,
+                    Some(false) => {}
+                    None => return Err(no("other:unproved")),
+                }
+            } else {
+                self.walk(child, &child_path, Some(key), you)?;
+            }
         }
         // CR 400.3: "its owner's hand" names the owner of the moved object;
         // CR 110.2a: so does "under its owner's control".
@@ -2152,12 +2160,7 @@ impl Walker<'_> {
 
     /// CR 201.5: "other"/"another" in a permanent's ability excludes the
     /// permanent itself.
-    fn other(&mut self, path: &str) -> Proof<()> {
-        static INSTRUCTION: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^/effects/(\d+)/(steps/(\d+))?").unwrap());
-        static COST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/costs/\d+/").unwrap());
-        static SACRIFICED: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^/costs/\d+/what/filter/other$").unwrap());
+    fn other(&mut self, parent: &str, path: &str) -> Proof<()> {
         if self.kind == "spell"
             || !self.permanent
             || self.mentioned
@@ -2165,22 +2168,30 @@ impl Walker<'_> {
         {
             return Err(no("other:context"));
         }
-        if let Some(m) = INSTRUCTION.captures(path)
-            && (&m[1] != "0" || m.get(3).is_some_and(|s| s.as_str() != "0"))
+        if let Some((sentence, rest)) = path
+            .strip_prefix("/effects/")
+            .and_then(|rest| rest.split_once('/'))
+            && (sentence != "0"
+                || rest
+                    .strip_prefix("steps/")
+                    .and_then(|rest| rest.split_once('/'))
+                    .is_some_and(|(step, _)| step != "0"))
         {
             return Err(no("other:later-instruction"));
         }
-        if COST.is_match(path) && !SACRIFICED.is_match(path) {
+        if let Some((_, relative)) = path
+            .strip_prefix("/costs/")
+            .and_then(|rest| rest.split_once('/'))
+            && relative != "what/filter/other"
+        {
             return Err(no("other:cost"));
         }
         // CR 601.2c: "two other targets" are other than the instruction's
         // first target, not the source.
-        if let Some(target) = path.strip_suffix("/other")
-            && self
-                .out
-                .iter()
-                .any(|(at, entry)| at == target && entry["ref"]["ref"] == "target")
-        {
+        if matches!(
+            self.paths.object(parent),
+            Some(ast::ObjectRef::AnyTarget(_))
+        ) {
             return Err(no("other:target"));
         }
         self.push(path.to_owned(), json!({"ref": {"ref": "source"}}));
@@ -3697,6 +3708,33 @@ mod tests {
                 .unwrap_err()
                 .0,
             "related:sacrificed"
+        );
+    }
+
+    #[test]
+    fn another_object_requires_the_first_instruction_and_excludes_the_source() {
+        let tap_all = json!({"effect":"tap","what":{"ref":"all","filter":{"other":true}}});
+        let activated = |steps| json!({"kind":"activated","costs":[],"effects":[{"steps":steps}]});
+        let refs = test_refs(activated(vec![tap_all.clone()]), true).unwrap();
+        assert!(
+            refs.contains(&json!({"path":"/effects/0/steps/0/what/filter/other",
+            "ref":{"ref":"source"}}))
+        );
+        let draw = json!({"effect":"draw","who":{"player":"you"},
+            "amount":{"amount":"fixed","value":1}});
+        assert_eq!(
+            test_refs(activated(vec![draw, tap_all]), true)
+                .unwrap_err()
+                .0,
+            "other:later-instruction"
+        );
+        let other_target = json!({"effect":"tap","what":{"ref":"any-target","other":true,
+            "selectionId":"victim"}});
+        assert_eq!(
+            test_refs(activated(vec![other_target]), true)
+                .unwrap_err()
+                .0,
+            "other:target"
         );
     }
 
