@@ -1142,7 +1142,7 @@ pub(super) fn intervening(
     if let Some(reviewed) = reviewed {
         return Ok(reviewed);
     }
-    if let Some(turn_facts::Check { fact, cmp, value }) = turn_facts::lower(&clause) {
+    if let Some(turn_facts::Check { fact, cmp, value }) = turn_facts::lower(clause) {
         let history = kir::Intervening::TurnHistory { fact, cmp, value };
         return history
             .admits(pattern)
