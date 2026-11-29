@@ -84,13 +84,19 @@ fn local_creature_type_choice(site: &Site<'_>, result: &vocabulary::ResolvedRefS
             .starts_with(&format!("{effects}/{}/steps/0/", sentence + 1))
 }
 
-/// CR 608.2c/d, 701.20e: the private inspection lowerer proves the
-/// whole resolving block, so its effect references need no table row.
-fn certified_private_look(ability: &Value) -> bool {
-    ability["effects"].as_array().is_some_and(|effects| {
-        super::compose::private_look::candidate(effects)
-            && super::compose::private_look::certify(effects).is_ok()
-    })
+/// CR 608.2c/d, 701.20e: the shared step lowering proves the whole private
+/// inspection block, so its effect references need no table row.
+fn certified_inspection(ability: &Value) -> bool {
+    let Some(effects) = ability["effects"].as_array() else {
+        return false;
+    };
+    effects
+        .iter()
+        .map(super::compose::decode_sentence)
+        .collect::<Result<Vec<_>, _>>()
+        .is_ok_and(|sentences| {
+            matches!(crate::rules::look::optional_block(&sentences), Some(Ok(_)))
+        })
 }
 
 impl Resolution {
@@ -159,7 +165,7 @@ impl Resolution {
             }
             let ability = &abilities[index];
             let kind = BlockKind::of(ability);
-            let private_look = certified_private_look(ability);
+            let inspection = certified_inspection(ability);
             for entry in &block.refs {
                 let (path, scope, role) = match entry {
                     RefEntry::Ref(r) => (&r.path, r.scope.as_deref(), Role::Resolved(&r.r#ref)),
@@ -184,7 +190,7 @@ impl Resolution {
                     scope,
                     operand: ability.pointer(path),
                 };
-                if private_look && path.starts_with("/effects/") {
+                if inspection && path.starts_with("/effects/") {
                     continue;
                 }
                 if let Role::Resolved(ResolvedRef::LinkedResult(link)) = role

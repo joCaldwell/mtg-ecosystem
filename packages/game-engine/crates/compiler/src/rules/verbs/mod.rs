@@ -20,6 +20,7 @@ mod gain_abilities;
 mod keyword_actions;
 mod library;
 mod life;
+pub(crate) mod look;
 mod mill;
 mod move_zone;
 pub(crate) mod prevention;
@@ -644,9 +645,15 @@ pub(crate) fn append_spell_effects(
         prior = prior.join(sentence.introduces[0]);
         sentences.next();
     }
+    // CR 608.2d, 701.20e: an optional revealed selection from a private
+    // look is the whole block.
+    if let Some(instruction) = look::optional(effects, context, source_block) {
+        program.instructions.push(instruction?);
+        return Ok(());
+    }
     while let Some(sentence) = sentences.next() {
         if let Some(next) = sentences.peek()
-            && let Some(verb) = library::look_choose_hand(sentence, next, context)?
+            && let Some(verb) = look::mandatory_pair(sentence, next, context)?
         {
             program
                 .instructions
@@ -754,7 +761,7 @@ pub(crate) fn append_spell_effects(
                 continue;
             }
             if matches!(s, ast::Effect::LookAt(_)) {
-                let instruction = library::reorder_top(&mut cx, &sentence.steps[at..])?;
+                let instruction = look::reorder_top(&mut cx, &sentence.steps[at..])?;
                 if reads(at..at + 2) {
                     return Err(unsupported("bindings", "unconsumed count binding"));
                 }

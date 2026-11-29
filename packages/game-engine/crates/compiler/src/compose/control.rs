@@ -132,7 +132,7 @@ impl Peeled {
 
 /// Peel every control construct off a block's printed sentences.
 pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
-    if super::revealed::candidate(effects) {
+    if super::revealed::candidate(effects) || private_selection(effects) {
         return Ok(Peeled {
             sentences: effects.to_vec(),
             wraps: vec![],
@@ -215,6 +215,18 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
         sentences.push(Value::Object(core));
     }
     Ok(Peeled { sentences, wraps })
+}
+
+/// CR 608.2d: the optional group after a private look is that look's
+/// selection, owned whole by the shared step lowering, not a control wrap.
+fn private_selection(effects: &[Value]) -> bool {
+    let [look, group, ..] = effects else {
+        return false;
+    };
+    matches!(
+        (decode_sentence(look), decode_sentence(group)),
+        (Ok(look), Ok(group)) if crate::rules::look::selects_privately(&look, &group)
+    )
 }
 
 /// CR 118.12, 608.2c: a sentence that is only "[player] may pay [cost]",
