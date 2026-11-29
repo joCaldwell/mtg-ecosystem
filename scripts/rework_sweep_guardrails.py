@@ -186,7 +186,8 @@ def runtime_bridge_sites(crates, sources, strings):
                                      for m in pattern.finditer(code))
             sites['replacement_order_error_text'].update(
                 f'{name}:{code.count(chr(10), 0, offset) + 1}'
-                for offset, literal in literals if 'replacement order required: ' in literal
+                for offset, literal in literals
+                if 'replacement order required: ' in literal or '{ORDER_MARK}' in literal
             )
             if name in ('core/src/engine/history.rs', 'core/tests/recovery/state_recovery/history/tests.rs'):
                 sites['flat_commit_trace'].update(

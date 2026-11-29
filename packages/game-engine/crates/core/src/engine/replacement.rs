@@ -363,6 +363,7 @@ impl RulesTxn {
 
     /// Some rule routines still return text on failure. Carry the request on
     /// their private stage while the error unwinds; it is never game state.
+    /// Callers propagate this error out of the stage immediately.
     pub(super) fn defer_replacement<T>(
         &mut self,
         result: Result<T, RuleError>,
