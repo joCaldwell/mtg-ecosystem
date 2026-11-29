@@ -145,7 +145,7 @@ fn second_block_ref(entry: Value) -> resolution::Resolution {
 
 #[test]
 fn chosen_color_mana_reads_only_an_as_enters_color_choice() {
-    // CR 607.2a, 614.12: "the chosen color" links to the as-enters choice.
+    // CR 607.2d, 614.12a: "the chosen color" links to the as-enters choice.
     let producer = |effect: Value, category: &str| {
         json!([{"kind":"static","effect":{"static":effect,"what":{"ref":"this","noun":"artifact"},
             "effects":[{"steps":[{"effect":"choose-value","who":{"player":"you"},"category":category}]}]}},
