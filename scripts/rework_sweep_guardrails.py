@@ -492,6 +492,29 @@ def compiler_raw_control_peel_sites(sources, strings):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_raw_restriction_sites(sources, strings):
+    """Inventory activation restrictions' raw-shape readers and printed-word matcher.
+
+    In the restriction and conditional-mana lowerers, one site is a raw field
+    access by string key, a `json!` shape, a re-encoded typed node
+    (`archived(`), or a printed word the Rust matcher reads. Tests are outside.
+    """
+    access = re.compile(r'(?:[\w)\]]\[|\.(?:get|get_mut|remove|contains_key|insert)\(|'
+                        r'\bprinted\s*\.\s*\w+\(\s*(?:\.map_err\()?)\s*$')
+    shapes = re.compile(r'\bjson!\s*\(|\barchived\s*\(|\bPrinted\s*\(')
+    sites = []
+    for path in ('compiler/src/compose/activation_restrictions.rs', 'compiler/src/compose/conditional_mana.rs'):
+        code = sources.get(path, '')
+        end = re.search(r'#\[cfg\(test\)\]', code)
+        production = code[:end.start()] if end else code
+        sites.extend(f'{path}:{code.count(chr(10), 0, offset) + 1}'
+                     for offset, _ in strings.get(path, ())
+                     if offset < len(production) and access.search(code[max(0, offset - 60):offset]))
+        sites.extend(f'{path}:{code.count(chr(10), 0, match.start()) + 1}'
+                     for match in shapes.finditer(production))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def closed_delayed_event_variants(enums):
     closed = {'NextEndStepAfterExile', 'TargetLeavesAfterExilingSource'}
     names = sorted(name for name in one_enum(enums, 'DelayedEvent', optional=True) if name in closed)
@@ -763,6 +786,7 @@ def guardrails(crates):
         'compiler_raw_library_look_sites': compiler_raw_library_look_sites(sources, literals),
         'compiler_raw_reveal_prefix_sites': compiler_raw_reveal_prefix_sites(sources, literals),
         'compiler_raw_control_peel_sites': compiler_raw_control_peel_sites(sources, literals),
+        'compiler_raw_restriction_sites': compiler_raw_restriction_sites(sources, literals),
         'closed_delayed_event_variants': closed_delayed_event_variants(enums),
         'closed_object_sets': closed_object_sets(enums, sources),
         'split_destruction_route': split_destruction_route(sources),

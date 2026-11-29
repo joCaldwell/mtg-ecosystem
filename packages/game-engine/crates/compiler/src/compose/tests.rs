@@ -634,8 +634,8 @@ fn deferred_binding_checks_name_the_first_block_blocker_without_admitting() {
     fn sync(row: &mut serde_json::Value, index: usize) {
         row["faces"][0]["result"]["lines"][index]["ability"] = block(row, index).clone();
     }
-    let restricted = |row: &mut serde_json::Value| {
-        block(row, 0)["restriction"] = json!({"restriction": "sorcery"});
+    let opponent_mana = |row: &mut serde_json::Value| {
+        block(row, 0)["effects"][0]["steps"][0]["who"] = json!({"player": "each-opponent"});
         sync(row, 0);
     };
     let renumbered = |row: &mut serde_json::Value| {
@@ -662,7 +662,7 @@ fn deferred_binding_checks_name_the_first_block_blocker_without_admitting() {
     // Every failing block is named, not only the first: lowering stops at
     // block 0, the report goes on to block 1.
     let two = changed(KESSIG_WOLF_RUN, |row| {
-        restricted(row);
+        opponent_mana(row);
         renumbered(row);
     });
     assert!(lower(archive, &two).is_err());
@@ -673,7 +673,7 @@ fn deferred_binding_checks_name_the_first_block_blocker_without_admitting() {
             .iter()
             .map(|(block, f)| (*block, f.path.as_str()))
             .collect::<Vec<_>>(),
-        [(0, "restriction"), (1, "compose.effects")]
+        [(0, "mana"), (1, "compose.effects")]
     );
     assert!(found.card.is_none());
     // The account is whole-card: a shape it declines is a card blocker,
@@ -944,42 +944,16 @@ fn timing_table_lowers_printed_sorcery_speed() {
         SpellTiming::Instant
     );
     let you = |_: &str| Ok(Some(PlayerExpr::you(kir::Context::Activated)));
-    let timing = |source: Option<serde_json::Value>, line: &str| {
-        activation_restrictions::lower(source, line, &you)
-    };
+    let timing = |source: Option<serde_json::Value>| activation_restrictions::lower(source, &you);
     assert_eq!(
-        timing(
-            Some(json!({"restriction":"sorcery"})),
-            "{1}: X. Activate only as a sorcery."
-        )
-        .unwrap(),
+        timing(Some(json!({"restriction":"sorcery"}))).unwrap(),
         (SpellTiming::MainPhase, None)
     );
-    assert_eq!(
-        timing(None, "{1}: X.").unwrap(),
-        (SpellTiming::Instant, None)
-    );
-    // An unread printed restriction never lowers as an unrestricted ability.
-    assert!(timing(None, "{1}: X. Activate only during your turn.").is_err());
-    assert!(
-        timing(
-            Some(json!({"restriction":"sorcery","turn":"your"})),
-            "{1}: X."
-        )
-        .is_err()
-    );
-    // The structured restriction and the printed sentence must agree.
-    assert!(
-        timing(
-            Some(json!({"restriction":"sorcery"})),
-            "{1}: X. Activate only once each turn."
-        )
-        .is_err()
-    );
+    assert_eq!(timing(None).unwrap(), (SpellTiming::Instant, None));
+    assert!(timing(Some(json!({"restriction":"sorcery","turn":"your"}))).is_err());
     assert_eq!(
         timing(
-            Some(json!({"restriction":"all-of","restrictions":[{"restriction":"sorcery"},{"restriction":"once-each-turn"}]})),
-            "{1}: X. Activate only as a sorcery and only once each turn."
+            Some(json!({"restriction":"all-of","restrictions":[{"restriction":"sorcery"},{"restriction":"once-each-turn"}]}))
         )
         .unwrap(),
         (
@@ -993,10 +967,9 @@ fn timing_table_lowers_printed_sorcery_speed() {
         )
     );
     assert_eq!(
-        timing(
-            Some(json!({"restriction":"timing","turn":"your","phase":"upkeep"})),
-            "{1}: X. Activate only during your upkeep."
-        )
+        timing(Some(
+            json!({"restriction":"timing","turn":"your","phase":"upkeep"})
+        ))
         .unwrap()
         .1,
         Some(ActivationRestriction {
@@ -1006,8 +979,8 @@ fn timing_table_lowers_printed_sorcery_speed() {
             condition: None
         })
     );
-    // CR 602.5: "Activate only if" lowers only when the printed sentence is
-    // exactly the one the typed condition renders.
+    // CR 602.5: "Activate only if" lowers the typed condition; the block
+    // account proves the printed sentence.
     let control = |filter: serde_json::Value| {
         json!({"restriction":"condition","condition":{"condition":"control",
             "who":{"player":"you"},
@@ -1016,71 +989,49 @@ fn timing_table_lowers_printed_sorcery_speed() {
     let lands = json!({"restriction":"condition","condition":{"condition":"control-count",
         "who":{"player":"you"},"of":{"types":["land"]},
         "comparison":{"op":"ge","value":{"amount":"fixed","value":5}}}});
-    let temple = "{T}: Add {C}{C}. Activate only if you control five or more lands.";
-    let (_, five) = timing(Some(lands.clone()), temple).unwrap();
+    let (_, five) = timing(Some(lands.clone())).unwrap();
     let five = five.unwrap().condition.unwrap();
     assert!(matches!(
         kir::ActivationCondition::of(&five).unwrap(),
         kir::ActivationCondition::Controlled { cmp: kir::Cmp::AtLeast, ref value, .. }
             if *value == Quantity::from(5)
     ));
-    for wrong in [
-        "{T}: Add {C}{C}. Activate only if you control four or more lands.",
-        "{T}: Add {C}{C}. Activate only if you control five or more artifacts.",
-        "{T}: Add {C}{C}. Activate only if an opponent controls five or more lands.",
-        "{T}: Add {C}{C}.",
+    // An unread comparison, a counted zone the condition does not name, and
+    // an unbound player reject.
+    for (field, value) in [
+        ("comparison", json!({"op":"ge","value":{"amount":"x"}})),
+        ("of", json!({"types":["land"],"zone":{"zone":"graveyard"}})),
+        ("of", json!({"types":["land"],"control":"you"})),
     ] {
-        assert!(timing(Some(lands.clone()), wrong).is_err(), "{wrong}");
+        let mut wrong = lands.clone();
+        wrong["condition"][field] = value;
+        assert!(timing(Some(wrong)).is_err(), "{field}");
     }
     // The condition's player must bind to the activator.
     let opponent = |_: &str| Ok(Some(PlayerExpr::EachOpponent));
-    assert!(activation_restrictions::lower(Some(lands), temple, &opponent).is_err());
-    for (filter, line) in [
-        (json!({"types":["artifact"]}), "if you control an artifact"),
-        (json!({"subtypes":["Swamp"]}), "if you control a Swamp"),
-        (
-            json!({"anyOf":[{"subtypes":["Island"]},{"subtypes":["Mountain"]}]}),
-            "if you control an Island or a Mountain",
-        ),
-        (
-            json!({"supertypes":["legendary"],"types":["creature"]}),
-            "if you control a legendary creature",
-        ),
-        (
-            json!({"types":["creature"],"withAbility":["flying"]}),
-            "if you control a creature with flying",
-        ),
+    assert!(activation_restrictions::lower(Some(lands), &opponent).is_err());
+    for filter in [
+        json!({"types":["artifact"]}),
+        json!({"subtypes":["Swamp"]}),
+        json!({"anyOf":[{"subtypes":["Island"]},{"subtypes":["Mountain"]}]}),
+        json!({"supertypes":["legendary"],"types":["creature"]}),
+        json!({"types":["creature"],"withAbility":["flying"]}),
     ] {
-        let printed = format!("{{T}}: Add {{C}}. Activate only {line}.");
-        assert!(
-            timing(Some(control(filter.clone())), &printed).is_ok(),
-            "{line}"
-        );
-        assert!(
-            timing(
-                Some(control(filter)),
-                "{T}: Add {C}. Activate only if you control a Forest."
-            )
-            .is_err()
-        );
+        assert!(timing(Some(control(filter.clone()))).is_ok(), "{filter}");
     }
     // Terms the core cannot read exactly reject by name.
-    assert!(
-        timing(
-            Some(control(json!({"supertypes":["snow"],"types":["land"]}))),
-            "{T}: Add {C}. Activate only if you control a snow land."
-        )
-        .is_err()
-    );
+    for filter in [
+        json!({"supertypes":["snow"],"types":["land"]}),
+        json!({"anyOf":[{"subtypes":["Island"]}]}),
+        json!({"anyOf":[{"subtypes":["Island"]},{"subtypes":["Mountain"]}],"types":["land"]}),
+    ] {
+        assert!(timing(Some(control(filter.clone()))).is_err(), "{filter}");
+    }
     let graveyard = json!({"restriction":"all-of","restrictions":[{"restriction":"sorcery"},
         {"restriction":"condition","condition":{"condition":"count",
             "of":{"cls":"card","zone":{"zone":"graveyard","owner":"your"}},
             "comparison":{"op":"ge","value":{"amount":"fixed","value":7}}}}]});
-    let (timing_kind, restriction) = timing(
-        Some(graveyard),
-        "{T}: X. Activate only as a sorcery and only if there are seven or more cards in your graveyard.",
-    )
-    .unwrap();
+    let (timing_kind, restriction) = timing(Some(graveyard)).unwrap();
     assert_eq!(timing_kind, SpellTiming::MainPhase);
     assert!(matches!(
         kir::ActivationCondition::of(&restriction.unwrap().condition.unwrap()).unwrap(),
@@ -1096,14 +1047,49 @@ fn r5_resolution_mutations_reject() {
     const SAGA: &str =
         include_str!("../../../../tests/fixtures/phase1-r5/burn-burn-tree-and-fern.json");
     let archive = accepted_manifest(R5).unwrap();
-    let path = |raw: &str| lower(archive, raw).map(|_| ()).unwrap_err().path;
     assert!(lower(archive, SCAVENGING_OOZE).is_ok());
     // A truncated activation restriction: the AST keeps the field, the text
     // no longer prints it.
     let truncated = changed(SCAVENGING_OOZE, |row| {
         row["faces"][0]["result"]["abilities"][0]["restriction"] = json!({"restriction":"sorcery"});
     });
-    assert_eq!(path(&truncated), "restriction");
+    let failure = |raw: &str| {
+        let failure = lower(archive, raw).map(|_| ()).unwrap_err();
+        (failure.path, failure.reason)
+    };
+    assert_eq!(
+        failure(&truncated),
+        ("account".into(), "account:spans:restriction".into())
+    );
+    // CR 602.5: the converse, a printed restriction sentence the AST does not
+    // read, and one that is not the ability's final sentence.
+    let printed = |suffix: &str, restricted: bool| {
+        changed(SCAVENGING_OOZE, |row| {
+            let line = row["faces"][0]["result"]["lines"][0]["text"]
+                .as_str()
+                .unwrap();
+            let text = format!("{line} {suffix}");
+            row["source"]["oracle_text"] = json!(text);
+            row["faces"][0]["result"]["lines"][0]["text"] = json!(text);
+            if restricted {
+                row["faces"][0]["result"]["abilities"][0]["restriction"] =
+                    json!({"restriction":"sorcery"});
+            }
+        })
+    };
+    for (suffix, restricted) in [
+        ("Activate only as a sorcery.", false),
+        (
+            "Activate only as a sorcery. Any player may activate this ability.",
+            true,
+        ),
+    ] {
+        assert_eq!(
+            failure(&printed(suffix, restricted)),
+            ("account".into(), "account:spans:restriction".into()),
+            "{suffix} {restricted}"
+        );
+    }
     // A span shifted into a multi-byte character ("—" is three bytes).
     let read = |resolution: serde_json::Value| {
         resolution::Resolution::proved(serde_json::from_value(resolution).unwrap())
@@ -2448,10 +2434,9 @@ fn activation_and_intervening_if_read_the_same_turn_fact() {
     use serde_json::Value;
 
     let you = |_: &str| Ok(Some(PlayerExpr::you(kir::Context::Activated)));
-    let restriction = |condition: &Value, line: &str| {
+    let restriction = |condition: &Value| {
         activation_restrictions::lower(
             Some(json!({"restriction": "condition", "condition": condition})),
-            line,
             &you,
         )
     };
@@ -2467,9 +2452,7 @@ fn activation_and_intervening_if_read_the_same_turn_fact() {
         "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 2}},
         "during": "this-turn"
     });
-    let printed =
-        "{1}: Add {C}. Activate only if you've cast two or more noncreature spells this turn.";
-    let (_, terms) = restriction(&clause, printed).unwrap();
+    let (_, terms) = restriction(&clause).unwrap();
     let cond = terms.unwrap().condition.unwrap();
     assert_eq!(
         cond,
@@ -2480,9 +2463,6 @@ fn activation_and_intervening_if_read_the_same_turn_fact() {
         }
     );
     assert_eq!(read(&clause).unwrap(), Intervening::of(&cond).unwrap());
-    assert!(restriction(&clause, &printed.replace("two", "three")).is_err());
-    assert!(restriction(&clause, &printed.replace("noncreature ", "")).is_err());
-    assert!(restriction(&clause, &format!("{printed} Activate only once each turn.")).is_err());
 
     let mut qualified = clause.clone();
     qualified["what"]["colors"] = json!(["red"]);
@@ -2491,7 +2471,7 @@ fn activation_and_intervening_if_read_the_same_turn_fact() {
     let mut comparison = clause;
     comparison["comparison"]["value"] = json!({"amount": "x"});
     for unsupported in [qualified, opponent, comparison] {
-        assert!(restriction(&unsupported, printed).is_err());
+        assert!(restriction(&unsupported).is_err());
         assert!(read(&unsupported).is_err());
     }
 }
