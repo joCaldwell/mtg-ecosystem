@@ -757,11 +757,12 @@ fn opt_scries_one_then_draws() {
 #[test]
 fn opt_with_an_empty_library_commits_one_failed_draw_loss() {
     let prepared = board(&[OPT])
-        .seats(3)
+        .seats(4)
         .permanent_or_hand("Opt", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .library_card("Forest", 1)
         .library_card("Forest", 2)
+        .library_card("Forest", 3)
         .prepare();
     let mut game = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut game, CardId(0));
@@ -780,7 +781,7 @@ fn opt_with_an_empty_library_commits_one_failed_draw_loss() {
             .player_losses()
             .eq([(PlayerId(0), PlayerLossReason::FailedDraw)])
     );
-    assert_eq!(game.live_players(), [PlayerId(1), PlayerId(2)]);
+    assert_eq!(game.live_players(), [PlayerId(1), PlayerId(2), PlayerId(3)]);
 }
 
 /// Preordain: "Scry 2, then draw a card." Each partition asks only for the
