@@ -1,6 +1,5 @@
 //! Shared lowering for audited kernel effects and their trigger operands.
 use super::*;
-use serde_json::{Value, json};
 
 pub(crate) mod controller_library {
     use super::*;
@@ -91,8 +90,14 @@ pub(crate) mod controller_library {
 }
 pub(crate) mod source_dies_nonland_destroy {
     use super::*;
-    fn selection() -> Value {
-        json!({"ref":"all","filter":{"nonTypes":["land"],"cls":"permanent"}})
+    fn selects_nonland_permanents(what: &ast::ObjectRef) -> bool {
+        let ast::ObjectRef::All(all) = what else {
+            return false;
+        };
+        let ast::ObjectRefAll { filter } = all.as_ref();
+        present_fields(filter) == ["non_types", "cls"]
+            && filter.cls == Some(ast::ObjectFilterCls::Permanent)
+            && strings(&filter.non_types) == ["land"]
     }
 
     pub(crate) fn instruction(
@@ -120,7 +125,7 @@ pub(crate) mod source_dies_nonland_destroy {
             [destroy @ ast::Effect::Destroy(destroyed)]
                 if destroy.unread(&["what", "regenerationForbidden"]).is_none()
                     && destroyed.regeneration_forbidden.is_some()
-                    && archived(&destroyed.what) == selection())
+                    && selects_nonland_permanents(&destroyed.what))
         {
             Some(sweep(block))
         } else {

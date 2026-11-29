@@ -1505,33 +1505,50 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         .collect()
 }
 
-pub(crate) fn lower_creature_token(token: &SourceToken) -> Result<CreatureToken, Failure> {
+pub(crate) fn lower_creature_token(
+    token: &ast::TokenSpecSpecifiedTokenSpec,
+) -> Result<CreatureToken, Failure> {
+    let ast::TokenSpecSpecifiedTokenSpec {
+        name,
+        power,
+        toughness,
+        colors,
+        supertypes,
+        types,
+        subtypes,
+        keywords,
+        abilities,
+        tapped: _,
+        attacking,
+        attacking_defender,
+        blocking,
+    } = token;
     // CR 111.3-111.4: every printed characteristic is lowered or the
     // recipe rejects under the modifier's name.
     for (field, present) in [
-        ("name", token.name.is_some()),
-        ("abilities", token.abilities.is_some()),
-        ("attacking", token.attacking.is_some()),
-        ("attacking_defender", token.attacking_defender.is_some()),
-        ("blocking", token.blocking.is_some()),
+        ("name", name.is_some()),
+        ("abilities", abilities.is_some()),
+        ("attacking", attacking.is_some()),
+        ("attacking_defender", attacking_defender.is_some()),
+        ("blocking", blocking.is_some()),
     ] {
         if present {
             return Err(operand("token", field));
         }
     }
-    let stat = |value: &serde_json::Value| match typed::<ast::Amount>(value, "token")? {
+    let stat = |value: &ast::Amount| match value {
         ast::Amount::Fixed(n) => u32::try_from(n.value)
             .map(i64::from)
             .map_err(|_| operand("token_stat", "fixed:range")),
-        other => Err(operand("token_stat", variant(&other))),
+        other => Err(operand("token_stat", variant(other))),
     };
-    if !token.supertypes.is_empty() {
+    if !supertypes.is_empty() {
         return Err(unsupported(
             "effects.token",
             "unsupported token characteristic shape",
         ));
     }
-    let additional_types = match token.types.as_slice() {
+    let additional_types = match types.as_slice() {
         [kind] if kind == "creature" => vec![],
         [a, b] if a == "creature" || b == "creature" => {
             let secondary = if a == "creature" { b } else { a };
@@ -1553,53 +1570,42 @@ pub(crate) fn lower_creature_token(token: &SourceToken) -> Result<CreatureToken,
             ));
         }
     };
-    let (Some(power), Some(toughness)) = (&token.power, &token.toughness) else {
+    let (Some(power), Some(toughness)) = (power, toughness) else {
         return Err(operand("token_stat", "missing_power_or_toughness"));
     };
     let (power, toughness) = (stat(power)?, stat(toughness)?);
-    let colors = token
-        .colors
-        .iter()
-        .map(|c| match c.as_str() {
-            "white" => Ok(Color::W),
-            "blue" => Ok(Color::U),
-            "black" => Ok(Color::B),
-            "red" => Ok(Color::R),
-            "green" => Ok(Color::G),
-            _ => Err(unsupported("effects.token.colors", "unsupported color")),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let colors = colors.iter().map(color).collect();
     // CR 702.73a: a token with changeling is every creature type.
-    let changeling = serde_json::json!({"keyword": "changeling"});
-    let all_creature_types = match token.keywords.iter().filter(|k| **k == changeling).count() {
+    let changeling = |keyword: &ast::KeywordInstance| {
+        keyword.keyword == "changeling" && crate::compose::keywords::bare(keyword)
+    };
+    let all_creature_types = match keywords.iter().filter(|k| changeling(k)).count() {
         0 => false,
         1 => true,
         _ => {
             return Err(unsupported("effects.token.keywords", "repeated changeling"));
         }
     };
-    let keywords = token
-        .keywords
+    let keywords = keywords
         .iter()
-        .filter(|k| **k != changeling)
+        .filter(|k| !changeling(k))
         .map(|k| {
-            let obj = k
-                .as_object()
-                .ok_or_else(|| unsupported("effects.token.keywords", "invalid keyword"))?;
-            if obj.len() != 1 {
+            if !crate::compose::keywords::bare(k) {
                 return Err(unsupported(
                     "effects.token.keywords",
                     "parameterized keyword",
                 ));
             }
-            serde_json::from_value::<KeywordAbility>(k["keyword"].clone())
-                .map_err(|_| unsupported("effects.token.keywords", "unsupported keyword"))
+            KeywordAbility::deserialize(
+                serde::de::value::StrDeserializer::<serde::de::value::Error>::new(&k.keyword),
+            )
+            .map_err(|_| unsupported("effects.token.keywords", "unsupported keyword"))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let token = CreatureToken {
         additional_types,
         colors,
-        subtypes: token.subtypes.clone(),
+        subtypes: subtypes.clone(),
         all_creature_types,
         power: power.into(),
         toughness: toughness.into(),

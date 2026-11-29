@@ -46,6 +46,21 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["DamageTarget", "DamageTarget"],
     ["ObjectFilterZoneChangeHistoryFromZoneRefOwner", "ZoneOwner"],
   ]);
+  // A single step's antecedent and X facts need these operands. The ability
+  // walk keeps its existing node stream for the block's account evidence.
+  const operandNodes = new Map([
+    ["Amount", "Amount"],
+    ["KeywordInstanceAmount", "KeywordAmount"],
+    ["AbilityLoyaltyCostAmount", "LoyaltyCostAmount"],
+    ["GainedAbility", "GainedAbility"],
+    ["ObjectFilterOtherThan", "OtherThan"],
+    ["ObjectRefTargetedBySource", "TargetedBySource"],
+    ["AmountTargetCountOf", "TargetCountOf"],
+    ["AmountTimesCastWhat", "TimesCastWhat"],
+    ["EffectPutCountersOfCountersRef", "CountersRef"],
+    ["CascadeExiledCards", "CascadeExiledCards"],
+    ["TextReplacement", "TextReplacement"],
+  ]);
   const closure = (seeds: Iterable<string>) => {
     const reachable = new Set(seeds);
     const reaches = (type: string | undefined) => dependencies(type).some(name => reachable.has(name));
@@ -60,7 +75,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     return reachable;
   };
   const stepTypes = closure([]);
-  const canVisit = closure(nodes.keys());
+  const abilityTypes = closure(nodes.keys());
+  const canVisit = closure([...nodes.keys(), ...operandNodes.keys()]);
   const visits = (type: string | undefined) => dependencies(type).some(name => canVisit.has(name));
 
   const reachable = new Set<string>();
@@ -84,8 +100,13 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   const visit = "fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>)";
   const emit = (name: string, body: string) => {
     const kind = nodes.get(name);
-    const prune = stepTypes.has(name) ? "" : "        if walk.steps_only { return; }";
-    const observe = kind ? `        walk.node(path, AbilityNode::${kind}(self));` : "";
+    const operand = operandNodes.get(name);
+    const abilityType = abilityTypes.has(name);
+    const prune = !abilityType ? "        if !walk.operands { return; }"
+      : stepTypes.has(name) ? "" : "        if walk.steps_only { return; }";
+    const node = kind ?? operand;
+    const call = node ? `walk.node(path, AbilityNode::${node}(self));` : "";
+    const observe = operand && abilityType ? `        if walk.operands { ${call} }` : call && `        ${call}`;
     const content = [prune, observe, body].filter(Boolean).join("\n");
     return `impl Visit for ${name} {\n    ${visit} {\n${content}\n    }\n}`;
   };
@@ -126,7 +147,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
 use super::generated::*;
 use std::fmt::{Display, Write as _};
 
-/// A typed node and its archive path in an ability.
+/// A typed node and its archive path in an ability or effect.
 #[derive(Clone, Copy)]
 pub enum AbilityNode<'a> {
     Ability(&'a Ability),
@@ -150,12 +171,13 @@ pub enum AbilityNode<'a> {
     Player(&'a PlayerRef),
     DamageTarget(&'a DamageTarget),
     ZoneOwner(&'a ObjectFilterZoneChangeHistoryFromZoneRefOwner),
+${[...operandNodes].map(([type, node]) => `    ${node}(&'a ${type}),`).join("\n")}
 }
 
 impl Ability {
     /// Visit typed instructions and operands at their block-relative paths.
     pub fn visit_nodes<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, node: &mut node });
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: false, node: &mut node });
     }
 
     /// Visit every instruction in a typed step list at its block-relative path.
@@ -166,11 +188,16 @@ impl Ability {
                 step(path, effect);
             }
         };
-        self.visit(&mut String::new(), &mut Walk { steps_only: true, node: &mut visitor });
+        self.visit(&mut String::new(), &mut Walk { steps_only: true, operands: false, node: &mut visitor });
     }
 }
 
 impl Effect {
+    /// Visit an instruction and its nested operands at their step-relative paths.
+    pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut node });
+    }
+
     /// The archive spelling of this instruction's discriminant.
     pub fn tag(&self) -> &'static str {
         match self {
@@ -185,6 +212,7 @@ trait Visit {
 
 struct Walk<'f, 'a> {
     steps_only: bool,
+    operands: bool,
     node: &'f mut dyn FnMut(&str, AbilityNode<'a>),
 }
 

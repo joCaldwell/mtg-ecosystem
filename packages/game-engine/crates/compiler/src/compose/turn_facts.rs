@@ -134,8 +134,7 @@ pub(super) fn lower(condition: &ast::Condition) -> Option<Check> {
 }
 
 // Restrict large object filters to the fields the ledger can distinguish.
-#[derive(Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Default, PartialEq, Eq)]
 struct Filter {
     cls: Option<ast::ObjectFilterCls>,
     types: Option<Vec<String>>,
@@ -146,7 +145,29 @@ struct Filter {
 
 impl Filter {
     fn of(filter: &ast::ObjectFilter) -> Option<Self> {
-        serde_json::from_value(archived(filter)).ok()
+        if present_fields(filter)
+            .iter()
+            .any(|field| !matches!(*field, "cls" | "types" | "non_types" | "all_of" | "any_of"))
+        {
+            return None;
+        }
+        fn children(filters: Option<&[ast::ObjectFilter]>) -> Option<Option<Vec<Filter>>> {
+            match filters {
+                None => Some(None),
+                Some(filters) => filters
+                    .iter()
+                    .map(Filter::of)
+                    .collect::<Option<_>>()
+                    .map(Some),
+            }
+        }
+        Some(Self {
+            cls: filter.cls,
+            types: filter.types.clone(),
+            non_types: filter.non_types.clone(),
+            all_of: children(filter.all_of.as_deref())?,
+            any_of: children(filter.any_of.as_deref())?,
+        })
     }
 
     fn class(cls: ast::ObjectFilterCls) -> Self {

@@ -264,20 +264,6 @@ fn core_sentence(
     steps: Vec<ast::Effect>,
     bindings: Option<Vec<ast::SentenceBindingsItem>>,
 ) -> Result<Sentence, Failure> {
-    // Same operand facts as the archive decoder. Compute them on each core
-    // step once: children and replacement branches now have separate slots,
-    // and a removed chooser's references are no longer part of the action.
-    fn reads_x(value: &serde_json::Value) -> bool {
-        use serde_json::Value;
-        match value {
-            Value::Object(fields) => {
-                fields.get("amount").and_then(Value::as_str) == Some("x")
-                    || fields.values().any(reads_x)
-            }
-            Value::Array(items) => items.iter().any(reads_x),
-            _ => false,
-        }
-    }
     let mut x = Vec::with_capacity(steps.len());
     let mut introduces = Vec::with_capacity(steps.len());
     for step in &steps {
@@ -289,9 +275,11 @@ fn core_sentence(
                 "per-player choice for listed permanent types needs APNAP selection and complement",
             ));
         }
-        let evidence = archived(step);
-        x.push(reads_x(&evidence));
-        introduces.push(Introduced::of_step(&evidence));
+        // Peeled control branches have separate slots. Read only the step
+        // that will execute in this slot.
+        let (reads_x, introduced) = step_facts(step);
+        x.push(reads_x);
+        introduces.push(introduced);
     }
     Ok(Sentence {
         condition: None,

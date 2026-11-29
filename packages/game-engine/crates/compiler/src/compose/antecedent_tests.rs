@@ -345,20 +345,35 @@ fn a_quoted_abilitys_this_does_not_name_the_source() {
     let this = serde_json::json!({"ref": "this", "noun": "creature"});
     let quoted = serde_json::json!({
         "effect": "gain-abilities",
-        "what": {"ref": "target", "filter": {"types": ["creature"]}},
+        "what": {"ref": "target", "filter": {"types": ["creature"]},
+            "count": {"amount": "fixed", "value": 1}},
         "abilities": [{"gained": "quoted", "ability": {
             "kind": "activated",
-            "effects": [{"steps": [{"effect": "sacrifice", "what": this}]}],
+            "costs": [],
+            "effects": [{"steps": [{"effect": "sacrifice", "who": {"player": "you"},
+                "what": this}]}],
         }}],
-        "duration": {"until": "end-of-turn"},
+        "duration": {"duration": "end-of-turn"},
     });
-    let introduced = crate::ingest::Introduced::of_step(&quoted);
+    let facts = |value| crate::ingest::step_facts(&serde_json::from_value(value).unwrap());
+    let (reads_x, introduced) = facts(quoted.clone());
+    assert!(!reads_x);
     assert!(introduced.object_target);
     assert!(!introduced.source);
     // Neighbour: the same grant to this creature itself names the source.
     let mut own = quoted.clone();
     own["what"] = this;
-    assert!(crate::ingest::Introduced::of_step(&own).source);
+    assert!(facts(own).1.source);
+
+    let mut nested = quoted;
+    nested["abilities"][0]["ability"]["effects"][0]["steps"][0] = serde_json::json!({
+        "effect": "draw",
+        "who": {"player": "you"},
+        "amount": {"amount": "half", "of": {"amount": "x"}, "round": "up"},
+    });
+    let (reads_x, introduced) = facts(nested);
+    assert!(reads_x);
+    assert!(introduced.object_target && introduced.other && !introduced.source);
 }
 
 /// CR 700.2, 608.2h: "you gain life equal to the life lost this way" reads

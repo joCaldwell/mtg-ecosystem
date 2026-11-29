@@ -2,7 +2,7 @@
 use super::generated::*;
 use std::fmt::{Display, Write as _};
 
-/// A typed node and its archive path in an ability.
+/// A typed node and its archive path in an ability or effect.
 #[derive(Clone, Copy)]
 pub enum AbilityNode<'a> {
     Ability(&'a Ability),
@@ -26,12 +26,23 @@ pub enum AbilityNode<'a> {
     Player(&'a PlayerRef),
     DamageTarget(&'a DamageTarget),
     ZoneOwner(&'a ObjectFilterZoneChangeHistoryFromZoneRefOwner),
+    Amount(&'a Amount),
+    KeywordAmount(&'a KeywordInstanceAmount),
+    LoyaltyCostAmount(&'a AbilityLoyaltyCostAmount),
+    GainedAbility(&'a GainedAbility),
+    OtherThan(&'a ObjectFilterOtherThan),
+    TargetedBySource(&'a ObjectRefTargetedBySource),
+    TargetCountOf(&'a AmountTargetCountOf),
+    TimesCastWhat(&'a AmountTimesCastWhat),
+    CountersRef(&'a EffectPutCountersOfCountersRef),
+    CascadeExiledCards(&'a CascadeExiledCards),
+    TextReplacement(&'a TextReplacement),
 }
 
 impl Ability {
     /// Visit typed instructions and operands at their block-relative paths.
     pub fn visit_nodes<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, node: &mut node });
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: false, node: &mut node });
     }
 
     /// Visit every instruction in a typed step list at its block-relative path.
@@ -42,11 +53,16 @@ impl Ability {
                 step(path, effect);
             }
         };
-        self.visit(&mut String::new(), &mut Walk { steps_only: true, node: &mut visitor });
+        self.visit(&mut String::new(), &mut Walk { steps_only: true, operands: false, node: &mut visitor });
     }
 }
 
 impl Effect {
+    /// Visit an instruction and its nested operands at their step-relative paths.
+    pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut node });
+    }
+
     /// The archive spelling of this instruction's discriminant.
     pub fn tag(&self) -> &'static str {
         match self {
@@ -221,6 +237,7 @@ trait Visit {
 
 struct Walk<'f, 'a> {
     steps_only: bool,
+    operands: bool,
     node: &'f mut dyn FnMut(&str, AbilityNode<'a>),
 }
 
@@ -3102,6 +3119,7 @@ impl Visit for KeywordInstance {
         at(path, "cost", |path| self.cost.visit(path, walk));
         at(path, "costModifications", |path| self.cost_modifications.visit(path, walk));
         at(path, "restriction", |path| self.restriction.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
         at(path, "bindings", |path| self.bindings.visit(path, walk));
         at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
         at(path, "from", |path| self.from.visit(path, walk));
@@ -5465,6 +5483,13 @@ impl Visit for EffectPutCountersOfCountersVariant0 {
     }
 }
 
+impl Visit for EffectPutCountersOfCountersRef {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        walk.node(path, AbilityNode::CountersRef(self));
+    }
+}
+
 impl Visit for EffectPutCountersOfCountersSelect {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -5933,6 +5958,13 @@ impl Visit for EffectChangeTargets {
     }
 }
 
+impl Visit for TextReplacement {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        walk.node(path, AbilityNode::TextReplacement(self));
+    }
+}
+
 impl Visit for EffectChangeText {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -5942,6 +5974,7 @@ impl Visit for EffectChangeText {
         at(path, "duration", |path| self.duration.visit(path, walk));
         at(path, "what", |path| self.what.visit(path, walk));
         at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "replacements", |path| self.replacements.visit(path, walk));
     }
 }
 
@@ -6800,8 +6833,16 @@ impl Visit for AbilityActivated {
     }
 }
 
+impl Visit for AbilityLoyaltyCost {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
 impl Visit for AbilityLoyalty {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "cost", |path| self.cost.visit(path, walk));
         at(path, "effects", |path| self.effects.visit(path, walk));
         at(path, "restriction", |path| self.restriction.visit(path, walk));
         at(path, "costModifications", |path| self.cost_modifications.visit(path, walk));
@@ -6835,6 +6876,27 @@ impl Visit for StaticEffectKeywordActivationLimit {
 impl Visit for StaticEffectGroup {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for CascadeExiledCards {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        walk.node(path, AbilityNode::CascadeExiledCards(self));
+    }
+}
+
+impl Visit for StaticEffectAsCascadeChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectAsCascade {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        at(path, "choice", |path| self.choice.visit(path, walk));
     }
 }
 
@@ -7720,6 +7782,7 @@ impl Visit for AbilityCaseSolvedAbilityActivated {
 
 impl Visit for AbilityCaseSolvedAbilityLoyalty {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "cost", |path| self.cost.visit(path, walk));
         at(path, "effects", |path| self.effects.visit(path, walk));
         at(path, "restriction", |path| self.restriction.visit(path, walk));
         at(path, "costModifications", |path| self.cost_modifications.visit(path, walk));
@@ -7747,6 +7810,7 @@ impl Visit for AbilityCaseSolvedAbilityKeywordsKeywordsItem {
         at(path, "cost", |path| self.cost.visit(path, walk));
         at(path, "costModifications", |path| self.cost_modifications.visit(path, walk));
         at(path, "restriction", |path| self.restriction.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
         at(path, "bindings", |path| self.bindings.visit(path, walk));
         at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
         at(path, "from", |path| self.from.visit(path, walk));
@@ -7907,6 +7971,7 @@ impl Visit for ObjectFilterCombatHistory {
 impl Visit for ObjectFilterOtherThan {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.operands { walk.node(path, AbilityNode::OtherThan(self)); }
         if let Self::ObjectRef(member) = self {
             member.visit(path, walk);
         }
@@ -7965,6 +8030,7 @@ impl Visit for ObjectRefCardExtractionGroupSource {
 impl Visit for ObjectRefTargetedBySource {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.operands { walk.node(path, AbilityNode::TargetedBySource(self)); }
         if let Self::ObjectRef(member) = self {
             member.visit(path, walk);
         }
@@ -8037,6 +8103,7 @@ impl Visit for AmountVariant {
 impl Visit for AmountTargetCountOf {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.operands { walk.node(path, AbilityNode::TargetCountOf(self)); }
         if let Self::ObjectRef(member) = self {
             member.visit(path, walk);
         }
@@ -8077,6 +8144,7 @@ impl Visit for PlayerHistoryAction {
 impl Visit for AmountTimesCastWhat {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.operands { walk.node(path, AbilityNode::TimesCastWhat(self)); }
         if let Self::ObjectRef(member) = self {
             member.visit(path, walk);
         }
@@ -8117,6 +8185,7 @@ impl Visit for PerPlayerCount {
 impl Visit for Amount {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.operands { walk.node(path, AbilityNode::Amount(self)); }
         match self {
             Self::Speed(member) => member.visit(path, walk),
             Self::Variant(member) => member.visit(path, walk),
@@ -8532,6 +8601,13 @@ impl Visit for ActivationRestriction {
     }
 }
 
+impl Visit for KeywordInstanceAmount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        walk.node(path, AbilityNode::KeywordAmount(self));
+    }
+}
+
 impl Visit for VariableConstraint {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -8611,6 +8687,7 @@ impl Visit for ProtectionAttachmentException {
 
 impl Visit for GainedAbility {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.operands { walk.node(path, AbilityNode::GainedAbility(self)); }
         match self {
             Self::Keyword(member) => member.visit(path, walk),
             Self::KeywordChoice(member) => member.visit(path, walk),
@@ -8945,8 +9022,8 @@ impl Visit for EffectPutCountersOfCounters {
         if walk.steps_only { return; }
         match self {
             Self::Variant0(member) => member.visit(path, walk),
+            Self::Ref(member) => member.visit(path, walk),
             Self::Select(member) => member.visit(path, walk),
-            _ => {}
         }
     }
 }
@@ -9415,6 +9492,13 @@ impl Visit for PaymentRestrictionMana {
     }
 }
 
+impl Visit for AbilityLoyaltyCostAmount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        walk.node(path, AbilityNode::LoyaltyCostAmount(self));
+    }
+}
+
 impl Visit for StaticEffectEntryCopyModel {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -9485,6 +9569,7 @@ impl Visit for StaticEffect {
             Self::LandwalkForBasicLandTypes(member) => member.visit(path, walk),
             Self::KeywordActivationLimit(member) => member.visit(path, walk),
             Self::Group(member) => member.visit(path, walk),
+            Self::AsCascade(member) => member.visit(path, walk),
             Self::EntryCopy(member) => member.visit(path, walk),
             Self::SkipTime(member) => member.visit(path, walk),
             Self::LevelBand(member) => member.visit(path, walk),

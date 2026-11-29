@@ -7,7 +7,7 @@ mod operand_tests;
 
 #[test]
 fn bounded_token_types_preserve_single_type_bytes() {
-    let mut source: SourceToken = serde_json::from_value(serde_json::json!({
+    let mut source: ast::TokenSpecSpecifiedTokenSpec = serde_json::from_value(serde_json::json!({
         "types":["artifact","creature"], "supertypes":[], "subtypes":["Latticekin"],
         "colors":[], "keywords":[], "power":{"amount":"fixed","value":3},
         "toughness":{"amount":"fixed","value":7}

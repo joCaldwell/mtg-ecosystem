@@ -244,6 +244,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                                             'compiler_raw_library_shape_sites',
+                                            'compiler_raw_operand_retirement_sites',
                                             'compiler_raw_account_resolution_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
@@ -611,6 +612,27 @@ class SweepTests(unittest.TestCase):
         library.write_text('fn lower() { matches!(zone, Zone::Library); }\n')
         movement.write_text('fn lower() { matches!(zone, Zone::Hand); }\n')
         self.assertEqual(guardrails(self.out)['compiler_raw_library_shape_sites'], {'count': 0, 'sites': []})
+
+    def test_raw_operand_retirement_guardrail_counts_archived_calls_and_spend_adapter(self):
+        self.write_guardrail_sources(self.out)
+        src = self.out / 'compiler/src'
+        for directory in ('compose', 'rules/verbs'):
+            (src / directory).mkdir(parents=True, exist_ok=True)
+        activations = src / 'rules/activations.rs'
+        printed = src / 'compose/printed.rs'
+        activations.write_text('fn lower_spend_restriction() { archived(rider) == json!({}); }\n'
+                               '#[cfg(test)]\nmod tests { fn test() { json!({}); } }\n')
+        printed.write_text('fn f() { lower_spend_restriction(); json!({}); }\n')
+        (src / 'compose/resolution_triggers.rs').write_text('fn f() { archived(step); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_raw_operand_retirement_sites'], {
+            'count': 4,
+            'sites': ['compiler/src/compose/printed.rs:1']
+                     + ['compiler/src/rules/activations.rs:1'] * 3,
+        })
+        activations.write_text('fn lower_spend_rule() {}\n')
+        printed.write_text('fn f() { lower_spend_rule(); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_raw_operand_retirement_sites'],
+                         {'count': 0, 'sites': []})
 
     def test_raw_control_peel_guardrail_counts_field_accesses_and_counted_hooks(self):
         self.write_guardrail_sources(self.out)

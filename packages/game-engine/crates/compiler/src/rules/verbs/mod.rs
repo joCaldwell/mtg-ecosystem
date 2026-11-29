@@ -1236,12 +1236,12 @@ fn required<'a>(
 /// An effect no verb module lowers, by its archived tag (a keyword action
 /// by its action).
 fn unlowered(s: &ast::Effect) -> Failure {
-    let json = archived(s);
-    let effect = json["effect"].as_str().unwrap_or_default();
-    match json["action"].as_str() {
-        Some(action) if effect == "keyword-action" => step(effect, action),
-        _ => step(effect, "unlowered"),
-    }
+    let reason = match s {
+        ast::Effect::Variant52(action) => action.action.as_str(),
+        ast::Effect::Recruit(_) => "recruit",
+        _ => "unlowered",
+    };
+    step(s.tag(), reason)
 }
 
 /// A lowerer that never reads a bound X rejects a step that prints one.
