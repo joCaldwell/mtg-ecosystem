@@ -223,7 +223,7 @@ def guardrails(crates):
     mirror_sites = []
     unpermitted_builtins = []
     fingerprint = hashlib.sha256()
-    enum_names = {'Cell', 'KeywordAbility', 'BuiltinId', 'Verb', 'DelayedEvent',
+    enum_names = {'Cell', 'KeywordAbility', 'BuiltinId', 'Verb', 'DelayedEvent', 'ManaSpendRestriction',
                   'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Reason',
                   *CLOSED_KIR_VOCABULARY}
     for path in sorted(crates.glob('*/src/**/*.rs')):
@@ -247,6 +247,7 @@ def guardrails(crates):
                                 for offset, literal in strings if 'shape outside the lowering mirror' in literal)
 
     declared_cells = one_enum(enums, 'Cell', optional=True)
+    mana_restrictions = one_enum(enums, 'ManaSpendRestriction', optional=True)
     check_sources = '\n'.join(code for name, code in sources.items()
                               if name.startswith('contracts/src/kir/check/'))
     cell_references = set(re.findall(r'\bCell::(\w+)', check_sources))
@@ -333,6 +334,7 @@ def guardrails(crates):
         },
         'runtime_bridge_references': runtime_bridge_sites(crates, sources),
         'sampled_world_shortcuts': sampled_world_shortcuts(sources),
+        'closed_mana_restrictions': {'count': len(mana_restrictions), 'names': sorted(mana_restrictions)},
         'closed_group_node_references': closed_group_sites(sources),
         'closed_kir_vocabulary': closed_kir_vocabulary(enums),
         'direct_kernel_routes': direct_kernel_routes(dispatch_body),
