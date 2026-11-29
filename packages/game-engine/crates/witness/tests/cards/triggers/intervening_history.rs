@@ -113,8 +113,8 @@ fn intervening_history_creature_death_uses_its_pre_move_controller() {
 
 /// Nightpack Ambusher's "Other Wolves and Werewolves you control get +1/+1"
 /// is a creature scope over a union of creature subtypes (CR 613.4c), so the
-/// card now lowers with its intervening-if trigger. The other record keeps
-/// its frozen blocker.
+/// card now lowers with its intervening-if trigger. The other record's draw
+/// action history rejects at the block account.
 #[test]
 fn intervening_history_keeps_other_frozen_blockers() {
     let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, AMBUSHER);
@@ -130,13 +130,9 @@ fn intervening_history_keeps_other_frozen_blockers() {
             affects: mtg_contracts::kir::Scope::Matching { filter }, ..
         } if filter.0.iter().any(|atom| matches!(atom, mtg_contracts::kir::Atom::AnyOf { .. }))))
     );
-    let result = mtg_witness::compile(
-        mtg_witness::R5_MANIFEST,
+    crate::account_rejects(
         record!("0f208cd3-7673-4380-9cb8-5b6f09966ebd"),
-    );
-    assert!(
-        format!("{result:?}").contains("diagnostic:unsupported-reference"),
-        "{result:?}"
+        "account:vocabulary:action=draw",
     );
 }
 

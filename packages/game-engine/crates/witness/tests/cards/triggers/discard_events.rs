@@ -18,45 +18,35 @@ fn collected(g: &Game, source: ObjectId) -> usize {
 }
 
 /// Flourishing Fox: "Whenever you cycle another card, put a +1/+1 counter
-/// on this creature." Horror of the Broken Lands: "Whenever you cycle or
-/// discard another card, this creature gets +2/+1 until end of turn."
-/// Stoic Champion: "Whenever a player cycles a card, this creature gets
-/// +2/+2 until end of turn." Cycling a second Fox triggers each once, the
-/// opponent's Champion included; the cycled Fox's own ability does not
-/// function from the graveyard (CR 702.29a, 702.29d).
+/// on this creature." Stoic Champion: "Whenever a player cycles a card,
+/// this creature gets +2/+2 until end of turn." Cycling a second Fox
+/// triggers each once, the opponent's Champion included; the cycled Fox's
+/// own ability does not function from the graveyard (CR 702.29a, 702.29d).
+/// Horror of the Broken Lands' "cycle or discard another card" is an
+/// "other" context the block account declines.
 #[test]
-fn discard_events_cycling_triggers_cycle_and_discard_observers_once() {
+fn discard_events_cycling_triggers_cycle_observers_once() {
+    crate::account_rejects(HORROR, "account:other:context");
     let mut g = Game::with_trace(
         prepare(
-            board(
-                &[FLOURISHING_FOX, HORROR, STOIC_CHAMPION],
-                TurnStep::PrecombatMain,
-            )
-            .permanent_or_hand("Flourishing Fox", 0, 0, false)
-            .permanent_or_hand("Horror of the Broken Lands", 0, 0, false)
-            .permanent_or_hand("Stoic Champion", 1, 1, false)
-            .permanent_or_hand("Flourishing Fox", 0, 0, true)
-            .permanent_or_hand("Plains", 0, 0, false),
+            board(&[FLOURISHING_FOX, STOIC_CHAMPION], TurnStep::PrecombatMain)
+                .permanent_or_hand("Flourishing Fox", 0, 0, false)
+                .permanent_or_hand("Stoic Champion", 1, 1, false)
+                .permanent_or_hand("Flourishing Fox", 0, 0, true)
+                .permanent_or_hand("Plains", 0, 0, false),
         ),
         TraceMode::Detailed,
     );
-    let (fox, horror, champion, cycled) = (
+    let (fox, champion, cycled) = (
         Driver::object(&g, 0),
         Driver::object(&g, 1),
         Driver::object(&g, 2),
-        Driver::object(&g, 3),
     );
     assert!(matches!(
         g.definition(CardId(0)).unwrap().triggered[0]
             .condition
             .pattern(),
         EventPattern::Discards { cycled: true, .. }
-    ));
-    assert!(matches!(
-        g.definition(CardId(1)).unwrap().triggered[0]
-            .condition
-            .pattern(),
-        EventPattern::Discards { cycled: false, .. }
     ));
     g.actual_journal = Some(Box::default());
     Driver::action(
@@ -66,12 +56,12 @@ fn discard_events_cycling_triggers_cycle_and_discard_observers_once() {
             ability: 0,
         },
     );
-    Driver::pay(&mut g, &[4]);
-    drive(&mut g, &[], |g| g.state.rules.stack.len() == 4);
+    Driver::pay(&mut g, &[3]);
+    drive(&mut g, &[], |g| g.state.rules.stack.len() == 3);
     checked(&g);
     settle(&mut g);
     assert_eq!(g.current(fox).unwrap().plus_one_counters, 1.into());
-    assert_eq!([fox, horror, champion].map(|o| collected(&g, o)), [1, 1, 1]);
+    assert_eq!([fox, champion].map(|o| collected(&g, o)), [1, 1]);
     let journal = g.actual_journal.take().unwrap();
     let actions: Vec<_> = journal
         .actuals
@@ -99,29 +89,26 @@ fn discard_events_cycling_triggers_cycle_and_discard_observers_once() {
     assert_recoverable((&g).into());
 }
 
-/// A cleanup discard of an Island is a discard but not a cycle: Horror
-/// triggers and the Fox does not. Green Goblin, Nemesis: "Whenever you
+/// A cleanup discard of an Island is a discard but not a cycle: the Fox
+/// does not trigger. Green Goblin, Nemesis: "Whenever you
 /// discard a nonland card, put a +1/+1 counter on target Goblin you
 /// control. Whenever you discard a land card, create a tapped Treasure
 /// token." Only its land row matches the discarded card, read in the
-/// graveyard (CR 603.10, 701.9a).
+/// graveyard (CR 603.10, 701.9a). Horror of the Broken Lands rejects at
+/// the block account.
 #[test]
 fn discard_events_filtered_discard_reads_the_discarded_card() {
-    let mut setup = board(&[FLOURISHING_FOX, HORROR, GREEN_GOBLIN], TurnStep::End)
+    crate::account_rejects(HORROR, "account:other:context");
+    let mut setup = board(&[FLOURISHING_FOX, GREEN_GOBLIN], TurnStep::End)
         .permanent_or_hand("Flourishing Fox", 0, 0, false)
-        .permanent_or_hand("Horror of the Broken Lands", 0, 0, false)
         .permanent_or_hand("Green Goblin, Nemesis", 0, 0, false);
     for _ in 0..8 {
         setup = setup.permanent_or_hand("Island", 0, 0, true);
     }
     let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-    let (fox, horror, goblin) = (
-        Driver::object(&g, 0),
-        Driver::object(&g, 1),
-        Driver::object(&g, 2),
-    );
+    let (fox, goblin) = (Driver::object(&g, 0), Driver::object(&g, 1));
     assert!(matches!(
-        g.definition(CardId(2)).unwrap().triggered[1].condition.pattern(),
+        g.definition(CardId(1)).unwrap().triggered[1].condition.pattern(),
         EventPattern::Discards { card, .. } if card.reads_characteristics()
     ));
     for _ in g.live_players() {
@@ -129,13 +116,13 @@ fn discard_events_filtered_discard_reads_the_discarded_card() {
     }
     let discard = Driver::request(&mut g, u64::MAX);
     assert_eq!(discard.reason, Reason::Discard);
-    let island = Driver::object(&g, 3);
+    let island = Driver::object(&g, 2);
     Driver::pick_object(&mut g, island);
-    drive(&mut g, &[], |g| g.state.rules.stack.len() == 2);
+    drive(&mut g, &[], |g| g.state.rules.stack.len() == 1);
     // The pending land trigger retains the discarded card's facts.
     checked(&g);
     settle(&mut g);
-    assert_eq!([fox, horror, goblin].map(|o| collected(&g, o)), [0, 1, 1]);
+    assert_eq!([fox, goblin].map(|o| collected(&g, o)), [0, 1]);
     let treasures = g
         .state
         .rules

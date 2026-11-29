@@ -842,16 +842,10 @@ fn unsupported_named_mana_riders_and_restrictions_reject() {
     }
     for (name, raw, path, reason) in [
         (
-            "Castle Garenbrig",
-            record!("de75e5dd-8a52-406c-b55c-96d686885500"),
-            "faces[0].result.lines[2].ability",
-            "mana:spend:unproved_source_account",
-        ),
-        (
             "Hall of the Bandit Lord",
             record!("32fe7ac4-86f5-44af-9f73-ee8f6a9ce2ba"),
-            "resolution",
-            "step:gain-abilities",
+            "account",
+            "account:vocabulary:riders",
         ),
         (
             "Boreal Outrider",
@@ -862,6 +856,42 @@ fn unsupported_named_mana_riders_and_restrictions_reject() {
     ] {
         assert_mana_rejection(name, raw, path, reason);
     }
+}
+
+/// CR 106.6: Castle Garenbrig's "Spend this mana only to cast creature
+/// spells or activate abilities of creatures." lowers from the proved
+/// account as one rule over both uses; its {T}: Add {G} stays unrestricted.
+#[test]
+fn castle_garenbrig_restricts_its_six_mana_to_creature_spells_and_abilities() {
+    let raw = include_str!(
+        "../../../../../tests/fixtures/phase1-r5/de75e5dd-8a52-406c-b55c-96d686885500.json"
+    );
+    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile(MANIFEST, raw)
+    else {
+        panic!("Castle Garenbrig must lower")
+    };
+    let creature = || {
+        mtg_contracts::kir::Pred(vec![mtg_contracts::kir::Atom::Type {
+            kind: CardKind::Creature,
+        }])
+    };
+    let [plain, six] = definition.mana_abilities.as_slice() else {
+        panic!("two mana abilities")
+    };
+    assert_eq!(plain.spend_restriction, None);
+    assert_eq!(
+        six.spend_restriction,
+        Some(ManaUnitRule::new(
+            vec![
+                ManaSpendPermit::Spell { filter: creature() },
+                ManaSpendPermit::Activation {
+                    source: creature(),
+                    battlefield: true,
+                },
+            ],
+            None,
+        ))
+    );
 }
 
 /// The witness catalog plus Omen Hawker ("{T}: Add {C}{U}. Spend this mana

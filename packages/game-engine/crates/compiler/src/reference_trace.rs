@@ -119,7 +119,6 @@ pub(crate) enum Cardinality {
 pub(crate) struct Trace {
     pub bound: Vec<Bound>,
     pub source: Vec<SourceChoice>,
-    pub binder_dependent: bool,
     /// The account Rust proved in place of the binder's resolution, for the
     /// sweep to compare with the frozen binder answer.
     pub proved_account: Option<serde_json::Value>,
@@ -141,14 +140,6 @@ pub(crate) fn record_source(choice: impl FnOnce() -> SourceChoice) {
     TRACE.with(|trace| {
         if let Some(trace) = trace.borrow_mut().as_mut() {
             trace.source.push(choice());
-        }
-    });
-}
-
-pub(crate) fn record_binder_dependency() {
-    TRACE.with(|trace| {
-        if let Some(trace) = trace.borrow_mut().as_mut() {
-            trace.binder_dependent = true;
         }
     });
 }

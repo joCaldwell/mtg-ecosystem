@@ -228,16 +228,11 @@ fn lane4_exact_fixed_and_announced_base_setters_and_quoted_boundary() {
             mtg_contracts::kir::Verb::SetCharacteristics { .. }
         )));
     }
-    assert!(matches!(
-        mtg_witness::compile(mtg_witness::R5_MANIFEST, VEDALKEN_HUMILIATOR),
-        mtg_compiler::CompileResult::Unsupported { reason, .. }
-            if reason.contains("verb:lose-abilities")
-    ));
-    assert!(matches!(
-        mtg_witness::compile(mtg_witness::R5_MANIFEST, GRIM_CAPTAINS_LOCKER),
-        mtg_compiler::CompileResult::Unsupported { reason, .. }
-            if reason.contains("operand:granted_ability:quoted")
-    ));
+    crate::account_rejects(
+        VEDALKEN_HUMILIATOR,
+        "account:vocabulary:effect=lose-abilities",
+    );
+    crate::account_rejects(GRIM_CAPTAINS_LOCKER, "account:vocabulary:keyword=escape");
 }
 
 #[test]
@@ -996,14 +991,11 @@ fn printed_fixed_color_protection_blocks_bolt_targeting() {
     assert!(r.index(&Candidate::Object { object: bears }).is_some());
 }
 
-// Protection from creature types is not a fixed color; reject by name.
+// Protection from creature types is not a fixed color; the block account
+// declines its filtered scope.
 #[test]
 fn protection_from_subtypes_rejects() {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, BANESLAYER);
-    let mtg_compiler::CompileResult::Unsupported { reason, .. } = result else {
-        panic!("{result:?}")
-    };
-    assert!(reason.contains("keyword:protection"), "{reason}");
+    crate::account_rejects(BANESLAYER, "account:vocabulary:scope=filter");
 }
 
 // CR 611.3a, 613.1f, 702.12b: Avacyn grants indestructible to other

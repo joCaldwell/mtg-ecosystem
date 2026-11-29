@@ -542,11 +542,11 @@ fn saga_rejects_unsupported_printed_rules_and_keeps_every_chapter() {
         ),
         (
             record!("89a2d5bc-df06-47e8-8b4a-6d1f0a63c78d"),
-            "trigger:final-chapter-ability",
+            "account:vocabulary:trigger=final-chapter-ability",
         ),
         (
             record!("e376702a-f56e-4e47-aa8c-3f80384d12a9"),
-            "verb:ring-tempts:unlowered",
+            "account:vocabulary:effect=ring-tempts",
         ),
     ] {
         let result = compile(raw);

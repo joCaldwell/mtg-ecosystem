@@ -739,15 +739,20 @@ pub fn reference_trace(archive: &Path, out: &Path) -> Result<Value, CoverageErro
         let (result, trace) = crate::reference_trace::traced_with_source(|| {
             assess_record(accepted, raw, &row, evidence)
         });
-        if !matches!(result, RecordAssessment::Definition(_)) {
+        // Every card with a proved account is listed, lowered or not, so the
+        // sweep compares each account with the frozen binder answer.
+        let is_lowered = matches!(result, RecordAssessment::Definition(_));
+        if !is_lowered && trace.proved_account.is_none() {
             return Ok(());
         }
-        lowered += 1;
-        bound += trace.bound.len();
+        if is_lowered {
+            lowered += 1;
+            bound += trace.bound.len();
+        }
         let mut line = serde_json::json!({
             "oracle_id": row["oracleIdentity"],
+            "lowered": is_lowered,
             "bound": trace.bound,
-            "binder_dependent": trace.binder_dependent,
         });
         if !trace.source.is_empty() {
             line["source_choices"] = serde_json::json!(trace.source);
