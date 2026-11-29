@@ -26,14 +26,11 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
     let enters = json!({"trigger":"enters","what":source});
     let dies = json!({"trigger":"dies","what":source});
     let pair = |a, b| json!({"trigger":"any-of","events":[a,b]});
-    let mixed = events::general(&creature, &pair(enters.clone(), dies.clone()))
-        .unwrap()
-        .unwrap();
+    let event = |raw: &serde_json::Value| events::pattern(&creature, &events::decode(raw).unwrap());
+    let mixed_trigger = events::decode(&pair(enters.clone(), dies.clone())).unwrap();
+    let mixed = event(&pair(enters.clone(), dies.clone())).unwrap();
     assert!(matches!(mixed, EventPattern::AnyOf { .. }));
-    assert_eq!(
-        events::general(&creature, &pair(dies, enters.clone())).unwrap(),
-        Some(mixed.clone())
-    );
+    assert_eq!(event(&pair(dies, enters.clone())).unwrap(), mixed);
     for bad in [
         json!({"trigger":"attacks","what":source,"grouping":"one-or-more"}),
         json!({"trigger":"dies","what":{"ref":"filter","filter":{"types":["creature"]},
@@ -41,23 +38,24 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
         json!({"trigger":"phase","phase":"upkeep","whose":"your"}),
     ] {
         assert_eq!(
-            events::general(&creature, &pair(enters.clone(), bad)).unwrap(),
-            None
+            event(&pair(enters.clone(), bad)).unwrap_err().reason,
+            "unsupported complete event/source/other/alternative trigger binding"
         );
     }
 
     let count = json!({"condition":"count","of":{"cls":"card","types":["creature"],
         "zone":{"zone":"graveyard","owner":"your"}},
         "comparison":{"op":"ge","value":{"amount":"fixed","value":3}}});
-    assert!(events::intervening(&count, &EventPattern::self_enters()).is_ok());
-    assert!(events::intervening(&count, &mixed).is_err());
+    let entry = events::decode(&enters).unwrap();
+    assert!(events::intervening(&count, &entry, &EventPattern::self_enters()).is_ok());
+    assert!(events::intervening(&count, &mixed_trigger, &mixed).is_err());
     let mut wrong_owner = count.clone();
     wrong_owner["of"]["zone"]["owner"] = json!("opponent");
     let mut dropped_qualifier = count;
     dropped_qualifier["of"]["control"] = json!("you");
     for bad in [wrong_owner, dropped_qualifier] {
         assert!(
-            events::intervening(&bad, &EventPattern::self_enters()).is_err(),
+            events::intervening(&bad, &entry, &EventPattern::self_enters()).is_err(),
             "{bad}"
         );
     }
@@ -230,32 +228,35 @@ fn chosen_object_cost_counts_qualities_and_zones_must_match_printed_terms() {
     assert!(costs::lower(&card(CardKind::Artifact), &costs(json!([tap, discard]))).is_err());
 }
 
+/// CR 201.5, 603.6a: "this [type]" names the source only by the card's own
+/// type; the self entry and self death are one event however spelled.
 #[test]
-fn event_rows_only_add_self_entry_for_the_cards_own_type() {
-    let enters = |noun: &str| -> ast::Trigger {
-        events::held(&json!({"trigger":"enters","what":{"ref":"this","noun":noun}})).unwrap()
-    };
-    assert_eq!(
-        events::lower(&card(CardKind::Artifact), &enters("artifact")),
-        Some(EventPattern::self_enters())
-    );
-    assert_eq!(
-        events::lower(&card(CardKind::Land), &enters("land")),
-        Some(EventPattern::self_enters())
-    );
+fn self_events_name_the_source_by_its_own_type() {
+    let event =
+        |kind, raw: serde_json::Value| events::pattern(&card(kind), &events::decode(&raw).unwrap());
+    let enters = |noun: &str| json!({"trigger":"enters","what":{"ref":"this","noun":noun}});
+    for (kind, noun) in [
+        (CardKind::Artifact, "artifact"),
+        (CardKind::Land, "land"),
+        (CardKind::Creature, "creature"),
+        (CardKind::Enchantment, "enchantment"),
+    ] {
+        assert_eq!(
+            event(kind, enters(noun)).unwrap(),
+            EventPattern::self_enters(),
+            "{noun}"
+        );
+    }
     // Another object's type is not a self reference.
     assert_eq!(
-        events::lower(&card(CardKind::Land), &enters("artifact")),
-        None
+        event(CardKind::Land, enters("artifact")).unwrap_err().path,
+        "trigger.what"
     );
-    // The shared trigger lowerer keeps the spellings it already owns.
+    let dies = json!({"trigger":"dies","what":{"ref":"this","noun":"creature"}});
     assert_eq!(
-        events::lower(&card(CardKind::Creature), &enters("creature")),
-        None
+        event(CardKind::Creature, dies).unwrap(),
+        EventPattern::self_dies()
     );
-    let dies =
-        events::held(&json!({"trigger":"dies","what":{"ref":"this","noun":"creature"}})).unwrap();
-    assert_eq!(events::lower(&card(CardKind::Creature), &dies), None);
 }
 
 #[test]
@@ -265,8 +266,7 @@ fn mentors_event_rejects_by_name() {
     );
     let row: serde_json::Value = serde_json::from_str(raw).unwrap();
     let event = &row["faces"][0]["result"]["abilities"][1]["trigger"];
-    let failure =
-        trigger_event(&card(CardKind::Artifact), event, vec![], None, 1, false).unwrap_err();
+    let failure = trigger_event(&card(CardKind::Artifact), event, vec![], None, 1).unwrap_err();
     assert_eq!(failure.reason, "trigger:mentors");
     assert!(matches!(
         compile(R5, raw),
@@ -2488,7 +2488,7 @@ fn unlowered_mirror_shapes_reject_at_their_owner_on_both_cuts() {
 #[test]
 fn unreviewed_triggers_reject_at_their_field() {
     let reason = |raw: serde_json::Value| {
-        reviewed_trigger(&serde_json::from_value(raw).unwrap())
+        events::typed_fields(&serde_json::from_value(raw).unwrap())
             .unwrap_err()
             .reason
     };
@@ -2510,8 +2510,13 @@ fn unreviewed_triggers_reject_at_their_field() {
     );
     // Neighbour: the reviewed enters form holds.
     assert!(
-        events::held(&json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}}))
-            .is_some()
+        events::typed_fields(
+            &events::decode(
+                &json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}})
+            )
+            .unwrap()
+        )
+        .is_ok()
     );
     assert!(serde_json::from_value::<ast::Trigger>(json!({"trigger": "no-such-trigger"})).is_err());
 }
@@ -2682,7 +2687,11 @@ fn activation_and_intervening_if_read_the_same_turn_fact() {
             &you,
         )
     };
-    let read = |condition: &Value| events::intervening(condition, &EventPattern::self_enters());
+    let entry =
+        events::decode(&json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}}))
+            .unwrap();
+    let read =
+        |condition: &Value| events::intervening(condition, &entry, &EventPattern::self_enters());
     let clause = json!({
         "condition": "cast-count",
         "who": {"player": "you"},
@@ -2815,7 +2824,9 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
 }
 
 /// Rukh Egg names itself by identity even when it is no longer a creature
-/// (CR 700.4, 700.7). The delayed registration must retain that event binding.
+/// (CR 700.4, 700.7), and its delayed registration triggers on the same self
+/// death as every "when this creature dies": the event never depends on the
+/// effects it starts.
 #[test]
 fn delayed_registration_on_self_death_uses_source_identity() {
     let trigger = json!({"trigger": "dies", "what": {"ref": "this", "noun": "creature"}});
@@ -2839,7 +2850,6 @@ fn delayed_registration_on_self_death_uses_source_identity() {
         parts(&effects).unwrap(),
         None,
         0,
-        false,
     )
     .unwrap();
     assert_eq!(
@@ -2848,6 +2858,7 @@ fn delayed_registration_on_self_death_uses_source_identity() {
             object: kir::Pred::source()
         }
     );
+    assert_eq!(*ability.condition.pattern(), EventPattern::self_dies());
     assert!(matches!(
         ability.program.instructions.as_slice(),
         [Instruction::Kernel {

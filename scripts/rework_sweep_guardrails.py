@@ -279,7 +279,8 @@ def compiler_trigger_dispatch_sites(sources, strings):
     """Count the printed-trigger lowerings beside the one typed dispatcher.
 
     A function dispatches an event when it reads the trigger's tag (a typed
-    `Trigger::` arm or the raw "trigger" key) and builds or returns an
+    `Trigger::` arm, the raw "trigger" key indexed or looked up, or the raw
+    trigger's null check) and builds or returns an
     event pattern or triggered ability; it dispatches an intervening clause
     when it returns an `Intervening` or reads a `SourceCondition` arm. Only
     `events.rs::pattern` and `events.rs::intervening` own those choices, and
@@ -304,7 +305,9 @@ def compiler_trigger_dispatch_sites(sources, strings):
         typed = [m.start() for m in re.finditer(r'\b(?:ast::)?Trigger::[A-Z]\w*\s*[({]', code)]
         if re.search(r'\buse\s+ast::Trigger\s+as\s+T\b', code):
             typed += [m.start() for m in re.finditer(r'\bT::[A-Z]\w*\s*\(', code)]
-        raw = [offset for offset, literal in strings.get(path, ()) if literal == '"trigger"']
+        raw = [offset for offset, literal in strings.get(path, ())
+               if literal == '"trigger"' and re.search(r'(?:\[|\b(?:get|get_mut|remove|contains_key)\s*\(|\bnull_field\s*\([^(),]*,)\s*$',
+                                                       code[max(0, offset - 32):offset])]
         conditions = [m.start() for m in re.finditer(r'\bSourceCondition::[A-Z]', code)]
         found = {}
         for offset in typed + raw:

@@ -69,7 +69,6 @@ pub(crate) fn validate_trigger_damage_sources(
     let pattern = condition.pattern();
     let first_it_is_self = pattern.object_role().is_some()
         || *pattern == EventPattern::self_dies()
-        || matches!(pattern, EventPattern::Dies { object } if *object == Pred::source())
         || *pattern == EventPattern::self_enters()
         || matches!(pattern, EventPattern::Attacks { attacker } if *attacker == Pred::source())
         || matches!(pattern, EventPattern::DealsDamage { source, .. } if *source == Pred::source());
@@ -77,38 +76,6 @@ pub(crate) fn validate_trigger_damage_sources(
         effects,
         DamageSourceBinding::Invocation { first_it_is_self },
     )
-}
-
-/// CR 700.4, 603.10a: a filtered creature death the reviewed row admits:
-/// a creature you control, optionally another, nontoken or non-Spirit one.
-fn creature_death(what: &TriggerObject) -> Option<(Pred, bool)> {
-    match what {
-        TriggerObject::Filter { filter: f, count }
-            if fixed_one(count)
-                && f.properties.is_none()
-                && f.types == ["creature"]
-                && f.control.as_deref() == Some("you")
-                && f.non_subtypes.iter().all(|s| s == "Spirit")
-                && f.non_subtypes.len() <= 1 =>
-        {
-            let mut atoms = vec![Atom::Type {
-                kind: CardKind::Creature,
-            }];
-            atoms.extend(
-                f.non_subtypes
-                    .iter()
-                    .map(|s| Atom::NotSubtype { subtype: s.clone() }),
-            );
-            atoms.push(Atom::ControlledBy {
-                player: PlayerExpr::you(Context::Triggered),
-            });
-            if f.non_token {
-                atoms.push(Atom::NotToken);
-            }
-            Some((Pred(atoms), f.other))
-        }
-        _ => None,
-    }
 }
 
 /// A trigger outside the reviewed forms, or one field of it no lowerer
@@ -127,106 +94,8 @@ pub(crate) fn narrow_trigger<T: serde::de::DeserializeOwned>(
     serde_json::from_value(archived(value)).map_err(|_| trigger_field(name, field))
 }
 
-/// CR 603.2: the reviewed trigger forms and the fields each reads. A trigger
-/// outside them, or printing a field its form does not read (a controller,
-/// occurrence, phase or cause qualifier), rejects at that field, so no
-/// reviewed lowerer ever drops a printed qualifier.
-///
-/// | Trigger | Fields read |
-/// | --- | --- |
-/// | `deals-damage` | `what`, `combat`, `to` (required), `grouping` |
-/// | `attacks`, `attacks-and-isnt-blocked` | `what` |
-/// | `cast` | `who`, `what`, `notFrom` |
-/// | `draws` | `who` |
-/// | `phase` (no `firstEachTurn`) | `phase`, `whose` |
-/// | `put-into-graveyard` | `what`, `from` (a zone name), `to` |
-/// | `enters`, `dies`, `becomes-tapped`, `turned-face-up` | `what` |
-/// | `any-of` | `events` (each read by its own form) |
-pub(crate) fn reviewed_trigger(trigger: &ast::Trigger) -> Result<(), Failure> {
-    use ast::Trigger as T;
-    let name = trigger.name();
-    let reads = |read: &[&str]| match trigger.unread(read) {
-        Some(field) => Err(trigger_field(&name, &field)),
-        None => Ok(()),
-    };
-    let object = |what: &ast::ObjectRef| narrow_trigger::<TriggerObject>(what, &name, "what");
-    match trigger {
-        T::DealsDamage(damage) => {
-            reads(&["what", "combat", "to", "grouping"])?;
-            damage
-                .to
-                .as_ref()
-                .ok_or_else(|| trigger_field(&name, "to"))?;
-            narrow_trigger::<SourceDamageObject>(&damage.what, &name, "what")?;
-        }
-        T::Attacks(attack) => {
-            reads(&["what"])?;
-            narrow_trigger::<SourceAttacker>(&attack.what, &name, "what")?;
-        }
-        T::AttacksAndIsntBlocked(attack) => {
-            reads(&["what"])?;
-            narrow_trigger::<SourceAttacker>(&attack.what, &name, "what")?;
-        }
-        T::Cast(cast) => {
-            reads(&["who", "what", "notFrom"])?;
-            cast_operands(cast)?;
-        }
-        T::Draws(draw) => {
-            reads(&["who"])?;
-            narrow_trigger::<PlayerSelector>(&draw.who, &name, "who")?;
-        }
-        T::Variant37(_) => reads(&["phase", "whose"])?,
-        T::PutIntoGraveyard(put) => {
-            reads(&["what", "from", "to"])?;
-            if !archived(&put.from).is_string() {
-                return Err(trigger_field(&name, "from"));
-            }
-            object(&put.what)?;
-        }
-        T::Enters(enters) => {
-            reads(&["what"])?;
-            object(&enters.what)?;
-        }
-        T::Dies(dies) => {
-            reads(&["what"])?;
-            object(&dies.what)?;
-        }
-        T::Variant25(tapped) if tapped.trigger == ast::TriggerVariant25Trigger::BecomesTapped => {
-            reads(&["what"])?;
-            object(&tapped.what)?;
-        }
-        T::Variant33(face_up) if face_up.trigger == ast::TriggerVariant33Trigger::TurnedFaceUp => {
-            reads(&["what"])?;
-            object(&face_up.what)?;
-        }
-        T::AnyOf(_) => reads(&["events"])?,
-        _ => return Err(trigger_field(&name, "unlowered")),
-    }
-    Ok(())
-}
-
-/// The object a reviewed `enters` trigger names.
-pub(crate) fn enters(trigger: &ast::Trigger) -> Option<TriggerObject> {
-    match trigger {
-        ast::Trigger::Enters(enters) if reviewed_trigger(trigger).is_ok() => {
-            narrow_trigger(&enters.what, "enters", "what").ok()
-        }
-        _ => None,
-    }
-}
-
-/// The object a reviewed `dies` trigger names.
-pub(crate) fn dies(trigger: &ast::Trigger) -> Option<TriggerObject> {
-    match trigger {
-        ast::Trigger::Dies(dies) if reviewed_trigger(trigger).is_ok() => {
-            narrow_trigger(&dies.what, "dies", "what").ok()
-        }
-        _ => None,
-    }
-}
-
 /// The caster, cast object and excluded origin a `cast` trigger prints.
-fn cast_operands(
+pub(crate) fn cast_operands(
     cast: &ast::TriggerCast,
 ) -> Result<(PlayerSelector, SourceTypeFilter, Option<serde_json::Value>), Failure> {
     Ok((
@@ -326,15 +195,6 @@ pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
     }
 }
 
-/// [`trigger_scope`] for a trigger whose condition names the source apart
-/// from its event object, when that clause is attached after the effects
-/// lower ("a spell that targets this creature", CR 115.1, 601.2c).
-pub(crate) fn trigger_scope_naming_source(condition: &TriggerCondition, names: bool) -> Scope {
-    let mut scope = trigger_scope(condition);
-    scope.source_named |= names && !scope.event_is_source;
-    scope
-}
-
 pub(crate) fn trigger_player_binding(condition: &TriggerCondition) -> PlayerBinding {
     if let Some(role) = kir::event_player_role(condition) {
         PlayerBinding::EventPlayer(role, condition.pattern().object_role())
@@ -351,56 +211,17 @@ pub(crate) fn trigger_player_binding(condition: &TriggerCondition) -> PlayerBind
     }
 }
 
-pub(crate) fn lower_trigger(
-    trigger: &ast::Trigger,
+/// CR 603.2, 608.2: the typed effects of a triggered ability, lowered once
+/// against its event: a trigger quantity ("that much") only as a standalone
+/// draw, every damage source bound to the invocation, then an audited
+/// kernel procedure or the shared effect lowering.
+pub(crate) fn triggered_effects(
+    condition: &TriggerCondition,
+    intervening: Option<&kir::Intervening>,
     effects: &[Sentence],
-    intervening: Option<&SourceCondition>,
     block: usize,
-    names_source: bool,
-) -> Result<TriggeredAbility, Failure> {
-    reviewed_trigger(trigger)?;
-    if let Some(ability) = land_entry_gain_life::lower(trigger, effects, intervening, block)? {
-        return Ok(ability);
-    }
-    // The archive reference-binding object is diagnostic/nonexecutable. This
-    // Rust semantic binder consumes the complete typed AST instead: "other"
-    // excludes this exact source incarnation (CR 201.5), and the exact disjoint
-    // union [this creature dies OR another creature dies] is every creature
-    // death, once per actual move. It does not bind an unused event pronoun.
-    // ETB checks the resulting battlefield; dies checks the prior battlefield
-    // (CR 603.6a/603.10/700.4). Runtime captures those event/source facts.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-    let creature_dies = match trigger {
-        ast::Trigger::Dies(_) => {
-            dies(trigger)
-                .as_ref()
-                .and_then(creature_death)
-                .map(|(mut pred, other)| {
-                    if other {
-                        pred.0.push(Atom::IsNot {
-                            object: Ref::Source,
-                        });
-                    }
-                    pred
-                })
-        }
-        ast::Trigger::AnyOf(any) => match any.events.as_slice() {
-            [first, second]
-                if dies(first).is_some_and(|what| is_source_creature(&what))
-                    && dies(second).is_some() =>
-            {
-                match dies(second).as_ref().and_then(creature_death) {
-                    // This creature or another creature you control: every
-                    // creature you control.
-                    Some((pred, true)) if pred.0.len() == 2 => Some(pred),
-                    Some(_) => return Err(unsupported("trigger", "non-disjoint dies union")),
-                    None => None,
-                }
-            }
-            _ => None,
-        },
-        _ => None,
-    };
+    program: &mut SpellProgram,
+) -> Result<(), Failure> {
     fn draws_quantity(step: &ast::Effect) -> bool {
         match step {
             ast::Effect::Draw(draw) => matches!(draw.amount.as_ref(), ast::Amount::ThatMuch(_)),
@@ -425,159 +246,14 @@ pub(crate) fn lower_trigger(
             "damage quantity requires a standalone draw sentence",
         ));
     }
-    let you = || PlayerExpr::you(Context::Triggered);
-    let creature = || {
-        Pred(vec![Atom::Type {
-            kind: CardKind::Creature,
-        }])
-    };
-    use ast::Trigger as T;
-    let name = trigger.name();
-    let to = |damage: &ast::TriggerDealsDamage| damage.to.as_deref().map(archived);
-    let pattern = match trigger {
-        T::DealsDamage(damage)
-            if damage.combat == Some(true)
-                && damage.grouping.is_none()
-                && to(damage) == Some(serde_json::json!("any")) =>
-        {
-            EventPattern::DealsDamage {
-                source: lower_damage_subject(&narrow_trigger(&damage.what, &name, "what")?)?,
-                combat: true,
-                recipient: PlayerExpr::EachPlayer,
-            }
-        }
-        T::DealsDamage(damage)
-            if damage.combat.is_none()
-                && damage.grouping.is_none()
-                && to(damage) == Some(serde_json::json!({"player":"an-opponent"})) =>
-        {
-            EventPattern::DealsDamage {
-                source: lower_damage_subject(&narrow_trigger(&damage.what, &name, "what")?)?,
-                combat: false,
-                recipient: PlayerExpr::EachOpponent,
-            }
-        }
-        T::Attacks(attack) => EventPattern::Attacks {
-            attacker: lower_attack_subject(&narrow_trigger(&attack.what, &name, "what")?)?,
-        },
-        T::Cast(cast) => cast_trigger(cast)?,
-        T::AttacksAndIsntBlocked(attack) => EventPattern::AttacksUnblocked {
-            attacker: lower_attack_subject(&narrow_trigger(&attack.what, &name, "what")?)?,
-        },
-        T::Draws(draw) => {
-            let who: PlayerSelector = narrow_trigger(&draw.who, &name, "who")?;
-            let player = match (who.player.as_str(), &who.selection_id, &who.of) {
-                ("you", None, None) => you(),
-                ("an-opponent", None, None) => PlayerExpr::EachOpponent,
-                ("a-player", None, None) => PlayerExpr::EachPlayer,
-                _ => return Err(unsupported("trigger.who", "unsupported drawing player")),
-            };
-            EventPattern::Draws { player, nth: None }
-        }
-        T::Variant37(phase) => {
-            let step = match archived(&phase.phase).as_str() {
-                Some("upkeep") => BeginningStep::Upkeep,
-                Some("draw-step") => BeginningStep::Draw,
-                Some("end-step") => BeginningStep::End,
-                // CR 507.1, 511.1: the beginning and end of combat steps.
-                Some("combat") => BeginningStep::BeginningOfCombat,
-                Some("end-of-combat") => BeginningStep::EndOfCombat,
-                // CR 505.1a: the main phase before combat, and the one after
-                // the turn's only combat phase.
-                Some("precombat-main") => BeginningStep::PrecombatMain,
-                Some("postcombat-main" | "second-main") => BeginningStep::PostcombatMain,
-                _ => {
-                    return Err(unsupported(
-                        "abilities.trigger.phase",
-                        "unsupported beginning step",
-                    ));
-                }
-            };
-            let active = match archived(&phase.whose).as_str() {
-                Some("your") => you(),
-                Some("each-player") => PlayerExpr::EachPlayer,
-                Some("each-opponent") => PlayerExpr::EachOpponent,
-                _ => {
-                    return Err(unsupported(
-                        "abilities.trigger.whose",
-                        "unsupported turn relation",
-                    ));
-                }
-            };
-            EventPattern::StepBegins { step, active }
-        }
-        T::Dies(_)
-            if matches!(dies(trigger), Some(TriggerObject::Filter { filter, count })
-                if fixed_one(&count) && filter.properties.is_none() && filter.types == ["creature"]
-                    && filter.control.as_deref() == Some("opponent") && !filter.other
-                    && !filter.non_token && filter.non_subtypes.is_empty()) =>
-        {
-            EventPattern::opponent_creature_dies()
-        }
-        _ if creature_dies.is_some() => EventPattern::Dies {
-            object: creature_dies.clone().unwrap_or_default(),
-        },
-        T::Enters(_) if matches!(enters(trigger), Some(TriggerObject::This { noun }) if noun == "enchantment") => {
-            EventPattern::self_enters()
-        }
-        T::Dies(_) if dies(trigger).is_some_and(|what| is_source_creature(&what)) => {
-            EventPattern::self_dies()
-        }
-        T::Enters(_) if enters(trigger).is_some_and(|what| is_source_creature(&what)) => {
-            EventPattern::self_enters()
-        }
-        T::Enters(_) if enters(trigger).is_some_and(|what| is_other_creature(&what)) => {
-            EventPattern::other_creature_enters()
-        }
-        // CR 700.4: this creature or another creature dying is every
-        // creature dying, once per actual move.
-        T::AnyOf(any)
-            if any.events.len() == 2
-                && any
-                    .events
-                    .iter()
-                    .filter(|event| dies(event).is_some_and(|what| is_source_creature(&what)))
-                    .count()
-                    == 1
-                && any
-                    .events
-                    .iter()
-                    .filter(|event| dies(event).is_some_and(|what| is_other_creature(&what)))
-                    .count()
-                    == 1 =>
-        {
-            EventPattern::Dies { object: creature() }
-        }
-        _ => {
-            return Err(unsupported(
-                "abilities.trigger",
-                "unsupported complete event/source/other/alternative trigger binding",
-            ));
-        }
-    };
-    let mut condition = TriggerCondition::on(pattern);
-    validate_trigger_damage_sources(&condition, effects)?;
-    let pattern = condition.pattern().clone();
-    let mut program = SpellProgram {
-        optional_additional_costs: vec![],
-        additional_sacrifice: None,
-        timing: SpellTiming::Instant,
-        resolution: SpellResolution::Instructions,
-        functioning_zone: FunctioningZone::Stack,
-        optional_target: false,
-        variable_target_count: None,
-        targets: vec![],
-        instructions: vec![],
-    };
-    if let Some(instruction) = source_dies_nonland_destroy::instruction(
-        &condition,
-        effects,
-        intervening,
-        source_block(block)?,
-    ) {
+    validate_trigger_damage_sources(condition, effects)?;
+    let block_id = source_block(block)?;
+    if let Some(instruction) =
+        source_dies_nonland_destroy::instruction(condition, effects, intervening, block_id)
+    {
         program.instructions.push(instruction);
-    } else if pattern == EventPattern::self_enters()
-        && matches!(intervening, Some(SourceCondition::WasCast { .. }))
+    } else if *condition.pattern() == EventPattern::self_enters()
+        && intervening == Some(&kir::Intervening::SourceCastByController)
         && let [
             Sentence {
                 bindings,
@@ -598,98 +274,21 @@ pub(crate) fn lower_trigger(
             .instructions
             .push(Instruction::untap_lands_you_control(
                 kir::Context::Triggered,
-                source_block(block)?,
+                block_id,
             ));
-    } else if let Some(instruction) = controller_library::lower_cast_opponent_damage(
-        &condition,
-        effects,
-        source_block(block)?,
-        &mut program,
-    )? {
+    } else if let Some(instruction) =
+        controller_library::lower_cast_opponent_damage(condition, effects, block_id, program)?
+    {
         program.instructions.push(instruction);
     } else {
         append_spell_effects(
-            &mut program,
+            program,
             effects,
             block,
             &mut BTreeMap::new(),
-            trigger_scope_naming_source(&condition, names_source),
+            trigger_scope(condition),
             Context::Triggered,
         )?;
     }
-    let intervening_if = intervening_condition(Some(trigger), &pattern, intervening)?;
-    condition = TriggerCondition::Event {
-        pattern,
-        intervening_if: intervening_if.map(|i| i.condition()),
-        once_each_turn: false,
-        your_turn: false,
-    };
-    Ok(TriggeredAbility {
-        modal: None,
-        functioning_zone: FunctioningZone::Battlefield,
-        condition,
-        program,
-    })
-}
-
-/// CR 603.4: the reviewed intervening "if" clauses, each against the events
-/// it was reviewed for. `trigger` is the typed trigger when one decoded.
-pub(crate) fn intervening_condition(
-    trigger: Option<&ast::Trigger>,
-    pattern: &EventPattern,
-    intervening: Option<&SourceCondition>,
-) -> Result<Option<kir::Intervening>, Failure> {
-    Ok(match intervening {
-        None => None,
-        Some(SourceCondition::WasCast { what, by })
-            if *pattern == EventPattern::self_enters()
-                && *what == serde_json::json!({"ref":"it"})
-                && by.player == "you"
-                && by.of.is_none()
-                && by.selection_id.is_none() =>
-        {
-            Some(kir::Intervening::SourceCastByController)
-        }
-        Some(SourceCondition::Control {
-            who,
-            what: TriggerObject::Filter { filter, count },
-        }) if matches!(trigger.and_then(enters), Some(TriggerObject::This { noun }) if noun == "enchantment")
-            && who.player == "you" =>
-        {
-            Some(kir::Intervening::ControllerHasCreatureWithPower {
-                minimum_power: power_entry_draw::minimum_power(filter, count)?,
-            })
-        }
-        Some(SourceCondition::CardsInHand { who, comparison })
-            if (*pattern == EventPattern::self_dies()
-                || matches!(pattern, EventPattern::StepBegins { .. }))
-                && who.player == "you"
-                && who.selection_id.is_none()
-                && who.of.is_none()
-                && comparison.op == "eq"
-                && comparison.value.amount == "fixed"
-                && comparison.value.value == 0 =>
-        {
-            Some(kir::Intervening::ControllerHandEmpty)
-        }
-        Some(SourceCondition::Status {
-            what: TriggerObject::This { noun },
-            status,
-        }) if matches!(pattern, EventPattern::StepBegins { .. })
-            && matches!(
-                noun.as_str(),
-                "artifact" | "creature" | "enchantment" | "permanent"
-            ) =>
-        {
-            Some(kir::Intervening::SourceTapped {
-                tapped: *status == TapStatus::Tapped,
-            })
-        }
-        _ => {
-            return Err(unsupported(
-                "abilities.condition",
-                "unsupported complete intervening-if condition",
-            ));
-        }
-    })
+    Ok(())
 }

@@ -315,17 +315,13 @@ impl EventPattern {
             object: Pred::lands_you_control(Context::Triggered),
         }
     }
-    /// "When this creature dies" (CR 700.4).
+    /// "When this creature dies" (CR 700.4): this object is put into a
+    /// graveyard from the battlefield. CR 700.7: "this [something]" names
+    /// that object even when it no longer has the named quality, so the
+    /// event reads the source's identity, not its card type.
     pub fn self_dies() -> Self {
         Self::Dies {
-            object: Pred(vec![
-                Atom::Is {
-                    object: Ref::Source,
-                },
-                Atom::Type {
-                    kind: CardKind::Creature,
-                },
-            ]),
+            object: Pred::source(),
         }
     }
     /// "Whenever a creature an opponent controls dies" (CR 700.4, 102.3).
