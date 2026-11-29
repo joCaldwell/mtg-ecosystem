@@ -30,7 +30,6 @@ use super::*;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition as Position;
 use kir::LookSelection;
-use serde_json::json;
 
 fn reject(detail: &str) -> Failure {
     step("look-at", detail)
@@ -49,16 +48,7 @@ fn count(amount: &ast::Amount) -> Result<u32, Failure> {
 
 /// The controller's own zone, at `position` when one is printed.
 fn own(zone: &ast::ZoneRef, kind: ast::Zone, at: Option<Position>) -> bool {
-    let ast::ZoneRef {
-        zone,
-        position,
-        depth: None,
-        owner,
-    } = zone
-    else {
-        return false;
-    };
-    *zone == kind && *position == at && owner.as_deref() == Some(&Owner::Your)
+    library::zone_is(zone, kind, Some(&Owner::Your), at)
 }
 
 /// CR 401.2, 701.20e: you look at your own library's fixed prefix.
@@ -216,7 +206,7 @@ fn revealed(reveal: &ast::Effect, movement: &ast::Effect) -> Result<LookSelectio
     let selected = match into_hand(movement) {
         Some(ast::ObjectRef::It(_)) if maximum == 1 => true,
         Some(ast::ObjectRef::That(that)) if maximum == 1 => {
-            ast_is(that.as_ref(), json!({"filter":{"cls":"card"}}))
+            that.plural.is_none() && card_result::bare_card_filter(&that.filter)
         }
         Some(ast::ObjectRef::Them(_)) => maximum > 1,
         _ => false,
