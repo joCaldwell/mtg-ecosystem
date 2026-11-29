@@ -16,6 +16,7 @@
 //! CR 102.1, 109.5, 113.7a, 201.5, 601.2c, 603.2, 608.2c, 608.2h, 700.2 (pinned 2026-09-25).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+mod step_producers;
 mod vocabulary;
 use serde_json::Value;
 pub(crate) use vocabulary::{
@@ -91,6 +92,10 @@ fn local_creature_type_choice(site: &Site<'_>, result: &vocabulary::ResolvedRefS
 /// CR 608.2c/d, 701.20e: the shared step lowering proves the whole private
 /// inspection block, so its effect references need no table row.
 fn certified_inspection(ability: &ast::Ability) -> bool {
+    root_sentences(ability).is_some_and(crate::rules::look::certifies_inspection)
+}
+
+fn root_sentences(ability: &ast::Ability) -> Option<&[ast::Sentence]> {
     let effects = match ability {
         ast::Ability::Activated(block) => &block.effects,
         ast::Ability::Loyalty(block) => &block.effects,
@@ -98,9 +103,9 @@ fn certified_inspection(ability: &ast::Ability) -> bool {
         ast::Ability::Spell(block) => &block.effects,
         ast::Ability::Chapter(block) => &block.effects,
         ast::Ability::Visit(block) => &block.effects,
-        _ => return false,
+        _ => return None,
     };
-    crate::rules::look::certifies_inspection(effects)
+    Some(effects)
 }
 
 impl Resolution {
@@ -174,6 +179,7 @@ impl Resolution {
                 let site = Site {
                     kind,
                     ability,
+                    typed_ability,
                     block,
                     path,
                     scope,
@@ -828,6 +834,7 @@ enum Role<'a> {
 struct Site<'a> {
     kind: BlockKind,
     ability: &'a Value,
+    typed_ability: Option<&'a ast::Ability>,
     block: &'a BlockResolution,
     path: &'a str,
     scope: Option<&'a str>,
@@ -1241,7 +1248,9 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
                 && word_row(word, at, |at| {
                     at.effects_operand()
                         && (local_movement_result(at.ability, at.path, s)
-                            || step_producer(at.block, at.ability, at.path, s))
+                            || at.typed_ability.is_some_and(|ability| {
+                                step_producers::proves_link(at.block, ability, at.path, s)
+                            }))
                 })
         }
         Some(ResolvedRef::BoundVar(v)) => word_row(word, at, |at| {
@@ -1622,105 +1631,6 @@ fn collect_operands(value: &Value, path: String, out: &mut Vec<String>) {
         }
         _ => {}
     }
-}
-
-/// CR 608.2c: the step result a pronoun names is the one the shared lowerer
-/// binds it to. A selection is the found card of the nearest earlier search
-/// (`<step>/for`), objects are the nearest earlier look; a remainder is the
-/// rest of the consumer's own simultaneous member pool after an earlier
-/// sibling. Any other producer or role is not one the lowerer reads.
-fn step_producer(
-    block: &BlockResolution,
-    ability: &Value,
-    consumer: &str,
-    result: &vocabulary::ResolvedRefStepResult,
-) -> bool {
-    let order: Vec<&str> = block
-        .steps
-        .iter()
-        .map(|entry| match entry {
-            StepEntry::Event(e) => e.path.as_str(),
-            StepEntry::Scope(s) => s.path.as_str(),
-        })
-        .collect();
-    // The consumer's own step: the longest step path enclosing the operand.
-    let Some(own) = order
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| consumer.starts_with(&format!("{p}/")))
-        .max_by_key(|(_, p)| p.len())
-        .map(|(i, _)| i)
-    else {
-        return false;
-    };
-    let effect = |i: usize| ability.pointer(order[i]).and_then(|s| s["effect"].as_str());
-    let (step, wanted) = match result.role.as_str() {
-        "selection" => match result.step.strip_suffix("/for") {
-            Some(step) => (step, "search"),
-            None => return false,
-        },
-        // The cards a search found are its objects too (CR 701.23a).
-        "objects"
-            if ability
-                .pointer(&result.step)
-                .is_some_and(|s| s["effect"] == "search") =>
-        {
-            (result.step.as_str(), "search")
-        }
-        // CR 701.20a: the cards a public library-prefix reveal shows.
-        "objects"
-            if ability.pointer(&result.step).is_some_and(|s| {
-                s["effect"] == "reveal" && s["what"]["ref"] == "library-cards"
-            }) =>
-        {
-            (result.step.as_str(), "reveal")
-        }
-        "objects" => (result.step.as_str(), "look-at"),
-        "remainder" => {
-            // CR 608.2c: the rest of a revealed prefix after an earlier
-            // sentence's selection from among it ("You may put a land card
-            // from among them into your hand. Put the rest ...").
-            let revealed = |p: &str| {
-                ability
-                    .pointer(p)
-                    .is_some_and(|s| s["effect"] == "reveal" && s["what"]["ref"] == "library-cards")
-            };
-            let selects_from_among = |p: &str| {
-                ability
-                    .pointer(&format!("{p}/what/filter/fromAmong/ref"))
-                    .is_some_and(|r| r == "them")
-            };
-            // The selection must come after the latest reveal and before
-            // this step, so "the rest" is the rest of that prefix.
-            let reveal = order[..own].iter().rposition(|p| revealed(p));
-            if result.step == order[own]
-                && reveal.is_some_and(|r| order[r + 1..own].iter().any(|p| selects_from_among(p)))
-            {
-                return true;
-            }
-            // The rest of a pool another member of the same simultaneous step
-            // took from first ("one of them ... and the rest").
-            let Some(parent) = order[own].rfind("/steps/").map(|i| &order[own][..i]) else {
-                return false;
-            };
-            let simultaneous =
-                ability.pointer(parent).and_then(|s| s["effect"].as_str()) == Some("simultaneous");
-            let earlier_pool = order[..own].iter().any(|p| {
-                p.strip_prefix(parent)
-                    .and_then(|rest| rest.strip_prefix("/steps/"))
-                    .is_some_and(|rest| !rest.contains('/'))
-                    && ability.pointer(&format!("{p}/what/ref")) == Some(&Value::from("from-pool"))
-            });
-            return result.step == order[own] && simultaneous && earlier_pool;
-        }
-        _ => return false,
-    };
-    let Some(producer) = order.iter().position(|p| *p == step) else {
-        return false;
-    };
-    producer < own
-        && effect(producer) == Some(wanted)
-        && (producer + 1..own).all(|i| effect(i) != Some(wanted))
 }
 
 #[cfg(test)]
