@@ -929,7 +929,7 @@ fn compose(
     let mut card = ingest::read_card(archive, record)?;
     // Select the whole-card authority before decoding any resolution verdict,
     // projection or segment. A compound ability keeps its existing authority.
-    if let Some(claim) = source_authority::select(archive, &card)? {
+    if let Some(claim) = source_authority::select(&card)? {
         return source_authority::compose(archive, &mut card, claim, evidence);
     }
     let mut searches = source_search::discover(archive, &card, evidence)?;
@@ -977,7 +977,7 @@ fn compose(
     }
     // Rust accounts for every reference; a card it cannot account for is
     // rejected at the shape it declined.
-    let mut resolution = source_authority::account(archive, &card)?;
+    let mut resolution = source_authority::account(&card)?;
     resolution.source_blocks(searches.keys().copied());
     if resolution.face_count() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));

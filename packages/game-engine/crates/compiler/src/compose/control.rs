@@ -531,7 +531,7 @@ impl Site<'_> {
         }
         let who = format!("{path}/condition/who");
         let implicit = format!("{path}/condition/cost/0/payer");
-        // R4 certifies this payer as an evaluated selection of the
+        // The printed payer is an evaluated selection of the
         // controller of a separately bound target. Keep both references
         // tied to the counter's own target (CR 118.12a, 608.2h).
         if let Node::Do(Verb::Counter {

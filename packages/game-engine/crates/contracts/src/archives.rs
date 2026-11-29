@@ -6,7 +6,6 @@ use std::sync::LazyLock;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ArchiveCut {
-    R4,
     R5,
     R6,
     /// R6 rows and header without the four retired binder fields; D0 pins
@@ -107,7 +106,7 @@ fn validate_registry(archives: Vec<AcceptedArchive>) -> Result<Vec<AcceptedArchi
                     ]
                     .into_iter()
                     .all(|hash| crate::bulk_catalog::is_sha256(hash)) => {}
-            (ArchiveCut::R4 | ArchiveCut::R5, false, None) => {}
+            (ArchiveCut::R5, false, None) => {}
             _ => return Err("invalid archive cut registration".into()),
         }
         for h in [
@@ -174,7 +173,7 @@ fn validate_header(
         return Err("accepted archive metadata mismatch".into());
     }
     match a.cut {
-        ArchiveCut::R4 | ArchiveCut::R5
+        ArchiveCut::R5
             if m["schemaVersion"] == 4 && m["parser"]["revision"] == a.parser_revision =>
         {
             Ok(())

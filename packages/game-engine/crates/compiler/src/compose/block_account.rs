@@ -91,13 +91,7 @@ use std::sync::LazyLock;
 
 /// The account Rust proves for `card`, or the located shape it declines,
 /// which rejects the card.
-pub(super) fn account(
-    archive: &AcceptedArchive,
-    card: &CardSource,
-) -> Result<resolution::Resolution, Failure> {
-    let (ArchiveCut::R5 | ArchiveCut::R6 | ArchiveCut::R7) = archive.cut else {
-        return Err(unsupported("account", "account:archive-cut"));
-    };
+pub(super) fn account(card: &CardSource) -> Result<resolution::Resolution, Failure> {
     let mut faces = Vec::with_capacity(card.faces.len());
     for (index, (source, face)) in card.faces.iter().enumerate() {
         let blocks = match face_account(source, face)? {

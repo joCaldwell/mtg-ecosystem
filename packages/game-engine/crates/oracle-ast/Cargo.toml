@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# The parser's archived AST and R4 resolution as typed Rust, generated from
+# The parser's archived AST and printed evidence as typed Rust, generated from
 # packages/oracle-parser by scripts/generate-rust-ast.ts. A leaf crate, so
 # compiler edits never recompile the generated serde code.
 [dependencies]

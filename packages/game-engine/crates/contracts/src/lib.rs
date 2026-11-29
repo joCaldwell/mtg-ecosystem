@@ -2263,7 +2263,7 @@ impl Definition {
 
     pub fn validate(&self) -> Result<(), String> {
         if !self.composed {
-            return Err("definition requires complete Archive R4 composition".into());
+            return Err("definition requires complete composition".into());
         }
         if let Some(hash) = &self.provenance.printed_sha256
             && (!bulk_catalog::is_sha256(hash)

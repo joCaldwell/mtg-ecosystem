@@ -20,7 +20,7 @@ pub(crate) struct Record {
     pub(crate) status: String,
     pub(crate) faces: Vec<Face>,
     pub(crate) ast_sha256: Option<String>,
-    /// The retired binder's fields on R4 to R6 rows. Rust proves its own
+    /// The retired binder's fields on R5 and R6 rows. Rust proves its own
     /// account from the printed card and never reads or checks them.
     #[serde(default, rename = "binding")]
     _binding: serde::de::IgnoredAny,
@@ -184,7 +184,7 @@ impl CardSource {
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(crate) fn read_card(archive: &AcceptedArchive, record: &str) -> Result<CardSource, Failure> {
     let r: Record = match archive.cut {
-        ArchiveCut::R4 | ArchiveCut::R5 => decode(record, "record")?,
+        ArchiveCut::R5 => decode(record, "record")?,
         ArchiveCut::R6 | ArchiveCut::R7 => {
             r6::RecordR6::read(record, archive.cut)?.into_legacy()?
         }
