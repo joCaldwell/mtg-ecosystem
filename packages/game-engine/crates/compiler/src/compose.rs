@@ -105,7 +105,7 @@ enum Block {
     Keywords {
         #[serde(rename = "abilityWord")]
         ability_word: Option<String>,
-        keywords: Vec<SourceKeyword>,
+        keywords: Vec<ast::KeywordInstance>,
     },
     Static {
         #[serde(rename = "abilityWord")]
@@ -989,35 +989,18 @@ fn compose_face(
                 None
             };
             let lowering = bound.as_deref().unwrap_or(raw.get());
-            // CR 702.21a: ward instances lower from the typed AST; the
-            // keyword mirror reads the block's other keywords.
-            let ward = keywords::split_ward(lowering)?;
-            let ward_names: Vec<Option<String>> = match &ward {
-                Some(_) => serde_json::from_str::<serde_json::Value>(lowering)
-                    .ok()
-                    .and_then(|b| b["keywords"].as_array().cloned())
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|k| {
-                        let name = k["keyword"].as_str().unwrap_or_default();
-                        (name != "ward").then(|| name.replace('-', " "))
-                    })
-                    .collect(),
-                None => vec![],
-            };
-            let (lowering, wards) = match &ward {
-                Some((rest, wards)) => (rest.as_str(), wards.as_slice()),
-                None => (lowering, [].as_slice()),
-            };
-            let ability: Block = if !wards.is_empty() && ward_names.iter().all(Option::is_none) {
-                Block::Keywords {
-                    ability_word: None,
-                    keywords: vec![],
+            let mut ability: Block = serde_json::from_str(lowering)
+                .map_err(|e| unsupported("compose.block", e.to_string()))?;
+            // CR 702.21a: ward instances lower whole from the typed AST; every
+            // other keyword instance is admitted by name before a row reads it.
+            if let Block::Keywords {
+                keywords: listed, ..
+            } = &mut ability
+            {
+                for keyword in listed.iter_mut().filter(|k| k.keyword != "ward") {
+                    keywords::admit(keyword)?;
                 }
-            } else {
-                serde_json::from_str(lowering)
-                    .map_err(|e| unsupported("compose.block", e.to_string()))?
-            };
+            }
             numbers_printed(line, raw.get())?;
             let (activated, triggered) = (definition.activated.len(), definition.triggered.len());
             // A spell's printed blocks share one program; each announces its own
@@ -1026,8 +1009,15 @@ fn compose_face(
             match ability {
                 Block::Keywords {
                     ability_word: word,
-                    keywords,
+                    keywords: listed,
                 } => {
+                    // Every keyword of the block in order, `None` for ward.
+                    let names: Vec<Option<String>> = listed
+                        .iter()
+                        .map(|k| (k.keyword != "ward").then(|| k.keyword.replace('-', " ")))
+                        .collect();
+                    let (wards, keywords): (Vec<_>, Vec<_>) =
+                        listed.into_iter().partition(|k| k.keyword == "ward");
                     ability_word(&word, &result.lines[block].text)?;
                     let text = &result.lines[block].text;
                     // CR 702.116a, 702.141a: the whole keyword needs a
@@ -1055,8 +1045,8 @@ fn compose_face(
                                         card.kind, &keywords,
                                     )?);
                             }
-                            keywords::ward_printed(&ward_names, wards, text)?;
-                            for ward in wards {
+                            keywords::ward_printed(&names, &wards, text)?;
+                            for ward in &wards {
                                 definition
                                     .triggered
                                     .push(keywords::ward(&card, ward, label)?);
@@ -1077,7 +1067,7 @@ fn compose_face(
                             if text != expected
                                 || one.cost.is_some()
                                 || one.filter.is_some()
-                                || one.protection_from.is_some()
+                                || one.from.is_some()
                                 || one.amount.is_some()
                             {
                                 return Err(unsupported(
@@ -1266,7 +1256,7 @@ fn compose_face(
                                 .cloned()
                                 .partition(|k| k.keyword == "changeling");
                             if changeling.len() != 1
-                                || changeling[0] != keywords::changeling()
+                                || !keywords::bare(&changeling[0])
                                 || kind != CardKind::Creature
                             {
                                 return Err(unsupported("keyword", "keyword:changeling:source"));
@@ -1836,7 +1826,7 @@ fn compose_face(
     // Checked once every block lowered, so a block that fails keeps its own
     // first blocker.
     let lines: Vec<String> = result.lines.iter().map(|l| l.text.clone()).collect();
-    keywords::triggered_instances_printed(&lines, &printed)?;
+    keywords::triggered_instances_printed(&lines, &typed_blocks)?;
     assemble::stars_defined(&definition.static_abilities, &stars)?;
     Ok(assemble::finish(definition, labels))
 }

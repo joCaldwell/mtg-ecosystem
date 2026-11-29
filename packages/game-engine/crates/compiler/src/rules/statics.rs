@@ -1458,7 +1458,7 @@ fn graveyard_zone(zone: &ast::ZoneRef) -> Result<ZoneExpr, Failure> {
     }
 }
 
-fn keyword(grant: &ast::GainedAbility, raw: &serde_json::Value) -> Result<KeywordAbility, Failure> {
+fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {
     let ast::GainedAbility::Keyword(g) = grant else {
         return Err(gap(&format!("modifier:grant:{}", variant(grant))));
     };
@@ -1499,7 +1499,9 @@ fn keyword(grant: &ast::GainedAbility, raw: &serde_json::Value) -> Result<Keywor
         return Err(gap("modifier:parameterized-keyword"));
     }
     if keyword == "landwalk" {
-        return crate::compose::keywords::basic_landwalk(&raw["keyword"]["filter"])
+        return filter
+            .as_deref()
+            .and_then(crate::compose::keywords::basic_landwalk)
             .ok_or_else(|| gap("modifier:landwalk:quality"));
     }
     KeywordAbility::deserialize(
@@ -1598,7 +1600,7 @@ fn modify(
                                 QuotedAbility::Mana(ability) => mana.push(ability),
                             }
                         }
-                        other => keywords.push(keyword(other, raw_grant)?),
+                        other => keywords.push(keyword(other)?),
                     }
                 }
                 if !mana.is_empty() {
@@ -1707,21 +1709,13 @@ fn modify(
                     R::AllOther(_) => Change::RemoveAllAbilities {
                         except_own_grants: true,
                     },
-                    R::Listed(listed) => {
-                        let raw_listed: Vec<_> =
-                            raw_items(&raw_modifier["removal"], "abilities").collect();
-                        if raw_listed.len() != listed.abilities.len() {
-                            return Err(gap("modifier:raw-shape"));
-                        }
-                        Change::RemoveKeywords {
-                            keywords: listed
-                                .abilities
-                                .iter()
-                                .zip(raw_listed)
-                                .map(|(a, raw)| keyword(a, raw))
-                                .collect::<Result<_, _>>()?,
-                        }
-                    }
+                    R::Listed(listed) => Change::RemoveKeywords {
+                        keywords: listed
+                            .abilities
+                            .iter()
+                            .map(keyword)
+                            .collect::<Result<_, _>>()?,
+                    },
                     R::ThisAbility(_) => return Err(gap("modifier:lose-abilities:this-ability")),
                     R::Choice(_) => return Err(gap("modifier:lose-abilities:choice")),
                 }

@@ -302,8 +302,13 @@ fn mentors_event_rejects_by_name() {
 
 #[test]
 fn keyword_rows_reject_parameters_and_unknown_keywords() {
-    let keywords =
-        |raw: serde_json::Value| -> Vec<SourceKeyword> { serde_json::from_value(raw).unwrap() };
+    let keywords = |raw: serde_json::Value| -> Vec<ast::KeywordInstance> {
+        let mut listed: Vec<ast::KeywordInstance> = serde_json::from_value(raw).unwrap();
+        for keyword in &mut listed {
+            keywords::admit(keyword).unwrap();
+        }
+        listed
+    };
     let creature = CardKind::Creature;
     assert_eq!(
         keywords::lower(
@@ -1835,7 +1840,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
         );
         let direct = keywords::triggered_instances_printed(
             &[line.to_owned()],
-            &json!([{"kind": "keywords", "keywords": [{"keyword": "protection"}]}]),
+            &abilities(json!([{"kind": "keywords", "keywords": [{"keyword": "protection"}]}])),
         )
         .unwrap_err();
         assert_eq!(
@@ -1887,7 +1892,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
         );
         let direct = keywords::triggered_instances_printed(
             &[line.to_owned()],
-            &json!([{"kind": "keywords", "keywords": [{"keyword": "protection"}]}]),
+            &abilities(json!([{"kind": "keywords", "keywords": [{"keyword": "protection"}]}])),
         )
         .unwrap_err();
         assert_eq!(
@@ -2011,7 +2016,7 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
     ] {
         let failure = keywords::triggered_instances_printed(
             &[prose.to_owned()],
-            &json!([{"kind": "static", "effect": {"effect": "continuous"}}]),
+            &abilities(json!([{"kind": "keywords", "keywords": [{"keyword": "flying"}]}])),
         )
         .unwrap_err();
         assert_eq!(
@@ -2022,20 +2027,63 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
 
     // "This creature" keywords need a creature card; "this permanent"
     // keywords any permanent card.
-    let keyword =
-        |raw: serde_json::Value| -> SourceKeyword { serde_json::from_value(raw).unwrap() };
+    let keyword = |raw: serde_json::Value| -> ast::KeywordInstance {
+        let mut keyword = serde_json::from_value(raw).unwrap();
+        keywords::admit(&mut keyword).unwrap();
+        keyword
+    };
     let prowess = keyword(json!({"keyword":"prowess"}));
     let afterlife = keyword(json!({"keyword":"afterlife","amount":1}));
     let soulshift = keyword(json!({"keyword":"soulshift","amount":2}));
     assert!(keywords::triggered(&card(CardKind::Artifact), &prowess, 0).is_err());
     assert!(keywords::triggered(&card(CardKind::Artifact), &afterlife, 0).is_ok());
     assert!(keywords::triggered(&card(CardKind::Instant), &soulshift, 0).is_err());
-    for missing in [
-        json!({"keyword":"bushido"}),
-        json!({"keyword":"afterlife","amount":0}),
+}
+
+fn abilities(raw: serde_json::Value) -> Vec<ast::Ability> {
+    serde_json::from_value(raw).unwrap()
+}
+
+/// A printed keyword instance is admitted only with a known name, exactly
+/// the parameters its row reads, a fixed positive N and color qualities;
+/// anything else rejects by name.
+#[test]
+fn keyword_instances_outside_their_rows_reject_by_name() {
+    for (raw, reason) in [
+        (
+            json!({"keyword":"bushido"}),
+            "keyword:bushido:field:missing_parameter",
+        ),
+        (
+            json!({"keyword":"afterlife","amount":0}),
+            "keyword:afterlife:amount",
+        ),
+        (
+            json!({"keyword":"annihilator","amount":"x"}),
+            "keyword:annihilator:amount",
+        ),
+        (
+            json!({"keyword":"flying","amount":1}),
+            "keyword:flying:field:amount",
+        ),
+        (
+            json!({"keyword":"cycling","cost":[{"cost":"mana","symbols":["2"]}],"filter":{"types":["land"]}}),
+            "keyword:cycling:field:filter",
+        ),
+        (json!({"keyword":"split-second"}), "keyword:split-second"),
+        (
+            json!({"keyword":"protection","from":[{"scope":"everything"}]}),
+            "keyword:protection:quality",
+        ),
     ] {
-        assert!(serde_json::from_value::<SourceKeyword>(missing).is_err());
+        let mut keyword: ast::KeywordInstance = serde_json::from_value(raw.clone()).unwrap();
+        let failure = keywords::admit(&mut keyword).unwrap_err();
+        assert_eq!(failure.reason, reason, "{raw}");
     }
+    let mut strike: ast::KeywordInstance =
+        serde_json::from_value(json!({"keyword":"first-strike"})).unwrap();
+    keywords::admit(&mut strike).unwrap();
+    assert_eq!(strike.keyword, "first strike");
 }
 
 const IGNOBLE_HIERARCH: &str =
