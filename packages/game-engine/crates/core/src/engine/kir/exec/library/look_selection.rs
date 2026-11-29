@@ -9,17 +9,14 @@ impl RulesTxn {
     pub(super) fn look_selection(
         &self,
         frame: &Resolving,
-    ) -> Result<(Amount, LookSelection, u32), String> {
-        let (
-            Verb::LookChooseHand {
-                amount, selection, ..
-            },
-            block,
-        ) = self.library_verb(frame)?
+    ) -> Result<(Amount, LookSelection), String> {
+        let Verb::LookChooseHand {
+            amount, selection, ..
+        } = self.library_verb(frame)?
         else {
             return Err("missing private library selection".into());
         };
-        Ok((amount, selection, block))
+        Ok((amount, selection))
     }
 
     pub(super) fn look_selection_bounds(
@@ -71,9 +68,8 @@ impl RulesTxn {
         player: PlayerId,
         looked: Vec<ObjectId>,
         selected: Vec<ObjectId>,
-        source_block: u32,
     ) -> Result<(), String> {
-        let (_, spec, _) = self.look_selection(&frame)?;
+        let (_, spec) = self.look_selection(&frame)?;
         if !self.valid_look_answer(player, &looked, &selected, &spec) {
             return Err("invalid private library selection answer".into());
         }
@@ -90,7 +86,7 @@ impl RulesTxn {
                     player,
                     objects: selected.clone(),
                 },
-                self.instruction_cause(&frame, source_block)?,
+                self.library_cause(&frame)?,
             )?;
         }
         let bottom = Self::rest(&looked, &selected);
@@ -101,7 +97,6 @@ impl RulesTxn {
                     player,
                     looked,
                     selected,
-                    source_block,
                 },
             };
             Ok(())
@@ -115,7 +110,6 @@ impl RulesTxn {
                     bottom,
                 },
                 vec![],
-                source_block,
             )
         }
     }
@@ -134,14 +128,13 @@ impl RulesTxn {
         player: PlayerId,
         partition: LookPartition,
         choices: Vec<(ObjectId, bool)>,
-        source_block: u32,
     ) -> Result<(), String> {
         if !self.is_live(player) {
             return self
                 .finish_instruction(frame, InstructionOutcome::PlayerActionSkipped { player });
         }
         let (spec, commanders) = self
-            .validate_look_partition(&frame, player, &partition, &choices, source_block)?
+            .validate_look_partition(&frame, player, &partition, &choices)?
             .ok_or("invalid private library partition")?;
         if let Some(&object) = commanders.get(choices.len()) {
             self.rules_mut().frame = Frame::CommanderReturn {
@@ -152,12 +145,11 @@ impl RulesTxn {
                     player,
                     partition,
                     choices,
-                    source_block,
                 },
             };
             return Ok(());
         }
-        self.commit_look_selection(frame, player, partition, &choices, &spec, source_block)
+        self.commit_look_selection(frame, player, partition, &choices, &spec)
     }
 
     fn validate_look_partition(
@@ -166,16 +158,14 @@ impl RulesTxn {
         player: PlayerId,
         partition: &LookPartition,
         choices: &[(ObjectId, bool)],
-        source_block: u32,
     ) -> Result<Option<(LookSelection, Vec<ObjectId>)>, String> {
-        let (amount, spec, block) = self.look_selection(frame)?;
+        let (amount, spec) = self.look_selection(frame)?;
         let LookPartition {
             looked,
             selected,
             bottom,
         } = partition;
-        if block != source_block
-            || self.entry(frame.stack_id)?.controller != player
+        if self.entry(frame.stack_id)?.controller != player
             || self.library_cards_prefix(player, &self.kernel_amount(frame, &amount)?)? != *looked
             || !self.valid_look_answer(player, looked, selected, &spec)
         {
@@ -210,10 +200,9 @@ impl RulesTxn {
         partition: &LookPartition,
         choices: &[(ObjectId, bool)],
         object: ObjectId,
-        source_block: u32,
     ) -> Result<bool, String> {
         Ok(self
-            .validate_look_partition(frame, player, partition, choices, source_block)?
+            .validate_look_partition(frame, player, partition, choices)?
             .is_some_and(|(_, commanders)| commanders.get(choices.len()) == Some(&object)))
     }
 
@@ -224,7 +213,6 @@ impl RulesTxn {
         partition: LookPartition,
         choices: &[(ObjectId, bool)],
         spec: &LookSelection,
-        source_block: u32,
     ) -> Result<(), String> {
         let LookPartition {
             looked,
@@ -261,7 +249,7 @@ impl RulesTxn {
                 },
             });
         }
-        let cause = self.instruction_cause(&frame, source_block)?;
+        let cause = self.library_cause(&frame)?;
         let (actual, journal) = self.with_actual_journal(|txn| {
             let result_at = vec![(children.len() - 1) as u32];
             let (group, path) = if children.len() == 1 {

@@ -216,6 +216,33 @@ def sampled_world_shortcuts(sources):
     return {'count': len(sites), 'sites': sites}
 
 
+def library_continuation_block_copies(sources):
+    """Count duplicate source blocks stored beside the resolving invocation."""
+    owners = (
+        ('actions.rs', 'enum ResolutionChoice', None),
+        ('commander.rs', 'enum CommanderContinuation', {'Search', 'LookHand'}),
+        ('seat_sample.rs', 'struct SearchSample', None),
+    )
+    names = []
+    for file, declaration, library_variants in owners:
+        code = sources.get(f'core/src/engine/{file}', '')
+        start = code.find(declaration)
+        if start < 0:
+            continue
+        contents = body(code, start)
+        owner = declaration.split()[1]
+        if declaration.startswith('struct'):
+            if re.search(r'\bsource_block\s*:', contents):
+                names.append(owner)
+            continue
+        for name, _, offset in variants(contents):
+            if ((library_variants is None or name in library_variants)
+                    and re.match(r'\w+\s*\{', contents[offset:])
+                    and re.search(r'\bsource_block\s*:', body(contents, offset))):
+                names.append(f'{owner}::{name}')
+    return {'count': len(names), 'names': sorted(names)}
+
+
 def guardrails(crates):
     crates = Path(crates)
     sources = {}
@@ -333,6 +360,7 @@ def guardrails(crates):
             'names': sorted(unpermitted_builtins),
         },
         'runtime_bridge_references': runtime_bridge_sites(crates, sources),
+        'library_continuation_block_copies': library_continuation_block_copies(sources),
         'sampled_world_shortcuts': sampled_world_shortcuts(sources),
         'closed_mana_restrictions': {'count': len(mana_restrictions), 'names': sorted(mana_restrictions)},
         'closed_group_node_references': closed_group_sites(sources),

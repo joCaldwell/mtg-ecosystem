@@ -126,16 +126,9 @@ macro_rules! frame_walk {
                     CommanderContinuation::SpellMove {
                         frame,
                         source_block: _,
-                    } | CommanderContinuation::LookHand { frame, .. } => visit($Held::Invocation(frame.stack_id)),
+                    } | CommanderContinuation::LookHand { frame, .. }
+                        | CommanderContinuation::Search { frame, .. } => visit($Held::Invocation(frame.stack_id)),
                     CommanderContinuation::ResolutionDraw { .. } => {}
-                    CommanderContinuation::Search {
-                        frame,
-                        player: _,
-                        found: _,
-                        remaining: _,
-                        choices: _,
-                        source_block: _,
-                    } => visit($Held::Invocation(frame.stack_id)),
                     CommanderContinuation::Draw { .. } => {}
                     CommanderContinuation::StateBased { resume: _ } => {},
                     CommanderContinuation::StateBasedBatch {

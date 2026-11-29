@@ -113,6 +113,7 @@ Specific targets from the first engine audits, each assigned to the stage that o
 - **E2 → E3 replacement scope.** After token quantity, counter quantity and entry, extend the same pre-commit protocol to draw (including an empty library, CR 121.6), life gain (CR 119.10) and zone change (generalizing the graveyard-group authority), then port damage last under parity.
 - **Stage 6 search reconstruction.** Sampled worlds preserve public counters, attachments, relative timestamps, mana permissions and turn facts from the [root projection](game-engine-search.md#permitted-capture-and-information-constraints). Unsupported history and visibility reject at capture.
 - **Stage 3 retirement.** All 29 counted mechanic-named declarations are retired. Dash and Unearth use registered end-step bodies with captured incarnations, Myriad and Encore reject at their printed blocks, and the remaining families use shared settlement and choice instructions.
+- **Library continuation provenance.** Choices, random samples and commander redirects derive the event's source block from the checked invocation. The ten stored copies are retired.
 
 ## Remaining engineering judgments
 
