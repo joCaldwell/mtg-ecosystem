@@ -75,7 +75,12 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         Some(field) => Err(trigger_field(&name, &field)),
         None => Ok(()),
     };
-    let object = |what: &ast::ObjectRef| narrow_trigger::<TriggerObject>(what, &name, "what");
+    let shaped = |what: &ast::ObjectRef, shape: Shape| {
+        Subject::of(what, shape)
+            .map(drop)
+            .ok_or_else(|| trigger_field(&name, "what"))
+    };
+    let object = |what: &ast::ObjectRef| shaped(what, Shape::Event);
     match trigger {
         T::DealsDamage(damage) => {
             reads(&["what", "combat", "to", "grouping"])?;
@@ -83,15 +88,15 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
                 .to
                 .as_ref()
                 .ok_or_else(|| trigger_field(&name, "to"))?;
-            narrow_trigger::<SourceDamageObject>(&damage.what, &name, "what")?;
+            shaped(&damage.what, Shape::Damage)?;
         }
         T::Attacks(attack) => {
             reads(&["what"])?;
-            narrow_trigger::<SourceAttacker>(&attack.what, &name, "what")?;
+            shaped(&attack.what, Shape::Attacker)?;
         }
         T::AttacksAndIsntBlocked(attack) => {
             reads(&["what"])?;
-            narrow_trigger::<SourceAttacker>(&attack.what, &name, "what")?;
+            shaped(&attack.what, Shape::Attacker)?;
         }
         T::Cast(cast) => {
             reads(&["who", "what", "notFrom"])?;
@@ -99,7 +104,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         }
         T::Draws(draw) => {
             reads(&["who"])?;
-            narrow_trigger::<PlayerSelector>(&draw.who, &name, "who")?;
+            selector(&draw.who).ok_or_else(|| trigger_field(&name, "who"))?;
         }
         T::Variant37(_) => reads(&["phase", "whose"])?,
         T::PutIntoGraveyard(put) => {
@@ -218,7 +223,8 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             "unsupported complete event/source/other/alternative trigger binding",
         )
     };
-    let object = |what: &ast::ObjectRef| narrow_trigger::<TriggerObject>(what, &name, "what").ok();
+    let object = |what| Subject::of(what, Shape::Event);
+    let shaped = |what, shape| Subject::of(what, shape).ok_or_else(|| trigger_field(&name, "what"));
     let you = || PlayerExpr::you(Context::Triggered);
     // The three tiers, in order.
     let tiers = |attached: Option<EventPattern>,
@@ -306,12 +312,12 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                     if matches!(**to, ast::PlayerRef::AnOpponent(_))
             );
             let combat_any = damage.combat == Some(true) && damage.grouping.is_none() && to_any;
-            let what = narrow_trigger::<SourceDamageObject>(&damage.what, &name, "what");
+            let what = shaped(&damage.what, Shape::Damage);
             let attached = match &what {
-                Ok(SourceDamageObject::Equipped { noun }) if combat_any => {
+                Ok(Subject::Equipped(noun)) if combat_any => {
                     attached_event(card, Equipped, noun, Host::CombatDamageToPlayer)
                 }
-                Ok(SourceDamageObject::Enchanted { noun }) if combat_any => {
+                Ok(Subject::Enchanted(noun)) if combat_any => {
                     attached_event(card, Enchanted, noun, Host::CombatDamageToPlayer)
                 }
                 _ => None,
@@ -352,12 +358,10 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             })
         }
         T::Attacks(attack) => {
-            let what = narrow_trigger::<SourceAttacker>(&attack.what, &name, "what");
+            let what = shaped(&attack.what, Shape::Attacker);
             let attached = match &what {
-                Ok(SourceAttacker::Equipped { noun }) => {
-                    attached_event(card, Equipped, noun, Host::Attacks)
-                }
-                Ok(SourceAttacker::Enchanted { noun }) => {
+                Ok(Subject::Equipped(noun)) => attached_event(card, Equipped, noun, Host::Attacks),
+                Ok(Subject::Enchanted(noun)) => {
                     attached_event(card, Enchanted, noun, Host::Attacks)
                 }
                 _ => None,
@@ -370,25 +374,25 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             tiers(attached, typed, &|| single(trigger))
         }
         T::AttacksAndIsntBlocked(attack) => {
-            let typed =
-                narrow_trigger::<SourceAttacker>(&attack.what, &name, "what").and_then(|what| {
-                    Ok(EventPattern::AttacksUnblocked {
-                        attacker: lower_attack_subject(&what)?,
-                    })
-                });
+            let typed = shaped(&attack.what, Shape::Attacker).and_then(|what| {
+                Ok(EventPattern::AttacksUnblocked {
+                    attacker: lower_attack_subject(&what)?,
+                })
+            });
             tiers(None, typed, &none)
         }
         T::Cast(cast) => tiers(None, cast_trigger(cast), &none),
         T::Draws(draw) => {
-            let typed = narrow_trigger::<PlayerSelector>(&draw.who, &name, "who").and_then(|who| {
-                let player = match (who.player.as_str(), &who.selection_id, &who.of) {
-                    ("you", None, None) => you(),
-                    ("an-opponent", None, None) => PlayerExpr::EachOpponent,
-                    ("a-player", None, None) => PlayerExpr::EachPlayer,
-                    _ => return Err(unsupported("trigger.who", "unsupported drawing player")),
-                };
-                Ok(EventPattern::Draws { player, nth: None })
-            });
+            let typed = match selector(&draw.who) {
+                None => Err(trigger_field(&name, "who")),
+                Some(_) => match draw.who.as_ref() {
+                    ast::PlayerRef::You(_) => Ok(you()),
+                    ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::EachOpponent),
+                    ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
+                    _ => Err(unsupported("trigger.who", "unsupported drawing player")),
+                }
+                .map(|player| EventPattern::Draws { player, nth: None }),
+            };
             tiers(None, typed, &none)
         }
         T::Variant37(phase) => {
@@ -430,29 +434,21 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
         T::PutIntoGraveyard(_) => tiers(None, Err(unbound()), &|| single(trigger)),
         T::Enters(enters) => {
             let what = object(&enters.what);
-            let attached = match &what {
-                Some(TriggerObject::This { noun })
+            let attached = match what {
+                Some(Subject::This(noun))
                     if card.is_self(noun)
                     // The typed rows own these two spellings.
-                    && !matches!(noun.as_str(), "creature" | "enchantment") =>
+                    && !matches!(noun, "creature" | "enchantment") =>
                 {
                     Some(EventPattern::self_enters())
                 }
-                Some(TriggerObject::Filter { filter, count })
-                    if filter.types == ["land"]
-                        && filter.control.as_deref() == Some("you")
-                        && !filter.other
-                        && !filter.non_token
-                        && filter.non_subtypes.is_empty()
-                        && filter.properties.is_none()
-                        && fixed_one(count) =>
-                {
+                Some(what) if plain(&what, "land", ast::ObjectFilterControl::You) => {
                     Some(EventPattern::controlled_land_enters())
                 }
                 _ => None,
             };
             let typed = match &what {
-                Some(TriggerObject::This { noun }) if noun == "enchantment" => {
+                Some(Subject::This(noun)) if *noun == "enchantment" => {
                     Ok(EventPattern::self_enters())
                 }
                 Some(what) if is_source_creature(what) => Ok(EventPattern::self_enters()),
@@ -463,25 +459,13 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
         }
         T::Dies(died) => {
             let what = object(&died.what);
-            let attached = match &what {
-                Some(TriggerObject::Equipped { noun }) => {
-                    attached_event(card, Equipped, noun, Host::Dies)
-                }
-                Some(TriggerObject::Enchanted { noun }) => {
-                    attached_event(card, Enchanted, noun, Host::Dies)
-                }
+            let attached = match what {
+                Some(Subject::Equipped(noun)) => attached_event(card, Equipped, noun, Host::Dies),
+                Some(Subject::Enchanted(noun)) => attached_event(card, Enchanted, noun, Host::Dies),
                 _ => None,
             };
             let typed = match &what {
-                Some(TriggerObject::Filter { filter, count })
-                    if fixed_one(count)
-                        && filter.properties.is_none()
-                        && filter.types == ["creature"]
-                        && filter.control.as_deref() == Some("opponent")
-                        && !filter.other
-                        && !filter.non_token
-                        && filter.non_subtypes.is_empty() =>
-                {
+                Some(what) if plain(what, "creature", ast::ObjectFilterControl::Opponent) => {
                     Ok(EventPattern::opponent_creature_dies())
                 }
                 // CR 201.5: "other" excludes this exact source incarnation.
@@ -500,7 +484,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
         }
         T::Variant25(tapped) => {
             let attached = match object(&tapped.what) {
-                Some(TriggerObject::This { noun }) if card.is_self(&noun) => {
+                Some(Subject::This(noun)) if card.is_self(noun) => {
                     Some(EventPattern::self_becomes_tapped())
                 }
                 _ => None,
@@ -509,7 +493,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
         }
         T::Variant33(face_up) => {
             let attached = match object(&face_up.what) {
-                Some(TriggerObject::This { noun }) if card.is_self(&noun) => {
+                Some(Subject::This(noun)) if card.is_self(noun) => {
                     Some(EventPattern::self_turned_face_up())
                 }
                 _ => None,
@@ -805,34 +789,44 @@ fn attached_event(
 
 /// CR 700.4, 603.10a: a filtered creature death a typed row admits: a
 /// creature you control, optionally another, nontoken or non-Spirit one.
-fn creature_death(what: &TriggerObject) -> Option<(Pred, bool)> {
-    match what {
-        TriggerObject::Filter { filter: f, count }
-            if fixed_one(count)
-                && f.properties.is_none()
-                && f.types == ["creature"]
-                && f.control.as_deref() == Some("you")
-                && f.non_subtypes.iter().all(|s| s == "Spirit")
-                && f.non_subtypes.len() <= 1 =>
+fn creature_death(what: &Subject<'_>) -> Option<(Pred, bool)> {
+    match *what {
+        Subject::Filter(f, 1)
+            if f.properties.is_none()
+                && strings(&f.types) == ["creature"]
+                && f.control == Some(ast::ObjectFilterControl::You)
+                && strings(&f.non_subtypes).iter().all(|s| s == "Spirit")
+                && strings(&f.non_subtypes).len() <= 1 =>
         {
             let mut atoms = vec![Atom::Type {
                 kind: CardKind::Creature,
             }];
             atoms.extend(
-                f.non_subtypes
+                strings(&f.non_subtypes)
                     .iter()
                     .map(|s| Atom::NotSubtype { subtype: s.clone() }),
             );
             atoms.push(Atom::ControlledBy {
                 player: PlayerExpr::you(Context::Triggered),
             });
-            if f.non_token {
+            if f.non_token == Some(true) {
                 atoms.push(Atom::NotToken);
             }
-            Some((Pred(atoms), f.other))
+            Some((Pred(atoms), f.other == Some(true)))
         }
         _ => None,
     }
+}
+
+/// One filtered object of exactly `kind`, controlled as `control`, with
+/// no "other", nontoken, excluded-subtype or property term.
+fn plain(what: &Subject<'_>, kind: &str, control: ast::ObjectFilterControl) -> bool {
+    matches!(*what, Subject::Filter(f, 1) if strings(&f.types) == [kind]
+        && f.control == Some(control)
+        && f.other != Some(true)
+        && f.non_token != Some(true)
+        && strings(&f.non_subtypes).is_empty()
+        && f.properties.is_none())
 }
 
 /// CR 119.9: "you", "an opponent" or "a player" gains life; `only` is that
@@ -1098,70 +1092,69 @@ pub(super) fn intervening(
     let you = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
     let entering_enchantment = matches!(trigger, ast::Trigger::Enters(enters)
         if typed_fields(trigger).is_ok()
-            && matches!(narrow_trigger::<TriggerObject>(&enters.what, "enters", "what"),
-                Ok(TriggerObject::This { noun }) if noun == "enchantment"));
+            && matches!(Subject::of(&enters.what, Shape::Event),
+                Some(Subject::This(noun)) if noun == "enchantment"));
     let steps = matches!(pattern, EventPattern::StepBegins { .. });
-    let reviewed =
-        match &clause {
-            C::WasCast(cast) if *pattern == EventPattern::self_enters() => match cast.as_ref() {
-                ast::ConditionWasCast {
-                    what,
-                    by: Some(by),
-                    from: None,
-                    not_from: None,
-                    when: None,
-                } if matches!(**what, ast::ObjectRef::It(_)) && you(by) => {
-                    Some(kir::Intervening::SourceCastByController)
-                }
-                _ => None,
-            },
-            C::Control(control) if entering_enchantment => match control.as_ref() {
-                ast::ConditionControl {
-                    who,
-                    what,
-                    time: None,
-                    as_of: None,
-                } if you(who) => {
-                    match narrow_trigger::<TriggerObject>(what, "intervening-if", "what") {
-                        Ok(TriggerObject::Filter { filter, count }) => {
-                            power_entry_draw::minimum_power(&filter, &count).ok().map(
-                                |minimum_power| kir::Intervening::ControllerHasCreatureWithPower {
-                                    minimum_power,
-                                },
-                            )
-                        }
-                        _ => None,
-                    }
-                }
-                _ => None,
-            },
-            C::CardsInHand(hand) if *pattern == EventPattern::self_dies() || steps => {
-                let ast::ConditionCardsInHand { who, comparison } = hand.as_ref();
-                (you(who)
-                    && comparison.op == ast::ComparisonOp::Eq
-                    && matches!(comparison.value.as_ref(), ast::Amount::Fixed(n) if n.value == 0))
-                .then_some(kir::Intervening::ControllerHandEmpty)
+    let reviewed = match &clause {
+        C::WasCast(cast) if *pattern == EventPattern::self_enters() => match cast.as_ref() {
+            ast::ConditionWasCast {
+                what,
+                by: Some(by),
+                from: None,
+                not_from: None,
+                when: None,
+            } if matches!(**what, ast::ObjectRef::It(_)) && you(by) => {
+                Some(kir::Intervening::SourceCastByController)
             }
-            C::Status(status) if steps => match status.as_ref() {
-                ast::ConditionStatus {
-                    what,
-                    status,
-                    time: None,
-                } if matches!(&**what, ast::ObjectRef::This(this) if matches!(
-                    this.noun.as_str(),
-                    "artifact" | "creature" | "enchantment" | "permanent"
-                )) =>
-                {
-                    match status.as_str() {
-                        "tapped" => Some(kir::Intervening::SourceTapped { tapped: true }),
-                        "untapped" => Some(kir::Intervening::SourceTapped { tapped: false }),
-                        _ => None,
-                    }
+            _ => None,
+        },
+        C::Control(control) if entering_enchantment => match control.as_ref() {
+            ast::ConditionControl {
+                who,
+                what,
+                time: None,
+                as_of: None,
+            } if you(who) => match Subject::of(what, Shape::Event) {
+                Some(Subject::Filter(filter, count)) => {
+                    power_entry_draw::minimum_power(filter, count)
+                        .ok()
+                        .map(
+                            |minimum_power| kir::Intervening::ControllerHasCreatureWithPower {
+                                minimum_power,
+                            },
+                        )
                 }
                 _ => None,
             },
             _ => None,
-        };
+        },
+        C::CardsInHand(hand) if *pattern == EventPattern::self_dies() || steps => {
+            let ast::ConditionCardsInHand { who, comparison } = hand.as_ref();
+            (you(who)
+                && comparison.op == ast::ComparisonOp::Eq
+                && matches!(comparison.value.as_ref(), ast::Amount::Fixed(n) if n.value == 0))
+            .then_some(kir::Intervening::ControllerHandEmpty)
+        }
+        C::Status(status) if steps => match status.as_ref() {
+            ast::ConditionStatus {
+                what,
+                status,
+                time: None,
+            } if matches!(&**what, ast::ObjectRef::This(this) if matches!(
+                this.noun.as_str(),
+                "artifact" | "creature" | "enchantment" | "permanent"
+            )) =>
+            {
+                match status.as_str() {
+                    "tapped" => Some(kir::Intervening::SourceTapped { tapped: true }),
+                    "untapped" => Some(kir::Intervening::SourceTapped { tapped: false }),
+                    _ => None,
+                }
+            }
+            _ => None,
+        },
+        _ => None,
+    };
     if let Some(reviewed) = reviewed {
         return Ok(reviewed);
     }
