@@ -28,7 +28,6 @@ pub(crate) mod keywords;
 mod modal;
 mod printed;
 mod printed_keywords;
-pub(super) mod private_look;
 pub(super) mod resolution_triggers;
 pub(super) mod revealed;
 mod sagas;

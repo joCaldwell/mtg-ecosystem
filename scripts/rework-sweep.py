@@ -406,8 +406,8 @@ def compare(baseline, candidate):
                 'dead_instruction_contracts', 'dead_effect_carriers', 'redundant_loss_trace_records', 'compiler_wording_duplication',
                 'compiler_step_table_sites', 'compiler_trigger_dispatch_sites',
                 'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
-                'compiler_raw_resolution_readers', 'closed_delayed_event_variants', 'closed_object_sets',
-                'split_destruction_route',
+                'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
+                'closed_delayed_event_variants', 'closed_object_sets', 'split_destruction_route',
                 'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts', 'closed_mana_restrictions',
                 'binder_fields', 'retired_cut_references'):
         old = before['guardrails'][key]['count']
@@ -536,6 +536,7 @@ def markdown(report):
                               ('Compiler declaration shortcut sites', metrics['compiler_declared_clause_sites']['count']),
                               ('Compiler unproved printed-symbol readings', metrics['compiler_unproved_symbol_readings']['count']),
                               ('Compiler raw resolution readers', metrics['compiler_raw_resolution_readers']['count']),
+                              ('Compiler raw library-look sites', metrics['compiler_raw_library_look_sites']['count']),
                               ('Closed delayed-event variants', metrics['closed_delayed_event_variants']['count']),
                               ('Closed object sets and paths', metrics['closed_object_sets']['count']),
                               ('Split destruction route', metrics['split_destruction_route']['count']),
