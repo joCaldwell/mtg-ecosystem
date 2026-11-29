@@ -1764,11 +1764,10 @@ mod shared_query_tests {
 
 // Public payload policy probes, not accepted-input engine games or replay.
 
-/// CR 119.4, 119.8: a player whose life total cannot change cannot pay life,
-/// so core offers no life-paying activation and Develop never selects one;
-/// Develop also never selects an activation the decision does not offer.
+/// CR 119.4: a player with insufficient life cannot pay the activation cost.
+/// Develop selects an affordable life payment only when offered.
 #[test]
-fn life_payment_activation_respects_frozen_life_and_offered_candidates() {
+fn life_payment_activation_respects_affordability_and_offered_candidates() {
     let mtg_compiler::CompileResult::Lowered { definition: greed } = mtg_compiler::compile(
         include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
         include_str!(
@@ -1819,12 +1818,12 @@ fn life_payment_activation_respects_frozen_life_and_offered_candidates() {
             .unwrap(),
         Action::Pass
     );
-    // Frozen life: no life payment even if a stale decision listed it.
+    // Insufficient life: a stale offer cannot fund the activation.
     v.players
         .iter_mut()
         .find(|p| p.player == v.viewer)
         .unwrap()
-        .life_frozen_until_next_turn = true;
+        .life = 1.into();
     assert_eq!(
         strategy(&c)
             .priority(&offered(&v, vec![Action::Pass, activate.clone()]))

@@ -198,7 +198,6 @@ impl RulesTxn {
                 rule_steps: 0,
                 players: (0..4)
                     .map(|p| Player {
-                        life_frozen_until_next_turn: false,
                         poison_counters: Quantity::zero(),
                         energy_counters: Quantity::zero(),
                         upkeeps: 0,

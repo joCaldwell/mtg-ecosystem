@@ -1905,7 +1905,6 @@ export type Capability =
   | (
       | "predefined_artifact_tokens_v1"
       | "player_graveyard_shuffle_v1"
-      | "controller_life_freeze_v1"
       | "protection_from_everything_v1"
       | "basic_landwalk_v1"
       | "evasion_keywords_v1"

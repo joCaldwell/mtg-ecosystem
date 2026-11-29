@@ -11,6 +11,8 @@ use std::collections::HashMap;
 /// Fixed number of object, stack, remembered-library and known-hand rows in
 /// each observation.
 pub const MAX_ENTITIES: usize = 256;
+/// Number of integer features in each player row.
+pub const PLAYER_WIDTH: usize = 23;
 
 /// A frame can only be exposed if every entity and every candidate has a row.
 pub fn fits_layout(view: &PermittedView, decision: &Decision<Viewer>) -> bool {
@@ -82,7 +84,7 @@ pub fn number_bound(c: &catalog::ObservationCatalog, o: &Observation) -> Option<
 #[derive(Clone, PartialEq, Eq)]
 pub struct Row {
     pub globals: [i32; 48],
-    pub players: [[i32; 24]; 4],
+    pub players: [[i32; PLAYER_WIDTH]; 4],
     pub ent_int: [[i32; 10]; MAX_ENTITIES],
     pub ent_num: [[i32; 24]; MAX_ENTITIES],
     pub ent_mask: [u8; MAX_ENTITIES],
@@ -99,7 +101,7 @@ impl Default for Row {
     fn default() -> Self {
         Self {
             globals: [0; 48],
-            players: [[0; 24]; 4],
+            players: [[0; PLAYER_WIDTH]; 4],
             ent_int: [[-1; 10]; MAX_ENTITIES],
             ent_num: [[0; 24]; MAX_ENTITIES],
             ent_mask: [0; MAX_ENTITIES],
@@ -203,7 +205,7 @@ pub fn encode(
             p.library_shuffles.min(i32::MAX as u64) as i32,
         ]);
         // CR 106.4a-b, 106.6: columns 4-9 hold the whole public pool and column
-        // 20 the part of it that is restricted.
+        // 19 the part of it that is restricted.
         for (c, q) in p.mana_total() {
             row[4 + color(c)] = int(&q);
         }
@@ -211,16 +213,15 @@ pub fn encode(
         for unit in &p.restricted_mana {
             restricted.add(&unit.amount);
         }
-        row[20] = int(&restricted);
+        row[19] = int(&restricted);
         row[10] = p.status as i32;
-        row[11] = p.life_frozen_until_next_turn as i32;
         for cmd in &v.commanders {
             let src = relative(cmd.history.owner) as usize;
             if let Some(q) = cmd.history.command_casts.get(&p.player) {
-                row[12 + src] = row[12 + src].saturating_add(int(q));
+                row[11 + src] = row[11 + src].saturating_add(int(q));
             }
             if let Some(q) = cmd.history.combat_damage.get(&p.player) {
-                row[16 + src] = row[16 + src].saturating_add(int(q));
+                row[15 + src] = row[15 + src].saturating_add(int(q));
             }
         }
     }

@@ -13,8 +13,6 @@ pub struct ObjectId {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Player {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub life_frozen_until_next_turn: bool,
     #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
     pub poison_counters: Quantity,
     #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
@@ -32,18 +30,11 @@ pub struct Player {
 }
 impl Player {
     pub fn can_pay_life(&self, amount: &Quantity) -> bool {
-        *amount == Quantity::zero()
-            || (*amount > Quantity::zero()
-                && !self.life_frozen_until_next_turn
-                && self.life >= *amount)
+        *amount == Quantity::zero() || (*amount > Quantity::zero() && self.life >= *amount)
     }
-    // CR 119.8, 120.3a: damage still occurs at its full amount. Only the
-    // resulting life change is prohibited.
     pub(in crate::engine) fn lose_life(&mut self, amount: &Quantity) -> (Quantity, Quantity) {
         let previous = self.life.clone();
-        if !self.life_frozen_until_next_turn {
-            self.life.subtract(amount);
-        }
+        self.life.subtract(amount);
         (previous, self.life.clone())
     }
 }

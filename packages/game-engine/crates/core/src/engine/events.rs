@@ -2723,13 +2723,6 @@ impl RulesTxn {
                 if !self.is_live(*player) || *amount <= Quantity::zero() {
                     return Err("invalid life change".into());
                 }
-                if self.state.rules.players[player.0 as usize].life_frozen_until_next_turn {
-                    return Ok(EventFacts {
-                        player: Some(*player),
-                        prevented: true,
-                        ..Default::default()
-                    });
-                }
                 let change = if matches!(proposed, ProposedEvent::GainLife { .. }) {
                     let application = entry_state
                         .unwrap_or(self)
@@ -3289,7 +3282,6 @@ impl RulesTxn {
                 self.rules_mut().active = self.is_live(*owner).then_some(*owner);
                 if next.number != previous.number {
                     self.expire_characteristics_at_turn_start(previous_owner, *owner);
-                    self.rules_mut().players[owner.0 as usize].life_frozen_until_next_turn = false;
                     self.rules_mut().mana_ability_uses.clear();
                     self.rules_mut().activation_uses.clear();
                     self.rules_mut().trigger_uses.clear();

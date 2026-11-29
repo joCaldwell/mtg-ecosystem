@@ -556,7 +556,6 @@ impl RulesTxn {
         Ok(VisiblePlayer {
             poison_counters: p.poison_counters.clone(),
             energy_counters: p.energy_counters.clone(),
-            life_frozen_until_next_turn: p.life_frozen_until_next_turn,
             exile: vec![],
             library_shuffles: self
                 .state
