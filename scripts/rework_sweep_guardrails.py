@@ -627,6 +627,41 @@ def compiler_step_mirror_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_cost_mirror_sites(sources):
+    """Inventory activation costs read through the ingest mirror.
+
+    Outside `ingest/` and tests, each mention of `SourceCost` is one site.
+    In the cost tables (`compose/costs.rs`, `compose/costs/chosen.rs`) and in
+    each cost-named function of `rules/activations.rs` (including
+    `fixed_amount`), each raw JSON read is one site: a `json!` shape, a
+    `from_value` or `typed(` decode, an `as_object` probe or a string-keyed index.
+    """
+    names = re.compile(r'\bSourceCost\b')
+    raw = re.compile(r'\bjson!\s*[(\[{]|\bfrom_value\b|\btyped\s*\(|\bas_object(?:_mut)?\s*\(|\w\]?\[ +\]')
+    item = re.compile(r'^(?:pub(?:\([^)]*\))? )?fn (\w+)', re.MULTILINE)
+    tables = {'compiler/src/compose/costs.rs', 'compiler/src/compose/costs/chosen.rs'}
+    sites = []
+    for name, source in sources.items():
+        if (not name.startswith('compiler/src/') or name.startswith('compiler/src/ingest/')
+                or re.search(r'(?:^|[/_])tests(?:\.rs$|/)', name)):
+            continue
+        # A `#[cfg(test)] mod tests;` declaration is not an inline test module.
+        tests = re.search(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', source)
+        production = source[:tests.start()] if tests else source
+        spans = []
+        if name in tables:
+            spans = [(0, len(production))]
+        elif name == 'compiler/src/rules/activations.rs':
+            starts = list(item.finditer(production))
+            spans = [(match.start(), starts[i + 1].start() if i + 1 < len(starts) else len(production))
+                     for i, match in enumerate(starts)
+                     if 'cost' in match.group(1) or match.group(1) == 'fixed_amount']
+        found = [match.start() for match in names.finditer(production)]
+        found += [match.start() for start, end in spans for match in raw.finditer(production, start, end)]
+        sites.extend(f'{name}:{production.count(chr(10), 0, offset) + 1}' for offset in found)
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def closed_delayed_event_variants(enums):
     closed = {'NextEndStepAfterExile', 'TargetLeavesAfterExilingSource'}
     names = sorted(name for name in one_enum(enums, 'DelayedEvent', optional=True) if name in closed)
@@ -903,6 +938,7 @@ def guardrails(crates):
         'compiler_raw_trigger_sites': compiler_raw_trigger_sites(sources, literals),
         'compiler_trigger_mirror_sites': compiler_trigger_mirror_sites(sources),
         'compiler_step_mirror_sites': compiler_step_mirror_sites(sources),
+        'compiler_cost_mirror_sites': compiler_cost_mirror_sites(sources),
         'closed_delayed_event_variants': closed_delayed_event_variants(enums),
         'closed_object_sets': closed_object_sets(enums, sources),
         'split_destruction_route': split_destruction_route(sources),
