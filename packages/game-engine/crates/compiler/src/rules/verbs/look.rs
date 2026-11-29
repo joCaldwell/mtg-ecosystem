@@ -254,24 +254,45 @@ pub(crate) fn selects_privately(look: &Sentence, group: &Sentence) -> bool {
 pub(crate) fn optional_block(
     effects: &[Sentence],
 ) -> Option<Result<(u32, LookSelection), Failure>> {
-    match effects {
-        [look, group, ..] if selects_privately(look, group) => Some(certify(effects)),
-        _ => None,
+    if !matches!(effects, [look, group, ..] if selects_privately(look, group)) {
+        return None;
     }
+    Some(match effects {
+        [look, group, rest] => certify(
+            [&look.steps, &group.steps, &rest.steps],
+            effects.iter().all(plain),
+        ),
+        _ => Err(reject("selection_sequence")),
+    })
 }
 
-fn certify(effects: &[Sentence]) -> Result<(u32, LookSelection), Failure> {
+/// CR 608.2c/d, 701.20e: certify the complete private selection for reference
+/// admission from the same step proof that lowers it.
+pub(crate) fn certifies_inspection(effects: &[ast::Sentence]) -> bool {
     let [look, group, rest] = effects else {
+        return false;
+    };
+    let plain = effects.iter().all(|sentence| {
+        sentence.condition.is_none()
+            && sentence.condition_kind.is_none()
+            && sentence.condition_position.is_none()
+            && sentence.otherwise.is_none()
+            && sentence.bindings.as_ref().is_none_or(Vec::is_empty)
+            && sentence.after_conditional.is_none()
+    });
+    certify([&look.steps, &group.steps, &rest.steps], plain).is_ok()
+}
+
+fn certify(steps: [&[ast::Effect]; 3], plain: bool) -> Result<(u32, LookSelection), Failure> {
+    let [
+        [look],
+        [group_step @ ast::Effect::OptionalGroup(optional)],
+        [rest],
+    ] = steps
+    else {
         return Err(reject("selection_sequence"));
     };
-    let ([look], [group_step @ ast::Effect::OptionalGroup(optional)], [rest]) = (
-        look.steps.as_slice(),
-        group.steps.as_slice(),
-        rest.steps.as_slice(),
-    ) else {
-        return Err(reject("selection_sequence"));
-    };
-    if !effects.iter().all(plain) {
+    if !plain {
         return Err(reject("qualified_sentence"));
     }
     let amount = prefix(look)?;
