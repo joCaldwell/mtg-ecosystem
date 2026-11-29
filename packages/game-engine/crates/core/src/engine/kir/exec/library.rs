@@ -11,7 +11,9 @@
 //! command zone (CR 903.9b), and the found cards move together. Revealed cards in their owner's hand stay
 //! publicly counted by Oracle identity (CR 701.23e). A departed actor's
 //! library left the game with them (CR 800.4a), so their pending choice is
-//! skipped.
+//! skipped. Choices, random samples and commander redirects retain their
+//! progress. Their source block comes from the checked node addressed by the
+//! resolving frame.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
 use crate::engine::{battlefield_entry::EntryChoice, seat_sample::SearchSample};
@@ -71,11 +73,16 @@ pub(in crate::engine) type EntryReveals = Vec<(ObjectId, Option<ObjectId>)>;
 
 impl RulesTxn {
     /// The admitted library verb at the active procedure's call site.
-    fn library_verb(&self, frame: &Resolving) -> Result<(Verb, u32), String> {
+    fn library_verb(&self, frame: &Resolving) -> Result<Verb, String> {
         match self.resolving_node(frame)? {
-            (Node::Do(verb), block) => Ok((verb.clone(), block)),
+            (Node::Do(verb), _) => Ok(verb.clone()),
             _ => Err("missing library instruction".into()),
         }
+    }
+
+    fn library_cause(&self, frame: &Resolving) -> Result<BatchCause, String> {
+        let (_, block) = self.resolving_node(frame)?;
+        Ok(self.instruction_cause(frame, block)?)
     }
 
     /// The live player whose library the verb acts on, or none when that
@@ -174,7 +181,7 @@ impl RulesTxn {
         frame: &Resolving,
         player: PlayerId,
     ) -> Result<Zone, String> {
-        let (Verb::Search { search, .. }, _) = self.library_verb(frame)? else {
+        let Verb::Search { search, .. } = self.library_verb(frame)? else {
             return Err("search continuation lost its instruction".into());
         };
         Ok(Self::selection_zone(search.from, player))
@@ -184,7 +191,6 @@ impl RulesTxn {
         &mut self,
         frame: Resolving,
         verb: Verb,
-        source_block: u32,
     ) -> Result<(), String> {
         let player = match &verb {
             Verb::Search { player, .. }
@@ -205,7 +211,7 @@ impl RulesTxn {
             Verb::Shuffle { .. } => {
                 let actual = self.commit(
                     ProposedEvent::ShuffleLibrary { player: actor },
-                    self.instruction_cause(&frame, source_block)?,
+                    self.library_cause(&frame)?,
                 )?;
                 self.finish_instruction(
                     frame,
@@ -224,7 +230,6 @@ impl RulesTxn {
                 }
                 let sample = SearchSample {
                     player: actor,
-                    source_block,
                     pool: self.search_bounds(actor, &search)?.candidates,
                     count: search
                         .maximum
@@ -240,13 +245,12 @@ impl RulesTxn {
                 // CR 701.23a, d: nothing to choose when every card must be
                 // found, including from an empty library.
                 if !bounds.needs_choice() {
-                    return self.complete_search(frame, actor, bounds.candidates, source_block);
+                    return self.complete_search(frame, actor, bounds.candidates);
                 }
                 self.rules_mut().frame = Frame::ResolutionChoice {
                     frame,
                     choice: ResolutionChoice::Search {
                         player: actor,
-                        source_block,
                         found: vec![],
                     },
                 };
@@ -264,7 +268,6 @@ impl RulesTxn {
                     choice: ResolutionChoice::ReorderLibraryTop {
                         player: actor,
                         looked,
-                        source_block,
                     },
                 };
                 Ok(())
@@ -281,7 +284,6 @@ impl RulesTxn {
                     choice: ResolutionChoice::LookChooseHand {
                         player: actor,
                         looked,
-                        source_block,
                     },
                 };
                 Ok(())
@@ -292,14 +294,7 @@ impl RulesTxn {
                 // CR 701.22b,d, 701.25c,d: a positive look at an empty
                 // library still completes the action.
                 if looked.is_empty() {
-                    return self.commit_library_partition(
-                        frame,
-                        actor,
-                        looked,
-                        vec![],
-                        vec![],
-                        source_block,
-                    );
+                    return self.commit_library_partition(frame, actor, looked, vec![], vec![]);
                 }
                 self.rules_mut().frame = Frame::ResolutionChoice {
                     frame,
@@ -308,7 +303,6 @@ impl RulesTxn {
                         looked,
                         selected: None,
                         top: None,
-                        source_block,
                     },
                 };
                 Ok(())
@@ -330,7 +324,7 @@ impl RulesTxn {
             &sample.count,
             &mut sample.progress,
         )? {
-            return self.complete_search(frame, sample.player, found, sample.source_block);
+            return self.complete_search(frame, sample.player, found);
         }
         self.rules_mut().frame = Frame::SampleSearch {
             frame,
@@ -344,13 +338,12 @@ impl RulesTxn {
         frame: &Resolving,
         sample: &SearchSample,
     ) -> Result<(), String> {
-        let (Verb::Search { player, search }, block) = self.library_verb(frame)? else {
+        let Verb::Search { player, search } = self.library_verb(frame)? else {
             return Err("snapshot sample lost its checked search".into());
         };
         let entry = self.entry(frame.stack_id)?;
         if !search.random
             || entry.paid.as_ref() != Some(&entry.total_cost)
-            || sample.source_block != block
             || self.library_actor(frame, &player)? != Some(sample.player)
             || search.maximum.as_fixed() != Some(&sample.count)
             || self.search_bounds(sample.player, &search)?.candidates != sample.pool
@@ -372,7 +365,7 @@ impl RulesTxn {
     /// The audited search at this frame's cursor and the zone its found
     /// cards go to; `None` is the battlefield, tapped (CR 110.2, 614.1c).
     fn search_destination(&self, frame: &Resolving) -> Result<(SearchSpec, Option<Zone>), String> {
-        let (verb, _) = self.library_verb(frame)?;
+        let verb = self.library_verb(frame)?;
         let Verb::Search { player, search } = verb else {
             return Err("search continuation lost its instruction".into());
         };
@@ -428,12 +421,11 @@ impl RulesTxn {
         frame: Resolving,
         player: PlayerId,
         found: Vec<ObjectId>,
-        source_block: u32,
     ) -> Result<(), String> {
         // One canonical order for every continuation that saves the set.
         let mut found = found;
         found.sort();
-        let (Verb::Search { search, .. }, _) = self.library_verb(&frame)? else {
+        let Verb::Search { search, .. } = self.library_verb(&frame)? else {
             return Err("missing search instruction".into());
         };
         if search.reveal && !found.is_empty() {
@@ -442,7 +434,7 @@ impl RulesTxn {
                     player,
                     objects: found.clone(),
                 },
-                self.instruction_cause(&frame, source_block)?,
+                self.library_cause(&frame)?,
             )?;
         }
         if search.to == Destination::OwnerLibraryTop {
@@ -453,7 +445,7 @@ impl RulesTxn {
             };
             let actual = self.commit(
                 ProposedEvent::ShuffleLibraryToTop { player, found: top },
-                self.instruction_cause(&frame, source_block)?,
+                self.library_cause(&frame)?,
             )?;
             if let Some(object) = top.filter(|_| search.reveal) {
                 self.remember_revealed_library_top(object);
@@ -473,12 +465,11 @@ impl RulesTxn {
                 choice: ResolutionChoice::SearchSplit {
                     player,
                     found: [*first, *second],
-                    source_block,
                 },
             };
             return Ok(());
         }
-        self.route_found_cards(frame, player, found, source_block)
+        self.route_found_cards(frame, player, found)
     }
 
     fn route_found_cards(
@@ -486,10 +477,9 @@ impl RulesTxn {
         frame: Resolving,
         player: PlayerId,
         found: Vec<ObjectId>,
-        source_block: u32,
     ) -> Result<(), String> {
         let remaining = self.found_commanders(&frame, &found)?;
-        self.continue_search(frame, player, found, remaining, vec![], source_block)
+        self.continue_search(frame, player, found, remaining, vec![])
     }
 
     /// Offer the next found commander its command-zone choice, or commit
@@ -501,7 +491,6 @@ impl RulesTxn {
         found: Vec<ObjectId>,
         remaining: Vec<ObjectId>,
         choices: Vec<(ObjectId, bool)>,
-        source_block: u32,
     ) -> Result<(), String> {
         // CR 800.4a: the searcher's library left the game with them.
         if !self.is_live(player) {
@@ -518,7 +507,6 @@ impl RulesTxn {
                     found,
                     remaining,
                     choices,
-                    source_block,
                 },
             };
             return Ok(());
@@ -526,18 +514,9 @@ impl RulesTxn {
         // CR 303.4f, 614.1c: an entry onto the battlefield first collects
         // each found Aura's host and each entrant's entry life payment.
         if self.search_onto_battlefield(&frame)? {
-            return self.continue_card_entry(
-                frame,
-                player,
-                found,
-                choices,
-                vec![],
-                vec![],
-                vec![],
-                source_block,
-            );
+            return self.continue_card_entry(frame, player, found, choices, vec![], vec![], vec![]);
         }
-        self.commit_card_moves(frame, player, found, &choices, &[], &[], &[], source_block)
+        self.commit_card_moves(frame, player, found, &choices, &[], &[], &[])
     }
 
     /// The admitted search puts its found cards onto the battlefield,
@@ -560,7 +539,6 @@ impl RulesTxn {
         hosts: Vec<(ObjectId, ObjectId)>,
         paid: Vec<(ObjectId, bool)>,
         revealed: EntryReveals,
-        source_block: u32,
     ) -> Result<(), String> {
         if !self.is_live(player) {
             return self
@@ -579,7 +557,6 @@ impl RulesTxn {
                     hosts,
                     paid,
                     revealed,
-                    source_block,
                 },
             };
             return Ok(());
@@ -592,7 +569,6 @@ impl RulesTxn {
             &hosts,
             &paid,
             &revealed,
-            source_block,
         )
     }
 
@@ -605,7 +581,7 @@ impl RulesTxn {
         paid: &[(ObjectId, bool)],
         revealed: &[(ObjectId, Option<ObjectId>)],
     ) -> Result<Option<EntryQuestion>, String> {
-        let entrants = match self.library_verb(frame)?.0 {
+        let entrants = match self.library_verb(frame)? {
             Verb::Search { search, .. } => Self::entry_cards(&search.to, found),
             _ => return Err("entry choice lost its instruction".into()),
         };
@@ -956,7 +932,6 @@ impl RulesTxn {
         hosts: &[(ObjectId, ObjectId)],
         paid: &[(ObjectId, bool)],
         revealed: &[(ObjectId, Option<ObjectId>)],
-        source_block: u32,
     ) -> Result<(), String> {
         let (search, to) = self.search_destination(&frame)?;
         let (destination, reveal) = (search.to, search.reveal);
@@ -984,7 +959,7 @@ impl RulesTxn {
                 },
             );
         }
-        let cause = self.instruction_cause(&frame, source_block)?;
+        let cause = self.library_cause(&frame)?;
         let hand_destination = |object| {
             if choices.iter().any(|(o, yes)| *o == object && *yes) {
                 Zone::Command { owner: player }
@@ -1215,9 +1190,8 @@ impl RulesTxn {
         found: &[ObjectId],
         remaining: &[ObjectId],
         choices: &[(ObjectId, bool)],
-        source_block: u32,
     ) -> Result<bool, String> {
-        let (verb, block) = self.library_verb(frame)?;
+        let verb = self.library_verb(frame)?;
         let Verb::Search {
             player: who,
             search,
@@ -1225,8 +1199,7 @@ impl RulesTxn {
         else {
             return Ok(false);
         };
-        if block != source_block
-            || !matches!(self.kernel_players(frame, who)?, Players::One(p) if p == player)
+        if !matches!(self.kernel_players(frame, who)?, Players::One(p) if p == player)
             || !self.is_live(player)
         {
             return Ok(false);
@@ -1256,7 +1229,7 @@ impl RulesTxn {
         };
         Ok(match choice {
             ResolutionChoice::Search { player, found, .. } if self.is_live(*player) => {
-                let (Verb::Search { search, .. }, _) = self.library_verb(frame)? else {
+                let Verb::Search { search, .. } = self.library_verb(frame)? else {
                     return Err("search choice lost its instruction".into());
                 };
                 // CR 701.23a: the searcher sees the whole library; only the
@@ -1299,7 +1272,7 @@ impl RulesTxn {
                 Some(self.order(*player, Reason::OrderLibraryTop, objects(looked), looked.len() as u32))
             }
             ResolutionChoice::LookChooseHand { player, looked, .. } if self.is_live(*player) => {
-                let (_, spec, _) = self.look_selection(frame)?;
+                let (_, spec) = self.look_selection(frame)?;
                 let bounds = self.look_selection_bounds(*player, looked, &spec);
                 Some(self.pick(*player, Reason::LookChooseHand, objects(&bounds.candidates),
                     bounds.minimum as u32, bounds.maximum as u32))
@@ -1365,7 +1338,6 @@ impl RulesTxn {
             hosts,
             paid,
             revealed,
-            source_block,
             ..
         } = &choice
             && self.is_live(player)
@@ -1385,7 +1357,6 @@ impl RulesTxn {
                 hosts,
                 paid,
                 revealed,
-                *source_block,
             );
         }
         if self.library_request(&frame, &choice)?.is_none() {
@@ -1407,7 +1378,6 @@ impl RulesTxn {
             mut hosts,
             mut paid,
             mut revealed,
-            source_block,
             ..
         } = choice
         {
@@ -1423,60 +1393,41 @@ impl RulesTxn {
                 hosts,
                 paid,
                 revealed,
-                source_block,
             );
         }
         let chosen = input.objects()?;
         match choice {
-            ResolutionChoice::ReorderLibraryTop {
-                looked,
-                source_block,
-                ..
-            } => self.commit_look(
+            ResolutionChoice::ReorderLibraryTop { looked, .. } => self.commit_look(
                 frame,
                 ProposedEvent::ReorderLibraryTop {
                     player,
                     looked,
                     top: chosen,
                 },
-                source_block,
             ),
-            ResolutionChoice::Search {
-                source_block,
-                found,
-                ..
-            } => {
-                let (Verb::Search { search, .. }, _) = self.library_verb(&frame)? else {
+            ResolutionChoice::Search { found, .. } => {
+                let Verb::Search { search, .. } = self.library_verb(&frame)? else {
                     return Err("search answer lost its instruction".into());
                 };
                 if search.group.is_some() {
-                    self.answer_grouped_search(frame, player, found, chosen, &search, source_block)
+                    self.answer_grouped_search(frame, player, found, chosen, &search)
                 } else {
-                    self.complete_search(frame, player, chosen, source_block)
+                    self.complete_search(frame, player, chosen)
                 }
             }
-            ResolutionChoice::SearchSplit {
-                mut found,
-                source_block,
-                ..
-            } => {
+            ResolutionChoice::SearchSplit { mut found, .. } => {
                 match chosen.as_slice() {
                     [first] if *first == found[0] => {}
                     [first] if *first == found[1] => found.swap(0, 1),
                     _ => return Err("search split answer is outside the found cards".into()),
                 }
-                self.route_found_cards(frame, player, found.to_vec(), source_block)
+                self.route_found_cards(frame, player, found.to_vec())
             }
-            ResolutionChoice::LookChooseHand {
-                looked,
-                source_block,
-                ..
-            } => self.advance_look_selection(frame, player, looked, chosen, source_block),
+            ResolutionChoice::LookChooseHand { looked, .. } => {
+                self.advance_look_selection(frame, player, looked, chosen)
+            }
             ResolutionChoice::LookOrderBottom {
-                looked,
-                selected,
-                source_block,
-                ..
+                looked, selected, ..
             } => self.route_look_selection(
                 frame,
                 player,
@@ -1486,33 +1437,19 @@ impl RulesTxn {
                     bottom: chosen,
                 },
                 vec![],
-                source_block,
             ),
             ResolutionChoice::PartitionLibraryTop {
                 looked,
                 selected,
                 top,
-                source_block,
                 ..
             } => match (selected, top) {
-                (None, None) => self.advance_library_partition(
-                    frame,
-                    player,
-                    looked,
-                    chosen,
-                    None,
-                    source_block,
-                ),
-                (Some(selected), None) => self.advance_library_partition(
-                    frame,
-                    player,
-                    looked,
-                    selected,
-                    Some(chosen),
-                    source_block,
-                ),
+                (None, None) => self.advance_library_partition(frame, player, looked, chosen, None),
+                (Some(selected), None) => {
+                    self.advance_library_partition(frame, player, looked, selected, Some(chosen))
+                }
                 (Some(_), Some(top)) => {
-                    self.commit_library_partition(frame, player, looked, top, chosen, source_block)
+                    self.commit_library_partition(frame, player, looked, top, chosen)
                 }
                 (None, Some(_)) => Err("library order without a partition".into()),
             },
@@ -1525,7 +1462,7 @@ impl RulesTxn {
         frame: &Resolving,
     ) -> Result<LibraryPartitionDestination, String> {
         match self.library_verb(frame)? {
-            (Verb::PartitionLibraryTop { destination, .. }, _) => Ok(destination),
+            Verb::PartitionLibraryTop { destination, .. } => Ok(destination),
             _ => Err("missing library partition instruction".into()),
         }
     }
@@ -1538,7 +1475,6 @@ impl RulesTxn {
         looked: Vec<ObjectId>,
         selected: Vec<ObjectId>,
         top: Option<Vec<ObjectId>>,
-        source_block: u32,
     ) -> Result<(), String> {
         let top = match top {
             Some(top) => top,
@@ -1552,7 +1488,6 @@ impl RulesTxn {
                             looked,
                             selected: Some(selected),
                             top: None,
-                            source_block,
                         },
                     };
                     return Ok(());
@@ -1570,12 +1505,11 @@ impl RulesTxn {
                     looked,
                     selected: Some(selected),
                     top: Some(top),
-                    source_block,
                 },
             };
             return Ok(());
         }
-        self.commit_library_partition(frame, player, looked, top, selected, source_block)
+        self.commit_library_partition(frame, player, looked, top, selected)
     }
 
     fn commit_library_partition(
@@ -1585,7 +1519,6 @@ impl RulesTxn {
         looked: Vec<ObjectId>,
         top: Vec<ObjectId>,
         selected: Vec<ObjectId>,
-        source_block: u32,
     ) -> Result<(), String> {
         let destination = self.library_partition_destination(&frame)?;
         self.commit_look(
@@ -1597,17 +1530,11 @@ impl RulesTxn {
                 selected,
                 destination,
             },
-            source_block,
         )
     }
 
-    fn commit_look(
-        &mut self,
-        frame: Resolving,
-        event: ProposedEvent,
-        source_block: u32,
-    ) -> Result<(), String> {
-        let actual = self.commit(event, self.instruction_cause(&frame, source_block)?)?;
+    fn commit_look(&mut self, frame: Resolving, event: ProposedEvent) -> Result<(), String> {
+        let actual = self.commit(event, self.library_cause(&frame)?)?;
         self.finish_instruction(
             frame,
             InstructionOutcome::Effect {
@@ -1665,7 +1592,7 @@ impl RulesTxn {
         let revealed = if look {
             self.look_selection(frame)?.1.reveal
         } else {
-            matches!(self.library_verb(frame)?.0, Verb::Search { search, .. }
+            matches!(self.library_verb(frame)?, Verb::Search { search, .. }
                 if search.to == Destination::OneTappedRestOwnerHand)
         };
         if !revealed {
@@ -1722,49 +1649,21 @@ impl RulesTxn {
     }
 
     /// The suspended library choice is the admitted instruction's own: its
-    /// actor, block and partial answers agree with the node and the library.
+    /// actor and partial answers agree with the node and the library.
     pub(in crate::engine) fn valid_library_choice(
         &self,
         frame: &Resolving,
         choice: &ResolutionChoice,
     ) -> Result<bool, String> {
-        let (verb, block) = self.library_verb(frame)?;
-        let (player, source_block) = match choice {
-            ResolutionChoice::Search {
-                player,
-                source_block,
-                ..
-            }
-            | ResolutionChoice::SearchSplit {
-                player,
-                source_block,
-                ..
-            }
-            | ResolutionChoice::ReorderLibraryTop {
-                player,
-                source_block,
-                ..
-            }
-            | ResolutionChoice::LookChooseHand {
-                player,
-                source_block,
-                ..
-            }
-            | ResolutionChoice::LookOrderBottom {
-                player,
-                source_block,
-                ..
-            }
-            | ResolutionChoice::PartitionLibraryTop {
-                player,
-                source_block,
-                ..
-            }
-            | ResolutionChoice::SearchEntry {
-                player,
-                source_block,
-                ..
-            } => (*player, *source_block),
+        let verb = self.library_verb(frame)?;
+        let player = match choice {
+            ResolutionChoice::Search { player, .. }
+            | ResolutionChoice::SearchSplit { player, .. }
+            | ResolutionChoice::ReorderLibraryTop { player, .. }
+            | ResolutionChoice::LookChooseHand { player, .. }
+            | ResolutionChoice::LookOrderBottom { player, .. }
+            | ResolutionChoice::PartitionLibraryTop { player, .. }
+            | ResolutionChoice::SearchEntry { player, .. } => *player,
             _ => return Ok(false),
         };
         let expected = match &verb {
@@ -1779,7 +1678,7 @@ impl RulesTxn {
             }
             _ => return Ok(false),
         };
-        if expected != player || source_block != block {
+        if expected != player {
             return Ok(false);
         }
         // The choice variant must be this verb's own, and its partial

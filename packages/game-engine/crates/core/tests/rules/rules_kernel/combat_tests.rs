@@ -97,7 +97,11 @@ fn empty_library_requires_attempt_and_loss_preserves_surviving_turn_order() {
         g.live_players(),
         vec![PlayerId(0), PlayerId(2), PlayerId(3)]
     );
-    assert!(g.trace().diagnostics().any(|e|matches!(e,Event::PlayersLost {losses} if losses==&vec![(PlayerId(1),PlayerLossReason::FailedDraw)])));
+    assert!(g.trace().batches().any(|batch| {
+        batch
+            .player_losses()
+            .eq([(PlayerId(1), PlayerLossReason::FailedDraw)])
+    }));
 }
 #[test]
 fn zero_toughness_and_lethal_damage_are_distinct_typed_state_based_moves() {

@@ -107,6 +107,7 @@ fn idol_of_oblivion_draws_after_its_controller_creates_a_token() {
     }
     settle(&mut g);
     assert_eq!(hand_size(&g, 0), hand + 1);
+    assert_recoverable((&g).into());
 }
 
 /// Skirsdag High Priest: "Morbid — {T}, Tap two untapped creatures you
@@ -130,6 +131,7 @@ fn skirsdag_high_priest_reads_any_creature_dying() {
     assert!(may(&g, 0, priest, 0));
     assert!(actions(&mut g).contains(&activate(priest, 0)));
     checked(&g);
+    assert_recoverable((&g).into());
 }
 
 /// Endless Atlas: "{2}, {T}: Draw a card. Activate only if you control three

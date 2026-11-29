@@ -61,19 +61,10 @@ pub(super) fn lower(
     };
     let mut ability = production(&step["original"])?;
     let replacement = production(instead)?.production;
-    let render = |p: &ManaProduction| match p {
-        ManaProduction::Fixed { symbols } => {
-            Ok(symbols.iter().map(|c| format!("{{{c:?}}}")).collect())
-        }
-        ManaProduction::AnyColor => Ok("one mana of any color".to_owned()),
-        ManaProduction::Choose { colors, amount }
-            if colors == &[Color::W, Color::U, Color::B, Color::R, Color::G] =>
-        {
-            let number = activation_restrictions::number(amount).map_err(|_| reject())?;
-            Ok(format!("{number} mana of any one color"))
-        }
-        _ => Err(reject()),
-    };
+    let mut printed = activation_restrictions::Printed(line);
+    printed.expect("{T}: Add ").map_err(|_| reject())?;
+    production_text(&mut printed, &ability.production)?;
+    printed.expect(". If ").map_err(|_| reject())?;
     let test = &step["condition"];
     let path = "/effects/0/steps/0/condition";
     for recipient in [
@@ -84,35 +75,70 @@ pub(super) fn lower(
             return Err(reject());
         }
     }
-    let (condition, phrases) = if *test
+    let condition = if *test
         == json!({
             "condition":"player-action-history", "who":{"player":"you"}, "action":{"action":"play-land"},
             "comparison":{"op":"ge","value":{"amount":"fixed","value":1}}, "during":"this-turn"
         })
         && player(&format!("{path}/who"))? == Some(PlayerExpr::you(Context::Activated))
     {
-        (
-            ManaReplacementCondition::LandPlayedThisTurn,
-            vec!["you played a land this turn".to_owned()],
-        )
+        printed
+            .expect("you played a land this turn")
+            .map_err(|_| reject())?;
+        ManaReplacementCondition::LandPlayedThisTurn
     } else {
-        let (condition, phrases) =
-            activation_restrictions::condition(path, test, player).map_err(|_| reject())?;
-        (ManaReplacementCondition::Controlled { condition }, phrases)
+        let clause = typed(test, "condition").map_err(|_| reject())?;
+        let condition = activation_restrictions::condition(path, &clause, player, &mut printed)
+            .map_err(|_| reject())?;
+        ManaReplacementCondition::Controlled { condition }
     };
-    let original_text = render(&ability.production)?;
-    let replacement_text = render(&replacement)?;
-    if !phrases.iter().any(|test| {
-        line == format!("{{T}}: Add {original_text}. If {test}, add {replacement_text} instead.")
-    }) {
-        return Err(reject());
-    }
+    printed.expect(", add ").map_err(|_| reject())?;
+    production_text(&mut printed, &replacement)?;
+    printed.expect(" instead.").map_err(|_| reject())?;
+    printed.finish().map_err(|_| reject())?;
     ability.production = ManaProduction::Instead {
         condition,
         original: Box::new(ability.production),
         replacement: Box::new(replacement),
     };
     Ok(Some(ability))
+}
+
+fn production_text(
+    printed: &mut activation_restrictions::Printed<'_>,
+    production: &ManaProduction,
+) -> Result<(), Failure> {
+    match production {
+        ManaProduction::Fixed { symbols } => {
+            for symbol in symbols {
+                printed
+                    .expect(match symbol {
+                        Color::W => "{W}",
+                        Color::U => "{U}",
+                        Color::B => "{B}",
+                        Color::R => "{R}",
+                        Color::G => "{G}",
+                        Color::C => "{C}",
+                    })
+                    .map_err(|_| reject())?;
+            }
+            Ok(())
+        }
+        ManaProduction::AnyColor => printed
+            .expect("one mana of any color")
+            .map_err(|_| reject()),
+        ManaProduction::Choose { colors, amount }
+            if colors == &[Color::W, Color::U, Color::B, Color::R, Color::G] =>
+        {
+            printed
+                .number_is(amount.clone(), false)
+                .map_err(|_| reject())?;
+            printed
+                .expect(" mana of any one color")
+                .map_err(|_| reject())
+        }
+        _ => Err(reject()),
+    }
 }
 
 #[cfg(test)]

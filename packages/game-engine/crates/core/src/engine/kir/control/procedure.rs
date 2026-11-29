@@ -50,7 +50,7 @@ impl RulesTxn {
             }
             Evaluated::Search { .. }
             | Evaluated::Shuffle { .. }
-            | Evaluated::PartitionLibrary { .. } => self.kernel_library(frame, verb.clone(), block),
+            | Evaluated::PartitionLibrary { .. } => self.kernel_library(frame, verb.clone()),
             _ => Err("evaluated procedure requires a procedure verb".into()),
         }
     }

@@ -237,7 +237,10 @@ class SweepTests(unittest.TestCase):
         report = {'pools': {}, 'guardrails': {
             **{key: {'count': 1} for key in ('kernel_cells', 'undeclared_or_decomposable_builtins',
                                             'mirrored_shape_guards', 'routing_ladder_pairs',
-                                            'runtime_bridge_references', 'closed_group_node_references',
+                                            'runtime_bridge_references', 'library_continuation_block_copies',
+                                            'dead_effect_carriers', 'redundant_loss_trace_records',
+                                            'compiler_wording_duplication',
+                                            'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions', 'binder_fields')},
             'mechanic_named_variants': {'Verb': {'count': 1, 'names': ['Dash']}},
@@ -378,6 +381,57 @@ class SweepTests(unittest.TestCase):
         world.write_text('let game = RulesTxn::with_trace(prepared, TraceMode::Off);\n'
                          'game.rules_mut().cast_history = projection.history;\n')
         self.assertEqual(guardrails(self.out)['sampled_world_shortcuts']['count'], 0)
+
+    def test_library_continuation_guardrail_excludes_other_commander_choices(self):
+        self.write_guardrail_sources(self.out)
+        engine = self.out / 'core/src/engine'
+        (engine / 'actions.rs').write_text(
+            'enum ResolutionChoice { Search { source_block: u32 }, Subjects {} }\n')
+        (engine / 'commander.rs').write_text(
+            'enum CommanderContinuation { BoardReturn { source_block: u32 },\n'
+            '    Search { source_block: u32 }, LookHand {} }\n')
+        sample = engine / 'seat_sample.rs'
+        sample.write_text('struct SearchSample { source_block: u32 }\n')
+        self.assertEqual(guardrails(self.out)['library_continuation_block_copies'], {
+            'count': 3, 'names': ['CommanderContinuation::Search', 'ResolutionChoice::Search', 'SearchSample'],
+        })
+        sample.write_text('struct SearchSample { player: PlayerId }\n')
+        self.assertEqual(guardrails(self.out)['library_continuation_block_copies']['count'], 2)
+
+    def test_compiler_wording_guardrail_counts_both_history_recognizers_and_phrase_paths(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose'
+        compose.mkdir(parents=True, exist_ok=True)
+        activation = compose / 'activation_restrictions.rs'
+        activation.write_text(
+            'fn condition(path: &str) -> Result<(Cond, Vec<String>), Failure> {}\n'
+            'fn combinations() {}\nfn term_phrases() {}\nfn turn_fact() {}\n'
+            'if line.ends_with(&format!("Activate only {joined}.")) {}\n'
+            '// fn turn_fact() {}\n')
+        events = compose / 'events.rs'
+        events.write_text('fn turn_history(raw: &Value) -> Option<Intervening> {}\n')
+        self.assertEqual(guardrails(self.out)['compiler_wording_duplication']['count'], 6)
+        activation.write_text('fn condition(ast: &Condition) -> Result<Cond, Failure> {}\n')
+        events.write_text('fn intervening(ast: &Condition) { turn_facts::lower(ast); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_wording_duplication'], {'count': 0, 'sites': []})
+
+    def test_dead_carrier_guardrails_cover_native_and_visible_declarations(self):
+        self.write_guardrail_sources(self.out)
+        engine = self.out / 'core/src/engine'
+        (engine / 'effects.rs').write_text(
+            'enum ResolvedEffectKind { ExileDamaged { targets: Vec<ObjectId> }, PumpSet }\n')
+        (self.out / 'view/src/effects.rs').write_text(
+            'visible_effects! { ExileDamaged(handle) { origin: Origin }, PumpSet(handle) {} }\n')
+        events = engine / 'api/event_vocabulary.rs'
+        events.parent.mkdir()
+        events.write_text('enum Event { PlayersLost { losses: Vec<PlayerId> }, PlayerDeparted }\n')
+        report = guardrails(self.out)
+        self.assertEqual(report['dead_effect_carriers'], {
+            'count': 2, 'names': ['ResolvedEffectKind::ExileDamaged', 'VisibleEffect::ExileDamaged'],
+        })
+        self.assertEqual(report['redundant_loss_trace_records'], {
+            'count': 1, 'names': ['Event::PlayersLost'],
+        })
 
     def test_closed_group_reference_guardrail_counts_source_lines(self):
         self.write_guardrail_sources(self.out)

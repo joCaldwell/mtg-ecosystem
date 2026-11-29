@@ -16,7 +16,6 @@ pub struct SeatSampleProgress {
 #[serde(deny_unknown_fields)]
 pub struct SearchSample {
     pub(in crate::engine) player: PlayerId,
-    pub(in crate::engine) source_block: u32,
     pub(in crate::engine) pool: Vec<ObjectId>,
     pub(in crate::engine) count: Quantity,
     pub(in crate::engine) progress: Option<SeatSampleProgress>,

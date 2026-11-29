@@ -38,6 +38,7 @@ mod source_search;
 mod steps;
 #[cfg(test)]
 mod tests;
+mod turn_facts;
 
 /// Facts about the printed card that block tables may consult. A table never
 /// sees sibling blocks, so a row cannot depend on the rest of the card.

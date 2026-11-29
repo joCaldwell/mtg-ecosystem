@@ -189,6 +189,60 @@ def sampled_world_shortcuts(sources):
     return {'count': len(sites), 'sites': sites}
 
 
+def library_continuation_block_copies(sources):
+    """Count duplicate source blocks stored beside the resolving invocation."""
+    owners = (
+        ('actions.rs', 'enum ResolutionChoice', None),
+        ('commander.rs', 'enum CommanderContinuation', {'Search', 'LookHand'}),
+        ('seat_sample.rs', 'struct SearchSample', None),
+    )
+    names = []
+    for file, declaration, library_variants in owners:
+        code = sources.get(f'core/src/engine/{file}', '')
+        start = code.find(declaration)
+        if start < 0:
+            continue
+        contents = body(code, start)
+        owner = declaration.split()[1]
+        if declaration.startswith('struct'):
+            if re.search(r'\bsource_block\s*:', contents):
+                names.append(owner)
+            continue
+        for name, _, offset in variants(contents):
+            if ((library_variants is None or name in library_variants)
+                    and re.match(r'\w+\s*\{', contents[offset:])
+                    and re.search(r'\bsource_block\s*:', body(contents, offset))):
+                names.append(f'{owner}::{name}')
+    return {'count': len(names), 'names': sorted(names)}
+
+
+def compiler_wording_duplication(sources):
+    root = 'compiler/src/compose/'
+    patterns = {
+        'activation_restrictions.rs': (
+            r'\bfn (?:combinations|term_phrases|turn_fact)\s*\(',
+            r'\bfn condition\s*\([^)]*\)\s*->\s*Result<\(Cond,\s*Vec<String>',
+            r'\.ends_with\(\s*&format!\(',
+        ),
+        'events.rs': (r'\bfn turn_history\s*\(',),
+    }
+    sites = []
+    for name, checks in patterns.items():
+        path = root + name
+        code = sources.get(path, '')
+        sites.extend(f'{path}:{code.count(chr(10), 0, match.start()) + 1}'
+                     for check in checks for match in re.finditer(check, code))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
+def retired_carriers(sources, file, declaration, owner, retired):
+    code = sources.get(file, '')
+    start = code.find(declaration)
+    names = [] if start < 0 else sorted(
+        f'{owner}::{name}' for name, _, _ in variants(body(code, start)) if name in retired)
+    return {'count': len(names), 'names': names}
+
+
 def guardrails(crates):
     crates = Path(crates)
     sources = {}
@@ -297,6 +351,11 @@ def guardrails(crates):
 
     names = {group: sorted(variant for variant in members if mechanic_pattern.search(words(variant.rsplit('::', 1)[-1])))
              for group, members in groups.items()}
+    dead_effects = {'ProtectControllerUntilNextTurn', 'RemoveIndestructibleSet', 'ExileDamaged'}
+    effect_carriers = retired_carriers(sources, 'core/src/engine/effects.rs',
+                                      'enum ResolvedEffectKind', 'ResolvedEffectKind', dead_effects)
+    visible_carriers = retired_carriers(sources, 'view/src/effects.rs',
+                                       'visible_effects! {', 'VisibleEffect', dead_effects)
     return {
         'source_sha256': fingerprint.hexdigest(),
         'kernel_cells': {'count': len(cells), 'names': cells, 'declared_total': len(declared_cells),
@@ -306,6 +365,14 @@ def guardrails(crates):
             'names': sorted(unpermitted_builtins),
         },
         'runtime_bridge_references': runtime_bridge_sites(crates, sources),
+        'library_continuation_block_copies': library_continuation_block_copies(sources),
+        'compiler_wording_duplication': compiler_wording_duplication(sources),
+        'dead_effect_carriers': {
+            'count': effect_carriers['count'] + visible_carriers['count'],
+            'names': effect_carriers['names'] + visible_carriers['names'],
+        },
+        'redundant_loss_trace_records': retired_carriers(
+            sources, 'core/src/engine/api/event_vocabulary.rs', 'enum Event {', 'Event', {'PlayersLost'}),
         'sampled_world_shortcuts': sampled_world_shortcuts(sources),
         'closed_mana_restrictions': {'count': len(mana_restrictions), 'names': sorted(mana_restrictions)},
         'closed_group_node_references': closed_group_sites(sources),

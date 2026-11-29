@@ -222,25 +222,16 @@ impl RulesTxn {
         if prior.zone != Zone::Battlefield {
             return Ok(None);
         }
-        let effect = if matches!(destination, Zone::Graveyard { .. }) {
-            self.state.rules.effects.iter().find(|effect| {
-                matches!(&effect.kind, ResolvedEffectKind::ExileDamaged { targets } if targets.contains(&object))
-            }).map(|effect| effect.id)
-        } else {
-            None
-        };
         let exile_on_leave = prior.exile_on_leave
             && !matches!(
                 destination,
                 Zone::Battlefield | Zone::Exile | Zone::Command { .. }
             );
-        Ok(
-            (exile_on_leave || effect.is_some()).then_some(ZoneRedirect {
-                proposed_destination: destination,
-                destination: Zone::Exile,
-                effect,
-            }),
-        )
+        Ok(exile_on_leave.then_some(ZoneRedirect {
+            proposed_destination: destination,
+            destination: Zone::Exile,
+            effect: None,
+        }))
     }
 
     pub(super) fn complete_zone_change_group(

@@ -1174,18 +1174,6 @@ export type VisibleEffect =
       target: VisibleTarget;
     }
   | {
-      effect: "protect_controller_until_next_turn";
-      handle: string;
-      origin: VisibleEffectSource;
-    }
-  | {
-      effect: "remove_indestructible_set";
-      expires_in_cleanup_of_turn: number;
-      handle: string;
-      origin: VisibleEffectSource;
-      targets: VisibleTarget[];
-    }
-  | {
       effect: "grant_keywords_set";
       expires_in_cleanup_of_turn: number;
       handle: string;
@@ -1202,13 +1190,6 @@ export type VisibleEffect =
       power: ExactQuantity;
       targets: VisibleTarget[];
       toughness: ExactQuantity;
-    }
-  | {
-      effect: "exile_damaged";
-      expires_in_cleanup_of_turn: number;
-      handle: string;
-      origin: VisibleEffectSource;
-      targets: VisibleTarget[];
     }
   | {
       effect: "grant_keywords";

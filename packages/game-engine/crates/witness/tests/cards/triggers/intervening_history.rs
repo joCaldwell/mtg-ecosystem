@@ -109,6 +109,7 @@ fn intervening_history_creature_death_uses_its_pre_move_controller() {
             .plus_one_counters,
         1.into()
     );
+    assert_recoverable((&game).into());
 }
 
 /// Nightpack Ambusher's "Other Wolves and Werewolves you control get +1/+1"
@@ -260,5 +261,36 @@ fn intervening_history_lictors_own_entry_does_not_count_as_an_opponents_entry() 
             }
         );
         assert_eq!(game.state.rules.tokens.len(), usize::from(opponent_entered));
+    }
+}
+
+/// CR 603.4 and 111.2: only tokens created by this ability's controller
+/// qualify for the end-step trigger.
+#[test]
+fn intervening_history_tokens_belong_to_the_ability_controller() {
+    const BENNIE: &str = record!("17bd7ef7-8b4b-4a2d-a667-c751e10e2a47");
+    const ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
+    for controller in [0, 1] {
+        let mut game = Game::with_trace(
+            prepare(
+                board_with(compiled(&[BENNIE, ALARM], false), TurnStep::PrecombatMain)
+                    .permanent_or_hand("Bennie Bracks, Zoologist", controller, controller, false)
+                    .permanent_or_hand("Raise the Alarm", 0, 0, true)
+                    .permanent_or_hand("Plains", 0, 0, false)
+                    .permanent_or_hand("Plains", 0, 0, false),
+            ),
+            TraceMode::Detailed,
+        );
+        Driver::cast(&mut game, CardId(1));
+        Driver::pay(&mut game, &[2, 3]);
+        settle(&mut game);
+        assert_eq!(game.state.rules.cast_history[0].tokens_created, 2);
+        assert_eq!(game.state.rules.cast_history[1].tokens_created, 0);
+
+        drive(&mut game, &[], |g| g.state.rules.turn.step == TurnStep::End);
+        assert_eq!(triggered(&game), controller == 0);
+        settle(&mut game);
+        assert_eq!(hand(&game, controller), usize::from(controller == 0));
+        assert_recoverable((&game).into());
     }
 }

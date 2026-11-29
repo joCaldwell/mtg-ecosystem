@@ -57,7 +57,6 @@ pub enum ResolutionChoice {
     /// CR 701.23a: `player` chooses the found cards of the admitted search.
     Search {
         player: PlayerId,
-        source_block: u32,
         /// The privately found cards of an in-progress grouped search.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         found: Vec<ObjectId>,
@@ -66,26 +65,22 @@ pub enum ResolutionChoice {
     SearchSplit {
         player: PlayerId,
         found: [ObjectId; 2],
-        source_block: u32,
     },
     /// CR 701.20e: `player` privately looks at and orders this prefix.
     ReorderLibraryTop {
         player: PlayerId,
         looked: Vec<ObjectId>,
-        source_block: u32,
     },
     /// CR 701.20e: choose the inspected cards to put into hand.
     LookChooseHand {
         player: PlayerId,
         looked: Vec<ObjectId>,
-        source_block: u32,
     },
     /// CR 401.4: order the rest of the private prefix on the bottom.
     LookOrderBottom {
         player: PlayerId,
         looked: Vec<ObjectId>,
         selected: Vec<ObjectId>,
-        source_block: u32,
     },
     /// CR 701.22a, 701.25a: choose the departing cards, then order the
     /// retained cards and, for the library bottom, the departing cards.
@@ -96,7 +91,6 @@ pub enum ResolutionChoice {
         selected: Option<Vec<ObjectId>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         top: Option<Vec<ObjectId>>,
-        source_block: u32,
     },
     /// CR 303.4f, 614.1c, 614.12: the found cards of a search onto the
     /// battlefield wait while their controller chooses, in object order,
@@ -116,7 +110,6 @@ pub enum ResolutionChoice {
         /// revealed for each entry reveal, or `None` when declined.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         revealed: Vec<(ObjectId, Option<ObjectId>)>,
-        source_block: u32,
     },
 }
 impl RulesTxn {
@@ -197,10 +190,7 @@ impl RulesTxn {
             let present = match spec.domain {
                 TargetDomain::PlayerGraveyardCards { .. } => false,
                 TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
-                    self.live_players()
-                        .into_iter()
-                        .any(|p| self.targetable_player(p))
-                        || legal_object(spec)?
+                    !self.live_players().is_empty() || legal_object(spec)?
                 }
                 domain @ (TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer) => {
                     !self.eligible_players(domain, player).is_empty()
@@ -632,7 +622,6 @@ impl RulesTxn {
                     hosts,
                     paid,
                     revealed,
-                    source_block,
                 },
         } = &self.state.rules.frame
             && self.is_live(*player)
@@ -640,7 +629,7 @@ impl RulesTxn {
                 .card_entry_question(frame, *player, found, hosts, paid, revealed)?
                 .is_none()
         {
-            let (frame, player, found, command_choices, hosts, paid, revealed, source_block) = (
+            let (frame, player, found, command_choices, hosts, paid, revealed) = (
                 frame.clone(),
                 *player,
                 found.clone(),
@@ -648,19 +637,9 @@ impl RulesTxn {
                 hosts.clone(),
                 paid.clone(),
                 revealed.clone(),
-                *source_block,
             );
             self.rules_mut().pending = None;
-            self.continue_card_entry(
-                frame,
-                player,
-                found,
-                command_choices,
-                hosts,
-                paid,
-                revealed,
-                source_block,
-            )?;
+            self.continue_card_entry(frame, player, found, command_choices, hosts, paid, revealed)?;
         }
         Ok(())
     }

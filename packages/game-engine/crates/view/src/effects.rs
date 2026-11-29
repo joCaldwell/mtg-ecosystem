@@ -108,14 +108,6 @@ visible_effects! {
         target: VisibleTarget<O> => nested,
         expires_in_cleanup_of_turn: u64,
     },
-    ProtectControllerUntilNextTurn(handle) {
-        origin: VisibleEffectSource<O> => nested,
-    },
-    RemoveIndestructibleSet(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        targets: Vec<VisibleTarget<O>> => targets,
-        expires_in_cleanup_of_turn: u64,
-    },
     GrantKeywordsSet(handle) {
         origin: VisibleEffectSource<O> => nested,
         targets: Vec<VisibleTarget<O>> => targets,
@@ -129,11 +121,6 @@ visible_effects! {
         targets: Vec<VisibleTarget<O>> => targets,
         power: Quantity,
         toughness: Quantity,
-        expires_in_cleanup_of_turn: u64,
-    },
-    ExileDamaged(handle) {
-        origin: VisibleEffectSource<O> => nested,
-        targets: Vec<VisibleTarget<O>> => targets,
         expires_in_cleanup_of_turn: u64,
     },
     GrantKeywords(handle) {

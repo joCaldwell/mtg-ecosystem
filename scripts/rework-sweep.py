@@ -402,7 +402,8 @@ def compare(baseline, candidate):
         pool_deltas[pool] = delta
     guardrail_deltas = {}
     for key in ('kernel_cells', 'undeclared_or_decomposable_builtins', 'mirrored_shape_guards', 'routing_ladder_pairs',
-                'runtime_bridge_references', 'closed_group_node_references',
+                'runtime_bridge_references', 'library_continuation_block_copies', 'closed_group_node_references',
+                'dead_effect_carriers', 'redundant_loss_trace_records', 'compiler_wording_duplication',
                 'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts', 'closed_mana_restrictions',
                 'binder_fields'):
         old = before['guardrails'][key]['count']
@@ -521,6 +522,10 @@ def markdown(report):
                               ('Closed special-case KIR vocabulary', metrics['closed_kir_vocabulary']['count']),
                               ('Direct kernel constructor/recognizer pairs', metrics['direct_kernel_routes']['count']),
                               ('Sampled-world reconstruction shortcuts', metrics['sampled_world_shortcuts']['count']),
+                              ('Library continuation source-block copies', metrics['library_continuation_block_copies']['count']),
+                              ('Dead effect carrier declarations', metrics['dead_effect_carriers']['count']),
+                              ('Redundant loss trace records', metrics['redundant_loss_trace_records']['count']),
+                              ('Compiler wording duplication sites', metrics['compiler_wording_duplication']['count']),
                               ('Closed mana restriction variants', metrics['closed_mana_restrictions']['count']),
                               ('Binder fields', metrics['binder_fields']['count']),
                               *((f'Mechanic-named {group}', data['count'])

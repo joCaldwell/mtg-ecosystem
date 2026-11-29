@@ -155,7 +155,11 @@ fn natural_commander_damage_counts_actual_hits_and_loses_at_next_sba() {
         assert_eq!(witnessed, vec![Quantity::from(18), Quantity::from(36)]);
         assert!(!g.is_live(PlayerId(2)));
         assert_eq!(g.state.rules.players[2].life, Quantity::from(4));
-        assert!(g.trace().diagnostics().any(|event|matches!(event,Event::PlayersLost {losses} if losses==&vec![(PlayerId(2),PlayerLossReason::CommanderDamage)])));
+        assert!(g.trace().batches().any(|batch| {
+            batch
+                .player_losses()
+                .eq([(PlayerId(2), PlayerLossReason::CommanderDamage)])
+        }));
 
         Driver::request(&mut g, u64::MAX);
         let replay = Game::replay(g.prepared.as_ref().clone(), &g.replay_journal()).unwrap();
@@ -491,34 +495,18 @@ fn commander_and_life_loss_candidates_commit_one_simultaneous_wave() {
             winner: PlayerId(0)
         }
     );
-    let losses = g
+    let mut waves = g
         .trace()
-        .diagnostics()
-        .find_map(|event| {
-            if let Event::PlayersLost { losses } = event {
-                Some(losses)
-            } else {
-                None
-            }
-        })
-        .unwrap();
-    assert_eq!(
-        losses,
-        &vec![
-            (PlayerId(1), PlayerLossReason::CommanderDamage),
-            (PlayerId(2), PlayerLossReason::Life),
-            (PlayerId(3), PlayerLossReason::FailedDraw)
-        ]
-    );
-    let batch = g
-        .trace
-        .records
-        .iter()
-        .find_map(|record| match &record.record {
-            EvidenceRecord::Batch { batch } if batch.cause == BatchCause::StateBased => Some(batch),
-            _ => None,
-        })
-        .unwrap();
+        .batches()
+        .filter(|batch| batch.player_losses().next().is_some());
+    let batch = waves.next().unwrap();
+    assert!(waves.next().is_none());
+    assert_eq!(batch.cause, BatchCause::StateBased);
+    assert!(batch.player_losses().eq([
+        (PlayerId(1), PlayerLossReason::CommanderDamage),
+        (PlayerId(2), PlayerLossReason::Life),
+        (PlayerId(3), PlayerLossReason::FailedDraw),
+    ]));
     assert_eq!(
         batch.before.commander_damage,
         vec![CommanderDamageBefore {

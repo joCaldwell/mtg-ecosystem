@@ -579,11 +579,58 @@ fn runic_shot_scries_only_if_kicked() {
             .unwrap();
         Driver::pick_object(&mut g, bears);
         Driver::pay(&mut g, if kicked { &[4, 5] } else { &[4] });
+        let mut expected_partition_origin = None;
         if kicked {
+            assert_eq!(next_choice(&mut g).reason, TO_BOTTOM);
+            let Frame::ResolutionChoice { frame, .. } = &g.state.rules.frame else {
+                panic!("expected suspended partition");
+            };
+            let mut snapshot: serde_json::Value =
+                serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+            assert!(snapshot["state"]["frame"]["frame"]["procedure"].is_u64());
+            let choice = snapshot["state"]["frame"]["choice"]
+                .as_object_mut()
+                .unwrap();
+            assert!(choice.insert("source_block".into(), 255.into()).is_none());
+            let error = serde_json::from_value::<Snapshot>(snapshot).err().unwrap();
+            assert!(error.to_string().contains("unknown field `source_block`"));
+            let spell = g
+                .prepared
+                .catalog
+                .definitions
+                .iter()
+                .find(|d| d.name == "Runic Shot")
+                .unwrap()
+                .spell
+                .as_ref()
+                .unwrap();
+            expected_partition_origin = Some((
+                frame.stack_id,
+                frame.cursor,
+                spell.instructions[frame.cursor as usize].source_block(),
+            ));
+            assert_recoverable((&g).into());
             let first = Driver::object(&g, 8);
             answer(&mut g, 0, TO_BOTTOM, &[first]);
         }
         settle(&mut g);
+        let mut partitions = g.trace().batches().filter(|batch| {
+            batch
+                .occurrences
+                .iter()
+                .any(|row| matches!(row.proposed, ProposedEvent::PartitionLibraryTop { .. }))
+        });
+        let partition_origin = partitions.next().map(|batch| match batch.cause {
+            BatchCause::Instruction {
+                stack_id,
+                cursor,
+                source_block,
+                ..
+            } => (stack_id, cursor, source_block),
+            ref cause => panic!("unexpected partition cause {cause:?}"),
+        });
+        assert_eq!(partition_origin, expected_partition_origin);
+        assert!(partitions.next().is_none());
         let expected = if kicked { [9, 10, 8] } else { [8, 9, 10] };
         assert_eq!(library(&g, 0), expected.map(CardId));
         assert_eq!(
@@ -697,7 +744,44 @@ fn opt_scries_one_then_draws() {
             vec![CardId(3), CardId(4)]
         };
         assert_eq!(library(&g, 0), expected);
+        assert!(
+            g.trace()
+                .batches()
+                .all(|batch| batch.player_losses().next().is_none())
+        );
     }
+}
+
+/// Opt skips an empty scry. The failed draw is committed as a state-based
+/// loss after resolution (CR 704.4, 704.5b).
+#[test]
+fn opt_with_an_empty_library_commits_one_failed_draw_loss() {
+    let prepared = board(&[OPT])
+        .seats(4)
+        .permanent_or_hand("Opt", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .library_card("Forest", 1)
+        .library_card("Forest", 2)
+        .library_card("Forest", 3)
+        .prepare();
+    let mut game = Game::with_trace(prepared, TraceMode::Detailed);
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1]);
+    settle(&mut game);
+
+    let mut waves = game
+        .trace()
+        .batches()
+        .filter(|batch| batch.player_losses().next().is_some());
+    let batch = waves.next().unwrap();
+    assert!(waves.next().is_none());
+    assert_eq!(batch.cause, BatchCause::StateBased);
+    assert!(
+        batch
+            .player_losses()
+            .eq([(PlayerId(0), PlayerLossReason::FailedDraw)])
+    );
+    assert_eq!(game.live_players(), [PlayerId(1), PlayerId(2), PlayerId(3)]);
 }
 
 /// Preordain: "Scry 2, then draw a card." Each partition asks only for the
@@ -1330,7 +1414,7 @@ fn library_state_rejects_forged_choices_and_lost_randomness() {
     let Frame::ResolutionChoice { choice, .. } = &g.state.rules.frame else {
         panic!("{:?}", g.state.rules.frame)
     };
-    let ResolutionChoice::Search { source_block, .. } = choice.clone() else {
+    let ResolutionChoice::Search { .. } = choice else {
         panic!("{choice:?}")
     };
     let surveil = ResolutionChoice::PartitionLibraryTop {
@@ -1338,7 +1422,6 @@ fn library_state_rejects_forged_choices_and_lost_randomness() {
         looked: vec![Driver::object(&g, 3)],
         selected: None,
         top: None,
-        source_block,
     };
     // Queued concession, then after the departure itself.
     forged_choice_rejected(&mut g, &surveil, "queued forged choice variant");
@@ -1448,12 +1531,7 @@ fn departed_scry_rejects_impossible_looked_cards() {
     let Frame::ResolutionChoice { choice, .. } = g.state.rules.frame.clone() else {
         panic!()
     };
-    let ResolutionChoice::PartitionLibraryTop {
-        looked,
-        source_block,
-        ..
-    } = choice
-    else {
+    let ResolutionChoice::PartitionLibraryTop { looked, .. } = choice else {
         panic!("{choice:?}")
     };
     let [own, other_own, theirs] = [3, 4, 5].map(|id| Driver::object(&g, id));
@@ -1463,7 +1541,6 @@ fn departed_scry_rejects_impossible_looked_cards() {
         looked,
         selected: None,
         top: None,
-        source_block,
     };
     let cases = [
         (forged(vec![own, own]), "duplicate looked card"),
@@ -1509,12 +1586,7 @@ fn departed_scry_two_rejects_two_incarnations_of_one_card() {
     let Frame::ResolutionChoice { choice, .. } = g.state.rules.frame.clone() else {
         panic!()
     };
-    let ResolutionChoice::PartitionLibraryTop {
-        looked,
-        source_block,
-        ..
-    } = choice
-    else {
+    let ResolutionChoice::PartitionLibraryTop { looked, .. } = choice else {
         panic!("{choice:?}")
     };
     let swamp = Driver::object(&g, 3);
@@ -1529,7 +1601,6 @@ fn departed_scry_two_rejects_two_incarnations_of_one_card() {
         looked: vec![swamp, later],
         selected: None,
         top: None,
-        source_block,
     };
     g.concede(PlayerId(1)).unwrap();
     forged_choice_rejected(&mut g, &forged, "queued: two incarnations of one card");
@@ -1686,6 +1757,19 @@ fn time_of_need_reveals_a_commander_before_its_zone_choice() {
         assert!(matches!(d.reason, Reason::CommanderReturn { .. }), "{d:?}");
         assert!(revealed_in_library(&g, 4));
         checked(&g);
+        assert_recoverable((&g).into());
+        let reveal_cause = g
+            .trace()
+            .batches()
+            .find(|batch| {
+                batch
+                    .occurrences
+                    .iter()
+                    .any(|row| matches!(row.proposed, ProposedEvent::RevealFound { .. }))
+            })
+            .unwrap()
+            .cause
+            .clone();
         if concede {
             g.concede(PlayerId(0)).unwrap();
             for _ in 0..64 {
@@ -1710,6 +1794,10 @@ fn time_of_need_reveals_a_commander_before_its_zone_choice() {
                 g.state.rules.objects[&CardId(4)].zone,
                 Zone::Hand { owner: PlayerId(0) }
             );
+            let returned = g.trace().batches().find(|batch| batch.occurrences.iter().any(|row| {
+                matches!(&row.actual.movement, Some(movement) if movement.previous.card == CardId(4))
+            })).expect("found commander moved");
+            assert_eq!(returned.cause, reveal_cause);
         }
         let reveals = g
             .trace()
@@ -2074,7 +2162,7 @@ fn skyshroud_claim_asks_each_entry_reveal_after_the_payments() {
             assert_recoverable((&g).into());
             // A forged reveal of a found card, or out of order, rejects.
             let Frame::ResolutionChoice {
-                choice: ResolutionChoice::SearchEntry { source_block, .. },
+                choice: ResolutionChoice::SearchEntry { .. },
                 ..
             } = g.state.rules.frame.clone()
             else {
@@ -2091,7 +2179,6 @@ fn skyshroud_claim_asks_each_entry_reveal_after_the_payments() {
                     hosts: vec![],
                     paid: vec![(garden, pay)],
                     revealed,
-                    source_block,
                 };
                 forged_choice_rejected(&mut g, &forged, what);
             }
@@ -2143,7 +2230,7 @@ fn search_entry_state_rejects_forged_entrants_and_answers() {
     let Frame::ResolutionChoice { choice, .. } = g.state.rules.frame.clone() else {
         panic!()
     };
-    let ResolutionChoice::SearchEntry { source_block, .. } = choice else {
+    let ResolutionChoice::SearchEntry { .. } = choice else {
         panic!("{choice:?}")
     };
     let forged =
@@ -2154,7 +2241,6 @@ fn search_entry_state_rejects_forged_entrants_and_answers() {
             hosts: vec![],
             paid,
             revealed: vec![],
-            source_block,
         };
     for (choice, what) in [
         (
@@ -2264,7 +2350,7 @@ fn departed_search_entry_rejects_skipped_payments() {
     answer(&mut g, 0, Reason::SearchLibrary, &[garden, pool]);
     assert_eq!(next_choice(&mut g).reason, Reason::OptionalEffect);
     let Frame::ResolutionChoice {
-        choice: ResolutionChoice::SearchEntry { source_block, .. },
+        choice: ResolutionChoice::SearchEntry { .. },
         ..
     } = g.state.rules.frame.clone()
     else {
@@ -2277,7 +2363,6 @@ fn departed_search_entry_rejects_skipped_payments() {
         hosts: vec![],
         paid: vec![(pool, true)],
         revealed: vec![],
-        source_block,
     };
     let unsorted = ResolutionChoice::SearchEntry {
         player: PlayerId(0),
@@ -2286,7 +2371,6 @@ fn departed_search_entry_rejects_skipped_payments() {
         hosts: vec![],
         paid: vec![],
         revealed: vec![],
-        source_block,
     };
     g.concede(PlayerId(0)).unwrap();
     forged_choice_rejected(&mut g, &forged, "queued: skipped payable entrant");
@@ -2519,7 +2603,7 @@ fn search_entry_answers_name_only_auras_and_affordable_payments() {
         answer(&mut g, 0, Reason::SearchLibrary, &[garden, pool]);
         assert_eq!(next_choice(&mut g).reason, Reason::OptionalEffect);
         let Frame::ResolutionChoice {
-            choice: ResolutionChoice::SearchEntry { source_block, .. },
+            choice: ResolutionChoice::SearchEntry { .. },
             ..
         } = g.state.rules.frame.clone()
         else {
@@ -2534,7 +2618,6 @@ fn search_entry_answers_name_only_auras_and_affordable_payments() {
                 hosts,
                 paid,
                 revealed: vec![],
-                source_block,
             }
         };
         let (forged, what) = match case {
@@ -2604,7 +2687,7 @@ fn unrestricted_growth(cards: &[&str]) -> Catalog {
 /// Rampant Growth (edited IR, see [`unrestricted_growth`]) finds Pacifism
 /// and Hallowed Fountain; Pacifism goes on seat 1's Bears and the
 /// Fountain's payment is open. Seat 2 controls a Forest (card 8).
-fn pacifism_then_fountain() -> (Game, [ObjectId; 5], u32) {
+fn pacifism_then_fountain() -> (Game, [ObjectId; 5]) {
     let prepared = Board::new(
         unrestricted_growth(&[HALLOWED_FOUNTAIN, PACIFISM]),
         "r4-library-witness",
@@ -2639,13 +2722,13 @@ fn pacifism_then_fountain() -> (Game, [ObjectId; 5], u32) {
     let d = next_choice(&mut g);
     assert_eq!(offered_entrant(&d), fountain);
     let Frame::ResolutionChoice {
-        choice: ResolutionChoice::SearchEntry { source_block, .. },
+        choice: ResolutionChoice::SearchEntry { .. },
         ..
     } = g.state.rules.frame.clone()
     else {
         panic!()
     };
-    (g, ids, source_block)
+    (g, ids)
 }
 
 /// CR 303.4f-g: a saved host is the exact legal object chosen. A Forest
@@ -2654,7 +2737,7 @@ fn pacifism_then_fountain() -> (Game, [ObjectId; 5], u32) {
 /// Fountain enters.
 #[test]
 fn a_saved_aura_host_is_the_chosen_legal_object_or_departed() {
-    let (mut g, [forest, _, pacifism, fountain, _], source_block) = pacifism_then_fountain();
+    let (mut g, [forest, _, pacifism, fountain, _]) = pacifism_then_fountain();
     let before = life(&g, 0);
     let swapped = ResolutionChoice::SearchEntry {
         player: PlayerId(0),
@@ -2663,7 +2746,6 @@ fn a_saved_aura_host_is_the_chosen_legal_object_or_departed() {
         hosts: vec![(pacifism, forest)],
         paid: vec![],
         revealed: vec![],
-        source_block,
     };
     forged_choice_rejected(&mut g, &swapped, "a Forest substituted for the Bears");
     g.concede(PlayerId(1)).unwrap();
@@ -2687,8 +2769,7 @@ fn a_saved_aura_host_is_the_chosen_legal_object_or_departed() {
 /// while the concession is queued and after the departure.
 #[test]
 fn a_departed_searchers_saved_host_stays_the_chosen_object() {
-    let (mut g, [own_forest, _, pacifism, fountain, other_forest], source_block) =
-        pacifism_then_fountain();
+    let (mut g, [own_forest, _, pacifism, fountain, other_forest]) = pacifism_then_fountain();
     let host = |host: ObjectId| ResolutionChoice::SearchEntry {
         player: PlayerId(0),
         command_choices: vec![],
@@ -2696,7 +2777,6 @@ fn a_departed_searchers_saved_host_stays_the_chosen_object() {
         hosts: vec![(pacifism, host)],
         paid: vec![],
         revealed: vec![],
-        source_block,
     };
     g.concede(PlayerId(0)).unwrap();
     for departed in [false, true] {
@@ -2722,7 +2802,7 @@ fn a_search_entry_without_a_question_never_validates() {
     let mut g = zur(true);
     let pacifism = Driver::object(&g, 5);
     let Frame::ResolutionChoice {
-        choice: ResolutionChoice::Search { source_block, .. },
+        choice: ResolutionChoice::Search { .. },
         ..
     } = g.state.rules.frame.clone()
     else {
@@ -2735,7 +2815,6 @@ fn a_search_entry_without_a_question_never_validates() {
         hosts: vec![],
         paid: vec![],
         revealed: vec![],
-        source_block,
     };
     forged_choice_rejected(&mut g, &pause, "question-less search entry");
 }

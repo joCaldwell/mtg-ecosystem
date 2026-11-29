@@ -29,11 +29,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "2aa06ed8b563f04b2ef8dacd2fb03b0df6934f50c32a7ce53586ed4b810829ef",
+    "93f9b9cbc32430835ee9f4a68cfaa050f3ae141f3f4ea5fafe31ba2a6d60a61a",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "21d128eb59d958d3456772a2aaa1d01a28780156351b1af5954ebc07a7242825",
+    "4fd0972f0275bc28e56dcd3abcb2677a694d9c65baad45ad1896bbc2bb705201",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -516,26 +516,23 @@ fn library_entry_shapes() -> Vec<String> {
     };
     let choice_frame = frame.clone();
     let mut search: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    search["state"]["rules"]["frame"]["choice"] =
-        serde_json::to_value(ResolutionChoice::SearchEntry {
-            player: PlayerId(0),
-            found: vec![object],
-            command_choices: vec![(object, false)],
-            hosts: vec![(object, object)],
-            paid: vec![(object, true)],
-            revealed: vec![(object, Some(object)), (object, None)],
-            source_block: 0,
-        })
-        .unwrap();
+    search["state"]["frame"]["choice"] = serde_json::to_value(ResolutionChoice::SearchEntry {
+        player: PlayerId(0),
+        found: vec![object],
+        command_choices: vec![(object, false)],
+        hosts: vec![(object, object)],
+        paid: vec![(object, true)],
+        revealed: vec![(object, Some(object)), (object, None)],
+    })
+    .unwrap();
     let mut entry: Value =
         serde_json::from_str(&suspended_battlefield_entry().snapshot().unwrap()).unwrap();
-    entry["state"]["rules"]["frame"]["entry"]["force_tapped"] = true.into();
+    entry["state"]["frame"]["entry"]["force_tapped"] = true.into();
     let mut reorder = search.clone();
-    reorder["state"]["rules"]["frame"]["choice"] =
+    reorder["state"]["frame"]["choice"] =
         serde_json::to_value(ResolutionChoice::ReorderLibraryTop {
             player: PlayerId(0),
             looked: vec![object],
-            source_block: 0,
         })
         .unwrap();
     let mut frame = frame.clone();
@@ -554,45 +551,38 @@ fn library_entry_shapes() -> Vec<String> {
         }),
     }];
     let mut completed = search.clone();
-    completed["state"]["rules"]["frame"] = serde_json::to_value(Frame::Resolve { frame }).unwrap();
+    completed["state"]["frame"] = serde_json::to_value(Frame::Resolve { frame }).unwrap();
     let mut split = search.clone();
-    split["state"]["rules"]["frame"]["choice"] =
-        serde_json::to_value(ResolutionChoice::SearchSplit {
-            player: PlayerId(0),
-            found: [object, object],
-            source_block: 0,
-        })
-        .unwrap();
+    split["state"]["frame"]["choice"] = serde_json::to_value(ResolutionChoice::SearchSplit {
+        player: PlayerId(0),
+        found: [object, object],
+    })
+    .unwrap();
     let mut grouped = search.clone();
-    grouped["state"]["rules"]["frame"]["choice"] = serde_json::to_value(ResolutionChoice::Search {
+    grouped["state"]["frame"]["choice"] = serde_json::to_value(ResolutionChoice::Search {
         player: PlayerId(0),
         found: vec![object],
-        source_block: 0,
     })
     .unwrap();
     let mut look = search.clone();
-    look["state"]["rules"]["frame"]["choice"] =
-        serde_json::to_value(ResolutionChoice::LookChooseHand {
-            player: PlayerId(0),
-            looked: vec![object],
-            source_block: 0,
-        })
-        .unwrap();
+    look["state"]["frame"]["choice"] = serde_json::to_value(ResolutionChoice::LookChooseHand {
+        player: PlayerId(0),
+        looked: vec![object],
+    })
+    .unwrap();
     let mut order = search.clone();
-    order["state"]["rules"]["frame"]["choice"] =
-        serde_json::to_value(ResolutionChoice::LookOrderBottom {
-            player: PlayerId(0),
-            looked: vec![object],
-            selected: vec![object],
-            source_block: 0,
-        })
-        .unwrap();
+    order["state"]["frame"]["choice"] = serde_json::to_value(ResolutionChoice::LookOrderBottom {
+        player: PlayerId(0),
+        looked: vec![object],
+        selected: vec![object],
+    })
+    .unwrap();
     let mut commander = search.clone();
-    commander["state"]["rules"]["frame"] = serde_json::to_value(Frame::CommanderReturn {
+    commander["state"]["frame"] = serde_json::to_value(Frame::CommanderReturn {
         object,
         destination: Zone::Hand { owner: PlayerId(0) },
         continuation: CommanderContinuation::LookHand {
-            frame: choice_frame,
+            frame: choice_frame.clone(),
             player: PlayerId(0),
             partition: LookPartition {
                 looked: vec![object],
@@ -600,12 +590,24 @@ fn library_entry_shapes() -> Vec<String> {
                 bottom: vec![object],
             },
             choices: vec![(object, false)],
-            source_block: 0,
+        },
+    })
+    .unwrap();
+    let mut found_commander = search.clone();
+    found_commander["state"]["frame"] = serde_json::to_value(Frame::CommanderReturn {
+        object,
+        destination: Zone::Hand { owner: PlayerId(0) },
+        continuation: CommanderContinuation::Search {
+            frame: choice_frame,
+            player: PlayerId(0),
+            found: vec![object],
+            remaining: vec![object],
+            choices: vec![],
         },
     })
     .unwrap();
     let mut bottomed = completed.clone();
-    bottomed["state"]["rules"]["frame"]["frame"]["outcomes"][0] =
+    bottomed["state"]["frame"]["frame"]["outcomes"][0] =
         serde_json::to_value(InstructionOutcome::Effect {
             actual: Some(EventFacts {
                 player: Some(PlayerId(0)),
@@ -628,13 +630,12 @@ fn library_entry_shapes() -> Vec<String> {
         (&mut partition_select, None, None),
         (&mut partition_order, Some(vec![object]), Some(vec![])),
     ] {
-        sample["state"]["rules"]["frame"]["choice"] =
+        sample["state"]["frame"]["choice"] =
             serde_json::to_value(ResolutionChoice::PartitionLibraryTop {
                 player: PlayerId(0),
                 looked: vec![object],
                 selected,
                 top,
-                source_block: 0,
             })
             .unwrap();
     }
@@ -648,6 +649,7 @@ fn library_entry_shapes() -> Vec<String> {
         look,
         order,
         commander,
+        found_commander,
         bottomed,
         partition_select,
         partition_order,
@@ -1791,7 +1793,6 @@ fn suspended_random_selection_shape() -> String {
         "frame": saved,
         "sample": {
             "player": PlayerId(0),
-            "source_block": 0,
             "pool": objects,
             "count": Quantity::from(2),
             "progress": { "stream": 5, "selected": [objects[0]] },
