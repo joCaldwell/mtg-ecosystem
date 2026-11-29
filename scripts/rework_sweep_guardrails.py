@@ -275,6 +275,15 @@ def compiler_step_table_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_declared_clause_sites(sources):
+    sites = []
+    for path in ('compiler/src/compose.rs', 'compiler/src/compose/steps.rs'):
+        code = sources.get(path, '')
+        sites.extend(f'{path}:{code.count(chr(10), 0, match.start()) + 1}'
+                     for match in re.finditer(r'\b(?:declared_sacrifice_result|declared_shuffle)\b', code))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def retired_carriers(sources, file, declaration, owner, retired):
     code = sources.get(file, '')
     start = code.find(declaration)
@@ -408,6 +417,7 @@ def guardrails(crates):
         'library_continuation_block_copies': library_continuation_block_copies(sources),
         'compiler_wording_duplication': compiler_wording_duplication(sources),
         'compiler_step_table_sites': compiler_step_table_sites(sources),
+        'compiler_declared_clause_sites': compiler_declared_clause_sites(sources),
         'dead_effect_carriers': {
             'count': effect_carriers['count'] + visible_carriers['count'],
             'names': effect_carriers['names'] + visible_carriers['names'],
