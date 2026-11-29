@@ -1028,7 +1028,7 @@ impl RulesTxn {
     /// entry, and the revealed hand cards stay publicly known. `extra`
     /// occurrences join the same event.
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::engine) fn commit_entry_group(
+    pub(crate) fn commit_entry_group(
         &mut self,
         cause: BatchCause,
         player: PlayerId,
@@ -1041,20 +1041,9 @@ impl RulesTxn {
     ) -> Result<CommittedBatch, String> {
         let mut occurrences: Vec<_> = entering
             .iter()
-            .map(|(object, host)| match host {
-                Some(target) => ProposedEvent::EnterAttached {
-                    object: *object,
-                    target: *target,
-                },
-                None if tapped
-                    && foreign.is_none_or(|p| self.state.rules.cards[&object.card].owner == p) =>
-                {
-                    ProposedEvent::EnterTapped { object: *object }
-                }
-                None => ProposedEvent::Move {
-                    object: *object,
-                    destination: Zone::Battlefield,
-                },
+            .map(|(object, _)| ProposedEvent::Move {
+                object: *object,
+                destination: Zone::Battlefield,
             })
             .collect();
         occurrences.extend(extra);
@@ -1065,7 +1054,15 @@ impl RulesTxn {
         for (object, host) in entering {
             // CR 110.2a: a card enters under its owner's control unless the
             // effect puts it onto the battlefield under another player's.
-            let controller = foreign.filter(|p| self.state.rules.cards[&object.card].owner != *p);
+            let owner = self.state.rules.cards[&object.card].owner;
+            let mut controller = foreign.filter(|p| owner != *p);
+            if tapped && host.is_none() && controller.is_none() {
+                if !matches!(self.current(*object)?.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner)
+                {
+                    return Err("tapped entry outside owner's library, hand or graveyard".into());
+                }
+                controller = Some(owner);
+            }
             let choice = self.entry_choice(*object)?;
             let accepted = match &choice {
                 Some(EntryChoice::Life(amount)) => {
@@ -1090,12 +1087,13 @@ impl RulesTxn {
                 }
                 None => false,
             };
-            if controller.is_some() || choice.is_some() || tapped && host.is_some() {
+            if controller.is_some() || choice.is_some() || tapped || host.is_some() {
                 overrides.push((
                     *object,
                     events::EntryOverride {
                         tapped,
                         controller,
+                        attached_to: *host,
                         accepted: (!tapped && choice.is_some()).then_some(accepted),
                     },
                 ));
@@ -1106,15 +1104,16 @@ impl RulesTxn {
         if !shown.is_empty() {
             self.remember_revealed_hand_cards(player, &shown)?;
         }
-        if overrides.is_empty() {
-            self.commit_batch(cause, entries)
+        let group = if payments.is_empty() {
+            entries
         } else {
             payments.push(entries);
-            self.commit_entry_batch(
-                cause,
-                EventGroup::Ordered { children: payments },
-                &overrides,
-            )
+            EventGroup::Ordered { children: payments }
+        };
+        if overrides.is_empty() {
+            self.commit_batch(cause, group)
+        } else {
+            self.commit_entry_batch(cause, group, &overrides)
         }
     }
 

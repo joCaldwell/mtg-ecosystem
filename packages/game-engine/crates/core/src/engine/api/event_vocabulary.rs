@@ -57,22 +57,12 @@ pub enum ProposedEvent {
         player: PlayerId,
         found: Option<ObjectId>,
     },
-    /// CR 110.2, 614.1c: a card from a library or graveyard enters under its owner's control,
-    /// already tapped.
-    EnterTapped {
-        object: ObjectId,
-    },
     /// CR 701.23e: the found cards, now in their owner's hand, were revealed.
     RevealFound {
         player: PlayerId,
         objects: Vec<ObjectId>,
     },
 
-    /// CR 303.4a/608.3c: entry and legal attachment are one occurrence.
-    EnterAttached {
-        object: ObjectId,
-        target: ObjectId,
-    },
     Attach {
         object: ObjectId,
         target: Option<ObjectId>,
@@ -230,10 +220,6 @@ pub enum ProposedEvent {
         source: ObjectId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         restriction: Option<ManaUnitRule>,
-    },
-    PayMana {
-        player: PlayerId,
-        cost: ManaCost,
     },
     Move {
         object: ObjectId,

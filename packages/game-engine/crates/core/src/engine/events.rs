@@ -436,9 +436,35 @@ enum FactKey {
 pub(super) struct EntryOverride {
     pub(super) tapped: bool,
     pub(super) controller: Option<PlayerId>,
+    pub(super) attached_to: Option<ObjectId>,
     /// CR 614.12: the entry choice was made (life paid or card revealed)
     /// or declined.
     pub(super) accepted: Option<bool>,
+}
+
+type EntryOverrides<'a> = &'a [(ObjectId, EntryOverride)];
+
+fn entry_override(entries: EntryOverrides<'_>, entrant: ObjectId) -> EntryOverride {
+    entries
+        .iter()
+        .find_map(|(object, entry)| (*object == entrant).then_some(*entry))
+        .unwrap_or_default()
+}
+
+fn attachment_event(
+    event: &ProposedEvent,
+    entries: EntryOverrides<'_>,
+) -> Option<(ObjectId, Option<ObjectId>)> {
+    match event {
+        ProposedEvent::Attach { object, target } => Some((*object, *target)),
+        ProposedEvent::Move {
+            object,
+            destination: Zone::Battlefield,
+        } => entry_override(entries, *object)
+            .attached_to
+            .map(|target| (*object, Some(target))),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -459,13 +485,13 @@ enum BatchAuthority<'a> {
     /// CR 614.1c, 614.12: the entry replacements chosen for each entrant
     /// of one entry batch, all read against the same prior state.
     BattlefieldEntry {
-        entries: &'a [(ObjectId, EntryOverride)],
+        entries: EntryOverrides<'a>,
         land: Option<(ObjectId, PlayerId, CardFace)>,
         resolving_spell: Option<(ObjectId, StackId)>,
         entry_effects: Option<(ObjectId, battlefield_entry::EntryEffects)>,
     },
 }
-impl BatchAuthority<'_> {
+impl<'a> BatchAuthority<'a> {
     fn resolving_spell(self, entrant: ObjectId) -> Option<StackId> {
         match self {
             Self::BattlefieldEntry {
@@ -486,13 +512,10 @@ impl BatchAuthority<'_> {
         }
     }
 
-    fn entry_override(self, object: ObjectId) -> EntryOverride {
+    fn entry_overrides(self) -> EntryOverrides<'a> {
         match self {
-            Self::BattlefieldEntry { entries, .. } => entries
-                .iter()
-                .find_map(|(entrant, entry)| (*entrant == object).then_some(*entry))
-                .unwrap_or_default(),
-            _ => EntryOverride::default(),
+            Self::BattlefieldEntry { entries, .. } => entries,
+            _ => &[],
         }
     }
 }
@@ -519,7 +542,6 @@ fn changes_control_inputs(event: &ProposedEvent) -> bool {
     matches!(
         event,
         ProposedEvent::Move { .. }
-            | ProposedEvent::EnterTapped { .. }
             | ProposedEvent::PartitionLibraryTop {
                 destination: mtg_contracts::kir::LibraryPartitionDestination::Graveyard,
                 ..
@@ -529,7 +551,6 @@ fn changes_control_inputs(event: &ProposedEvent) -> bool {
             | ProposedEvent::Sacrifice { .. }
             | ProposedEvent::DiscardCard { .. }
             | ProposedEvent::PutOnTopOwnerLibrary { .. }
-            | ProposedEvent::EnterAttached { .. }
             | ProposedEvent::Attach { .. }
             | ProposedEvent::ChangeFace { .. }
             | ProposedEvent::ReversePermanentMana { .. }
@@ -538,7 +559,11 @@ fn changes_control_inputs(event: &ProposedEvent) -> bool {
             if matches!(effect.kind, ResolvedEffectKind::GainControl { .. }))
 }
 
-fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSet<FactKey>) {
+fn access(
+    event: &ProposedEvent,
+    game: &RulesTxn,
+    entries: EntryOverrides<'_>,
+) -> (BTreeSet<FactKey>, BTreeSet<FactKey>) {
     let (mut reads, mut writes) = match event {
         ProposedEvent::Mill {
             player,
@@ -697,13 +722,10 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
             let keys = BTreeSet::from([FactKey::Object(object.card), FactKey::Libraries]);
             (keys.clone(), keys)
         }
-        ProposedEvent::Move { object, .. }
-        | ProposedEvent::EnterTapped { object }
-        | ProposedEvent::EnterAttached { object, .. }
-        | ProposedEvent::LeaveGame { object, .. } => {
+        ProposedEvent::Move { object, .. } | ProposedEvent::LeaveGame { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
             let mut reads = keys.clone();
-            if let ProposedEvent::EnterAttached { target, .. } = event {
+            if let Some((_, Some(target))) = attachment_event(event, entries) {
                 reads.insert(FactKey::Object(target.card));
             }
             // Zone membership is authoritative (CR 400.7). A battlefield Aura
@@ -733,10 +755,12 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
             let keys = BTreeSet::from([FactKey::Mana(*player)]);
             (keys.clone(), keys)
         }
-        ProposedEvent::PayMana { player, .. } | ProposedEvent::PayManaSelected { player, .. } => {
+        ProposedEvent::PayManaSelected {
+            player, restricted, ..
+        } => {
             let writes = BTreeSet::from([FactKey::Mana(*player)]);
             let mut reads = writes.clone();
-            if matches!(event, ProposedEvent::PayManaSelected { restricted, .. } if !restricted.is_empty())
+            if !restricted.is_empty()
                 && let Ok(stack) = game.top()
             {
                 reads.insert(FactKey::Stack(stack.id));
@@ -771,10 +795,7 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
     // Use history is another incarnation-bound fact. Movement/reversal writes
     // are independent for distinct sources; turn entry clears the current set.
     let keys: Vec<_> = match event {
-        ProposedEvent::Move { object, .. }
-        | ProposedEvent::EnterTapped { object }
-        | ProposedEvent::EnterAttached { object, .. }
-        | ProposedEvent::LeaveGame { object, .. } => {
+        ProposedEvent::Move { object, .. } | ProposedEvent::LeaveGame { object, .. } => {
             vec![
                 FactKey::ManaAbilityUse(object.card),
                 FactKey::ActivationUse(object.card),
@@ -810,7 +831,7 @@ fn collect<'a>(
     limit: usize,
     out: &mut Vec<&'a ProposedEvent>,
     library_append: bool,
-    cause: &BatchCause,
+    (cause, entries): (&BatchCause, EntryOverrides<'_>),
 ) -> Result<(), String> {
     if depth > capacities::EVENT_GROUP_DEPTH {
         return Err("event group depth resource limit".into());
@@ -822,7 +843,7 @@ fn collect<'a>(
                 return Err("empty or oversized ordered group".into());
             }
             for child in children {
-                collect(child, game, depth + 1, limit, out, false, cause)?;
+                collect(child, game, depth + 1, limit, out, false, (cause, entries))?;
             }
         }
         EventGroup::Simultaneous { occurrences } => {
@@ -866,7 +887,7 @@ fn collect<'a>(
                 .iter()
                 .all(|event| matches!(event, ProposedEvent::Mill { .. }));
             if !independent_footprints(occurrences.iter().map(|event| {
-                let (mut reads, mut writes) = access(event, game);
+                let (mut reads, mut writes) = access(event, game, entries);
                 // CR 701.17a: in a pure mill group, a member changes only its
                 // own prefix. Any other kind of library operation retains the
                 // global order dependency.
@@ -962,7 +983,7 @@ impl RulesTxn {
             destination: Zone::Exile,
         };
         let before_event = self.pre_event();
-        let mut before = self.facts(&[&proposed])?;
+        let mut before = self.facts(&[&proposed], &[])?;
         before.control = authority;
         let batch_id = self.state.rules.next_batch_id;
         self.rules_mut().next_batch_id =
@@ -994,7 +1015,11 @@ impl RulesTxn {
         Ok(())
     }
 
-    fn facts(&self, events: &[&ProposedEvent]) -> Result<PreEventFacts, String> {
+    fn facts(
+        &self,
+        events: &[&ProposedEvent],
+        entries: EntryOverrides<'_>,
+    ) -> Result<PreEventFacts, String> {
         let mut damage_sources = vec![];
         let effects_event = events.iter().any(|e| {
             matches!(
@@ -1048,7 +1073,13 @@ impl RulesTxn {
         let mut commander_damage = BTreeSet::new();
         let mut libraries = BTreeSet::new();
         let mut stack = BTreeSet::new();
+        let mut explicit_attachments = BTreeSet::new();
         for event in events {
+            if let Some((object, target)) = attachment_event(event, entries) {
+                explicit_attachments.insert(object);
+                objects.insert(object);
+                objects.extend(target);
+            }
             match event {
                 ProposedEvent::Mill {
                     player,
@@ -1314,23 +1345,13 @@ impl RulesTxn {
                 } => {
                     objects.extend(checked);
                 }
-                ProposedEvent::EnterAttached { object, target } => {
-                    objects.insert(*object);
-                    objects.insert(*target);
-                }
-                ProposedEvent::Attach { object, target } => {
-                    objects.insert(*object);
-                    if let Some(target) = target {
-                        objects.insert(*target);
-                    }
-                }
+                ProposedEvent::Attach { .. } => {}
                 ProposedEvent::StateBasedGraveyard { object, .. } => {
                     objects.insert(*object);
                 }
                 ProposedEvent::Untap { object }
                 | ProposedEvent::ChangeFace { object, .. }
                 | ProposedEvent::Tap { object }
-                | ProposedEvent::EnterTapped { object }
                 | ProposedEvent::Move { object, .. } => {
                     objects.insert(*object);
                 }
@@ -1350,8 +1371,7 @@ impl RulesTxn {
                 ProposedEvent::ClearMana { player } => {
                     players.insert(*player);
                 }
-                ProposedEvent::PayMana { player, .. }
-                | ProposedEvent::PayManaSelected { player, .. } => {
+                ProposedEvent::PayManaSelected { player, .. } => {
                     players.insert(*player);
                 }
                 ProposedEvent::LandPlayed { .. } | ProposedEvent::TurnTransition { .. } => {
@@ -1395,14 +1415,6 @@ impl RulesTxn {
                 }
             }
         }
-        let explicit_attachments = events
-            .iter()
-            .filter_map(|event| match event {
-                ProposedEvent::Attach { object, .. }
-                | ProposedEvent::EnterAttached { object, .. } => Some(*object),
-                _ => None,
-            })
-            .collect::<BTreeSet<_>>();
         let mut attachments = vec![];
         for object in &objects {
             let o = self.current(*object)?;
@@ -1499,14 +1511,7 @@ impl RulesTxn {
             } else {
                 None
             },
-            next_timestamp: events
-                .iter()
-                .any(|event| {
-                    matches!(
-                        event,
-                        ProposedEvent::Attach { .. } | ProposedEvent::EnterAttached { .. }
-                    )
-                })
+            next_timestamp: (!explicit_attachments.is_empty())
                 .then_some(self.state.rules.timestamps.next()),
             attachments,
             match_state: if events
@@ -1613,7 +1618,7 @@ impl RulesTxn {
             self.event_group_limit(),
             &mut events,
             library_append,
-            &cause,
+            (&cause, entry_override),
         )?;
         if cause == BatchCause::StateBased {
             for event in &events {
@@ -1681,8 +1686,7 @@ impl RulesTxn {
             BatchCause::SpellCompletion {
                 stack_id, source, ..
             } if matches!(events.as_slice(),
-                    [ProposedEvent::Move { object, destination: Zone::Battlefield }
-                    | ProposedEvent::EnterAttached { object, .. }] if object == source) =>
+                    [ProposedEvent::Move { object, destination: Zone::Battlefield }] if object == source) =>
             {
                 let spell = self.entry(*stack_id)?;
                 if spell.source != *source || !spell.kind.is_spell() {
@@ -1839,7 +1843,7 @@ impl RulesTxn {
         } else {
             BatchAuthority::Ordinary
         };
-        let before = self.facts(&events)?;
+        let before = self.facts(&events, authority.entry_overrides())?;
         let batch_id = self.state.rules.next_batch_id;
         let next_batch = batch_id.checked_add(1).ok_or("batch ID resource limit")?;
         if self.in_rule_step {
@@ -1908,7 +1912,7 @@ impl RulesTxn {
                 let offset = out.len();
                 let before = match prepared {
                     Some(before) => before.clone(),
-                    None => self.facts(&[proposed])?,
+                    None => self.facts(&[proposed], authority.entry_overrides())?,
                 };
                 self.apply_leaf(
                     proposed,
@@ -1941,7 +1945,7 @@ impl RulesTxn {
                 let mut facts = vec![];
                 let mut orders = BTreeMap::new();
                 for event in occurrences {
-                    let before = common.facts(&[event])?;
+                    let before = common.facts(&[event], authority.entry_overrides())?;
                     let mut validation = common.fork();
                     if let Err(error) =
                         validation.apply_prepared_occurrence(event, Some(&before), authority)
@@ -2421,87 +2425,8 @@ impl RulesTxn {
             ProposedEvent::ShuffleLibraryToTop { player, found } => {
                 self.apply_library_shuffle(*player, *found)?
             }
-            ProposedEvent::EnterTapped { object } => {
-                let owner = self.state.rules.cards[&object.card].owner;
-                if !matches!(self.current(*object)?.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner)
-                {
-                    return Err("tapped entry outside owner's library, hand or graveyard".into());
-                }
-                // CR 614.1c: a forced tapped entry needs no entry payment.
-                EventFacts::moved(self.apply_move(
-                    *object,
-                    Zone::Battlefield,
-                    (Some((owner, CardFace::Front)), false),
-                    entry_state,
-                    battlefield_entry::EntryModifiers {
-                        tapped: true,
-                        ..Default::default()
-                    },
-                )?)
-            }
             ProposedEvent::RevealFound { player, objects } => {
                 self.apply_found_reveal(*player, objects)?
-            }
-            ProposedEvent::EnterAttached { object, target } => {
-                // CR 303.4a/608.3c/603.6a: the Aura is already legally
-                // attached when entry observers and ETB hooks see it.
-                // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-                let prior = entry_state.unwrap_or(self);
-                let source = prior.current(*object)?;
-                let entry = authority.entry_override(*object);
-                {
-                    let characteristics = prior.structural_characteristics(*object)?;
-                    // CR 303.4f: an Aura entering without being cast (from its
-                    // owner's library, hand or graveyard) enchants a chosen
-                    // object it could enchant; that choice does not target.
-                    let owner = prior.state.rules.cards[&object.card].owner;
-                    let chosen = source.zone == Zone::Exile
-                        || matches!(source.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner);
-                    if !(source.zone == Zone::Stack || chosen)
-                        || characteristics.kind != CardKind::Enchantment
-                        || characteristics.subtypes != ["Aura"]
-                        || !prior.is_live(source.controller)
-                        || !prior.attachment_target_type_valid(*object, *target)?
-                        || !prior.current(*target).is_ok_and(|o| {
-                            o.present_on_battlefield() && prior.is_live(o.controller)
-                        })
-                        || (!chosen && !prior.targetable_by(*target, source.controller)?)
-                        || prior.protected_from(*target, &characteristics)?
-                    {
-                        return Err("invalid attached Aura entry".into());
-                    }
-                }
-                let intended = entry.controller.map(|player| (player, object.face));
-                let movement = self.apply_move(
-                    *object,
-                    Zone::Battlefield,
-                    (intended, false),
-                    entry_state,
-                    battlefield_entry::EntryModifiers {
-                        tapped: entry.tapped,
-                        accepted: entry.accepted,
-                        attached_to: Some(*target),
-                        resolving_spell: authority.resolving_spell(*object),
-                        ..Default::default()
-                    },
-                )?;
-                if movement.destination != Zone::Battlefield {
-                    return Err("unsupported replaced attached entry".into());
-                }
-                // CR 613.7d–e: it enters already attached, at one time.
-                let attachment_timestamp = self
-                    .current(movement.successor)?
-                    .keyword_timestamp
-                    .ok_or("missing attached entry timestamp")?;
-                EventFacts {
-                    movement: Some(movement),
-                    attachment: Some(AttachmentChange {
-                        target: Some(*target),
-                        timestamp: Some(attachment_timestamp),
-                        previous: None,
-                    }),
-                    ..Default::default()
-                }
             }
             ProposedEvent::Attach { object, target } => {
                 let prior = entry_state.unwrap_or(self);
@@ -3482,25 +3407,6 @@ impl RulesTxn {
                     ..Default::default()
                 }
             }
-            ProposedEvent::PayMana { player, cost } => {
-                if cost.generic.is_negative() || !self.is_live(*player) {
-                    return Err("invalid payment cost or player".into());
-                }
-                let pool = self.payment_pool(*player, cost)?;
-                self.rules_mut()
-                    .players
-                    .get_mut(player.0 as usize)
-                    .ok_or("missing payment player")?
-                    .mana = pool;
-                EventFacts {
-                    player: Some(*player),
-                    mana: Some(ManaChange {
-                        cost: Some(cost.clone()),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }
-            }
             ProposedEvent::ReversePermanentMana { receipt } => {
                 self.reverse_permanent_mana(receipt)?
             }
@@ -3609,7 +3515,11 @@ impl RulesTxn {
                     }
                     _ => None,
                 };
-                let entry = authority.entry_override(*object);
+                let entry = if *destination == Zone::Battlefield {
+                    entry_override(authority.entry_overrides(), *object)
+                } else {
+                    EntryOverride::default()
+                };
                 let intended = entry
                     .controller
                     .map(|player| (player, object.face))
@@ -3621,7 +3531,12 @@ impl RulesTxn {
                         ..
                     }
                 );
-                EventFacts::moved(self.apply_move(
+                if let Some(target) = entry.attached_to {
+                    entry_state
+                        .unwrap_or(self)
+                        .validate_aura_entry(*object, target)?;
+                }
+                let movement = self.apply_move(
                     *object,
                     *destination,
                     (intended, face_down),
@@ -3629,11 +3544,33 @@ impl RulesTxn {
                     battlefield_entry::EntryModifiers {
                         tapped: entry.tapped,
                         accepted: entry.accepted,
+                        attached_to: entry.attached_to,
                         resolving_spell: authority.resolving_spell(*object),
                         effects: authority.entry_effects(*object),
-                        ..Default::default()
                     },
-                )?)
+                )?;
+                let attachment = if let Some(target) = entry.attached_to {
+                    if movement.destination != Zone::Battlefield {
+                        return Err("unsupported replaced attached entry".into());
+                    }
+                    // CR 603.6a, 613.7d–e: publish one entry already attached
+                    // at the entrant's timestamp, before observing its ETB.
+                    let timestamp = self
+                        .current(movement.successor)?
+                        .keyword_timestamp
+                        .ok_or("missing attached entry timestamp")?;
+                    Some(AttachmentChange {
+                        target: Some(target),
+                        timestamp: Some(timestamp),
+                        previous: None,
+                    })
+                } else {
+                    None
+                };
+                EventFacts {
+                    attachment,
+                    ..EventFacts::moved(movement)
+                }
             }
         };
         self.update_library_position_memory(proposed, &actual);

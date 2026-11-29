@@ -148,12 +148,14 @@ fn failed_children_conflicts_limits_and_overflows_roll_back_state_and_evidence()
             object: land(),
             departing_owner: PlayerId(0),
         }),
-        leaf(ProposedEvent::PayMana {
+        leaf(ProposedEvent::PayManaSelected {
             player: PlayerId(0),
             cost: ManaCost {
                 generic: Quantity::from(-1),
                 colored: vec![],
             },
+            spending: Default::default(),
+            restricted: vec![],
         }),
         leaf(ProposedEvent::Move {
             object: land(),

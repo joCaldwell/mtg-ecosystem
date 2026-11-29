@@ -1639,6 +1639,21 @@ fn retired_status_proposals_are_rejected_by_native_wire() {
 }
 
 #[test]
+fn split_entry_and_unselected_mana_tags_are_rejected_by_native_wire() {
+    for tag in ["enter_tapped", "enter_attached", "pay_mana"] {
+        let error = serde_json::from_value::<ProposedEvent>(serde_json::json!({
+            "proposal": tag,
+        }))
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("unknown variant `{tag}`"))
+        );
+    }
+}
+
+#[test]
 fn token_creation_proposal_round_trips_and_rejects_split_tags() {
     let source = Driver::object(&mid_resolution(), 0);
     for spec in [

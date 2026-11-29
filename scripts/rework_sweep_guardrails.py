@@ -501,6 +501,24 @@ def dead_life_freeze_state_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def split_entry_proposal_sites(sources):
+    """Count the tapped and attached variants of battlefield movement."""
+    pattern = re.compile(r'\b(?:EnterTapped|EnterAttached)\b')
+    sites = {f'{name}:{code.count(chr(10), 0, match.start()) + 1}'
+             for name, code in sources.items() if name.startswith('core/src/')
+             for match in pattern.finditer(code)}
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
+def unselected_mana_payment_proposal_sites(sources):
+    """Count the proposal that spends mana without a selected allocation."""
+    pattern = re.compile(r'\bPayMana\b')
+    sites = {f'{name}:{code.count(chr(10), 0, match.start()) + 1}'
+             for name, code in sources.items() if name.startswith('core/src/')
+             for match in pattern.finditer(code)}
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def dead_instruction_contracts(sources):
     operands = {'ActionRecipient', 'CascadeThreshold', 'CounterRecipient', 'EffectRecipient',
                 'LibraryRemainder', 'LifeRecipient', 'ManaResolutionQuantity', 'PlayWindow',
@@ -662,6 +680,8 @@ def guardrails(crates):
         'split_token_creation_route': split_token_creation_route(sources),
         'split_tap_status_route': split_tap_status_route(sources),
         'dead_life_freeze_state_sites': dead_life_freeze_state_sites(sources),
+        'split_entry_proposal_sites': split_entry_proposal_sites(sources),
+        'unselected_mana_payment_proposal_sites': unselected_mana_payment_proposal_sites(sources),
         'dead_instruction_contracts': dead_instruction_contracts(sources),
         'dead_effect_carriers': {
             'count': effect_carriers['count'] + visible_carriers['count'],
