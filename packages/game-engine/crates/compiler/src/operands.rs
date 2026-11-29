@@ -2583,11 +2583,10 @@ pub(crate) fn lower_each_filter(
 /// another player's referent or any other quantity rejects by name.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(crate) fn lower_x_binding(
-    bindings: &[serde_json::Value],
+    bindings: &[ast::SentenceBindingsItem],
     context: Context,
 ) -> Result<Option<kir::Amount>, Failure> {
-    let bindings: Vec<ast::SentenceBindingsItem> = typed(&bindings, "bindings")?;
-    let [binding] = bindings.as_slice() else {
+    let [binding] = bindings else {
         return if bindings.is_empty() {
             Ok(None)
         } else {

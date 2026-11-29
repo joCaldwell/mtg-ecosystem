@@ -253,7 +253,7 @@ fn amounts_players_destinations_and_durations_are_typed() {
 
 #[test]
 fn verbs_without_a_module_name_their_effect_tag() {
-    let sentence: Sentence = serde_json::from_value(json!({"steps":[
+    let sentence: ast::Sentence = serde_json::from_value(json!({"steps":[
         {"effect":"lose-game","who":{"player":"you"}}]}))
     .unwrap();
     let failure = append_spell_effects(
@@ -272,7 +272,7 @@ fn verbs_without_a_module_name_their_effect_tag() {
 fn counter_recipients_decode_as_generated_objects() {
     // CR 608.2c: "put a +1/+1 counter on it" names a pronoun recipient; the
     // step reaches its verb and rejects under the recipient's own code.
-    let sentence: Sentence = serde_json::from_value(json!({"steps":[
+    let sentence: ast::Sentence = serde_json::from_value(json!({"steps":[
         {"effect":"put-counters","on":{"ref":"it"},"counter":{"type":"+1/+1"},
          "count":{"amount":"fixed","value":1}}]}))
     .unwrap();
@@ -306,7 +306,7 @@ fn null_array_elements_name_their_array() {
 fn counted_target_groups_lower_one_leaf_per_member_and_step() {
     let target = json!({"ref":"target","filter":{"types":["creature"],"control":"you"},
         "count":{"amount":"fixed","value":2},"selectionId":"line:0:1"});
-    let sentence: Sentence = serde_json::from_value(json!({"steps":[
+    let sentence: ast::Sentence = serde_json::from_value(json!({"steps":[
         {"effect":"pump","what":target,
          "power":{"sign":1,"amount":{"amount":"fixed","value":2}},
          "toughness":{"sign":1,"amount":{"amount":"fixed","value":2}},
@@ -333,7 +333,7 @@ fn counted_target_groups_lower_one_leaf_per_member_and_step() {
         .map(|Instruction::Kernel { node, .. }| node.group_leaf_slot())
         .collect();
     assert_eq!(slots, [Some(0), Some(1), Some(0), Some(1)]);
-    let damage: Sentence = serde_json::from_value(json!({"steps":[
+    let damage: ast::Sentence = serde_json::from_value(json!({"steps":[
         {"effect":"damage","source":{"ref":"this","noun":"creature"},
          "amount":{"amount":"fixed","value":3},
          "to":{"to":"object","ref":{"ref":"target","filter":{"types":["creature"]},
@@ -364,7 +364,7 @@ fn another_player_can_choose_their_own_optional_draw() {
             if let Some(chooser) = decided_by {
                 step["decidedBy"] = chooser;
             }
-            let sentence: Sentence = serde_json::from_value(json!({"steps":[step]})).unwrap();
+            let sentence: ast::Sentence = serde_json::from_value(json!({"steps":[step]})).unwrap();
             let mut program = program();
             append_spell_effects(
                 &mut program,
@@ -420,9 +420,10 @@ fn bound_x_rejects_by_name_where_its_reads_are_not_exact() {
     let draw = json!({"effect":"draw","who":{"player":"you"},"amount":{"amount":"x"}});
     let mill = json!({"effect":"mill","who":{"player":"you"},"amount":{"amount":"x"}});
     let lower = |steps: serde_json::Value, value: serde_json::Value| {
-        let sentence = crate::compose::decode_sentence(
-            &json!({"steps":steps,"bindings":[{"variable":"x","value":value}]}),
-        )?;
+        let sentence = ast::Sentence::deserialize(
+            json!({"steps":steps,"bindings":[{"variable":"x","value":value}]}),
+        )
+        .unwrap();
         append_spell_effects(
             &mut program(),
             &[sentence],
@@ -642,7 +643,7 @@ fn pronoun_antecedents_bind_one_admissible_object_or_reject() {
             "amount":{"amount":"attribute","of":of,"attribute":"power"}})
     };
     let lower = |steps: Vec<serde_json::Value>| {
-        let sentences: Vec<Sentence> = steps
+        let sentences: Vec<ast::Sentence> = steps
             .into_iter()
             .map(|step| serde_json::from_value(json!({"steps":[step]})).unwrap())
             .collect();

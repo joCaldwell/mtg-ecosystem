@@ -292,7 +292,14 @@ fn mentors_event_rejects_by_name() {
     );
     let row: serde_json::Value = serde_json::from_str(raw).unwrap();
     let event = &row["faces"][0]["result"]["abilities"][1]["trigger"];
-    let failure = trigger_event(&card(CardKind::Artifact), event, vec![], None, 1).unwrap_err();
+    let failure = trigger_event(
+        &card(CardKind::Artifact),
+        event,
+        TriggerBody::Effects(&[]),
+        None,
+        1,
+    )
+    .unwrap_err();
     assert_eq!(failure.reason, "trigger:mentors");
     assert!(matches!(
         compile(R5, raw),
@@ -2566,9 +2573,11 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
     });
     let lower = |token: &serde_json::Value, delayed: &serde_json::Value| {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        let sentence = ast::Sentence::deserialize(json!({"steps": [token, delayed]})).unwrap();
+        direct_sentence(&sentence)?;
         append_effects(
             &mut program,
-            parts(&[json!({"steps": [token, delayed]})])?,
+            std::slice::from_ref(&sentence),
             3,
             &mut BTreeMap::new(),
             Context::Spell,
@@ -2669,7 +2678,7 @@ fn delayed_registration_on_self_death_uses_source_identity() {
     let ability = trigger_event(
         &card(CardKind::Creature),
         &trigger,
-        parts(&effects).unwrap(),
+        TriggerBody::Effects(&[ast::Sentence::deserialize(&effects[0]).unwrap()]),
         None,
         0,
     )
@@ -2704,9 +2713,9 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
     let effects = raw["faces"][0]["result"]["abilities"][0]["effects"]
         .as_array()
         .unwrap();
-    let lower = |effects: &[Sentence]| {
+    let lower = |effects: &[ast::Sentence]| {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
-        append_typed_effects(
+        append_effects(
             &mut program,
             effects,
             0,
@@ -2720,7 +2729,7 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
     let decode = |effects: &[serde_json::Value]| {
         effects
             .iter()
-            .map(decode_sentence)
+            .map(ast::Sentence::deserialize)
             .collect::<Result<Vec<_>, _>>()
             .unwrap()
     };
@@ -2748,7 +2757,7 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
 
     let mut controlled = effects.to_vec();
     controlled[0]["steps"][0]["optional"] = json!(true);
-    let peeled = control::peel(&controlled).unwrap();
+    let peeled = control::peel(&decode(&controlled)).unwrap();
     let mut program = lower(&peeled.sentences).unwrap();
     let resolution = resolution::Resolution::proved(
         serde_json::from_value(json!({
@@ -2835,14 +2844,16 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
             typed: &ast::Ability::deserialize(printed).unwrap(),
             context: Context::Triggered,
         };
-        let Some(Part::Reflexive(payment, body)) = reflexive_part(effects, &site, text).unwrap()
+        let typed = Vec::<ast::Sentence>::deserialize(&printed["effects"]).unwrap();
+        let Some(TriggerBody::Reflexive(payment, body)) =
+            resolution_triggers::reflexive(&typed, &site, text).unwrap()
         else {
             panic!("frozen payment and reflexive body");
         };
         assert_eq!(payment, mana_cost(cost).unwrap());
         let condition = TriggerCondition::on(pattern);
         let instruction =
-            resolution_triggers::lower_reflexive(payment.clone(), &body, &condition, 0).unwrap();
+            resolution_triggers::lower_reflexive(payment.clone(), body, &condition, 0).unwrap();
         let Instruction::Kernel {
             node: kir::Node::Reflexive { program, .. },
             source_block: 0,
@@ -2867,7 +2878,7 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
                     object: Pred::creatures(),
                 });
                 assert!(matches!(
-                    resolution_triggers::lower_reflexive(payment, &body, &other_death, 0),
+                    resolution_triggers::lower_reflexive(payment, body, &other_death, 0),
                     Err(failure) if failure.unsupported && failure.reason == "verb:create-reflexive-trigger:damage_source"
                 ));
             }
@@ -2882,16 +2893,29 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
         let mut bad = effects.clone();
         bad[1]["steps"][0]["event"]["performed"] = json!(false);
         assert!(matches!(
-            reflexive_part(&bad, &site, text),
+            resolution_triggers::reflexive(
+                &Vec::<ast::Sentence>::deserialize(json!(bad)).unwrap(), &site, text
+            ),
             Err(failure) if failure.unsupported && failure.reason == "verb:create-reflexive-trigger:payment_then_trigger"
         ));
-        bad = effects.clone();
-        bad[0]["steps"][0]["times"] = json!(null);
-        assert!(matches!(
-            reflexive_part(&bad, &site, text),
-            Err(failure) if failure.unsupported && failure.reason == "explicit null in a step: times"
-        ));
     }
+    // R5 permits edited fixtures. Assert the common ingress rejects before
+    // the typed reflexive lowerer can read a null as an absent modifier.
+    let with_null = changed(SPARKTONGUE_DRAGON, |row| {
+        let triggered = row["faces"][0]["result"]["abilities"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|ability| ability["kind"] == "triggered")
+            .unwrap();
+        triggered["effects"][0]["steps"][0]["times"] = json!(null);
+    });
+    let result = compile(R5, &with_null);
+    assert!(
+        matches!(&result, CompileResult::Unsupported { path, reason }
+            if path == "operand" && reason == "operand:ast:null:times"),
+        "{result:?}"
+    );
 }
 
 #[test]
@@ -3399,14 +3423,10 @@ fn private_looks_lower_from_typed_steps_and_reject_their_neighbours() {
             !crate::rules::look::certifies_inspection(&typed),
             "{detail}"
         );
-        let sentences: Vec<Sentence> = effects(&mut row)
-            .iter()
-            .map(|s| decode_sentence(s).unwrap())
-            .collect();
-        let reason = match crate::rules::look::optional_block(&sentences) {
+        let reason = match crate::rules::look::optional_block(&typed) {
             Some(lowered) => lowered.unwrap_err().reason,
             None => {
-                crate::rules::look::mandatory_pair(&sentences[0], &sentences[1], Context::Spell)
+                crate::rules::look::mandatory_pair(&typed[0], &typed[1], Context::Spell)
                     .unwrap_err()
                     .reason
             }
@@ -3529,11 +3549,8 @@ fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
         );
         let mut row: serde_json::Value = serde_json::from_str(GRISLY_SALVAGE).unwrap();
         change(effects(&mut row));
-        let sentences: Vec<Sentence> = effects(&mut row)
-            .iter()
-            .map(|s| decode_sentence(s).unwrap())
-            .collect();
-        assert!(control::peel(effects(&mut row)).unwrap().is_plain());
+        let sentences = Vec::<ast::Sentence>::deserialize(json!(effects(&mut row))).unwrap();
+        assert!(control::peel(&sentences).unwrap().is_plain());
         let reason = crate::rules::reveal::block(&sentences, Context::Spell, 0)
             .expect("the block begins with a public reveal")
             .unwrap_err()

@@ -644,12 +644,15 @@ class SweepTests(unittest.TestCase):
         (src / 'compose.rs').write_text(
             'fn parts() { decode_sentence(raw); bindings.iter().map(archived); }\n'
             'fn typed(body: &ast::Sentence) {}\n'
+            'struct Block { effects: Vec<serde_json::Value> }\n'
+            '// decode_sentence and SentenceFields\n'
             '#[cfg(test)]\nmod tests { fn fixture() { decode_sentence(raw); } }\n')
         (src / 'compose/modal.rs').write_text('fn lower(count: &Value) { json!({}); }\n')
         (src / 'compose/antecedent_tests.rs').write_text('fn fixture() { decode_sentence(raw); }\n')
         self.assertEqual(guardrails(self.out)['compiler_sentence_carrier_sites'], {
-            'count': 5,
+            'count': 6,
             'sites': ['compiler/src/compose.rs:1'] * 2
+                     + ['compiler/src/compose.rs:3']
                      + ['compiler/src/compose/modal.rs:1'] * 2
                      + ['compiler/src/ingest/mirror.rs:1'],
         })

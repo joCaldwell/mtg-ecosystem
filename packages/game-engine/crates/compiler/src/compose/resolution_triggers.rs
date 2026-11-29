@@ -69,16 +69,17 @@ pub(crate) fn delayed(
         return Err(reject("unproved_capture"));
     }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    let body = [decode_sentence(&crate::ingest::archived(sentence))?];
+    direct_sentence(sentence)?;
+    let body = std::slice::from_ref(sentence);
     validate_damage_sources(
-        &body,
+        body,
         DamageSourceBinding::Invocation {
             first_it_is_self: false,
         },
     )?;
     append_spell_effects(
         &mut program,
-        &body,
+        body,
         source_block as usize,
         &mut BTreeMap::new(),
         PlayerBinding::Unbound,
@@ -94,11 +95,11 @@ pub(crate) fn delayed(
     })
 }
 
-pub(super) fn reflexive(
-    effects: &[ast::Sentence],
+pub(super) fn reflexive<'a>(
+    effects: &'a [ast::Sentence],
     site: &control::Site<'_>,
     line: &str,
-) -> Result<Option<Part>, Failure> {
+) -> Result<Option<TriggerBody<'a>>, Failure> {
     if !effects
         .iter()
         .flat_map(|sentence| &sentence.steps)
@@ -150,7 +151,7 @@ pub(super) fn reflexive(
     {
         return Err(reject("printed_payment_then_trigger"));
     }
-    Ok(Some(Part::Reflexive(mana.base, sentence.clone())))
+    Ok(Some(TriggerBody::Reflexive(mana.base, sentence)))
 }
 
 fn sole_step(sentence: &ast::Sentence) -> Option<&ast::Effect> {
@@ -194,10 +195,11 @@ pub(super) fn lower_reflexive(
         // is also this independent ability's source.
         *damage.source = ast::ObjectRef::SelfObject(Box::new(ast::ObjectRefSelfObject {}));
     }
+    direct_sentence(&sentence)?;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     append_spell_effects(
         &mut program,
-        &[decode_sentence(&crate::ingest::archived(&sentence))?],
+        std::slice::from_ref(&sentence),
         source_block as usize,
         &mut BTreeMap::new(),
         PlayerBinding::Unbound,

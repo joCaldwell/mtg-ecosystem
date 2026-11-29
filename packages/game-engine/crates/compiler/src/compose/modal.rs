@@ -4,53 +4,40 @@
 //! declaration; each mode lowers through its block's ordinary lowerer.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use serde_json::{Value, json};
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OptionBody {
-    label: Option<String>,
-    effects: Vec<Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Declaration {
-    effect: String,
-    count: Value,
-    options: Vec<OptionBody>,
-    #[serde(rename = "allowRepeat")]
-    allow_repeat: Option<bool>,
-}
 
 fn unsupported_modal(detail: &str) -> Failure {
     unsupported("effects.steps", format!("verb:modal:{detail}"))
 }
 
-pub(super) fn declared(effects: &[Value]) -> bool {
+pub(super) fn declared(effects: &[ast::Sentence]) -> bool {
     effects.iter().any(|sentence| {
-        sentence["steps"]
-            .as_array()
-            .is_some_and(|steps| steps.iter().any(|s| s["effect"] == "modal"))
+        sentence
+            .steps
+            .iter()
+            .any(|step| matches!(step, ast::Effect::Modal(_)))
     })
 }
 
 /// CR 605.1a: an untargeted activated ability that could add mana is a mana
 /// ability, which never uses the stack. A modal activation with a mode that
 /// adds mana is outside the modal and mana tables alike.
-pub(super) fn reject_mana_modes(effects: &[Value]) -> Result<(), Failure> {
-    fn adds_mana(value: &Value) -> bool {
-        match value {
-            Value::Object(map) => {
-                map.get("effect").and_then(Value::as_str) == Some("add-mana")
-                    || map.values().any(adds_mana)
-            }
-            Value::Array(items) => items.iter().any(adds_mana),
-            _ => false,
+pub(super) fn reject_mana_modes(effects: &[ast::Sentence]) -> Result<(), Failure> {
+    let steps = effects.iter().flat_map(|sentence| {
+        sentence.steps.iter().chain(
+            sentence
+                .otherwise
+                .iter()
+                .flat_map(|otherwise| &otherwise.steps),
+        )
+    });
+    for step in steps {
+        let mut adds_mana = false;
+        step.visit_operands(|_, node| {
+            adds_mana |= matches!(node, ast::AbilityNode::Effect(ast::Effect::AddMana(_)));
+        });
+        if adds_mana {
+            return Err(unsupported_modal("mana_ability"));
         }
-    }
-    if effects.iter().any(adds_mana) {
-        return Err(unsupported_modal("mana_ability"));
     }
     Ok(())
 }
@@ -67,40 +54,75 @@ pub(super) enum Header {
 
 /// The printed declaration: its count, its labels and each option's effects,
 /// with every option certified as exactly its printed bullet.
-struct Printed {
+struct Printed<'a> {
     min: u32,
     max: u32,
     labels: Vec<String>,
-    options: Vec<Vec<Value>>,
+    options: &'a [ast::ModalOption],
     repeat: bool,
 }
 
-fn printed(
-    effects: &[Value],
+fn printed<'a>(
+    effects: &'a [ast::Sentence],
     text: &str,
     header: Header,
     site: &control::Site<'_>,
-) -> Result<Printed, Failure> {
+) -> Result<Printed<'a>, Failure> {
     let [sentence] = effects else {
         return Err(unsupported_modal("siblings"));
     };
-    let Some(steps) = sentence["steps"]
-        .as_array()
-        .filter(|_| sentence.as_object().is_some_and(|s| s.len() == 1))
+    let ast::Sentence {
+        condition: None,
+        condition_kind: None,
+        condition_position: None,
+        steps,
+        otherwise: None,
+        bindings: None,
+        after_conditional: None,
+    } = sentence
     else {
         return Err(unsupported_modal("sentence"));
     };
     let [step] = steps.as_slice() else {
         return Err(unsupported_modal("siblings"));
     };
-    let Declaration {
-        effect,
+    let ast::Effect::Modal(step) = step else {
+        return Err(unsupported_modal("declaration"));
+    };
+    let ast::EffectModal {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
         count,
         options,
         allow_repeat,
-    } = serde_json::from_value(step.clone()).map_err(|_| unsupported_modal("declaration"))?;
+        random: None,
+        keyword: None,
+        unchosen: None,
+        conditional_count: None,
+        distinct_target_players: None,
+        chooser: None,
+    } = step.as_ref()
+    else {
+        return Err(unsupported_modal("declaration"));
+    };
+    for option in options {
+        let ast::ModalOption {
+            effects: _,
+            label: _,
+            additional_cost: None,
+            weight: None,
+        } = option
+        else {
+            return Err(unsupported_modal("declaration"));
+        };
+    }
     let len = options.len();
-    if effect != "modal" || !(2..=ModalSpell::MAX_MODES).contains(&len) {
+    if !(2..=ModalSpell::MAX_MODES).contains(&len) {
         return Err(unsupported_modal("option_count"));
     }
     let mut lines = text.lines();
@@ -123,22 +145,24 @@ fn printed(
     };
     let repeat = matches!(header, Header::Spell)
         && phrase == Some("three. You may choose the same mode more than once.");
-    if allow_repeat != repeat.then_some(true) {
+    if allow_repeat.is_some() != repeat {
         return Err(unsupported_modal("printed_repeat"));
     }
+    use ast::ModalCount as Count;
+    let exactly = |exactly| Count::Exactly(Box::new(ast::ModalCountExactly { exactly }));
+    let range = |min, max| Count::Min(Box::new(ast::ModalCountMin { min, max }));
+    let at_least = |at_least| Count::AtLeast(Box::new(ast::ModalCountAtLeast { at_least }));
     let (expected, min, max) = match phrase {
-        Some("one —") => (json!({"exactly": 1}), 1, 1),
-        Some("up to one —") => (json!({"min": 0, "max": 1}), 0, 1),
-        Some("any number —") => (json!({"atLeast": 0}), 0, len as u32),
-        Some("two —") => (json!({"exactly": 2}), 2, 2),
-        Some("three. You may choose the same mode more than once.") if repeat => {
-            (json!({"exactly": 3}), 3, 3)
-        }
-        Some("one or both —") if len == 2 => (json!({"min": 1, "max": 2}), 1, 2),
-        Some("one or more —") => (json!({"atLeast": 1}), 1, len as u32),
+        Some("one —") => (exactly(1), 1, 1),
+        Some("up to one —") => (range(0, 1), 0, 1),
+        Some("any number —") => (at_least(0), 0, len as u32),
+        Some("two —") => (exactly(2), 2, 2),
+        Some("three. You may choose the same mode more than once.") if repeat => (exactly(3), 3, 3),
+        Some("one or both —") if len == 2 => (range(1, 2), 1, 2),
+        Some("one or more —") => (at_least(1), 1, len as u32),
         _ => return Err(unsupported_modal("printed_count")),
     };
-    if count != expected {
+    if **count != expected {
         return Err(unsupported_modal("count_disagrees_with_print"));
     }
     let labels = lines
@@ -147,7 +171,7 @@ fn printed(
         .filter(|labels| labels.len() == len)
         .ok_or_else(|| unsupported_modal("printed_options"))?;
     let segments = site.resolution.segments(site.index)?;
-    for (index, (bullet, option)) in labels.iter().zip(&options).enumerate() {
+    for (index, (bullet, option)) in labels.iter().zip(options).enumerate() {
         // CR 207.2c–d: ability words and flavor words have no rules meaning.
         // Check the archive label against the same certified printed bullet.
         if let Some(label) = &option.label
@@ -173,7 +197,7 @@ fn printed(
         min,
         max,
         labels: labels.into_iter().map(str::to_owned).collect(),
-        options: options.into_iter().map(|o| o.effects).collect(),
+        options,
         repeat,
     })
 }
@@ -183,10 +207,10 @@ fn printed(
 /// across all modes. Executable selections number only their chosen targets.
 fn declaration(
     modes: Vec<SpellProgram>,
-    declared: Printed,
+    declared: Printed<'_>,
     timing: SpellTiming,
     site: &control::Site<'_>,
-    combine: impl Fn(&[usize], &Printed) -> Result<SpellProgram, Failure>,
+    combine: impl Fn(&[usize], &Printed<'_>) -> Result<SpellProgram, Failure>,
 ) -> Result<ModalSpell, Failure> {
     let mut archive_targets = Vec::new();
     for mode in &modes {
@@ -252,16 +276,17 @@ fn declaration(
 /// targets and instructions of the modes before it from its pronouns.
 pub(super) fn append_mode(
     selection: &mut SpellProgram,
-    option: &[Value],
+    option: &[ast::Sentence],
     block: usize,
 ) -> Result<(), Failure> {
     let floor = Floor {
         targets: selection.targets.len(),
         instructions: selection.instructions.len(),
     };
+    direct_sentences(option)?;
     append_effects(
         selection,
-        parts(option)?,
+        option,
         block,
         &mut BTreeMap::new(),
         Context::Spell,
@@ -274,24 +299,25 @@ pub(super) fn append_mode(
 }
 
 pub(super) fn lower(
-    effects: &[Value],
+    effects: &[ast::Sentence],
     timing: SpellTiming,
     text: &str,
     site: &control::Site<'_>,
 ) -> Result<ModalSpell, Failure> {
     let declared = printed(effects, text, Header::Spell, site)?;
-    let append = |mode: &mut SpellProgram, option: &[Value]| append_mode(mode, option, site.index);
+    let append =
+        |mode: &mut SpellProgram, option: &[ast::Sentence]| append_mode(mode, option, site.index);
     let mut modes = Vec::with_capacity(declared.options.len());
-    for option in &declared.options {
+    for option in declared.options {
         let mut mode = SpellProgram::instructions(timing);
-        append(&mut mode, option)?;
+        append(&mut mode, &option.effects)?;
         modes.push(mode);
     }
     declaration(modes, declared, timing, site, |indexes, declared| {
         let mut selection = SpellProgram::instructions(timing);
         for (ordinal, &index) in indexes.iter().enumerate() {
             let before = selection.targets.len();
-            append(&mut selection, &declared.options[index])?;
+            append(&mut selection, &declared.options[index].effects)?;
             if ordinal != 0 && indexes[ordinal - 1] == index {
                 for target in &mut selection.targets[before..] {
                     target.selection_id.push_str(&format!("#repeat-{ordinal}"));
@@ -308,18 +334,18 @@ pub(super) fn lower(
 /// and restriction), which the returned base ability keeps with an empty
 /// program of the same timing.
 pub(super) fn lower_ability<A: Clone + PartialEq>(
-    effects: &[Value],
+    effects: &[ast::Sentence],
     text: &str,
     header: Header,
     site: &control::Site<'_>,
-    mut lower_mode: impl FnMut(&[Value]) -> Result<A, Failure>,
+    mut lower_mode: impl FnMut(&[ast::Sentence]) -> Result<A, Failure>,
     program: impl Fn(&mut A) -> &mut SpellProgram,
 ) -> Result<(A, ModalSpell), Failure> {
     let declared = printed(effects, text, header, site)?;
     let mut base: Option<A> = None;
     let mut modes = Vec::with_capacity(declared.options.len());
-    for option in &declared.options {
-        let mut ability = lower_mode(option)?;
+    for option in declared.options {
+        let mut ability = lower_mode(&option.effects)?;
         let mode = std::mem::replace(
             program(&mut ability),
             SpellProgram::instructions(SpellTiming::Instant),

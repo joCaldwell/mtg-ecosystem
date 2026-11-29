@@ -11,7 +11,7 @@ pub(crate) enum DamageSourceBinding {
 }
 
 pub(crate) fn validate_damage_sources(
-    effects: &[Sentence],
+    effects: &[ast::Sentence],
     binding: DamageSourceBinding,
 ) -> Result<(), Failure> {
     /// Whether one step's damage source is bound; `first` is the first
@@ -42,7 +42,9 @@ pub(crate) fn validate_damage_sources(
         .enumerate()
         .all(|(sentence_index, sentence)| {
             sentence.steps.iter().enumerate().all(|(step_index, step)| {
-                let first = sentence_index == 0 && step_index == 0 && sentence.bindings.is_empty();
+                let first = sentence_index == 0
+                    && step_index == 0
+                    && sentence.bindings.as_ref().is_none_or(Vec::is_empty);
                 bound(step, binding, first)
             })
         });
@@ -63,7 +65,7 @@ pub(crate) fn validate_damage_sources(
 
 pub(crate) fn validate_trigger_damage_sources(
     condition: &TriggerCondition,
-    effects: &[Sentence],
+    effects: &[ast::Sentence],
 ) -> Result<(), Failure> {
     // The events whose first-step pronoun "it" is the source itself.
     let pattern = condition.pattern();
@@ -206,7 +208,7 @@ pub(crate) fn trigger_player_binding(condition: &TriggerCondition) -> PlayerBind
 pub(crate) fn triggered_effects(
     condition: &TriggerCondition,
     intervening: Option<&kir::Intervening>,
-    effects: &[Sentence],
+    effects: &[ast::Sentence],
     block: usize,
     program: &mut SpellProgram,
 ) -> Result<(), Failure> {
@@ -223,7 +225,7 @@ pub(crate) fn triggered_effects(
         }
     }
     if effects.iter().flat_map(|s| &s.steps).any(draws_quantity)
-        && !matches!(effects, [Sentence {bindings, steps, condition: None, condition_kind: None, ..}] if bindings.is_empty()
+        && !matches!(effects, [ast::Sentence {bindings, steps, condition: None, condition_kind: None, ..}] if bindings.as_ref().is_none_or(Vec::is_empty)
             && matches!(steps.as_slice(), [ast::Effect::Draw(draw)] if matches!(draw.amount.as_ref(), ast::Amount::ThatMuch(_))))
     {
         // Prior effects may produce another quantity. This finite binder only
@@ -243,7 +245,7 @@ pub(crate) fn triggered_effects(
     } else if *condition.pattern() == EventPattern::self_enters()
         && intervening == Some(&kir::Intervening::SourceCastByController)
         && let [
-            Sentence {
+            ast::Sentence {
                 bindings,
                 steps,
                 condition: None,
@@ -251,7 +253,7 @@ pub(crate) fn triggered_effects(
                 ..
             },
         ] = effects
-        && bindings.is_empty()
+        && bindings.as_ref().is_none_or(Vec::is_empty)
         && let [untap @ ast::Effect::Variant105(untapped)] = steps.as_slice()
         && untapped.effect == ast::EffectVariant105Effect::Untap
         && untap.unread(&["what"]).is_none()

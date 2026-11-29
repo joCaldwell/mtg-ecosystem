@@ -69,11 +69,16 @@ fn lower_printed_block(
     let block = ability(raw, index);
     assert_eq!(block["kind"], "triggered");
     let effects = effects.unwrap_or_else(|| block["effects"].as_array().unwrap().clone());
+    let effects = effects
+        .into_iter()
+        .map(|value| ast::Sentence::deserialize(value).unwrap())
+        .collect::<Vec<_>>();
     traced(|| {
+        direct_sentences(&effects)?;
         trigger(
             &printed(kind),
             &block["trigger"],
-            parts(&effects)?,
+            TriggerBody::Effects(&effects),
             block.get("condition"),
             index,
         )
@@ -239,7 +244,7 @@ fn a_later_modes_pronoun_sees_only_its_own_targets() {
         .as_array()
         .unwrap()
         .clone();
-    let option = |i: usize| options[i]["effects"].as_array().unwrap().clone();
+    let option = |i: usize| Vec::<ast::Sentence>::deserialize(&options[i]["effects"]).unwrap();
     let mut selection = SpellProgram::instructions(SpellTiming::Instant);
     // The first mode's announced Merfolk, as the combined selection holds
     // it (its copy-token step has no lowering of its own).
@@ -382,11 +387,15 @@ fn a_quoted_abilitys_this_does_not_name_the_source() {
 /// rejects; the same two steps in one mode link.
 #[test]
 fn life_lost_this_way_reads_only_its_own_mode() {
-    let lose = serde_json::json!({"steps": [{"effect": "lose-life",
-        "who": {"player": "each-opponent"}, "amount": {"amount": "fixed", "value": 2}}]});
-    let gain = serde_json::json!({"steps": [{"effect": "gain-life", "who": {"player": "you"},
+    let lose = ast::Sentence::deserialize(serde_json::json!({"steps": [{"effect": "lose-life",
+        "who": {"player": "each-opponent"}, "amount": {"amount": "fixed", "value": 2}}]}))
+    .unwrap();
+    let gain = ast::Sentence::deserialize(
+        serde_json::json!({"steps": [{"effect": "gain-life", "who": {"player": "you"},
         "amount": {"amount": "event-quantity", "event": "life-change", "scope": "this-way",
-            "change": "lost"}}]});
+            "change": "lost"}}]}),
+    )
+    .unwrap();
     let mut selection = SpellProgram::instructions(SpellTiming::Instant);
     modal::append_mode(&mut selection, std::slice::from_ref(&lose), 0).unwrap();
     assert!(
@@ -430,8 +439,12 @@ fn discarded_this_way_reads_only_its_own_mode() {
     let draw = serde_json::json!({"effect": "draw", "who": {"player": "you"},
         "amount": {"amount": "count", "of": {"cls": "card",
             "relation": {"relation": "event-result", "event": "discard", "scope": "this-way"}}}});
-    let earlier = serde_json::json!({"steps": [discard("each-opponent")]});
-    let own = serde_json::json!({"steps": [discard("you"), draw.clone()]});
+    let earlier =
+        ast::Sentence::deserialize(serde_json::json!({"steps": [discard("each-opponent")]}))
+            .unwrap();
+    let own =
+        ast::Sentence::deserialize(serde_json::json!({"steps": [discard("you"), draw.clone()]}))
+            .unwrap();
     let mut selection = SpellProgram::instructions(SpellTiming::Instant);
     modal::append_mode(&mut selection, std::slice::from_ref(&earlier), 0).unwrap();
     modal::append_mode(&mut selection, std::slice::from_ref(&own), 0).unwrap();
@@ -455,7 +468,7 @@ fn discarded_this_way_reads_only_its_own_mode() {
     assert_eq!(linked.len(), 2);
     // Neighbour: a mode with no discard of its own cannot read the earlier
     // mode's.
-    let alone = serde_json::json!({"steps": [draw]});
+    let alone = ast::Sentence::deserialize(serde_json::json!({"steps": [draw]})).unwrap();
     let mut selection = SpellProgram::instructions(SpellTiming::Instant);
     modal::append_mode(&mut selection, std::slice::from_ref(&earlier), 0).unwrap();
     assert_eq!(

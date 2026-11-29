@@ -1029,14 +1029,14 @@ fn subject(card: &Card<'_>, what: &ast::ObjectRef) -> Result<Pred, Failure> {
 /// object of an enters or attacks event.
 pub(super) fn object_effect(
     pattern: &EventPattern,
-    sentence: &Sentence,
+    sentence: &ast::Sentence,
     block: usize,
 ) -> Result<Option<Instruction>, Failure> {
     if !matches!(
         pattern,
         EventPattern::Enters { .. } | EventPattern::Attacks { .. }
     ) || pattern.object() != Some(&Pred::source())
-        || !sentence.bindings.is_empty()
+        || !sentence.bindings.as_ref().is_none_or(Vec::is_empty)
         || sentence.condition.is_some()
         || sentence.condition_kind.is_some()
     {

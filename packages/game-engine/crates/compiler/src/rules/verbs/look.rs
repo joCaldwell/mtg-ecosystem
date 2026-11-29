@@ -224,16 +224,16 @@ fn revealed(reveal: &ast::Effect, movement: &ast::Effect) -> Result<LookSelectio
 }
 
 /// A sentence of steps alone, with no condition or count binding.
-fn plain(sentence: &Sentence) -> bool {
+fn plain(sentence: &ast::Sentence) -> bool {
     sentence.condition.is_none()
         && sentence.condition_kind.is_none()
-        && sentence.bindings.is_empty()
+        && sentence.bindings.as_ref().is_none_or(Vec::is_empty)
 }
 
 /// CR 608.2d: whether a block begins with a private look followed by an
 /// optional group, which this family owns as one selection rather than a
 /// control wrap.
-pub(crate) fn selects_privately(look: &Sentence, group: &Sentence) -> bool {
+pub(crate) fn selects_privately(look: &ast::Sentence, group: &ast::Sentence) -> bool {
     matches!(look.steps.as_slice(), [ast::Effect::LookAt(_)])
         && matches!(group.steps.as_slice(), [ast::Effect::OptionalGroup(_)])
 }
@@ -242,7 +242,7 @@ pub(crate) fn selects_privately(look: &Sentence, group: &Sentence) -> bool {
 /// controller's optional reveal-and-take, and the remainder's placement.
 /// `None` when the block does not begin with the [`selects_privately`] cue.
 pub(crate) fn optional_block(
-    effects: &[Sentence],
+    effects: &[ast::Sentence],
 ) -> Option<Result<(u32, LookSelection), Failure>> {
     if !matches!(effects, [look, group, ..] if selects_privately(look, group)) {
         return None;
@@ -310,7 +310,7 @@ pub(super) fn choose_hand(context: Context, amount: u32, selection: LookSelectio
 /// Lower the optional revealed selection block and report the selection's
 /// pronoun binding for the frozen reference comparison.
 pub(super) fn optional(
-    effects: &[Sentence],
+    effects: &[ast::Sentence],
     context: Context,
     block: u32,
 ) -> Option<Result<Instruction, Failure>> {
@@ -341,8 +341,8 @@ pub(super) fn optional(
 /// A mandatory hand selection can be followed by independent instructions
 /// in the same spell or ability. Consume precisely the two linked sentences.
 pub(crate) fn mandatory_pair(
-    look: &Sentence,
-    movement: &Sentence,
+    look: &ast::Sentence,
+    movement: &ast::Sentence,
     context: Context,
 ) -> Result<Option<Verb>, Failure> {
     let [look_step @ ast::Effect::LookAt(_)] = look.steps.as_slice() else {

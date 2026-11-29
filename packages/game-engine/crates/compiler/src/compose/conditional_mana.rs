@@ -14,18 +14,17 @@ pub(super) fn reject() -> Failure {
 }
 
 pub(super) fn lower(
-    effects: &[serde_json::Value],
+    effects: &[ast::Sentence],
     costs: &[ast::Cost],
     kind: CardKind,
     block: usize,
     player: &activation_restrictions::PlayerAt<'_>,
 ) -> Result<Option<ManaAbility>, Failure> {
     let [sentence] = effects else { return Ok(None) };
-    // A sentence that does not decode is not this family; the shared
-    // lowering rejects it by its own reason.
-    let Ok(sentence) = decode_sentence(sentence) else {
+    // The shared control lowerer handles sentences with control wrappers.
+    if direct_sentence(sentence).is_err() {
         return Ok(None);
-    };
+    }
     let [ast::Effect::SelfReplacement(step)] = sentence.steps.as_slice() else {
         return Ok(None);
     };
@@ -58,7 +57,7 @@ pub(super) fn lower(
     };
     if sentence.condition.is_some()
         || sentence.condition_kind.is_some()
-        || !sentence.bindings.is_empty()
+        || !sentence.bindings.as_ref().is_none_or(Vec::is_empty)
         || optional.is_some()
         || decided_by.is_some()
         || starting_with.is_some()
@@ -99,14 +98,7 @@ pub(super) fn lower(
         if !matches!(who.as_ref(), ast::PlayerRef::You(_)) {
             return Err(reject());
         }
-        let branch = Sentence {
-            condition: None,
-            condition_kind: None,
-            bindings: vec![],
-            steps: vec![leaf.clone()],
-            reads_x: sentence.reads_x.clone(),
-            introduces: sentence.introduces.clone(),
-        };
+        let branch = core_sentence(vec![leaf.clone()], None)?;
         lower_mana_ability(
             costs,
             std::slice::from_ref(&branch),
@@ -184,9 +176,10 @@ mod tests {
         .unwrap();
         let result = &row["faces"][0]["result"];
         let effects = result["abilities"][0]["effects"].as_array().unwrap();
-        let attempt = |effects| {
+        let attempt = |effects: &[Value]| {
+            let effects = Vec::<ast::Sentence>::deserialize(json!(effects)).unwrap();
             lower(
-                effects,
+                &effects,
                 &[ast::Cost::TapSelf(Box::new(ast::CostTapSelf {}))],
                 CardKind::Creature,
                 0,
