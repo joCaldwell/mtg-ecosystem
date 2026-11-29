@@ -1103,6 +1103,13 @@ fn printed_lines(source: &SourceFace, result: &ParseResult) -> Result<(), Failur
         // it modifies) are accounted for, but outside the block mirror.
         return Err(if normalized.join("\n") == parsed.join("\n") {
             unsupported("lines", "parsed block grouping outside the block mirror")
+        } else if normalization::differs_only_in_self_names(
+            &normalized,
+            &parsed,
+            &source.name,
+            &source.type_line,
+        ) {
+            unsupported("lines", "self name spelled differently from the parse")
         } else {
             invalid(
                 "lines",
