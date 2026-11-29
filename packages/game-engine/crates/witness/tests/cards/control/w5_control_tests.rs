@@ -175,6 +175,8 @@ fn wooden_sphere_paid_with_a_forest_gains_one_life() {
         ("Forest", 1, false),
     ]));
     cast_bears(&mut g);
+    assert_eq!(next_choice(&mut g).player, PlayerId(1));
+    assert_recoverable((&g).into());
     choose(&mut g, 1, true);
     let forest = Driver::object(&g, 4);
     let d = Driver::request(&mut g, u64::MAX);
