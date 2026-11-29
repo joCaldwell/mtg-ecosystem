@@ -365,8 +365,8 @@ destination supplies no characteristics.
 An action on a public move's result reads the successor and recorded
 destination from the published move facets. It acts only on that incarnation
 while it remains in that zone (CR 400.7j, 608.2c). The
-[public library reveal lowerer](../packages/game-engine/crates/compiler/src/compose/revealed.rs)
-owns the admitted reveal and selection forms. Their bindings capture the
+[public library reveal row](../packages/game-engine/crates/compiler/src/rules/verbs/reveal.rs)
+of the shared step lowering owns the admitted reveal and selection forms. Their bindings capture the
 revealed library incarnations and the selected subset for the rest of the
 instruction (CR 701.20, 608.2d).
 

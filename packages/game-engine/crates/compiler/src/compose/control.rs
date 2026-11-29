@@ -132,7 +132,7 @@ impl Peeled {
 
 /// Peel every control construct off a block's printed sentences.
 pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
-    if super::revealed::candidate(effects) || private_selection(effects) {
+    if shows_prefix(effects) || private_selection(effects) {
         return Ok(Peeled {
             sentences: effects.to_vec(),
             wraps: vec![],
@@ -219,6 +219,14 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
 
 /// CR 608.2d: the optional group after a private look is that look's
 /// selection, owned whole by the shared step lowering, not a control wrap.
+/// CR 701.20a: a block beginning with a public library-prefix reveal keeps
+/// its printed "may"; the reveal lowering bounds the choice by it.
+fn shows_prefix(effects: &[Value]) -> bool {
+    effects.first().is_some_and(|first| {
+        decode_sentence(first).is_ok_and(|s| crate::rules::reveal::shows_prefix(&s))
+    })
+}
+
 fn private_selection(effects: &[Value]) -> bool {
     let [look, group, ..] = effects else {
         return false;

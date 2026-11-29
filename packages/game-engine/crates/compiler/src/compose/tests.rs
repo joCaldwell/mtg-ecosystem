@@ -3392,3 +3392,99 @@ fn private_looks_lower_from_typed_steps_and_reject_their_neighbours() {
         "look_prefix",
     );
 }
+
+const GRISLY_SALVAGE: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/a89ebf63-63c9-42cd-98b4-ec852cd9b0a8.json");
+
+/// CR 608.2d, 701.20a-b: the public library-prefix reveal lowers from typed
+/// steps in the shared step lowering, distinct from a private look, and its
+/// optional choice stays the choice's lower bound instead of a control wrap.
+#[test]
+fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
+    let CompileResult::Lowered { definition } = compile(R5, GRISLY_SALVAGE) else {
+        panic!(
+            "public reveal must lower: {:?}",
+            compile(R5, GRISLY_SALVAGE)
+        );
+    };
+    let [program] = definition.spell_programs().collect::<Vec<_>>()[..] else {
+        panic!("one spell program");
+    };
+    let [Instruction::Kernel { node, .. }] = program.instructions.as_slice() else {
+        panic!("one kernel instruction");
+    };
+    let kir::Node::RevealTop { count: 5, body, .. } = node else {
+        panic!("{node:?}");
+    };
+    let kir::Node::Choose {
+        from:
+            kir::SetExpr::Revealed {
+                var: 0,
+                except: None,
+                ..
+            },
+        minimum,
+        maximum,
+        ..
+    } = body.as_ref()
+    else {
+        panic!("{body:?}");
+    };
+    assert_eq!(
+        (minimum, maximum),
+        (&kir::Amount::fixed(0), &kir::Amount::fixed(1))
+    );
+    fn effects(row: &mut serde_json::Value) -> &mut Vec<serde_json::Value> {
+        row["faces"][0]["result"]["abilities"][0]["effects"]
+            .as_array_mut()
+            .unwrap()
+    }
+    // Each neighbour rejects whole, and the typed row rejects it at the
+    // named boundary.
+    let rejects = |change: &dyn Fn(&mut Vec<serde_json::Value>), detail: &str| {
+        let result = compile(R5, &changed(GRISLY_SALVAGE, |row| change(effects(row))));
+        assert!(
+            matches!(&result, CompileResult::Unsupported { .. }),
+            "{detail}: {result:?}"
+        );
+        let mut row: serde_json::Value = serde_json::from_str(GRISLY_SALVAGE).unwrap();
+        change(effects(&mut row));
+        let sentences: Vec<Sentence> = effects(&mut row)
+            .iter()
+            .map(|s| decode_sentence(s).unwrap())
+            .collect();
+        assert!(control::peel(effects(&mut row)).unwrap().is_plain());
+        let reason = crate::rules::reveal::block(&sentences, Context::Spell, 0)
+            .expect("the block begins with a public reveal")
+            .unwrap_err()
+            .reason;
+        assert_eq!(reason, format!("verb:reveal:{detail}"));
+    };
+    // A fourth sentence is outside the whole-block row.
+    rejects(&|e| e.push(e[2].clone()), "consumer_sequence");
+    // Another player's library.
+    rejects(
+        &|e| e[0]["steps"][0]["what"]["of"]["owner"] = json!("their"),
+        "library_owner",
+    );
+    // Two cards are not the single optional choice.
+    rejects(
+        &|e| e[1]["steps"][0]["what"]["count"] = json!({"amount": "fixed", "value": 2}),
+        "selection",
+    );
+    // A mandatory choice is not the printed "may".
+    rejects(
+        &|e| {
+            e[1]["steps"][0].as_object_mut().unwrap().remove("optional");
+        },
+        "selection",
+    );
+    // The rest goes to the bottom of the library, not the graveyard.
+    rejects(
+        &|e| {
+            e[2]["steps"][0]["to"] =
+                json!({"zone": "library", "owner": "your", "position": "bottom"})
+        },
+        "remainder",
+    );
+}
