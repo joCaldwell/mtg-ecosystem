@@ -17309,6 +17309,15 @@
       "ast_sha256": "2cb64fd164d440bf7868d35417e50a4407c33980aeb46daa61c354c9e217ec7c",
       "archive": "archive-manifest-phase1-r5.json",
       "archive_line": 21621
+    },
+    {
+      "file": "bb377cf8-29ee-489e-86a9-93f4dc2ae02e.json",
+      "oracle_id": "bb377cf8-29ee-489e-86a9-93f4dc2ae02e",
+      "record_sha256": "55c23373061d3b66d462e2643cc967d0fb6757ce3fc9860ce8cca2b0b5ca7c7f",
+      "source_sha256": "1e6d4fb233a61ec3628319bb8344d963fa128515d761d79de0549a57bc02d454",
+      "ast_sha256": "5060b1693cb0acdcd0734ef52a2ab79fdfd60f03e53bf70976efb5d6403974ed",
+      "archive": "archive-manifest-phase1-r5.json",
+      "archive_line": 28174
     }
   ]
 }
