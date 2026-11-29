@@ -492,6 +492,15 @@ def split_tap_status_route(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def dead_life_freeze_state_sites(sources):
+    """Count the unproducible life lock and its capability."""
+    pattern = re.compile(r'\b(?:life_frozen_until_next_turn|ControllerLifeFreezeV1)\b')
+    sites = {f'{name}:{code.count(chr(10), 0, match.start()) + 1}'
+             for name, code in sources.items()
+             for match in pattern.finditer(code)}
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def dead_instruction_contracts(sources):
     operands = {'ActionRecipient', 'CascadeThreshold', 'CounterRecipient', 'EffectRecipient',
                 'LibraryRemainder', 'LifeRecipient', 'ManaResolutionQuantity', 'PlayWindow',
@@ -652,6 +661,7 @@ def guardrails(crates):
         'dead_status_proposal_sites': dead_status_proposal_sites(sources),
         'split_token_creation_route': split_token_creation_route(sources),
         'split_tap_status_route': split_tap_status_route(sources),
+        'dead_life_freeze_state_sites': dead_life_freeze_state_sites(sources),
         'dead_instruction_contracts': dead_instruction_contracts(sources),
         'dead_effect_carriers': {
             'count': effect_carriers['count'] + visible_carriers['count'],

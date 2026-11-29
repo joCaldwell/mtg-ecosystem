@@ -3298,7 +3298,6 @@ export interface VisiblePlayer {
   library_count: number;
   library_shuffles?: number;
   life: ExactQuantity;
-  life_frozen_until_next_turn?: boolean;
   /**
    * Unrestricted mana only; restricted units are in `restricted_mana`.
    */

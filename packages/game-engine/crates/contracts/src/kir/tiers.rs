@@ -171,7 +171,6 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::AttachmentsV1 => Tiers::HOSTING,
         C::PredefinedArtifactTokensV1
         | C::PlayerGraveyardShuffleV1
-        | C::ControllerLifeFreezeV1
         | C::ProtectionFromEverythingV1
         | C::BasicLandwalkV1
         | C::EvasionKeywordsV1

@@ -8,7 +8,7 @@ from qualify import actions, load
 mod = load(Path(sys.argv[1]))
 n = 8
 envs = [mod.VecEnv("commander-foundations-v1", None, n, threads, 86) for threads in (1, 8)]
-fields = dict(globals=(48,), players=(4, 24), ent_int=(256, 10), ent_num=(256, 24),
+fields = dict(globals=(48,), players=(4, 23), ent_int=(256, 10), ent_num=(256, 24),
               ent_mask=(256,), cand=(128, 6), ptr_mask=(131,), num_mask=(64,),
               head=(), seat=(), reward=(4,), done=(), info=(8,))
 # mtg_env.pyi names exactly the public classes, methods and Batch keys.

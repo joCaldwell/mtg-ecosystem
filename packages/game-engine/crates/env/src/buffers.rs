@@ -1,5 +1,5 @@
 //! One contiguous Rust allocation per NumPy tensor, reused across episodes.
-use mtg_observe::{MAX_ENTITIES, Row};
+use mtg_observe::{MAX_ENTITIES, PLAYER_WIDTH, Row};
 macro_rules! tensors {
     ($($name:ident: $ty:ty [$($dim:tt),*]),*) => {
         #[derive(PartialEq, Eq)]
@@ -49,7 +49,7 @@ macro_rules! flat {
 }
 tensors! {
     globals: i32 [48],
-    players: i32 [4, 24],
+    players: i32 [4, PLAYER_WIDTH],
     ent_int: i32 [MAX_ENTITIES, 10],
     ent_num: i32 [MAX_ENTITIES, 24],
     ent_mask: u8 [MAX_ENTITIES],

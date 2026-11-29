@@ -1776,7 +1776,7 @@ impl Strategy<'_> {
                     } => v.players.iter().any(|r| {
                         let mut doubled = value.clone();
                         doubled.add(value);
-                        r.player == v.viewer && r.life >= doubled && !r.life_frozen_until_next_turn
+                        r.player == v.viewer && r.life >= doubled
                     }),
                     _ => false,
                 }
@@ -1924,13 +1924,12 @@ impl Strategy<'_> {
                     .remove_source_counters
                     .as_ref()
                     .is_some_and(|cost| !o.can_remove_counters(cost))
-                    // CR 119.4, 119.8: life that cannot change pays no life;
-                    // otherwise keep a margin above the printed payment.
+                    // CR 119.4: keep a margin above the printed payment.
                     || costs.pay_life.as_ref().is_some_and(|life| {
                         v.players
                             .iter()
                             .find(|r| r.player == v.viewer)
-                            .is_none_or(|r| r.life <= *life || r.life_frozen_until_next_turn)
+                            .is_none_or(|r| r.life <= *life)
                     })
                 {
                     return None;
