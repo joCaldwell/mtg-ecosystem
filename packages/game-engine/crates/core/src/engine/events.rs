@@ -527,7 +527,6 @@ fn changes_control_inputs(event: &ProposedEvent) -> bool {
                 ..
             }
             | ProposedEvent::DestroyPermanent { .. }
-            | ProposedEvent::DestroyCreature { .. }
             | ProposedEvent::StateBasedGraveyard { .. }
             | ProposedEvent::Sacrifice { .. }
             | ProposedEvent::DiscardCard { .. }
@@ -684,7 +683,6 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
             (reads, writes)
         }
         ProposedEvent::DestroyPermanent { object }
-        | ProposedEvent::DestroyCreature { object }
         | ProposedEvent::StateBasedGraveyard { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
             (keys.clone(), keys)
@@ -1127,8 +1125,7 @@ impl RulesTxn {
                 ProposedEvent::ShuffleLibrary { player } => {
                     libraries.insert(*player);
                 }
-                ProposedEvent::DestroyPermanent { object }
-                | ProposedEvent::DestroyCreature { object } => {
+                ProposedEvent::DestroyPermanent { object } => {
                     objects.insert(*object);
                     if let Zone::Library { owner } = self.current(*object)?.zone {
                         libraries.insert(owner);
@@ -2660,36 +2657,6 @@ impl RulesTxn {
                     entry_state,
                 )?
             }
-            ProposedEvent::DestroyCreature { object } => {
-                if !self.is_battlefield_creature(*object)? {
-                    return Err("invalid destroy creature event".into());
-                }
-                // CR 702.12b, 701.8b, 614.17c: a forbidden destruction
-                // never reaches Move or its death-to-exile replacement.
-                if self.destruction_is_prevented(*object, before)? {
-                    return Ok(EventFacts {
-                        object: Some(*object),
-                        replacement: None,
-                        prevented: true,
-                        ..Default::default()
-                    });
-                }
-                if let Some(actual) = self.replace_destruction(*object, shields, before)? {
-                    return Ok(actual);
-                }
-                self.apply_occurrence_leaf(
-                    &ProposedEvent::Move {
-                        object: *object,
-                        destination: Zone::Graveyard {
-                            owner: self.state.rules.cards[&object.card].owner,
-                        },
-                    },
-                    before,
-                    authority,
-                    entry_state,
-                )?
-            }
-
             ProposedEvent::GivePlayerCounters {
                 player,
                 poison,

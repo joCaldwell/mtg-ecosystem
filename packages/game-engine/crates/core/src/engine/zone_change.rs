@@ -1,18 +1,19 @@
 //! Zone-change replacement before commit. Automatic destination changes read
 //! the prior incarnation. Regeneration replaces destruction before any
-//! replacement of the contained move. The group authenticates destruction
-//! shields against its common prior and commits once (CR 614.1a, 614.5,
+//! replacement of the contained move. One group settles destruction of an
+//! announced target, announced targets or a predicate-selected set. It
+//! authenticates shields against its common prior and commits once (CR 614.1a, 614.5,
 //! 616.1g, 701.8, 701.19, 702.84a). The move records its original destination.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Node, SetExpr, Verb};
+use mtg_contracts::kir::{Node, Ref, SetExpr, Verb};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "completion", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GroupFinish {
+    /// CR 701.8: resume destruction with the movements that actually settled.
     Instruction {
         frame: Resolving,
-        result: GroupResult,
     },
     Cleanup,
     /// CR 701.21a: an evaluated kernel sacrifice; its saved task resumes
@@ -25,14 +26,6 @@ pub enum GroupFinish {
         checked: Vec<ObjectId>,
         kept: Vec<ObjectId>,
     },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "result", rename_all = "snake_case", deny_unknown_fields)]
-pub enum GroupResult {
-    Effect,
-    ActualEffect,
-    DestroySet,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,7 +46,6 @@ impl GroupFinish {
     }
     fn complete(self, game: &mut RulesTxn, batch: Option<&CommittedBatch>) -> Result<(), String> {
         let occurrences = batch.map_or(&[][..], |b| b.occurrences.as_slice());
-        let single = batch.and_then(|b| b.result(&[]));
         match self {
             Self::Cleanup => game.rules_mut().frame = Frame::CleanupClear,
             Self::Kernel { resume } => return game.finish_kernel_moves(resume, batch),
@@ -71,37 +63,28 @@ impl GroupFinish {
                 }
                 game.rules_mut().frame = game.saved_frame(resume)?.clone();
             }
-            Self::Instruction { frame, result } => {
-                let outcome = match result {
-                    GroupResult::DestroySet => {
-                        let mut movements = vec![];
-                        let mut destroyed_creatures = 0;
-                        for r in occurrences {
-                            if let EventFacts {
-                                movement: Some(movement),
-                                ..
-                            } = &r.actual
-                            {
-                                if r.before.objects.iter().any(|o| {
-                                    o.object == movement.previous
-                                        && o.characteristics.has_type(CardKind::Creature)
-                                }) {
-                                    destroyed_creatures += 1;
-                                }
-                                movements.push(movement.clone());
-                            }
-                        }
-                        InstructionOutcome::SetMoved {
-                            movements,
-                            destroyed_creatures,
-                        }
+            Self::Instruction { frame } => {
+                let mut movements = vec![];
+                let mut destroyed_creatures = 0;
+                for occurrence in occurrences {
+                    let Some(movement) = &occurrence.actual.movement else {
+                        continue;
+                    };
+                    if occurrence.before.objects.iter().any(|o| {
+                        o.object == movement.previous
+                            && o.characteristics.has_type(CardKind::Creature)
+                    }) {
+                        destroyed_creatures += 1;
                     }
-                    GroupResult::ActualEffect => InstructionOutcome::Effect {
-                        actual: single.cloned(),
+                    movements.push(movement.clone());
+                }
+                return game.finish_instruction(
+                    frame,
+                    InstructionOutcome::SetMoved {
+                        movements,
+                        destroyed_creatures,
                     },
-                    GroupResult::Effect => InstructionOutcome::Effect { actual: None },
-                };
-                return game.finish_instruction(frame, outcome);
+                );
             }
         }
         Ok(())
@@ -123,7 +106,6 @@ impl ZoneChangeGroup {
             | ProposedEvent::DiscardCard { object, .. }
             | ProposedEvent::Move { object, .. }
             | ProposedEvent::DestroyPermanent { object }
-            | ProposedEvent::DestroyCreature { object }
             | ProposedEvent::StateBasedGraveyard { object, .. }
             | ProposedEvent::CeaseToken { object }
             | ProposedEvent::CeaseSpellCopy { object }
@@ -157,35 +139,28 @@ impl ZoneChangeGroup {
         }
         let producing = match &self.finish {
             GroupFinish::Kernel { resume } => game.validate_kernel_moves(&self.cause, leaves, *resume)?,
-            GroupFinish::Instruction { frame, result } => {
+            GroupFinish::Instruction { frame } => {
                 game.validate_resolving(frame)?;
-                let entry = game.entry(frame.stack_id)?;
                 let (node, block) = game.resolving_node(frame)?;
-                let permitted = match node {
-                    Node::Do(Verb::Destroy { what: SetExpr::One { object: mtg_contracts::kir::Ref::Target { slot } }, .. }) => {
-                        let slot = *slot as usize;
-                        let domain = game.program_for(entry)?.targets.get(slot).map(|t| t.domain);
-                        let valid = frame.legal_targets.get(slot) == Some(&true);
-                        valid && match (result, domain, leaves) {
-                            (GroupResult::Effect, Some(TargetDomain::BattlefieldCreature), [ProposedEvent::DestroyCreature { object }]) => {
-                                entry.targets.get(slot) == Some(object)
-                            }
-                            (GroupResult::ActualEffect, Some(TargetDomain::BattlefieldPermanent), [ProposedEvent::DestroyPermanent { object }]) => {
-                                game.bound_object_target(entry, slot) == Some(object)
-                            }
-                            _ => false,
-                        }
-                    }
-                    Node::Do(Verb::Destroy { what: SetExpr::Matching { .. }, .. }) => {
-                        *result == GroupResult::DestroySet && leaves.iter().all(|e| matches!(e, ProposedEvent::DestroyPermanent { .. }))
-                    }
-                    Node::Do(Verb::Destroy { what: SetExpr::Targets { slots }, .. }) => {
-                        let targets = game.legal_kernel_object_targets(frame, slots)?;
-                        *result == GroupResult::DestroySet && leaves.iter().all(|e| matches!(e, ProposedEvent::DestroyPermanent { object } if targets.contains(object)))
-                    }
-                    _ => false,
+                let Node::Do(Verb::Destroy { what, .. }) = node else {
+                    return Err("destruction group requires a destruction instruction".into());
                 };
-                permitted && self.cause == game.instruction_cause(frame, block)?
+                let targets = match what {
+                    SetExpr::One {
+                        object: Ref::Target { slot },
+                    } => Some(game.legal_kernel_object_targets(frame, std::slice::from_ref(slot))?),
+                    SetExpr::Targets { slots } => {
+                        Some(game.legal_kernel_object_targets(frame, slots)?)
+                    }
+                    SetExpr::Matching { .. } => None,
+                    _ => return Err("unsupported destruction group operands".into()),
+                };
+                matches!(self.group, EventGroup::Simultaneous { .. })
+                    && self.cause == game.instruction_cause(frame, block)?
+                    && leaves.iter().all(|event| {
+                        matches!(event, ProposedEvent::DestroyPermanent { object }
+                            if targets.as_ref().is_none_or(|ids| ids.contains(object)))
+                    })
             }
             GroupFinish::Cleanup => {
                 self.cause == BatchCause::Cleanup && leaves.iter().all(|e| {
@@ -303,9 +278,6 @@ impl RulesTxn {
                 ProposedEvent::DiscardCard { object, player } => {
                     self.zone(*object) == Some(Zone::Hand { owner: *player })
                         && self.is_live(*player)
-                }
-                ProposedEvent::DestroyCreature { object } => {
-                    self.is_battlefield_creature(*object)?
                 }
                 ProposedEvent::DestroyPermanent { object } => self
                     .current(*object)

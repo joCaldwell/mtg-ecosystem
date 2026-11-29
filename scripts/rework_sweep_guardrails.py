@@ -403,6 +403,15 @@ def closed_object_sets(enums, sources):
     return {'count': len(names), 'names': sorted(names)}
 
 
+def split_destruction_route(sources):
+    """Count the separate singleton executor and creature destruction proposal."""
+    pattern = re.compile(r'\b(?:kernel_destroy_target|DestroyCreature)\b')
+    sites = {f'{name}:{code.count(chr(10), 0, match.start()) + 1}'
+             for name, code in sources.items() if name.startswith('core/src/')
+             for match in pattern.finditer(code)}
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def dead_instruction_contracts(sources):
     operands = {'ActionRecipient', 'CascadeThreshold', 'CounterRecipient', 'EffectRecipient',
                 'LibraryRemainder', 'LifeRecipient', 'ManaResolutionQuantity', 'PlayWindow',
@@ -557,6 +566,7 @@ def guardrails(crates):
         'compiler_raw_resolution_readers': compiler_raw_resolution_readers(sources),
         'closed_delayed_event_variants': closed_delayed_event_variants(enums),
         'closed_object_sets': closed_object_sets(enums, sources),
+        'split_destruction_route': split_destruction_route(sources),
         'dead_instruction_contracts': dead_instruction_contracts(sources),
         'dead_effect_carriers': {
             'count': effect_carriers['count'] + visible_carriers['count'],

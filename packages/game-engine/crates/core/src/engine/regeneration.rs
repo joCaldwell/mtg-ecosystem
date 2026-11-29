@@ -22,7 +22,6 @@ pub(super) fn creates_shield(event: &ProposedEvent) -> bool {
 pub(super) fn destruction_object(e: &ProposedEvent) -> Option<ObjectId> {
     match e {
         ProposedEvent::DestroyPermanent { object }
-        | ProposedEvent::DestroyCreature { object }
         | ProposedEvent::StateBasedGraveyard {
             object,
             reason: CreatureLossReason::LethalDamage | CreatureLossReason::Deathtouch,
@@ -98,7 +97,7 @@ impl RulesTxn {
                 continue;
             }
             let forbidden = match finish {
-                GroupFinish::Instruction { frame, .. } => {
+                GroupFinish::Instruction { frame } => {
                     let (node, _) = self.resolving_node(frame)?;
                     match node {
                         Node::Do(Verb::Destroy {

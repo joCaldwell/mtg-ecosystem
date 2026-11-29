@@ -34,13 +34,6 @@ impl RulesTxn {
             }
             Evaluated::Counter { what } => self.execute_counter(frame, *what, block),
             Evaluated::ChangeFace { .. } => self.kernel_change_source_face(frame, block),
-            Evaluated::Destroy {
-                what:
-                    SetExpr::One {
-                        object: Ref::Target { slot },
-                    },
-                ..
-            } => self.kernel_destroy_target(frame, *slot, block),
             Evaluated::Destroy { what, .. } => {
                 let objects = match self.evaluated_objects(&task, what)? {
                     Resolved::Present(objects) => objects,
@@ -105,7 +98,7 @@ impl RulesTxn {
                 Verb::PartitionLibraryTop { .. },
             ) => frame,
             (Frame::ZoneChangeGroup { tx }, Verb::Destroy { .. }) => {
-                let GroupFinish::Instruction { frame, .. } = &tx.finish else {
+                let GroupFinish::Instruction { frame } = &tx.finish else {
                     return false;
                 };
                 frame

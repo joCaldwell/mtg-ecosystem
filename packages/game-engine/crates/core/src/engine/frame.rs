@@ -66,7 +66,7 @@ macro_rules! frame_walk {
                 // The replayed step's frame is its parent.
                 Frame::ReplacementOrder { order: _ } => {}
                 Frame::ZoneChangeGroup { tx } => match & $($mutability)? tx.finish {
-                    GroupFinish::Instruction { frame, result: _ } => visit($Held::Invocation(frame.stack_id)),
+                    GroupFinish::Instruction { frame } => visit($Held::Invocation(frame.stack_id)),
                     GroupFinish::Cleanup => {}
                     GroupFinish::Kernel { resume: _ } => {},
                     GroupFinish::StateBased {
@@ -195,7 +195,7 @@ macro_rules! frame_parent {
             Self::ZoneChangeGroup { tx } => match &$($mutable)? tx.finish {
                 GroupFinish::StateBased { resume, .. } => Some(resume),
                 GroupFinish::Kernel { resume } => Some(resume),
-                GroupFinish::Instruction { frame, .. } => procedure_link!($($mutable)? frame),
+                GroupFinish::Instruction { frame } => procedure_link!($($mutable)? frame),
                 GroupFinish::Cleanup => None,
             },
             Self::CommanderReturn {
