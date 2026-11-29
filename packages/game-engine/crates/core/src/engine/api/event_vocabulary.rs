@@ -10,15 +10,6 @@ pub enum ProposedEvent {
         change: mtg_contracts::kir::FaceChange,
     },
 
-    FreezeLifeUntilNextTurn {
-        player: PlayerId,
-    },
-    PhaseOutControlled {
-        controller: PlayerId,
-    },
-    PhaseOutTarget {
-        object: ObjectId,
-    },
     Mill {
         player: PlayerId,
         count: Quantity,
