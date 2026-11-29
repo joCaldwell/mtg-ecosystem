@@ -537,15 +537,16 @@ class SweepTests(unittest.TestCase):
         (fixtures / 'accepted-archives.json').write_text(json.dumps(
             [{'cut': 'r4', 'manifest_file': 'archive-manifest-phase1-r4.json'},
              {'cut': 'r5', 'manifest_file': 'archive-manifest-phase1-r5.json'}]))
-        for name in ('archive-manifest-phase1-r4.json', 'archive-manifest-phase1-r5.json', 'r4-library.json'):
+        (fixtures / 'phase1-r5').mkdir()
+        for name in ('archive-manifest-phase1-r4.json', 'archive-manifest-phase1-r5.json', 'phase1-r5/r4-library.json'):
             (fixtures / name).write_text('{}')
         self.assertEqual(guardrails(crates)['retired_cut_references']['names'], [
             'contracts/src/archives.rs:ArchiveCut::R4', 'contracts/src/archives.rs:enum ArchiveCut::R4',
             'accepted-archives.json:archive-manifest-phase1-r4.json',
-            'archive-manifest-phase1-r4.json', 'r4-library.json'])
+            'archive-manifest-phase1-r4.json', 'phase1-r5/r4-library.json'])
         archives.write_text('enum ArchiveCut { R5 }\n')
         (fixtures / 'accepted-archives.json').write_text('[]')
-        for name in ('archive-manifest-phase1-r4.json', 'r4-library.json'):
+        for name in ('archive-manifest-phase1-r4.json', 'phase1-r5/r4-library.json'):
             (fixtures / name).unlink()
         self.assertEqual(guardrails(crates)['retired_cut_references'], {'count': 0, 'names': []})
 

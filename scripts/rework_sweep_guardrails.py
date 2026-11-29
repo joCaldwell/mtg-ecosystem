@@ -39,7 +39,7 @@ def retired_cut_references(crates, sources):
         names.extend(f'accepted-archives.json:{row["manifest_file"]}'
                      for row in json.loads(registry.read_text()) if row.get('cut') == 'r4')
     if fixtures.exists():
-        names.extend(sorted(path.relative_to(fixtures).as_posix() for path in fixtures.iterdir()
+        names.extend(sorted(path.relative_to(fixtures).as_posix() for path in fixtures.rglob('*')
                             if re.search(r'(^|-)r4(-|\.|$)', path.name)))
     return {'count': len(names), 'names': names}
 

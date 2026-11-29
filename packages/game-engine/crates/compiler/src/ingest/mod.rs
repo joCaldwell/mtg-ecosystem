@@ -183,6 +183,7 @@ impl CardSource {
 /// of an adventurer, is an independent printed set of characteristics.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(crate) fn read_card(archive: &AcceptedArchive, record: &str) -> Result<CardSource, Failure> {
+    // Keep this match exhaustive: it is what makes a new cut choose its reader.
     let r: Record = match archive.cut {
         ArchiveCut::R5 => decode(record, "record")?,
         ArchiveCut::R6 | ArchiveCut::R7 => {
