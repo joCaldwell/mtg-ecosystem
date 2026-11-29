@@ -1,5 +1,7 @@
 //! Targeted battlefield entry and owner-zone moves (CR 400.3, 401.4, 614.1c).
 use super::*;
+use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition as Position;
 
 /// Move the announced card or the source to the printed destination.
 pub(super) fn lower(
@@ -45,7 +47,7 @@ pub(super) fn lower(
     // CR 110.2a and 614.1c: a permanent card from your graveyard enters
     // under your control, tapped when the move specifies it.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-    if ast_is(to.as_ref(), serde_json::json!({"zone": "battlefield"})) {
+    if library::zone_is(to, ast::Zone::Battlefield, None, None) {
         if order.is_some() || who.is_some() || *tapped == Some(false) {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
@@ -116,7 +118,6 @@ pub(super) fn lower(
         // CR 400.3, 401.4: "your library" denotes the owner’s library
         // only when the target is restricted to your graveyard, and "their
         // library" only when it is restricted to an opponent's.
-        use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
         let ast::ObjectRef::Target(target) = &what else {
             unreachable!("graveyard target");
         };
@@ -125,23 +126,23 @@ pub(super) fn lower(
             .zone
             .as_deref()
             .and_then(|zone| zone.owner.as_deref());
-        let library = |owner: &str, position: &str| {
-            ast_is(
-                to.as_ref(),
-                serde_json::json!({"zone": "library", "owner": owner, "position": position}),
-            )
-        };
-        let own_library = library("your", "top") || library("your", "bottom");
-        let their_library = matches!(graveyard_owner, Some(Owner::AnOpponent))
-            && (library("their", "top") || library("their", "bottom"));
-        let destination = if own_library || their_library {
-            if library("your", "top") || library("their", "top") {
-                Destination::OwnerLibraryTop
-            } else {
-                Destination::OwnerLibraryBottom
+        let (destination, own_library) = match to.as_ref() {
+            ast::ZoneRef {
+                zone: ast::Zone::Library,
+                position: Some(position),
+                depth: None,
+                owner,
+            } if owner.as_deref() == Some(&Owner::Your)
+                || (owner.as_deref() == Some(&Owner::Their)
+                    && graveyard_owner == Some(&Owner::AnOpponent)) =>
+            {
+                let destination = match position {
+                    Position::Top => Destination::OwnerLibraryTop,
+                    Position::Bottom => Destination::OwnerLibraryBottom,
+                };
+                (destination, owner.as_deref() == Some(&Owner::Your))
             }
-        } else {
-            lower_zone_destination(to)?
+            _ => (lower_zone_destination(to)?, false),
         };
         if !matches!(
             destination,

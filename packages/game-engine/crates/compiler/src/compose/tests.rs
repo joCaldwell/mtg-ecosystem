@@ -3431,6 +3431,15 @@ fn private_looks_lower_from_typed_steps_and_reject_their_neighbours() {
         &|e| e[1]["steps"][0]["steps"][1]["what"] = json!({"ref": "them"}),
         "selected_object",
     );
+    // "That creature card" includes a new quality, not just a card mention.
+    rejects(
+        GLINT_NEST_CRANE,
+        &|e| {
+            e[1]["steps"][0]["steps"][1]["what"] =
+                json!({"ref": "that", "filter": {"cls": "card", "types": ["creature"]}});
+        },
+        "selected_object",
+    );
     // An optional selection needs a printed bottom order.
     rejects(
         GLINT_NEST_CRANE,

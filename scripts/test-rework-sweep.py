@@ -243,6 +243,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_step_table_sites', 'compiler_trigger_dispatch_sites',
                                             'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
+                                            'compiler_raw_library_shape_sites',
                                             'compiler_raw_account_resolution_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
@@ -588,6 +589,28 @@ class SweepTests(unittest.TestCase):
         (compose / 'old.rs').unlink()
         library.write_text('fn pair(s: &[ast::Effect]) { if let [ast::Effect::LookAt(l)] = s { own(&l.who); } }\n')
         self.assertEqual(guardrails(self.out)['compiler_raw_library_look_sites'], {'count': 0, 'sites': []})
+
+    def test_raw_library_shape_guardrail_counts_production_comparisons(self):
+        self.write_guardrail_sources(self.out)
+        verbs = self.out / 'compiler/src/rules/verbs'
+        verbs.mkdir(parents=True, exist_ok=True)
+        library = verbs / 'library.rs'
+        library.write_text('#[cfg(test)]\nmod tests;\n'
+                           'fn lower() { archived(zone) == json!({}); }\n'
+                           'fn split() { zones.iter().map(archived); }\n'
+                           '#[cfg(test)]\nmod local { fn test() { json!({}); } }\n')
+        movement = verbs / 'move_zone.rs'
+        movement.write_text('fn lower() { ast_is(to, json!({})); }\n')
+        (verbs / 'other.rs').write_text('fn lower() { archived(zone); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_raw_library_shape_sites'], {
+            'count': 5,
+            'sites': ['compiler/src/rules/verbs/library.rs:3'] * 2
+                     + ['compiler/src/rules/verbs/library.rs:4']
+                     + ['compiler/src/rules/verbs/move_zone.rs:1'] * 2,
+        })
+        library.write_text('fn lower() { matches!(zone, Zone::Library); }\n')
+        movement.write_text('fn lower() { matches!(zone, Zone::Hand); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_raw_library_shape_sites'], {'count': 0, 'sites': []})
 
     def test_raw_control_peel_guardrail_counts_field_accesses_and_counted_hooks(self):
         self.write_guardrail_sources(self.out)

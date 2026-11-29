@@ -13,6 +13,12 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
+/// An unqualified mention of a card, with no characteristic or relation.
+pub(super) fn bare_card_filter(filter: &ast::ObjectFilter) -> bool {
+    filter.cls == Some(ast::ObjectFilterCls::Card)
+        && crate::operands::present_fields(filter) == ["cls"]
+}
+
 /// A direct result mention, classified by printed number and noun.
 pub(crate) fn movement_mention(object: &ast::ObjectRef, zone: kir::ResultZone) -> Option<bool> {
     use ast::ObjectRefCopyResultNumber::Plural;
@@ -23,8 +29,7 @@ pub(crate) fn movement_mention(object: &ast::ObjectRef, zone: kir::ResultZone) -
         ast::ObjectRef::It(_) => Some(false),
         ast::ObjectRef::Them(_) => Some(true),
         ast::ObjectRef::That(mention)
-            if zone == kir::ResultZone::Exile
-                && ast_is(&*mention.filter, serde_json::json!({"cls": "card"})) =>
+            if zone == kir::ResultZone::Exile && bare_card_filter(&mention.filter) =>
         {
             Some(mention.plural.is_some())
         }
@@ -33,7 +38,7 @@ pub(crate) fn movement_mention(object: &ast::ObjectRef, zone: kir::ResultZone) -
                 && matches!(&*mention.relation, ast::ObjectRelation::EventResult(event)
                     if event.event == Exile && matches!(event.scope, Contextual | ThisWay)
                         && event.who.is_none() && event.period.is_none())
-                && ast_is(&*mention.filter, serde_json::json!({"cls": "card"})) =>
+                && bare_card_filter(&mention.filter) =>
         {
             Some(mention.number == Plural)
         }
@@ -315,19 +320,41 @@ fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<usize, Failure> {
 /// successful draws of the immediately preceding draw instruction, including
 /// draws each player accepted. The filter reads no private characteristics.
 pub(crate) fn reads_draw_players(filter: &ast::PlayerFilter) -> bool {
-    let expected = typed::<ast::PlayerFilter>(
-        &serde_json::json!({
-            "eventResults": {
-                "of": {"cls": "card", "relation": {
-                    "relation": "event-result", "event": "draw", "scope": "this-way"
-                }},
-                "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 1}}
-            }
-        }),
-        "player",
-    )
-    .expect("typed draw-player filter");
-    *filter == expected
+    let ast::PlayerFilter {
+        all_of: None,
+        damage_history: None,
+        hand_size: None,
+        life_total: None,
+        counter_constraints: None,
+        controls: None,
+        life_change: None,
+        chose_option: None,
+        cast_history: None,
+        attack_history: None,
+        other_than: None,
+        other: None,
+        attacking_player: None,
+        preceding_action: None,
+        event_results: Some(result),
+        friend_or_foe: None,
+        searched: None,
+        voted_for: None,
+    } = filter
+    else {
+        return false;
+    };
+    let ast::PlayerFilterEventResults { of, comparison } = result.as_ref();
+    of.cls == Some(ast::ObjectFilterCls::Card)
+        && crate::operands::present_fields(of) == ["cls", "relation"]
+        && matches!(of.relation.as_deref(), Some(ast::ObjectRelation::EventResult(event))
+        if matches!(event.as_ref(), ast::ObjectRelationEventResult {
+            period: None,
+            who: None,
+            event: ast::ObjectRelationEventResultEvent::Draw,
+            scope: ast::ObjectRelationEventResultScope::ThisWay,
+        }))
+        && matches!(comparison.as_ref(), ast::Comparison { op: ast::ComparisonOp::Ge, value }
+            if matches!(value.as_ref(), ast::Amount::Fixed(amount) if amount.value == 1))
 }
 
 pub(super) fn players_who_drew(
@@ -380,4 +407,48 @@ pub(super) fn join_instructions(program: &mut SpellProgram, from: usize, instruc
         node: kir::Node::Seq(nodes),
         source_block,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn library_shapes_keep_card_result_mentions_unqualified() {
+        let decode = |value| serde_json::from_value::<ast::ObjectRef>(value).unwrap();
+        let card = decode(json!({"ref": "that", "filter": {"cls": "card"}, "plural": true}));
+        assert_eq!(movement_mention(&card, kir::ResultZone::Exile), Some(true));
+        assert_eq!(movement_mention(&card, kir::ResultZone::Battlefield), None);
+        let creature = decode(json!({
+            "ref": "that",
+            "filter": {"cls": "card", "types": ["creature"]},
+            "plural": true
+        }));
+        assert_eq!(movement_mention(&creature, kir::ResultZone::Exile), None);
+    }
+
+    #[test]
+    fn library_shapes_read_only_players_who_drew_a_card_this_way() {
+        let kwain: Value = serde_json::from_str(include_str!(
+            "../../../../../tests/fixtures/phase1-r5/ce6a85b5-e249-4582-a6be-ce200da5fd53.json"
+        ))
+        .unwrap();
+        let filter =
+            &kwain["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][1]["who"]["filter"];
+        let decode = |value| serde_json::from_value::<ast::PlayerFilter>(value).unwrap();
+        assert!(reads_draw_players(&decode(filter.clone())));
+
+        for (path, value) in [
+            ("/other", json!(true)),
+            ("/eventResults/of/types", json!(["creature"])),
+            ("/eventResults/of/relation/scope", json!("contextual")),
+            ("/eventResults/comparison/value/value", json!(2)),
+        ] {
+            let mut changed = filter.clone();
+            let (parent, key) = path.rsplit_once('/').unwrap();
+            changed.pointer_mut(parent).unwrap()[key] = value;
+            assert!(!reads_draw_players(&decode(changed)), "{path}");
+        }
+    }
 }

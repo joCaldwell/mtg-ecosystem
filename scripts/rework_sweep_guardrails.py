@@ -457,6 +457,21 @@ def compiler_raw_library_look_sites(sources, strings):
     return {'count': len(sites), 'sites': sites}
 
 
+def compiler_raw_library_shape_sites(sources):
+    """Inventory raw AST shapes in the library and adjacent movement lowerers."""
+    raw = re.compile(r'\barchived\b|\bast_is\s*\(|\bjson\s*!\s*[(\[{]')
+    verbs = ('library', 'move_zone', 'look', 'card_result')
+    sites = []
+    for verb in verbs:
+        path = f'compiler/src/rules/verbs/{verb}.rs'
+        source = sources.get(path, '')
+        tests = re.search(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', source)
+        production = source[:tests.start()] if tests else source
+        sites.extend(f'{path}:{production.count(chr(10), 0, match.start()) + 1}'
+                     for match in raw.finditer(production))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_raw_reveal_prefix_sites(sources, strings):
     """Inventory raw-JSON lowering of public library-prefix reveals.
 
@@ -963,6 +978,7 @@ def guardrails(crates):
         'compiler_raw_resolution_readers': compiler_raw_resolution_readers(sources),
         'compiler_raw_account_resolution_sites': compiler_raw_account_resolution_sites(sources, literals),
         'compiler_raw_library_look_sites': compiler_raw_library_look_sites(sources, literals),
+        'compiler_raw_library_shape_sites': compiler_raw_library_shape_sites(sources),
         'compiler_raw_reveal_prefix_sites': compiler_raw_reveal_prefix_sites(sources, literals),
         'compiler_raw_control_peel_sites': compiler_raw_control_peel_sites(sources, literals),
         'compiler_raw_restriction_sites': compiler_raw_restriction_sites(sources, literals),
