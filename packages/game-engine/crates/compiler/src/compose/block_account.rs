@@ -3524,4 +3524,125 @@ mod tests {
         .unwrap();
         assert!(refs(&granted, true, false, &[]).is_err());
     }
+
+    macro_rules! cuts {
+        ($id:literal) => {
+            [
+                (
+                    include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
+                    include_str!(concat!("../../../../tests/fixtures/phase1-r5/", $id, ".json")),
+                ),
+                (
+                    include_str!(
+                        "../../../../tests/fixtures/archive-manifest-r6-candidate-6a4226a5e7c5ed8d0044770ac4ededc8c2e5586217b80e53b454dd4a9f952b37.json"
+                    ),
+                    include_str!(concat!("../../../../tests/fixtures/phase1-r6/", $id, ".json")),
+                ),
+            ]
+        };
+    }
+
+    /// The account composition took, and the card's compile result.
+    fn whole(manifest: &str, raw: &str) -> (crate::CompileResult, Option<Value>) {
+        let (result, trace) =
+            crate::reference_trace::traced_with_source(|| crate::compile(manifest, raw));
+        (result, trace.proved_account)
+    }
+
+    /// Two unrelated frozen cards for each reference family the account
+    /// proves: on both cuts each lowers, and its whole-card account is the
+    /// archive's frozen resolution.
+    #[test]
+    fn whole_cards_prove_the_frozen_resolution_on_both_cuts() {
+        let families = [
+            // CR 301.5a, 303.4a: what the source is attached to.
+            ("attached-to", cuts!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330")), // Pacifism
+            ("attached-to", cuts!("65986c1b-8e51-4604-b685-d82fa7d1263a")), // Skullclamp
+            // CR 107.3a: X announced with the spell.
+            ("announced-x", cuts!("038c0165-32b6-4e81-8180-604b49905207")), // Black Sun's Zenith
+            ("announced-x", cuts!("103d9ad0-d655-4bd5-a899-e9f8869e333d")), // Gaze of Granite
+            // CR 107.3c, 602.2b: X bound by its own ability or cost.
+            ("bound-var", cuts!("086b2564-9114-4ba2-94fd-b490f98f38a7")), // Chain Reaction
+            ("bound-var", cuts!("12aba1d4-477f-4d36-96bb-c3c7bbd51b75")), // Hellkite Igniter
+            // CR 603.2, 603.6a: the trigger event's object.
+            ("enters", cuts!("42fb1a1c-ab3d-4cdc-a6ff-a591f7481583")), // Warstorm Surge
+            ("enters", cuts!("78427103-9543-41fb-b6d4-72963fe87275")), // The Great Henge
+            ("attacks", cuts!("4d74d12b-1ffb-482f-8bac-635a8d4d32e9")), // Goblin Piledriver
+            ("attacks", cuts!("6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2")), // Kavu Mauler
+            ("dies", cuts!("5f4ff27f-ebc1-4a86-8b0b-eeea470a25fb")),   // Stalking Vengeance
+            ("dies", cuts!("6343cf6f-b1e3-49ce-8933-8fe6c9dc83f3")),   // Kresh the Bloodbraided
+            // CR 509.1h: "becomes blocked by a creature" names the blocker.
+            (
+                "becomes-blocked",
+                cuts!("e5cc1492-c9cc-48f0-8c11-02ead883675c"),
+            ), // Gloom Sower
+            (
+                "becomes-blocked",
+                cuts!("f5b374d8-bf22-44f7-a18a-18c096a84640"),
+            ), // Quagmire Lamprey
+            // CR 608.2c: an earlier step's cards and the rest of them.
+            ("remainder", cuts!("f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01")), // Impulse
+            ("remainder", cuts!("f8b17b89-26ce-4208-874a-9e1d66514640")), // Dig Through Time
+            ("objects", cuts!("19ea326f-45ff-4bc0-a957-7d3f22dd8c6f")),   // Flicker
+            ("objects", cuts!("02090581-61aa-4348-ad57-451be8ee91c2")),   // Ponder
+            // CR 607.2a: a linked "chosen" value.
+            ("linked", cuts!("0396ef40-3774-4684-9971-160aaccf6ac6")), // Sol Grail
+            ("linked", cuts!("dc8210b4-8e17-4156-994b-e95e215e3e34")), // Engineered Plague
+            // CR 108.3: the source's owner.
+            ("owner", cuts!("3db1ac09-e35a-4f50-97c4-f65dbc28daef")), // Selenia, Dark Angel
+            ("owner", cuts!("a26f6958-9bc8-46f8-8ca7-7f55098e1291")), // Blinking Spirit
+        ];
+        for (family, cuts) in families {
+            for (cut, (manifest, raw)) in cuts.into_iter().enumerate() {
+                let (result, account) = whole(manifest, raw);
+                assert!(
+                    matches!(result, crate::CompileResult::Lowered { .. }),
+                    "{family} cut {cut}: {result:?}"
+                );
+                let frozen =
+                    serde_json::from_str::<Value>(raw).unwrap()["resolution"]["faces"].clone();
+                assert_eq!(account.unwrap()["faces"], frozen, "{family} cut {cut}");
+            }
+        }
+    }
+
+    /// Negative neighbours: a pronoun after its object moved, an ambiguous
+    /// antecedent, an indirect target pronoun, an X no ability announces and
+    /// an ambiguous "that player" each reject the whole card, located at
+    /// `account`, on both cuts.
+    #[test]
+    fn whole_cards_with_unproved_references_reject_at_the_account() {
+        let neighbours = [
+            (
+                "account:pronoun:after-move",
+                cuts!("2244bef9-1e4e-44ed-9b27-810f04f9e611"),
+            ), // Entrapment Maneuver
+            (
+                "account:pronoun:ambiguous",
+                cuts!("65d63518-3261-40b5-87b8-19c152b29ee3"),
+            ), // Roiling Regrowth
+            (
+                "account:pronoun:not-direct",
+                cuts!("860e744d-899c-43c7-84bb-d52c69d2f45a"),
+            ), // Oblation
+            (
+                "account:binding:x-unannounced",
+                cuts!("48e3f6dd-68ab-420a-ad4d-fe7ee39486d3"),
+            ), // Arcbound Javelineer
+            (
+                "account:player:that-player:ambiguous",
+                cuts!("3ba19659-461f-482c-b882-b4fca7d5d1f8"),
+            ), // Assault Intercessor
+        ];
+        for (reason, cuts) in neighbours {
+            for (cut, (manifest, raw)) in cuts.into_iter().enumerate() {
+                let (result, _) = whole(manifest, raw);
+                assert!(
+                    matches!(&result, crate::CompileResult::Unsupported { path, reason: r }
+                        if path == "account" && r == reason),
+                    "{reason} cut {cut}: {result:?}"
+                );
+            }
+        }
+    }
 }

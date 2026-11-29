@@ -826,16 +826,16 @@ impl Resolution {
                         == Some(&Value::from("controller")) =>
             {
                 block.refs.iter().find_map(|entry| match entry {
-                    RefEntry::Ref(r) if r.path == of && r.scope.is_none() => match &*r.r#ref {
-                        ResolvedRef::Target(t) => {
-                            u32::try_from(t.slot)
-                                .ok()
-                                .map(|slot| kir::PlayerExpr::ControllerOf {
+                    RefEntry::Ref(r) if r.path == of && r.scope.is_none() => {
+                        match &*r.r#ref {
+                            ResolvedRef::Target(t) => u32::try_from(t.slot).ok().map(|slot| {
+                                kir::PlayerExpr::ControllerOf {
                                     object: kir::Ref::Target { slot },
-                                })
+                                }
+                            }),
+                            _ => None,
                         }
-                        _ => None,
-                    },
+                    }
                     _ => None,
                 })
             }

@@ -1771,13 +1771,13 @@ fn payers_and_choosers_bind_exactly_the_printed_player() {
         row["faces"][0]["result"]["lines"][0]["ability"] = block(row).clone();
     });
     assert_eq!(rejection(&unnamed), "account:account_payer_condition");
-    // A chooser other than the controller (CR 800.4g reassignment is not
-    // performed by the continuation).
+    // A chooser other than the controller rejects at the control composer
+    // (CR 800.4g reassignment is not performed by the continuation).
     let other = changed(RHYSTIC_STUDY, |row| {
         block(row)["effects"][0]["steps"][0]["decidedBy"] = json!({"player": "that-player"});
         row["faces"][0]["result"]["lines"][0]["ability"] = block(row).clone();
     });
-    assert_eq!(rejection(&other), "account:account_vocabulary_decidedby");
+    assert_eq!(rejection(&other), "compose.control:optional_chooser");
 }
 
 /// CR 603.4: R5 certifies "When this creature enters, if you control an
