@@ -472,6 +472,27 @@ def compiler_raw_library_shape_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_raw_operand_retirement_sites(sources):
+    """Count the archived operand reads and raw spend adapter in this slice."""
+    paths = (
+        'compose.rs', 'compose/printed.rs', 'compose/turn_facts.rs',
+        'rules/activations.rs', 'rules/procedures.rs', 'rules/verbs/mod.rs',
+        'rules/verbs/tokens.rs',
+    )
+    sites = []
+    for file in paths:
+        path = f'compiler/src/{file}'
+        source = sources.get(path, '')
+        tests = re.search(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', source)
+        production = source[:tests.start()] if tests else source
+        raw = r'\barchived\s*\(|\blower_spend_restriction\b'
+        if file in ('rules/activations.rs', 'rules/procedures.rs', 'rules/verbs/tokens.rs'):
+            raw += r'|\bjson\s*!\s*[(\[{]'
+        sites.extend(f'{path}:{production.count(chr(10), 0, match.start()) + 1}'
+                     for match in re.finditer(raw, production))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_raw_reveal_prefix_sites(sources, strings):
     """Inventory raw-JSON lowering of public library-prefix reveals.
 
@@ -979,6 +1000,7 @@ def guardrails(crates):
         'compiler_raw_account_resolution_sites': compiler_raw_account_resolution_sites(sources, literals),
         'compiler_raw_library_look_sites': compiler_raw_library_look_sites(sources, literals),
         'compiler_raw_library_shape_sites': compiler_raw_library_shape_sites(sources),
+        'compiler_raw_operand_retirement_sites': compiler_raw_operand_retirement_sites(sources),
         'compiler_raw_reveal_prefix_sites': compiler_raw_reveal_prefix_sites(sources, literals),
         'compiler_raw_control_peel_sites': compiler_raw_control_peel_sites(sources, literals),
         'compiler_raw_restriction_sites': compiler_raw_restriction_sites(sources, literals),
