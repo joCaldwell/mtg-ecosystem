@@ -275,6 +275,59 @@ def compiler_step_table_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_trigger_dispatch_sites(sources, strings):
+    """Count the printed-trigger lowerings beside the one typed dispatcher.
+
+    A function dispatches an event when it reads the trigger's tag (a typed
+    `Trigger::` arm, the raw "trigger" key indexed or looked up, or the raw
+    trigger's null check) and builds or returns an
+    event pattern or triggered ability; it dispatches an intervening clause
+    when it returns an `Intervening` or reads a `SourceCondition` arm. Only
+    `events.rs::pattern` and `events.rs::intervening` own those choices, and
+    a raw tag read inside an owner still counts: the owner reads typed AST.
+    """
+    owners = {('compiler/src/compose/events.rs', 'pattern'), ('compiler/src/compose/events.rs', 'intervening')}
+    sites = []
+    for path, code in sorted(sources.items()):
+        if not path.startswith('compiler/src/') or path.endswith('tests.rs') or '/tests/' in path:
+            continue
+        functions = []
+        for match in re.finditer(r'\bfn\s+(\w+)', code):
+            opening, semicolon = code.find('{', match.end()), code.find(';', match.end())
+            if opening < 0 or 0 <= semicolon < opening:
+                continue
+            functions.append((match.start(), opening + 1 + len(body(code, match.end())), match[1], opening))
+
+        def innermost(offset):
+            enclosing = [f for f in functions if f[0] <= offset <= f[1]]
+            return max(enclosing, default=None)
+
+        typed = [m.start() for m in re.finditer(r'\b(?:ast::)?Trigger::[A-Z]\w*\s*[({]', code)]
+        if re.search(r'\buse\s+ast::Trigger\s+as\s+T\b', code):
+            typed += [m.start() for m in re.finditer(r'\bT::[A-Z]\w*\s*\(', code)]
+        raw = [offset for offset, literal in strings.get(path, ())
+               if literal == '"trigger"' and re.search(r'(?:\[|\b(?:get|get_mut|remove|contains_key)\s*\(|\bnull_field\s*\([^(),]*,)\s*$',
+                                                       code[max(0, offset - 32):offset])]
+        conditions = [m.start() for m in re.finditer(r'\bSourceCondition::[A-Z]', code)]
+        found = {}
+        for offset in typed + raw:
+            if function := innermost(offset):
+                found.setdefault(function, set()).add('raw' if offset in raw else 'tag')
+        for offset in conditions:
+            if function := innermost(offset):
+                found.setdefault(function, set()).add('intervening')
+        for function in functions:
+            if re.search(r'->[^{]*\bIntervening\b', code[function[0]:function[3]]):
+                found.setdefault(function, set()).add('intervening')
+        for (start, end, name, opening), reads in found.items():
+            builds = (re.search(r'\bEventPattern::', code[start:end])
+                      or re.search(r'->[^{]*\b(?:EventPattern|TriggeredAbility)\b', code[start:opening]))
+            owned = (path, name) in owners
+            if ('intervening' in reads and not owned) or (builds and (('raw' in reads) or ('tag' in reads and not owned))):
+                sites.append(f'{path}:{code.count(chr(10), 0, start) + 1} {name}')
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_declared_clause_sites(sources):
     sites = []
     for path in ('compiler/src/compose.rs', 'compiler/src/compose/steps.rs'):
@@ -317,6 +370,7 @@ def retired_carriers(sources, file, declaration, owner, retired):
 def guardrails(crates):
     crates = Path(crates)
     sources = {}
+    literals = {}
     enums = defaultdict(list)
     mirror_sites = []
     unpermitted_builtins = []
@@ -330,6 +384,7 @@ def guardrails(crates):
         fingerprint.update(name.encode() + b'\0' + hashlib.sha256(raw).digest())
         code, strings, permits = rust_source(raw.decode())
         sources[name] = code
+        literals[name] = strings
         for match in re.finditer(r'\benum\s+(\w+)', code):
             enum = match[1]
             if enum in enum_names or (name.startswith('core/src/engine/kir/') and enum.endswith('Stage')):
@@ -439,6 +494,7 @@ def guardrails(crates):
         'library_continuation_block_copies': library_continuation_block_copies(sources),
         'compiler_wording_duplication': compiler_wording_duplication(sources),
         'compiler_step_table_sites': compiler_step_table_sites(sources),
+        'compiler_trigger_dispatch_sites': compiler_trigger_dispatch_sites(sources, literals),
         'compiler_declared_clause_sites': compiler_declared_clause_sites(sources),
         'compiler_raw_resolution_readers': compiler_raw_resolution_readers(sources),
         'closed_delayed_event_variants': closed_delayed_event_variants(enums),

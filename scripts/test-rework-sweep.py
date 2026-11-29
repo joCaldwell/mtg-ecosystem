@@ -240,7 +240,7 @@ class SweepTests(unittest.TestCase):
                                             'runtime_bridge_references', 'library_continuation_block_copies',
                                             'dead_effect_carriers', 'redundant_loss_trace_records',
                                             'compiler_wording_duplication',
-                                            'compiler_step_table_sites',
+                                            'compiler_step_table_sites', 'compiler_trigger_dispatch_sites',
                                             'compiler_declared_clause_sites', 'compiler_raw_resolution_readers',
                                             'closed_delayed_event_variants',
                                             'closed_group_node_references',
@@ -433,6 +433,36 @@ class SweepTests(unittest.TestCase):
         composer.write_text('fn route() { lower_step(effect); }\n')
         steps.write_text('fn declared_shuffle() {}\n')
         self.assertEqual(guardrails(self.out)['compiler_step_table_sites'], {'count': 0, 'sites': []})
+
+    def test_trigger_dispatch_guardrail_counts_lowerings_beside_the_typed_owner(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose'
+        compose.mkdir(parents=True, exist_ok=True)
+        events = compose / 'events.rs'
+        events.write_text(
+            'use ast::Trigger as T;\n'
+            'fn pattern(t: &ast::Trigger) -> Result<EventPattern, Failure> {\n'
+            '    match t { T::Enters(e) => Ok(EventPattern::Enters {}), _ => tagged(&raw["trigger"]) }\n}\n'
+            'fn general(raw: &Value) -> Option<EventPattern> { raw.get("trigger"); None }\n'
+            'fn intervening(c: &Value) -> Result<Intervening, Failure> {}\n'
+            'fn board(c: &Value) -> Result<kir::Intervening, Failure> {}\n'
+            '// fn lower(t: &ast::Trigger::Dies(d)) -> EventPattern {}\n')
+        (self.out / 'compiler/src/rules').mkdir(parents=True, exist_ok=True)
+        (self.out / 'compiler/src/rules/triggers.rs').write_text(
+            'fn lower_trigger(t: &ast::Trigger) -> Result<TriggeredAbility, Failure> {\n'
+            '    if let ast::Trigger::Dies(d) = t { SourceCondition::WasCast {}; }\n}\n'
+            'fn scope(c: &TriggerCondition) -> Scope { "trigger"; }\n')
+        found = guardrails(self.out)['compiler_trigger_dispatch_sites']
+        self.assertEqual(found['count'], 4)
+        self.assertEqual([site.split()[-1] for site in found['sites']],
+                         ['pattern', 'general', 'board', 'lower_trigger'])
+        events.write_text(
+            'fn pattern(t: &ast::Trigger) -> Result<EventPattern, Failure> {\n'
+            '    match t { ast::Trigger::Enters(e) => enters(e), _ => Err(reject()) }\n}\n'
+            'fn enters(e: &ast::TriggerEnters) -> Result<EventPattern, Failure> {}\n'
+            'fn intervening(c: &ast::Condition) -> Result<Intervening, Failure> {}\n')
+        (self.out / 'compiler/src/rules/triggers.rs').write_text('fn scope() {}\n')
+        self.assertEqual(guardrails(self.out)['compiler_trigger_dispatch_sites'], {'count': 0, 'sites': []})
 
     def test_compiler_declared_clause_guardrail_counts_both_shortcuts(self):
         self.write_guardrail_sources(self.out)

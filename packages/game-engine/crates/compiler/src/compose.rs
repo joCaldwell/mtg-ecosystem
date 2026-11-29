@@ -373,10 +373,13 @@ fn activation_header(
     })
 }
 
-/// CR 603.2: "your/their Nth [filtered] spell or card each turn" qualifies
-/// the event it is printed on. The event lowers without it, then the
-/// ordinal is attached to the cast, draw or life-gain pattern it counts;
-/// any other qualified event, period or count rejects by name.
+/// CR 603.2: a triggered ability's event, intervening clause and effects.
+/// "[event] during your turn" (CR 102.1, 500.1) lowers the event without
+/// the window, then requires the controller to be the active player. "Your/
+/// their Nth [filtered] spell or card each turn" lowers the event without
+/// the ordinal, then attaches it to the cast, draw, life-gain or cycle
+/// pattern it counts; any other qualified event, period or count rejects by
+/// name.
 fn trigger(
     card: &Card<'_>,
     raw: &serde_json::Value,
@@ -384,28 +387,6 @@ fn trigger(
     condition: Option<&serde_json::Value>,
     block: usize,
 ) -> Result<TriggeredAbility, Failure> {
-    trigger_in(card, raw, parts, condition, block, false)
-}
-
-/// [`trigger`], where `names_source` records that a clause already stripped
-/// from `raw` names the source apart from the event object (CR 201.5), so
-/// the effects lower with the source as a candidate antecedent.
-fn trigger_in(
-    card: &Card<'_>,
-    raw: &serde_json::Value,
-    parts: Vec<Part>,
-    condition: Option<&serde_json::Value>,
-    block: usize,
-    names_source: bool,
-) -> Result<TriggeredAbility, Failure> {
-    if raw["trigger"] == "final-chapter-ability" {
-        return Err(unsupported(
-            "compose.block",
-            "trigger:final-chapter-ability",
-        ));
-    }
-    // CR 102.1, 500.1: "[event] during your turn" lowers the event without
-    // the window, then requires the controller to be the active player.
     if let Some(during) = raw.get("during") {
         if during != "your" {
             return Err(unsupported("compose.block", "trigger:window:during"));
@@ -414,59 +395,13 @@ fn trigger_in(
         if let Some(fields) = stripped.as_object_mut() {
             fields.remove("during");
         }
-        let mut ability = trigger_in(card, &stripped, parts, condition, block, names_source)?;
+        let mut ability = trigger(card, &stripped, parts, condition, block)?;
         let TriggerCondition::Event { your_turn, .. } = &mut ability.condition;
         *your_turn = true;
         return Ok(ability);
     }
-    // CR 115.1, 601.2c: "a spell that targets this [permanent]" lowers the
-    // cast event without the target clause, then names the source.
-    if raw["trigger"] == "cast"
-        && let Some(targets) = raw["what"].get("targets")
-        && (*targets == serde_json::json!({"ref": "self"})
-            || targets["ref"] == "this"
-                && targets.as_object().map(|o| o.len()) == Some(2)
-                && targets["noun"]
-                    .as_str()
-                    .is_some_and(|noun| card.is_self(noun)))
-    {
-        let mut stripped = raw.clone();
-        if let Some(what) = stripped["what"].as_object_mut() {
-            what.remove("targets");
-        }
-        let mut ability = trigger_in(card, &stripped, parts, condition, block, true)?;
-        let TriggerCondition::Event { pattern, .. } = &mut ability.condition;
-        let EventPattern::Cast { targets_source, .. } = pattern else {
-            return Err(unsupported("compose.block", "trigger:targets:event"));
-        };
-        *targets_source = true;
-        return Ok(ability);
-    }
-    // CR 115.1, 601.2c: "a spell that targets a [filtered permanent]"
-    // lowers the cast event without the target clause, then reads some
-    // permanent the spell targets as it became cast.
-    if raw["trigger"] == "cast"
-        && let Some(targets) = raw["what"].get("targets")
-        && targets["ref"] == "filter"
-        && targets.as_object().map(serde_json::Map::len) == Some(3)
-        && targets["count"] == serde_json::json!({"amount": "fixed", "value": 1})
-    {
-        let filter: ast::ObjectFilter = events::typed_filter(&targets["filter"])?;
-        let target = lower_event_filter(&filter)?;
-        let mut stripped = raw.clone();
-        if let Some(what) = stripped["what"].as_object_mut() {
-            what.remove("targets");
-        }
-        let mut ability = trigger_in(card, &stripped, parts, condition, block, names_source)?;
-        let TriggerCondition::Event { pattern, .. } = &mut ability.condition;
-        let EventPattern::Cast { target: slot, .. } = pattern else {
-            return Err(unsupported("compose.block", "trigger:targets:event"));
-        };
-        *slot = target;
-        return Ok(ability);
-    }
     let Some(occurrence) = raw.get("occurrence") else {
-        return trigger_event(card, raw, parts, condition, block, names_source);
+        return trigger_event(card, raw, parts, condition, block);
     };
     let reject =
         |detail: &str| unsupported("compose.block", format!("trigger:occurrence:{detail}"));
@@ -493,7 +428,7 @@ fn trigger_in(
     if let Some(object) = stripped.as_object_mut() {
         object.remove("occurrence");
     }
-    let mut ability = trigger_event(card, &stripped, parts, condition, block, names_source)?;
+    let mut ability = trigger_event(card, &stripped, parts, condition, block)?;
     let TriggerCondition::Event { pattern, .. } = &mut ability.condition;
     // "your Nth" and "their Nth" count the event player's own events; only
     // "the Nth spell of a turn" (each player, no per-player count) counts
@@ -528,131 +463,42 @@ fn trigger_in(
     Ok(ability)
 }
 
+/// The event of `raw` ([`events::pattern`]), its intervening clause
+/// ([`events::intervening`]) and the ability's effects, lowered once
+/// against that event (CR 603.2, 603.4). A discard of this card triggers
+/// from the graveyard (CR 702.29c).
 fn trigger_event(
     card: &Card<'_>,
     raw: &serde_json::Value,
     parts: Vec<Part>,
     condition: Option<&serde_json::Value>,
     block: usize,
-    names_source: bool,
 ) -> Result<TriggeredAbility, Failure> {
-    // The reviewed lowerers read the typed trigger in the reviewed forms
-    // (`rules::triggers::reviewed_trigger`). The event table only adds self events the
-    // shared lowerer keys to one card type; the shared trigger lowerer also
-    // binds event players, damage quantities and intervening conditions. A
-    // trigger neither admits falls to the general event table, which never
-    // changes a trigger the reviewed lowerers admit.
-    let typed = serde_json::from_value::<ast::Trigger>(raw.clone());
-    // A trigger outside the reviewed forms takes no reviewed route: only the
-    // general event table may hold it, and otherwise it rejects at the field
-    // no reviewed form reads.
-    let held = match &typed {
-        Ok(trigger) => match crate::operands::null_field(raw, "trigger") {
-            Some(field) => Err(trigger_field(&trigger.name(), &field)),
-            None => reviewed_trigger(trigger).map(|()| trigger),
-        },
-        Err(error) => Err(unsupported("compose.block", error.to_string())),
-    };
-    let narrow_condition = condition
-        .map(|c| serde_json::from_value::<SourceCondition>(c.clone()))
+    let trigger = events::decode(raw)?;
+    let pattern = events::pattern(card, &trigger)?;
+    // CR 603.4: the clause is read against the event; a clause no row reads
+    // rejects after the effects, so an effect rejection names the effect.
+    let intervening = condition
+        .map(|condition| events::intervening(condition, &trigger, &pattern))
         .transpose();
-    let table = held.as_ref().ok().and_then(|t| events::lower(card, t));
-    if let [Part::Typed(sentence)] = parts.as_slice()
-        && let Some(ability) = events::object_effect(card, raw, condition, sentence, block)?
-    {
-        return Ok(ability);
-    }
-    let mut reviewed = None;
-    // Keep the general event binding for resolution-created abilities.
-    // In particular, its self-death predicate identifies the source even
-    // if that permanent has lost its printed type (CR 700.4, 700.7).
-    // Both event paths lower the typed delayed step through the same dispatcher.
-    let reviewed_effects: Option<Vec<Sentence>> = parts
-        .iter()
-        .map(|part| match part {
-            Part::Typed(sentence)
-                if sentence
-                    .steps
-                    .iter()
-                    .all(|step| !matches!(step, ast::Effect::CreateDelayedTrigger(_))) =>
-            {
-                Some(sentence.clone())
-            }
-            _ => None,
-        })
-        .collect();
-    if table.is_none()
-        && let (Some(effects), Ok(t), Ok(c)) = (&reviewed_effects, &held, &narrow_condition)
-    {
-        match lower_trigger(t, effects, c.as_ref(), block, names_source) {
-            Ok(ability) => return Ok(ability),
-            Err(failure) => reviewed = Some(failure),
-        }
-    }
-    // An intervening clause the reviewed lowerer does not read: lower the
-    // ability without it, then add the audited clause.
-    if table.is_none()
-        && let (Some(effects), Ok(t), Some(raw_condition)) = (&reviewed_effects, &held, condition)
-        && reviewed
-            .as_ref()
-            .is_none_or(|f| f.path == "abilities.condition")
-    {
-        match lower_trigger(t, effects, None, block, names_source) {
-            Ok(mut ability) => {
-                let intervening = events::intervening(raw_condition, ability.condition.pattern())?;
-                let TriggerCondition::Event { intervening_if, .. } = &mut ability.condition;
-                *intervening_if = Some(intervening.condition());
-                return Ok(ability);
-            }
-            Err(failure) => {
-                reviewed.get_or_insert(failure);
-            }
-        }
-    }
-    let event = match (table, &held) {
-        (Some(event), _) => event,
-        (None, _) => match events::general(card, raw)? {
-            Some(event) => event,
-            None => {
-                // The reviewed lowerer's rejection names the event; without
-                // one, no event table holds this trigger for these effects.
-                if typed.is_ok()
-                    && let Err(failure) = held
-                {
-                    return Err(failure);
-                }
-                return Err(reviewed.unwrap_or_else(|| {
-                    match typed.err().or_else(|| narrow_condition.err()) {
-                        Some(error) => unsupported("compose.block", error.to_string()),
-                        None => {
-                            unsupported("compose.block", "trigger event outside the event tables")
-                        }
-                    }
-                }));
-            }
-        },
-    };
-    // CR 603.4: the reviewed intervening clauses, against this event.
-    let intervening = match (condition, narrow_condition) {
-        (None, _) => None,
-        (Some(raw_condition), narrow_condition) => {
-            match narrow_condition
-                .ok()
-                .flatten()
-                .map(|c| intervening_condition(held.as_ref().ok().copied(), &event, Some(&c)))
-            {
-                Some(Ok(Some(reviewed))) => Some(reviewed),
-                _ => Some(events::intervening(raw_condition, &event)?),
-            }
-        }
-    };
-    let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    let condition = TriggerCondition::Event {
-        pattern: event,
-        intervening_if: intervening.map(|i| i.condition()),
+    let mut condition = TriggerCondition::Event {
+        pattern,
+        intervening_if: None,
         once_each_turn: false,
         your_turn: false,
     };
+    if let Ok(Some(clause)) = &intervening {
+        let TriggerCondition::Event { intervening_if, .. } = &mut condition;
+        *intervening_if = Some(clause.condition());
+    }
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    let typed = parts
+        .iter()
+        .map(|part| match part {
+            Part::Typed(sentence) => Some(sentence.clone()),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>();
     if let [Part::Reflexive(payment, sentence)] = parts.as_slice() {
         program
             .instructions
@@ -662,6 +508,13 @@ fn trigger_event(
                 &condition,
                 source_block(block)?,
             )?);
+    } else if let Some([sentence]) = typed.as_deref()
+        && let Some(pump) = events::object_effect(condition.pattern(), sentence, block)?
+    {
+        program.instructions.push(pump);
+    } else if let Some(effects) = typed {
+        let clause = intervening.as_ref().ok().and_then(Option::as_ref);
+        triggered_effects(&condition, clause, &effects, block, &mut program)?;
     } else {
         append_effects(
             &mut program,
@@ -670,10 +523,10 @@ fn trigger_event(
             &mut BTreeMap::new(),
             Context::Triggered,
             |typed| validate_trigger_damage_sources(&condition, typed),
-            trigger_scope_naming_source(&condition, names_source),
+            trigger_scope(&condition),
         )?;
     }
-    // CR 702.29c: a discard of this card triggers from the graveyard.
+    intervening?;
     let functioning_zone = if condition.pattern().discards_source() {
         FunctioningZone::Graveyard
     } else {
