@@ -31,6 +31,7 @@ mod normalization;
 mod operands;
 mod resolution;
 mod rules;
+mod step_shape;
 #[cfg(test)]
 mod tests;
 mod type_line;

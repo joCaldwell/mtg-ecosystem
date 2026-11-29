@@ -167,7 +167,7 @@ pub(super) fn lower(
     };
     // A spell deals its damage to each member; another source's damage
     // events would be observable one at a time (CR 120.3).
-    if step.damage().is_some() && cx.context != Context::Spell {
+    if matches!(step, ast::Effect::Damage(_)) && cx.context != Context::Spell {
         return Err(operand("target", format!("{}:damage_source", group.code())));
     }
     // CR 608.2f, 603.2c: counters put on each of several targets are one

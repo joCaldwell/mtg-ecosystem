@@ -552,7 +552,7 @@ pub(crate) struct Scope {
     /// event object ("a spell that targets this creature", "this creature
     /// becomes blocked by a creature").
     pub(crate) source_named: bool,
-    pub(crate) prior: crate::ingest::Introduced,
+    pub(crate) prior: crate::step_shape::Introduced,
     pub(crate) floor: Floor,
 }
 

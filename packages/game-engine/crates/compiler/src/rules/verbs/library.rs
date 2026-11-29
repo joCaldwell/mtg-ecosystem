@@ -88,7 +88,7 @@ pub(super) fn search(
     let mut at = 1;
     let mut reveal = false;
     if let Some(revealing @ ast::Effect::Reveal(revealed)) = steps.get(at) {
-        if revealing.unread(&["who", "what"]).is_some()
+        if revealing.first_unread_field(&["who", "what"]).is_some()
             || revealed.who.as_ref() != who
             || !pronoun(&revealed.what)
         {
@@ -136,7 +136,7 @@ pub(super) fn search(
             if matches!(revealed.what.as_ref(), ast::ObjectRef::Them(_))
                 || that_card(&revealed.what, true))
         && let Some(group @ ast::Effect::Simultaneous(members)) = steps.get(at)
-        && group.unread(&["steps"]).is_none()
+        && group.first_unread_field(&["steps"]).is_none()
         && split_basic_lands(&members.steps)
         && matches!(
             &filter.0[..],
@@ -179,7 +179,7 @@ pub(super) fn search(
         tapped,
         controller: None,
         who: mover,
-    }) = steps.get(at).and_then(StepRead::plain_move)
+    }) = steps.get(at).and_then(plain_move)
     else {
         return Err(search_error("found_cards"));
     };
@@ -227,7 +227,7 @@ fn split_basic_lands(members: &[ast::Effect]) -> bool {
             controller: None,
             who: None,
         }),
-    ) = (enter.plain_move(), rest.plain_move())
+    ) = (plain_move(enter), plain_move(rest))
     else {
         return false;
     };
@@ -257,7 +257,7 @@ fn split_basic_lands(members: &[ast::Effect]) -> bool {
 /// CR 701.24a: the mandatory shuffle of the library that was searched.
 fn validate_search_shuffle(shuffle: &ast::Effect, player: &ast::PlayerRef) -> Result<(), Failure> {
     if matches!(shuffle, ast::Effect::Shuffle(shuffled)
-        if shuffle.unread(&["who", "library"]).is_none()
+        if shuffle.first_unread_field(&["who", "library"]).is_none()
             && shuffled.who.as_ref() == player
             && library_of(&shuffled.library, player, None))
     {
@@ -269,7 +269,7 @@ fn validate_search_shuffle(shuffle: &ast::Effect, player: &ast::PlayerRef) -> Re
 
 /// CR 701.24b: the found singleton stays outside the shuffle.
 fn top_after_shuffle(movement: &ast::Effect, player: &ast::PlayerRef) -> bool {
-    matches!(movement.plain_move(), Some(PlainMove { what, to, order: None, tapped: None, controller: None, who: None })
+    matches!(plain_move(movement), Some(PlainMove { what, to, order: None, tapped: None, controller: None, who: None })
         if (matches!(what, ast::ObjectRef::It(_)) || that_card(what, false))
             && library_of(to, player, Some(Position::Top)))
 }

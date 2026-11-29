@@ -244,7 +244,7 @@ fn paid_sentence(
         ast::Effect::PayCost(pay)
             if pay.optional.is_some()
                 && step
-                    .unread(&["who", "optional", "decidedBy", "costs"])
+                    .first_unread_field(&["who", "optional", "decidedBy", "costs"])
                     .is_none() =>
         {
             PaymentStep::Pay(pay.clone())
@@ -252,7 +252,7 @@ fn paid_sentence(
         ast::Effect::Sacrifice(sacrifice)
             if sacrifice.optional.is_some()
                 && step
-                    .unread(&["who", "optional", "decidedBy", "what"])
+                    .first_unread_field(&["who", "optional", "decidedBy", "what"])
                     .is_none() =>
         {
             PaymentStep::Sacrifice(sacrifice.clone())
@@ -1176,6 +1176,7 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::step_shape::step_facts;
     use serde_json::json;
 
     fn peel_printed(effects: &[Value]) -> Result<Peeled, Failure> {

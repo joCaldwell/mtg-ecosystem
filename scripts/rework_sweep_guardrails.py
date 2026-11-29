@@ -603,6 +603,22 @@ def compiler_raw_static_carrier_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_serialized_field_admission_sites(sources):
+    """Count the archived effect/trigger field readers and their direct callers."""
+    legacy = r'\b(?:StepRead|TriggerRead|unread_key)\b|\barchived\s*\(|\.\s*unread\s*\('
+    sites = []
+    for path, source in sources.items():
+        if not path.startswith('compiler/src/') or re.search(r'(?:^|[/_])tests(?:\.rs$|/)', path):
+            continue
+        code, _, _ = rust_source(source)
+        tests = re.search(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', code)
+        production = code[:tests.start()] if tests else code
+        pattern = legacy + r'|\bfn\s+unread\s*\(' if path == 'compiler/src/ingest/mirror.rs' else legacy
+        sites.extend(f'{path}:{production.count(chr(10), 0, match.start()) + 1}'
+                     for match in re.finditer(pattern, production))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_raw_reveal_prefix_sites(sources, strings):
     """Inventory raw-JSON lowering of public library-prefix reveals.
 
@@ -1115,6 +1131,7 @@ def guardrails(crates):
         'compiler_sentence_carrier_sites': compiler_sentence_carrier_sites(sources),
         'compiler_block_header_sites': compiler_block_header_sites(sources, literals),
         'compiler_raw_static_carrier_sites': compiler_raw_static_carrier_sites(sources),
+        'compiler_serialized_field_admission_sites': compiler_serialized_field_admission_sites(sources),
         'compiler_raw_reveal_prefix_sites': compiler_raw_reveal_prefix_sites(sources, literals),
         'compiler_raw_control_peel_sites': compiler_raw_control_peel_sites(sources, literals),
         'compiler_raw_restriction_sites': compiler_raw_restriction_sites(sources, literals),
