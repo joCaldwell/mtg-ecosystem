@@ -163,39 +163,13 @@ pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
 /// each move it), so a pronoun acting on "it" would mean the new object,
 /// which no reference names.
 fn moved(cx: &StepCx<'_>, named: &Ref) -> bool {
-    let Ok(named) = serde_json::to_value(named) else {
-        return true;
-    };
-    fn names(value: &serde_json::Value, named: &serde_json::Value) -> bool {
-        match value {
-            serde_json::Value::Object(object) => {
-                value == named || object.values().any(|v| names(v, named))
-            }
-            serde_json::Value::Array(items) => items.iter().any(|v| names(v, named)),
-            _ => false,
-        }
-    }
-    fn moves(value: &serde_json::Value, named: &serde_json::Value) -> bool {
-        match value {
-            serde_json::Value::Object(object) => {
-                (matches!(
-                    object.get("verb").and_then(|v| v.as_str()),
-                    Some("move" | "counter" | "destroy" | "sacrifice")
-                ) && names(value, named))
-                    || object.values().any(|v| moves(v, named))
-            }
-            serde_json::Value::Array(items) => items.iter().any(|v| moves(v, named)),
-            _ => false,
-        }
-    }
-    cx.program
-        .instructions
-        .get(cx.floor.instructions..)
-        .unwrap_or_default()
-        .iter()
-        .any(|instruction| {
-            serde_json::to_value(instruction).is_ok_and(|value| moves(&value, &named))
-        })
+    kir::references_moved_object(
+        cx.program
+            .instructions
+            .get(cx.floor.instructions..)
+            .unwrap_or_default(),
+        *named,
+    )
 }
 
 /// `acting`: the step acts on the pronoun's object as a permanent.

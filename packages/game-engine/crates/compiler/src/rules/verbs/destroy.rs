@@ -56,18 +56,8 @@ fn destroy_set(what: &ast::ObjectRef, context: Context) -> Result<SetExpr, Failu
         ast::ObjectRef::Each(set) => &set.filter,
         _ => return lower_board_set(what, context),
     };
-    if context != Context::Activated || filter.controller_matches.is_none() {
-        return lower_board_set(what, context);
-    }
-    use serde_json::json;
-    let source_history: ast::PlayerFilter = typed(
-        &json!({"damageHistory":{
-            "role":"recipient","window":{"during":"this-turn"},"damage":"combat",
-            "source":{"ref":"this","noun":"creature"}
-        }}),
-        "controllerMatches",
-    )?;
-    if filter.controller_matches.as_deref() != Some(&source_history) {
+    if context != Context::Activated || !source_combat_damage(filter.controller_matches.as_deref())
+    {
         return lower_board_set(what, context);
     }
     if filter.zone.is_some() {
@@ -85,4 +75,42 @@ fn destroy_set(what: &ast::ObjectRef, context: Context) -> Result<SetExpr, Failu
     };
     filter.0.push(Atom::ControllerTookSourceCombatDamage {});
     Ok(SetExpr::Matching { zone, filter })
+}
+
+fn source_combat_damage(filter: Option<&ast::PlayerFilter>) -> bool {
+    let Some(ast::PlayerFilter {
+        all_of: None,
+        damage_history: Some(history),
+        hand_size: None,
+        life_total: None,
+        counter_constraints: None,
+        controls: None,
+        life_change: None,
+        chose_option: None,
+        cast_history: None,
+        attack_history: None,
+        other_than: None,
+        other: None,
+        attacking_player: None,
+        preceding_action: None,
+        event_results: None,
+        friend_or_foe: None,
+        searched: None,
+        voted_for: None,
+    }) = filter
+    else {
+        return false;
+    };
+    let ast::PlayerFilterDamageHistory {
+        damage,
+        window,
+        role,
+        source,
+    } = history.as_ref();
+    *damage == Some(ast::PlayerFilterDamageHistoryDamage::Combat)
+        && *role == ast::LitRecipient::Recipient
+        && matches!(&**window, ast::PlayerFilterDamageHistoryWindow::During(during)
+            if during.during == ast::PlayerFilterDamageHistoryWindowDuringDuring::ThisTurn)
+        && matches!(source.as_deref(), Some(ast::ObjectRef::This(source))
+            if source.noun == "creature")
 }

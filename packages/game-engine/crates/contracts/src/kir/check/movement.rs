@@ -1,0 +1,126 @@
+//! Structural reference reads used by the compiler's antecedent proof.
+//! Only operands of verbs that move the object between zones count (CR 400.7).
+
+use super::*;
+
+/// An exact reference anywhere in the action's operands is enough to
+/// make a later pronoun unsafe (CR 608.2c, 701.6a, 701.8a, 701.21a).
+pub(super) fn names(verb: &Verb, named: Ref) -> bool {
+    match verb {
+        Verb::Move { what, to } => {
+            set_names(what, named)
+                || matches!(to, Destination::Battlefield { controller, .. }
+                    if player_names(controller, named))
+        }
+        Verb::Destroy { what, .. } => set_names(what, named),
+        Verb::Counter { what } => *what == named,
+        Verb::Sacrifice {
+            player,
+            count,
+            filter,
+            ..
+        } => player_names(player, named) || amount_names(count, named) || pred_names(filter, named),
+        _ => false,
+    }
+}
+
+fn player_names(player: &PlayerExpr, named: Ref) -> bool {
+    match player {
+        PlayerExpr::Is { who }
+        | PlayerExpr::ControllerOf { object: who }
+        | PlayerExpr::OwnerOf { object: who } => *who == named,
+        PlayerExpr::EachOpponent | PlayerExpr::EachPlayer => false,
+    }
+}
+
+fn zone_names(zone: &ZoneExpr, named: Ref) -> bool {
+    match zone {
+        ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of } | ZoneExpr::Library { of } => {
+            player_names(of, named)
+        }
+        ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Exile | ZoneExpr::Stack => false,
+    }
+}
+
+fn set_names(set: &SetExpr, named: Ref) -> bool {
+    match set {
+        SetExpr::One { object } | SetExpr::Pool { pool: object } => *object == named,
+        SetExpr::Matching { zone, filter } => zone_names(zone, named) || pred_names(filter, named),
+        SetExpr::Revealed { filter, .. } => pred_names(filter, named),
+        SetExpr::Result {
+            filter,
+            destination,
+            ..
+        } => {
+            pred_names(filter, named)
+                || destination
+                    .as_ref()
+                    .is_some_and(|zone| zone_names(zone, named))
+        }
+        // The compact indices carry no explicit Ref operand.
+        SetExpr::Targets { .. } | SetExpr::LiveResult { .. } => false,
+    }
+}
+
+fn pred_names(pred: &Pred, named: Ref) -> bool {
+    pred.0.iter().any(|atom| match atom {
+        Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
+            player_names(player, named)
+        }
+        Atom::Power { value, .. }
+        | Atom::Toughness { value, .. }
+        | Atom::ManaValue { value, .. } => amount_names(value, named),
+        Atom::Is { object } | Atom::IsNot { object } => *object == named,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(|pred| pred_names(pred, named)),
+        Atom::Type { .. }
+        | Atom::NotType { .. }
+        | Atom::AnyType { .. }
+        | Atom::Subtype { .. }
+        | Atom::NotSubtype { .. }
+        | Atom::Legendary
+        | Atom::NotLegendary
+        | Atom::Basic
+        | Atom::NotBasic
+        | Atom::Color { .. }
+        | Atom::NotColor { .. }
+        | Atom::SourceChosenColor {}
+        | Atom::SourceChosenCreatureType {}
+        | Atom::ControllerTookSourceCombatDamage {}
+        | Atom::Tapped
+        | Atom::Untapped
+        | Atom::Attacking
+        | Atom::Blocking
+        | Atom::Token
+        | Atom::NotToken
+        | Atom::Keyword { .. }
+        | Atom::NotKeyword { .. }
+        | Atom::Counters { .. } => false,
+    })
+}
+
+fn amount_names(amount: &Amount, named: Ref) -> bool {
+    match amount {
+        Amount::Var { of }
+        | Amount::StatOf { object: of, .. }
+        | Amount::CountersOn { object: of, .. }
+        | Amount::BlockersOf { object: of, .. } => *of == named,
+        Amount::Count { set }
+        | Amount::CountChosenCreatureType { set, .. }
+        | Amount::Greatest { set, .. }
+        | Amount::Distinct { set, .. }
+        | Amount::Total { set, .. } => set_names(set, named),
+        Amount::Times { of, .. } | Amount::Half { of, .. } => amount_names(of, named),
+        Amount::Sum { terms } => terms.iter().any(|term| amount_names(term, named)),
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => amount_names(minuend, named) || amount_names(subtrahend, named),
+        Amount::Devotion { player, .. }
+        | Amount::LifeOf { player }
+        | Amount::OtherCastsManaValue { caster: player } => player_names(player, named),
+        Amount::UpkeepsInControl { object, player } => {
+            *object == named || player_names(player, named)
+        }
+        Amount::Fixed { .. } | Amount::OpponentsAttacked {} => false,
+    }
+}

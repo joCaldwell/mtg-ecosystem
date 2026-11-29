@@ -30,12 +30,11 @@ pub(super) fn lower(
     }
     let player = pilot_player(cx, who)?;
     let random = *random == Some(true);
-    let card_filter = typed::<ast::ObjectFilter>(&serde_json::json!({"cls": "card"}), "object")?;
     let amount = match what.as_ref() {
         ast::CostDiscardWhat::Hand => None,
         ast::CostDiscardWhat::ObjectRef(object) => match object.as_ref() {
             ast::ObjectRef::Filter(cards)
-                if *cards.filter == card_filter
+                if card_result::bare_card_filter(&cards.filter)
                     && cards.up_to.is_none()
                     && cards.group_constraints.is_none()
                     && cards.random.is_none() =>
@@ -46,11 +45,19 @@ pub(super) fn lower(
                 })
             }
             ast::ObjectRef::All(cards) if matches!(who.as_ref(), ast::PlayerRef::You(_)) => {
-                let hand = typed::<ast::ObjectFilter>(
-                    &serde_json::json!({"cls": "card", "zone": {"zone": "hand", "owner": "your"}}),
-                    "object",
-                )?;
-                if *cards.filter != hand {
+                let filter = &cards.filter;
+                if filter.cls != Some(ast::ObjectFilterCls::Card)
+                    || present_fields(filter) != ["cls", "zone"]
+                    || !matches!(
+                        filter.zone.as_deref(),
+                        Some(ast::ZoneRef {
+                            zone: ast::Zone::Hand,
+                            owner: Some(owner),
+                            position: None,
+                            depth: None,
+                        }) if **owner == ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your
+                    )
+                {
                     return Err(step("discard", "whole_hand_filter"));
                 }
                 None

@@ -139,6 +139,49 @@ fn grouped_trigger_proof_reads_event_subjects_in_nested_programs() {
 }
 
 #[test]
+fn antecedent_movement_scan_checks_explicit_references_in_nested_verbs() {
+    use crate::{Instruction, SpellProgram, SpellTiming};
+
+    let reference = Ref::Target { slot: 0 };
+    let moves = Verb::Move {
+        what: SetExpr::target(1),
+        to: Destination::Battlefield {
+            controller: PlayerExpr::OwnerOf { object: reference },
+            tapped: false,
+        },
+    };
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program.instructions.push(Instruction::act(moves, 0));
+    let nested = Instruction::Kernel {
+        node: Node::Delayed {
+            event: DelayedEvent::NextEndStep,
+            capture_from: None,
+            program: Box::new(program),
+        },
+        source_block: 0,
+    };
+    assert!(references_moved_object(&[nested], reference));
+
+    let only_implicit_slot = Instruction::act(
+        Verb::Destroy {
+            what: SetExpr::Targets { slots: vec![0] },
+            regeneration_forbidden: false,
+        },
+        0,
+    );
+    let non_movement = Instruction::act(
+        Verb::Tap {
+            what: SetExpr::target(0),
+        },
+        0,
+    );
+    assert!(!references_moved_object(
+        &[only_implicit_slot, non_movement],
+        reference
+    ));
+}
+
+#[test]
 fn event_players_exist_only_for_events_that_supply_the_role() {
     let caster = gain(PlayerExpr::event(EventPlayerRole::Caster), Amount::fixed(1));
     let cast = TriggerCondition::on(EventPattern::Cast {
