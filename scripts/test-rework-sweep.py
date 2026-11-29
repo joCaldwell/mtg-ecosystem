@@ -248,6 +248,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_sentence_carrier_sites',
                                             'compiler_block_header_sites',
                                             'compiler_raw_static_carrier_sites',
+                                            'compiler_serialized_field_admission_sites',
                                             'compiler_raw_account_resolution_sites', 'compiler_raw_printed_clause_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
@@ -706,6 +707,25 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(guardrails(self.out)['compiler_raw_static_carrier_sites'], {
             'count': 3,
             'sites': ['compiler/src/compose.rs:1'] + ['compiler/src/rules/statics.rs:1'] * 2,
+        })
+
+    def test_serialized_field_admission_guardrail_counts_live_legacy_uses(self):
+        self.write_guardrail_sources(self.out)
+        src = self.out / 'compiler/src'
+        (src / 'ingest').mkdir(parents=True, exist_ok=True)
+        (src / 'ingest/mirror.rs').write_text(
+            'impl StepRead for ast::Effect {\n'
+            '    fn unread(&self, read: &[&str]) { unread_key(archived(self), "effect", read); }\n'
+            '}\n'
+            '// TriggerRead::unread\n')
+        (src / 'compose.rs').write_text(
+            'fn f(step: &ast::Effect) { step.unread(&[]); step.first_unread_field(&[]); }\n'
+            'fn unread(cost: &ast::Cost) { }\n'
+            '#[cfg(test)]\nmod tests { fn archived() {} }\n')
+        self.assertEqual(guardrails(self.out)['compiler_serialized_field_admission_sites'], {
+            'count': 5,
+            'sites': ['compiler/src/compose.rs:1', 'compiler/src/ingest/mirror.rs:1']
+                     + ['compiler/src/ingest/mirror.rs:2'] * 3,
         })
 
     def test_raw_control_peel_guardrail_counts_field_accesses_and_counted_hooks(self):
