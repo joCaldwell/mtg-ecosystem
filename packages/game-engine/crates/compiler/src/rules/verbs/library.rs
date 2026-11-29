@@ -46,7 +46,7 @@ pub(super) fn look(
 
 /// CR 401.2, 608.2c, 701.20e: one private look at your library's
 /// fixed-size prefix, followed immediately by returning that exact pool
-/// to the top in any order. R4 binds "them" to this look.
+/// to the top in any order. "Them" refers to this look.
 pub(super) fn reorder_top(
     cx: &mut StepCx<'_>,
     steps: &[ast::Effect],
