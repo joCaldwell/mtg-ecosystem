@@ -368,7 +368,7 @@ fn a_quoted_abilitys_this_does_not_name_the_source() {
         }}],
         "duration": {"duration": "end-of-turn"},
     });
-    let facts = |value| crate::ingest::step_facts(&serde_json::from_value(value).unwrap());
+    let facts = |value| crate::step_shape::step_facts(&serde_json::from_value(value).unwrap());
     let (reads_x, introduced) = facts(quoted.clone());
     assert!(!reads_x);
     assert!(introduced.object_target);

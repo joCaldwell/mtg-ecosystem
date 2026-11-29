@@ -161,6 +161,7 @@ const liveGuards: CheckPhase[] = [
   // The compiler's typed archive AST is generated from the parser's TypeScript.
   { label: "generated-ast-guard", command: "node", args: ["scripts/generate-rust-ast.ts", "--check"] },
   { label: "generated-step-visitor-guard", command: "node", args: ["scripts/generate-rust-step-visitor.ts", "--check"] },
+  { label: "generated-field-inventory-guard", command: "node", args: ["scripts/generate-rust-field-inventory.ts", "--check"] },
 ];
 // Runs under the target lock this driver holds, so it may evict an over-budget target.
 export const cachePreflight: CheckPhase = { label: "cache-preflight", command: "python3", args: ["-B", "scripts/engine-cache.py", "check"], lock: true };

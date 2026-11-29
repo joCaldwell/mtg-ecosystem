@@ -33,7 +33,10 @@ pub(crate) mod controller_library {
         let [effect] = steps.as_slice() else {
             return Ok(None);
         };
-        let Some(ast::EffectDamage {
+        let ast::Effect::Damage(damage) = effect else {
+            return Ok(None);
+        };
+        let ast::EffectDamage {
             optional: None,
             decided_by: None,
             starting_with: None,
@@ -46,7 +49,7 @@ pub(crate) mod controller_library {
             unpreventable: None,
             excess_to: None,
             ..
-        }) = effect.damage()
+        } = damage.as_ref()
         else {
             return Ok(None);
         };
@@ -123,7 +126,7 @@ pub(crate) mod source_dies_nonland_destroy {
             && bindings.as_ref().is_none_or(Vec::is_empty)
             && matches!(steps.as_slice(),
             [destroy @ ast::Effect::Destroy(destroyed)]
-                if destroy.unread(&["what", "regenerationForbidden"]).is_none()
+                if destroy.first_unread_field(&["what", "regenerationForbidden"]).is_none()
                     && destroyed.regeneration_forbidden.is_some()
                     && selects_nonland_permanents(&destroyed.what))
         {
