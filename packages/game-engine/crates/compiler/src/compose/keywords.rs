@@ -9,29 +9,33 @@ use super::*;
 
 /// CR 702.41, 601.2f: each printed instance contributes its own generic
 /// reduction using the existing stack-static cost lock.
-pub(super) fn affinity(keyword: &SourceKeyword, text: &str) -> Result<StaticAbility, Failure> {
+pub(super) fn affinity(
+    keyword: &ast::KeywordInstance,
+    text: &str,
+) -> Result<StaticAbility, Failure> {
     use kir::{
         Amount, Atom, PlayerExpr, Pred, Scope, SetExpr, SpellCostChange, StaticRule, ZoneExpr,
     };
-    use serde_json::json;
 
     let quality = text
         .strip_prefix("Affinity for ")
         .ok_or_else(|| unsupported("keyword", "keyword:affinity:parameters"))?;
     let reject = || unsupported("keyword", format!("keyword:affinity:parameters:{quality}"));
-    let filter = keyword.filter.as_ref().ok_or_else(reject)?;
+    let filter = keyword.filter.as_deref().ok_or_else(reject)?;
+    let types = |kinds: &[&str]| only(filter, "types", &filter.types, kinds);
+    let union = permanent_union(filter);
     let atoms = match quality {
-        "artifacts" if *filter == json!({"types":["artifact"]}) => {
+        "artifacts" if types(&["artifact"]) => {
             vec![Atom::Type {
                 kind: CardKind::Artifact,
             }]
         }
-        "creatures" if *filter == json!({"types":["creature"]}) => {
+        "creatures" if types(&["creature"]) => {
             vec![Atom::Type {
                 kind: CardKind::Creature,
             }]
         }
-        "artifact creatures" if *filter == json!({"types":["artifact","creature"]}) => {
+        "artifact creatures" if types(&["artifact", "creature"]) => {
             vec![
                 Atom::Type {
                     kind: CardKind::Artifact,
@@ -41,17 +45,22 @@ pub(super) fn affinity(keyword: &SourceKeyword, text: &str) -> Result<StaticAbil
                 },
             ]
         }
-        "enchantments" if *filter == json!({"types":["enchantment"]}) => {
+        "enchantments" if types(&["enchantment"]) => {
             vec![Atom::Type {
                 kind: CardKind::Enchantment,
             }]
         }
-        "tokens" if *filter == json!({"cls":"token"}) => vec![Atom::Token],
+        "tokens"
+            if present_fields(filter) == ["cls"]
+                && filter.cls == Some(ast::ObjectFilterCls::Token) =>
+        {
+            vec![Atom::Token]
+        }
         "historic permanents"
-            if *filter
-                == json!({"cls":"permanent","allOf":[{"anyOf":[
-                    {"supertypes":["legendary"]},{"types":["artifact"]},{"subtypes":["Saga"]}
-                ]}]}) =>
+            if matches!(union, Some([legendary, artifact, saga])
+                if only(legendary, "supertypes", &legendary.supertypes, &["legendary"])
+                    && only(artifact, "types", &artifact.types, &["artifact"])
+                    && only(saga, "subtypes", &saga.subtypes, &["Saga"])) =>
         {
             vec![Atom::AnyOf {
                 alternatives: vec![
@@ -66,14 +75,16 @@ pub(super) fn affinity(keyword: &SourceKeyword, text: &str) -> Result<StaticAbil
             }]
         }
         "outlaws"
-            if *filter
-                == json!({"cls":"permanent","allOf":[{"anyOf":[
-                    {"subtypes":["Assassin"]},{"subtypes":["Mercenary"]},{"subtypes":["Pirate"]},
-                    {"subtypes":["Rogue"]},{"subtypes":["Warlock"]}
-                ]}]}) =>
+            if union.is_some_and(|union| {
+                union.len() == OUTLAWS.len()
+                    && union
+                        .iter()
+                        .zip(OUTLAWS)
+                        .all(|(f, subtype)| only(f, "subtypes", &f.subtypes, &[subtype]))
+            }) =>
         {
             vec![Atom::AnyOf {
-                alternatives: ["Assassin", "Mercenary", "Pirate", "Rogue", "Warlock"]
+                alternatives: OUTLAWS
                     .into_iter()
                     .map(|subtype| {
                         Pred(vec![Atom::Subtype {
@@ -101,7 +112,7 @@ pub(super) fn affinity(keyword: &SourceKeyword, text: &str) -> Result<StaticAbil
                     .filter(|s| kir::is_creature_subtype(s))
                     .ok_or_else(reject)?,
             };
-            if *filter != json!({"subtypes":[subtype]}) {
+            if !only(filter, "subtypes", &filter.subtypes, &[subtype]) {
                 return Err(reject());
             }
             vec![Atom::Subtype {
@@ -136,6 +147,37 @@ pub(super) fn affinity(keyword: &SourceKeyword, text: &str) -> Result<StaticAbil
             condition: None,
         },
     })
+}
+
+/// The outlaw creature types of "affinity for outlaws", in printed order.
+const OUTLAWS: [&str; 5] = ["Assassin", "Mercenary", "Pirate", "Rogue", "Warlock"];
+
+/// Whether `filter` prints only the string list `name`, exactly `values`
+/// (`{"types": ["artifact"]}`).
+fn only(
+    filter: &ast::ObjectFilter,
+    name: &str,
+    list: &Option<Vec<String>>,
+    values: &[&str],
+) -> bool {
+    present_fields(filter) == [name] && strings(list) == values
+}
+
+/// "[quality] permanents": a permanent class over one union of
+/// alternatives, which are returned in printed order.
+fn permanent_union(filter: &ast::ObjectFilter) -> Option<&[ast::ObjectFilter]> {
+    if present_fields(filter) != ["all_of", "cls"]
+        || filter.cls != Some(ast::ObjectFilterCls::Permanent)
+    {
+        return None;
+    }
+    let [union] = filter.all_of.as_deref()? else {
+        return None;
+    };
+    if present_fields(union) != ["any_of"] {
+        return None;
+    }
+    union.any_of.as_deref()
 }
 
 const TABLE: &[(&str, KeywordAbility)] = &[
@@ -173,48 +215,192 @@ const LANDWALK: &[(&str, KeywordAbility)] = &[
     ("Forest", KeywordAbility::Forestwalk),
 ];
 
-fn landwalk(kind: CardKind, keyword: &SourceKeyword) -> Result<KeywordAbility, Failure> {
+fn landwalk(kind: CardKind, keyword: &ast::KeywordInstance) -> Result<KeywordAbility, Failure> {
     let reject = || unsupported("keyword", "keyword:landwalk:quality");
-    if kind != CardKind::Creature || keyword.cost.is_some() || keyword.protection_from.is_some() {
+    if kind != CardKind::Creature || keyword.cost.is_some() || keyword.from.is_some() {
         return Err(reject());
     }
-    let filter = keyword.filter.as_ref().ok_or_else(reject)?;
+    let filter = keyword.filter.as_deref().ok_or_else(reject)?;
     basic_landwalk(filter).ok_or_else(reject)
 }
 
-pub(crate) fn basic_landwalk(filter: &serde_json::Value) -> Option<KeywordAbility> {
-    let object = filter.as_object()?;
-    if object.len() != 2 || object.get("types") != Some(&serde_json::json!(["land"])) {
+/// CR 702.14a: a land with one basic land subtype, `{"types": ["land"],
+/// "subtypes": [subtype]}`.
+pub(crate) fn basic_landwalk(filter: &ast::ObjectFilter) -> Option<KeywordAbility> {
+    if present_fields(filter) != ["types", "subtypes"] || strings(&filter.types) != ["land"] {
         return None;
     }
-    let [subtype] = object
-        .get("subtypes")
-        .and_then(|s| s.as_array())
-        .map(Vec::as_slice)?
-    else {
+    let [subtype] = strings(&filter.subtypes) else {
         return None;
     };
-    let subtype = subtype.as_str()?;
     LANDWALK
         .iter()
-        .find(|(name, _)| *name == subtype)
+        .find(|(name, _)| *name == subtype.as_str())
         .map(|(_, ability)| *ability)
 }
 
-/// The bare printed changeling keyword (CR 702.73a).
-pub(super) fn changeling() -> SourceKeyword {
-    SourceKeyword {
-        keyword: "changeling".into(),
-        cost: None,
-        filter: None,
-        protection_from: None,
-        amount: None,
+/// Keywords a printed keyword block may name besides the
+/// [`KeywordAbility`] names; any other keyword rejects by name.
+const NAMED: &[&str] = &[
+    "bestow",
+    "equip",
+    "enchant",
+    "cascade",
+    "kicker",
+    "buyback",
+    "evoke",
+    "echo",
+    "unearth",
+    "encore",
+    "retrace",
+    "dash",
+    "escape",
+    "affinity",
+    "delve",
+    "convoke",
+    "improvise",
+    "cycling",
+    "typecycling",
+    "flashback",
+    "morph",
+    "megamorph",
+    "protection",
+    "changeling",
+    "landwalk",
+    "prowess",
+    "crew",
+    "bushido",
+    "afterlife",
+    "soulshift",
+    "exalted",
+    "myriad",
+    "dethrone",
+    "training",
+    "afflict",
+    "rampage",
+    "melee",
+    "battle cry",
+    "flanking",
+    "annihilator",
+    "mentor",
+];
+
+/// The parameters one keyword instance prints, by archived field name in
+/// archived (sorted) order. Exhaustive over `ast::KeywordInstance`.
+fn parameters(keyword: &ast::KeywordInstance) -> Vec<&'static str> {
+    let ast::KeywordInstance {
+        keyword: _,
+        cost,
+        cost_modifications,
+        restriction,
+        amount,
+        bindings,
+        variable_constraints,
+        from,
+        filter,
+        materials,
+        companion,
+        paired_with,
+        enchant_player,
+        prototype,
+        additional_costs,
+        gift,
+    } = keyword;
+    [
+        ("additionalCosts", additional_costs.is_some()),
+        ("amount", amount.is_some()),
+        ("bindings", bindings.is_some()),
+        ("companion", companion.is_some()),
+        ("cost", cost.is_some()),
+        ("costModifications", cost_modifications.is_some()),
+        ("enchantPlayer", enchant_player.is_some()),
+        ("filter", filter.is_some()),
+        ("from", from.is_some()),
+        ("gift", gift.is_some()),
+        ("materials", materials.is_some()),
+        ("pairedWith", paired_with.is_some()),
+        ("prototype", prototype.is_some()),
+        ("restriction", restriction.is_some()),
+        ("variableConstraints", variable_constraints.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(name, present)| present.then_some(name))
+    .collect()
+}
+
+/// A keyword instance with no parameters, such as the bare printed
+/// changeling (CR 702.73a).
+pub(super) fn bare(keyword: &ast::KeywordInstance) -> bool {
+    parameters(keyword).is_empty()
+}
+
+/// Admits one non-ward instance of a printed keyword block: a known name
+/// ("first-strike" read as "first strike"), exactly the parameters its row
+/// reads, a fixed positive N and color qualities only. Anything else rejects
+/// by name before any row reads the block.
+pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
+    let gap = |reason: String| unsupported("keyword", reason);
+    match keyword.keyword.as_str() {
+        "first-strike" => keyword.keyword = "first strike".into(),
+        "double-strike" => keyword.keyword = "double strike".into(),
+        _ => {}
+    }
+    let name = keyword.keyword.as_str();
+    if !NAMED.contains(&name)
+        && KeywordAbility::deserialize(
+            serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name),
+        )
+        .is_err()
+    {
+        return Err(gap(format!("keyword:{name}")));
+    }
+    let allowed: &[&str] = match name {
+        "bestow" | "equip" | "kicker" | "buyback" | "evoke" | "echo" | "unearth" | "encore"
+        | "dash" | "escape" | "cycling" | "flashback" | "morph" | "megamorph" => &["cost"],
+        "enchant" | "affinity" | "landwalk" => &["filter"],
+        "typecycling" => &["cost", "filter"],
+        "protection" => &["from"],
+        "crew" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage" | "annihilator" => {
+            &["amount"]
+        }
+        _ => &[],
+    };
+    let present = parameters(keyword);
+    if let Some(field) = present.iter().find(|field| !allowed.contains(field)) {
+        return Err(gap(format!("keyword:{name}:field:{field}")));
+    }
+    if present.len() != allowed.len() {
+        return Err(gap(format!("keyword:{name}:field:missing_parameter")));
+    }
+    // A fixed positive N; "X" and other amounts reject by name.
+    if keyword.amount.is_some() && amount(keyword).is_none() {
+        return Err(gap(format!("keyword:{name}:amount")));
+    }
+    if keyword.from.as_deref().is_some_and(|from| {
+        from.iter().any(|scope| {
+            !matches!(
+                scope,
+                ast::ProtectionScope::Color(_) | ast::ProtectionScope::AllColors(_)
+            )
+        })
+    }) {
+        return Err(gap("keyword:protection:quality".into()));
+    }
+    Ok(())
+}
+
+/// The printed fixed positive N of a parameterized keyword ("Bushido 2",
+/// CR 702.45a).
+fn amount(keyword: &ast::KeywordInstance) -> Option<u32> {
+    match keyword.amount.as_deref()? {
+        ast::KeywordInstanceAmount::Number(n) => u32::try_from(*n).ok().filter(|n| *n >= 1),
+        ast::KeywordInstanceAmount::X => None,
     }
 }
 
 pub(super) fn lower(
     kind: CardKind,
-    keywords: &[SourceKeyword],
+    keywords: &[ast::KeywordInstance],
     text: &str,
 ) -> Result<Vec<KeywordAbility>, Failure> {
     lower_with_protection_text(kind, keywords, Some(text))
@@ -224,14 +410,14 @@ pub(super) fn lower(
 /// line; `triggered_printed` validates the entire line's token spelling.
 pub(super) fn lower_triggered_companion(
     kind: CardKind,
-    keywords: &[SourceKeyword],
+    keywords: &[ast::KeywordInstance],
 ) -> Result<Vec<KeywordAbility>, Failure> {
     lower_with_protection_text(kind, keywords, None)
 }
 
 fn lower_with_protection_text(
     kind: CardKind,
-    keywords: &[SourceKeyword],
+    keywords: &[ast::KeywordInstance],
     protection_text: Option<&str>,
 ) -> Result<Vec<KeywordAbility>, Failure> {
     if keywords.is_empty() {
@@ -249,7 +435,7 @@ fn lower_with_protection_text(
                 format!("keyword:{}:parameters", keyword.keyword),
             ));
         }
-        if let Some(from) = &keyword.protection_from {
+        if let Some(from) = &keyword.from {
             if keyword.keyword != "protection" {
                 return Err(unsupported(
                     "keyword",
@@ -271,25 +457,35 @@ fn lower_with_protection_text(
     Ok(lowered)
 }
 
+/// The printed colors of a protection list, when it names only colors.
+fn protection_colors(from: &[ast::ProtectionScope]) -> Option<Vec<&'static str>> {
+    from.iter()
+        .map(|scope| match scope {
+            ast::ProtectionScope::Color(scope) => Some(scope.color.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
 // CR 702.16a,g,h: each printed color is an independent protection ability.
 fn fixed_color_protection(
     kind: CardKind,
-    from: &[SourceProtectionQuality],
+    from: &[ast::ProtectionScope],
     text: Option<&str>,
 ) -> Result<Vec<KeywordAbility>, Failure> {
-    use SourceProtectionQuality::{AllColors, Color};
     use mtg_contracts::fixed_color_protection::{KEYWORDS, keyword_for_name};
     let gap = |detail| unsupported("keyword", format!("keyword:protection:{detail}"));
     if kind != CardKind::Creature {
         return Err(gap("source"));
     }
-    let (phrase, abilities) = match from {
-        [AllColors {}] => ("each color".to_owned(), KEYWORDS.to_vec()),
-        [Color { color }] => (
-            color.clone(),
+    let colors = protection_colors(from);
+    let (phrase, abilities) = match (from, colors.as_deref()) {
+        ([ast::ProtectionScope::AllColors(_)], _) => ("each color".to_owned(), KEYWORDS.to_vec()),
+        (_, Some([color])) => (
+            (*color).to_owned(),
             vec![keyword_for_name(color).ok_or_else(|| gap("color"))?],
         ),
-        [Color { color }, Color { color: other }] if color != other => (
+        (_, Some([color, other])) if color != other => (
             format!("{color} and from {other}"),
             vec![
                 keyword_for_name(color).ok_or_else(|| gap("color"))?,
@@ -398,12 +594,11 @@ fn target(domain: TargetDomain, filter: Option<PermanentFilter>) -> TargetSpec {
 /// until cleanup. CR 301.7b supplies printed stats independently in layer 7.
 pub(super) fn crew(
     card: &Card<'_>,
-    keyword: &SourceKeyword,
+    keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
-    let amount = keyword
-        .amount
+    let amount = amount(keyword)
         .filter(|n| *n > 0 && text == format!("Crew {n}"))
         .filter(|_| card.kind == CardKind::Artifact && card.subtypes == ["Vehicle"])
         .ok_or_else(|| unsupported("keyword", "keyword:crew:parameters"))?;
@@ -448,7 +643,7 @@ pub(super) fn crew(
 // CR 702.6a: the implicit target and timing belong to the equip activation.
 pub(super) fn equip(
     card: &Card<'_>,
-    keyword: &SourceKeyword,
+    keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
@@ -502,7 +697,11 @@ fn printed_mana(symbols: &[String]) -> String {
 /// A keyword's single fixed mana cost, printed exactly as `"{Name} {cost}"`
 /// (CR 702.29a, 702.33a, 702.34a). Hybrid, X, Phyrexian and nonmana costs
 /// reject under `keyword:{name}:cost`.
-fn keyword_mana(keyword: &SourceKeyword, name: &str, text: &str) -> Result<ManaCost, Failure> {
+fn keyword_mana(
+    keyword: &ast::KeywordInstance,
+    name: &str,
+    text: &str,
+) -> Result<ManaCost, Failure> {
     let costs = keyword.cost.as_deref().unwrap_or_default();
     let reject = || unsupported("keyword", format!("keyword:{}:cost", keyword.keyword));
     let [ast::Cost::Mana(mana)] = costs else {
@@ -535,7 +734,7 @@ fn keyword_mana(keyword: &SourceKeyword, name: &str, text: &str) -> Result<ManaC
 /// card." It functions only while the card is in its owner's hand
 /// (CR 113.6, 602.2a) and is activated at instant speed.
 pub(super) fn cycling(
-    keyword: &SourceKeyword,
+    keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
@@ -563,16 +762,18 @@ pub(super) fn cycling(
 /// CR 702.29e-f: typecycling uses the same hand cost as cycling. A
 /// successful search reveals the card, then the library is always shuffled.
 pub(super) fn typecycling(
-    keyword: &SourceKeyword,
+    keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
     use kir::{Amount, Atom, Destination, Pred, SearchSpec, Verb};
-    use serde_json::json;
     let reject = || unsupported("keyword", "keyword:typecycling:filter");
-    let filter = keyword.filter.as_ref().ok_or_else(reject)?;
-    let basic = json!({"types":["land"],"supertypes":["basic"]});
-    let (name, atoms) = if *filter == basic {
+    let filter = keyword.filter.as_deref().ok_or_else(reject)?;
+    // "Basic landcycling": `{"types": ["land"], "supertypes": ["basic"]}`.
+    let basic = present_fields(filter) == ["types", "supertypes"]
+        && strings(&filter.types) == ["land"]
+        && strings(&filter.supertypes) == ["basic"];
+    let (name, atoms) = if basic {
         (
             "Basic landcycling".into(),
             vec![
@@ -587,7 +788,7 @@ pub(super) fn typecycling(
             "Plains", "Island", "Swamp", "Mountain", "Forest", "Halfling", "Sliver", "Wizard",
         ]
         .into_iter()
-        .find(|subtype| *filter == json!({"subtypes":[subtype]}))
+        .find(|subtype| only(filter, "subtypes", &filter.subtypes, &[subtype]))
         .ok_or_else(reject)?;
         (
             format!("{subtype}cycling"),
@@ -633,7 +834,7 @@ pub(super) fn typecycling(
 /// CR 702.74a: "Evoke [cost]" is an alternative cost of this permanent
 /// spell; its sacrifice trigger is [`TriggeredAbility::evoke_sacrifice`].
 pub(super) fn evoke(
-    keyword: &SourceKeyword,
+    keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<OptionalAdditionalManaCost, Failure> {
@@ -648,7 +849,7 @@ pub(super) fn evoke(
 /// CR 702.109a: "Dash [cost]" is an alternative cost of this creature
 /// spell; its haste and end-step return follow from paying it.
 pub(super) fn dash(
-    keyword: &SourceKeyword,
+    keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<OptionalAdditionalManaCost, Failure> {
@@ -670,7 +871,7 @@ pub(super) fn dash(
 /// CR 702.30a: "Echo [cost]" is the upkeep trigger
 /// [`TriggeredAbility::echo`] paying one fixed mana cost.
 pub(super) fn echo(
-    keyword: &SourceKeyword,
+    keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<TriggeredAbility, Failure> {
@@ -683,7 +884,7 @@ pub(super) fn echo(
 /// CR 702.84a: "Unearth [cost]" is the graveyard ability
 /// [`ActivatedAbility::unearth`] paying one fixed mana cost.
 pub(super) fn unearth(
-    keyword: &SourceKeyword,
+    keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
@@ -695,7 +896,7 @@ pub(super) fn unearth(
 
 /// CR 702.138a: "Escape—[mana], Exile [N] other cards from your
 /// graveyard.", printed exactly; other escape costs reject.
-pub(super) fn escape(keyword: &SourceKeyword, text: &str) -> Result<EscapeCost, Failure> {
+pub(super) fn escape(keyword: &ast::KeywordInstance, text: &str) -> Result<EscapeCost, Failure> {
     let reject = || unsupported("keyword", "keyword:escape:cost");
     let [ast::Cost::Mana(mana), ast::Cost::Exile(exile)] =
         keyword.cost.as_deref().unwrap_or_default()
@@ -748,14 +949,17 @@ pub(super) fn escape(keyword: &SourceKeyword, text: &str) -> Result<EscapeCost, 
 }
 
 /// CR 702.34a: "Flashback [cost]" with one fixed mana cost.
-pub(super) fn flashback(keyword: &SourceKeyword, text: &str) -> Result<ManaCost, Failure> {
+pub(super) fn flashback(keyword: &ast::KeywordInstance, text: &str) -> Result<ManaCost, Failure> {
     keyword_mana(keyword, "Flashback", text)
 }
 
 /// CR 702.37a-b: "Morph [cost]" or "Megamorph [cost]" with one fixed mana
 /// cost. Nonmana morph costs (reveal, discard, life, return, sacrifice)
 /// reject under `keyword:{name}:cost`.
-pub(super) fn face_down(keyword: &SourceKeyword, text: &str) -> Result<FaceDownCast, Failure> {
+pub(super) fn face_down(
+    keyword: &ast::KeywordInstance,
+    text: &str,
+) -> Result<FaceDownCast, Failure> {
     let (kind, name) = match keyword.keyword.as_str() {
         "morph" => (FaceDownKind::Morph, "Morph"),
         "megamorph" => (FaceDownKind::Megamorph, "Megamorph"),
@@ -773,7 +977,7 @@ pub(super) const KICKER: &str = "kicker";
 
 /// CR 702.33a: "Kicker [cost]" is an optional additional cost of this spell.
 pub(super) fn kicker(
-    keyword: &SourceKeyword,
+    keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<OptionalAdditionalManaCost, Failure> {
@@ -787,7 +991,7 @@ pub(super) fn kicker(
 
 /// CR 702.27a: "Buyback [cost]" is an optional additional cost of this spell.
 pub(super) fn buyback(
-    keyword: &SourceKeyword,
+    keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<OptionalAdditionalManaCost, Failure> {
@@ -800,10 +1004,10 @@ pub(super) fn buyback(
 }
 
 // CR 303.4a and 702.5: the spell target also records the ongoing enchant restriction.
-pub(super) fn enchant(keyword: &SourceKeyword, text: &str) -> Result<TargetSpec, Failure> {
+pub(super) fn enchant(keyword: &ast::KeywordInstance, text: &str) -> Result<TargetSpec, Failure> {
     let f = keyword
         .filter
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| unsupported("keyword", "keyword:enchant:filter"))?;
     for (noun, kind) in [
         ("creature", Some(CardKind::Creature)),
@@ -814,8 +1018,10 @@ pub(super) fn enchant(keyword: &SourceKeyword, text: &str) -> Result<TargetSpec,
         if text != format!("Enchant {noun}") || keyword.cost.is_some() {
             continue;
         }
-        if (kind.is_some() && *f != serde_json::json!({"types":[noun]}))
-            || (kind.is_none() && *f != serde_json::json!({"cls":"permanent"}))
+        let permanent =
+            present_fields(f) == ["cls"] && f.cls == Some(ast::ObjectFilterCls::Permanent);
+        if (kind.is_some() && !only(f, "types", &f.types, &[noun]))
+            || (kind.is_none() && !permanent)
         {
             continue;
         }
@@ -861,7 +1067,7 @@ const TRIGGERED: &[(&str, bool)] = &[
     ("mentor", false),
 ];
 
-pub(super) fn is_triggered(keyword: &SourceKeyword) -> bool {
+pub(super) fn is_triggered(keyword: &ast::KeywordInstance) -> bool {
     TRIGGERED.iter().any(|(name, _)| *name == keyword.keyword)
 }
 
@@ -1037,17 +1243,17 @@ fn consume_protection_separator(tokens: &[LineToken]) -> Option<&[LineToken]> {
 /// Consume one supported keyword token-for-token using the non-possessive
 /// word/number rules of `packages/oracle-parser/src/parser/keywords.ts`.
 fn consume_keyword<'a>(
-    keyword: &SourceKeyword,
+    keyword: &ast::KeywordInstance,
     tokens: &'a [LineToken],
 ) -> Option<&'a [LineToken]> {
     if is_triggered(keyword) {
-        if keyword.cost.is_some() || keyword.filter.is_some() || keyword.protection_from.is_some() {
+        if keyword.cost.is_some() || keyword.filter.is_some() || keyword.from.is_some() {
             return None;
         }
         let (name, parameterized) = TRIGGERED.iter().find(|(n, _)| *n == keyword.keyword)?;
         let words: Vec<&str> = name.split(' ').collect();
         let rest = consume_words(tokens, &words)?;
-        return match (parameterized, keyword.amount) {
+        return match (parameterized, amount(keyword)) {
             (false, None) => Some(rest),
             (true, Some(n)) => match rest {
                 [LineToken::Number(digits), tail @ ..] if *digits == n.to_string() => Some(tail),
@@ -1060,10 +1266,10 @@ fn consume_keyword<'a>(
         return None;
     }
     if keyword.keyword == "landwalk" {
-        if keyword.protection_from.is_some() {
+        if keyword.from.is_some() {
             return None;
         }
-        let ability = basic_landwalk(keyword.filter.as_ref()?)?;
+        let ability = basic_landwalk(keyword.filter.as_deref()?)?;
         let name = LANDWALK
             .iter()
             .find(|(_, a)| *a == ability)
@@ -1073,20 +1279,19 @@ fn consume_keyword<'a>(
     if keyword.filter.is_some() {
         return None;
     }
-    if let Some(from) = &keyword.protection_from {
+    if let Some(from) = &keyword.from {
         if keyword.keyword != "protection" {
             return None;
         }
-        use SourceProtectionQuality::{AllColors, Color};
         use mtg_contracts::fixed_color_protection::keyword_for_name;
         let rest = consume_words(tokens, &["protection", "from"])?;
-        return match from.as_slice() {
-            [AllColors {}] => consume_words(rest, &["each", "color"])
+        return match (from.as_slice(), protection_colors(from).as_deref()) {
+            ([ast::ProtectionScope::AllColors(_)], _) => consume_words(rest, &["each", "color"])
                 .or_else(|| consume_words(rest, &["all", "colors"])),
-            [Color { color }] if keyword_for_name(color).is_some() => {
+            (_, Some([color])) if keyword_for_name(color).is_some() => {
                 consume_word(rest, &color.to_ascii_lowercase())
             }
-            [Color { color }, Color { color: other }]
+            (_, Some([color, other]))
                 if color != other
                     && keyword_for_name(color).is_some()
                     && keyword_for_name(other).is_some() =>
@@ -1111,7 +1316,7 @@ fn consume_keyword<'a>(
 /// period, and every triggered instance matches its rule spelling and
 /// `source["keywords"]` entry (CR 702.1).
 pub(super) fn triggered_printed(
-    keywords: &[SourceKeyword],
+    keywords: &[ast::KeywordInstance],
     text: &str,
     source: &serde_json::Value,
 ) -> Result<(), Failure> {
@@ -1156,10 +1361,9 @@ pub(super) fn triggered_printed(
 /// same block, in order, with the same spelling.
 pub(super) fn triggered_instances_printed(
     lines: &[String],
-    abilities: &serde_json::Value,
+    abilities: &[ast::Ability],
 ) -> Result<(), Failure> {
     let mismatch = || unsupported("keyword", "keyword:triggered:printed_instances");
-    let abilities = abilities.as_array().ok_or_else(mismatch)?;
     if abilities.len() != lines.len() {
         return Err(mismatch());
     }
@@ -1204,17 +1408,17 @@ pub(super) fn triggered_instances_printed(
     }
     let mut parsed = Vec::new();
     for (block, ability) in abilities.iter().enumerate() {
-        if ability["kind"] != "keywords" {
+        let ast::Ability::Keywords(ability) = ability else {
             continue;
-        }
-        for keyword in ability["keywords"].as_array().ok_or_else(mismatch)? {
-            let Some(name) = keyword["keyword"].as_str() else {
-                return Err(mismatch());
-            };
+        };
+        for keyword in &ability.keywords {
+            let name = keyword.keyword.as_str();
             if let Some((name, parameterized)) = TRIGGERED.iter().find(|(n, _)| *n == name) {
-                let item = match (parameterized, keyword.get("amount")) {
+                let item = match (parameterized, keyword.amount.as_deref()) {
                     (false, None) => (*name).to_owned(),
-                    (true, Some(n)) if n.as_u64().is_some() => format!("{name} {n}"),
+                    (true, Some(ast::KeywordInstanceAmount::Number(n @ 0..))) => {
+                        format!("{name} {n}")
+                    }
                     _ => return Err(mismatch()),
                 };
                 parsed.push((block, item));
@@ -1225,39 +1429,6 @@ pub(super) fn triggered_instances_printed(
         return Err(mismatch());
     }
     Ok(())
-}
-
-/// CR 702.21a: the ward instances of a keyword block, decoded from the typed
-/// AST and removed from the block the keyword mirror reads. The returned
-/// block keeps every other keyword in order.
-pub(super) fn split_ward(
-    raw: &str,
-) -> Result<Option<(String, Vec<ast::KeywordInstance>)>, Failure> {
-    let reject = || unsupported("keyword", "keyword:ward:cost");
-    let Ok(mut block) = serde_json::from_str::<serde_json::Value>(raw) else {
-        return Ok(None);
-    };
-    if block["kind"] != "keywords" {
-        return Ok(None);
-    }
-    let Some(list) = block
-        .get_mut("keywords")
-        .and_then(serde_json::Value::as_array_mut)
-    else {
-        return Ok(None);
-    };
-    if !list.iter().any(|k| k["keyword"] == "ward") {
-        return Ok(None);
-    }
-    let mut wards = Vec::new();
-    for keyword in list.iter().filter(|k| k["keyword"] == "ward") {
-        wards.push(
-            serde_json::from_value::<ast::KeywordInstance>(keyword.clone())
-                .map_err(|_| reject())?,
-        );
-    }
-    list.retain(|k| k["keyword"] != "ward");
-    Ok(Some((block.to_string(), wards)))
 }
 
 /// CR 702.21a: "Ward [cost]" means "Whenever this permanent becomes the
@@ -1483,14 +1654,14 @@ fn times(n: u32, of: kir::Amount) -> kir::Amount {
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(super) fn triggered(
     card: &Card<'_>,
-    keyword: &SourceKeyword,
+    keyword: &ast::KeywordInstance,
     block: u32,
 ) -> Result<TriggeredAbility, Failure> {
     use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
     let source = || unsupported("keyword", format!("keyword:{}:source", keyword.keyword));
     let creature = card.has_type(CardKind::Creature);
     let permanent = !matches!(card.kind, CardKind::Instant | CardKind::Sorcery);
-    let n = keyword.amount.unwrap_or(1);
+    let n = amount(keyword).unwrap_or(1);
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     let this = SetExpr::One {
         object: Ref::Source,
@@ -1763,6 +1934,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn instance(raw: serde_json::Value) -> ast::KeywordInstance {
+        serde_json::from_value(raw).unwrap()
+    }
+
     #[test]
     fn enchant_consumes_the_entire_printed_filter() {
         for (line, filter, domain, types) in [
@@ -1791,25 +1966,16 @@ mod tests {
                 Some(vec![]),
             ),
         ] {
-            let keyword = SourceKeyword {
-                keyword: "enchant".into(),
-                cost: None,
-                filter: Some(filter),
-                protection_from: None,
-                amount: None,
-            };
+            let keyword = instance(json!({"keyword": "enchant", "filter": filter}));
             let spec = enchant(&keyword, line).unwrap();
             assert_eq!(spec.domain, domain);
             assert_eq!(spec.filter.map(|f| f.types), types);
             assert!(enchant(&keyword, "Enchant player").is_err());
         }
-        let constrained = SourceKeyword {
-            keyword: "enchant".into(),
-            cost: None,
-            filter: Some(json!({"types":["creature"],"control":"you"})),
-            protection_from: None,
-            amount: None,
-        };
+        let constrained = instance(json!({
+            "keyword": "enchant",
+            "filter": {"types": ["creature"], "control": "you"},
+        }));
         assert!(enchant(&constrained, "Enchant creature").is_err());
     }
     #[test]
@@ -1821,15 +1987,9 @@ mod tests {
                 json!({"supertypes":["snow"],"types":["land"]}),
             ),
             ("planeswalkers", json!({"types":["planeswalker"]})),
-            ("Affinity", json!({"keyword":"affinity"})),
+            ("Affinity", json!({"types":["artifact"]})),
         ] {
-            let keyword = SourceKeyword {
-                keyword: "affinity".into(),
-                cost: None,
-                filter: Some(filter),
-                protection_from: None,
-                amount: None,
-            };
+            let keyword = instance(json!({"keyword": "affinity", "filter": filter}));
             let error = affinity(&keyword, &format!("Affinity for {quality}")).unwrap_err();
             assert!(error.unsupported);
             assert_eq!(

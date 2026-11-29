@@ -662,6 +662,37 @@ def compiler_cost_mirror_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_keyword_mirror_sites(sources):
+    """Inventory keyword instances read through the ingest mirror.
+
+    Outside `ingest/` and tests, each mention of `SourceKeyword`,
+    `SourceProtectionQuality` or the ward block splitter `split_ward` is one
+    site. In the keyword tables (`compose/keywords.rs`,
+    `compose/printed_keywords.rs`), each raw AST read is one site: an
+    `archived(` re-encoding, a `json!` shape, a `from_value`/`from_str`
+    decode, an `as_object`/`as_array_mut`/`get_mut` probe or a string-keyed
+    index. The printed card's Scryfall `source["keywords"]` list is card
+    metadata, not the AST, and is not counted.
+    """
+    names = re.compile(r'\b(?:SourceKeyword|SourceProtectionQuality|split_ward)\b')
+    raw = re.compile(r'\barchived\s*\(|\bjson!\s*[(\[{]|\bfrom_(?:value|str)\b'
+                     r'|\bas_object(?:_mut)?\s*\(|\bas_array_mut\s*\(|\bget_mut\s*\('
+                     r'|(?<!\bsource)(?:(?<=\w)|(?<=\w\]))\[ +\]')
+    tables = {'compiler/src/compose/keywords.rs', 'compiler/src/compose/printed_keywords.rs'}
+    sites = []
+    for name, source in sources.items():
+        if (not name.startswith('compiler/src/') or name.startswith('compiler/src/ingest/')
+                or re.search(r'(?:^|[/_])tests(?:\.rs$|/)', name)):
+            continue
+        tests = re.search(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', source)
+        production = source[:tests.start()] if tests else source
+        found = [match.start() for match in names.finditer(production)]
+        if name in tables:
+            found += [match.start() for match in raw.finditer(production)]
+        sites.extend(f'{name}:{production.count(chr(10), 0, offset) + 1}' for offset in sorted(set(found)))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def closed_delayed_event_variants(enums):
     closed = {'NextEndStepAfterExile', 'TargetLeavesAfterExilingSource'}
     names = sorted(name for name in one_enum(enums, 'DelayedEvent', optional=True) if name in closed)
@@ -939,6 +970,7 @@ def guardrails(crates):
         'compiler_trigger_mirror_sites': compiler_trigger_mirror_sites(sources),
         'compiler_step_mirror_sites': compiler_step_mirror_sites(sources),
         'compiler_cost_mirror_sites': compiler_cost_mirror_sites(sources),
+        'compiler_keyword_mirror_sites': compiler_keyword_mirror_sites(sources),
         'closed_delayed_event_variants': closed_delayed_event_variants(enums),
         'closed_object_sets': closed_object_sets(enums, sources),
         'split_destruction_route': split_destruction_route(sources),

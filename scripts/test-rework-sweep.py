@@ -246,7 +246,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_account_resolution_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
-                                            'compiler_step_mirror_sites', 'compiler_cost_mirror_sites',
+                                            'compiler_step_mirror_sites', 'compiler_cost_mirror_sites', 'compiler_keyword_mirror_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
                                             'split_destruction_route', 'compiler_source_action_sites', 'compiler_source_search_sites',
                                             'dead_status_proposal_sites', 'split_token_creation_route', 'split_tap_status_route',
@@ -724,6 +724,30 @@ class SweepTests(unittest.TestCase):
         (src / 'compose/costs/chosen.rs').write_text('fn l(w: &ast::ObjectRef) {}\n')
         activations.write_text('fn rider() { json!([]) }\n')
         self.assertEqual(guardrails(self.out)['compiler_cost_mirror_sites'], {'count': 0, 'sites': []})
+
+    def test_keyword_mirror_guardrail_counts_mirror_mentions_and_raw_keyword_reads(self):
+        self.write_guardrail_sources(self.out)
+        src = self.out / 'compiler/src'
+        for directory in ('compose', 'ingest'):
+            (src / directory).mkdir(parents=True, exist_ok=True)
+        keywords = src / 'compose/keywords.rs'
+        printed = src / 'compose/printed_keywords.rs'
+        composer = src / 'compose.rs'
+        keywords.write_text('fn a(k: &SourceKeyword) { *k.filter == json!({}) }\n'
+                            'fn l(source: &V) { source["keywords"].as_array(); card.subtypes == ["Vehicle"] }\n'
+                            '#[cfg(test)]\nmod tests { fn f() { json!({}); } }\n')
+        printed.write_text('fn p(k: &ast::KeywordInstance) { archived(&k.from)["scope"] }\n')
+        composer.write_text('fn b() { keywords::split_ward(raw); }\n')
+        (src / 'ingest/mirror.rs').write_text('struct SourceKeyword {} fn f() { json!(1) }\n')
+        self.assertEqual(guardrails(self.out)['compiler_keyword_mirror_sites'], {
+            'count': 4,
+            'sites': ['compiler/src/compose.rs:1', 'compiler/src/compose/keywords.rs:1',
+                      'compiler/src/compose/keywords.rs:1', 'compiler/src/compose/printed_keywords.rs:1'],
+        })
+        keywords.write_text('fn a(k: &ast::KeywordInstance) {}\nfn l(source: &V) { source["keywords"].as_array(); }\n')
+        printed.write_text('fn p(k: &ast::KeywordInstance) {}\n')
+        composer.write_text('fn b() {}\n')
+        self.assertEqual(guardrails(self.out)['compiler_keyword_mirror_sites'], {'count': 0, 'sites': []})
 
     def test_raw_reveal_prefix_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
         self.write_guardrail_sources(self.out)
