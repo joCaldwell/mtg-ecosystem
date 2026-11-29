@@ -1,7 +1,7 @@
 //! Amounts: fixed, referenced and computed quantities (CR 107.1-107.3).
 use super::*;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "amount", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Amount {
     Fixed {
@@ -111,7 +111,9 @@ pub enum Amount {
 }
 
 /// The characteristic an [`Amount::Distinct`] counts the values of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum DistinctCharacteristic {
     CardType,
