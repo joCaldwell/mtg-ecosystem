@@ -26,8 +26,10 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
     let enters = json!({"trigger":"enters","what":source});
     let dies = json!({"trigger":"dies","what":source});
     let pair = |a, b| json!({"trigger":"any-of","events":[a,b]});
-    let event = |raw: &serde_json::Value| events::pattern(&creature, &events::decode(raw).unwrap());
-    let mixed_trigger = events::decode(&pair(enters.clone(), dies.clone())).unwrap();
+    let event = |raw: &serde_json::Value| {
+        events::pattern(&creature, &ast::Trigger::deserialize(raw).unwrap())
+    };
+    let mixed_trigger = ast::Trigger::deserialize(&pair(enters.clone(), dies.clone())).unwrap();
     let mixed = event(&pair(enters.clone(), dies.clone())).unwrap();
     assert!(matches!(mixed, EventPattern::AnyOf { .. }));
     assert_eq!(event(&pair(dies, enters.clone())).unwrap(), mixed);
@@ -46,19 +48,40 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
     let count = json!({"condition":"count","of":{"cls":"card","types":["creature"],
         "zone":{"zone":"graveyard","owner":"your"}},
         "comparison":{"op":"ge","value":{"amount":"fixed","value":3}}});
-    let entry = events::decode(&enters).unwrap();
-    assert!(events::intervening(&count, &entry, &EventPattern::self_enters()).is_ok());
-    assert!(events::intervening(&count, &mixed_trigger, &mixed).is_err());
+    let entry = ast::Trigger::deserialize(&enters).unwrap();
+    assert!(read_intervening(&count, &entry, &EventPattern::self_enters()).is_ok());
+    assert!(read_intervening(&count, &mixed_trigger, &mixed).is_err());
     let mut wrong_owner = count.clone();
     wrong_owner["of"]["zone"]["owner"] = json!("opponent");
     let mut dropped_qualifier = count;
     dropped_qualifier["of"]["control"] = json!("you");
     for bad in [wrong_owner, dropped_qualifier] {
         assert!(
-            events::intervening(&bad, &entry, &EventPattern::self_enters()).is_err(),
+            read_intervening(&bad, &entry, &EventPattern::self_enters()).is_err(),
             "{bad}"
         );
     }
+}
+
+fn read_intervening(
+    raw: &serde_json::Value,
+    trigger: &ast::Trigger,
+    pattern: &EventPattern,
+) -> Result<kir::Intervening, Failure> {
+    let condition = ast::Condition::deserialize(raw)
+        .map_err(|error| unsupported("abilities.condition", error.to_string()))?;
+    events::intervening(&condition, trigger, pattern)
+}
+
+fn read_activation_restriction(
+    raw: Option<serde_json::Value>,
+    player: &dyn Fn(&str) -> Result<Option<PlayerExpr>, Failure>,
+) -> Result<(SpellTiming, Option<ActivationRestriction>), Failure> {
+    let restriction = raw
+        .map(ast::ActivationRestriction::deserialize)
+        .transpose()
+        .map_err(|error| unsupported("restriction", error.to_string()))?;
+    activation_restrictions::lower(restriction.as_ref(), player)
 }
 
 fn costs(raw: serde_json::Value) -> Vec<ast::Cost> {
@@ -258,8 +281,9 @@ fn chosen_object_cost_counts_qualities_and_zones_must_match_printed_terms() {
 /// type; the self entry and self death are one event however spelled.
 #[test]
 fn self_events_name_the_source_by_its_own_type() {
-    let event =
-        |kind, raw: serde_json::Value| events::pattern(&card(kind), &events::decode(&raw).unwrap());
+    let event = |kind, raw: serde_json::Value| {
+        events::pattern(&card(kind), &ast::Trigger::deserialize(&raw).unwrap())
+    };
     let enters = |noun: &str| json!({"trigger":"enters","what":{"ref":"this","noun":noun}});
     for (kind, noun) in [
         (CardKind::Artifact, "artifact"),
@@ -294,7 +318,7 @@ fn mentors_event_rejects_by_name() {
     let event = &row["faces"][0]["result"]["abilities"][1]["trigger"];
     let failure = trigger_event(
         &card(CardKind::Artifact),
-        event,
+        &ast::Trigger::deserialize(event).unwrap(),
         TriggerBody::Effects(&[]),
         None,
         1,
@@ -982,7 +1006,7 @@ fn timing_table_lowers_printed_sorcery_speed() {
         SpellTiming::Instant
     );
     let you = |_: &str| Ok(Some(PlayerExpr::you(kir::Context::Activated)));
-    let timing = |source: Option<serde_json::Value>| activation_restrictions::lower(source, &you);
+    let timing = |source: Option<serde_json::Value>| read_activation_restriction(source, &you);
     assert_eq!(
         timing(Some(json!({"restriction":"sorcery"}))).unwrap(),
         (SpellTiming::MainPhase, None)
@@ -1047,7 +1071,7 @@ fn timing_table_lowers_printed_sorcery_speed() {
     }
     // The condition's player must bind to the activator.
     let opponent = |_: &str| Ok(Some(PlayerExpr::EachOpponent));
-    assert!(activation_restrictions::lower(Some(lands), &opponent).is_err());
+    assert!(read_activation_restriction(Some(lands), &opponent).is_err());
     for filter in [
         json!({"types":["artifact"]}),
         json!({"subtypes":["Swamp"]}),
@@ -2348,7 +2372,7 @@ fn unreviewed_triggers_reject_at_their_field() {
     // Neighbour: the reviewed enters form holds.
     assert!(
         events::typed_fields(
-            &events::decode(
+            &ast::Trigger::deserialize(
                 &json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}})
             )
             .unwrap()
@@ -2516,16 +2540,17 @@ fn activation_and_intervening_if_read_the_same_turn_fact() {
 
     let you = |_: &str| Ok(Some(PlayerExpr::you(kir::Context::Activated)));
     let restriction = |condition: &Value| {
-        activation_restrictions::lower(
+        read_activation_restriction(
             Some(json!({"restriction": "condition", "condition": condition})),
             &you,
         )
     };
-    let entry =
-        events::decode(&json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}}))
-            .unwrap();
+    let entry = ast::Trigger::deserialize(
+        &json!({"trigger": "enters", "what": {"ref": "this", "noun": "creature"}}),
+    )
+    .unwrap();
     let read =
-        |condition: &Value| events::intervening(condition, &entry, &EventPattern::self_enters());
+        |condition: &Value| read_intervening(condition, &entry, &EventPattern::self_enters());
     let clause = json!({
         "condition": "cast-count",
         "who": {"player": "you"},
@@ -2677,7 +2702,7 @@ fn delayed_registration_on_self_death_uses_source_identity() {
     }]})];
     let ability = trigger_event(
         &card(CardKind::Creature),
-        &trigger,
+        &ast::Trigger::deserialize(&trigger).unwrap(),
         TriggerBody::Effects(&[ast::Sentence::deserialize(&effects[0]).unwrap()]),
         None,
         0,

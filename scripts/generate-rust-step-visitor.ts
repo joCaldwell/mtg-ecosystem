@@ -22,6 +22,21 @@ interface StepVariant {
 // graph (for example, a token can grant a triggered ability). Visit the
 // fields that can reach a node, using the keys of the archive decoder.
 function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, StepVariant[]>): string {
+  const triggerModifiers = unions.get("Trigger")?.map(({ variant, type }) => {
+    const payload = type?.match(/^Box<(\w+)>$/)?.[1];
+    const fields = payload && structs.get(payload);
+    for (const [field, expected] of [
+      ["during", "Option<TurnOwner>"],
+      ["occurrence", "Option<Box<TriggerAnyOfOccurrence>>"],
+      ["grouping", "Option<LitOneOrMore>"],
+    ]) {
+      if (!fields || fields.find(member => member.field === field)?.type !== expected) {
+        throw new Error(`Trigger::${variant} is missing the common ${field} field`);
+      }
+    }
+    return `            Self::${variant}(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),`;
+  });
+  if (!triggerModifiers?.length) throw new Error("missing Trigger variants");
   const names = [...structs.keys(), ...unions.keys()];
   const dependencies = (type: string | undefined) => type?.match(/\b(?:[A-Z]\w*|i64)\b/g) ?? [];
   const isSteps = ({ key, type }: StepField) => key === "steps" && type === "Vec<Effect>";
@@ -441,6 +456,37 @@ fn visit_list<'a>(list: &'a [Effect], path: &mut String, walk: &mut Walk<'_, 'a>
 }
 
 ${impls.join("\n\n")}
+
+/// Root event modifiers consumed before dispatching the base trigger.
+#[derive(Default)]
+pub struct TriggerModifiers {
+    pub during: Option<TurnOwner>,
+    pub occurrence: Option<Box<TriggerAnyOfOccurrence>>,
+    pub grouped: bool,
+}
+
+impl Trigger {
+    /// Move the turn window and ordinal out of this trigger. Move grouping
+    /// only when the caller is proving it equivalent to a per-object event.
+    /// Child triggers retain their own modifiers.
+    pub fn take_modifiers(&mut self, fold_grouping: bool) -> TriggerModifiers {
+        fn take(
+            during: &mut Option<TurnOwner>,
+            occurrence: &mut Option<Box<TriggerAnyOfOccurrence>>,
+            grouping: &mut Option<LitOneOrMore>,
+            fold_grouping: bool,
+        ) -> TriggerModifiers {
+            TriggerModifiers {
+                during: during.take(),
+                occurrence: occurrence.take(),
+                grouped: fold_grouping && grouping.take().is_some(),
+            }
+        }
+        match self {
+${triggerModifiers.join("\n")}
+        }
+    }
+}
 `;
 }
 

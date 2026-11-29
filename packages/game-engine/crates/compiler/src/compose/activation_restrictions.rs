@@ -25,14 +25,13 @@ struct Terms {
 }
 
 pub(super) fn lower(
-    source: Option<serde_json::Value>,
+    source: Option<&ast::ActivationRestriction>,
     player: &PlayerAt<'_>,
 ) -> Result<(SpellTiming, Option<ActivationRestriction>), Failure> {
     let Some(source) = source else {
         return Ok((SpellTiming::Instant, None));
     };
-    let source: ast::ActivationRestriction = typed(&source, "restriction").map_err(|_| reject())?;
-    if let ast::ActivationRestriction::ActivationLimit(limit) = &source {
+    if let ast::ActivationRestriction::ActivationLimit(limit) = source {
         // CR 602.5b: "no more than N times each turn"; once is its own term.
         let ast::ActivationRestrictionActivationLimit { maximum, period } = limit.as_ref();
         require(*period == ast::ActivationRestrictionActivationLimitPeriod::Turn)?;
@@ -51,7 +50,7 @@ pub(super) fn lower(
         ));
     }
     let mut terms = Terms::default();
-    if let ast::ActivationRestriction::AllOf(group) = &source {
+    if let ast::ActivationRestriction::AllOf(group) = source {
         require(group.restrictions.len() >= 2)?;
         for (i, term) in group.restrictions.iter().enumerate() {
             lower_term(
@@ -62,7 +61,7 @@ pub(super) fn lower(
             )?;
         }
     } else {
-        lower_term("/restriction", &source, &mut terms, player)?;
+        lower_term("/restriction", source, &mut terms, player)?;
     }
     let timing = terms.timing.unwrap_or(SpellTiming::Instant);
     let restriction = (terms.window.is_some() || terms.once_each_turn || terms.condition.is_some())

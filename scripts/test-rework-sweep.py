@@ -246,6 +246,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_library_shape_sites',
                                             'compiler_raw_operand_retirement_sites',
                                             'compiler_sentence_carrier_sites',
+                                            'compiler_block_header_sites',
                                             'compiler_raw_account_resolution_sites', 'compiler_raw_printed_clause_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
@@ -672,6 +673,24 @@ class SweepTests(unittest.TestCase):
                      + ['compiler/src/compose.rs:3']
                      + ['compiler/src/compose/modal.rs:1'] * 2
                      + ['compiler/src/ingest/mirror.rs:1'],
+        })
+
+    def test_block_header_guardrail_counts_only_live_mirrors_and_qualifiers(self):
+        self.write_guardrail_sources(self.out)
+        src = self.out / 'compiler/src'
+        (src / 'compose').mkdir(parents=True, exist_ok=True)
+        (src / 'compose.rs').write_text(
+            'enum Block { Loyalty { cost: LoyaltyCost } }\n'
+            'fn apply(raw: &serde_json::Value) { raw.get("during"); }\n'
+            'fn typed(value: &ast::Ability) {}\n'
+            '// Block::Triggered\n'
+            '#[cfg(test)]\nmod tests { fn fixture() { raw.remove("grouping"); } }\n')
+        (src / 'compose/events.rs').write_text('fn intervening(condition: &Value) {}\n')
+        self.assertEqual(guardrails(self.out)['compiler_block_header_sites'], {
+            'count': 5,
+            'sites': ['compiler/src/compose.rs:1'] * 2
+                     + ['compiler/src/compose.rs:2'] * 2
+                     + ['compiler/src/compose/events.rs:1'],
         })
 
     def test_raw_control_peel_guardrail_counts_field_accesses_and_counted_hooks(self):

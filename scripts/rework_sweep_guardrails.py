@@ -552,6 +552,38 @@ def compiler_sentence_carrier_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_block_header_sites(sources, strings):
+    """Count the block mirror and raw trigger, quote and activation headers."""
+    patterns = {
+        'compose.rs': (r'(?<!::)\b(?:Block|LoyaltyCost)\b|\b(?:as_i64|references_trigger_event)\s*\('
+                       r'|\b(?:limit|condition|event|occurrence|raw):\s*(?:Option<|Box<|&)*(?:serde_json::)?Value\b'
+                       r'|\bserde_json::(?:json!|to_value\(ability\.programs)'),
+        'compose/events.rs': r'\b(?:raw|condition):\s*&(?:serde_json::)?Value\b',
+        'compose/activation_restrictions.rs': r'\bOption<(?:serde_json::)?Value>',
+        'rules/statics.rs': r'\bFn\(&(?:serde_json::)?Value\)|\braw_modifier\b',
+    }
+    sites = []
+    for path, code in sources.items():
+        if not path.startswith('compiler/src/'):
+            continue
+        file = path.removeprefix('compiler/src/')
+        if file.startswith('tests/') or 'test' in Path(file).name:
+            continue
+        tests = re.search(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', code)
+        production = code[:tests.start()] if tests else code
+        pattern = r'\bSourceActivationRestriction\b'
+        if file in patterns:
+            pattern += '|' + patterns[file]
+        offsets = [match.start() for match in re.finditer(pattern, production)]
+        if file == 'compose.rs':
+            offsets.extend(offset for offset, value in strings.get(path, ())
+                           if offset < len(production)
+                           and value in ('"grouping"', '"occurrence"', '"during"')
+                           and re.search(r'\.(?:get|remove)\(\s*$', code[:offset]))
+        sites.extend(f'{path}:{code.count(chr(10), 0, offset) + 1}' for offset in offsets)
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_raw_reveal_prefix_sites(sources, strings):
     """Inventory raw-JSON lowering of public library-prefix reveals.
 
@@ -1062,6 +1094,7 @@ def guardrails(crates):
         'compiler_raw_library_shape_sites': compiler_raw_library_shape_sites(sources),
         'compiler_raw_operand_retirement_sites': compiler_raw_operand_retirement_sites(sources),
         'compiler_sentence_carrier_sites': compiler_sentence_carrier_sites(sources),
+        'compiler_block_header_sites': compiler_block_header_sites(sources, literals),
         'compiler_raw_reveal_prefix_sites': compiler_raw_reveal_prefix_sites(sources, literals),
         'compiler_raw_control_peel_sites': compiler_raw_control_peel_sites(sources, literals),
         'compiler_raw_restriction_sites': compiler_raw_restriction_sites(sources, literals),

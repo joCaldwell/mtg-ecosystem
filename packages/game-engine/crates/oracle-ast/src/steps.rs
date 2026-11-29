@@ -10966,3 +10966,111 @@ impl Visit for Ability {
         }
     }
 }
+
+/// Root event modifiers consumed before dispatching the base trigger.
+#[derive(Default)]
+pub struct TriggerModifiers {
+    pub during: Option<TurnOwner>,
+    pub occurrence: Option<Box<TriggerAnyOfOccurrence>>,
+    pub grouped: bool,
+}
+
+impl Trigger {
+    /// Move the turn window and ordinal out of this trigger. Move grouping
+    /// only when the caller is proving it equivalent to a per-object event.
+    /// Child triggers retain their own modifiers.
+    pub fn take_modifiers(&mut self, fold_grouping: bool) -> TriggerModifiers {
+        fn take(
+            during: &mut Option<TurnOwner>,
+            occurrence: &mut Option<Box<TriggerAnyOfOccurrence>>,
+            grouping: &mut Option<LitOneOrMore>,
+            fold_grouping: bool,
+        ) -> TriggerModifiers {
+            TriggerModifiers {
+                during: during.take(),
+                occurrence: occurrence.take(),
+                grouped: fold_grouping && grouping.take().is_some(),
+            }
+        }
+        match self {
+            Self::AnyOf(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::EventGated(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::State(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Enters(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Leaves(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::LeavesZone(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Dies(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::EntersOrLeaves(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::EntersOrAttacks(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::EntersOrDies(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::PutIntoGraveyard(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::PutIntoZone(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Cast(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Plays(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Attacks(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::AttacksAndIsntBlocked(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::YouAttack(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::IsAttacked(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::PlayerAttacks(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Blocks(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::BecomesBlocked(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::BecomesTarget(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::PlayerBecomesTarget(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::BecomesAttached(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::BecomesUnattached(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Variant25(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::BecomesStatus(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::BecomesClassLevel(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Activate(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::CounterChange(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::RollDice(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Cycle(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Copy(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Variant33(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Variant34(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Recipient(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Transforms(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Variant37(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::FirstEachTurn(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::DayNightChanges(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::PhaseInTurn(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::PhaseInstance(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::DealsDamage(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::IsDealtDamage(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::PlayerDealtDamage(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::GainsLife(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::LosesLife(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Draws(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Discards(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Sacrifices(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Variant50(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Variant51(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::TurnsFaceUp(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::RevealsLinked(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::PutsSticker(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::PaysLife(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::FinalChapterAbility(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::PaysUpkeepCost(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::PlayersFinishVoting(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Variant59(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::LosesControl(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::GainsControl(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Taps(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Counters(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Clashes(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::CoinFlip(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::CreatesToken(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Mills(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::PutsOntoBattlefield(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Exerts(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Exploits(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::CommitsCrime(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Expends(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::UnlocksDoor(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::FullyUnlocks(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::Cranks(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::TapsForMana(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::AddsManaFromAbility(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+        }
+    }
+}
