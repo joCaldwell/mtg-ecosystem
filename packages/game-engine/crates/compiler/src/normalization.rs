@@ -243,23 +243,6 @@ const NORMALIZATION_SUBTYPES: &str = "Attraction|Blood|Bobblehead|Book|Clue|Cont
 /// name positions are lexical delimiters, not ability text. Decode only that
 /// literal, preserving its complete name and every surrounding byte. Applying
 /// this to both sides avoids requiring a second, unpinned name catalog.
-/// CR 201.5: whether parsed blocks differ from the normalized source only
-/// where the source spells a self name as `~` and the parse kept the printed
-/// name (another card's name containing this card's short name).
-pub(super) fn differs_only_in_self_names(
-    source: &[String],
-    parsed: &[String],
-    name: &str,
-    type_line: &str,
-) -> bool {
-    let name = normalize_punctuation(name);
-    source.len() == parsed.len()
-        && source
-            .iter()
-            .zip(parsed)
-            .all(|(s, p)| literal_spelling(&normalize_self_names(p, &name, type_line)) == *s)
-}
-
 pub(super) fn literal_spelling(text: &str) -> String {
     let re = regex(r#"(?i)\b(named|partner\s+with|creates?)\s+("(?:[^"\\]|\\.)*")"#);
     re.replace_all(text, |c: &regex::Captures<'_>| {
@@ -278,6 +261,23 @@ pub(super) fn literal_spelling(text: &str) -> String {
         c[0].replacen(&c[2], &name, 1)
     })
     .into_owned()
+}
+
+/// CR 201.5: whether parsed blocks differ from the normalized source only
+/// where the source spells a self name as `~` and the parse kept the printed
+/// name (another card's name containing this card's short name).
+pub(super) fn differs_only_in_self_names(
+    source: &[String],
+    parsed: &[String],
+    name: &str,
+    type_line: &str,
+) -> bool {
+    let name = normalize_punctuation(name);
+    source.len() == parsed.len()
+        && source
+            .iter()
+            .zip(parsed)
+            .all(|(s, p)| literal_spelling(&normalize_self_names(p, &name, type_line)) == *s)
 }
 
 pub(super) fn source_lines(
