@@ -518,9 +518,7 @@ fn independent_footprints(
 fn changes_control_inputs(event: &ProposedEvent) -> bool {
     matches!(
         event,
-        ProposedEvent::PhaseOutControlled { .. }
-            | ProposedEvent::PhaseOutTarget { .. }
-            | ProposedEvent::Move { .. }
+        ProposedEvent::Move { .. }
             | ProposedEvent::EnterTapped { .. }
             | ProposedEvent::PartitionLibraryTop {
                 destination: mtg_contracts::kir::LibraryPartitionDestination::Graveyard,
@@ -664,14 +662,6 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
         ProposedEvent::ClearDamage { objects, .. } => {
             let mut keys = BTreeSet::from([FactKey::AllDamage]);
             keys.extend(objects.iter().map(|o| FactKey::Object(o.card)));
-            (keys.clone(), keys)
-        }
-        ProposedEvent::FreezeLifeUntilNextTurn { player } => {
-            let keys = BTreeSet::from([FactKey::Life(*player)]);
-            (keys.clone(), keys)
-        }
-        ProposedEvent::PhaseOutControlled { .. } | ProposedEvent::PhaseOutTarget { .. } => {
-            let keys = BTreeSet::from([FactKey::Effects, FactKey::Turn]);
             (keys.clone(), keys)
         }
         ProposedEvent::Attach { object, target } => {
@@ -866,9 +856,6 @@ fn collect<'a>(
                             | ProposedEvent::CreateTokenCopy { .. }
                             | ProposedEvent::CreateCreatureTokens { .. }
                             | ProposedEvent::CreatePredefinedTokens { .. }
-                            | ProposedEvent::FreezeLifeUntilNextTurn { .. }
-                            | ProposedEvent::PhaseOutControlled { .. }
-                            | ProposedEvent::PhaseOutTarget { .. }
                             | ProposedEvent::ClearDamage { .. }
                             | ProposedEvent::TurnTransition { .. }
                             | ProposedEvent::DeclareAttackers { .. }
@@ -1335,22 +1322,6 @@ impl RulesTxn {
                 } => {
                     objects.extend(checked);
                 }
-                ProposedEvent::FreezeLifeUntilNextTurn { player } => {
-                    players.insert(*player);
-                }
-                ProposedEvent::PhaseOutTarget { object } => {
-                    objects.extend(
-                        self.installed_phasing()
-                            .phase_out(self, phasing::PhaseSelection::Target(*object))?,
-                    );
-                }
-                ProposedEvent::PhaseOutControlled { controller } => {
-                    players.insert(*controller);
-                    objects.extend(
-                        self.installed_phasing()
-                            .phase_out_controlled(self, *controller)?,
-                    );
-                }
                 ProposedEvent::EnterAttached { object, target } => {
                     objects.insert(*object);
                     objects.insert(*target);
@@ -1661,33 +1632,6 @@ impl RulesTxn {
                 }
             }
         }
-        if events.iter().any(|e| {
-            matches!(
-                e,
-                ProposedEvent::PhaseOutControlled { .. }
-                    | ProposedEvent::PhaseOutTarget { .. }
-                    | ProposedEvent::FreezeLifeUntilNextTurn { .. }
-            )
-        }) {
-            let Frame::Resolve { frame } = &self.state.rules.frame else {
-                return Err("phase-out requires a resolving spell".into());
-            };
-            self.validate_resolving(frame)?;
-            // The resolving program must still exist; no instruction authorizes a block.
-            self.program_for(self.entry(frame.stack_id)?)?;
-            let authorized_block = None;
-            if !self.entry(frame.stack_id)?.kind.is_spell()
-                || self.entry(frame.stack_id)?.paid.is_none()
-                || self.top()? != self.entry(frame.stack_id)?
-                || !authorized_block.is_some_and(|block| {
-                    self.instruction_cause(frame, block)
-                        .is_ok_and(|expected| cause == expected)
-                })
-            {
-                return Err("status change requires the matching paid spell instruction".into());
-            }
-        }
-
         if events
             .iter()
             .any(|e| matches!(e, ProposedEvent::CreateTokenCopy { .. }))
@@ -2399,15 +2343,6 @@ impl RulesTxn {
         proposed: &ProposedEvent,
         before: Option<&PreEventFacts>,
     ) -> Result<EventFacts, String> {
-        if matches!(
-            proposed,
-            ProposedEvent::PhaseOutControlled { .. }
-                | ProposedEvent::PhaseOutTarget { .. }
-                | ProposedEvent::FreezeLifeUntilNextTurn { .. }
-        ) {
-            return Err("phase-out requires an authorized instruction batch".into());
-        }
-
         self.apply_prepared_occurrence(proposed, before, BatchAuthority::Ordinary)
     }
     /// CR 400.7, 701.23e: one occurrence, with each physical departure from a
@@ -2776,16 +2711,6 @@ impl RulesTxn {
             | ProposedEvent::ApplyDamageEffect { .. }
             | ProposedEvent::CommitDamage { .. }
             | ProposedEvent::CleanupEffects) => self.apply_effect_event(event, entry_state)?,
-            ProposedEvent::FreezeLifeUntilNextTurn { player } => {
-                if !self.is_live(*player) {
-                    return Err("departed frozen life recipient".into());
-                }
-                self.rules_mut().players[player.0 as usize].life_frozen_until_next_turn = true;
-                EventFacts {
-                    player: Some(*player),
-                    ..Default::default()
-                }
-            }
             ProposedEvent::GainLife { player, amount }
             | ProposedEvent::LoseLife { player, amount } => {
                 if !self.is_live(*player) || *amount <= Quantity::zero() {
@@ -3208,12 +3133,6 @@ impl RulesTxn {
                     cleared_damage,
                     ..Default::default()
                 }
-            }
-            ProposedEvent::PhaseOutControlled { controller } => {
-                self.phase_out_permanents(phasing::PhaseSelection::Controlled(*controller))?
-            }
-            ProposedEvent::PhaseOutTarget { object } => {
-                self.phase_out_permanents(phasing::PhaseSelection::Target(*object))?
             }
             ProposedEvent::StateBasedGraveyard { object, reason } => {
                 let o = self.current(*object)?;
