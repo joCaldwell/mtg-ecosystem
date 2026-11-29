@@ -1364,15 +1364,15 @@ fn r5_resolution_mutations_reject() {
         row["faces"][0]["result"]["lines"][1]["text"]
             .as_str()
             .unwrap(),
-        &row["faces"][0]["result"]["abilities"][1],
+        ast::Ability::deserialize(&row["faces"][0]["result"]["abilities"][1]).unwrap(),
     );
-    assert!(resolution.spans(1, text, ability).is_ok());
+    assert!(resolution.spans(1, text, &ability).is_ok());
     let mut shifted = account;
     let dash = text.find('—').unwrap();
     shifted["faces"][0]["blocks"][1]["spans"]["certificate"]["segments"][0]["end"] =
         json!(dash + 1);
     let shifted = read(shifted);
-    assert!(shifted.spans(1, text, ability).is_err());
+    assert!(shifted.spans(1, text, &ability).is_err());
 }
 
 const BONES: &str =

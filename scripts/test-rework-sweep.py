@@ -534,6 +534,41 @@ class SweepTests(unittest.TestCase):
                            'fn read_symbols() { ("tap-self", "get-counters", "symbols"); }\n')
         self.assertEqual(guardrails(self.out)['compiler_unproved_symbol_readings']['count'], 3)
 
+    def test_typed_symbol_guardrail_requires_emission_collection_and_comparison(self):
+        self.write_guardrail_sources(self.out)
+        compiler = self.out / 'compiler/src'
+        (compiler / 'compose').mkdir(parents=True, exist_ok=True)
+        (compiler / 'resolution').mkdir(parents=True, exist_ok=True)
+        visitor = self.out / 'oracle-ast/src/steps.rs'
+        visitor.parent.mkdir(parents=True, exist_ok=True)
+        account = compiler / 'compose/block_account.rs'
+        inventory = compiler / 'resolution/span_fields.rs'
+        emitted = ('enum PrintedSymbol { Mana, Tap, Energy }\n'
+                   'fn visit() { (PrintedCarrier::Symbol(PrintedSymbol::Mana), '
+                   'PrintedCarrier::Symbol(PrintedSymbol::Tap), '
+                   'PrintedCarrier::Symbol(PrintedSymbol::Energy)); }\n')
+        collected = ('fn new() { ability.visit_printed(|_, carrier| match carrier { '
+                     'PrintedCarrier::Symbol(symbol) => result.symbols.push(symbol), }); }\n')
+        checked = ('fn face_account() { let fields = SpanFields::new(typed); '
+                   'if let Err(reason) = printed_symbols(&fields, text) { return; } }\n')
+        reader = ('fn printed_symbols() { '
+                  '(PrintedSymbol::Mana, PrintedSymbol::Tap, PrintedSymbol::Energy); }\n')
+        visitor.write_text(emitted)
+        inventory.write_text(collected)
+        account.write_text(checked + reader)
+        self.assertEqual(guardrails(self.out)['compiler_unproved_symbol_readings'], {'count': 0, 'sites': []})
+
+        for producer, original, patch, expected in [
+            (visitor, emitted, emitted.replace('PrintedCarrier::Symbol(PrintedSymbol::Energy)', 'dropped'), 1),
+            (account, checked + reader, checked + reader.replace('PrintedSymbol::Energy', 'dropped'), 1),
+            (account, checked + reader, checked.replace('if let Err(reason) =', 'let _ =') + reader, 3),
+            (inventory, collected, collected.replace('result.symbols.push(symbol)', 'discard(symbol)'), 3),
+        ]:
+            producer.write_text(patch)
+            count = guardrails(self.out)['compiler_unproved_symbol_readings']['count']
+            self.assertEqual(count, expected)
+            producer.write_text(original)
+
     def test_resolution_trigger_guardrails_count_raw_readers_and_closed_events(self):
         self.write_guardrail_sources(self.out)
         compose = self.out / 'compiler/src/compose'
