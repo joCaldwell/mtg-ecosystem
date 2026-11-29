@@ -95,9 +95,8 @@ fn ability_word(word: &Option<String>, line: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The block mirror: exactly the shared ability fields, with sentences and
-/// the activation restriction kept raw so the step and timing tables can
-/// consume shapes outside the shared typed mirror. Unknown kinds and unknown
+/// The block mirror holds typed effects and keeps the remaining activation
+/// restriction and other operands in their archived form. Unknown kinds and
 /// fields reject.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -117,7 +116,7 @@ enum Block {
         ability_word: Option<String>,
         condition: Option<serde_json::Value>,
         trigger: Box<serde_json::Value>,
-        effects: Vec<serde_json::Value>,
+        effects: Vec<ast::Sentence>,
         /// "This ability triggers only once each turn."
         limit: Option<serde_json::Value>,
     },
@@ -125,23 +124,23 @@ enum Block {
         chapters: Vec<i64>,
         #[serde(rename = "abilityWord")]
         ability_word: Option<String>,
-        effects: Vec<serde_json::Value>,
+        effects: Vec<ast::Sentence>,
     },
     Spell {
         #[serde(rename = "abilityWord")]
         ability_word: Option<String>,
-        effects: Vec<serde_json::Value>,
+        effects: Vec<ast::Sentence>,
     },
     Loyalty {
         cost: LoyaltyCost,
-        effects: Vec<serde_json::Value>,
+        effects: Vec<ast::Sentence>,
     },
     Activated {
         restriction: Option<serde_json::Value>,
         #[serde(rename = "abilityWord")]
         ability_word: Option<String>,
         costs: Vec<ast::Cost>,
-        effects: Vec<serde_json::Value>,
+        effects: Vec<ast::Sentence>,
         /// CR 601.2f, 602.2b: "This ability costs ... less to activate".
         #[serde(rename = "costModifications")]
         cost_modifications: Option<Vec<serde_json::Value>>,
@@ -169,11 +168,11 @@ struct LoyaltyCost {
     amount: serde_json::Value,
 }
 
-/// Typed sentences and the whole-block shapes that need their own proofs.
-#[derive(Clone)]
-enum Part {
-    Typed(Sentence),
-    Reflexive(ManaCost, ast::Sentence),
+/// A trigger executes its printed effects or creates an independent
+/// reflexive ability after a shared payment.
+enum TriggerBody<'a> {
+    Effects(&'a [ast::Sentence]),
+    Reflexive(ManaCost, &'a ast::Sentence),
 }
 
 /// CR 113.10a, 605.1a: a quoted ability a static grants. The admitted form
@@ -209,92 +208,72 @@ fn quoted_ability(
     Ok(QuotedAbility::Mana(mana))
 }
 
-fn parts(effects: &[serde_json::Value]) -> Result<Vec<Part>, Failure> {
-    effects
-        .iter()
-        .map(|sentence| decode_sentence(sentence).map(Part::Typed))
-        .collect()
+fn direct_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
+    effects.iter().try_for_each(direct_sentence)
 }
 
-/// A reflexive payment is shared with the ability it creates. Read the
-/// original sentences before the resolving-control pass separates choices.
-fn reflexive_part(
-    effects: &[serde_json::Value],
-    site: &control::Site<'_>,
-    line: &str,
-) -> Result<Option<Part>, Failure> {
-    let Ok(typed) =
-        serde_json::from_value::<Vec<ast::Sentence>>(serde_json::Value::Array(effects.to_vec()))
-    else {
-        // Ordinary effects still take the shared resolving-control decoder.
-        return Ok(None);
+/// A direct sentence has no control positioning, fallback or unresolved scope.
+fn direct_sentence(sentence: &ast::Sentence) -> Result<(), Failure> {
+    let ast::Sentence {
+        condition: _,
+        condition_kind: _,
+        condition_position,
+        steps,
+        otherwise,
+        bindings: _,
+        after_conditional,
+    } = sentence;
+    check_steps(steps)?;
+    let field = if after_conditional.is_some() {
+        "afterConditional"
+    } else if condition_position.is_some() {
+        "conditionPosition"
+    } else if otherwise.is_some() {
+        "otherwise"
+    } else {
+        return Ok(());
     };
-    let part = resolution_triggers::reflexive(&typed, site, line)?;
-    if part.is_some()
-        && let Some(field) = effects
-            .iter()
-            .find_map(|sentence| crate::operands::null_field(sentence, "effects"))
-    {
-        return Err(unsupported(
-            "effects.steps",
-            format!("explicit null in a step: {field}"),
-        ));
-    }
-    Ok(part)
+    Err(unsupported(
+        "compose.step",
+        format!(
+            "unknown field `{field}`, expected one of `condition`, `conditionKind`, `bindings`, `steps`"
+        ),
+    ))
 }
 
-/// Decode one effect sentence; every step decodes through the generated
-/// effect schema.
-pub(crate) fn decode_sentence(raw: &serde_json::Value) -> Result<Sentence, Failure> {
-    if raw["steps"].as_array().is_some_and(|steps| {
-        steps.iter().any(|step| {
-            step["effect"] == "choose-object" && step["perPermanentType"]["types"].is_array()
-        })
+fn check_steps(steps: &[ast::Effect]) -> Result<(), Failure> {
+    if steps.iter().any(|step| {
+        matches!(step, ast::Effect::ChooseObject(choice)
+        if choice.per_permanent_type.as_ref().is_some_and(|each| each.types.is_some()))
     }) {
         return Err(unsupported(
             "compose.step",
             "per-player choice for listed permanent types needs APNAP selection and complement",
         ));
     }
-    serde_json::from_value(raw.clone()).map_err(|e| unsupported("compose.step", e.to_string()))
+    Ok(())
 }
 
-/// Project the control-free typed steps into the shared lowerer's sentence.
 fn core_sentence(
     steps: Vec<ast::Effect>,
     bindings: Option<Vec<ast::SentenceBindingsItem>>,
-) -> Result<Sentence, Failure> {
-    let mut x = Vec::with_capacity(steps.len());
-    let mut introduces = Vec::with_capacity(steps.len());
-    for step in &steps {
-        if matches!(step, ast::Effect::ChooseObject(choice)
-            if choice.per_permanent_type.as_ref().is_some_and(|each| each.types.is_some()))
-        {
-            return Err(unsupported(
-                "compose.step",
-                "per-player choice for listed permanent types needs APNAP selection and complement",
-            ));
-        }
-        // Peeled control branches have separate slots. Read only the step
-        // that will execute in this slot.
-        let (reads_x, introduced) = step_facts(step);
-        x.push(reads_x);
-        introduces.push(introduced);
-    }
-    Ok(Sentence {
+) -> Result<ast::Sentence, Failure> {
+    check_steps(&steps)?;
+    Ok(ast::Sentence {
         condition: None,
         condition_kind: None,
-        bindings: bindings.unwrap_or_default().iter().map(archived).collect(),
+        condition_position: None,
         steps,
-        reads_x: x,
-        introduces,
+        otherwise: None,
+        bindings,
+        after_conditional: None,
     })
 }
 
 /// Sentence conditions have no block table row; the shared step lowerer
 /// would reject them later, but reject here with a stable reason. X
 /// bindings ("where X is ...") lower in the shared step lowerer.
-fn plain_sentences(effects: &[Sentence]) -> Result<(), Failure> {
+fn plain_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
     if effects
         .iter()
         .any(|s| s.condition.is_some() || s.condition_kind.is_some())
@@ -310,33 +289,11 @@ fn plain_sentences(effects: &[Sentence]) -> Result<(), Failure> {
 /// Lower one block's sentences together, in printed order (CR 608.2c).
 fn append_effects(
     program: &mut SpellProgram,
-    parts: Vec<Part>,
+    sentences: &[ast::Sentence],
     block: usize,
     slots: &mut BTreeMap<String, u32>,
     context: Context,
-    damage: impl Fn(&[Sentence]) -> Result<(), Failure>,
-    scope: impl Into<Scope>,
-) -> Result<(), Failure> {
-    let typed = parts
-        .into_iter()
-        .map(|part| match part {
-            Part::Typed(sentence) => Ok(sentence),
-            Part::Reflexive(..) => Err(unsupported(
-                "compose.step",
-                "effect requires its whole-block lowering",
-            )),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    append_typed_effects(program, &typed, block, slots, context, damage, scope)
-}
-
-fn append_typed_effects(
-    program: &mut SpellProgram,
-    sentences: &[Sentence],
-    block: usize,
-    slots: &mut BTreeMap<String, u32>,
-    context: Context,
-    damage: impl Fn(&[Sentence]) -> Result<(), Failure>,
+    damage: impl Fn(&[ast::Sentence]) -> Result<(), Failure>,
     scope: impl Into<Scope>,
 ) -> Result<(), Failure> {
     plain_sentences(sentences)?;
@@ -347,7 +304,7 @@ fn append_typed_effects(
 fn activation(
     card: &Card<'_>,
     costs: &[ast::Cost],
-    parts: Vec<Part>,
+    effects: &[ast::Sentence],
     timing: SpellTiming,
     block: usize,
     printed: &str,
@@ -358,7 +315,7 @@ fn activation(
         || matches!(&ability.cost, ActivationCost::Composite { costs } if costs.sacrifice);
     append_effects(
         &mut ability.program,
-        parts,
+        effects,
         block,
         &mut BTreeMap::new(),
         Context::Activated,
@@ -407,7 +364,7 @@ fn activation_header(
 fn trigger(
     card: &Card<'_>,
     raw: &serde_json::Value,
-    parts: Vec<Part>,
+    body: TriggerBody<'_>,
     condition: Option<&serde_json::Value>,
     block: usize,
 ) -> Result<TriggeredAbility, Failure> {
@@ -419,13 +376,13 @@ fn trigger(
         if let Some(fields) = stripped.as_object_mut() {
             fields.remove("during");
         }
-        let mut ability = trigger(card, &stripped, parts, condition, block)?;
+        let mut ability = trigger(card, &stripped, body, condition, block)?;
         let TriggerCondition::Event { your_turn, .. } = &mut ability.condition;
         *your_turn = true;
         return Ok(ability);
     }
     let Some(occurrence) = raw.get("occurrence") else {
-        return trigger_event(card, raw, parts, condition, block);
+        return trigger_event(card, raw, body, condition, block);
     };
     let reject =
         |detail: &str| unsupported("compose.block", format!("trigger:occurrence:{detail}"));
@@ -452,7 +409,7 @@ fn trigger(
     if let Some(object) = stripped.as_object_mut() {
         object.remove("occurrence");
     }
-    let mut ability = trigger_event(card, &stripped, parts, condition, block)?;
+    let mut ability = trigger_event(card, &stripped, body, condition, block)?;
     let TriggerCondition::Event { pattern, .. } = &mut ability.condition;
     // "your Nth" and "their Nth" count the event player's own events; only
     // "the Nth spell of a turn" (each player, no per-player count) counts
@@ -494,7 +451,7 @@ fn trigger(
 fn trigger_event(
     card: &Card<'_>,
     raw: &serde_json::Value,
-    parts: Vec<Part>,
+    body: TriggerBody<'_>,
     condition: Option<&serde_json::Value>,
     block: usize,
 ) -> Result<TriggeredAbility, Failure> {
@@ -516,39 +473,27 @@ fn trigger_event(
         *intervening_if = Some(clause.condition());
     }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    let typed = parts
-        .iter()
-        .map(|part| match part {
-            Part::Typed(sentence) => Some(sentence.clone()),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>();
-    if let [Part::Reflexive(payment, sentence)] = parts.as_slice() {
-        program
-            .instructions
-            .push(resolution_triggers::lower_reflexive(
-                payment.clone(),
-                sentence,
-                &condition,
-                source_block(block)?,
-            )?);
-    } else if let Some([sentence]) = typed.as_deref()
-        && let Some(pump) = events::object_effect(condition.pattern(), sentence, block)?
-    {
-        program.instructions.push(pump);
-    } else if let Some(effects) = typed {
-        let clause = intervening.as_ref().ok().and_then(Option::as_ref);
-        triggered_effects(&condition, clause, &effects, block, &mut program)?;
-    } else {
-        append_effects(
-            &mut program,
-            parts,
-            block,
-            &mut BTreeMap::new(),
-            Context::Triggered,
-            |typed| validate_trigger_damage_sources(&condition, typed),
-            trigger_scope(&condition),
-        )?;
+    match body {
+        TriggerBody::Reflexive(payment, sentence) => {
+            program
+                .instructions
+                .push(resolution_triggers::lower_reflexive(
+                    payment,
+                    sentence,
+                    &condition,
+                    source_block(block)?,
+                )?);
+        }
+        TriggerBody::Effects(effects) => {
+            if let [sentence] = effects
+                && let Some(pump) = events::object_effect(condition.pattern(), sentence, block)?
+            {
+                program.instructions.push(pump);
+            } else {
+                let clause = intervening.as_ref().ok().and_then(Option::as_ref);
+                triggered_effects(&condition, clause, effects, block, &mut program)?;
+            }
+        }
     }
     intervening?;
     let functioning_zone = if condition.pattern().discards_source() {
@@ -1348,8 +1293,8 @@ fn compose_face(
                     let (before, before_slots) = (program.clone(), slots.clone());
                     let lower = |program: &mut SpellProgram,
                                  slots: &mut BTreeMap<String, u32>,
-                                 sentences: &[Sentence]| {
-                        append_typed_effects(
+                                 sentences: &[ast::Sentence]| {
+                        append_effects(
                             program,
                             sentences,
                             block,
@@ -1396,10 +1341,11 @@ fn compose_face(
                             "printed loyalty cost differs from the AST",
                         ));
                     }
+                    direct_sentences(&effects)?;
                     let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
                     append_effects(
                         &mut program,
-                        parts(&effects)?,
+                        &effects,
                         block,
                         &mut BTreeMap::new(),
                         Context::Activated,
@@ -1477,7 +1423,8 @@ fn compose_face(
                             modal::Header::Activated,
                             &site,
                             |sentences| {
-                                activation(&card, &costs, parts(sentences)?, timing, block, text)
+                                direct_sentences(sentences)?;
+                                activation(&card, &costs, sentences, timing, block, text)
                             },
                             |a: &mut ActivatedAbility| &mut a.program,
                         )?;
@@ -1558,11 +1505,11 @@ fn compose_face(
                         labels.mana.push(label);
                         definition.mana_abilities.push(mana);
                     } else {
-                        let lower = |sentences: &[Sentence]| {
+                        let lower = |sentences: &[ast::Sentence]| {
                             activation(
                                 &card,
                                 &costs,
-                                sentences.iter().cloned().map(Part::Typed).collect(),
+                                sentences,
                                 timing,
                                 block,
                                 &result.lines[block].text,
@@ -1683,7 +1630,14 @@ fn compose_face(
                             modal::Header::Triggered,
                             &site,
                             |sentences| {
-                                trigger(&card, &event, parts(sentences)?, condition.as_ref(), block)
+                                direct_sentences(sentences)?;
+                                trigger(
+                                    &card,
+                                    &event,
+                                    TriggerBody::Effects(sentences),
+                                    condition.as_ref(),
+                                    block,
+                                )
                             },
                             |a: &mut TriggeredAbility| &mut a.program,
                         )?;
@@ -1704,17 +1658,18 @@ fn compose_face(
                         typed: &typed_blocks[block],
                         context: Context::Triggered,
                     };
-                    let ability = if let Some(part) =
-                        reflexive_part(&effects, &site, &result.lines[block].text)?
+                    // Read the original payment and body before peeling control.
+                    let ability = if let Some(body) =
+                        resolution_triggers::reflexive(&effects, &site, &result.lines[block].text)?
                     {
-                        trigger(&card, &event, vec![part], condition.as_ref(), block)?
+                        trigger(&card, &event, body, condition.as_ref(), block)?
                     } else {
                         let peeled = control::peel(&effects)?;
-                        let lower = |sentences: &[Sentence]| {
+                        let lower = |sentences: &[ast::Sentence]| {
                             trigger(
                                 &card,
                                 &event,
-                                sentences.iter().cloned().map(Part::Typed).collect(),
+                                TriggerBody::Effects(sentences),
                                 condition.as_ref(),
                                 block,
                             )

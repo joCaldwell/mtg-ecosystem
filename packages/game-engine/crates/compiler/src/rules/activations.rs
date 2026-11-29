@@ -538,7 +538,7 @@ fn spend_filter(mut filter: ast::ObjectFilter, context: kir::Context) -> Result<
 
 pub(crate) fn lower_mana_ability(
     costs: &[ast::Cost],
-    effects: &[Sentence],
+    effects: &[ast::Sentence],
     restriction: Option<&SourceActivationRestriction>,
     block: usize,
     kind: CardKind,
@@ -551,10 +551,11 @@ pub(crate) fn lower_mana_ability(
     {
         return Ok(None);
     }
-    if effects
-        .iter()
-        .any(|s| !s.bindings.is_empty() || s.condition.is_some() || s.condition_kind.is_some())
-    {
+    if effects.iter().any(|s| {
+        !s.bindings.as_ref().is_none_or(Vec::is_empty)
+            || s.condition.is_some()
+            || s.condition_kind.is_some()
+    }) {
         return Err(unsupported(
             "bindings",
             "bindings outside spell instructions",

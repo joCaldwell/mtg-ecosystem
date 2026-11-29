@@ -86,7 +86,7 @@ enum PaymentStep {
 /// A block's sentences with their control peeled off.
 pub(super) struct Peeled {
     /// The core sentences: printed steps, groups flattened, without control.
-    pub sentences: Vec<Sentence>,
+    pub sentences: Vec<ast::Sentence>,
     wraps: Vec<Wrap>,
 }
 
@@ -97,32 +97,17 @@ impl Peeled {
 }
 
 /// Peel every control construct off a block's printed sentences.
-pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
+pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled, Failure> {
     if shows_prefix(effects) || private_selection(effects) {
+        direct_sentences(effects)?;
         return Ok(Peeled {
-            sentences: effects
-                .iter()
-                .map(decode_sentence)
-                .collect::<Result<_, _>>()?,
+            sentences: effects.to_vec(),
             wraps: vec![],
         });
     }
-    let printed = effects
-        .iter()
-        .map(|sentence| {
-            if let Some(field) = null_field(sentence, "effects") {
-                return Err(unsupported(
-                    "compose.step",
-                    format!("explicit null in a step: {field}"),
-                ));
-            }
-            ast::Sentence::deserialize(sentence)
-                .map_err(|error| unsupported("compose.step", error.to_string()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut sentences = Vec::with_capacity(printed.len());
+    let mut sentences = Vec::with_capacity(effects.len());
     let mut wraps = Vec::new();
-    let mut printed = printed.into_iter().enumerate().peekable();
+    let mut printed = effects.iter().cloned().enumerate().peekable();
     // The printed optional payment an "if you do/don't" sentence reads.
     let mut payment = None;
     while let Some((index, sentence)) = printed.next() {
@@ -206,20 +191,19 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
 /// selection, owned whole by the shared step lowering, not a control wrap.
 /// CR 701.20a: a block beginning with a public library-prefix reveal keeps
 /// its printed "may"; the reveal lowering bounds the choice by it.
-fn shows_prefix(effects: &[Value]) -> bool {
+fn shows_prefix(effects: &[ast::Sentence]) -> bool {
     effects.first().is_some_and(|first| {
-        decode_sentence(first).is_ok_and(|s| crate::rules::reveal::shows_prefix(&s))
+        direct_sentence(first).is_ok() && crate::rules::reveal::shows_prefix(first)
     })
 }
 
-fn private_selection(effects: &[Value]) -> bool {
+fn private_selection(effects: &[ast::Sentence]) -> bool {
     let [look, group, ..] = effects else {
         return false;
     };
-    matches!(
-        (decode_sentence(look), decode_sentence(group)),
-        (Ok(look), Ok(group)) if crate::rules::look::selects_privately(&look, &group)
-    )
+    direct_sentence(look).is_ok()
+        && direct_sentence(group).is_ok()
+        && crate::rules::look::selects_privately(look, group)
 }
 
 /// CR 118.12, 608.2c: a sentence that is only "[player] may pay [cost]",
@@ -1040,13 +1024,11 @@ pub(super) fn admitted(
 }
 
 /// The core sentences before step `step` of sentence `sentence`.
-fn prefix(sentences: &[Sentence], sentence: usize, step: usize) -> Vec<Sentence> {
+fn prefix(sentences: &[ast::Sentence], sentence: usize, step: usize) -> Vec<ast::Sentence> {
     let mut out = sentences[..sentence].to_vec();
     if step > 0 {
         let mut partial = sentences[sentence].clone();
         partial.steps.truncate(step);
-        partial.reads_x.truncate(step);
-        partial.introduces.truncate(step);
         out.push(partial);
     }
     out
@@ -1061,7 +1043,7 @@ pub(super) fn apply(
     site: &Site<'_>,
     instructions: &mut Vec<Instruction>,
     base: usize,
-    count: impl Fn(&[Sentence]) -> Result<usize, Failure>,
+    count: impl Fn(&[ast::Sentence]) -> Result<usize, Failure>,
 ) -> Result<(), Failure> {
     if peeled.is_plain() {
         return Ok(());
@@ -1196,6 +1178,14 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn peel_printed(effects: &[Value]) -> Result<Peeled, Failure> {
+        let typed: Vec<ast::Sentence> = effects
+            .iter()
+            .map(|value| ast::Sentence::deserialize(value).unwrap())
+            .collect();
+        peel(&typed)
+    }
+
     #[test]
     fn a_strict_comparison_at_the_integer_limit_rejects() {
         let gt = |value: i64| json!({"op": "gt", "value": {"amount": "fixed", "value": value}});
@@ -1223,8 +1213,8 @@ mod tests {
         paid["condition"] = json!({"condition": "you-do"});
         let mut declined = paid.clone();
         declined["condition"] = json!({"condition": "you-dont"});
-        let peeled = peel(&[pay.clone(), paid.clone(), pay.clone(), declined]).unwrap();
-        let typed_draw = decode_sentence(&draw).unwrap();
+        let peeled = peel_printed(&[pay.clone(), paid.clone(), pay.clone(), declined]).unwrap();
+        let typed_draw = ast::Sentence::deserialize(&draw).unwrap();
         assert_eq!(peeled.sentences, [typed_draw.clone(), typed_draw]);
         assert!(matches!(peeled.wraps.as_slice(), [first, second]
             if first.sentence == 0 && second.sentence == 1
@@ -1232,7 +1222,7 @@ mod tests {
                 if path == "/effects/0/steps/0")
             && matches!(&second.kind, Kind::Pays { path, unless: true, .. }
                 if path == "/effects/2/steps/0")));
-        let separated = peel(&[pay.clone(), draw, paid.clone()]).unwrap();
+        let separated = peel_printed(&[pay.clone(), draw, paid.clone()]).unwrap();
         assert!(
             !separated
                 .wraps
@@ -1259,13 +1249,13 @@ mod tests {
                 "amount": {"amount": "fixed", "value": 1}
             }]
         });
-        let peeled = peel(std::slice::from_ref(&sentence)).unwrap();
+        let peeled = peel_printed(std::slice::from_ref(&sentence)).unwrap();
         assert!(matches!(peeled.wraps.as_slice(), [wrap]
             if matches!(&wrap.kind, Kind::UnlessPays { path, condition }
                 if path == "/effects/0/condition"
                     && matches!(payment(&condition.cost), Ok(Payment::Generic { .. })))));
         sentence["condition"]["multiplier"] = json!({"amount": "fixed", "value": 2});
-        let Err(failure) = peel(&[sentence]) else {
+        let Err(failure) = peel_printed(&[sentence]) else {
             panic!("a repeated payment needs its own lowering");
         };
         assert_eq!(
@@ -1292,7 +1282,7 @@ mod tests {
             },
             "targetPolicy": "retain-original"
         });
-        let peel_one = |step: &Value| peel(&[json!({"steps": [step]})]);
+        let peel_one = |step: &Value| peel_printed(&[json!({"steps": [step]})]);
         let peeled = peel_one(&step).unwrap();
         assert!(matches!(peeled.wraps.as_slice(), [wrap]
             if (wrap.start, wrap.end) == (0, 2)
@@ -1311,7 +1301,7 @@ mod tests {
         let draw = json!({"effect": "draw", "who": {"player": "you"},
                           "amount": {"amount": "fixed", "value": 1}});
         let peeled =
-            peel(&[json!({"steps": [group("you", json!([group("you", json!([draw]))]))]})])
+            peel_printed(&[json!({"steps": [group("you", json!([group("you", json!([draw]))]))]})])
                 .unwrap();
         let whos: Vec<_> = peeled
             .wraps
@@ -1337,7 +1327,7 @@ mod tests {
 
     #[test]
     fn prefixes_keep_bindings_and_clip_per_step_evidence() {
-        let peeled = peel(&[json!({
+        let peeled = peel_printed(&[json!({
             "steps": [{
                 "effect": "optional-group", "who": {"player": "you"}, "steps": [{
                     "effect": "tap", "optional": true, "decidedBy": {"player": "you"},
@@ -1356,10 +1346,12 @@ mod tests {
         };
         let whole = &peeled.sentences[0];
         assert_eq!(short.steps, whole.steps[..1]);
-        assert_eq!(short.reads_x, [false]);
-        assert_eq!(whole.reads_x, [false, true]);
-        assert_eq!(short.introduces, whole.introduces[..1]);
-        assert!(short.introduces[0].object_target);
+        let short_facts: Vec<_> = short.steps.iter().map(step_facts).collect();
+        let whole_facts: Vec<_> = whole.steps.iter().map(step_facts).collect();
+        assert_eq!(short_facts, whole_facts[..1]);
+        assert!(!short_facts[0].0);
+        assert!(short_facts[0].1.object_target);
+        assert!(whole_facts[1].0);
         assert_eq!(short.bindings, whole.bindings);
         assert!(
             matches!(&peeled.wraps[1].kind, Kind::Optional { who: Some(path) }
@@ -1380,7 +1372,7 @@ mod tests {
                 }]);
                 group["optional"] = json!(true);
             }
-            let Err(failure) = peel(&[json!({"steps": [group]})]) else {
+            let Err(failure) = peel_printed(&[json!({"steps": [group]})]) else {
                 panic!("an empty or qualified group was admitted");
             };
             assert_eq!(failure.path, "compose.control");

@@ -6,7 +6,7 @@ pub(super) fn chapters(
     card: &Card<'_>,
     numbers: Vec<i64>,
     word: &Option<String>,
-    effects: &[serde_json::Value],
+    effects: &[ast::Sentence],
     text: &str,
     site: &control::Site<'_>,
 ) -> Result<Vec<TriggeredAbility>, Failure> {
@@ -35,9 +35,9 @@ pub(super) fn chapters(
     }
 
     let peeled = control::peel(effects)?;
-    let lower = |sentences: &[Sentence]| {
+    let lower = |sentences: &[ast::Sentence]| {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
-        append_typed_effects(
+        append_effects(
             &mut program,
             sentences,
             site.index,

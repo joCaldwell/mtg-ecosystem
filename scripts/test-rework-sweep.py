@@ -245,6 +245,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                                             'compiler_raw_library_shape_sites',
                                             'compiler_raw_operand_retirement_sites',
+                                            'compiler_sentence_carrier_sites',
                                             'compiler_raw_account_resolution_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
@@ -633,6 +634,28 @@ class SweepTests(unittest.TestCase):
         printed.write_text('fn f() { lower_spend_rule(); }\n')
         self.assertEqual(guardrails(self.out)['compiler_raw_operand_retirement_sites'],
                          {'count': 0, 'sites': []})
+
+    def test_sentence_carrier_guardrail_counts_mirror_and_modal_shapes(self):
+        self.write_guardrail_sources(self.out)
+        src = self.out / 'compiler/src'
+        for directory in ('compose', 'ingest'):
+            (src / directory).mkdir(parents=True, exist_ok=True)
+        (src / 'ingest/mirror.rs').write_text('struct Sentence { steps: Vec<Effect> }\n')
+        (src / 'compose.rs').write_text(
+            'fn parts() { decode_sentence(raw); bindings.iter().map(archived); }\n'
+            'fn typed(body: &ast::Sentence) {}\n'
+            'struct Block { effects: Vec<serde_json::Value> }\n'
+            '// decode_sentence and SentenceFields\n'
+            '#[cfg(test)]\nmod tests { fn fixture() { decode_sentence(raw); } }\n')
+        (src / 'compose/modal.rs').write_text('fn lower(count: &Value) { json!({}); }\n')
+        (src / 'compose/antecedent_tests.rs').write_text('fn fixture() { decode_sentence(raw); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_sentence_carrier_sites'], {
+            'count': 6,
+            'sites': ['compiler/src/compose.rs:1'] * 2
+                     + ['compiler/src/compose.rs:3']
+                     + ['compiler/src/compose/modal.rs:1'] * 2
+                     + ['compiler/src/ingest/mirror.rs:1'],
+        })
 
     def test_raw_control_peel_guardrail_counts_field_accesses_and_counted_hooks(self):
         self.write_guardrail_sources(self.out)

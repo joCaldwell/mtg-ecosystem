@@ -7,7 +7,7 @@ pub(crate) mod controller_library {
     // and an injected lookup cannot borrow a different printed effect.
     pub(crate) fn lower_cast_opponent_damage(
         condition: &TriggerCondition,
-        effects: &[Sentence],
+        effects: &[ast::Sentence],
         block: u32,
         program: &mut SpellProgram,
     ) -> Result<Option<Instruction>, Failure> {
@@ -19,7 +19,7 @@ pub(crate) mod controller_library {
             return Ok(None);
         }
         let [
-            Sentence {
+            ast::Sentence {
                 bindings,
                 steps,
                 condition: None,
@@ -56,7 +56,7 @@ pub(crate) mod controller_library {
         let ast::PlayerRef::TargetOpponent(target) = to.r#ref.as_ref() else {
             return Ok(None);
         };
-        if !bindings.is_empty()
+        if !bindings.as_ref().is_none_or(Vec::is_empty)
             || target.count.is_some()
             || target.up_to.is_some()
             || target.random.is_some()
@@ -102,12 +102,12 @@ pub(crate) mod source_dies_nonland_destroy {
 
     pub(crate) fn instruction(
         condition: &TriggerCondition,
-        effects: &[Sentence],
+        effects: &[ast::Sentence],
         intervening: Option<&kir::Intervening>,
         block: u32,
     ) -> Option<Instruction> {
         let [
-            Sentence {
+            ast::Sentence {
                 condition: None,
                 condition_kind: None,
                 bindings,
@@ -120,7 +120,7 @@ pub(crate) mod source_dies_nonland_destroy {
         };
         if *condition.pattern() == EventPattern::self_dies()
             && intervening.is_none()
-            && bindings.is_empty()
+            && bindings.as_ref().is_none_or(Vec::is_empty)
             && matches!(steps.as_slice(),
             [destroy @ ast::Effect::Destroy(destroyed)]
                 if destroy.unread(&["what", "regenerationForbidden"]).is_none()

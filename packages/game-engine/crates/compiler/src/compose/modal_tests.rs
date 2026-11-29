@@ -303,16 +303,18 @@ fn a_modal_activation_that_adds_mana_rejects_by_name() {
         .unwrap()
         .clone();
     let effects = ability["effects"].as_array().unwrap().clone();
-    assert!(modal::declared(&effects));
-    modal::reject_mana_modes(&effects).unwrap();
+    let typed = Vec::<ast::Sentence>::deserialize(&ability["effects"]).unwrap();
+    assert!(modal::declared(&typed));
+    modal::reject_mana_modes(&typed).unwrap();
     let mut mana = effects;
     mana[0]["steps"][0]["options"][1]["effects"] = json!([{"steps": [{
         "effect": "add-mana",
         "who": {"player": "you"},
         "mana": {"mana": "fixed", "symbols": ["C", "C"]}
     }]}]);
+    let typed = Vec::<ast::Sentence>::deserialize(json!(mana)).unwrap();
     assert_eq!(
-        modal::reject_mana_modes(&mana).unwrap_err().reason,
+        modal::reject_mana_modes(&typed).unwrap_err().reason,
         "verb:modal:mana_ability"
     );
 }

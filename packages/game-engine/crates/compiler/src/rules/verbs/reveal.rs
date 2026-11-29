@@ -32,7 +32,7 @@ fn reject(detail: &str) -> Failure {
 }
 
 /// The library-prefix reveal a sentence consists of, if it does.
-fn reveal(sentence: &Sentence) -> Option<&ast::EffectReveal> {
+fn reveal(sentence: &ast::Sentence) -> Option<&ast::EffectReveal> {
     match sentence.steps.as_slice() {
         [ast::Effect::Reveal(reveal)]
             if matches!(reveal.what.as_ref(), ast::ObjectRef::LibraryCards(_)) =>
@@ -46,14 +46,14 @@ fn reveal(sentence: &Sentence) -> Option<&ast::EffectReveal> {
 /// CR 701.20a: a block that begins by revealing a library prefix belongs to
 /// this family. The printed "may" of its choice is the choice's own bound, so
 /// the control peel leaves the block whole.
-pub(crate) fn shows_prefix(first: &Sentence) -> bool {
+pub(crate) fn shows_prefix(first: &ast::Sentence) -> bool {
     reveal(first).is_some()
 }
 
-fn plain(sentence: &Sentence) -> bool {
+fn plain(sentence: &ast::Sentence) -> bool {
     sentence.condition.is_none()
         && sentence.condition_kind.is_none()
-        && sentence.bindings.is_empty()
+        && sentence.bindings.as_ref().is_none_or(Vec::is_empty)
 }
 
 /// "The top N cards of your library", N fixed and positive.
@@ -109,7 +109,7 @@ fn own_zone(to: &ast::ZoneRef, kind: ast::Zone) -> bool {
 
 /// "You may put a [filter] card from among them into your hand": the
 /// choice's card filter.
-fn choice(sentence: &Sentence) -> Result<ast::ObjectFilter, Failure> {
+fn choice(sentence: &ast::Sentence) -> Result<ast::ObjectFilter, Failure> {
     let [step @ ast::Effect::MoveZone(movement)] = sentence.steps.as_slice() else {
         return Err(reject("selection_action"));
     };
@@ -143,7 +143,7 @@ fn choice(sentence: &Sentence) -> Result<ast::ObjectFilter, Failure> {
 }
 
 /// "Put the rest into your graveyard."
-fn rest_to_graveyard(sentence: &Sentence) -> bool {
+fn rest_to_graveyard(sentence: &ast::Sentence) -> bool {
     match sentence.steps.as_slice() {
         [movement] => matches!(
             movement.plain_move(),
@@ -164,7 +164,7 @@ fn rest_to_graveyard(sentence: &Sentence) -> bool {
 /// Lower a block beginning with a library-prefix reveal, or `None` when the
 /// block does not begin with one ([`shows_prefix`]).
 pub(crate) fn block(
-    effects: &[Sentence],
+    effects: &[ast::Sentence],
     context: Context,
     source_block: u32,
 ) -> Option<Result<Instruction, Failure>> {
@@ -174,8 +174,8 @@ pub(crate) fn block(
 }
 
 fn lower(
-    effects: &[Sentence],
-    first: &Sentence,
+    effects: &[ast::Sentence],
+    first: &ast::Sentence,
     shown: &ast::EffectReveal,
     context: Context,
     source_block: u32,

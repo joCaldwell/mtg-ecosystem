@@ -89,9 +89,11 @@ impl StepCx<'_> {
 /// A count of your hand changes as you draw and is read by one step only.
 /// "Damage changes no power" holds only while wither, infect and loyalty
 /// damage stay unmodelled; admitting them must narrow this list.
-fn stable_rereads(sentence: &Sentence, x: &kir::Amount) -> Result<(), Failure> {
-    let readers: Vec<usize> = (0..sentence.steps.len())
-        .filter(|&i| sentence.reads_x.get(i) == Some(&true))
+fn stable_rereads(steps: &[ast::Effect], reads_x: &[bool], x: &kir::Amount) -> Result<(), Failure> {
+    let readers: Vec<_> = reads_x
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &reads)| reads.then_some(index))
         .collect();
     let (Some(&first), Some(&last)) = (readers.first(), readers.last()) else {
         return Err(unsupported("bindings", "unused X"));
@@ -100,7 +102,7 @@ fn stable_rereads(sentence: &Sentence, x: &kir::Amount) -> Result<(), Failure> {
         return Ok(());
     }
     if x.counts_hand()
-        || !sentence.steps[first..last].iter().all(|step| {
+        || !steps[first..last].iter().all(|step| {
             matches!(
                 step,
                 ast::Effect::Draw(_) | ast::Effect::Variant99(_) | ast::Effect::Damage(_)
@@ -527,7 +529,10 @@ fn pilot_amount_relative(
     }
 }
 
-fn pilot_x_binding(cx: &mut StepCx<'_>, sentence: &Sentence) -> Result<Option<Amount>, Failure> {
+fn pilot_x_binding(
+    cx: &mut StepCx<'_>,
+    sentence: &ast::Sentence,
+) -> Result<Option<Amount>, Failure> {
     fn contains_x(amount: &Amount) -> bool {
         match amount {
             Amount::Var {
@@ -542,7 +547,8 @@ fn pilot_x_binding(cx: &mut StepCx<'_>, sentence: &Sentence) -> Result<Option<Am
             _ => false,
         }
     }
-    let original = match lower_x_binding(&sentence.bindings, cx.context) {
+    let bindings = sentence.bindings.as_deref().unwrap_or_default();
+    let original = match lower_x_binding(bindings, cx.context) {
         Ok(amount) => return Ok(amount),
         Err(failure) => failure,
     };
@@ -553,10 +559,9 @@ fn pilot_x_binding(cx: &mut StepCx<'_>, sentence: &Sentence) -> Result<Option<Am
     {
         return Err(original);
     }
-    let [binding] = sentence.bindings.as_slice() else {
+    let [binding] = bindings else {
         return Err(original);
     };
-    let binding: ast::SentenceBindingsItem = typed(binding, "bindings")?;
     if binding.as_of.is_some() {
         return Err(original);
     }
@@ -619,7 +624,7 @@ pub(crate) fn step(effect: &str, detail: &str) -> Failure {
 
 pub(crate) fn append_spell_effects(
     program: &mut SpellProgram,
-    effects: &[Sentence],
+    effects: &[ast::Sentence],
     block: usize,
     slots: &mut BTreeMap<String, u32>,
     scope: impl Into<Scope>,
@@ -644,7 +649,7 @@ pub(crate) fn append_spell_effects(
             || !program.targets.is_empty()
             || sentence.condition.is_some()
             || sentence.condition_kind.is_some()
-            || !sentence.bindings.is_empty()
+            || !sentence.bindings.as_ref().is_none_or(Vec::is_empty)
         {
             return Err(reject());
         }
@@ -655,7 +660,7 @@ pub(crate) fn append_spell_effects(
         if program.optional_target {
             return Err(reject());
         }
-        prior = prior.join(sentence.introduces[0]);
+        prior = prior.join(step_facts(action).1);
         sentences.next();
     }
     // CR 608.2d, 701.20e: an optional revealed selection from a private
@@ -677,8 +682,8 @@ pub(crate) fn append_spell_effects(
             program
                 .instructions
                 .push(Instruction::act(verb, source_block));
-            for introduced in sentence.introduces.iter().chain(&next.introduces) {
-                prior = prior.join(*introduced);
+            for step in sentence.steps.iter().chain(&next.steps) {
+                prior = prior.join(step_facts(step).1);
             }
             sentences.next();
             continue;
@@ -695,23 +700,24 @@ pub(crate) fn append_spell_effects(
         let joined;
         let sentence = match (sentence.steps.as_slice(), sentences.peek()) {
             ([ast::Effect::Search(_)], Some(next))
-                if sentence.bindings.is_empty()
+                if sentence.bindings.as_ref().is_none_or(Vec::is_empty)
                     && next.condition.is_none()
                     && next.condition_kind.is_none()
-                    && next.bindings.is_empty()
+                    && next.bindings.as_ref().is_none_or(Vec::is_empty)
                     && matches!(
                         next.steps.first(),
                         Some(ast::Effect::Reveal(_) | ast::Effect::MoveZone(_))
                     ) =>
             {
                 let next = sentences.next().expect("peeked");
-                joined = Sentence {
+                joined = ast::Sentence {
                     condition: None,
                     condition_kind: None,
-                    bindings: vec![],
+                    condition_position: None,
+                    bindings: None,
                     steps: [sentence.steps.as_slice(), &next.steps].concat(),
-                    reads_x: [sentence.reads_x.as_slice(), &next.reads_x].concat(),
-                    introduces: [sentence.introduces.as_slice(), &next.introduces].concat(),
+                    otherwise: None,
+                    after_conditional: None,
                 };
                 &joined
             }
@@ -725,19 +731,16 @@ pub(crate) fn append_spell_effects(
         // step or a later one introduces (the tokens it creates) do not
         // exist yet and cannot be what X describes. Its targets and the
         // source already exist.
-        let first_reader = sentence
-            .reads_x
+        let (reads_x, introduces): (Vec<_>, Vec<_>) = sentence.steps.iter().map(step_facts).unzip();
+        let first_reader = reads_x
             .iter()
             .position(|reads| *reads)
-            .unwrap_or(sentence.introduces.len());
-        let pending = sentence
-            .introduces
+            .unwrap_or(introduces.len());
+        let pending = introduces
             .iter()
             .fold(Introduced::default(), |all, step| all.join(*step));
         let before_x = Introduced {
-            other: sentence.introduces[..first_reader]
-                .iter()
-                .any(|step| step.other),
+            other: introduces[..first_reader].iter().any(|step| step.other),
             ..pending
         };
         let bound = pilot_x_binding(
@@ -763,18 +766,17 @@ pub(crate) fn append_spell_effects(
             sentence,
         )?;
         if let Some(x) = &bound {
-            stable_rereads(sentence, x)?;
+            stable_rereads(&sentence.steps, &reads_x, x)?;
         }
-        let reads = |range: std::ops::Range<usize>| {
+        let reads = |range| {
             bound.is_some()
-                && sentence
-                    .reads_x
+                && reads_x
                     .get(range)
-                    .is_some_and(|r| r.contains(&true))
+                    .is_some_and(|r: &[bool]| r.contains(&true))
         };
         let mut at = 0;
         while let Some(s) = sentence.steps.get(at) {
-            let step_prior = sentence.introduces[..at]
+            let step_prior = introduces[..at]
                 .iter()
                 .fold(prior, |all, step| all.join(*step));
             let mut cx = StepCx {
@@ -858,7 +860,7 @@ pub(crate) fn append_spell_effects(
                     sentences.peek().copied().filter(|next| {
                         next.condition.is_none()
                             && next.condition_kind.is_none()
-                            && next.bindings.is_empty()
+                            && next.bindings.as_ref().is_none_or(Vec::is_empty)
                             && next.steps.len() == 1
                     })
                 } else {
@@ -890,7 +892,7 @@ pub(crate) fn append_spell_effects(
                     source_block,
                 });
                 if let Some(following) = following {
-                    prior = prior.join(following.introduces[0]);
+                    prior = prior.join(step_facts(&following.steps[0]).1);
                     sentences.next();
                 }
                 at += 2;

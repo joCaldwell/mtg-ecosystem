@@ -8,33 +8,6 @@
 //! keeps the decode error.
 use super::*;
 
-pub(crate) fn present_ast_field<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(deserializer).map(Some)
-}
-
-// CR 113.10, 611.2a/c and 613.1f: gained keyword abilities share the
-// ordinary captured-target grant operation. The complete program is validated
-// by contracts; this decoder must never discard an unreviewed ability or field.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "serde_json::Value")]
-pub(crate) struct Sentence {
-    pub(crate) condition: Option<serde_json::Value>,
-    pub(crate) condition_kind: Option<String>,
-    pub(crate) bindings: Vec<serde_json::Value>,
-    pub(crate) steps: Vec<ast::Effect>,
-    /// CR 107.3: which steps read the sentence's variable X, in step order.
-    pub(crate) reads_x: Vec<bool>,
-    /// CR 608.2c: the objects each step names that a later pronoun could
-    /// mean, in step order.
-    pub(crate) introduces: Vec<Introduced>,
-}
-
 /// The objects one printed step names besides its own pronouns and the
 /// source (CR 201.5, 700.7, 608.2c). A later "it" or "that <noun>" may mean any of
 /// them, so the antecedent rule counts them as candidates.
@@ -143,53 +116,6 @@ pub(crate) fn step_facts(step: &ast::Effect) -> (bool, Introduced) {
         }
     });
     (reads_x, introduces)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SentenceFields {
-    #[serde(default, deserialize_with = "present_ast_field")]
-    condition: Option<serde_json::Value>,
-    #[serde(
-        default,
-        rename = "conditionKind",
-        deserialize_with = "present_ast_field"
-    )]
-    condition_kind: Option<String>,
-    #[serde(default)]
-    bindings: Vec<serde_json::Value>,
-    steps: Vec<ast::Effect>,
-}
-
-impl TryFrom<serde_json::Value> for Sentence {
-    type Error = serde_json::Error;
-    fn try_from(value: serde_json::Value) -> Result<Self, Self::Error> {
-        // The generated decoders read an explicit null as an absent
-        // optional field; a printed step never spells a term as null.
-        if let Some(field) = value
-            .get("steps")
-            .and_then(|steps| crate::operands::null_field(steps, "steps"))
-        {
-            return Err(serde::de::Error::custom(format!(
-                "explicit null in a step: {field}"
-            )));
-        }
-        let SentenceFields {
-            condition,
-            condition_kind,
-            bindings,
-            steps,
-        } = serde_json::from_value(value)?;
-        let (reads_x, introduces) = steps.iter().map(step_facts).unzip();
-        Ok(Self {
-            condition,
-            condition_kind,
-            bindings,
-            steps,
-            reads_x,
-            introduces,
-        })
-    }
 }
 
 /// The archived JSON of one decoded AST value. The generated encoders

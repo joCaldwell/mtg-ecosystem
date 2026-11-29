@@ -493,6 +493,35 @@ def compiler_raw_operand_retirement_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_sentence_carrier_sites(sources):
+    """Count the lowering mirror and raw sentence/mode carrier sites."""
+    patterns = {
+        'compose.rs': (r'\bmap\s*\(\s*archived\b'
+                       r'|\beffects:\s*Vec\s*<\s*(?:serde_json::)?Value\s*>'),
+        'compose/control.rs': (r'\bfn\s+(?:peel|shows_prefix|private_selection)'
+                               r'\s*\(\s*effects:\s*&\[(?:serde_json::)?Value\]'),
+        'compose/modal.rs': r'\b(?:Value|OptionBody|Declaration)\b|\bjson\s*!|\bserde_json::from_value\b',
+        'compose/resolution_triggers.rs': r'\barchived\s*\(',
+        'operands.rs': r'\bfn\s+lower_x_binding\s*\(\s*bindings:\s*&\[(?:serde_json::)?Value\]',
+        'rules/verbs/mod.rs': r'\btyped\s*\(\s*binding\b',
+    }
+    mirror = r'\b(?:SentenceFields|decode_sentence|ingest::Sentence)\b|(?<!::)\bSentence\b'
+    sites = []
+    for path, source in sources.items():
+        if not path.startswith('compiler/src/'):
+            continue
+        file = path.removeprefix('compiler/src/')
+        if file.startswith('tests/') or 'test' in Path(file).name:
+            continue
+        code, _, _ = rust_source(source)
+        tests = re.search(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', code)
+        production = code[:tests.start()] if tests else code
+        pattern = '|'.join((mirror, patterns[file])) if file in patterns else mirror
+        sites.extend(f'{path}:{production.count(chr(10), 0, match.start()) + 1}'
+                     for match in re.finditer(pattern, production))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_raw_reveal_prefix_sites(sources, strings):
     """Inventory raw-JSON lowering of public library-prefix reveals.
 
@@ -1001,6 +1030,7 @@ def guardrails(crates):
         'compiler_raw_library_look_sites': compiler_raw_library_look_sites(sources, literals),
         'compiler_raw_library_shape_sites': compiler_raw_library_shape_sites(sources),
         'compiler_raw_operand_retirement_sites': compiler_raw_operand_retirement_sites(sources),
+        'compiler_sentence_carrier_sites': compiler_sentence_carrier_sites(sources),
         'compiler_raw_reveal_prefix_sites': compiler_raw_reveal_prefix_sites(sources, literals),
         'compiler_raw_control_peel_sites': compiler_raw_control_peel_sites(sources, literals),
         'compiler_raw_restriction_sites': compiler_raw_restriction_sites(sources, literals),
