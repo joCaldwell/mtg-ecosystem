@@ -98,7 +98,7 @@ pub(crate) mod source_dies_nonland_destroy {
     pub(crate) fn instruction(
         condition: &TriggerCondition,
         effects: &[Sentence],
-        intervening: Option<&SourceCondition>,
+        intervening: Option<&kir::Intervening>,
         block: u32,
     ) -> Option<Instruction> {
         let [
@@ -137,85 +137,6 @@ pub(crate) mod source_dies_nonland_destroy {
             },
             block,
         )
-    }
-}
-pub(crate) mod land_entry_gain_life {
-    use super::*;
-    pub(crate) fn lower(
-        trigger: &ast::Trigger,
-        effects: &[Sentence],
-        intervening: Option<&SourceCondition>,
-        block: usize,
-    ) -> Result<Option<TriggeredAbility>, Failure> {
-        if !matches!(super::triggers::enters(trigger), Some(TriggerObject::This { noun }) if noun == "land")
-        {
-            return Ok(None);
-        }
-        let [
-            Sentence {
-                bindings,
-                steps,
-                condition: None,
-                condition_kind: None,
-                ..
-            },
-        ] = effects
-        else {
-            return Ok(None);
-        };
-        let [step] = steps.as_slice() else {
-            return Ok(None);
-        };
-        let ast::Effect::Variant99(life) = step else {
-            return Ok(None);
-        };
-        let ast::EffectVariant99 {
-            optional: None,
-            decided_by: None,
-            starting_with: None,
-            for_each: None,
-            for_each_beyond: None,
-            for_each_vote: None,
-            duration: None,
-            effect: ast::ReplacementEventVariant4Event::GainLife,
-            who,
-            amount,
-        } = life.as_ref()
-        else {
-            return Ok(None);
-        };
-        if intervening.is_some()
-            || !bindings.is_empty()
-            || !matches!(who.as_ref(), ast::PlayerRef::You(_))
-        {
-            return Err(unsupported(
-                "abilities.trigger",
-                "entry life gain must be mandatory for the trigger controller",
-            ));
-        }
-        let amount = fixed_positive_amount(amount)?;
-        Ok(Some(TriggeredAbility {
-            modal: None,
-            functioning_zone: FunctioningZone::Battlefield,
-            condition: TriggerCondition::on(EventPattern::self_enters()),
-            program: SpellProgram {
-                functioning_zone: FunctioningZone::Stack,
-                timing: SpellTiming::Instant,
-                resolution: SpellResolution::Instructions,
-                optional_additional_costs: vec![],
-                additional_sacrifice: None,
-                optional_target: false,
-                variable_target_count: None,
-                targets: vec![],
-                instructions: vec![Instruction::act(
-                    Verb::GainLife {
-                        player: PlayerExpr::you(Context::Triggered),
-                        amount: Amount::Fixed { value: amount },
-                    },
-                    source_block(block)?,
-                )],
-            },
-        }))
     }
 }
 pub(crate) mod power_entry_draw {
