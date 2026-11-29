@@ -2650,11 +2650,11 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
     let effects = raw["faces"][0]["result"]["abilities"][0]["effects"]
         .as_array()
         .unwrap();
-    let lower = |effects: &[serde_json::Value]| {
+    let lower = |effects: &[Sentence]| {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
-        append_effects(
+        append_typed_effects(
             &mut program,
-            parts(effects)?,
+            effects,
             0,
             &mut BTreeMap::new(),
             Context::Spell,
@@ -2663,7 +2663,14 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
         )?;
         Ok::<_, Failure>(program)
     };
-    let program = lower(effects).unwrap();
+    let decode = |effects: &[serde_json::Value]| {
+        effects
+            .iter()
+            .map(decode_sentence)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let program = lower(&decode(effects)).unwrap();
     assert_eq!(program.targets.len(), 1);
     assert!(!program.optional_target);
     assert_eq!(
@@ -2677,12 +2684,12 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
         )]
     );
 
-    let failure = lower(&effects[1..]).unwrap_err();
+    let failure = lower(&decode(&effects[1..])).unwrap_err();
     assert_eq!(failure.reason, "operand:object:unbound_antecedent");
 
     let mut optional = effects.to_vec();
     optional[0]["steps"][0]["what"]["upTo"] = json!(true);
-    let failure = lower(&optional).unwrap_err();
+    let failure = lower(&decode(&optional)).unwrap_err();
     assert_eq!(failure.reason, "verb:declare-target:mandatory_permanent");
 
     let mut controlled = effects.to_vec();

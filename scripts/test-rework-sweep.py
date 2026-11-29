@@ -568,14 +568,25 @@ class SweepTests(unittest.TestCase):
         control.write_text('fn peel(v: &Value) { v["steps"]["optional"]; v.get("condition"); }\n'
                            '// v["steps"]\n'
                            'fn typed(s: &Sentence) { s.condition; s.unread(&["who"]); }\n'
+                           'fn erase(core: &mut Map<String, Value>) {\n'
+                           '    for field in ["condition", "conditionKind"] {\n'
+                           '        core.remove(field);\n'
+                           '    }\n'
+                           '}\n'
                            '#[cfg(test)]\nmod tests { fn fixture() { row["steps"]; } }\n')
         self.assertEqual(guardrails(self.out)['compiler_raw_control_peel_sites'], {
-            'count': 4,
-            'sites': ['compiler/src/compose.rs:1'] + ['compiler/src/compose/control.rs:1'] * 3,
+            'count': 5,
+            'sites': (['compiler/src/compose.rs:1']
+                      + ['compiler/src/compose/control.rs:1'] * 3
+                      + ['compiler/src/compose/control.rs:6']),
         })
         composer.write_text('fn decode(v: &Value) { decode_typed(v); }\n')
         control.write_text('fn peel(s: &Sentence) { s.condition; }\n')
         self.assertEqual(guardrails(self.out)['compiler_raw_control_peel_sites'], {'count': 0, 'sites': []})
+
+    def test_live_control_peel_has_no_raw_fields(self):
+        crates = Path(__file__).resolve().parents[1] / 'packages/game-engine/crates'
+        self.assertEqual(guardrails(crates)['compiler_raw_control_peel_sites'], {'count': 0, 'sites': []})
 
     def test_raw_reveal_prefix_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
         self.write_guardrail_sources(self.out)

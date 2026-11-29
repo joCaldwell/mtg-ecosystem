@@ -291,6 +291,7 @@ fn leonin_snarecaster_offers_no_choice_to_tap_a_tapped_creature() {
                     (PlayerId(0), &Reason::OptionalEffect)
                 );
                 checked(&g);
+                assert_recoverable((&g).into());
                 g.respond(
                     d.player,
                     d.id,
@@ -706,6 +707,7 @@ fn emeria_angel_optional_creation() {
     let decision = next_choice(&mut game);
     assert_eq!(decision.reason, Reason::OptionalEffect);
     checked(&game);
+    assert_recoverable((&game).into());
     game.concede(PlayerId(0)).unwrap();
     assert_ne!(
         Driver::request(&mut game, u64::MAX).reason,

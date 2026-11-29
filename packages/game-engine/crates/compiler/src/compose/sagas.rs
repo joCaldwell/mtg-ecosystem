@@ -35,11 +35,11 @@ pub(super) fn chapters(
     }
 
     let peeled = control::peel(effects)?;
-    let lower = |sentences: &[serde_json::Value]| {
+    let lower = |sentences: &[Sentence]| {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
-        append_effects(
+        append_typed_effects(
             &mut program,
-            parts(sentences)?,
+            sentences,
             site.index,
             &mut BTreeMap::new(),
             Context::Triggered,
