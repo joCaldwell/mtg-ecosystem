@@ -77,6 +77,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["EffectPutCountersOfCountersRef", "CountersRef"],
     ["CascadeExiledCards", "CascadeExiledCards"],
     ["TextReplacement", "TextReplacement"],
+    ["StaticEffect", "StaticEffect"],
+    ["ConditionProposedSpellMatchesTriggerManaValueTriggerSpell", "TriggerSpell"],
   ]);
   // Integer literals used by the printed clause proof. The mixed number/X
   // unions reach i64 through their Number variants.
@@ -401,6 +403,11 @@ ${headers.join("\n")}
             }
         };
         self.visit(&mut String::new(), &mut Walk { steps_only: true, operands: false, node: &mut visitor, printed: None });
+    }
+
+    /// Visit every typed node, operands included, at its block-relative path.
+    pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut node, printed: None });
     }
 
     /// Visit typed printed-clause carriers and integers at their archive paths.

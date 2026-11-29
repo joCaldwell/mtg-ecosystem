@@ -40,6 +40,8 @@ pub enum AbilityNode<'a> {
     CountersRef(&'a EffectPutCountersOfCountersRef),
     CascadeExiledCards(&'a CascadeExiledCards),
     TextReplacement(&'a TextReplacement),
+    StaticEffect(&'a StaticEffect),
+    TriggerSpell(&'a ConditionProposedSpellMatchesTriggerManaValueTriggerSpell),
 }
 
 /// A word or phrase whose semantic carrier is certified at an archive path.
@@ -213,6 +215,11 @@ impl Ability {
             }
         };
         self.visit(&mut String::new(), &mut Walk { steps_only: true, operands: false, node: &mut visitor, printed: None });
+    }
+
+    /// Visit every typed node, operands included, at its block-relative path.
+    pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut node, printed: None });
     }
 
     /// Visit typed printed-clause carriers and integers at their archive paths.
@@ -1778,6 +1785,20 @@ impl Visit for CostModificationBindingsItem {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "value", |path| self.value.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionProposedSpellMatchesTriggerManaValueTriggerSpell {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        walk.node(path, AbilityNode::TriggerSpell(self));
+    }
+}
+
+impl Visit for ConditionProposedSpellMatchesTriggerManaValue {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        at(path, "triggerSpell", |path| self.trigger_spell.visit(path, walk));
     }
 }
 
@@ -9894,6 +9915,7 @@ impl Visit for Condition {
         if walk.steps_only { return; }
         walk.node(path, AbilityNode::Condition(self));
         match self {
+            Self::ProposedSpellMatchesTriggerManaValue(member) => member.visit(path, walk),
             Self::IsDefendingPlayer(member) => member.visit(path, walk),
             Self::PutActionHistory(member) => member.visit(path, walk),
             Self::CurrentPhase(member) => member.visit(path, walk),
@@ -11045,6 +11067,7 @@ impl Visit for StaticEffectCrewContributionValue {
 
 impl Visit for StaticEffect {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.operands { walk.node(path, AbilityNode::StaticEffect(self)); }
         match self {
             Self::LandwalkForBasicLandTypes(member) => member.visit(path, walk),
             Self::KeywordActivationLimit(member) => member.visit(path, walk),
