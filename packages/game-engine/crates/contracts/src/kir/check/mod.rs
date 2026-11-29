@@ -1135,7 +1135,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.amount(&search.maximum)?;
                 self.destination(&search.to)
             }
-            Verb::Counter { what } | Verb::CopyStackObject { what } => self
+            Verb::Counter { what } => self
                 .expect(what, &[RefKind::StackObject], "stack object")
                 .map(drop),
             Verb::GainControl {
@@ -1243,18 +1243,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     Change::AddManaAbilities { .. } => kind("resolving mana ability grant"),
                 }
             }
-            Verb::CreateDelayedTrigger { event, node } => {
-                self.delayed(event)?;
-                self.nested(node, false)
-            }
-            Verb::PlayPermission { player, what, .. } => {
-                self.player(player)?;
-                self.set(what)
-            }
             Verb::ChangeFace { what, .. } => {
                 self.expect(what, &[RefKind::Object], "object").map(drop)
             }
-            Verb::SetDesignation { player, .. } | Verb::Shuffle { player } => self.player(player),
+            Verb::Shuffle { player } => self.player(player),
         }
     }
 
@@ -1953,13 +1945,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.audit_verb_amount(amount)?;
                 Ok(())
             }
-            Verb::AddMana { .. }
-            | Verb::CopyStackObject { .. }
-            | Verb::Attach { .. }
-            | Verb::MoveCapturedPermanent { .. }
-            | Verb::CreateDelayedTrigger { .. }
-            | Verb::PlayPermission { .. }
-            | Verb::SetDesignation { .. } => unaudited("verb"),
+            Verb::AddMana { .. } | Verb::Attach { .. } | Verb::MoveCapturedPermanent { .. } => {
+                unaudited("verb")
+            }
         }?;
         Ok(Tiers::EXECUTES)
     }
@@ -2165,12 +2153,8 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         | Verb::AddMana { .. }
         | Verb::AdditionalLandPlays { .. }
         | Verb::Search { .. }
-        | Verb::CopyStackObject { .. }
         | Verb::Attach { .. }
         | Verb::MoveCapturedPermanent { .. }
-        | Verb::CreateDelayedTrigger { .. }
-        | Verb::PlayPermission { .. }
-        | Verb::SetDesignation { .. }
         | Verb::Shuffle { .. } => {}
     }
 }
@@ -2206,12 +2190,7 @@ pub fn visit_verbs<'a>(node: &'a Node, visit: &mut impl FnMut(&'a Verb)) {
 
 fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnMut(&'a Verb)) {
     match node {
-        Node::Do(verb) => {
-            visit(verb);
-            if let Verb::CreateDelayedTrigger { node, .. } = verb {
-                visit_verbs_in(node, enter_triggers, visit);
-            }
-        }
+        Node::Do(verb) => visit(verb),
         Node::Seq(nodes) => nodes
             .iter()
             .for_each(|node| visit_verbs_in(node, enter_triggers, visit)),

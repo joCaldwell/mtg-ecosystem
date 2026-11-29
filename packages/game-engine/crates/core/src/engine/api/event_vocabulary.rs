@@ -330,26 +330,10 @@ pub enum InstructionOutcome {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
-    SpellCopied {
-        cause: BatchCause,
-        target: StackId,
-        copy: StackId,
-        object: ObjectId,
-    },
     XAnnounced {
         stack_id: StackId,
         player: PlayerId,
         value: Quantity,
-    },
-    ModeSubsetSelected {
-        stack_id: StackId,
-        player: PlayerId,
-        modes: Vec<u32>,
-    },
-    ModeSelected {
-        stack_id: StackId,
-        player: PlayerId,
-        mode: u32,
     },
     TriggerConditionChecked {
         source: ObjectId,

@@ -535,26 +535,6 @@ pub enum CapturedPermanentDestination {
     OwnersHand,
 }
 
-/// What a play permission allows (CR 601.3, 305.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Permission {
-    Play,
-    Cast,
-    CastWithoutPayingManaCost,
-}
-
-/// A designation a player or object carries (CR 700.6, 725, 726).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Designation {
-    Monarch,
-    Initiative,
-    CityBlessing,
-    Monstrous,
-    Renowned,
-}
-
 /// One game action. A verb acts on every member of its operands as one
 /// A replacement effect installed by a resolving instruction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -687,25 +667,8 @@ pub enum Verb {
     InstallReplacement { rule: ReplacementRule, until: Until },
     /// CR 603.7c: move the captured battlefield incarnation if it is still present.
     MoveCapturedPermanent { to: CapturedPermanentDestination },
-    CreateDelayedTrigger {
-        event: DelayedEvent,
-        node: Box<Node>,
-    },
-    /// CR 707.10.
-    CopyStackObject { what: Ref },
-    /// CR 601.3: `player` may play or cast the cards of `what` until `until`.
-    PlayPermission {
-        player: PlayerExpr,
-        what: SetExpr,
-        permission: Permission,
-        until: Until,
-    },
     /// CR 701.27.
     ChangeFace { what: Ref, change: FaceChange },
-    SetDesignation {
-        player: PlayerExpr,
-        designation: Designation,
-    },
     /// CR 701.22.
     ReorderLibraryTop { player: PlayerExpr, amount: Amount },
     /// CR 401.2, 608.2d, 701.20e: privately inspect a library prefix,
