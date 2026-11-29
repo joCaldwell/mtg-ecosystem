@@ -350,7 +350,28 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
     let shield = game.state.rules.effects[0].id;
     game.actual_journal = Some(Box::default());
     cast_on(&mut game, 3, &[6, 7, 8], target);
-    resolve(&mut game);
+    pass_round(&mut game);
+    for _ in 0..32 {
+        if matches!(game.state.rules.frame, Frame::ZoneChangeGroup { .. }) {
+            break;
+        }
+        game.advance(Budget::new(1));
+    }
+    assert!(matches!(
+        game.state.rules.frame,
+        Frame::ZoneChangeGroup { .. }
+    ));
+    assert_recoverable((&game).into());
+    reject(
+        &game,
+        |state| {
+            state["frame"]["tx"]["group"]["occurrences"][0]["object"] =
+                serde_json::to_value(other).unwrap();
+            state["frame"]["tx"]["shields"] = serde_json::json!([]);
+        },
+        "zone change group producer mismatch",
+    );
+    assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
     let creature = game.current(target).unwrap();
     assert_eq!(creature.zone, Zone::Battlefield);
     assert!(creature.tapped);

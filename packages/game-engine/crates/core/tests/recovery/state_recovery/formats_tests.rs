@@ -33,7 +33,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "16ba98f04f437fcf7bd3cfd85eb81b0b920ab4f349e891546408643b9b382571",
+    "7c4d6592b37c6e27dee9794430248ffd8230bea30b4ec355caeba9ee3a308be7",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1835,11 +1835,11 @@ fn zone_change_group_shape() -> String {
     let frame = serde_json::json!({
         "stage": "zone_change_group",
         "tx": {
-            "finish": {"completion": "kernel", "resume": FrameLink(0)},
+            "finish": {"completion": "instruction", "frame": sample["state"]["frames"][0]["frame"]},
             "cause": BatchCause::StateBased,
             "group": {
-                "group": "occurrence",
-                "proposed": ProposedEvent::DestroyPermanent { object },
+                "group": "simultaneous",
+                "occurrences": [ProposedEvent::DestroyPermanent { object }],
             },
             "shields": [{
                 "object": object,
@@ -2035,7 +2035,7 @@ fn settled_action_shapes() -> String {
                 EventFacts::default(),
             ),
             (
-                ProposedEvent::DestroyCreature { object },
+                ProposedEvent::DestroyPermanent { object },
                 EventFacts {
                     movement: Some(MoveOutcome {
                         previous: object,

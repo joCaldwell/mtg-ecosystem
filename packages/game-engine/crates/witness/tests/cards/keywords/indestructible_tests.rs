@@ -11,6 +11,9 @@ fn prepared(rows: &[(&str, bool)]) -> Prepared {
         include_str!(
             "../../../../../tests/fixtures/phase1-r5/2bda1fb1-528c-4e66-89f1-bb1a85e9181e.json"
         ),
+        include_str!(
+            "../../../../../tests/fixtures/phase1-r5/6ad8011d-3471-4369-9d68-b264cc027487.json"
+        ),
     ] {
         let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile(
             include_str!("../../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
@@ -221,9 +224,13 @@ fn indestructible_targeted_destruction_retains_both_kinds_and_destroys_control()
             ("Swamp", false),
             ("Swamp", false),
             ("Swamp", false),
+            ("Sol Ring", false),
+            ("Shatter", true),
+            ("Mountain", false),
+            ("Mountain", false),
         ]),
         |g, q| {
-            for (spell, target) in [(3, 0), (4, 1), (5, 2)] {
+            for (spell, target) in [(3, 0), (4, 1), (5, 2), (15, 14)] {
                 let o = Driver::object(g, target);
                 cast(g, q, spell, vec![TargetEntity::Object { object: o }]);
             }
@@ -239,24 +246,35 @@ fn indestructible_targeted_destruction_retains_both_kinds_and_destroys_control()
                 g.current(Driver::object(g, 2)).unwrap().zone,
                 Zone::Graveyard { .. }
             ));
-            if g.trace.mode == TraceMode::Detailed {
-                assert_eq!(
-                    g.trace()
-                        .occurrences()
-                        .filter(|e| matches!(
-                            e,
-                            OccurrenceResult {
-                                actual: EventFacts {
-                                    prevented: true,
-                                    ..
-                                },
-                                ..
-                            }
-                        ))
-                        .count(),
-                    2
-                );
-            }
+            assert!(matches!(
+                g.current(Driver::object(g, 14)).unwrap().zone,
+                Zone::Graveyard { .. }
+            ));
+            let destruction: Vec<_> = g
+                .trace()
+                .batches()
+                .filter_map(|batch| {
+                    let [occurrence] = batch.occurrences.as_slice() else {
+                        return None;
+                    };
+                    if let EventGroup::Simultaneous { occurrences } = &batch.group
+                        && let [ProposedEvent::DestroyPermanent { object }] = occurrences.as_slice()
+                    {
+                        return Some((object.card, occurrence.actual.prevented));
+                    }
+                    None
+                })
+                .collect();
+            assert_eq!(
+                destruction,
+                [
+                    (CardId(0), true),
+                    (CardId(1), true),
+                    (CardId(2), false),
+                    (CardId(14), false)
+                ]
+            );
+            assert_recoverable((&*g).into());
         },
     );
 }
@@ -353,12 +371,10 @@ fn indestructible_typed_nonlethal_deathtouch_lifelink_and_atomic_fault_control()
             EventGroup::Ordered {
                 children: vec![
                     EventGroup::Occurrence {
-                        proposed: ProposedEvent::DestroyCreature { object: myr }
+                        proposed: ProposedEvent::DestroyPermanent { object: myr }
                     },
                     EventGroup::Occurrence {
-                        proposed: ProposedEvent::DestroyCreature {
-                            object: Driver::object(&g, 3)
-                        }
+                        proposed: ProposedEvent::DestroyPermanent { object: bad }
                     }
                 ]
             }

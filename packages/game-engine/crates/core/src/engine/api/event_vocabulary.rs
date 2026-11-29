@@ -82,9 +82,6 @@ pub enum ProposedEvent {
     DestroyPermanent {
         object: ObjectId,
     },
-    DestroyCreature {
-        object: ObjectId,
-    },
 
     CreateTokenCopy {
         controller: PlayerId,
