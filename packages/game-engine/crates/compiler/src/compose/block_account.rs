@@ -95,7 +95,7 @@ pub(super) fn account(
     archive: &AcceptedArchive,
     card: &CardSource,
 ) -> Result<resolution::Resolution, Failure> {
-    let (ArchiveCut::R5 | ArchiveCut::R6) = archive.cut else {
+    let (ArchiveCut::R5 | ArchiveCut::R6 | ArchiveCut::R7) = archive.cut else {
         return Err(unsupported("account", "account:archive-cut"));
     };
     let mut faces = Vec::with_capacity(card.faces.len());

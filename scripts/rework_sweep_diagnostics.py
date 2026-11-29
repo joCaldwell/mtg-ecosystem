@@ -153,18 +153,12 @@ PHASES = ('read', 'resolve', 'elaborate', 'check', 'admission')
 
 
 def archive_residuals(row):
-    resolution = row.get('resolution') or {}
-    residuals = set(resolution.get('residuals', []))
-    for face in resolution.get('faces', []):
-        for block in face.get('blocks') or []:
-            residuals.update(block['residuals'])
-            residuals.update(f"ref:{ref['unresolved']}" for ref in block['refs'] if 'unresolved' in ref)
+    """The archive's own read outcome; references are Rust's to prove."""
+    residuals = set()
     if row['status'] == 'unsupported':
         residuals.add('status:unparsed')
     if row['status'] == 'excluded':
         residuals.add(f"archive_excluded:{row['reason']}")
-    if row['status'] == 'parsed' and 'resolution' in row and not resolution.get('complete') and not residuals:
-        residuals.add('resolution:incomplete-without-enumerated-residual')
     return residuals
 
 

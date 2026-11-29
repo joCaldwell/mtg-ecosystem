@@ -2268,7 +2268,7 @@ impl Definition {
         if let Some(hash) = &self.provenance.printed_sha256
             && (!bulk_catalog::is_sha256(hash)
                 || !archives::accepted_archives()?.iter().any(|archive| {
-                    archive.cut == archives::ArchiveCut::R6
+                    archive.cut.is_schema5()
                         && archive.manifest_sha256 == self.provenance.archive_manifest_sha256
                 }))
         {

@@ -340,7 +340,7 @@ pub(super) fn player_target(cx: &StepCx<'_>) -> Option<PlayerExpr> {
     directly_named.then_some(player)
 }
 
-/// Report a bound pronoun to the sweep-time differential, when enabled.
+/// Record a bound pronoun for a tracing witness, when enabled.
 pub(super) fn record(cx: &StepCx<'_>, word: &'static str, resolved: Ref) -> Ref {
     reference_trace::record(|| Bound {
         block: cx.source_block,

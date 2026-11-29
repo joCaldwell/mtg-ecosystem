@@ -15,7 +15,7 @@ test('retained archive hashes agree with JavaScript and source parser', () => {
   const archives = JSON.parse(read('accepted-archives.json'));
   for (const archive of archives) {
     if (archive.pending) {
-      assert.equal(archive.cut, 'r6');
+      assert.ok(['r6', 'r7'].includes(archive.cut));
       assert.equal(archive.file_sha256, null);
       assert.deepEqual(archive.record_sha256, []);
       continue;
@@ -25,13 +25,13 @@ test('retained archive hashes agree with JavaScript and source parser', () => {
     assert.equal(sha(raw.trimEnd()), archive.manifest_sha256);
     if (archive.candidate) {
       // A candidate cut is measured but authorizes no tracked fixture rows.
-      assert.equal(archive.cut, 'r6');
+      assert.ok(['r6', 'r7'].includes(archive.cut));
       assert.deepEqual(archive.record_sha256, []);
     }
-    if (archive.cut === 'r6') {
+    if (archive.cut === 'r6' || archive.cut === 'r7') {
       assert.match(archive.parser_revision, /^[0-9a-f]{40}$/);
       assert.equal(header.schemaVersion, 5);
-      assert.equal(header.cut, 'r6');
+      assert.equal(header.cut, archive.cut);
       assert.deepEqual(Object.keys(header.parser), ['sourceSha256']);
       assert.equal(header.rules.sha256, provenance.rules_sha256);
       assert.equal(header.printed.schemaVersion, 1);
@@ -43,6 +43,16 @@ test('retained archive hashes agree with JavaScript and source parser', () => {
       assert.equal(header.nameCatalog.names, archive.r6.name_catalog_names);
       assert.equal(header.inputRecords, archive.r6.input_records);
       assert.equal(header.corpus.canonicalRecordsSha256, archive.r6.canonical_records_sha256);
+      if (archive.cut === 'r7') {
+        assert.deepEqual(Object.keys(header), ['recordType', 'artifactKind', 'schemaVersion', 'executable', 'corpus',
+          'paperEvidence', 'parser', 'rules', 'scope', 'inputRecords', 'excluded', 'cardsChecked', 'cardsOk',
+          'linesChecked', 'linesOk', 'cut', 'printed', 'nameCatalog', 'printedSummary', 'baseline']);
+        assert.deepEqual(Object.keys(header.rules), ['edition', 'url', 'sha256']);
+        assert.deepEqual(Object.keys(header.baseline), ['cut', 'manifestSha256', 'fileSha256']);
+        assert.equal(header.baseline.cut, 'r6');
+        assert.ok(archives.some((entry: typeof archive) => entry.cut === 'r6' &&
+          entry.manifest_sha256 === header.baseline.manifestSha256 && entry.file_sha256 === header.baseline.fileSha256));
+      }
     } else {
       assert.ok(['r4', 'r5'].includes(archive.cut));
       assert.equal(header.schemaVersion, 4);
@@ -59,7 +69,7 @@ test('retained archive hashes agree with JavaScript and source parser', () => {
     const record = JSON.parse(raw);
     assert.equal(sha(raw.trimEnd()), witness.record_sha256);
     assert.ok(archive.record_sha256.includes(witness.record_sha256));
-    if (archive.cut === 'r6' && record.status !== 'excluded') {
+    if (['r6', 'r7'].includes(archive.cut) && record.status !== 'excluded') {
       assert.equal(sha(JSON.stringify(record.printed)), record.printedSha256);
       assert.equal(record.printed.faces.length, record.faces.length);
     } else {
@@ -67,6 +77,10 @@ test('retained archive hashes agree with JavaScript and source parser', () => {
       assert.equal(Object.hasOwn(record, 'printedSha256'), false);
     }
     assert.equal(sha(JSON.stringify(record.source)), record.sourceSha256);
+    if (archive.cut === 'r7') {
+      for (const key of ['binding', 'bindingSha256', 'resolution', 'resolutionSha256'])
+        assert.equal(Object.hasOwn(record, key), false, key);
+    }
     if (record.binding != null) assert.equal(sha(JSON.stringify(record.binding)), record.bindingSha256);
     else assert.equal(record.bindingSha256, undefined);
     if (record.resolution != null) assert.equal(sha(JSON.stringify(record.resolution)), record.resolutionSha256);

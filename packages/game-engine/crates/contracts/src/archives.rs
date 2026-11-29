@@ -9,6 +9,16 @@ pub enum ArchiveCut {
     R4,
     R5,
     R6,
+    /// R6 rows and header without the four retired binder fields; D0 pins
+    /// the registered R6 cut each row equals once those fields are removed.
+    R7,
+}
+
+impl ArchiveCut {
+    /// Schema-5 cuts carry printed evidence and measured file pins.
+    pub fn is_schema5(self) -> bool {
+        matches!(self, Self::R6 | Self::R7)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,15 +75,15 @@ pub fn parse_archive_registry(raw: &str) -> Result<Vec<AcceptedArchive>, String>
 fn validate_registry(archives: Vec<AcceptedArchive>) -> Result<Vec<AcceptedArchive>, String> {
     let mut identities = std::collections::BTreeSet::new();
     for a in &archives {
-        if a.candidate && (a.cut != ArchiveCut::R6 || a.pending || !a.record_sha256.is_empty()) {
-            return Err("a candidate cut must be a measured R6 cut without record pins".into());
+        if a.candidate && (!a.cut.is_schema5() || a.pending || !a.record_sha256.is_empty()) {
+            return Err("a candidate cut must be a measured schema-5 cut without record pins".into());
         }
         match (a.cut, a.pending, &a.r6) {
             (ArchiveCut::R6, true, None)
                 if a.file_sha256.is_none() && a.record_sha256.is_empty() => {}
             // Bulk v2 carries the registered reviewed producer commit, never
             // the compiling checkout's revision.
-            (ArchiveCut::R6, false, Some(pins))
+            (ArchiveCut::R6 | ArchiveCut::R7, false, Some(pins))
                 if a.file_sha256.is_some()
                     && a.parser_revision.len() == 40
                     && a.parser_revision
@@ -138,20 +148,19 @@ pub fn registered_manifest<'a>(
         .iter()
         .find(|a| !a.pending && a.manifest_sha256 == hash)
         .ok_or("unsupported archive version, source identity, or rules edition")?;
-    if a.cut == ArchiveCut::R6
+    if a.cut.is_schema5()
         && sha256(manifest.strip_suffix('\n').unwrap_or(manifest).as_bytes()) != hash
     {
-        return Err("R6 header bytes differ from the registered header".into());
+        return Err("schema-5 header bytes differ from the registered header".into());
     }
-    let r5 = registry.iter().find(|a| a.cut == ArchiveCut::R5);
-    validate_header(&m, a, r5)?;
+    validate_header(&m, a, registry)?;
     Ok(a)
 }
 
 fn validate_header(
     m: &serde_json::Value,
     a: &AcceptedArchive,
-    r5: Option<&AcceptedArchive>,
+    registry: &[AcceptedArchive],
 ) -> Result<(), String> {
     if m["recordType"] != "manifest"
         || m["artifactKind"] != "oracle-ast-archive"
@@ -168,11 +177,38 @@ fn validate_header(
         {
             Ok(())
         }
-        ArchiveCut::R6 if !a.pending => {
-            let pins = a.r6.as_ref().ok_or("R6 cut has no measured pins")?;
-            let legacy = r5.ok_or("R6 cut has no R5 baseline")?;
-            if m["schemaVersion"] == 5
-                && m["cut"] == "r6"
+        ArchiveCut::R6 | ArchiveCut::R7 if !a.pending => {
+            let pins = a.r6.as_ref().ok_or("schema-5 cut has no measured pins")?;
+            let r5 = registry.iter().find(|r| r.cut == ArchiveCut::R5);
+            let baseline = match a.cut {
+                // R6 extends the R5 rows; R7 is a registered R6 cut without
+                // the binder fields, which its header may no longer summarize.
+                ArchiveCut::R6 => {
+                    let legacy = r5.ok_or("R6 cut has no R5 baseline")?;
+                    m["legacy"]["manifestSha256"] == legacy.manifest_sha256
+                        && m["legacy"]["fileSha256"].as_str() == legacy.file_sha256.as_deref()
+                }
+                _ => {
+                    m["baseline"]["cut"] == "r6"
+                        && registry.iter().any(|r| {
+                            r.cut == ArchiveCut::R6
+                                && !r.pending
+                                && !r.candidate
+                                && m["baseline"]["manifestSha256"] == r.manifest_sha256
+                                && m["baseline"]["fileSha256"].as_str() == r.file_sha256.as_deref()
+                        })
+                        && ["legacy", "bindingSummary", "resolutionSummary"]
+                            .iter()
+                            .all(|key| m.get(key).is_none())
+                }
+            };
+            let cut = match a.cut {
+                ArchiveCut::R6 => "r6",
+                _ => "r7",
+            };
+            if baseline
+                && m["schemaVersion"] == 5
+                && m["cut"] == cut
                 && m["parser"]
                     .as_object()
                     .is_some_and(|parser| parser.len() == 1)
@@ -184,16 +220,14 @@ fn validate_header(
                 && m["printed"]["recordsSha256"] == pins.printed_records_sha256
                 && m["nameCatalog"]["sha256"] == pins.name_catalog_sha256
                 && m["nameCatalog"]["names"].as_u64() == Some(pins.name_catalog_names as u64)
-                && m["legacy"]["manifestSha256"] == legacy.manifest_sha256
-                && m["legacy"]["fileSha256"].as_str() == legacy.file_sha256.as_deref()
                 && m["inputRecords"] == pins.input_records
                 && m["corpus"]["canonicalRecordsSha256"] == pins.canonical_records_sha256
-                && m["corpus"]["sha256"] == legacy.corpus_sha256
+                && r5.is_some_and(|r5| m["corpus"]["sha256"] == r5.corpus_sha256)
                 && m["printedSummary"].is_object()
             {
                 Ok(())
             } else {
-                Err("accepted R6 archive metadata mismatch".into())
+                Err(format!("accepted {cut} archive metadata mismatch"))
             }
         }
         _ => Err("archive cut and schema mismatch".into()),
@@ -324,11 +358,11 @@ mod tests {
             "nameCatalog": {"sha256": digest, "names": 1}, "printedSummary": {},
             "legacy": {"manifestSha256": legacy.manifest_sha256, "fileSha256": legacy.file_sha256},
         });
-        assert!(validate_header(&header, &r6, Some(legacy)).is_ok());
+        assert!(validate_header(&header, &r6, accepted_archives().unwrap()).is_ok());
         assert!(accepted_manifest(&header.to_string()).is_err());
         header["parser"]["revision"] = r6.parser_revision.clone().into();
-        assert!(validate_header(&header, &r6, Some(legacy)).is_err());
+        assert!(validate_header(&header, &r6, accepted_archives().unwrap()).is_err());
         header["schemaVersion"] = 4.into();
-        assert!(validate_header(&header, &r6, Some(legacy)).is_err());
+        assert!(validate_header(&header, &r6, accepted_archives().unwrap()).is_err());
     }
 }

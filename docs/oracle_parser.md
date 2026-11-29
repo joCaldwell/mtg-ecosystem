@@ -1,19 +1,16 @@
 # Oracle text parser
 
 The hand-written TypeScript parser at `packages/oracle-parser` owns normalization,
-syntax AST and diagnostic reference analysis; Rust owns complete-source
-binding/lowering and executable Card IR ([system architecture](../README.md#system-architecture),
-[catalog admission](game-engine-catalogs.md)). Parsing and reference binding never
-certify engine execution. This guide owns parser semantics, data/archive contracts
-and ingestion; [the package manual](../packages/oracle-parser/AGENTS.md) owns local
-development constraints and commands.
+syntax AST and printed evidence. This guide owns parser syntax, archive
+contracts and ingestion. The [package manual](../packages/oracle-parser/AGENTS.md)
+owns local development constraints and commands. Rust owns semantic analysis,
+lowering and executable Card IR.
+[System architecture](../README.md#system-architecture) · [Catalog admission](game-engine-catalogs.md)
 
 ## Pipeline and public API
 
 ```text
 Oracle text → normalize → ability blocks → lex → parse → typed AST
-                                                       ↓
-                                           reference binding analysis
 ```
 
 `parseOracleText(text, cardName?, context?)` returns the discriminated
@@ -42,7 +39,6 @@ and may supply original-only citations. Hulls locate containers: a hull's
 span is exactly the union of its child extents and the attributed clause
 runs it lists in `clauses`, disjoint from child extents, so Rust recomputes it. Unlocated nodes flag missing proof. Aliases point to the same printed
 operand when coordination shares one subject, duration, or destination.
-Binding and resolution consume the existing parse result.
 
 Implicit evidence identifies an unstated singular target
 (`implied-singular-target`), an omitted imperative actor
@@ -105,147 +101,85 @@ text differs from present empty text. `oracle_cards` selects representative
 printings, not a complete set/printing index.
 
 Corpus calls pass each face's `typeLine` (so permanent text cannot pass as a
-one-shot spell), layout and complete `cardNames` catalog. Binding requires
-`includeSourceProvenance: true`, which the validator and archive enable. Product,
+one-shot spell), layout and complete `cardNames` catalog. The validator and archive
+retain source provenance. Product,
 backend and SDK contracts stay separate from this AST.
 
 ### AST archive
 
-`npm run archive-parser` reads the local cache and writes ignored
-`generated/oracle-ast.jsonl`; `--input PATH --output PATH --paper-evidence PATH`
-select a frozen corpus and its evidence snapshot. R5 reuses the exact R4 corpus
-and paper-printing evidence. The engine pins both archive identities for
-[comparison and provenance](game-engine-catalogs.md#catalog-source-and-commands). It never downloads or emits
-executable Card IR. [Archive code](../scripts/archive-parser.ts) owns exact fields;
-the schema-4 manifest declares `executable: false` and pins corpus, parser source,
-rules edition, scope and paper-evidence identities with summary counts. Source
-changes during generation fail publication.
+The [R7 writer](../scripts/archive-r7.ts) produces compact LF-terminated JSONL.
+Its schema-5 manifest declares `executable: false` and pins the corpus, paper
+evidence, parser source, rules, scope, printed contract, name catalog and
+capture counts. Its `baseline` pins the header and file hashes of the cached
+R6 grammar-batch-2 cut. [The compile-input fixture](../packages/game-engine/tests/fixtures/compile-inputs-grammar-batch2.json)
+owns the frozen input pins.
 
-Adjacent content-addressed `corpus.snapshotFile` and `paperEvidence.snapshotFile`
-preserve exact original bytes and download identity; decoded `source` is
-metadata, not the raw-input authority. Existing snapshots are verified, never
-overwritten; missing or corrupt inputs block publication. Scope exclusions are
-rechecked against actual paper-printing witnesses, never names or legality.
-Publication writes a unique adjacent temporary file and reads back every record,
-verifying serialization and raw/source/AST/binding hashes before atomic
-replacement; any failure keeps the prior archive and removes only owned
-temporaries.
+Each row retains the complete Scryfall object, source index, Oracle identity
+and source hash. The writer emits rows in input order:
 
-Each subsequent line keeps one complete input record in original order, with
-`source`, `sourceIndex`, `oracleIdentity` and `sourceSha256` (the complete
-Scryfall object and provenance), and one status:
+- `excluded` records a scope or duplicate reason.
+- `parsed` records every face result and the hash of the array of face abilities.
+- `unsupported` records face results and diagnostics. Missing or null text is
+  explicit `missing-oracle-text`; empty text can parse successfully.
 
-- `excluded`: exclusion/duplicate reason, outside acceptance.
-- `parsed`: all faces succeeded; full AST/normalized blocks and complete-card AST hash.
-- `unsupported`: all face results/diagnostics, no complete-card hash; missing/null
-  text stays explicit `missing-oracle-text`, distinct from empty.
+Rows in scope append `printed` and `printedSha256`, the hash of the exact
+serialized evidence value. The ordered digest hashes one line per source row
+using `sourceIndex<TAB>oracleIdentity<TAB>printedSha256-or-excluded<LF>`.
+The name catalog digest hashes distinct original spellings in UTF-8 byte order,
+each followed by LF.
 
-Schema 5 is the R6 same-corpus extension. Excluded rows retain exact schema-4
-bytes. In-scope rows append `printed` and the SHA-256 of its raw JSON subvalue.
-The header also pins the ordered printed digest; the R6 candidate command below
-lists every pin and digest format. Before classifying
-a card, Rust verifies the sidecar (edit replay to legacy normalized lines, UTF-8
-token spans, quote order, node locations, fact ownership, spelling, target scope
-and linked field values); integrity failures abort archive intake. The inert reader
-passes the legacy parse to lowering; opt-in families consume evidence through
-[Rust printed evidence](game-engine-catalogs.md#rust-printed-evidence).
+`scripts/generate-rust-ast.ts` generates the AST, printed schema and vocabulary
+types used by Rust. The schema and vocabulary pins hash compact UTF-8 JSON
+descriptors with sorted declarations, fields, cases and vocabulary entries.
+The generator pin hashes the generator source bytes. Before lowering, Rust
+verifies edit replay, token spans, quote order, node locations, fact ownership
+and target scope. [Rust printed evidence](game-engine-catalogs.md#rust-printed-evidence)
+owns that intake contract.
 
-In-scope rows carry `resolution`/`resolutionSha256`
-([resolution.ts](../packages/oracle-parser/src/semantic/resolution.ts)) per parsed
-face and block, with block-relative paths. It is the compiler's contract for
-references not yet migrated to the Rust [antecedent rule](game-engine-catalogs.md#verb-signatures),
-retiring as families migrate ([rework plan](game-engine-rework.md)):
-
-- `refs`: each reference resolved to the closed `Ref` vocabulary shared with
-  Kernel IR (including event players and linked results), or `unresolved` with
-  the exact reason. A linked result may name another block of the same face only
-  for the cases `resolution.ts` admits; references inside granted or created
-  abilities never link, and other cross-block references stay `unresolved`.
-- `steps`: each printed step's event or [structural](../packages/oracle-parser/src/semantic/step-vocabulary.ts)
-  scope; a step the binder missed is `unaccounted`.
-- `spans`: a certificate tiling the normalized block text in UTF-8 byte offsets,
-  naming the AST field each clause produced (bullet marks are the only trivia).
-- `residuals`: why a block or card is incomplete; empty means complete.
-
-Rows also keep the diagnostic `binding` graph the resolution derives from (the
-compiler does not read it) and `bindingSummary` counts. Neither a parsed row, a
-bound graph nor a complete resolution establishes executable support.
-
-The compiler decodes these shapes through `mtg-oracle-ast`, generated from
-`ast.ts` and `resolution.ts` by `scripts/generate-rust-ast.ts` (every union needs
-an explicit discriminant). Engine guards run `node scripts/generate-rust-ast.ts --check`;
-regenerate after changing those sources.
-
-The same generator emits the printed types and vocabulary in
-`mtg_oracle_ast::printed` and `mtg_oracle_ast::vocab`. While the R6 bridge is
-active, its guard pins every legacy generated byte outside the source hash line.
-
-`PrintedCard::decode` and `PrintedFace::decode` take original JSON and report
-omitted, null, unknown and malformed values at RFC 6901 pointers. They reject
+`PrintedCard::decode` and `PrintedFace::decode` read original JSON and locate
+omitted, null, unknown and malformed values with RFC 6901 pointers. They reject
 duplicate keys, enforce unsigned 32-bit wire integers and check tuple arity
-and range order. Optional and nullable fields retain their distinct states.
-A correctly typed value that differs from its required literal reports `Unknown`.
-The evidence hash uses the original serialized bytes. Rust emits Serde tags
-before sorted fields, so a round trip proves JSON value equality alone.
+and range order. Rust's Serde field order can differ from the archive writer's
+order, so decoder round trips establish JSON value equality.
 
-`printedIdentity()` in the generator supplies the schema-5 printed header
-version and SHA-256 pins. The schema and vocabulary pins hash compact UTF-8
-JSON descriptors with sorted declarations, field names, cases and vocabulary
-tables and entries. The generator pin hashes the exact generator source bytes.
-
-For the R5 to R6 transition, write a schema-5 candidate against the frozen
-R5 corpus, paper evidence and rules. Supply the retained R5 archive as a
-read-only input and use a fresh output path for each candidate.
+Write an R7 candidate with the pinned local snapshots and a fresh output path:
 
 ```sh
 sh scripts/engine-env.sh node scripts/archive-parser.ts \
-  --legacy-baseline generated/oracle-ast-phase1-r5.jsonl \
-  --output generated/oracle-ast-phase1-r6-candidate.jsonl
+  --legacy-baseline generated/oracle-ast-grammar-batch2-candidate.v3.jsonl \
+  --output generated/oracle-ast-phase1-r7-candidate.jsonl
 ```
 
-`--rules PATH` selects the exact Comprehensive Rules file, defaulting to
-`.scryfall-cache/ComprehensiveRules-20260925.txt`. The R6 header pins rules bytes,
-parser source bytes without a revision, generated printed schema and vocabulary,
-generator, full pre-scope name catalog and R5 header and file. The name catalog
-digest hashes distinct original spellings in UTF-8 byte order, each followed by
-LF. The archive's ordered printed digest hashes one
-`sourceIndex<TAB>oracleIdentity<TAB>printedSha256-or-excluded<LF>` per source row.
-`printedSha256` hashes the exact serialized `printed` value.
+`--input PATH`, `--paper-evidence PATH` and `--rules PATH` select the frozen
+local inputs. The rules path defaults to
+`.scryfall-cache/ComprehensiveRules-20260925.txt`. Cached R5 and R6 archives
+remain read-only. The writer verifies existing content-addressed snapshots
+and publishes the candidate exclusively after the header and original source
+and evidence snapshots are visible. A parser or printed generator identity
+change during generation prevents publication.
 
-D0 streams the staged candidate and pinned R5 bytes in lockstep. The candidate
-header must use the exact schema-5 fields in writer order. Excluded rows must
-match exactly. In-scope rows must match up to the final object brace and add
-only `printed` and `printedSha256` after `resolutionSha256`. D0 checks that
-the raw printed value is compact JSON in writer order. It verifies the raw
-printed digest and the source, AST, binding and resolution hash preimages. A
-mismatch identifies the first failing line and blocks publication. `--legacy-baseline
-PATH --verify-candidate PATH` repeats D0 on existing files. The JSON receipt
-includes the exact archive pins, counts by capture basis, elapsed check time,
-and largest raw line including LF.
+D0 streams the candidate and the pinned R6 baseline. It checks the baseline
+header hash, file hash and length, then requires exact row bytes after removing
+the four retired binder fields from each R6 row. Exclusions retain their full
+bytes. D0 independently checks source and AST hash preimages, the source record
+chain, compact printed JSON and field order, the evidence envelope, the ordered
+printed digest and its summary. `--legacy-baseline PATH --verify-candidate PATH`
+runs D0 against an existing candidate. The receipt includes the R7 registry
+pins, baseline identity, evidence counts, elapsed time and largest raw line.
 
-A deck-ranked grammar batch (rework plan, format cut 3) is its own cut on the
-same frozen inputs. `--legacy-rows changed` lets D0 accept a reparsed in-scope
-row only when it is the writer's canonical serialization, keeps the R5 source
-and scope, and passes its own AST, binding and resolution hash preimages. The
-receipt's `changedLegacyRows` lists each such row with its status before and
-after. The header's legacy counts must equal the counts recomputed from the
-candidate's own rows. Every other row keeps the exact R5 projection, and the
-receipt's D0 status is `passed-with-listed-legacy-changes`. Each batch updates
-the legacy decoder pin in `scripts/generate-rust-ast.legacy-decoder.sha256`,
-which leaves the printed generator digest fixed. Generated Rust variant names
-derive from wire tags, so a new variant renames none, although a generated
-string enum may reorder. A grammar cut registers as its own cut, with frozen
-inputs and fixture re-extraction, at the first promotion that consumes a
-grammar-dependent card. For printed capture changes,
+For future grammar batches, `--legacy-rows changed` permits canonical in-scope
+rows with the same source and passing hash checks. The header's acceptance
+counts must agree with the candidate rows. The receipt lists each changed row
+in `changedRows`, including its before and after statuses. Exclusions still
+require byte equality. Rust acceptance and registration follow the
+[catalog contract](game-engine-catalogs.md#catalog-source-and-commands).
+
+For cached R6 capture comparisons,
 `python3 scripts/check-printed-regressions.py BASELINE CANDIDATE PREVIOUS`
-compares D0-verified candidates at the same AST paths. Its JSON receipt
-reports every node change and rejects lost token coverage or a downgrade
-from recorded, alias or implicit evidence. A block that stops reading is a
-regression. A newly read block (`gainedBlocks`) and a block whose legacy AST
-changed (`reparsedBlocks`, which D0 also lists) are reported, not compared. Alias coverage follows the
-canonical occurrence. The candidate manifest and frozen snapshots
-are published beside the archive by content identity. Rust acceptance and
-registration follow the [catalog contract](game-engine-catalogs.md#catalog-source-and-commands).
+reports changes at the same AST paths. It rejects lost token coverage,
+downgrades from recorded, alias or implicit evidence, and blocks that stop
+reading. Newly read or reparsed blocks are listed separately, and alias
+coverage follows the canonical occurrence.
 
 ### Executable output boundary
 
@@ -254,31 +188,6 @@ Rust owns Card IR schema 1 and its validation; archive schemas are independent.
 ([bulk admission](game-engine-catalogs.md#bulk-headless-admission)); per-set output
 would need complete set membership. Generated `packages/card-data/sets/` is never
 hand-edited or committed; engine catalogs remain small reviewed source fixtures.
-
-## Semantic and binding invariants
-
-The AST is experimental and changes without compatibility adapters;
-[ast.ts](../packages/oracle-parser/src/ast.ts) owns the representation and
-structural tests pin each distinction.
-
-The AST keeps symbolic references (`it`, `that-player`, `x`, keyword names).
-[bindings.ts](../packages/oracle-parser/src/semantic/bindings.ts) performs
-conservative reference analysis over all parsed faces and source metadata,
-binding nested, optional, modal, chosen, repeated and divided instructions under
-CR-cited scope rules; capture scopes, ambiguous antecedents and unsupported
-repetition remain diagnostics. [keyword-scopes.ts](../packages/oracle-parser/src/semantic/keyword-scopes.ts)
-maps each keyword to its CR 702 rule; [step-vocabulary.ts](../packages/oracle-parser/src/semantic/step-vocabulary.ts)
-is the one list of structural steps. Frozen archives keep the event names they
-were bound with.
-
-Results have three levels: `referencesBound` (every reference resolves with no
-diagnostics), `engineFeatures` (constructs needing a rules-engine capability rather
-than a binding answer: `event-history`, `damage-prevention`,
-`characteristic-layers`; their references still bind) and `fullyBound` (references
-bound, no engine feature). None is semantic certification or execution support, and they stop
-gating as families migrate to Rust resolution. The `semantic-binding`,
-`binding-scope-rules`, `nested-instruction-scopes` and `keyword-scopes` tests own
-the cases. Wrong binding is worse than an unresolved reference.
 
 ## Ingestion
 
@@ -323,15 +232,14 @@ relevant:
 ```sh
 sh scripts/engine-env.sh npm run validate
 sh scripts/engine-env.sh npm run validate -- --json
-sh scripts/engine-env.sh npm run archive-parser
 ```
 
 Validation never refreshes inputs. Reports bind exact corpus, evidence, scope,
 Git revision and parser source hash (including dirty changes). Compare only
 matching, unchanged corpus/scope and review changed ASTs; reduced coverage may
-correct false successes. Before reusing a report or archive, compare
-`parser.sourceSha256` to `sourceIdentity()` in `scripts/validate-parser.ts`, never
-a filename.
+correct false successes. Before reusing a report, compare its parser source hash to `sourceIdentity()`
+in `scripts/validate-parser.ts`. R7 generation includes the archive writer in
+its parser source hash.
 
 ## Historical checkpoint
 

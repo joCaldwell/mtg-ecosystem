@@ -27,7 +27,7 @@ const HALL_OF_ECHOES: usize = 33217;
 const HALFLING: usize = 37759;
 
 fn verified(raw: &str) -> Result<CardEvidence, Failure> {
-    Ok(verify_row(raw, &mut printed::NameClaims::default())?
+    Ok(verify_row(raw, ArchiveCut::R6, &mut printed::NameClaims::default())?
         .evidence
         .unwrap())
 }

@@ -169,7 +169,7 @@ fn fixture_registry(
     if let Some(new) = proposed.get(embedded.len())
         && proposed.len() == embedded.len() + 1
         && proposed.starts_with(embedded)
-        && new.cut == ArchiveCut::R6
+        && new.cut.is_schema5()
         && !new.pending
         && !new.candidate
     {
@@ -425,7 +425,7 @@ fn verify_archive_with(
         }
         number = number.checked_add(1).ok_or("archive line count overflow")?;
         hash.update(&line);
-        if accepted.cut == ArchiveCut::R6 {
+        if accepted.cut.is_schema5() {
             let raw = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
             evidence.record(
                 raw.strip_suffix('\n').ok_or("R6 row is missing LF")?,
@@ -561,7 +561,7 @@ fn extract_verified(
         }
         number += 1;
         hash.update(&line);
-        if accepted.cut == ArchiveCut::R6 {
+        if accepted.cut.is_schema5() {
             let raw = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
             evidence.record(
                 raw.strip_suffix('\n').ok_or("R6 row is missing LF")?,
@@ -603,12 +603,16 @@ fn extract_verified(
             ));
         }
     }
-    let fixture_directory = if accepted.cut == ArchiveCut::R6 {
-        let first = registry.iter().find(|a| a.cut == ArchiveCut::R6);
+    let fixture_directory = if accepted.cut.is_schema5() {
+        let base = match accepted.cut {
+            ArchiveCut::R6 => "phase1-r6",
+            _ => "phase1-r7",
+        };
+        let first = registry.iter().find(|a| a.cut == accepted.cut);
         if first == Some(accepted) {
-            "phase1-r6".to_string()
+            base.to_string()
         } else {
-            format!("phase1-r6/{}", accepted.manifest_sha256)
+            format!("{base}/{}", accepted.manifest_sha256)
         }
     } else {
         String::new()
@@ -616,7 +620,7 @@ fn extract_verified(
     let mut outputs = vec![];
     let mut report = vec![];
     for (id, (line_number, name, raw)) in selected {
-        let file = if accepted.cut == ArchiveCut::R6 {
+        let file = if accepted.cut.is_schema5() {
             format!("{fixture_directory}/{id}.json")
         } else {
             format!("{id}.json")
@@ -710,7 +714,7 @@ fn extract_verified(
         outputs.push((dir.join(file), raw));
     }
     // All selectors, identities, hashes and collisions are checked before writes.
-    if accepted.cut == ArchiveCut::R6 {
+    if accepted.cut.is_schema5() {
         fs::create_dir_all(dir.join(fixture_directory)).map_err(|e| e.to_string())?;
     }
     for (path, bytes) in outputs {

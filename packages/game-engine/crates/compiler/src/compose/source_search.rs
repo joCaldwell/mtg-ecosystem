@@ -63,7 +63,7 @@ pub(super) fn discover(
     let [(face, parsed)] = card.faces.as_slice() else {
         return Ok(BTreeMap::new());
     };
-    if !matches!(archive.cut, ArchiveCut::R5 | ArchiveCut::R6)
+    if !matches!(archive.cut, ArchiveCut::R5 | ArchiveCut::R6 | ArchiveCut::R7)
         || !parsed.abilities.get().contains("\"search\"")
     {
         return Ok(BTreeMap::new());
@@ -103,7 +103,7 @@ pub(super) fn discover(
         // The generated AST rejects unknown fields before the source grammar
         // compares every expected field, including omitted alternatives.
         typed::<ast::Ability>(ability, "abilities")?;
-        let printed = if archive.cut == ArchiveCut::R6 {
+        let printed = if archive.cut.is_schema5() {
             Some(
                 evidence
                     .ok_or_else(|| invalid("printed", "missing verified card evidence"))?
