@@ -623,7 +623,7 @@ impl TriggerEventWitness {
         self.leaves() || matches!(self, Self::Sacrificed { .. })
     }
     /// CR 603.6c: a zone change or a phased-in permanent leaving the game.
-    pub(super) fn leaves(&self) -> bool {
+    fn leaves(&self) -> bool {
         matches!(self, Self::PermanentLeftGame { .. })
             || matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && m.destination != Zone::Battlefield)
     }
@@ -1036,9 +1036,6 @@ impl RulesTxn {
             .each_ref()
             .map(|row| row.draws);
         for (occurrence, members) in occurrences.iter().zip(actuals) {
-            if !self.state.rules.resolution_triggers.is_empty() {
-                self.collect_resolution_departure(before, &occurrence.id, members)?;
-            }
             let mut taps = members
                 .iter()
                 .filter_map(|member| match member.facet(FacetKind::TapStatus) {

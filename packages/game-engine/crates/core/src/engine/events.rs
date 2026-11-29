@@ -996,8 +996,8 @@ impl RulesTxn {
             BatchAuthority::Ordinary,
             (&before_event, None),
         )?;
-        // CR 603.6c, 800.4a/c: controller reconciliation can move a watched
-        // permanent. Collect the actual exile inside the same rule transaction.
+        // CR 603.6c, 800.4a/c: collect the actual exile inside the same
+        // rule transaction as controller reconciliation.
         // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
         self.publish_actuals(&before_event, &cause, None, &occurrences, false)?;
         self.record_evidence(EvidenceRecord::Batch {

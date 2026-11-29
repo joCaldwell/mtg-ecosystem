@@ -241,7 +241,8 @@ class SweepTests(unittest.TestCase):
                                             'dead_effect_carriers', 'redundant_loss_trace_records',
                                             'compiler_wording_duplication',
                                             'compiler_step_table_sites', 'compiler_trigger_dispatch_sites',
-                                            'compiler_declared_clause_sites',
+                                            'compiler_declared_clause_sites', 'compiler_raw_resolution_readers',
+                                            'closed_delayed_event_variants',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions', 'binder_fields',
@@ -476,6 +477,31 @@ class SweepTests(unittest.TestCase):
         composer.write_text('fn route() { append_effects(); }\n')
         steps.unlink()
         self.assertEqual(guardrails(self.out)['compiler_declared_clause_sites'], {'count': 0, 'sites': []})
+
+    def test_resolution_trigger_guardrails_count_raw_readers_and_closed_events(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose'
+        compose.mkdir(parents=True, exist_ok=True)
+        composer = compose.with_suffix('.rs')
+        reader = compose / 'resolution_triggers.rs'
+        delayed = self.out / 'contracts/src/kir/verbs.rs'
+        composer.write_text('enum Part { Reflexive(ManaCost, serde_json::Value) }')
+        reader.write_text('fn reflexive(s: &Value) {}\n'
+                          'fn lower(s: &ast::Sentence) {}\n'
+                          '// fn reflexive(s: &Value) {}\n')
+        before = delayed.read_text()
+        delayed.write_text(before.replace(
+            'NextEndStepAfterDash, NextTurn',
+            'NextEndStep, NextEndStepAfterExile { slot: u32 }, TargetLeavesAfterExilingSource { slot: u32 }'))
+        report = guardrails(self.out)
+        self.assertEqual(report['compiler_raw_resolution_readers']['count'], 2)
+        self.assertEqual(report['closed_delayed_event_variants']['count'], 2)
+        composer.write_text('enum Part { Reflexive(ManaCost, ast::Sentence) }')
+        reader.write_text('fn reflexive(s: &ast::Sentence) {}')
+        delayed.write_text(before)
+        report = guardrails(self.out)
+        self.assertEqual(report['compiler_raw_resolution_readers'], {'count': 0, 'sites': []})
+        self.assertEqual(report['closed_delayed_event_variants'], {'count': 0, 'names': []})
 
     def test_dead_carrier_guardrails_cover_native_and_visible_declarations(self):
         self.write_guardrail_sources(self.out)

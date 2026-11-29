@@ -220,61 +220,6 @@ impl Resolution {
         Ok(())
     }
 
-    pub(super) fn validate_delayed_returns(&self, abilities: &Value) -> Result<(), Failure> {
-        for (index, (ability, block)) in abilities
-            .as_array()
-            .into_iter()
-            .flatten()
-            .zip(self.blocks()?)
-            .enumerate()
-        {
-            if self.source_bound(self.face, index) {
-                continue;
-            }
-            for entry in &block.steps {
-                let StepEntry::Scope(scope) = entry else {
-                    continue;
-                };
-                if scope.ast_effect.as_str() != "create-delayed-trigger" {
-                    continue;
-                }
-                let path = format!("{}/effects/0/steps/0", scope.path);
-                let Some(step) = ability.pointer(&path) else {
-                    continue;
-                };
-                let departure = super::compose::resolution_triggers::is_departure_return(step);
-                if !departure && !super::compose::resolution_triggers::is_owner_return(step) {
-                    continue;
-                }
-                let what_path = format!("{path}/what");
-                let owner_path = format!("{path}/controller");
-                let from = block.refs.iter().find_map(|entry| match entry {
-                    RefEntry::Ref(r) if r.path == what_path => match &*r.r#ref {
-                        ResolvedRef::StepResult(result) => Some(result),
-                        _ => None,
-                    },
-                    _ => None,
-                });
-                if !from.is_some_and(|from| {
-                    (delayed_exile_producer(ability, &what_path, from)
-                        || (departure && delayed_dies_producer(ability, &what_path, from)))
-                        && block.refs.iter().any(|entry| {
-                            matches!(entry, RefEntry::Derived(d)
-                        if d.path == owner_path && d.derived.relation.as_str() == "owner"
-                            && matches!(&*d.derived.of, ResolvedRef::StepResult(owner)
-                                if owner.step == from.step && owner.role == from.role))
-                        })
-                }) {
-                    return Err(unsupported(
-                        "resolution",
-                        "delayed return must bind the preceding exile successor and its owner",
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// CR 608.2c (the rules of English decide what "other" excludes; CR
     /// 109.1, 201.5 name the source object): the exclusion every resolving
     /// "each/all other" set or "for each other" count of a block names. In
@@ -1280,10 +1225,7 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
             && at.ability.pointer("/trigger/trigger") == Some(&Value::from(event.role.as_str()))
             && matches!(event.role.as_str(), "enters" | "dies" | "attacks")
             && self_event;
-        let death_source = event.role.as_str() == "dies"
-            && at.path == "/effects/0/steps/0/what"
-            && delayed_dies_exile(at.ability);
-        if word == Some("it") && (reflexive_source || death_source) {
+        if word == Some("it") && reflexive_source {
             return true;
         }
     }
@@ -1316,14 +1258,12 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
             _ => at.scope.is_none_or(|s| s.starts_with("/effects/")),
         },
         // CR 608.2c: "the rest" names exactly a remainder.
-        Some(ResolvedRef::StepResult(s)) if delayed_dies_producer(at.ability, at.path, s) => true,
         Some(ResolvedRef::StepResult(s)) => {
             word.is_none_or(|w| (w == "rest") == (s.role.as_str() == "remainder"))
                 && word_row(word, at, |at| {
                     at.effects_operand()
                         && (local_movement_result(at.ability, at.path, s)
-                            || step_producer(at.block, at.ability, at.path, s)
-                            || delayed_exile_producer(at.ability, at.path, s))
+                            || step_producer(at.block, at.ability, at.path, s))
                 })
         }
         Some(ResolvedRef::BoundVar(v)) => word_row(word, at, |at| {
@@ -1711,62 +1651,6 @@ fn collect_operands(value: &Value, path: String, out: &mut Vec<String>) {
 /// (`<step>/for`), objects are the nearest earlier look; a remainder is the
 /// rest of the consumer's own simultaneous member pool after an earlier
 /// sibling. Any other producer or role is not one the lowerer reads.
-fn delayed_dies_exile(ability: &Value) -> bool {
-    ability.pointer("/trigger/trigger") == Some(&Value::from("dies"))
-        && ability
-            .pointer("/trigger/what/ref")
-            .and_then(Value::as_str)
-            .is_some_and(|kind| matches!(kind, "this" | "self"))
-        && ability
-            .pointer("/effects/0/steps/0")
-            .is_some_and(|step| step["effect"] == "exile" && step["what"]["ref"] == "it")
-        && ability.pointer("/effects/1/steps/0").is_some_and(|step| {
-            step["effect"] == "create-delayed-trigger" && step["trigger"]["trigger"] == "leaves"
-        })
-}
-
-fn delayed_dies_producer(
-    ability: &Value,
-    consumer: &str,
-    result: &vocabulary::ResolvedRefStepResult,
-) -> bool {
-    consumer == "/effects/1/steps/0/effects/0/steps/0/what"
-        && result.role.as_str() == "objects"
-        && result.step == "/effects/0/steps/0"
-        && delayed_dies_exile(ability)
-        && ability
-            .pointer("/effects/1/steps/0/effects/0/steps/0")
-            .is_some_and(super::compose::resolution_triggers::is_departure_return)
-}
-
-fn delayed_exile_producer(
-    ability: &Value,
-    consumer: &str,
-    result: &vocabulary::ResolvedRefStepResult,
-) -> bool {
-    let Some((sequence, index)) = consumer
-        .strip_prefix("/effects/")
-        .and_then(|p| p.split_once('/'))
-    else {
-        return false;
-    };
-    let Some(previous) = sequence
-        .parse::<usize>()
-        .ok()
-        .and_then(|index| index.checked_sub(1))
-    else {
-        return false;
-    };
-    index == "steps/0/effects/0/steps/0/what"
-        && result.role.as_str() == "objects"
-        && result.step == format!("/effects/{previous}/steps/0")
-        && ability.pointer(&format!("/effects/{sequence}/steps/0/effect"))
-            == Some(&Value::from("create-delayed-trigger"))
-        && ability
-            .pointer(&result.step)
-            .is_some_and(|step| step["effect"] == "exile" && step["what"]["ref"] == "target")
-}
-
 fn step_producer(
     block: &BlockResolution,
     ability: &Value,

@@ -25,6 +25,26 @@ fn deliveries(g: &Game) -> usize {
         .count()
 }
 
+fn recover_pending_step_watcher(g: &Game) {
+    let mut snapshot: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+    let watchers = snapshot["state"]["resolution_triggers"]
+        .as_object_mut()
+        .unwrap();
+    assert_eq!(watchers.len(), 1);
+    let row = watchers
+        .values_mut()
+        .next()
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    assert!(row.get("capture").unwrap().is_null());
+    assert!(row.get("firing").unwrap().is_null());
+    assert!(!row.contains_key("watched"));
+    row.insert("watched".into(), serde_json::Value::Null);
+    assert!(serde_json::from_value::<mtg_core::Snapshot>(snapshot).is_err());
+    assert_recoverable(g.into());
+}
+
 /// Liberate's "Return that card to the battlefield ... at the beginning of
 /// the next end step" creates a nested ability the block account declines.
 #[test]
@@ -46,6 +66,7 @@ fn resolution_created_next_turn_upkeep_draws_for_the_creator() {
     let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
     mtg_witness::equipped::cast(&mut g, u64::MAX, 0, vec![]);
     assert_eq!(deliveries(&g), 0);
+    recover_pending_step_watcher(&g);
     drive(&mut g, &[], triggered);
     assert_eq!(g.state.rules.turn.step, TurnStep::Upkeep);
     assert_eq!(g.state.rules.active, Some(PlayerId(1)));
@@ -106,6 +127,7 @@ fn resolution_created_end_step_token_survives_the_activated_sources_sacrifice() 
         g.current(Driver::object(&g, 0)).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(0) }
     );
+    recover_pending_step_watcher(&g);
     drive(&mut g, &[], triggered);
     assert_eq!(g.state.rules.stack[0].source, source);
     assert_eq!(g.state.rules.turn.step, TurnStep::End);

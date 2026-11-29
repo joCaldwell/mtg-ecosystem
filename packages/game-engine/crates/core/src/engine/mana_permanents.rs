@@ -1765,7 +1765,6 @@ impl RulesTxn {
                 self.rules_mut().mana_ability_uses.insert(k);
             }
         }
-        self.undo_resolution_departure(&r.cost_events);
         // A reversed cost's triggers never triggered, so their once-each-turn
         // uses are released with them (CR 733.1). Undo synthesizes nothing.
         let released = self
