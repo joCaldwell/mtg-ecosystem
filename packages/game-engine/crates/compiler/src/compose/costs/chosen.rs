@@ -3,81 +3,74 @@
 use super::*;
 use ChosenCostAction::{Discard, ExileFromGraveyard, Tap};
 use ChosenCostFilter::{Any, ArtifactOrCreature, Subtype, Type};
-use serde_json::{Value, json};
 
-pub(crate) fn lower(cost: &SourceCost) -> Result<ChosenObjectCost, Failure> {
+pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
+    use ast::ObjectFilterCls::{Card, Permanent};
     let (action, what) = match cost {
-        SourceCost::Discard { what, random: None } => (Discard, what),
-        SourceCost::TapObjects { what } => (Tap, what),
-        SourceCost::Exile { what, from: None } => (ExileFromGraveyard, what),
+        ast::Cost::Discard(discard) => match (&*discard.what, discard.random) {
+            (ast::CostDiscardWhat::ObjectRef(what), None) => (Discard, &**what),
+            _ => return Err(gap()),
+        },
+        ast::Cost::TapObjects(tap) => (Tap, &*tap.what),
+        ast::Cost::Exile(exile) if exile.from.is_none() => (ExileFromGraveyard, &*exile.what),
         _ => return Err(gap()),
     };
-    if what.as_object().is_none_or(|o| o.len() != 3) || what["ref"] != "filter" {
-        return Err(gap());
-    }
-    let count = what["count"]["value"]
-        .as_u64()
-        .and_then(|n| u32::try_from(n).ok())
-        .filter(|n| *n > 0)
-        .ok_or_else(gap)?;
-    if what["count"] != json!({"amount":"fixed","value":count}) {
-        return Err(gap());
-    }
-    let mut filter = what["filter"].as_object().ok_or_else(gap)?.clone();
-    match action {
-        Discard | ExileFromGraveyard => {
-            if filter.remove("cls") != Some(json!("card"))
-                || (action == ExileFromGraveyard
-                    && filter.remove("zone") != Some(json!({"owner":"your","zone":"graveyard"})))
-            {
-                return Err(gap());
-            }
+    let (quality, count) = chosen_objects(what).ok_or_else(gap)?;
+    // The fields each action fixes: a card, a card in your graveyard, or an
+    // untapped permanent you control.
+    let fixed: &[&str] = match action {
+        Discard if quality.cls == Some(Card) => &["cls"],
+        ExileFromGraveyard
+            if quality.cls == Some(Card) && quality.zone.as_deref().is_some_and(your_graveyard) =>
+        {
+            &["cls", "zone"]
         }
-        Tap => {
-            if filter.remove("control") != Some(json!("you"))
-                || filter.remove("status") != Some(json!(["untapped"]))
-            {
-                return Err(gap());
-            }
+        Tap if quality.control == Some(ast::ObjectFilterControl::You)
+            && strings(&quality.status) == ["untapped"] =>
+        {
+            &["status", "control"]
         }
-    }
-    let another = match filter.remove("other") {
+        _ => return Err(gap()),
+    };
+    let another = match quality.other {
         None => false,
-        Some(Value::Bool(true)) if action != Discard => true,
+        Some(true) if action != Discard => true,
         _ => return Err(gap()),
     };
-    let keys: Vec<_> = filter.keys().map(String::as_str).collect();
+    let keys: Vec<_> = present_fields(quality)
+        .into_iter()
+        .filter(|field| *field != "other" && !fixed.contains(field))
+        .collect();
     let filter = match keys.as_slice() {
         [] if action != Tap => Any,
-        ["cls"] if action == Tap && filter["cls"] == "permanent" => Any,
+        ["cls"] if action == Tap && quality.cls == Some(Permanent) => Any,
         ["types"] => {
-            let Some([kind]) = filter["types"].as_array().map(Vec::as_slice) else {
+            let [kind] = strings(&quality.types) else {
                 return Err(gap());
             };
-            let kind = serde_json::from_value(kind.clone()).map_err(|_| gap())?;
+            let kind = card_kind(kind, "chosen").map_err(|_| gap())?;
             if action == Tap && matches!(kind, CardKind::Instant | CardKind::Sorcery) {
                 return Err(gap());
             }
             Type(kind)
         }
         ["subtypes"] if action != Discard => {
-            let Some([subtype]) = filter["subtypes"].as_array().map(Vec::as_slice) else {
+            let [subtype] = strings(&quality.subtypes) else {
                 return Err(gap());
             };
-            Subtype(
-                subtype
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(gap)?
-                    .to_owned(),
-            )
+            if subtype.is_empty() {
+                return Err(gap());
+            }
+            Subtype(subtype.clone())
         }
-        ["allOf"]
+        ["all_of"]
             if action == Tap
-                && [("artifact", "creature"), ("creature", "artifact")]
-                    .into_iter()
-                    .any(|(a, b)| {
-                        filter["allOf"] == json!([{"anyOf":[{"types":[a]},{"types":[b]}]}])
+                && quality
+                    .all_of
+                    .as_deref()
+                    .and_then(type_union)
+                    .is_some_and(|kinds| {
+                        kinds == ["artifact", "creature"] || kinds == ["creature", "artifact"]
                     }) =>
         {
             ArtifactOrCreature

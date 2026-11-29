@@ -61,8 +61,34 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
     }
 }
 
-fn costs(raw: serde_json::Value) -> Vec<SourceCost> {
+fn costs(raw: serde_json::Value) -> Vec<ast::Cost> {
     serde_json::from_value(raw).unwrap()
+}
+
+#[test]
+fn cost_terms_outside_the_table_reject_by_name() {
+    let artifact = card(CardKind::Artifact);
+    let reason = |raw| costs::lower(&artifact, &costs(raw)).unwrap_err().reason;
+    let fixed = |value| json!({"amount":"fixed","value":value});
+    assert_eq!(
+        reason(json!([{"cost":"mana","symbols":["1"],"multiplier":fixed(2)}])),
+        "cost:multiplied"
+    );
+    assert_eq!(
+        reason(json!([{"cost":"pay-life","amount":fixed(2),"multiplier":fixed(2)}])),
+        "cost:multiplied"
+    );
+    assert_eq!(reason(json!([{"cost":"untap-self"}])), "cost:untap_self");
+    let remove = |distributed: bool| {
+        let mut cost = json!({"cost":"remove-counters","counter":{"type":"+1/+1"},
+            "count":fixed(1),"from":{"ref":"self"}});
+        if distributed {
+            cost["distributed"] = json!(true);
+        }
+        json!([{"cost":"tap-self"}, cost])
+    };
+    assert!(costs::lower(&artifact, &costs(remove(false))).is_ok());
+    assert_eq!(reason(remove(true)), "distributed source counter removal");
 }
 
 #[test]

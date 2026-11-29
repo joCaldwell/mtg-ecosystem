@@ -246,7 +246,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_account_resolution_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
-                                            'compiler_step_mirror_sites',
+                                            'compiler_step_mirror_sites', 'compiler_cost_mirror_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
                                             'split_destruction_route', 'compiler_source_action_sites', 'compiler_source_search_sites',
                                             'dead_status_proposal_sites', 'split_token_creation_route', 'split_tap_status_route',
@@ -701,6 +701,29 @@ class SweepTests(unittest.TestCase):
         verbs.write_text('fn t(d: &ast::Duration) {}\n')
         (src / 'operands.rs').write_text('fn d(c: &ast::ObjectRef) {}\n')
         self.assertEqual(guardrails(self.out)['compiler_step_mirror_sites'], {'count': 0, 'sites': []})
+
+    def test_cost_mirror_guardrail_counts_mirror_mentions_and_raw_cost_reads(self):
+        self.write_guardrail_sources(self.out)
+        src = self.out / 'compiler/src'
+        for directory in ('compose/costs', 'rules', 'ingest'):
+            (src / directory).mkdir(parents=True, exist_ok=True)
+        costs = src / 'compose/costs.rs'
+        activations = src / 'rules/activations.rs'
+        costs.write_text('fn t(c: &SourceCost) { what["ref"] == json!("this") }\n'
+                         '#[cfg(test)]\nmod tests { fn f() { json!({}); } }\n')
+        (src / 'compose/costs/chosen.rs').write_text('fn l(w: &V) { w.as_object(); }\n')
+        activations.write_text('fn fixed_amount(v: &V) { typed(v) }\nfn rider() { json!([]) }\n'
+                               'pub(crate) fn lower_remove_counter_cost() { from_value(c) }\n')
+        (src / 'ingest/mirror.rs').write_text('enum SourceCost {} fn f() { json!(1) }\n')
+        self.assertEqual(guardrails(self.out)['compiler_cost_mirror_sites'], {
+            'count': 6,
+            'sites': ['compiler/src/compose/costs.rs:1'] * 3 + ['compiler/src/compose/costs/chosen.rs:1',
+                      'compiler/src/rules/activations.rs:1', 'compiler/src/rules/activations.rs:3'],
+        })
+        costs.write_text('fn t(c: &ast::Cost) {}\n')
+        (src / 'compose/costs/chosen.rs').write_text('fn l(w: &ast::ObjectRef) {}\n')
+        activations.write_text('fn rider() { json!([]) }\n')
+        self.assertEqual(guardrails(self.out)['compiler_cost_mirror_sites'], {'count': 0, 'sites': []})
 
     def test_raw_reveal_prefix_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
         self.write_guardrail_sources(self.out)

@@ -15,7 +15,7 @@ pub(super) fn reject() -> Failure {
 
 pub(super) fn lower(
     effects: &[serde_json::Value],
-    costs: &[SourceCost],
+    costs: &[ast::Cost],
     kind: CardKind,
     block: usize,
     player: &activation_restrictions::PlayerAt<'_>,
@@ -69,7 +69,7 @@ pub(super) fn lower(
         || replacement_choice.is_some()
         || ability_word.is_some()
         || *target_policy != ast::EffectSelfReplacementTargetPolicy::RetainOriginal
-        || !matches!(costs, [SourceCost::TapSelf {}])
+        || !matches!(costs, [ast::Cost::TapSelf(_)])
     {
         return Err(reject());
     }
@@ -187,7 +187,7 @@ mod tests {
         let attempt = |effects| {
             lower(
                 effects,
-                &[SourceCost::TapSelf {}],
+                &[ast::Cost::TapSelf(Box::new(ast::CostTapSelf {}))],
                 CardKind::Creature,
                 0,
                 &|_| Ok(Some(PlayerExpr::you(Context::Activated))),
