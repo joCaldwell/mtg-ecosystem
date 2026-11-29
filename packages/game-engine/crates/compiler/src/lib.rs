@@ -79,8 +79,8 @@ pub fn compile(manifest: &str, record: &str) -> CompileResult {
         accepted_manifest(manifest)
             .map_err(|e| invalid("manifest", e))
             .and_then(|archive| {
-                let evidence = ingest::ArchiveEvidence::verify_fixture(archive, record)?;
-                compose::lower(archive, record, evidence.as_ref())
+                ingest::ArchiveEvidence::verify_fixture(archive, record)?;
+                compose::lower(archive, record)
             }),
     )
 }
