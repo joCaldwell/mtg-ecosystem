@@ -398,11 +398,12 @@ fn characteristic_duration(context: Context, duration: &ast::Duration) -> Result
 pub(super) fn land_plays(
     cx: &mut StepCx<'_>,
     allowance: &ast::LandPlayAllowance,
-    duration: &SourceDuration,
+    duration: &ast::EffectGrantPlayPermissionDuration,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
-    if !matches!(duration.duration.as_str(), "this-turn" | "end-of-turn") {
-        return Err(operand("land_play_duration", &duration.duration));
+    use ast::EffectGrantPlayPermissionDuration as D;
+    if !matches!(duration, D::ThisTurn(_) | D::EndOfTurn(_)) {
+        return Err(operand("land_play_duration", variant(duration)));
     }
     let ast::LandPlayAllowance { who, additional } = allowance;
     let ast::PlayerRef::You(_) = **who else {

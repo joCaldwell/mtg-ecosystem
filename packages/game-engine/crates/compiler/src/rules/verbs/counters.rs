@@ -77,7 +77,7 @@ pub(super) fn lower(
 pub(super) fn player(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
-    counter: &SourceCounter,
+    counter: &ast::CounterSpec,
     count: &ast::Amount,
 ) -> Result<Instruction, Failure> {
     let player = match who {
@@ -103,11 +103,14 @@ pub(super) fn player(
 pub(super) fn remove(
     cx: &mut StepCx<'_>,
     from: &ast::ObjectRef,
-    counter: &SourceCounter,
+    counter: &ast::ObjectFilterCounterConstraintsItemCounter,
     count: &ast::CostRemoveCountersCount,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     let reject = || step("remove-counters", "counter_kind_or_amount");
+    let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) = counter else {
+        return Err(reject());
+    };
     if counter.r#type != "lore" {
         return Err(reject());
     }

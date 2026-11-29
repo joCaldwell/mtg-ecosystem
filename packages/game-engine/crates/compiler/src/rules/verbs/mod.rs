@@ -940,11 +940,11 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         }
         E::Cant(e) => {
             reads_only(s, &["what", "action", "duration"])?;
-            combat::lower(cx, &e.what, &e.action, &timed(name, &e.duration)?)
+            combat::lower(cx, &e.what, &e.action, required(name, &e.duration)?)
         }
         E::CombatRule(e) => {
             reads_only(s, &["what", "rule", "duration"])?;
-            combat::lower_rule(cx, &e.what, &e.rule, &timed(name, &e.duration)?)
+            combat::lower_rule(cx, &e.what, &e.rule, required(name, &e.duration)?)
         }
         E::Variant105(e) => {
             reads_only(s, &["what"])?;
@@ -990,23 +990,21 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         }
         E::GetCounters(e) => {
             reads_only(s, &["who", "counter", "count"])?;
-            let counter = narrow(&e.counter, name, "counter")?;
-            counters::player(cx, &e.who, &counter, &e.count)
+            counters::player(cx, &e.who, &e.counter, &e.count)
         }
         E::RemoveCounters(e) => {
             reads_only(s, &["from", "counter", "count"])?;
-            let counter = narrow(&e.counter, name, "counter")?;
-            counters::remove(cx, &e.from, &counter, &e.count)
+            counters::remove(cx, &e.from, &e.counter, &e.count)
         }
         E::Pump(e) => {
             reads_only(s, &["what", "power", "toughness", "duration", "forEach"])?;
-            let duration = timed(name, &e.duration)?;
+            let duration = required(name, &e.duration)?;
             pump::lower(
                 cx,
                 &e.what,
                 &e.power,
                 &e.toughness,
-                &duration,
+                duration,
                 e.for_each.as_deref(),
             )
         }
@@ -1027,7 +1025,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::CreateReplacement(_) => Err(step(name, "replacement")),
         E::AdditionalLandPlays(e) => {
             reads_only(s, &["allowance", "duration"])?;
-            continuous::land_plays(cx, &e.allowance, &narrow(&e.duration, name, "duration")?)
+            continuous::land_plays(cx, &e.allowance, &e.duration)
         }
         E::Simultaneous(e) => {
             reads_only(s, &["steps"])?;
@@ -1044,14 +1042,13 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         }
         E::AddMana(e) => {
             reads_only(s, &["who", "mana", "forEach", "restriction", "riders"])?;
-            let mana = narrow(&e.mana, name, "mana")?;
             match (&e.for_each, &e.restriction, &e.riders) {
                 (Some(filter), None, None)
                     if cx.context == Context::Spell && matches!(*e.who, ast::PlayerRef::You(_)) =>
                 {
                     uncounted(cx)?;
                     let (color, amount) =
-                        super::activations::counted_mana(&mana, filter, cx.context)?;
+                        super::activations::counted_mana(&e.mana, filter, cx.context)?;
                     Ok(cx.act(Verb::AddMana {
                         player: kir::PlayerExpr::you(cx.context),
                         mana: kir::ManaSpec::Color { color, amount },
@@ -1068,7 +1065,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         }
         E::GainAbilities(e) => {
             reads_only(s, &["what", "abilities", "duration"])?;
-            gain_abilities::lower(cx, &e.what, &e.abilities, &timed(name, &e.duration)?)
+            gain_abilities::lower(cx, &e.what, &e.abilities, required(name, &e.duration)?)
         }
         E::Regenerate(e) => {
             reads_only(s, &["what"])?;
@@ -1076,11 +1073,11 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         }
         E::PreventDamage(e) => {
             reads_only(s, &["prevention", "duration"])?;
-            prevention::lower(cx, &e.prevention, &timed(name, &e.duration)?)
+            prevention::lower(cx, &e.prevention, required(name, &e.duration)?)
         }
         E::Counter(e) => {
             reads_only(s, &["what"])?;
-            counter::lower(cx, &narrow(&e.what, name, "what")?)
+            counter::lower(cx, &e.what)
         }
         E::SkipTime(_)
         | E::AddTurns(_)
@@ -1216,27 +1213,12 @@ pub(crate) fn reads_only(s: &ast::Effect, read: &[&str]) -> Result<(), Failure> 
     }
 }
 
-/// One step field read through the narrower operand form its lowerer
-/// takes; a shape that form does not hold rejects at that field.
-pub(crate) fn narrow<T: serde::de::DeserializeOwned>(
-    value: &impl serde::Serialize,
-    effect: &str,
-    field: &str,
-) -> Result<T, Failure> {
-    serde_json::from_value(archived(value)).map_err(|_| step(effect, field))
-}
-
 /// The printed duration a row requires.
 fn required<'a>(
     effect: &str,
     duration: &'a Option<Box<ast::Duration>>,
 ) -> Result<&'a ast::Duration, Failure> {
     duration.as_deref().ok_or_else(|| step(effect, "duration"))
-}
-
-/// A required duration named by its kind alone ("until end of turn").
-fn timed(effect: &str, duration: &Option<Box<ast::Duration>>) -> Result<SourceDuration, Failure> {
-    narrow(required(effect, duration)?, effect, "duration")
 }
 
 /// An effect no verb module lowers, by its archived tag (a keyword action

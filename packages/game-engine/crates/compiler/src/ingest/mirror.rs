@@ -525,12 +525,6 @@ pub(crate) enum SourceActivationRestriction {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SourceCounter {
-    pub(crate) r#type: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, tag = "cost", rename_all = "kebab-case")]
 pub(crate) enum SourceCost {
     Discard {
@@ -564,101 +558,10 @@ pub(crate) enum SourceCost {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PlayerSelector {
-    pub(crate) player: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) selection_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) of: Option<serde_json::Value>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct CounterTarget {
-    #[serde(rename = "ref")]
-    pub(crate) reference: String,
-    pub(crate) filter: CounterFilter,
-    pub(crate) count: Count,
-    pub(crate) selection_id: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(tag = "cls", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum CounterFilter {
-    Spell {
-        #[serde(default, rename = "allOf", deserialize_with = "present_ast_field")]
-        all_of: Option<Vec<ast::ObjectFilter>>,
-        #[serde(default, deserialize_with = "present_ast_field")]
-        types: Option<Vec<String>>,
-        #[serde(default, rename = "nonTypes", deserialize_with = "present_ast_field")]
-        non_types: Option<Vec<String>>,
-        #[serde(default, deserialize_with = "present_ast_field")]
-        properties: Option<Vec<ast::PropertyConstraint>>,
-    },
-    Ability {
-        #[serde(rename = "anyOf")]
-        any_of: Vec<AbilityKindFilter>,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct AbilityKindFilter {
-    pub(crate) ability_kind: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Count {
     pub(crate) amount: String,
     pub(crate) value: u32,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SourceDuration {
-    pub(crate) duration: String,
-}
-
-// Unlike diagnostic binding.references, these are executable typed operands.
-// No selector, qualifier, sentence binding or duration may be discarded.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(tag = "mana", rename_all = "kebab-case", deny_unknown_fields)]
-pub(crate) enum SourceMana {
-    ChosenColor {
-        amount: serde_json::Value,
-        choice: serde_json::Value,
-    },
-    Choice {
-        options: Vec<SourceMana>,
-    },
-    Fixed {
-        symbols: Vec<Color>,
-    },
-    AnyColor {
-        amount: Count,
-    },
-    Combination {
-        amount: serde_json::Value,
-        options: serde_json::Value,
-    },
-    AnyOneColor {
-        amount: serde_json::Value,
-    },
-    CommanderColor {
-        amount: Count,
-        whose: PlayerSelector,
-    },
-    CouldProduce {
-        amount: Count,
-        what: serde_json::Value,
-        #[serde(rename = "colorOnly")]
-        color_only: bool,
-    },
-    EachColorAmong {
-        among: serde_json::Value,
-    },
 }
 
 // Optional AST flags may be omitted, but a present value must be a boolean.

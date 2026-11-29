@@ -855,10 +855,7 @@ fn sacrifices(
     };
     let object = match sacrificed.what.as_ref() {
         ast::TriggerCastWhat::ObjectRef(what) => subject(card, what)?,
-        // The cast-object filter is the object filter's schema.
-        ast::TriggerCastWhat::ObjectFilter(what) => {
-            lower_event_filter(&typed(what.as_ref(), "trigger.what")?)?
-        }
+        ast::TriggerCastWhat::ObjectFilter(what) => lower_event_filter(&cast_object(what))?,
     };
     Ok(Some(EventPattern::Sacrifices { player, object }))
 }

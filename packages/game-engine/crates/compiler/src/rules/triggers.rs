@@ -94,9 +94,7 @@ pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<ast::ObjectFilter
     let ast::TriggerCastWhat::ObjectFilter(what) = cast.what.as_ref() else {
         return Err(field("what"));
     };
-    // The cast object's generated type shares `ObjectFilter`'s schema.
-    let what =
-        typed::<ast::ObjectFilter>(what.as_ref(), "trigger.what").map_err(|_| field("what"))?;
+    let what = cast_object(what);
     if !type_terms_only(&what) {
         return Err(field("what"));
     }
