@@ -26,6 +26,9 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   const dependencies = (type: string | undefined) => type?.match(/\b[A-Z]\w*\b/g) ?? [];
   const isSteps = ({ key, type }: StepField) => key === "steps" && type === "Vec<Effect>";
   const nodes = new Map([
+    ["Ability", "Ability"],
+    ["Sentence", "Sentence"],
+    ["Condition", "Condition"],
     ["Effect", "Effect"],
     ["ObjectRef", "Object"],
     ["PlayerRef", "Player"],
@@ -115,6 +118,9 @@ use std::fmt::{Display, Write as _};
 /// A typed node and its archive path in an ability.
 #[derive(Clone, Copy)]
 pub enum AbilityNode<'a> {
+    Ability(&'a Ability),
+    Sentence(&'a Sentence),
+    Condition(&'a Condition),
     /// A direct member of a step list, visited before the list's descendants.
     Step(&'a Effect),
     Effect(&'a Effect),

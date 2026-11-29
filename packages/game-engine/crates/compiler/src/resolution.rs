@@ -22,6 +22,7 @@ mod target_evidence;
 mod vocabulary;
 use serde_json::Value;
 pub(super) use step_inventory::entries as step_entries;
+pub(super) use target_evidence::Paths as AbilityPaths;
 pub(crate) use vocabulary::{
     BlockResolution, CardResolution, ControllerRole, FaceResolution, LitOracleResolution, RefEntry,
     ResolvedRef, SpanSegment, StepEntry,

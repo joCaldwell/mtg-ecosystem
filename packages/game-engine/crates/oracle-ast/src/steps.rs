@@ -5,6 +5,9 @@ use std::fmt::{Display, Write as _};
 /// A typed node and its archive path in an ability.
 #[derive(Clone, Copy)]
 pub enum AbilityNode<'a> {
+    Ability(&'a Ability),
+    Sentence(&'a Sentence),
+    Condition(&'a Condition),
     /// A direct member of a step list, visited before the list's descendants.
     Step(&'a Effect),
     Effect(&'a Effect),
@@ -6690,6 +6693,7 @@ impl Visit for SentenceBindingsItem {
 
 impl Visit for Sentence {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        walk.node(path, AbilityNode::Sentence(self));
         at(path, "condition", |path| self.condition.visit(path, walk));
         at(path, "steps", |path| visit_list(&self.steps, path, walk));
         at(path, "otherwise", |path| self.otherwise.visit(path, walk));
@@ -8350,6 +8354,7 @@ impl Visit for ConditionGraveyardPositionAbove {
 impl Visit for Condition {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        walk.node(path, AbilityNode::Condition(self));
         match self {
             Self::IsDefendingPlayer(member) => member.visit(path, walk),
             Self::PutActionHistory(member) => member.visit(path, walk),
@@ -9480,6 +9485,7 @@ impl Visit for AbilityAnchorWordsOptionsItemAbility {
 
 impl Visit for Ability {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        walk.node(path, AbilityNode::Ability(self));
         match self {
             Self::Keywords(member) => member.visit(path, walk),
             Self::Activated(member) => member.visit(path, walk),
