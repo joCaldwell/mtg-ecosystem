@@ -554,6 +554,25 @@ def compiler_block_header_sites(sources, strings):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_raw_static_carrier_sites(sources):
+    """Count the raw static handoff, group carrier, and exact JSON shapes."""
+    patterns = {
+        'compiler/src/compose.rs': r'\blower_static\s*\(\s*&effect\s*,\s*(?:lowering|raw(?:\.get\(\))?)\s*,',
+        'compiler/src/rules/statics.rs': (
+            r'\b(?:serde_json|raw_items)\b|\bjson\s*!|\braw\['
+            r'|\btyped\s*::\s*<\s*ast::StaticEffect\s*>'
+        ),
+    }
+    sites = []
+    for path, pattern in patterns.items():
+        code = sources.get(path, '')
+        tests = re.search(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', code)
+        production = code[:tests.start()] if tests else code
+        sites.extend(f'{path}:{production.count(chr(10), 0, match.start()) + 1}'
+                     for match in re.finditer(pattern, production))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_raw_reveal_prefix_sites(sources, strings):
     """Inventory raw-JSON lowering of public library-prefix reveals.
 
@@ -1064,6 +1083,7 @@ def guardrails(crates):
         'compiler_raw_operand_retirement_sites': compiler_raw_operand_retirement_sites(sources),
         'compiler_sentence_carrier_sites': compiler_sentence_carrier_sites(sources),
         'compiler_block_header_sites': compiler_block_header_sites(sources, literals),
+        'compiler_raw_static_carrier_sites': compiler_raw_static_carrier_sites(sources),
         'compiler_raw_reveal_prefix_sites': compiler_raw_reveal_prefix_sites(sources, literals),
         'compiler_raw_control_peel_sites': compiler_raw_control_peel_sites(sources, literals),
         'compiler_raw_restriction_sites': compiler_raw_restriction_sites(sources, literals),
