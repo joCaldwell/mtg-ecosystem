@@ -29,7 +29,6 @@ mod modal;
 mod printed;
 mod printed_keywords;
 pub(super) mod resolution_triggers;
-pub(super) mod revealed;
 mod sagas;
 mod source_search;
 #[cfg(test)]
@@ -175,7 +174,6 @@ struct LoyaltyCost {
 #[derive(Clone)]
 enum Part {
     Typed(Sentence),
-    Revealed(Vec<serde_json::Value>),
     Reflexive(ManaCost, ast::Sentence),
 }
 
@@ -211,7 +209,7 @@ fn quoted_ability(
         .into_iter()
         .map(|p| match p {
             Part::Typed(s) => Ok(s),
-            Part::Revealed(_) | Part::Reflexive(..) => Err(quoted()),
+            Part::Reflexive(..) => Err(quoted()),
         })
         .collect::<Result<_, _>>()?;
     let mana =
@@ -220,9 +218,6 @@ fn quoted_ability(
 }
 
 fn parts(effects: &[serde_json::Value]) -> Result<Vec<Part>, Failure> {
-    if revealed::candidate(effects) {
-        return Ok(vec![Part::Revealed(effects.to_vec())]);
-    }
     effects
         .iter()
         .map(|sentence| decode_sentence(sentence).map(Part::Typed))
@@ -299,14 +294,11 @@ fn append_effects(
     damage: impl Fn(&[Sentence]) -> Result<(), Failure>,
     scope: impl Into<Scope>,
 ) -> Result<(), Failure> {
-    if let [Part::Revealed(effects)] = parts.as_slice() {
-        return revealed::lower(effects, program, slots, context, source_block(block)?);
-    }
     let typed = parts
         .into_iter()
         .map(|part| match part {
             Part::Typed(sentence) => Ok(sentence),
-            Part::Revealed(_) | Part::Reflexive(..) => Err(unsupported(
+            Part::Reflexive(..) => Err(unsupported(
                 "compose.step",
                 "effect requires its whole-block lowering",
             )),
@@ -1563,7 +1555,7 @@ fn compose_face(
                         .iter()
                         .map(|p| match p {
                             Part::Typed(s) => Some(s.clone()),
-                            Part::Revealed(_) | Part::Reflexive(..) => None,
+                            Part::Reflexive(..) => None,
                         })
                         .collect();
                     // A mana ability has no resolution-time control (CR 605.3b).

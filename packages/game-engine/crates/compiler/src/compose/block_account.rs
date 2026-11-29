@@ -443,6 +443,14 @@ fn unadmitted(node: &Node, field: Option<&str>) -> Option<String> {
     }
 }
 
+/// CR 701.20a-b: a public reveal of a library prefix in place. Like a look
+/// (CR 701.20e), it produces the revealed cards as the objects later
+/// instructions of the block name ("them", "it", "the rest").
+fn reveals_prefix(node: &Node) -> bool {
+    node.str("effect") == Some("reveal")
+        && node.get("what").and_then(|what| what.str("ref")) == Some("library-cards")
+}
+
 /// CR 102.2, 102.3, 806.1, 903.2: "each other player" is a player-set word:
 /// the each-player base with only "other", every player but the block's
 /// controller. With no teams (two-player and Free-for-All Commander), every
@@ -1940,14 +1948,19 @@ impl Walker<'_> {
         // Later pronouns may name what this instruction introduced, or the
         // new object a moved one became (CR 400.7).
         let effect = node.str("effect");
-        if step_of(path) == Some(path) && effect.is_some_and(|e| PRODUCING.contains(&e)) {
+        if step_of(path) == Some(path)
+            && (effect.is_some_and(|e| PRODUCING.contains(&e)) || reveals_prefix(node))
+        {
             // The instruction's objects replace what it named, which stays
             // known by its last known information (CR 608.2h).
             let inside = format!("{path}/");
-            let (moved, kept) = std::mem::take(&mut self.named)
+            let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.named)
                 .into_iter()
                 .partition(|(_, at)| at.starts_with(&inside));
             self.named = kept;
+            // CR 701.20a: the revealed prefix is the instruction's objects,
+            // not an earlier object it moved.
+            let moved = if reveals_prefix(node) { vec![] } else { moved };
             // CR 400.7: a card put onto the battlefield is known afterwards
             // only as the new permanent.
             let onto_battlefield =
@@ -3419,6 +3432,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "filter",
             "from-pool",
             "it",
+            "library-cards",
             "related",
             "rest",
             "self",
