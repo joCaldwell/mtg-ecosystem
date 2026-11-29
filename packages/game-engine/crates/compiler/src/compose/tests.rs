@@ -3485,3 +3485,64 @@ fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
         "remainder",
     );
 }
+
+/// CR 701.23a: a search alone in its sentence joins only a plain next
+/// sentence that begins with its reveal or move. A conditional or a
+/// non-move next sentence leaves the search without its run, so the card
+/// rejects instead of moving the found cards.
+#[test]
+fn a_search_joins_only_a_plain_next_sentence_that_moves_its_cards() {
+    const LOTUSLIGHT_DANCERS: &str = include_str!(
+        "../../../../tests/fixtures/phase1-r5/83c8f1ca-194e-4cb6-9d5f-029133c1edbc.json"
+    );
+    fn next(row: &mut serde_json::Value) -> &mut serde_json::Value {
+        &mut row["faces"][0]["result"]["abilities"][1]["effects"][1]
+    }
+    assert!(matches!(
+        compile(R5, LOTUSLIGHT_DANCERS),
+        CompileResult::Lowered { .. }
+    ));
+    let rejects = |raw: &str, wanted: &str| {
+        let result = compile(R5, raw);
+        assert!(
+            matches!(&result, CompileResult::Unsupported { reason, .. } if reason == wanted),
+            "{result:?}"
+        );
+    };
+    // "If it is a permanent card, put those cards ...": the condition keeps
+    // the sentences apart, so "those cards" has no producer.
+    rejects(
+        &changed(LOTUSLIGHT_DANCERS, |row| {
+            let next = next(row);
+            next["condition"] = json!({"condition": "is-filter", "what": {"ref": "it"},
+                "filter": {"cls": "card", "permanent": true}});
+            next["conditionKind"] = json!("if");
+        }),
+        "ref:step-result:selection:triggered",
+    );
+    // A draw is not the search's move, so the search stands alone.
+    rejects(
+        &changed(LOTUSLIGHT_DANCERS, |row| {
+            next(row)["steps"][0] = json!({"effect": "draw", "who": {"player": "you"},
+                "amount": {"amount": "fixed", "value": 1}});
+        }),
+        "verb:search:found_cards",
+    );
+}
+
+/// CR 608.2c: "the rest" of a revealed prefix follows the selection from
+/// among it; a rest printed before the selection has no producer.
+#[test]
+fn the_rest_of_a_reveal_needs_an_earlier_selection_from_among_it() {
+    let raw = changed(GRISLY_SALVAGE, |row| {
+        row["faces"][0]["result"]["abilities"][0]["effects"]
+            .as_array_mut()
+            .unwrap()
+            .swap(1, 2);
+    });
+    assert!(matches!(
+        compile(R5, &raw),
+        CompileResult::Unsupported { ref path, ref reason }
+            if path == "account" && reason == "account:rest:group"
+    ));
+}
