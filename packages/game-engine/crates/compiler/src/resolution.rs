@@ -30,7 +30,11 @@ pub(crate) use vocabulary::{
     ResolvedRef, SpanSegment, StepEntry,
 };
 pub(super) use vocabulary::{
-    BlockResolutionSpans, LitBullet, SpanCertificate, SpanSegmentFields, SpanSegmentTrivia,
+    BlockResolutionSpans, LitBullet, LitSelection, PlayerRelation, RefEntryDerived,
+    RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRefAnnouncedX,
+    ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController, ResolvedRefEventObject,
+    ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource, ResolvedRefStepResult,
+    ResolvedRefTarget, SpanCertificate, SpanSegmentFields, SpanSegmentTrivia, StepResultRole,
 };
 
 /// The verified resolution of a card, with a selected face's printed blocks.
@@ -1248,7 +1252,7 @@ fn word_row(word: Option<&str>, at: &Site<'_>, rest: impl Fn(&Site<'_>) -> bool)
     }
 }
 
-fn entry_path(entry: &RefEntry) -> &str {
+pub(super) fn entry_path(entry: &RefEntry) -> &str {
     match entry {
         RefEntry::Ref(r) => &r.path,
         RefEntry::Derived(d) => &d.path,
