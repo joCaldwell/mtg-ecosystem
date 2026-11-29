@@ -242,7 +242,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_wording_duplication',
                                             'compiler_step_table_sites', 'compiler_trigger_dispatch_sites',
                                             'compiler_declared_clause_sites', 'compiler_raw_resolution_readers',
-                                            'closed_delayed_event_variants',
+                                            'closed_delayed_event_variants', 'closed_object_sets',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions', 'binder_fields',
@@ -502,6 +502,22 @@ class SweepTests(unittest.TestCase):
         report = guardrails(self.out)
         self.assertEqual(report['compiler_raw_resolution_readers'], {'count': 0, 'sites': []})
         self.assertEqual(report['closed_delayed_event_variants'], {'count': 0, 'names': []})
+
+    def test_closed_object_sets_count_variants_and_reader_paths(self):
+        self.write_guardrail_sources(self.out)
+        operands = self.out / 'compiler/src/operands.rs'
+        query = self.out / 'core/src/query.rs'
+        sets = self.out / 'contracts/src/sets.rs'
+        sets.write_text('pub enum ObjectSet { Creatures, ControllerPermanents }\n')
+        operands.write_text('fn lower_reviewed_set() {}\n')
+        query.write_text('fn matches_object_set() {}\n// fn matches_object_set() {}\n')
+        self.assertEqual(guardrails(self.out)['closed_object_sets'], {'count': 4, 'names': [
+            'ObjectSet::ControllerPermanents', 'ObjectSet::Creatures', 'lower_reviewed_set', 'matches_object_set',
+        ]})
+        sets.unlink()
+        operands.write_text('fn lower_board_set() {}\n')
+        query.write_text('fn matches_zone_pred() {}\n')
+        self.assertEqual(guardrails(self.out)['closed_object_sets'], {'count': 0, 'names': []})
 
     def test_dead_instruction_contracts_count_operands_and_known_recognizers(self):
         self.write_guardrail_sources(self.out)

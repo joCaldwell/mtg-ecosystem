@@ -406,7 +406,7 @@ def compare(baseline, candidate):
                 'dead_instruction_contracts', 'dead_effect_carriers', 'redundant_loss_trace_records', 'compiler_wording_duplication',
                 'compiler_step_table_sites', 'compiler_trigger_dispatch_sites',
                 'compiler_declared_clause_sites', 'compiler_raw_resolution_readers', 'closed_delayed_event_variants',
-                'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts', 'closed_mana_restrictions',
+                'closed_object_sets', 'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts', 'closed_mana_restrictions',
                 'binder_fields', 'retired_cut_references'):
         old = before['guardrails'][key]['count']
         new = after['guardrails'][key]['count']
@@ -534,6 +534,7 @@ def markdown(report):
                               ('Compiler declaration shortcut sites', metrics['compiler_declared_clause_sites']['count']),
                               ('Compiler raw resolution readers', metrics['compiler_raw_resolution_readers']['count']),
                               ('Closed delayed-event variants', metrics['closed_delayed_event_variants']['count']),
+                              ('Closed object sets and paths', metrics['closed_object_sets']['count']),
                               ('Closed mana restriction variants', metrics['closed_mana_restrictions']['count']),
                               ('Binder fields', metrics['binder_fields']['count']),
                               ('Retired R4 cut references', metrics['retired_cut_references']['count']),
