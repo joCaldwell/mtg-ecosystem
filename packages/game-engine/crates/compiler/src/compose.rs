@@ -786,7 +786,7 @@ fn compose_face(
         let lowered = (|| -> Result<(), Failure> {
             let label = source_block(block)?;
             let line = &result.lines[block].text;
-            resolution.spans(block, line, &printed[block])?;
+            resolution.spans(block, line, &typed_blocks[block])?;
             let segments = resolution.segments(block)?;
             let mut ability: ast::Ability = serde_json::from_str(raw.get())
                 .map_err(|e| unsupported("compose.block", e.to_string()))?;

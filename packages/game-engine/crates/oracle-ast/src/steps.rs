@@ -54,12 +54,151 @@ pub enum PrintedClause {
 }
 
 #[derive(Clone, Copy)]
-pub enum PrintedCarrier {
+pub enum PrintedCarrier<'a> {
     Number(i64),
     Clause(PrintedClause),
+    Symbol(PrintedSymbol<'a>),
+    /// A self-replacement whose original may print in a different clause.
+    Replacement,
+    Options(usize),
+    Sentence,
+    /// A member that can own a folded printed clause.
+    Field,
+}
+
+/// Symbols read by a typed block member (CR 107.4, 107.5, 107.14).
+#[derive(Clone, Copy)]
+pub enum PrintedSymbol<'a> {
+    Mana(&'a [String]),
+    Tap,
+    Energy(&'a Amount),
+}
+
+/// The top-level AST members that a printed ability block must cover.
+pub struct PrintedBlock<'a> {
+    pub ability_word: Option<&'a str>,
+    pub effects: Option<&'a [Sentence]>,
+    pub fields: Vec<&'static str>,
 }
 
 impl Ability {
+    /// The printed top-level fields, excluding the ability discriminant.
+    pub fn printed_block(&self) -> PrintedBlock<'_> {
+        let mut fields = Vec::new();
+        let (ability_word, effects) = match self {
+            Self::Keywords(member) => {
+                if member.ability_word.is_some() { fields.push("abilityWord"); }
+                fields.push("keywords");
+                (member.ability_word.as_deref(), None)
+            }
+            Self::Activated(member) => {
+                if member.ability_word.is_some() { fields.push("abilityWord"); }
+                fields.push("costs");
+                fields.push("effects");
+                if member.restriction.is_some() { fields.push("restriction"); }
+                if member.cost_modifications.is_some() { fields.push("costModifications"); }
+                if member.variable_constraints.is_some() { fields.push("variableConstraints"); }
+                if member.variable_definitions.is_some() { fields.push("variableDefinitions"); }
+                if member.payment_restriction.is_some() { fields.push("paymentRestriction"); }
+                if member.keyword.is_some() { fields.push("keyword"); }
+                if member.permission.is_some() { fields.push("permission"); }
+                (member.ability_word.as_deref(), Some(member.effects.as_slice()))
+            }
+            Self::Loyalty(member) => {
+                fields.push("cost");
+                fields.push("effects");
+                if member.restriction.is_some() { fields.push("restriction"); }
+                if member.cost_modifications.is_some() { fields.push("costModifications"); }
+                if member.permission.is_some() { fields.push("permission"); }
+                (None, Some(member.effects.as_slice()))
+            }
+            Self::Triggered(member) => {
+                if member.ability_word.is_some() { fields.push("abilityWord"); }
+                fields.push("trigger");
+                if member.condition.is_some() { fields.push("condition"); }
+                fields.push("effects");
+                if member.limit.is_some() { fields.push("limit"); }
+                if member.variable_constraints.is_some() { fields.push("variableConstraints"); }
+                if member.action_limit.is_some() { fields.push("actionLimit"); }
+                (member.ability_word.as_deref(), Some(member.effects.as_slice()))
+            }
+            Self::Static(member) => {
+                if member.ability_word.is_some() { fields.push("abilityWord"); }
+                fields.push("effect");
+                (member.ability_word.as_deref(), None)
+            }
+            Self::Spell(member) => {
+                if member.ability_word.is_some() { fields.push("abilityWord"); }
+                fields.push("effects");
+                if member.variable_constraints.is_some() { fields.push("variableConstraints"); }
+                if member.cleaved.is_some() { fields.push("cleaved"); }
+                (member.ability_word.as_deref(), Some(member.effects.as_slice()))
+            }
+            Self::Chapter(member) => {
+                fields.push("chapters");
+                if member.ability_word.is_some() { fields.push("abilityWord"); }
+                fields.push("effects");
+                (member.ability_word.as_deref(), Some(member.effects.as_slice()))
+            }
+            Self::MaxSpeed(_) => {
+                fields.push("ability");
+                (None, None)
+            }
+            Self::Infinity(_) => {
+                fields.push("ability");
+                (None, None)
+            }
+            Self::Visit(member) => {
+                fields.push("effects");
+                (None, Some(member.effects.as_slice()))
+            }
+            Self::Sticker(_) => {
+                fields.push("ticketCost");
+                fields.push("sticker");
+                (None, None)
+            }
+            Self::ExertOnAttack(member) => {
+                fields.push("what");
+                if member.reflexive.is_some() { fields.push("reflexive"); }
+                (None, None)
+            }
+            Self::LinkedTriggers(_) => {
+                fields.push("static");
+                fields.push("triggers");
+                (None, None)
+            }
+            Self::ClassLevelBar(_) => {
+                fields.push("level");
+                fields.push("costs");
+                fields.push("abilities");
+                (None, None)
+            }
+            Self::CaseSolve(_) => {
+                fields.push("condition");
+                (None, None)
+            }
+            Self::CaseSolved(_) => {
+                fields.push("ability");
+                (None, None)
+            }
+            Self::AnchorWords(_) => {
+                fields.push("what");
+                fields.push("who");
+                fields.push("options");
+                (None, None)
+            }
+            Self::AdditionalCost(member) => {
+                if member.ability_word.is_some() { fields.push("abilityWord"); }
+                fields.push("costs");
+                if member.optional.is_some() { fields.push("optional"); }
+                if member.cost_modifications.is_some() { fields.push("costModifications"); }
+                if member.variable_constraints.is_some() { fields.push("variableConstraints"); }
+                (member.ability_word.as_deref(), None)
+            }
+        };
+        PrintedBlock { ability_word, effects, fields }
+    }
+
     /// Visit typed instructions and operands at their block-relative paths.
     pub fn visit_nodes<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
         self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: false, node: &mut node, printed: None });
@@ -77,7 +216,7 @@ impl Ability {
     }
 
     /// Visit typed printed-clause carriers and integers at their archive paths.
-    pub fn visit_printed(&self, mut fact: impl FnMut(&str, PrintedCarrier)) {
+    pub fn visit_printed<'a>(&'a self, mut fact: impl FnMut(&str, PrintedCarrier<'a>)) {
         self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut |_, _| {}, printed: Some(&mut fact) });
     }
 }
@@ -260,13 +399,13 @@ trait Visit {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>);
 }
 
-type PrintedVisitor<'f> = &'f mut dyn FnMut(&str, PrintedCarrier);
+type PrintedVisitor<'f, 'a> = &'f mut dyn FnMut(&str, PrintedCarrier<'a>);
 
 struct Walk<'f, 'a> {
     steps_only: bool,
     operands: bool,
     node: &'f mut dyn FnMut(&str, AbilityNode<'a>),
-    printed: Option<PrintedVisitor<'f>>,
+    printed: Option<PrintedVisitor<'f, 'a>>,
 }
 
 impl<'a> Walk<'_, 'a> {
@@ -276,16 +415,24 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    fn number(&mut self, path: &str, number: i64) {
+    fn fact(&mut self, path: &str, fact: PrintedCarrier<'a>) {
         if let Some(visit) = &mut self.printed {
-            visit(path, PrintedCarrier::Number(number));
+            visit(path, fact);
         }
     }
 
-    fn clause(&mut self, path: &mut String, field: &str, clause: PrintedClause) {
+    fn member(&mut self, path: &mut String, field: &str, fact: PrintedCarrier<'a>) {
         if let Some(visit) = &mut self.printed {
-            at(path, field, |path| visit(path, PrintedCarrier::Clause(clause)));
+            at(path, field, |path| visit(path, fact));
         }
+    }
+
+    fn number(&mut self, path: &str, number: i64) {
+        self.fact(path, PrintedCarrier::Number(number));
+    }
+
+    fn clause(&mut self, path: &mut String, field: &str, clause: PrintedClause) {
+        self.member(path, field, PrintedCarrier::Clause(clause));
     }
 }
 
@@ -1427,6 +1574,7 @@ impl Visit for AmountMinus {
 impl Visit for CostMana {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Mana(&self.symbols)));
         at(path, "multiplier", |path| self.multiplier.visit(path, walk));
     }
 }
@@ -1442,6 +1590,13 @@ impl Visit for CostManaCostOf {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for CostTapSelf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.printed.is_none() { return; }
+        walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Tap));
     }
 }
 
@@ -1493,6 +1648,7 @@ impl Visit for CostReveal {
 impl Visit for CostChoice {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        walk.member(path, "options", PrintedCarrier::Options(self.options.len()));
         at(path, "options", |path| self.options.visit(path, walk));
     }
 }
@@ -1581,6 +1737,13 @@ impl Visit for CostCollectEvidence {
     }
 }
 
+impl Visit for CostWaterbend {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.printed.is_none() { return; }
+        walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Mana(&self.symbols)));
+    }
+}
+
 impl Visit for CostBehold {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -1601,6 +1764,13 @@ impl Visit for CostGetCounters {
         if walk.steps_only { return; }
         if walk.printed.is_some() { at(path, "counter", |path| self.counter.visit(path, walk)); }
         at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for CostModificationChange {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.printed.is_none() { return; }
+        walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Mana(&self.symbols)));
     }
 }
 
@@ -3366,6 +3536,7 @@ impl Visit for CostModification {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if walk.printed.is_some() && self.condition.is_some() { walk.clause(path, "condition", PrintedClause::Condition); }
+        if walk.printed.is_some() { at(path, "change", |path| self.change.visit(path, walk)); }
         at(path, "multiplier", |path| self.multiplier.visit(path, walk));
         at(path, "bindings", |path| self.bindings.visit(path, walk));
         at(path, "minimumTotalMana", |path| self.minimum_total_mana.visit(path, walk));
@@ -3778,6 +3949,7 @@ impl Visit for EffectDraw {
 impl Visit for EffectGetCounters {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if self.counter.r#type == "energy" { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Energy(&self.count))); }
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
         at(path, "startingWith", |path| self.starting_with.visit(path, walk));
@@ -3838,6 +4010,7 @@ impl Visit for GainedAbilityKeyword {
 impl Visit for GainedAbilityKeywordChoice {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        walk.member(path, "options", PrintedCarrier::Options(self.options.len()));
         at(path, "who", |path| self.who.visit(path, walk));
         at(path, "count", |path| self.count.visit(path, walk));
         at(path, "options", |path| self.options.visit(path, walk));
@@ -3915,6 +4088,7 @@ impl Visit for EffectColor {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
+        if let Some(options) = &self.options { walk.member(path, "options", PrintedCarrier::Options(options.len())); }
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
         at(path, "startingWith", |path| self.starting_with.visit(path, walk));
         at(path, "forEach", |path| self.for_each.visit(path, walk));
@@ -4012,6 +4186,7 @@ impl Visit for EffectType {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
+        walk.member(path, "options", PrintedCarrier::Options(self.options.len()));
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
         at(path, "startingWith", |path| self.starting_with.visit(path, walk));
         at(path, "forEach", |path| self.for_each.visit(path, walk));
@@ -4453,6 +4628,7 @@ impl Visit for ReplacementInstructionReplaceModifyQuantity {
 
 impl Visit for TokenSpecSpecifiedTokenSpec {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if self.abilities.is_some() { walk.member(path, "abilities", PrintedCarrier::Field); }
         at(path, "power", |path| self.power.visit(path, walk));
         at(path, "toughness", |path| self.toughness.visit(path, walk));
         at(path, "keywords", |path| self.keywords.visit(path, walk));
@@ -4544,6 +4720,7 @@ impl Visit for TokenSpecCopyOf {
 
 impl Visit for ReplacementInstructionReplaceAugmentTokens {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        walk.member(path, "token", PrintedCarrier::Field);
         at(path, "count", |path| self.count.visit(path, walk));
         at(path, "token", |path| self.token.visit(path, walk));
     }
@@ -4551,6 +4728,7 @@ impl Visit for ReplacementInstructionReplaceAugmentTokens {
 
 impl Visit for ReplacementInstructionReplaceReplaceTokenSpec {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        walk.member(path, "token", PrintedCarrier::Field);
         at(path, "count", |path| self.count.visit(path, walk));
         at(path, "token", |path| self.token.visit(path, walk));
     }
@@ -4600,9 +4778,17 @@ impl Visit for ManaProductionTriggerEventColor {
     }
 }
 
+impl Visit for ManaProductionFixed {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.printed.is_none() { return; }
+        walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Mana(&self.symbols)));
+    }
+}
+
 impl Visit for ManaProductionChoice {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        walk.member(path, "options", PrintedCarrier::Options(self.options.len()));
         at(path, "options", |path| self.options.visit(path, walk));
     }
 }
@@ -4668,6 +4854,7 @@ impl Visit for ManaProductionCommanderColor {
 impl Visit for ManaProductionCombination {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if let ManaProductionCombinationOptions::Array(options) = &*self.options { walk.member(path, "options", PrintedCarrier::Options(options.len())); }
         at(path, "amount", |path| self.amount.visit(path, walk));
     }
 }
@@ -4804,6 +4991,7 @@ impl Visit for EffectSelfReplacementReplacementChoice {
 
 impl Visit for EffectSelfReplacement {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        walk.fact(path, PrintedCarrier::Replacement);
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
         walk.clause(path, "condition", PrintedClause::Condition);
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
@@ -4848,6 +5036,7 @@ impl Visit for EffectRepeatProcess {
 impl Visit for EffectChoice {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
+        walk.member(path, "options", PrintedCarrier::Options(self.options.len()));
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
         at(path, "startingWith", |path| self.starting_with.visit(path, walk));
         at(path, "forEach", |path| self.for_each.visit(path, walk));
@@ -4861,6 +5050,7 @@ impl Visit for EffectChoice {
 impl Visit for EffectVillainousChoice {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
+        walk.member(path, "options", PrintedCarrier::Options(2));
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
         at(path, "startingWith", |path| self.starting_with.visit(path, walk));
         at(path, "forEach", |path| self.for_each.visit(path, walk));
@@ -4974,6 +5164,7 @@ impl Visit for PermissionRiderCastOffSorceryTiming {
 impl Visit for PermissionRiderCostChange {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.printed.is_some() { at(path, "change", |path| self.change.visit(path, walk)); }
         at(path, "caster", |path| self.caster.visit(path, walk));
     }
 }
@@ -4996,6 +5187,7 @@ impl Visit for PermissionRiderUseTrigger {
 impl Visit for CardPlayInstruction {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.printed.is_some() && self.condition.is_some() { walk.clause(path, "condition", PrintedClause::Condition); }
+        if self.riders.is_some() { walk.member(path, "riders", PrintedCarrier::Field); }
         at(path, "who", |path| self.who.visit(path, walk));
         at(path, "what", |path| self.what.visit(path, walk));
         at(path, "from", |path| self.from.visit(path, walk));
@@ -5122,6 +5314,7 @@ impl Visit for EffectVariant52 {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
+        if self.token.is_some() { walk.member(path, "token", PrintedCarrier::Field); }
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
         at(path, "startingWith", |path| self.starting_with.visit(path, walk));
         at(path, "forEach", |path| self.for_each.visit(path, walk));
@@ -5589,6 +5782,7 @@ impl Visit for EffectDestroy {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
+        if self.regeneration_forbidden.is_some() { walk.member(path, "regenerationForbidden", PrintedCarrier::Field); }
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
         at(path, "startingWith", |path| self.starting_with.visit(path, walk));
         at(path, "forEach", |path| self.for_each.visit(path, walk));
@@ -5751,6 +5945,7 @@ impl Visit for EffectReturnToHand {
 impl Visit for EffectCreateToken {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
+        walk.member(path, "token", PrintedCarrier::Field);
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
         at(path, "startingWith", |path| self.starting_with.visit(path, walk));
         at(path, "forEach", |path| self.for_each.visit(path, walk));
@@ -5836,6 +6031,7 @@ impl Visit for AbilityRemovalListed {
 impl Visit for AbilityRemovalChoice {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        walk.member(path, "options", PrintedCarrier::Options(self.options.len()));
         at(path, "who", |path| self.who.visit(path, walk));
         at(path, "count", |path| self.count.visit(path, walk));
         at(path, "options", |path| self.options.visit(path, walk));
@@ -6345,6 +6541,7 @@ impl Visit for ManaSpendingRiderEntry {
 impl Visit for EffectAddMana {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
+        if self.riders.is_some() { walk.member(path, "riders", PrintedCarrier::Field); }
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
         at(path, "startingWith", |path| self.starting_with.visit(path, walk));
         at(path, "forEach", |path| self.for_each.visit(path, walk));
@@ -6668,6 +6865,7 @@ impl Visit for EffectModalConditionalCount {
 impl Visit for EffectModal {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
+        walk.member(path, "options", PrintedCarrier::Options(self.options.len()));
         if walk.printed.is_some() && self.allow_repeat.is_some() { walk.clause(path, "allowRepeat", PrintedClause::May); }
         if walk.printed.is_some() && self.conditional_count.is_some() { walk.clause(path, "conditionalCount", PrintedClause::May); }
         if walk.printed.is_some() && self.conditional_count.is_some() { walk.clause(path, "conditionalCount", PrintedClause::Condition); }
@@ -7272,6 +7470,7 @@ impl Visit for EffectCostModification {
         if walk.printed.is_some() { at(path, "forEachBeyond", |path| self.for_each_beyond.visit(path, walk)); }
         at(path, "duration", |path| self.duration.visit(path, walk));
         at(path, "scope", |path| self.scope.visit(path, walk));
+        if walk.printed.is_some() { at(path, "change", |path| self.change.visit(path, walk)); }
         at(path, "multiplier", |path| self.multiplier.visit(path, walk));
         at(path, "bindings", |path| self.bindings.visit(path, walk));
         at(path, "minimumTotalMana", |path| self.minimum_total_mana.visit(path, walk));
@@ -7713,6 +7912,7 @@ impl Visit for EffectChooseOption {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
+        walk.member(path, "options", PrintedCarrier::Options(2));
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
         at(path, "startingWith", |path| self.starting_with.visit(path, walk));
         at(path, "forEach", |path| self.for_each.visit(path, walk));
@@ -7738,6 +7938,7 @@ impl Visit for SentenceBindingsItem {
 impl Visit for Sentence {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         walk.node(path, AbilityNode::Sentence(self));
+        walk.fact(path, PrintedCarrier::Sentence);
         if walk.printed.is_some() && self.condition.is_some() && self.condition_kind.is_none() { walk.clause(path, "condition", PrintedClause::Condition); }
         if walk.printed.is_some() && self.condition_kind == Some(SentenceConditionKind::If) { walk.clause(path, "conditionKind", PrintedClause::Condition); }
         if walk.printed.is_some() && self.condition_kind == Some(SentenceConditionKind::Unless) { walk.clause(path, "conditionKind", PrintedClause::Unless); }
@@ -7965,6 +8166,7 @@ impl Visit for StaticEffectCostModification {
         if walk.steps_only { return; }
         if walk.printed.is_some() && self.condition.is_some() { walk.clause(path, "condition", PrintedClause::Condition); }
         at(path, "scope", |path| self.scope.visit(path, walk));
+        if walk.printed.is_some() { at(path, "change", |path| self.change.visit(path, walk)); }
         at(path, "multiplier", |path| self.multiplier.visit(path, walk));
         at(path, "bindings", |path| self.bindings.visit(path, walk));
         at(path, "minimumTotalMana", |path| self.minimum_total_mana.visit(path, walk));
@@ -8231,6 +8433,7 @@ impl Visit for StaticEffectCommanderPregameChoiceWhat {
 impl Visit for ValueChoiceColor {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if let Some(options) = &self.options { walk.member(path, "options", PrintedCarrier::Options(options.len())); }
         if walk.printed.is_some() { at(path, "count", |path| self.count.visit(path, walk)); }
         at(path, "among", |path| self.among.visit(path, walk));
     }
@@ -8249,6 +8452,13 @@ impl Visit for ValueChoiceCardName {
         if walk.steps_only { return; }
         at(path, "filter", |path| self.filter.visit(path, walk));
         at(path, "excluding", |path| self.excluding.visit(path, walk));
+    }
+}
+
+impl Visit for ValueChoiceType {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.printed.is_none() { return; }
+        walk.member(path, "options", PrintedCarrier::Options(self.options.len()));
     }
 }
 
@@ -8697,6 +8907,7 @@ impl Visit for StaticEffectEntersWithCounterChoiceOptionsItem {
 impl Visit for StaticEffectEntersWithCounterChoice {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        walk.member(path, "options", PrintedCarrier::Options(self.options.len()));
         if walk.printed.is_some() && self.condition.is_some() && self.condition_kind.is_none() { walk.clause(path, "condition", PrintedClause::Condition); }
         if walk.printed.is_some() && self.condition_kind.is_some() { walk.clause(path, "conditionKind", PrintedClause::Condition); }
         at(path, "what", |path| self.what.visit(path, walk));
@@ -8985,6 +9196,7 @@ impl Visit for AbilityAnchorWordsOptionsItem {
 
 impl Visit for AbilityAnchorWords {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        walk.member(path, "options", PrintedCarrier::Options(self.options.len()));
         at(path, "what", |path| self.what.visit(path, walk));
         at(path, "who", |path| self.who.visit(path, walk));
         at(path, "options", |path| self.options.visit(path, walk));
@@ -9386,6 +9598,7 @@ impl Visit for Cost {
             Self::Mana(member) => member.visit(path, walk),
             Self::ManaAmount(member) => member.visit(path, walk),
             Self::ManaCostOf(member) => member.visit(path, walk),
+            Self::TapSelf(member) => member.visit(path, walk),
             Self::Energy(member) => member.visit(path, walk),
             Self::PayLife(member) => member.visit(path, walk),
             Self::HaveGainLife(member) => member.visit(path, walk),
@@ -9404,6 +9617,7 @@ impl Visit for Cost {
             Self::PutCounters(member) => member.visit(path, walk),
             Self::MoveZone(member) => member.visit(path, walk),
             Self::CollectEvidence(member) => member.visit(path, walk),
+            Self::Waterbend(member) => member.visit(path, walk),
             Self::Behold(member) => member.visit(path, walk),
             Self::Blight(member) => member.visit(path, walk),
             Self::GetCounters(member) => member.visit(path, walk),
@@ -9994,6 +10208,7 @@ impl Visit for ManaProduction {
         if walk.steps_only { return; }
         match self {
             Self::TriggerEventColor(member) => member.visit(path, walk),
+            Self::Fixed(member) => member.visit(path, walk),
             Self::Choice(member) => member.visit(path, walk),
             Self::ChosenColor(member) => member.visit(path, walk),
             Self::AnyColor(member) => member.visit(path, walk),
@@ -10006,7 +10221,6 @@ impl Visit for ManaProduction {
             Self::Combination(member) => member.visit(path, walk),
             Self::ScaledSymbol(member) => member.visit(path, walk),
             Self::What(member) => member.visit(path, walk),
-            _ => {}
         }
     }
 }
@@ -10796,6 +11010,7 @@ impl Visit for ValueChoice {
             Self::Color(member) => member.visit(path, walk),
             Self::Number(member) => member.visit(path, walk),
             Self::CardName(member) => member.visit(path, walk),
+            Self::Type(member) => member.visit(path, walk),
             _ => {}
         }
     }

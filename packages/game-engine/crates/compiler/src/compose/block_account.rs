@@ -90,12 +90,13 @@ use crate::resolution::{
     RefEntryDerived, RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRef,
     ResolvedRefAnnouncedX, ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController,
     ResolvedRefEventObject, ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource,
-    ResolvedRefStepResult, ResolvedRefTarget, SpanCertificate, SpanSegment, SpanSegmentFields,
-    SpanSegmentTrivia, StepResultRole, entry_path,
+    ResolvedRefStepResult, ResolvedRefTarget, SpanCertificate, SpanFields, SpanSegment,
+    SpanSegmentFields, SpanSegmentTrivia, StepResultRole, entry_path,
 };
 use crate::rules::each_other_player;
 use regex::Regex;
 use serde::de::{MapAccess, SeqAccess, Visitor};
+#[cfg(test)]
 use serde_json::Value;
 use std::sync::LazyLock;
 
@@ -144,18 +145,10 @@ fn face_account(
     if abilities.len() != face.lines.len() || typed.len() != face.lines.len() {
         return Ok(Err(no("face:line-count")));
     }
-    let Ok(values) = decode::<Vec<Value>>(face.abilities.get(), "abilities") else {
-        return Ok(Err(no("face:abilities")));
-    };
     let permanent = permanent(&source.type_line);
     let entry_choices = entry_choices(&abilities);
     let mut blocks = Vec::with_capacity(abilities.len());
-    for (block, (((whole, typed), line), value)) in abilities
-        .iter()
-        .zip(&typed)
-        .zip(&face.lines)
-        .zip(&values)
-        .enumerate()
+    for (block, ((whole, typed), line)) in abilities.iter().zip(&typed).zip(&face.lines).enumerate()
     {
         let pruned = without_closed_riders(whole, typed);
         let ability = pruned.as_ref().unwrap_or(whole);
@@ -181,11 +174,12 @@ fn face_account(
             Ok(refs) => refs,
             Err(decline) => return Ok(Err(decline)),
         };
-        let spans = match spans(whole, &line.text) {
+        let fields = SpanFields::new(typed);
+        let spans = match spans(typed, &fields, &line.text) {
             Ok(spans) => spans,
             Err(decline) => return Ok(Err(decline)),
         };
-        if let Err(decline) = printed_symbols(value, &line.text, &spans) {
+        if let Err(decline) = printed_symbols(&fields, &line.text, &spans) {
             return Ok(Err(decline));
         }
         if let Err(reason) = super::printed::action_operands(typed, &line.text, &spans) {
@@ -531,62 +525,81 @@ const ENTRY_STATICS: &[&str] = &[
     "entry-choice",
 ];
 /// "It's still a land.": the restated types of an animated object.
-static STILL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(It's still an? [a-z]+|They're still [a-z]+s)\.$").unwrap());
+fn restates_types(sentence: &str) -> bool {
+    let Some(body) = sentence.strip_suffix('.') else {
+        return false;
+    };
+    let card_type = body
+        .strip_prefix("It's still a ")
+        .or_else(|| body.strip_prefix("It's still an "))
+        .or_else(|| body.strip_prefix("They're still ")?.strip_suffix('s'));
+    card_type.is_some_and(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase()))
+}
+
 /// "It has flying.", "They have "…"", "Its power is …": the restated
 /// characteristics of a created token.
-static TOKEN_RESTATED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(It has|They have|Its power|Their power) ").unwrap());
+fn restates_token(sentence: &str) -> bool {
+    sentence.starts_with("It has ")
+        || sentence.starts_with("They have ")
+        || sentence.starts_with("Its power ")
+        || sentence.starts_with("Their power ")
+}
 
 /// "They have "…"": only quoted abilities.
-static QUOTES_ONLY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"^(It has|They have) "[^"]*"( and "[^"]*")?\.?"?$"#).unwrap());
-
-/// The one step of a sentence that adds card types, and its types modifier.
-fn added_types(sentence: &Node) -> Option<(usize, usize)> {
-    let Some(Node::Arr(steps)) = sentence.get("steps") else {
-        return None;
-    };
-    let found: Vec<(usize, usize)> = steps
-        .iter()
-        .enumerate()
-        .filter_map(|(j, step)| {
-            let Some(Node::Arr(modifiers)) = step.get("modifiers") else {
-                return None;
-            };
-            modifiers
-                .iter()
-                .position(|m| {
-                    m.str("modifier") == Some("types")
-                        && m.get("change")
-                            .and_then(|c| c.get("cardTypes"))
-                            .and_then(|c| c.str("operation"))
-                            == Some("add")
-                })
-                .map(|k| (j, k))
-        })
-        .collect();
-    match found.as_slice() {
-        [one] => Some(*one),
-        _ => None,
+fn quotes_only(sentence: &str) -> bool {
+    fn tail(text: &str) -> Option<&str> {
+        let (_, tail) = text.strip_prefix('"')?.split_once('"')?;
+        Some(tail)
     }
+    let Some(body) = sentence
+        .strip_prefix("It has ")
+        .or_else(|| sentence.strip_prefix("They have "))
+    else {
+        return false;
+    };
+    let Some(rest) = tail(body) else {
+        return false;
+    };
+    let rest = if let Some(second) = rest.strip_prefix(" and ") {
+        tail(second)
+    } else {
+        Some(rest)
+    };
+    matches!(rest, Some("" | "." | "\"" | ".\""))
+}
+
+/// Whether exactly one step adds card types to an object's own.
+fn adds_types(sentence: &ast::Sentence) -> bool {
+    sentence
+        .steps
+        .iter()
+        .filter(|step| {
+            let ast::Effect::ModifyCharacteristics(step) = step else {
+                return false;
+            };
+            step.modifiers.iter().any(|modifier| {
+                matches!(modifier, ast::ResolvingCharacteristicModifier::Types(types)
+                if types.change.card_types.as_ref()
+                    .is_some_and(|types| types.operation == ast::TypeChangeCardTypesOperation::Add))
+            })
+        })
+        .count()
+        == 1
 }
 
 /// The one step of a sentence that creates a token.
-fn created_token(sentence: &Node) -> Option<usize> {
-    let Some(Node::Arr(steps)) = sentence.get("steps") else {
-        return None;
-    };
-    let found: Vec<usize> = steps
+fn created_token(sentence: &ast::Sentence) -> Option<usize> {
+    one_step(sentence, |step| matches!(step, ast::Effect::CreateToken(_)))
+}
+
+fn one_step(sentence: &ast::Sentence, predicate: impl Fn(&ast::Effect) -> bool) -> Option<usize> {
+    let mut matching = sentence
+        .steps
         .iter()
         .enumerate()
-        .filter(|(_, step)| step.str("effect") == Some("create-token") && step.has("token"))
-        .map(|(j, _)| j)
-        .collect();
-    match found.as_slice() {
-        [one] => Some(*one),
-        _ => None,
-    }
+        .filter_map(|(index, step)| predicate(step).then_some(index));
+    let first = matching.next()?;
+    matching.next().is_none().then_some(first)
 }
 
 fn source() -> ResolvedRef {
@@ -2269,18 +2282,10 @@ impl Walker<'_> {
 }
 
 /// The one self-replacement step of a sentence's effect.
-fn self_replacement(effect: &Node) -> Option<usize> {
-    let Some(Node::Arr(steps)) = effect.get("steps") else {
-        return None;
-    };
-    let mut replacing = steps
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| s.str("effect") == Some("self-replacement"));
-    match (replacing.next(), replacing.next()) {
-        (Some((j, _)), None) => Some(j),
-        _ => None,
-    }
+fn self_replacement(sentence: &ast::Sentence) -> Option<usize> {
+    one_step(sentence, |step| {
+        matches!(step, ast::Effect::SelfReplacement(_))
+    })
 }
 
 /// Clause pieces of `text` at `separator` (followed by a space or the end)
@@ -2313,111 +2318,109 @@ pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
     pieces
 }
 
-/// The one outermost `options` array with `count` entries.
-fn options_pointer(ability: &Node, count: usize) -> Option<String> {
-    fn all(node: &Node, count: usize, path: &str, out: &mut Vec<String>) {
-        match node {
-            Node::Arr(items) => {
-                for (i, item) in items.iter().enumerate() {
-                    all(item, count, &format!("{path}/{i}"), out);
-                }
-            }
-            Node::Obj(fields) => {
-                for (key, item) in fields {
-                    if let ("options", Node::Arr(items)) = (key.as_str(), item)
-                        && items.len() == count
-                    {
-                        out.push(format!("{path}/options"));
-                    }
-                    all(item, count, &format!("{path}/{}", esc(key)), out);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut pointers = vec![];
-    all(ability, count, "", &mut pointers);
-    let outer: Vec<&String> = pointers
-        .iter()
-        .filter(|p| {
-            !pointers
-                .iter()
-                .any(|o| o != *p && p.starts_with(&format!("{o}/")))
-        })
-        .collect();
-    match outer.as_slice() {
-        [one] => Some((*one).clone()),
-        _ => None,
-    }
-}
-
 enum Owner {
     Fields(Vec<String>),
     Bullet,
 }
 
+/// A trigger comma followed by another item in the same printed list.
+fn list_tail(after_comma: &str) -> bool {
+    let Some(mut rest) = after_comma.strip_prefix(' ') else {
+        return false;
+    };
+    if let Some(non) = rest.strip_prefix("non")
+        && let Some((modifier, _)) = non.split_once([' ', ','])
+        && !modifier.is_empty()
+        && modifier
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b == b'-')
+    {
+        return true;
+    }
+    loop {
+        if rest.starts_with("and ") || rest.starts_with("or ") || rest.starts_with("and/or ") {
+            return true;
+        }
+        let Some((item, tail)) = rest.split_once(", ") else {
+            return false;
+        };
+        if item.is_empty() || item.contains([',', '.', ' ']) {
+            return false;
+        }
+        rest = tail;
+    }
+}
+
+fn printed_limit(sentence: &str) -> bool {
+    sentence.starts_with("Activate only")
+        || sentence.starts_with("Activate this ability only")
+        || sentence.starts_with("Activate no more")
+        || sentence.starts_with("This ability triggers only")
+        || sentence.starts_with("This ability costs")
+        || sentence.starts_with("Any player may activate")
+        || sentence.starts_with("You may activate")
+        || sentence.starts_with("It can be activated")
+        || sentence.starts_with("Spend only")
+}
+
+fn chapter_prefix(body: &str) -> Option<usize> {
+    let (numerals, _) = body.split_once(" —")?;
+    numerals
+        .split(", ")
+        .all(|n| !n.is_empty() && n.bytes().all(|b| matches!(b, b'I' | b'V' | b'X')))
+        .then_some(numerals.len() + " —".len())
+}
+
 /// The block's span certificate over its printed line.
-fn spans(ability: &Node, text: &str) -> Proof<BlockResolutionSpans> {
-    static LIST_TAIL: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^ (([^,. ]+, )*(or|and|and/or) |non[a-z-]+[ ,])").unwrap());
-    static LIMIT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"^(Activate (only|this ability only|no more)|This ability triggers only|This ability costs|Any player may activate|You may activate|It can be activated|Spend only)",
-        )
-        .unwrap()
-    });
-    static NUMERALS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^[IVX]+(, [IVX]+)* —").unwrap());
+fn spans(
+    ability: &ast::Ability,
+    fields: &SpanFields<'_>,
+    text: &str,
+) -> Proof<BlockResolutionSpans> {
     let mut lines = text.split('\n');
     let header = lines.next().unwrap_or_default();
-    let Node::Obj(entries) = ability else {
-        return Err(no("spans:shape"));
-    };
     let mut segments: Vec<(usize, usize, Vec<String>)> = vec![];
     let mut pos = 0;
-    if let Some(label) = ability.str("abilityWord") {
+    if let Some(label) = fields.block.ability_word {
         let opening = format!("{label} — ");
-        if ability.has("chapters") || !header.starts_with(&opening) {
+        if matches!(ability, ast::Ability::Chapter(_)) || !header.starts_with(&opening) {
             return Err(no("spans:ability-word"));
         }
         segments.push((0, opening.len() - 1, vec!["/abilityWord".into()]));
         pos = opening.len();
-    } else if !matches!(ability.get("abilityWord"), None | Some(Node::Null)) {
-        return Err(no("spans:ability-word"));
     }
-    let rest: Vec<String> = entries
+    let rest: Vec<String> = fields
+        .block
+        .fields
         .iter()
-        .filter(|(k, v)| {
-            !matches!(v, Node::Null) && !matches!(k.as_str(), "kind" | "effects" | "abilityWord")
-        })
-        .map(|(k, _)| format!("/{}", esc(k)))
+        .filter(|&&field| !matches!(field, "effects" | "abilityWord"))
+        .map(|field| format!("/{field}"))
         .collect();
     let body = &header[pos..];
     let lead = body.len() - body.trim_start().len();
-    match ability.get("effects") {
-        None | Some(Node::Null) => {
+    match fields.block.effects {
+        None => {
             if !body.trim().is_empty() {
                 segments.push((pos + lead, pos + body.trim_end().len(), vec![String::new()]));
             }
         }
         Some(effects) => {
-            let Node::Arr(effects) = effects else {
-                return Err(no("spans:effects"));
-            };
-            let kind = ability.str("kind").unwrap_or_default();
             let mut prefix = 0;
-            if kind == "activated" || (kind == "loyalty" && ability.has("cost")) {
+            if matches!(
+                ability,
+                ast::Ability::Activated(_) | ast::Ability::Loyalty(_)
+            ) {
                 prefix = clauses(body, ':')
                     .first()
                     .ok_or_else(|| no("spans:cost"))?
                     .1;
-            } else if kind == "triggered" {
+            } else if let ast::Ability::Triggered(triggered) = ability {
                 let commas: Vec<(usize, usize)> = clauses(body, ',')
                     .into_iter()
-                    .filter(|c| !LIST_TAIL.is_match(&body[c.1..]))
+                    .filter(|c| !list_tail(&body[c.1..]))
                     .collect();
                 prefix = commas.first().ok_or_else(|| no("spans:trigger"))?.1;
-                if ability.has("condition") {
+                if triggered.condition.is_some() {
                     if !body[prefix..].trim_start().starts_with("if ") {
                         return Err(no("spans:trigger-if"));
                     }
@@ -2427,12 +2430,9 @@ fn spans(ability: &Node, text: &str) -> Proof<BlockResolutionSpans> {
                         .ok_or_else(|| no("spans:trigger-if"))?
                         .1;
                 }
-            } else if kind == "chapter" {
-                prefix = NUMERALS
-                    .find(body)
-                    .ok_or_else(|| no("spans:chapter"))?
-                    .end();
-            } else if !rest.is_empty() && kind != "spell" {
+            } else if matches!(ability, ast::Ability::Chapter(_)) {
+                prefix = chapter_prefix(body).ok_or_else(|| no("spans:chapter"))?;
+            } else if !rest.is_empty() && !matches!(ability, ast::Ability::Spell(_)) {
                 return Err(no("spans:fields"));
             }
             let sentences: Vec<(usize, usize)> = clauses(&body[prefix..], '.')
@@ -2455,10 +2455,10 @@ fn spans(ability: &Node, text: &str) -> Proof<BlockResolutionSpans> {
                     folded.push((a, b, vec![format!("/effects/{}", kept.len() - 1)]));
                 } else if let Some(i) = kept.len().checked_sub(1).filter(|&i| {
                     sentence.starts_with("If that mana is spent")
-                        && effects
-                            .get(i)
-                            .and_then(|e| e.get("steps"))
-                            .is_some_and(|s| matches!(s, Node::Arr(s) if s.first().is_some_and(|s| s.has("riders"))))
+                        && effects.get(i).is_some_and(|sentence| {
+                            matches!(sentence.steps.first(),
+                                Some(ast::Effect::AddMana(mana)) if mana.riders.is_some())
+                        })
                 }) {
                     // CR 106.6: "If that mana is spent on …" is the rider of
                     // the mana the sentence before it adds.
@@ -2470,43 +2470,39 @@ fn spans(ability: &Node, text: &str) -> Proof<BlockResolutionSpans> {
                     )
                 {
                     let i = kept.len() - 1;
-                    let forbidden: Vec<usize> = match effects.get(i).and_then(|e| e.get("steps")) {
-                        Some(Node::Arr(steps)) => steps
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, s)| {
-                                matches!(s.get("regenerationForbidden"), Some(Node::Bool(true)))
+                    let j = effects
+                        .get(i)
+                        .and_then(|sentence| {
+                            one_step(sentence, |step| {
+                                matches!(step, ast::Effect::Destroy(destroy)
+                            if destroy.regeneration_forbidden.is_some())
                             })
-                            .map(|(j, _)| j)
-                            .collect(),
-                        _ => vec![],
-                    };
-                    let [j] = forbidden.as_slice() else {
-                        return Err(no("spans:regeneration"));
-                    };
+                        })
+                        .ok_or_else(|| no("spans:regeneration"))?;
                     folded.push((
                         a,
                         b,
                         vec![format!("/effects/{i}/steps/{j}/regenerationForbidden")],
                     ));
                 } else if let Some(last) = kept.last_mut().filter(|_| {
-                    STILL.is_match(sentence)
-                        && effects
-                            .get(kept_len - 1)
-                            .is_some_and(|e| added_types(e).is_some())
+                    restates_types(sentence) && effects.get(kept_len - 1).is_some_and(adds_types)
                 }) {
                     // CR 205.1b: "It's still a land" restates that the
                     // sentence before it adds types to the object's own.
                     last.1 = b;
                 } else if let Some((i, j)) = kept_len
                     .checked_sub(1)
-                    .filter(|_| TOKEN_RESTATED.is_match(sentence))
+                    .filter(|_| restates_token(sentence))
                     .and_then(|i| Some(i).zip(created_token(effects.get(i)?)))
                 {
                     // CR 111.4: the characteristics of the token the
                     // sentence before it creates, or only its quoted
                     // abilities.
-                    let part = if QUOTES_ONLY.is_match(sentence) { "/abilities" } else { "" };
+                    let part = if quotes_only(sentence) {
+                        "/abilities"
+                    } else {
+                        ""
+                    };
                     folded.push((a, b, vec![format!("/effects/{i}/steps/{j}/token{part}")]));
                 } else if let Some(j) = kept
                     .len()
@@ -2523,7 +2519,7 @@ fn spans(ability: &Node, text: &str) -> Proof<BlockResolutionSpans> {
             }
             let mut n = kept.len();
             let mut limits = vec![];
-            while n > effects.len() && LIMIT.is_match(&body[kept[n - 1].0..kept[n - 1].1]) {
+            while n > effects.len() && printed_limit(&body[kept[n - 1].0..kept[n - 1].1]) {
                 limits.insert(0, kept[n - 1]);
                 n -= 1;
             }
@@ -2536,8 +2532,8 @@ fn spans(ability: &Node, text: &str) -> Proof<BlockResolutionSpans> {
             // CR 602.5: an activated ability's "Activate only ..." sentence
             // prints its restriction field, as the final sentence, exactly
             // when the field is present.
-            if kind == "activated" {
-                let restricted = !matches!(ability.get("restriction"), None | Some(Node::Null));
+            if let ast::Ability::Activated(activated) = ability {
+                let restricted = activated.restriction.is_some();
                 let printed = |(a, b): &(usize, usize)| body[*a..*b].starts_with("Activate ");
                 if limits.iter().filter(|limit| printed(limit)).count() != usize::from(restricted)
                     || (restricted && !limits.last().is_some_and(printed))
@@ -2583,7 +2579,9 @@ fn spans(ability: &Node, text: &str) -> Proof<BlockResolutionSpans> {
         {
             return Err(no("spans:bullet"));
         }
-        let pointer = options_pointer(ability, options.len()).ok_or_else(|| no("spans:options"))?;
+        let pointer = fields
+            .options(options.len())
+            .ok_or_else(|| no("spans:options"))?;
         let mut base = header.len() + 1;
         for (index, line) in options.iter().enumerate() {
             let mark = line.chars().next().map_or(0, char::len_utf8);
@@ -2642,13 +2640,9 @@ fn spans(ability: &Node, text: &str) -> Proof<BlockResolutionSpans> {
 /// with no reading (`{Q}`, whose cost is outside the vocabulary, a `{P}`
 /// mode cost, `{TK}`, an X count of `{E}`) or a
 /// read symbol the clause does not print declines the block.
-fn printed_symbols(ability: &Value, text: &str, spans: &BlockResolutionSpans) -> Proof<()> {
-    static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?:\b(two|three|four|five|six|seven|eight|nine|ten) )?\{([^{}]+)\}").unwrap()
-    });
-    const WORDS: [&str; 9] = [
-        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-    ];
+fn printed_symbols(fields: &SpanFields<'_>, text: &str, spans: &BlockResolutionSpans) -> Proof<()> {
+    use ast::PrintedSymbol;
+
     let owned: Vec<_> = spans
         .certificate
         .segments
@@ -2672,49 +2666,63 @@ fn printed_symbols(ability: &Value, text: &str, spans: &BlockResolutionSpans) ->
             groups.push((fields, BTreeMap::new()));
         }
     }
-    for token in TOKEN.captures_iter(text) {
-        let at = token.get(2).map_or(0, |m| m.start());
-        let Some((_, _, fields)) = owned.iter().find(|(a, b, _)| *a <= at && at < *b) else {
-            return Err(no("symbols:outside-clause"));
-        };
-        let count = token
-            .get(1)
-            .and_then(|w| WORDS.iter().position(|n| *n == w.as_str()))
-            .map_or(1, |i| i as u64 + 2);
-        let (_, printed) = groups
-            .iter_mut()
-            .find(|(g, _)| *g == fields.as_slice())
-            .unwrap();
-        *printed.entry(format!("{{{}}}", &token[2])).or_default() += count;
+    let mut opening = None;
+    for (index, ch) in text.char_indices() {
+        if ch == '{' {
+            opening = Some(index);
+        } else if ch == '}'
+            && let Some(start) = opening.take().filter(|start| *start + 1 < index)
+        {
+            let at = start + 1;
+            let Some((_, _, owned_fields)) = owned.iter().find(|(a, b, _)| *a <= at && at < *b)
+            else {
+                return Err(no("symbols:outside-clause"));
+            };
+            let (_, printed) = groups
+                .iter_mut()
+                .find(|(g, _)| *g == owned_fields.as_slice())
+                .expect("a group for each span's fields");
+            *printed.entry(text[start..=index].to_owned()).or_default() +=
+                symbol_factor(&text[..start])?;
+        }
     }
     let pointers: Vec<&str> = owned
         .iter()
         .flat_map(|(_, _, f)| f.iter())
         .map(String::as_str)
         .collect();
-    for (fields, printed) in &groups {
+    for (group, printed) in &groups {
         let mut read = BTreeMap::new();
-        for field in fields.iter() {
-            let node = ability.pointer(field).ok_or_else(|| no("symbols:field"))?;
-            let others: Vec<&str> = pointers
+        for field in group.iter() {
+            if !fields.contains(field) {
+                return Err(no("symbols:field"));
+            }
+            let nested: Vec<&str> = pointers
                 .iter()
                 .copied()
                 .filter(|p| {
-                    p.len() > field.len()
-                        && p.starts_with(field.as_str())
-                        && p[field.len()..].starts_with('/')
+                    p.strip_prefix(field)
+                        .is_some_and(|part| part.starts_with('/'))
                 })
                 .collect();
-            if node.get("effect").and_then(Value::as_str) == Some("self-replacement") {
-                // CR 614.1a, 614.6: the "… instead" sentence prints the
-                // replacement; the sentence before it prints the original.
-                for part in ["condition", "instead"] {
-                    if let Some(part_node) = node.get(part) {
-                        read_symbols(part_node, &format!("{field}/{part}"), &others, &mut read)?;
-                    }
+            for (path, symbol) in fields.symbols.iter() {
+                if !fields.owns_symbol(field, path, &nested) {
+                    continue;
                 }
-            } else {
-                read_symbols(node, field, &others, &mut read)?;
+                match symbol {
+                    PrintedSymbol::Mana(symbols) => {
+                        for symbol in *symbols {
+                            *read.entry(format!("{{{symbol}}}")).or_default() += 1;
+                        }
+                    }
+                    PrintedSymbol::Tap => *read.entry("{T}".to_owned()).or_default() += 1,
+                    PrintedSymbol::Energy(ast::Amount::Fixed(n)) => {
+                        let count =
+                            u64::try_from(n.value).map_err(|_| no("symbols:energy-count"))?;
+                        *read.entry("{E}".to_owned()).or_default() += count;
+                    }
+                    PrintedSymbol::Energy(_) => return Err(no("symbols:energy-count")),
+                }
             }
         }
         if read != *printed {
@@ -2731,63 +2739,37 @@ fn printed_symbols(ability: &Value, text: &str, spans: &BlockResolutionSpans) ->
     Ok(())
 }
 
-/// The printed symbols `node` reads, skipping the subtrees at `others`.
-fn read_symbols(
-    node: &Value,
-    path: &str,
-    others: &[&str],
-    out: &mut BTreeMap<String, u64>,
-) -> Proof<()> {
-    if others.contains(&path) {
-        // A folded self-replacement leaves its original to this clause.
-        return match (
-            node.get("effect").and_then(Value::as_str),
-            node.get("original"),
-        ) {
-            (Some("self-replacement"), Some(original)) => {
-                read_symbols(original, &format!("{path}/original"), others, out)
-            }
-            _ => Ok(()),
-        };
-    }
-    match node {
-        Value::Object(fields) => {
-            if fields.get("cost").and_then(Value::as_str) == Some("tap-self") {
-                *out.entry("{T}".into()).or_default() += 1;
-            }
-            if fields.get("effect").and_then(Value::as_str) == Some("get-counters")
-                && node.pointer("/counter/type").and_then(Value::as_str) == Some("energy")
-            {
-                let count = (node.pointer("/count/amount").and_then(Value::as_str)
-                    == Some("fixed"))
-                .then(|| node.pointer("/count/value").and_then(Value::as_u64))
-                .flatten()
-                .ok_or_else(|| no("symbols:energy-count"))?;
-                *out.entry("{E}".into()).or_default() += count;
-            }
-            for (key, value) in fields {
-                let path = format!("{path}/{}", esc(key));
-                if key == "symbols" {
-                    let Value::Array(symbols) = value else {
-                        return Err(no("symbols:shape"));
-                    };
-                    for symbol in symbols {
-                        let symbol = symbol.as_str().ok_or_else(|| no("symbols:shape"))?;
-                        *out.entry(format!("{{{symbol}}}")).or_default() += 1;
-                    }
-                } else {
-                    read_symbols(value, &path, others, out)?;
-                }
-            }
+/// An exact printed count word immediately before a symbol. For non-ASCII
+/// boundaries, require a printed space or a punctuation mark used in clauses.
+fn symbol_factor(before_brace: &str) -> Proof<u64> {
+    let Some(before_space) = before_brace.strip_suffix(' ') else {
+        return Ok(1);
+    };
+    let prefix = before_space.trim_end_matches(|ch: char| ch.is_ascii_alphabetic());
+    let count = match &before_space[prefix.len()..] {
+        "two" => 2,
+        "three" => 3,
+        "four" => 4,
+        "five" => 5,
+        "six" => 6,
+        "seven" => 7,
+        "eight" => 8,
+        "nine" => 9,
+        "ten" => 10,
+        _ => return Ok(1),
+    };
+    match prefix.chars().next_back() {
+        Some(ch) if ch.is_ascii_digit() || ch == '_' => Ok(1),
+        None => Ok(count),
+        Some(ch)
+            if ch.is_ascii()
+                || ch.is_whitespace()
+                || matches!(ch, '“' | '”' | '‘' | '’' | '—' | '–') =>
+        {
+            Ok(count)
         }
-        Value::Array(items) => {
-            for (i, item) in items.iter().enumerate() {
-                read_symbols(item, &format!("{path}/{i}"), others, out)?;
-            }
-        }
-        _ => {}
+        _ => Err(no("symbols:count-word")),
     }
-    Ok(())
 }
 
 /// Every field name a claimed block may carry.
@@ -3637,7 +3619,7 @@ mod tests {
         Ok(json!({
             "refs": refs(&ability, &AbilityPaths::new(&typed), permanent, false, &[])?,
             "steps": resolution::step_entries(&typed).unwrap(),
-            "spans": spans(&ability, &text)?,
+            "spans": spans(&typed, &SpanFields::new(&typed), &text)?,
         }))
     }
 
@@ -3658,9 +3640,21 @@ mod tests {
     }
 
     #[test]
+    fn symbol_count_words_require_a_complete_printed_word() {
+        assert_eq!(symbol_factor("Add six ").unwrap(), 6);
+        assert_eq!(symbol_factor("“Add six ").unwrap(), 6);
+        assert_eq!(symbol_factor("“six ").unwrap(), 6);
+        assert_eq!(symbol_factor("stone ").unwrap(), 1);
+        assert_eq!(symbol_factor("2six ").unwrap(), 1);
+        assert_eq!(symbol_factor("mana_six ").unwrap(), 1);
+        assert!(symbol_factor("ésix ").is_err());
+    }
+
+    #[test]
     fn unproved_shapes_decline() {
         // CR 110.4: "another" in a nonpermanent's ability names no source.
-        let (attendant, text) = block(SOULS_ATTENDANT);
+        let (_, text) = block(SOULS_ATTENDANT);
+        let attendant = ast::Ability::deserialize(&first_ability(SOULS_ATTENDANT)).unwrap();
         assert!(test_refs(first_ability(SOULS_ATTENDANT), false).is_err());
         // CR 400.7, 608.2h: "it" in the condition after an exile is the
         // exiled target, known by its last known information.
@@ -3674,10 +3668,18 @@ mod tests {
         let typed = ast::Ability::deserialize(&first_ability(SOULS_ATTENDANT)).unwrap();
         assert!(unadmitted(&block(&unknown).0, None, "", &AbilityPaths::new(&typed)).is_some());
         // A sentence the AST does not carry, and a missing modal bullet.
-        assert!(spans(&attendant, &format!("{text} Draw a card.")).is_err());
-        let (cleric, cleric_text) = block(DAWNBRINGER_CLERIC);
+        assert!(
+            spans(
+                &attendant,
+                &SpanFields::new(&attendant),
+                &format!("{text} Draw a card.")
+            )
+            .is_err()
+        );
+        let (_, cleric_text) = block(DAWNBRINGER_CLERIC);
+        let cleric = ast::Ability::deserialize(&first_ability(DAWNBRINGER_CLERIC)).unwrap();
         let (shortened, _) = cleric_text.rsplit_once('\n').unwrap();
-        assert!(spans(&cleric, shortened).is_err());
+        assert!(spans(&cleric, &SpanFields::new(&cleric), shortened).is_err());
         // CR 608.2c-d: "If you do" after a sentence with two optional steps.
         let one = json!({"amount":"fixed","value":1});
         let draw = json!({"effect":"draw","who":{"player":"you"},"amount":one});

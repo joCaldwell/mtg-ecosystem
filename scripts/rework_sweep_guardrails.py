@@ -341,28 +341,51 @@ def compiler_unproved_symbol_readings(sources, strings):
     """Count printed-symbol readings the block account admits unproved.
 
     The account admits three AST readings of a printed `{…}` symbol: a
-    `symbols` array, a `tap-self` cost and a `get-counters` energy count. A
-    reading is proved when `face_account` acts on `printed_symbols` and the
-    reading's literal appears in `read_symbols`, the one comparison against
-    the printed tokens.
+    mana-symbol list, a tap cost and a fixed energy count. Each typed
+    reading must reach the printed comparison through the span inventory,
+    and its result must decide the block. Frozen baseline trees have the
+    original `read_symbols` proof.
     """
     path = 'compiler/src/compose/block_account.rs'
     code = sources.get(path, '')
     literals = strings.get(path, ())
 
-    def function(name):
-        match = re.search(rf'\bfn {name}\s*\(', code)
+    def function(source, name):
+        match = re.search(rf'\bfn {name}\s*\(', source)
         if match is None:
             return None
-        opening = code.find('{', match.end())
-        return opening, opening + 1 + len(body(code, match.end()))
+        opening = source.find('{', match.end())
+        return opening, opening + 1 + len(body(source, match.end()))
 
-    face, reader = function('face_account'), function('read_symbols')
+    face = function(code, 'face_account')
+    face_body = code[face[0]:face[1]] if face else ''
     # The comparison's result must decide the block: an `if let Err(..)` or a
     # `?` on the call, not a discarded value.
-    compared = face is not None and re.search(
-        r'\bif\s+let\s+Err\s*\(\s*\w+\s*\)\s*=\s*printed_symbols\s*\(|\bprinted_symbols\s*\([^;{}]*\)\s*\?',
-        code[face[0]:face[1]])
+    comparison = r'\bif\s+let\s+Err\s*\(\s*\w+\s*\)\s*=\s*printed_symbols\s*\(|\bprinted_symbols\s*\([^;{}]*\)\s*\?'
+    compared = re.search(comparison, face_body)
+    visitor_path = 'oracle-ast/src/steps.rs'
+    visitor = sources.get(visitor_path, '')
+    if typed := re.search(r'\benum PrintedSymbol\b', visitor):
+        reader = function(code, 'printed_symbols')
+        read = code[reader[0]:reader[1]] if reader else ''
+        inventory = sources.get('compiler/src/resolution/span_fields.rs', '')
+        collected = (re.search(r'\bability\.visit_printed\s*\(', inventory)
+                     and re.search(r'\bPrintedCarrier::Symbol\(symbol\)', inventory)
+                     and re.search(r'\bresult\.symbols\.push\s*\(', inventory))
+        attached = (re.search(r'\blet\s+(\w+)\s*=\s*SpanFields::new\(typed\)', face_body)
+                    if compared else None)
+        shared_inventory = attached and re.search(
+            rf'\bprinted_symbols\(\s*&{attached[1]}\s*,', face_body[compared.start():])
+        sites = []
+        for reading, variant in [('symbols', 'Mana'), ('tap-self', 'Tap'), ('get-counters', 'Energy')]:
+            carrier = rf'\bPrintedSymbol::{variant}\b'
+            emitted = re.search(rf'\bPrintedCarrier::Symbol\({carrier}', visitor)
+            if not (shared_inventory and collected and emitted and re.search(carrier, read)):
+                offset = emitted.start() if emitted else typed.start()
+                sites.append(f'{visitor_path}:{visitor.count(chr(10), 0, offset) + 1} {reading}')
+        return {'count': len(sites), 'sites': sites}
+
+    reader = function(code, 'read_symbols')
     sites = []
     for reading in ('"symbols"', '"tap-self"', '"get-counters"'):
         offsets = [offset for offset, literal in literals if literal == reading]
