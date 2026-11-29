@@ -126,6 +126,7 @@ RUNTIME_BRIDGES = {
     'random_selection_cursor': re.compile(r'\brandom_discard_step\b|\brandom_search_spec\b|\bframe\.random_discard\b'),
     'scenario_library_fallback': re.compile(r'if let Some\(libraries\) = &self\.initial\.libraries'),
     'synthetic_leaf_program': re.compile(r'\b(?:LeafProgram|begin_kernel_leaf|rebuild_kernel_leaf)\b'),
+    'replacement_order_error_text': re.compile(r'\b(?:ORDER_MARK|requested_order)\b'),
 }
 
 _CLOSED_GROUP_NODES = re.compile(
@@ -167,8 +168,8 @@ def closed_group_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
-def runtime_bridge_sites(crates, sources):
-    """List source and witness lines that name inventoried runtime bridges."""
+def runtime_bridge_sites(crates, sources, strings):
+    """List source and witness lines using inventoried runtime bridges."""
     sites = {family: set() for family in RUNTIME_BRIDGES}
     for crate in ('core', 'sim', 'witness'):
         for path in sorted((crates / crate).rglob('*.rs')):
@@ -177,10 +178,16 @@ def runtime_bridge_sites(crates, sources):
             name = path.relative_to(crates).as_posix()
             code = sources.get(name)
             if code is None:
-                code, _, _ = rust_source(path.read_text())
+                code, literals, _ = rust_source(path.read_text())
+            else:
+                literals = strings[name]
             for family, pattern in RUNTIME_BRIDGES.items():
                 sites[family].update(f'{name}:{code.count(chr(10), 0, m.start()) + 1}'
                                      for m in pattern.finditer(code))
+            sites['replacement_order_error_text'].update(
+                f'{name}:{code.count(chr(10), 0, offset) + 1}'
+                for offset, literal in literals if 'replacement order required: ' in literal
+            )
             if name in ('core/src/engine/history.rs', 'core/tests/recovery/state_recovery/history/tests.rs'):
                 sites['flat_commit_trace'].update(
                     f'{name}:{code.count(chr(10), 0, m.start()) + 1}'
@@ -1151,7 +1158,7 @@ def guardrails(crates):
             'count': len(unpermitted_builtins),
             'names': sorted(unpermitted_builtins),
         },
-        'runtime_bridge_references': runtime_bridge_sites(crates, sources),
+        'runtime_bridge_references': runtime_bridge_sites(crates, sources, literals),
         'library_continuation_block_copies': library_continuation_block_copies(sources),
         'compiler_wording_duplication': compiler_wording_duplication(sources),
         'compiler_step_table_sites': compiler_step_table_sites(sources),
