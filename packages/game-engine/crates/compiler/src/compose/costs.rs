@@ -37,36 +37,92 @@ struct SacrificeOther {
     another: bool,
 }
 
-fn sacrifice_filter(what: &serde_json::Value) -> Result<SacrificeOther, Failure> {
-    let unsupported_filter = || unsupported("cost", "unsupported complete sacrifice filter");
-    let object = what.as_object().ok_or_else(unsupported_filter)?;
-    // CR 701.21a: "Sacrifice N [filter]" chooses N distinct permanents.
-    let count = match what["count"].as_object() {
-        Some(count) if count.len() == 2 && count.get("amount") == Some(&"fixed".into()) => count
-            .get("value")
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|n| u32::try_from(n).ok())
-            .filter(|n| *n > 0)
-            .ok_or_else(unsupported_filter)?,
-        _ => return Err(unsupported_filter()),
+/// "N [filter]": a fixed positive number of chosen objects, with no "up
+/// to", group constraint or random choice (CR 107.1a, 701.21a).
+pub(super) fn chosen_objects(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilter, u32)> {
+    let ast::ObjectRef::Filter(what) = what else {
+        return None;
     };
-    if object.len() != 3 || what["ref"] != "filter" {
-        return Err(unsupported_filter());
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to: None,
+        group_constraints: None,
+        random: None,
+    } = &**what
+    else {
+        return None;
+    };
+    Some((filter, fixed_count(count).filter(|n| *n > 0)?))
+}
+
+/// "your graveyard" (CR 404.1), with no position or depth.
+pub(super) fn your_graveyard(zone: &ast::ZoneRef) -> bool {
+    matches!(zone, ast::ZoneRef {
+        zone: ast::Zone::Graveyard,
+        position: None,
+        depth: None,
+        owner: Some(owner),
+    } if matches!(**owner, ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your))
+}
+
+/// The parser spells a printed "A or B" type union as
+/// allOf[anyOf[{types:[A]}, {types:[B]}, ...]]; the printed type names.
+fn type_union(all_of: &[ast::ObjectFilter]) -> Option<Vec<&str>> {
+    let [union] = all_of else {
+        return None;
+    };
+    if present_fields(union) != ["any_of"] {
+        return None;
     }
-    // CR 109.1: "another" is any permanent other than the ability's source.
-    let mut quality = what["filter"].clone();
-    let another = quality
-        .as_object_mut()
-        .and_then(|o| o.remove("other"))
-        .map(|other| {
-            if other == true {
-                Ok(true)
-            } else {
-                Err(unsupported_filter())
+    union
+        .any_of
+        .as_deref()?
+        .iter()
+        .map(|alternative| {
+            match (
+                present_fields(alternative).as_slice(),
+                strings(&alternative.types),
+            ) {
+                (["types"], [only]) => Some(only.as_str()),
+                _ => None,
             }
         })
-        .transpose()?
-        .unwrap_or(false);
+        .collect()
+}
+
+/// The symbols of an unmultiplied mana term. "{1} for each ..." has no
+/// fixed form here.
+fn unmultiplied(mana: &ast::CostMana) -> Result<&[String], Failure> {
+    match mana.multiplier {
+        None => Ok(&mana.symbols),
+        Some(_) => Err(multiplied()),
+    }
+}
+
+fn multiplied() -> Failure {
+    unsupported("compose.cost", "cost:multiplied")
+}
+
+/// A cost term outside the ones the cost table reads.
+fn unread(cost: &ast::Cost) -> Failure {
+    unsupported("compose.cost", format!("cost:{}", variant(cost)))
+}
+
+fn sacrifice_filter(what: &ast::ObjectRef) -> Result<SacrificeOther, Failure> {
+    let unsupported_filter = || unsupported("cost", "unsupported complete sacrifice filter");
+    // CR 701.21a: "Sacrifice N [filter]" chooses N distinct permanents.
+    let (filter, count) = chosen_objects(what).ok_or_else(unsupported_filter)?;
+    // CR 109.1: "another" is any permanent other than the ability's source.
+    let another = match filter.other {
+        None => false,
+        Some(true) => true,
+        Some(false) => return Err(unsupported_filter()),
+    };
+    let quality = ast::ObjectFilter {
+        other: None,
+        ..filter.clone()
+    };
     sacrifice_quality(&quality).map(|filter| SacrificeOther {
         count,
         filter,
@@ -75,10 +131,11 @@ fn sacrifice_filter(what: &serde_json::Value) -> Result<SacrificeOther, Failure>
 }
 
 /// The quality a sacrificed permanent must have.
-pub(super) fn sacrifice_quality(filter: &serde_json::Value) -> Result<SacrificeFilter, Failure> {
+fn sacrifice_quality(filter: &ast::ObjectFilter) -> Result<SacrificeFilter, Failure> {
+    use ast::ObjectFilterCls::{Permanent, Token};
     let unsupported_filter = || unsupported("cost", "unsupported complete sacrifice filter");
-    let kind = |value: &serde_json::Value| -> Result<CardKind, Failure> {
-        match serde_json::from_value(value.clone()) {
+    let kind = |name: &str| -> Result<CardKind, Failure> {
+        match card_kind(name, "sacrifice") {
             Ok(
                 kind @ (CardKind::Creature
                 | CardKind::Artifact
@@ -88,90 +145,70 @@ pub(super) fn sacrifice_quality(filter: &serde_json::Value) -> Result<SacrificeF
             _ => Err(unsupported_filter()),
         }
     };
-    let one = |value: &serde_json::Value| -> Result<serde_json::Value, Failure> {
-        match value.as_array().map(Vec::as_slice) {
-            Some([only]) => Ok(only.clone()),
-            _ => Err(unsupported_filter()),
-        }
-    };
-    let filter = filter.as_object().ok_or_else(unsupported_filter)?;
-    if filter.is_empty() {
+    let fields = present_fields(filter);
+    if fields.is_empty()
+        || fields.iter().any(|field| {
+            !matches!(
+                *field,
+                "cls" | "non_token" | "types" | "all_of" | "subtypes" | "colors"
+            )
+        })
+    {
         return Err(unsupported_filter());
     }
-    let mut result = SacrificeFilter::default();
-    let token = |result: &mut SacrificeFilter, value: bool| match result.token.replace(value) {
-        Some(_) => Err(unsupported_filter()),
-        None => Ok(()),
-    };
-    let mut types = None;
-    for (key, value) in filter {
-        match key.as_str() {
-            // CR 110.1: "a permanent" is any permanent its controller controls.
-            "cls" if value == "permanent" => {}
-            // CR 111.1: "a token" is a token permanent.
-            "cls" if value == "token" => token(&mut result, true)?,
-            "nonToken" if value == true => token(&mut result, false)?,
-            "types" => {
-                if types.replace(vec![kind(&one(value)?)?]).is_some() {
-                    return Err(unsupported_filter());
-                }
-            }
-            "allOf" => {
-                // The parser spells a printed "A or B" as allOf[anyOf[...]].
-                let union = one(value)?;
-                let alternatives = union
-                    .as_object()
-                    .filter(|o| o.len() == 1)
-                    .and_then(|o| o.get("anyOf"))
-                    .and_then(|v| v.as_array())
-                    .ok_or_else(unsupported_filter)?;
-                let mut kinds = vec![];
-                for alternative in alternatives {
-                    let only = alternative
-                        .as_object()
-                        .filter(|o| o.len() == 1)
-                        .and_then(|o| o.get("types"))
-                        .ok_or_else(unsupported_filter)?;
-                    let kind = kind(&one(only)?)?;
-                    if kinds.contains(&kind) {
-                        return Err(unsupported_filter());
-                    }
-                    kinds.push(kind);
-                }
-                if kinds.len() < 2 || types.replace(kinds).is_some() {
-                    return Err(unsupported_filter());
-                }
-            }
-            "subtypes" => {
-                let subtype = one(value)?;
-                let subtype = subtype.as_str().ok_or_else(unsupported_filter)?;
-                if subtype.is_empty()
-                    || !subtype.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
-                {
-                    return Err(unsupported_filter());
-                }
-                result.subtypes = vec![subtype.to_owned()];
-            }
-            // CR 105.2: "a black creature" has that color.
-            "colors" => {
-                let colors: Vec<crate::ast::Color> =
-                    serde_json::from_value(value.clone()).map_err(|_| unsupported_filter())?;
-                for color in &colors {
-                    let color = crate::operands::color(color);
-                    if result.colors.contains(&color) {
-                        return Err(unsupported_filter());
-                    }
-                    result.colors.push(color);
-                }
-                // No printed sacrifice cost conjoins colors.
-                if result.colors.len() != 1 {
-                    return Err(unsupported_filter());
-                }
-            }
+    let mut result = SacrificeFilter {
+        // CR 110.1: "a permanent" is any permanent its controller controls;
+        // CR 111.1: "a token" is a token permanent.
+        token: match (filter.cls, filter.non_token) {
+            (None | Some(Permanent), None) => None,
+            (Some(Token), None) => Some(true),
+            (None | Some(Permanent), Some(true)) => Some(false),
             _ => return Err(unsupported_filter()),
+        },
+        ..SacrificeFilter::default()
+    };
+    result.types = match (strings(&filter.types), &filter.all_of) {
+        ([], None) if filter.types.is_none() => vec![],
+        ([only], None) => vec![kind(only)?],
+        ([], Some(all_of)) if filter.types.is_none() => {
+            let mut kinds = vec![];
+            for name in type_union(all_of).ok_or_else(unsupported_filter)? {
+                let kind = kind(name)?;
+                if kinds.contains(&kind) {
+                    return Err(unsupported_filter());
+                }
+                kinds.push(kind);
+            }
+            if kinds.len() < 2 {
+                return Err(unsupported_filter());
+            }
+            kinds
+        }
+        _ => return Err(unsupported_filter()),
+    };
+    if filter.subtypes.is_some() {
+        let [subtype] = strings(&filter.subtypes) else {
+            return Err(unsupported_filter());
+        };
+        if subtype.is_empty() || !subtype.chars().all(|c| c.is_ascii_alphabetic() || c == '-') {
+            return Err(unsupported_filter());
+        }
+        result.subtypes = vec![subtype.clone()];
+    }
+    // CR 105.2: "a black creature" has that color.
+    if let Some(colors) = &filter.colors {
+        for color in colors {
+            let color = crate::operands::color(color);
+            if result.colors.contains(&color) {
+                return Err(unsupported_filter());
+            }
+            result.colors.push(color);
+        }
+        // No printed sacrifice cost conjoins colors.
+        if result.colors.len() != 1 {
+            return Err(unsupported_filter());
         }
     }
-    result.types = types.unwrap_or_default();
     // A subtype is a conjunction with at most the one type it narrows.
     if !result.subtypes.is_empty() && result.types.len() > 1 {
         return Err(unsupported_filter());
@@ -179,22 +216,22 @@ pub(super) fn sacrifice_quality(filter: &serde_json::Value) -> Result<SacrificeF
     Ok(result)
 }
 
-fn term(card: &Card<'_>, terms: &mut Terms, cost: &SourceCost) -> Result<(), Failure> {
+fn term(card: &Card<'_>, terms: &mut Terms, cost: &ast::Cost) -> Result<(), Failure> {
     match cost {
-        SourceCost::Discard { .. } | SourceCost::TapObjects { .. } | SourceCost::Exile { .. } => {
+        ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::Exile(_) => {
             if terms.chosen.replace(chosen::lower(cost)?).is_some() {
                 return Err(duplicate());
             }
         }
-        SourceCost::TapSelf {} => {
+        ast::Cost::TapSelf(_) => {
             if std::mem::replace(&mut terms.tap, true) {
                 return Err(duplicate());
             }
         }
-        SourceCost::Mana { symbols } => {
+        ast::Cost::Mana(mana) => {
             // Each parser symbol is one complete mana symbol; reject injected
             // braces instead of reinterpreting them.
-            let mana = activation_mana(symbols, "compose.cost")?;
+            let mana = activation_mana(unmultiplied(mana)?, "compose.cost")?;
             if mana.base.colored.contains(&Color::C) {
                 return Err(unsupported("compose.cost", "colorless-specific cost"));
             }
@@ -204,36 +241,37 @@ fn term(card: &Card<'_>, terms: &mut Terms, cost: &SourceCost) -> Result<(), Fai
             terms.hybrid = mana.hybrid;
             terms.x = mana.x;
         }
-        SourceCost::Sacrifice { what } => {
-            let this = what.as_object().is_some_and(|o| o.len() == 2)
-                && what["ref"] == "this"
-                && what["noun"].as_str().is_some_and(|noun| card.is_self(noun));
-            if this {
+        ast::Cost::Sacrifice(sacrifice) => {
+            if matches!(&*sacrifice.what, ast::ObjectRef::This(this) if card.is_self(&this.noun)) {
                 if std::mem::replace(&mut terms.sacrifice_source, true) {
                     return Err(duplicate());
                 }
             } else if terms
                 .sacrifice_other
-                .replace(sacrifice_filter(what)?)
+                .replace(sacrifice_filter(&sacrifice.what)?)
                 .is_some()
             {
                 return Err(duplicate());
             }
         }
         // CR 119.4: a fixed positive life payment.
-        SourceCost::PayLife { amount } => {
-            let life = fixed_positive_amount(&typed(amount, "amount")?)?;
+        ast::Cost::PayLife(pay) => {
+            if pay.multiplier.is_some() {
+                return Err(multiplied());
+            }
+            let life = fixed_positive_amount(&pay.amount)?;
             if terms.life.replace(life).is_some() {
                 return Err(duplicate());
             }
         }
-        SourceCost::RemoveCounters { .. } => {
+        ast::Cost::RemoveCounters(remove) => {
             let counters =
-                crate::rules::lower_remove_counter_cost(cost, &|noun| card.is_self(noun))?;
+                crate::rules::lower_remove_counter_cost(remove, &|noun| card.is_self(noun))?;
             if terms.counters.replace(counters).is_some() {
                 return Err(duplicate());
             }
         }
+        other => return Err(unread(other)),
     }
     Ok(())
 }
@@ -243,7 +281,7 @@ fn term(card: &Card<'_>, terms: &mut Terms, cost: &SourceCost) -> Result<(), Fai
 /// position: `{T}` for tapping, the same mana symbols for mana, and a
 /// "Sacrifice" phrase for a sacrifice. Reference binding does not cover tap
 /// and mana terms, so this keeps a changed cost from lowering.
-pub(super) fn printed(costs: &[SourceCost], line: &str) -> Result<(), Failure> {
+pub(super) fn printed(costs: &[ast::Cost], line: &str) -> Result<(), Failure> {
     let mismatch = || unsupported("compose.cost", "printed cost differs from the AST");
     let (text, _) = line.split_once(": ").ok_or_else(mismatch)?;
     // An ability word and its dash precede the cost (CR 207.2c).
@@ -256,23 +294,24 @@ pub(super) fn printed(costs: &[SourceCost], line: &str) -> Result<(), Failure> {
     }
     for (term, cost) in terms.into_iter().zip(costs) {
         let same = match cost {
-            SourceCost::TapSelf {} => term == "{T}",
-            SourceCost::Mana { symbols } => {
-                term == symbols
+            ast::Cost::TapSelf(_) => term == "{T}",
+            ast::Cost::Mana(mana) => {
+                term == unmultiplied(mana)?
                     .iter()
                     .map(|s| format!("{{{s}}}"))
                     .collect::<String>()
             }
-            SourceCost::Sacrifice { .. } => term.starts_with("Sacrifice "),
-            SourceCost::PayLife { .. } => term.starts_with("Pay "),
-            SourceCost::RemoveCounters { .. } => term.starts_with("Remove "),
-            SourceCost::Exile { what, from } if what["ref"] == "this" => {
-                *from == Some(serde_json::json!({"zone":"graveyard","owner":"your"}))
+            ast::Cost::Sacrifice(_) => term.starts_with("Sacrifice "),
+            ast::Cost::PayLife(_) => term.starts_with("Pay "),
+            ast::Cost::RemoveCounters(_) => term.starts_with("Remove "),
+            ast::Cost::Exile(exile) if matches!(*exile.what, ast::ObjectRef::This(_)) => {
+                exile.from.as_deref().is_some_and(your_graveyard)
                     && term == "Exile this card from your graveyard"
             }
-            SourceCost::Discard { .. }
-            | SourceCost::TapObjects { .. }
-            | SourceCost::Exile { .. } => chosen::matches_printed(&chosen::lower(cost)?, term),
+            ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::Exile(_) => {
+                chosen::matches_printed(&chosen::lower(cost)?, term)
+            }
+            other => return Err(unread(other)),
         };
         if !same {
             return Err(mismatch());
@@ -293,29 +332,19 @@ fn exile_gap() -> Failure {
 /// card in its owner's graveyard are admitted; a hand exile cost rejects.
 pub(super) fn exile_source(
     card: &Card<'_>,
-    costs: &[SourceCost],
+    costs: &[ast::Cost],
 ) -> Result<Option<(ActivationCost, FunctioningZone)>, Failure> {
-    use serde_json::json;
-    if !costs
-        .iter()
-        .any(|term| matches!(term, SourceCost::Exile { what, .. } if what["ref"] == "this"))
-    {
+    if !costs.iter().any(|term| {
+        matches!(term, ast::Cost::Exile(exile) if matches!(*exile.what, ast::ObjectRef::This(_)))
+    }) {
         return Ok(None);
     }
-    let [
-        mana @ SourceCost::Mana { .. },
-        SourceCost::Exile {
-            what,
-            from: Some(from),
-        },
-    ] = costs
-    else {
+    let [mana @ ast::Cost::Mana(_), ast::Cost::Exile(exile)] = costs else {
         return Err(exile_gap());
     };
-    if *what != json!({"ref":"this","noun":"card"}) {
-        return Err(exile_gap());
-    }
-    if *from != json!({"zone":"graveyard","owner":"your"}) {
+    if !matches!(&*exile.what, ast::ObjectRef::This(this) if this.noun == "card")
+        || !exile.from.as_deref().is_some_and(your_graveyard)
+    {
         return Err(exile_gap());
     }
     let ActivationCost::Mana { cost } = lower(card, std::slice::from_ref(mana))? else {
@@ -329,7 +358,7 @@ pub(super) fn exile_source(
 
 /// A cost whose mana term announces nothing: a keyword or graveyard
 /// activation has no announcement route for X or hybrid symbols.
-pub(super) fn lower(card: &Card<'_>, costs: &[SourceCost]) -> Result<ActivationCost, Failure> {
+pub(super) fn lower(card: &Card<'_>, costs: &[ast::Cost]) -> Result<ActivationCost, Failure> {
     match announced(card, costs)? {
         (cost, hybrid, false) if hybrid.is_empty() => Ok(cost),
         _ => Err(unsupported(
@@ -343,7 +372,7 @@ pub(super) fn lower(card: &Card<'_>, costs: &[SourceCost]) -> Result<ActivationC
 /// symbols and leading X its activation announces.
 pub(super) fn announced(
     card: &Card<'_>,
-    costs: &[SourceCost],
+    costs: &[ast::Cost],
 ) -> Result<(ActivationCost, Vec<ColorHybridSymbol>, bool), Failure> {
     if costs.is_empty() {
         return Err(unsupported("compose.cost", "missing activation cost"));
@@ -448,7 +477,7 @@ pub(super) fn announced(
 /// and sacrifices it as part of the total cost; every other additional cost
 /// has no runtime row and rejects.
 pub(super) fn spell_additional(
-    costs: &[serde_json::Value],
+    costs: &[ast::Cost],
     line: &str,
     spell: &mut SpellProgram,
 ) -> Result<(), Failure> {
@@ -457,9 +486,8 @@ pub(super) fn spell_additional(
     let [cost] = costs else {
         return Err(reject("terms"));
     };
-    let what = match serde_json::from_value::<SourceCost>(cost.clone()) {
-        Ok(SourceCost::Sacrifice { what }) => what,
-        _ => return Err(reject(cost["cost"].as_str().unwrap_or("cost"))),
+    let ast::Cost::Sacrifice(sacrifice) = cost else {
+        return Err(reject(&variant(cost)));
     };
     if !line.starts_with("As an additional cost to cast this spell, sacrifice ")
         || spell.additional_sacrifice.is_some()
@@ -470,7 +498,7 @@ pub(super) fn spell_additional(
         count,
         filter,
         another,
-    } = sacrifice_filter(&what).map_err(|_| reject("sacrifice-filter"))?;
+    } = sacrifice_filter(&sacrifice.what).map_err(|_| reject("sacrifice-filter"))?;
     if count != 1 || another {
         return Err(reject("sacrifice_count"));
     }
