@@ -144,8 +144,6 @@ pub struct DecisionToken(pub String);
 #[schemars(rename = "VisiblePlayer")]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisiblePlayer<O = ObjectHandle> {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub life_frozen_until_next_turn: bool,
     /// Public viewer handles, grouped by physical owner (CR406.1–3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exile: Vec<O>,
@@ -179,7 +177,6 @@ impl<O> VisiblePlayer<O> {
     }
     pub fn convert<T: for<'a> From<&'a O>>(self) -> VisiblePlayer<T> {
         VisiblePlayer {
-            life_frozen_until_next_turn: self.life_frozen_until_next_turn,
             exile: self.exile.iter().map(T::from).collect(),
             library_shuffles: self.library_shuffles,
             poison_counters: self.poison_counters,

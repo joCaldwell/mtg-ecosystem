@@ -246,7 +246,8 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_reveal_prefix_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
                                             'split_destruction_route', 'compiler_source_action_sites',
-                                            'dead_status_proposal_sites', 'split_token_creation_route',
+                                            'dead_status_proposal_sites', 'split_token_creation_route', 'split_tap_status_route',
+                                            'dead_life_freeze_state_sites',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions', 'binder_fields',
@@ -651,6 +652,33 @@ class SweepTests(unittest.TestCase):
         ]})
         tokens.write_text('enum LocalProposal { CreateTokens {} }\n')
         self.assertEqual(guardrails(self.out)['split_token_creation_route'], {'count': 0, 'sites': []})
+
+    def test_split_tap_status_route_counts_singleton_executor_and_call(self):
+        self.write_guardrail_sources(self.out)
+        tap = self.out / 'core/src/engine/tap.rs'
+        tap.write_text('fn kernel_tap_one() {}\n'
+                       'fn procedure() { self.kernel_tap_one(); }\n'
+                       '// kernel_tap_one\n')
+        self.assertEqual(guardrails(self.out)['split_tap_status_route'], {'count': 2, 'sites': [
+            'core/src/engine/tap.rs:1', 'core/src/engine/tap.rs:2',
+        ]})
+        tap.write_text('fn procedure() { self.kernel_tap_objects(); }\n')
+        self.assertEqual(guardrails(self.out)['split_tap_status_route'], {'count': 0, 'sites': []})
+
+    def test_dead_life_freeze_state_sites_counts_state_and_capability(self):
+        self.write_guardrail_sources(self.out)
+        view = self.out / 'view/src/visible.rs'
+        view.parent.mkdir(parents=True, exist_ok=True)
+        view.write_text('struct Player { life_frozen_until_next_turn: bool }\n'
+                        '// life_frozen_until_next_turn\n')
+        contracts = self.out / 'contracts/src/capability.rs'
+        contracts.write_text('enum Capability { ControllerLifeFreezeV1 }\n')
+        self.assertEqual(guardrails(self.out)['dead_life_freeze_state_sites'], {'count': 2, 'sites': [
+            'contracts/src/capability.rs:1', 'view/src/visible.rs:1',
+        ]})
+        view.write_text('struct Player { life: Quantity }\n')
+        contracts.write_text('enum Capability { TrampleV1 }\n')
+        self.assertEqual(guardrails(self.out)['dead_life_freeze_state_sites'], {'count': 0, 'sites': []})
 
     def test_dead_instruction_contracts_count_operands_and_known_recognizers(self):
         self.write_guardrail_sources(self.out)

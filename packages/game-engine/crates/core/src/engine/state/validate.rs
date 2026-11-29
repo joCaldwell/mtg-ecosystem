@@ -33,18 +33,6 @@ impl RulesTxn {
         }
         self.validate_match_state()?;
         self.validate_phasing_state()?;
-        if self.state.rules.players.iter().any(|p| {
-            p.life_frozen_until_next_turn
-                && (p.status != PlayerStatus::Live
-                    || !self
-                        .prepared
-                        .catalog
-                        .definitions
-                        .iter()
-                        .any(|d| d.capabilities.contains(&Capability::ControllerLifeFreezeV1)))
-        }) {
-            return Err("life freeze requires a live player and a supporting catalog".into());
-        }
         if rules.players.iter().any(|player| {
             player.poison_counters.is_negative() || player.energy_counters.is_negative()
         }) {

@@ -313,7 +313,6 @@ impl RulesTxn {
         last: PlayerLastKnown,
     ) -> Result<Vec<ObjectId>, String> {
         self.rules_mut().players[player.0 as usize].last_known = Some(last);
-        self.rules_mut().players[player.0 as usize].life_frozen_until_next_turn = false;
         self.rules_mut().players[player.0 as usize].status = PlayerStatus::Left;
         self.record_event(Event::PlayerDeparted { player })?;
         // Owned objects leave, not a graveyard move and not an SBA (800.4a).

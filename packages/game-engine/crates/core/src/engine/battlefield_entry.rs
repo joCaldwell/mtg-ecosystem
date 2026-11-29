@@ -866,25 +866,24 @@ mod tests {
 
     #[test]
     fn rules_move_offers_the_same_payment_from_library_or_graveyard() {
-        for (zone, life_frozen) in [
-            (Zone::Library { owner: PlayerId(0) }, false),
-            (Zone::Graveyard { owner: PlayerId(0) }, false),
-            (Zone::Graveyard { owner: PlayerId(0) }, true),
+        for (zone, life) in [
+            (Zone::Library { owner: PlayerId(0) }, 40),
+            (Zone::Graveyard { owner: PlayerId(0) }, 40),
+            (Zone::Graveyard { owner: PlayerId(0) }, 1),
         ] {
             let board = entry_land_board(StaticEffect::PayLifeOrEnterTapped { amount: 2.into() })
                 .card("Forest", 0, 0, zone)
+                .life(PlayerId(0), life.into())
                 .libraries("Forest", 4);
             let mut game = Game::new(board.prepare());
             let object = Driver::object(&game, 0);
             let starting_life = game.state.rules.players[0].life.clone();
-            game.rules_mut().players[0].life_frozen_until_next_turn = life_frozen;
+            let can_pay = life >= 2;
             game.begin_battlefield_entry(object, BatchCause::Fixture, Frame::Priority, false)
                 .unwrap();
             let decision = Driver::request(&mut game, u64::MAX);
             let mut expected_life = starting_life;
-            if life_frozen {
-                assert_ne!(decision.reason, Reason::OptionalEffect);
-            } else {
+            if can_pay {
                 assert_eq!(decision.reason, Reason::OptionalEffect);
                 let answer = decision
                     .pick_one(&Candidate::Flag { flag: Flag::Accept })
@@ -892,16 +891,15 @@ mod tests {
                 game.respond(decision.player, decision.id, answer).unwrap();
                 let _ = Driver::request(&mut game, u64::MAX);
                 expected_life.subtract(&2.into());
+            } else {
+                assert_ne!(decision.reason, Reason::OptionalEffect);
             }
             assert_eq!(game.state.rules.players[0].life, expected_life);
             let successor = Driver::object(&game, 0);
             assert_ne!(object, successor);
-            assert_eq!(game.current(successor).unwrap().tapped, life_frozen);
+            assert_eq!(game.current(successor).unwrap().tapped, !can_pay);
             assert_eq!(game.current(successor).unwrap().zone, Zone::Battlefield);
             assert_eq!(game.state.rules.turn.lands_played, 0);
-            // This private board injects the life lock to exercise payment
-            // eligibility. Remove it before validating the catalog's state.
-            game.rules_mut().players[0].life_frozen_until_next_turn = false;
             game.validate_state().unwrap();
         }
     }

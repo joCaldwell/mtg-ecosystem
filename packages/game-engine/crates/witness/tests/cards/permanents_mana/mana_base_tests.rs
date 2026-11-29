@@ -1050,11 +1050,11 @@ fn activation_only_mana_is_visible_to_every_seat_and_reverses_with_its_receipt()
     };
     assert!(pool.restricted.is_empty(), "a spell is never offered it");
     let row = encoded(&game, &own);
-    // Columns 4-9 hold the whole public pool, column 20 its restricted part;
+    // Columns 4-9 hold the whole public pool, column 19 its restricted part;
     // the payment globals count only mana this spell may spend.
     assert_eq!(row.players[0][4 + mtg_observe::color(Color::U)], 1);
     assert_eq!(row.players[0][4 + mtg_observe::color(Color::C)], 1);
-    assert_eq!(row.players[0][20], 2);
+    assert_eq!(row.players[0][19], 2);
     assert_eq!(row.globals[19 + mtg_observe::color(Color::U)], 0);
     assert_eq!(row.globals[19 + mtg_observe::color(Color::C)], 0);
     checked(&game);
@@ -1077,7 +1077,7 @@ fn activation_only_mana_is_visible_to_every_seat_and_reverses_with_its_receipt()
             assert_eq!(after, held, "kept restricted mana stays visible");
             let own = observed(&branch, 0);
             let row = encoded(&branch, &own);
-            assert_eq!(row.players[0][20], 2);
+            assert_eq!(row.players[0][19], 2);
             assert_eq!(row.globals[19 + mtg_observe::color(Color::U)], 1);
             assert_eq!(row.globals[19 + mtg_observe::color(Color::C)], 1);
         }

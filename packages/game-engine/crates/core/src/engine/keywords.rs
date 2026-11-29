@@ -265,8 +265,6 @@ impl RulesTxn {
             let appearance = &source_appearances[&d.id];
             if appearance.keywords.contains(&KeywordAbility::Lifelink)
                 && self.is_live(appearance.controller)
-                && !self.state.rules.players[appearance.controller.0 as usize]
-                    .life_frozen_until_next_turn
             {
                 gains
                     .entry((d.source.object, appearance.controller))

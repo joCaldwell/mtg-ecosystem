@@ -1,7 +1,7 @@
 //! Python owns a lease for every exported ndarray (including sliced views).
 //! Workers can borrow the Rust allocations mutably only after the last owner drops.
 use super::*;
-use mtg_observe::{MAX_ENTITIES, catalog::CardTable};
+use mtg_observe::{MAX_ENTITIES, PLAYER_WIDTH, catalog::CardTable};
 use numpy::{
     IntoPyArray, PyArray, PyArrayMethods, PyReadonlyArray1,
     ndarray::{ArrayViewD, IxDyn},
@@ -191,7 +191,7 @@ impl VecEnv {
             };
         }
         give!(globals, 48);
-        give!(players, 4, 24);
+        give!(players, 4, PLAYER_WIDTH);
         give!(ent_int, MAX_ENTITIES, 10);
         give!(ent_num, MAX_ENTITIES, 24);
         give!(ent_mask, MAX_ENTITIES);

@@ -257,8 +257,6 @@ pub enum Capability {
 
     PlayerGraveyardShuffleV1,
 
-    ControllerLifeFreezeV1,
-
     ProtectionFromEverythingV1,
 
     BasicLandwalkV1,

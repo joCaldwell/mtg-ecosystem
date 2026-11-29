@@ -853,9 +853,7 @@ pub(super) fn first_announcement<T>(
             .iter()
             .filter(|c| **c == HybridPayment::PayTwoLife)
             .count();
-        let payable = life == 0
-            || (!payer.life_frozen_until_next_turn
-                && payer.life >= Quantity::from(2 * life as i64));
+        let payable = life == 0 || payer.life >= Quantity::from(2 * life as i64);
         if payable && let Some(found) = fund(&choices) {
             return Some((choices, found));
         }

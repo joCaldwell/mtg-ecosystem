@@ -147,6 +147,7 @@ fn shrieking_mogg_taps_every_creature_but_itself() {
         .permanent_or_hand("Llanowar Elves", 0, 0, false)
         .permanent_or_hand("Colossal Dreadmaw", 1, 1, false);
     let mut g = Game::new(lands(board, "Mountain", 2).prepare());
+    g.actual_journal = Some(Box::default());
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[3, 4]);
     settle(&mut g);
@@ -154,6 +155,21 @@ fn shrieking_mogg_taps_every_creature_but_itself() {
     assert!(!tapped(&g, 0));
     assert!(tapped(&g, 1));
     assert!(tapped(&g, 2));
+    let [elf, dreadmaw] = [object(&g, 1), object(&g, 2)];
+    let journal = g.actual_journal.take().unwrap();
+    let changes: Vec<_> = journal
+        .actuals
+        .iter()
+        .filter_map(|member| match member.facet(FacetKind::TapStatus) {
+            Some(Facet::TapStatus {
+                object,
+                tapped: true,
+            }) if *object == elf || *object == dreadmaw => member.group.as_ref(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0], changes[1]);
     checked(&g);
 }
 
