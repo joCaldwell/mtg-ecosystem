@@ -2,35 +2,21 @@
 //! player, filter, amount, target) to its IR operand, or an explicit rejection.
 use super::*;
 
-pub(crate) fn lower_damage_subject(what: &SourceDamageObject) -> Result<Pred, Failure> {
-    match what {
-        SourceDamageObject::This { noun } if noun == "creature" => Ok(Pred::source()),
-        SourceDamageObject::Filter { filter, count }
-            if fixed_one(count)
-                && filter.types.iter().any(|t| t == "creature")
+pub(crate) fn lower_damage_subject(what: &Subject<'_>) -> Result<Pred, Failure> {
+    match *what {
+        Subject::This("creature") => Ok(Pred::source()),
+        Subject::Filter(filter, 1)
+            if strings(&filter.types).iter().any(|t| t == "creature")
                 && filter.properties.is_none() =>
         {
             // CR 109.5: a creature "you control" deals the damage.
-            if filter.control.as_deref() != Some("you") {
+            if filter.control != Some(ast::ObjectFilterControl::You) {
                 return Err(unsupported(
                     "trigger.what.filter.control",
                     "unsupported damage source controller",
                 ));
             }
-            let mut pred = lower_type_predicate(
-                &SourceTypeFilter {
-                    colors: None,
-                    cls: None,
-                    types: Some(filter.types.clone()),
-                    subtypes: None,
-                    non_types: filter.non_types.clone(),
-                    all_of: filter.all_of.clone(),
-                    any_of: filter.any_of.clone(),
-                },
-                None,
-                true,
-                0,
-            )?;
+            let mut pred = lower_type_predicate(filter, None, true, 0)?;
             pred.0.push(Atom::ControlledBy {
                 player: PlayerExpr::you(Context::Triggered),
             });
@@ -102,8 +88,8 @@ impl TypeTerm {
 /// object as one predicate, its fields conjunctive and `anyOf` an
 /// alternative.
 pub(crate) fn lower_type_predicate(
-    f: &SourceTypeFilter,
-    class: Option<&str>,
+    f: &ast::ObjectFilter,
+    class: Option<ast::ObjectFilterCls>,
     root: bool,
     depth: usize,
 ) -> Result<Pred, Failure> {
@@ -121,20 +107,18 @@ pub(crate) fn lower_type_predicate(
 
 /// The type tree of one filter.
 fn type_term(
-    f: &SourceTypeFilter,
-    class: Option<&str>,
+    f: &ast::ObjectFilter,
+    class: Option<ast::ObjectFilterCls>,
     root: bool,
     depth: usize,
 ) -> Result<TypeTerm, Failure> {
-    if depth > 8
-        || (root && f.cls.as_deref() != class)
-        || (f.cls.is_some() && f.cls.as_deref() != class)
-    {
+    let spell = class == Some(ast::ObjectFilterCls::Spell);
+    if depth > 8 || (root && f.cls != class) || (f.cls.is_some() && f.cls != class) {
         return Err(unsupported("trigger.what", "unsupported spell class/depth"));
     }
     if let Some(colors) = &f.colors {
         if !root
-            || class != Some("spell")
+            || !spell
             || colors.len() != 1
             || f.subtypes.is_some()
             || f.types.is_some()
@@ -147,13 +131,12 @@ fn type_term(
                 "expected one standalone spell color",
             ));
         }
-        let color = match colors[0].as_str() {
-            "white" => Color::W,
-            "blue" => Color::U,
-            "black" => Color::B,
-            "red" => Color::R,
-            "green" => Color::G,
-            _ => return Err(unsupported("trigger.what.colors", "unknown spell color")),
+        let color = match colors[0] {
+            ast::Color::White => Color::W,
+            ast::Color::Blue => Color::U,
+            ast::Color::Black => Color::B,
+            ast::Color::Red => Color::R,
+            ast::Color::Green => Color::G,
         };
         return Ok(TypeTerm::Color(color));
     }
@@ -168,7 +151,7 @@ fn type_term(
     };
     let mut terms = vec![];
     if let Some(subtypes) = &f.subtypes {
-        if class != Some("spell") || subtypes.is_empty() {
+        if !spell || subtypes.is_empty() {
             return Err(unsupported(
                 "trigger.what.subtypes",
                 "unsupported spell subtype",
@@ -216,14 +199,14 @@ fn type_term(
 
 /// CR 508.3a: the attacking creature an attack event names: this creature
 /// or a typed creature by its controller's relation to "you".
-pub(crate) fn lower_attack_subject(what: &SourceAttacker) -> Result<Pred, Failure> {
-    match what {
-        SourceAttacker::This { noun } if noun == "creature" => Ok(Pred::source()),
-        SourceAttacker::Filter { filter, count } if fixed_one(count) => {
-            let controller = match filter.control.as_deref() {
+pub(crate) fn lower_attack_subject(what: &Subject<'_>) -> Result<Pred, Failure> {
+    match *what {
+        Subject::This("creature") => Ok(Pred::source()),
+        Subject::Filter(filter, 1) => {
+            let controller = match filter.control {
                 None => None,
-                Some("you") => Some(PlayerExpr::you(Context::Triggered)),
-                Some("opponent") => Some(PlayerExpr::EachOpponent),
+                Some(ast::ObjectFilterControl::You) => Some(PlayerExpr::you(Context::Triggered)),
+                Some(ast::ObjectFilterControl::Opponent) => Some(PlayerExpr::EachOpponent),
                 _ => {
                     return Err(unsupported(
                         "trigger.what.filter.control",
@@ -231,20 +214,7 @@ pub(crate) fn lower_attack_subject(what: &SourceAttacker) -> Result<Pred, Failur
                     ));
                 }
             };
-            let mut pred = lower_type_predicate(
-                &SourceTypeFilter {
-                    colors: None,
-                    cls: None,
-                    types: filter.types.clone(),
-                    subtypes: None,
-                    non_types: filter.non_types.clone(),
-                    all_of: filter.all_of.clone(),
-                    any_of: filter.any_of.clone(),
-                },
-                None,
-                true,
-                0,
-            )?;
+            let mut pred = lower_type_predicate(filter, None, true, 0)?;
             if let Some(player) = controller {
                 pred.0.push(Atom::ControlledBy { player });
             }
@@ -259,6 +229,175 @@ pub(crate) fn lower_attack_subject(what: &SourceAttacker) -> Result<Pred, Failur
 
 pub(crate) fn fixed_one(count: &Count) -> bool {
     count.amount == "fixed" && count.value == 1
+}
+
+/// A fixed count within `u32`.
+pub(crate) fn fixed_count(amount: &ast::Amount) -> Option<u32> {
+    match amount {
+        ast::Amount::Fixed(n) => u32::try_from(n.value).ok(),
+        _ => None,
+    }
+}
+
+/// The printed strings of an optional list field.
+pub(crate) fn strings(field: &Option<Vec<String>>) -> &[String] {
+    field.as_deref().unwrap_or_default()
+}
+
+/// The filter fields one trigger row reads (CR 205.2b, 601.2i). A filter
+/// printing any other field is outside the row.
+#[derive(Clone, Copy)]
+pub(crate) enum Shape {
+    /// An event object: required types, control, "other", nontoken,
+    /// excluded subtypes and one fixed property comparison.
+    Event,
+    /// A damage source: required types, control, excluded types, nested
+    /// type terms and properties.
+    Damage,
+    /// An attacker: types, control, excluded types and nested type terms.
+    Attacker,
+}
+
+impl Shape {
+    fn holds(self, filter: &ast::ObjectFilter) -> bool {
+        let allowed: &[&str] = match self {
+            Self::Event => &[
+                "properties",
+                "other",
+                "types",
+                "control",
+                "non_token",
+                "non_subtypes",
+            ],
+            Self::Damage => &[
+                "types",
+                "non_types",
+                "all_of",
+                "any_of",
+                "control",
+                "properties",
+            ],
+            Self::Attacker => &["types", "non_types", "all_of", "any_of", "control"],
+        };
+        present_fields(filter)
+            .iter()
+            .all(|field| allowed.contains(field))
+            && match self {
+                Self::Event => {
+                    filter.types.is_some()
+                        && filter.properties.as_deref().is_none_or(|properties| {
+                            matches!(properties, [property]
+                                if fixed_count(&property.comparison.value).is_some())
+                        })
+                }
+                Self::Damage => filter.types.is_some() && nested_type_terms(filter),
+                Self::Attacker => nested_type_terms(filter),
+            }
+    }
+}
+
+/// Every `allOf` and `anyOf` child prints only type and color terms.
+fn nested_type_terms(filter: &ast::ObjectFilter) -> bool {
+    filter
+        .all_of
+        .iter()
+        .chain(&filter.any_of)
+        .flatten()
+        .all(type_terms_only)
+}
+
+/// A filter of class, type, subtype and color terms only, nested to any
+/// depth, as a cast trigger's spell prints (CR 601.2i).
+pub(crate) fn type_terms_only(filter: &ast::ObjectFilter) -> bool {
+    const TERMS: [&str; 7] = [
+        "subtypes",
+        "colors",
+        "cls",
+        "types",
+        "non_types",
+        "all_of",
+        "any_of",
+    ];
+    present_fields(filter)
+        .iter()
+        .all(|field| TERMS.contains(field))
+        && nested_type_terms(filter)
+}
+
+/// The object one typed trigger row reads: the creature an Equipment or
+/// Aura is attached to (CR 301.5, 303.4), this permanent by noun, or one
+/// filter with a fixed count.
+#[derive(Clone, Copy)]
+pub(crate) enum Subject<'a> {
+    Equipped(&'a str),
+    Enchanted(&'a str),
+    This(&'a str),
+    Filter(&'a ast::ObjectFilter, u32),
+}
+
+impl<'a> Subject<'a> {
+    /// The subject `what` names, when its filter prints only `shape`'s
+    /// fields.
+    pub(crate) fn of(what: &'a ast::ObjectRef, shape: Shape) -> Option<Self> {
+        use ast::ObjectRefVariant29Ref as Host;
+        match what {
+            ast::ObjectRef::This(this) => Some(Self::This(&this.noun)),
+            ast::ObjectRef::Variant29(host) => Some(match host.r#ref {
+                Host::Equipped => Self::Equipped(&host.noun),
+                Host::Enchanted => Self::Enchanted(&host.noun),
+            }),
+            ast::ObjectRef::Filter(one)
+                if one.up_to.is_none()
+                    && one.group_constraints.is_none()
+                    && one.random.is_none() =>
+            {
+                let count = fixed_count(&one.count)?;
+                shape
+                    .holds(&one.filter)
+                    .then_some(Self::Filter(&one.filter, count))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// A caster or drawer operand: `Some(qualified)` when the player prints
+/// only a relation, optionally with a selection id or an `of` operand
+/// (`qualified`); `None` for any other field.
+pub(crate) fn selector(who: &ast::PlayerRef) -> Option<bool> {
+    use ast::PlayerRef as P;
+    match who {
+        P::You(_)
+        | P::YourTeam(_)
+        | P::APlayer(_)
+        | P::EachPlayer(_)
+        | P::EachOpponent(_)
+        | P::AnOpponent(_)
+        | P::ThatPlayer(_)
+        | P::ThosePlayers(_)
+        | P::ThePlayer(_)
+        | P::TheMonarch(_)
+        | P::TheInitiativeHolder(_)
+        | P::ActivePlayer(_)
+        | P::They(_)
+        | P::EnchantedPlayer(_)
+        | P::DefendingPlayer(_)
+        | P::AttackingPlayer(_) => Some(false),
+        P::TargetPlayer(target)
+            if target.count.is_none() && target.up_to.is_none() && target.random.is_none() =>
+        {
+            Some(target.selection_id.is_some())
+        }
+        P::TargetOpponent(target)
+            if target.count.is_none() && target.up_to.is_none() && target.random.is_none() =>
+        {
+            Some(target.selection_id.is_some())
+        }
+        P::EachOpponentOf(_) | P::ThatPlayerOrController(_) | P::Controller(_) | P::Owner(_) => {
+            Some(true)
+        }
+        _ => None,
+    }
 }
 
 pub(crate) fn source_block(block: usize) -> Result<u32, Failure> {
@@ -2538,12 +2677,17 @@ pub(crate) fn is_set(what: &ast::ObjectRef) -> bool {
     matches!(what, ast::ObjectRef::All(_) | ast::ObjectRef::Each(_))
 }
 
-pub(crate) fn is_source_creature(subject: &TriggerObject) -> bool {
-    matches!(subject,TriggerObject::This {noun} if noun=="creature")
+pub(crate) fn is_source_creature(subject: &Subject<'_>) -> bool {
+    matches!(subject, Subject::This(noun) if *noun == "creature")
 }
 
-pub(crate) fn is_other_creature(subject: &TriggerObject) -> bool {
-    matches!(subject,TriggerObject::Filter {filter,count} if filter.properties.is_none() && filter.other && filter.types==["creature"] && filter.control.is_none() && !filter.non_token && filter.non_subtypes.is_empty() && fixed_one(count))
+pub(crate) fn is_other_creature(subject: &Subject<'_>) -> bool {
+    matches!(subject, Subject::Filter(filter, 1) if filter.properties.is_none()
+        && filter.other == Some(true)
+        && strings(&filter.types) == ["creature"]
+        && filter.control.is_none()
+        && filter.non_token != Some(true)
+        && strings(&filter.non_subtypes).is_empty())
 }
 
 /// CR 122.1, 608.2h: "[N for each | the number of] [kind] counter(s) on

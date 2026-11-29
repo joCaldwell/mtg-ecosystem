@@ -86,46 +86,36 @@ pub(crate) fn trigger_field(name: &str, field: &str) -> Failure {
 
 /// One trigger field read through the narrower operand form its lowerer
 /// takes; a shape that form does not hold rejects at that field.
-pub(crate) fn narrow_trigger<T: serde::de::DeserializeOwned>(
-    value: &impl serde::Serialize,
-    name: &str,
-    field: &str,
-) -> Result<T, Failure> {
-    serde_json::from_value(archived(value)).map_err(|_| trigger_field(name, field))
-}
-
-/// The caster, cast object and excluded origin a `cast` trigger prints.
-pub(crate) fn cast_operands(
-    cast: &ast::TriggerCast,
-) -> Result<(PlayerSelector, SourceTypeFilter, Option<serde_json::Value>), Failure> {
-    Ok((
-        narrow_trigger(&cast.who, "cast", "who")?,
-        narrow_trigger(&cast.what, "cast", "what")?,
-        cast.not_from.as_deref().map(archived),
-    ))
+/// The cast spell a `cast` trigger prints, when its caster is a player
+/// relation and the spell prints only type and color terms (CR 601.2i).
+pub(crate) fn cast_operands(cast: &ast::TriggerCast) -> Result<ast::ObjectFilter, Failure> {
+    let field = |field| trigger_field("cast", field);
+    selector(&cast.who).ok_or_else(|| field("who"))?;
+    let ast::TriggerCastWhat::ObjectFilter(what) = cast.what.as_ref() else {
+        return Err(field("what"));
+    };
+    // The cast object's generated type shares `ObjectFilter`'s schema.
+    let what =
+        typed::<ast::ObjectFilter>(what.as_ref(), "trigger.what").map_err(|_| field("what"))?;
+    if !type_terms_only(&what) {
+        return Err(field("what"));
+    }
+    Ok(what)
 }
 
 /// CR 601.2i: the event of a reviewed `cast` trigger.
 pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Failure> {
-    let (who, what, not_from) = cast_operands(cast)?;
-    cast_event(&who, &what, not_from.as_ref())
-}
-
-pub(crate) fn cast_event(
-    who: &PlayerSelector,
-    what: &SourceTypeFilter,
-    not_from: Option<&serde_json::Value>,
-) -> Result<EventPattern, Failure> {
-    if who.selection_id.is_some() || who.of.is_some() {
+    let what = cast_operands(cast)?;
+    if selector(&cast.who) == Some(true) {
         return Err(unsupported("trigger.who", "unsupported caster qualifier"));
     }
-    let caster = match who.player.as_str() {
-        "you" => PlayerExpr::you(Context::Triggered),
-        "a-player" => PlayerExpr::EachPlayer,
-        "an-opponent" => PlayerExpr::EachOpponent,
+    let caster = match cast.who.as_ref() {
+        ast::PlayerRef::You(_) => PlayerExpr::you(Context::Triggered),
+        ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
+        ast::PlayerRef::AnOpponent(_) => PlayerExpr::EachOpponent,
         _ => return Err(unsupported("trigger.who", "unsupported caster relation")),
     };
-    if not_from.is_some() {
+    if cast.not_from.is_some() {
         return Err(unsupported(
             "trigger.cast.origin",
             "unsupported cast-origin predicate",
@@ -133,7 +123,7 @@ pub(crate) fn cast_event(
     }
     Ok(EventPattern::Cast {
         caster,
-        spell: lower_type_predicate(what, Some("spell"), true, 0)?,
+        spell: lower_type_predicate(&what, Some(ast::ObjectFilterCls::Spell), true, 0)?,
         nth: None,
         targets_source: false,
         target: Pred::default(),
@@ -267,8 +257,10 @@ pub(crate) fn triggered_effects(
         && let [untap @ ast::Effect::Variant105(untapped)] = steps.as_slice()
         && untapped.effect == ast::EffectVariant105Effect::Untap
         && untap.unread(&["what"]).is_none()
-        && archived(&untapped.what)
-            == serde_json::json!({"ref":"all","filter":{"types":["land"],"control":"you"}})
+        && matches!(untapped.what.as_ref(), ast::ObjectRef::All(all)
+            if present_fields(&all.filter) == ["types", "control"]
+                && strings(&all.filter.types) == ["land"]
+                && all.filter.control == Some(ast::ObjectFilterControl::You))
     {
         program
             .instructions

@@ -579,6 +579,31 @@ def compiler_raw_trigger_sites(sources, strings):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_trigger_mirror_sites(sources):
+    """Inventory trigger operands re-encoded into the ingest mirror.
+
+    Outside `ingest/` and tests, each mention of `narrow_trigger` (the
+    helper and its callers) and of a trigger-operand mirror type
+    (`TriggerObject`, `SourceDamageObject`, `SourceAttacker`,
+    `SourceTypeFilter`) is one site, as is each `archived(` re-encoding in
+    `rules/triggers.rs`.
+    """
+    names = re.compile(r'\bnarrow_trigger\b|\b(?:TriggerObject|SourceDamageObject|SourceAttacker|SourceTypeFilter)\b')
+    sites = []
+    for name, source in sources.items():
+        if (not name.startswith('compiler/src/') or name.startswith('compiler/src/ingest/')
+                or re.search(r'(?:^|[/_])tests(?:\.rs$|/)', name)):
+            continue
+        tests = re.search(r'#\[cfg\(test\)\]', source)
+        production = source[:tests.start()] if tests else source
+        pattern = names
+        if name == 'compiler/src/rules/triggers.rs':
+            pattern = re.compile(names.pattern + r'|\barchived\s*\(')
+        sites.extend(f'{name}:{production.count(chr(10), 0, match.start()) + 1}'
+                     for match in pattern.finditer(production))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def closed_delayed_event_variants(enums):
     closed = {'NextEndStepAfterExile', 'TargetLeavesAfterExilingSource'}
     names = sorted(name for name in one_enum(enums, 'DelayedEvent', optional=True) if name in closed)
@@ -853,6 +878,7 @@ def guardrails(crates):
         'compiler_raw_control_peel_sites': compiler_raw_control_peel_sites(sources, literals),
         'compiler_raw_restriction_sites': compiler_raw_restriction_sites(sources, literals),
         'compiler_raw_trigger_sites': compiler_raw_trigger_sites(sources, literals),
+        'compiler_trigger_mirror_sites': compiler_trigger_mirror_sites(sources),
         'closed_delayed_event_variants': closed_delayed_event_variants(enums),
         'closed_object_sets': closed_object_sets(enums, sources),
         'split_destruction_route': split_destruction_route(sources),
