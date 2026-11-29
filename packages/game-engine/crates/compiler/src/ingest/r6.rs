@@ -1,4 +1,7 @@
-use super::{Face, Failure, RawValue, Record, decode, evidence::CardEvidence, invalid, printed};
+use super::{
+    CardRecord, FaceRecord, Failure, RawValue, decode, evidence::CardEvidence, incomplete_parse,
+    invalid, printed,
+};
 use mtg_contracts::{AcceptedArchive, ArchiveCut, R6Pins, Sha256Sink, sha256};
 use mtg_oracle_ast::{printed::*, vocab::PRINTED_VOCABULARY_SHA256};
 use serde::{Deserialize, Deserializer};
@@ -98,38 +101,35 @@ impl RecordR6 {
         Ok(row)
     }
 
-    pub(super) fn into_legacy(self) -> Result<Record, Failure> {
+    pub(super) fn into_card_record(self) -> Result<CardRecord, Failure> {
+        let parsed = matches!(self.status, Status::Parsed);
         let faces = self
             .faces
             .into_iter()
-            .map(|face| match (face.status, face.result) {
-                (FaceStatus::Attempted, Some(result)) => Ok(Face {
+            .map(|face| match (face.status, face.result, face.name) {
+                (FaceStatus::Attempted, Some(result), _) => Ok(FaceRecord {
                     source_face_index: face.source_face_index,
-                    status: "attempted".into(),
+                    attempted: true,
                     result,
                 }),
-                // Bridge-only: reproduces the R5 serde message for the missing-face
-                // legacy shape. Delete with the R5 bridge; do not reuse it.
-                _ => Err(invalid("record", "unknown field `name`")),
+                (FaceStatus::MissingOracleText, None, Some(_)) if !parsed => {
+                    Err(incomplete_parse())
+                }
+                _ => Err(invalid(
+                    "faces.result",
+                    "face state and parse result disagree",
+                )),
             })
             .collect::<Result<_, _>>()?;
-        Ok(Record {
+        Ok(CardRecord {
             record_type: self.record_type,
             source_index: self.source_index,
             oracle_identity: self.oracle_identity,
             source_sha256: self.source_sha256,
             source: self.source,
-            status: match self.status {
-                Status::Parsed => "parsed",
-                Status::Unsupported => "unsupported",
-            }
-            .into(),
+            parsed,
             faces,
             ast_sha256: self.ast_sha256,
-            _binding: serde::de::IgnoredAny,
-            _binding_sha256: serde::de::IgnoredAny,
-            _resolution: serde::de::IgnoredAny,
-            _resolution_sha256: serde::de::IgnoredAny,
         })
     }
 }
@@ -785,14 +785,63 @@ mod tests {
     }
 
     #[test]
+    fn verified_missing_oracle_text_is_reported_as_an_unparsed_face() {
+        use crate::{bulk::OutcomePhase, coverage::RecordAssessment};
+        use mtg_contracts::bulk_catalog::BulkStatus;
+
+        let mut row = print_row("Example target three", "~ target three");
+        row["source"].as_object_mut().unwrap().remove("oracle_text");
+        row["sourceSha256"] = sha256(row["source"].to_string().as_bytes()).into();
+        row["status"] = json!("unsupported");
+        row.as_object_mut().unwrap().remove("astSha256");
+        row["faces"] = json!([{
+            "status": "missing-oracle-text", "sourceFaceIndex": 0, "name": "Example"
+        }]);
+        row["printed"]["faces"] = json!([{
+            "status": "missing-oracle-text", "sourceFaceIndex": 0, "field": "absent"
+        }]);
+        rehash(&mut row);
+
+        for cut in [ArchiveCut::R6, ArchiveCut::R7] {
+            if cut == ArchiveCut::R7 {
+                let map = row.as_object_mut().unwrap();
+                for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
+                    map.remove(key);
+                }
+            }
+            let raw = row.to_string();
+            assert!(
+                verify_row(&raw, cut, &mut printed::NameClaims::default())
+                    .unwrap()
+                    .evidence
+                    .is_some()
+            );
+            let archive = mtg_contracts::accepted_archives()
+                .unwrap()
+                .iter()
+                .find(|archive| archive.cut == cut)
+                .unwrap();
+            assert!(matches!(
+                crate::coverage::assess_record(archive, &raw, &row),
+                RecordAssessment::Gap {
+                    status: BulkStatus::Unparsed,
+                    phase: OutcomePhase::Read,
+                    reason,
+                    location: Some(location),
+                } if reason == "status:unparsed" && location == "/faces/0"
+            ));
+        }
+    }
+
+    #[test]
     fn envelopes_are_cut_specific_and_exclusion_has_no_sidecar() {
         let mut row = print_row("Example target three", "~ target three");
         rehash(&mut row);
-        assert!(decode::<Record>(&row.to_string(), "record").is_err());
+        assert!(super::super::r5::read(&row.to_string()).is_err());
         let map = row.as_object_mut().unwrap();
         map.remove("printed");
         map.remove("printedSha256");
-        assert!(decode::<Record>(&row.to_string(), "record").is_ok());
+        assert!(super::super::r5::read(&row.to_string()).is_ok());
         assert!(RecordR6::read(&row.to_string(), ArchiveCut::R6).is_err());
         let mut excluded = json!({
             "recordType": "card", "status":"excluded","reason":"layout:token",
