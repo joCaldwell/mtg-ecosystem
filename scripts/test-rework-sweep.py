@@ -247,7 +247,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_operand_retirement_sites',
                                             'compiler_sentence_carrier_sites',
                                             'compiler_block_header_sites',
-                                            'compiler_raw_account_resolution_sites',
+                                            'compiler_raw_account_resolution_sites', 'compiler_raw_printed_clause_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
                                             'compiler_step_mirror_sites', 'compiler_cost_mirror_sites', 'compiler_keyword_mirror_sites',
@@ -566,6 +566,23 @@ class SweepTests(unittest.TestCase):
         reader.write_text('fn prove(block: &ast::Ability) { typed_account(block); }')
         (resolution / 'steps.rs').write_text('fn read(steps: &[ast::Effect]) { steps.first(); }')
         self.assertEqual(guardrails(self.out)['compiler_raw_account_resolution_sites'],
+                         {'count': 0, 'sites': []})
+
+    def test_raw_printed_clause_guardrail_counts_production_sites(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose'
+        compose.mkdir(parents=True, exist_ok=True)
+        printed = compose / 'printed.rs'
+        printed.write_text('fn test_proof(v: &Value) { v.pointer("/effect"); v["who"]; }\n'
+                           '#[cfg(test)]\nmod tests { fn proof() { json!({}); } }\n')
+        composer = compose.with_suffix('.rs')
+        composer.write_text('fn check() { numbers_printed(line, raw.get()); }')
+        sites = guardrails(self.out)['compiler_raw_printed_clause_sites']
+        self.assertEqual(sites['count'], 4)
+        self.assertIn('compiler/src/compose.rs:1 serialized carrier', sites['sites'])
+        printed.write_text('fn test_proof(v: &ast::Ability) {}')
+        composer.write_text('fn check() { printed::numbers_printed(line, block); }')
+        self.assertEqual(guardrails(self.out)['compiler_raw_printed_clause_sites'],
                          {'count': 0, 'sites': []})
 
     def test_raw_library_look_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
