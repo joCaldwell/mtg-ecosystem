@@ -1639,6 +1639,48 @@ fn retired_status_proposals_are_rejected_by_native_wire() {
 }
 
 #[test]
+fn token_creation_proposal_round_trips_and_rejects_split_tags() {
+    let source = Driver::object(&mid_resolution(), 0);
+    for spec in [
+        TokenCreationSpec::Recipe {
+            token: Box::new(mtg_contracts::kir::TokenSpec::Predefined {
+                kind: PredefinedToken::Treasure,
+            }),
+        },
+        TokenCreationSpec::Copy { original: source },
+    ] {
+        let proposal = ProposedEvent::CreateTokens {
+            controller: PlayerId(0),
+            source,
+            count: 1,
+            spec,
+            tapped: false,
+        };
+        let wire = serde_json::to_value(&proposal).unwrap();
+        assert_eq!(wire["proposal"], "create_tokens");
+        assert_eq!(
+            serde_json::from_value::<ProposedEvent>(wire).unwrap(),
+            proposal
+        );
+    }
+    for tag in [
+        "create_creature_tokens",
+        "create_predefined_tokens",
+        "create_token_copy",
+    ] {
+        let error = serde_json::from_value::<ProposedEvent>(serde_json::json!({
+            "proposal": tag,
+        }))
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("unknown variant `{tag}`"))
+        );
+    }
+}
+
+#[test]
 fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     let samples = representatives()
         .into_iter()

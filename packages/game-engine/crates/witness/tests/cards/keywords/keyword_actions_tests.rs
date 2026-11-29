@@ -369,6 +369,7 @@ fn populate_copies_the_chosen_token_including_flying_without_temporary_stats() {
     };
     let first = *first;
     checked(&game);
+    assert_recoverable((&game).into());
     pick(&mut game, &decision, &[Candidate::Object { object: first }]);
     empty_stack(&mut game);
     assert_eq!(game.state.rules.tokens.len(), 2);
@@ -383,6 +384,7 @@ fn populate_copies_the_chosen_token_including_flying_without_temporary_stats() {
     pay(&mut game, 0, &["Plains"]);
     let decision = choice(&mut game, Reason::ResolveObjectChoice);
     assert_eq!(decision.candidates.len(), 2);
+    assert_recoverable((&game).into());
     pick(&mut game, &decision, &[Candidate::Object { object: first }]);
     empty_stack(&mut game);
     assert_eq!(game.state.rules.tokens.len(), 3);
@@ -393,6 +395,7 @@ fn populate_copies_the_chosen_token_including_flying_without_temporary_stats() {
             .contains(&KeywordAbility::Flying)
     );
     checked(&game);
+    assert_recoverable((&game).into());
 
     reject(
         &game,

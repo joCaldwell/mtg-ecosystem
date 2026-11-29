@@ -1,8 +1,8 @@
-//! Physical tokens and counters, CR 111.1–4, 111.7–8, 122.1a/2/6,
-//! 302.6, 603.6a, 613.4c and 704.5d.
+//! Token recipe and copiable-value creation, token identity, and cessation.
+//! CR 111.1–4, 111.7–8, 122.6, 603.6a, 614.1 and 707.2.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::{CreatureToken, PredefinedToken};
+use mtg_contracts::{CreatureToken, PredefinedToken, kir::TokenSpec};
 
 // Generic live-object cap. Physical token identities are never reused,
 // including after a token ceases; history is retained independently.
@@ -109,8 +109,6 @@ impl TokenIdentity {
     }
 }
 
-// CR 707.2: this is the immutable definition's copiable layer. It has no
-// counters, marked damage, temporary characteristics, controller or status.
 /// CR 111.1: find the audited recipe in a direct or optional instruction.
 pub(super) fn creating_token_recipe(
     instruction: &Instruction,
@@ -127,6 +125,8 @@ pub(super) fn creating_token_recipe(
     }
 }
 
+// CR 707.2: the immutable definition excludes counters, marked damage,
+// temporary characteristics, controller and status.
 fn token_copy_definition(original: &Definition, id: CardId) -> Definition {
     let mut definition = original.clone();
     definition.oracle_id = format!("token:{}", id.0);
@@ -328,15 +328,13 @@ impl RulesTxn {
             ProposedEvent::CeaseSpellCopy { object: object.id }
         })
     }
-    /// CR 111.1-111.2, 608.2h: the evaluated creation step. The evaluator
-    /// has read the count and the creating player once; zero tokens or an
-    /// absent player creates nothing. The proposed event authenticates its
-    /// recipe and replacements apply before commit (`created_count`).
+    /// CR 111.1–2, 608.2h: an evaluated recipe has one count and one creator.
+    /// Zero tokens or an absent creator leaves no creation occurrence.
     pub(super) fn create_evaluated_tokens(
         &mut self,
         controller: PlayerId,
         count: &Quantity,
-        token: &mtg_contracts::kir::TokenSpec,
+        token: &TokenSpec,
         tapped: bool,
         cause: BatchCause,
     ) -> Result<Option<EventFacts>, String> {
@@ -348,39 +346,60 @@ impl RulesTxn {
         let BatchCause::Instruction { source, .. } = cause else {
             return Err("token creation outside an instruction".into());
         };
-        let event = match token {
-            mtg_contracts::kir::TokenSpec::Predefined { kind } => {
-                ProposedEvent::CreatePredefinedTokens {
-                    controller,
-                    source,
-                    count,
-                    kind: *kind,
-                    tapped,
+        self.commit(
+            ProposedEvent::CreateTokens {
+                controller,
+                source,
+                count,
+                spec: TokenCreationSpec::Recipe {
+                    token: Box::new(token.clone()),
+                },
+                tapped,
+            },
+            cause,
+        )
+        .map(Some)
+    }
+
+    /// CR 111.1–3, 614.1, 614.16: replace the creation as a whole before
+    /// allocating any identities. All entrants read the same prior and share
+    /// one timestamp. The creating player owns and controls them.
+    pub(super) fn apply_token_creation(
+        &mut self,
+        controller: PlayerId,
+        source: ObjectId,
+        count: u32,
+        spec: &TokenCreationSpec,
+        tapped: bool,
+        common: Option<&Self>,
+    ) -> Result<EventFacts, String> {
+        if !self.is_live(controller) || count == 0 {
+            return Err("invalid token creator or count".into());
+        }
+        let (original, token, predefined) = match spec {
+            TokenCreationSpec::Copy { original } => {
+                if !self.is_controlled_creature_token(controller, *original)? {
+                    return Err("invalid token copy source".into());
                 }
+                (Some(*original), None, None)
             }
-            mtg_contracts::kir::TokenSpec::Creature { spec } => {
-                ProposedEvent::CreateCreatureTokens {
-                    controller,
-                    source,
-                    count,
-                    token: Box::new(spec.clone()),
-                    tapped,
+            TokenCreationSpec::Recipe { token } => match token.as_ref() {
+                TokenSpec::Creature { spec } => {
+                    spec.validate()?;
+                    (None, Some(Box::new(spec.clone())), None)
                 }
+                TokenSpec::Predefined { kind } => (None, None, Some(*kind)),
+            },
+        };
+        let timestamp = self.allocate_timestamp(common)?;
+        let local;
+        let prior = match common {
+            Some(prior) => prior,
+            None => {
+                local = self.fork();
+                &local
             }
         };
-        self.commit(event, cause).map(Some)
-    }
-    /// CR 111.1, 614.1a, 614.16: the number of tokens one creation of
-    /// `count` makes under `controller`'s control after the quantity
-    /// replacements on the common prior battlefield. Every token is created
-    /// by an effect. The whole replaced creation must fit the token capacity
-    /// before any token is made.
-    fn created_count(
-        &mut self,
-        prior: &Self,
-        controller: PlayerId,
-        count: u32,
-    ) -> Result<u32, String> {
         let placed = prior.replace_quantity(
             replacement::QuantityMember::Tokens { controller },
             &Quantity::from(i64::from(count)),
@@ -389,166 +408,73 @@ impl RulesTxn {
         let total = placed.amount.to_u32().unwrap_or(u32::MAX);
         self.check_token_capacity(total)?;
         self.record_quantity(placed);
-        Ok(total)
+
+        let base = self
+            .copiable_definition(original.unwrap_or(source))?
+            .clone();
+        let mut objects = Vec::new();
+        for _ in 0..total {
+            let card = self.next_token_card()?;
+            let (spec, definition) = match spec {
+                TokenCreationSpec::Copy { original } => (
+                    TokenTemplate::TokenCopy {
+                        original: *original,
+                    },
+                    token_copy_definition(&base, card),
+                ),
+                TokenCreationSpec::Recipe { token } => match token.as_ref() {
+                    TokenSpec::Creature { spec } => (
+                        TokenTemplate::Created(spec.clone()),
+                        token_definition(&base, card, spec),
+                    ),
+                    TokenSpec::Predefined { kind } => (
+                        TokenTemplate::Predefined { kind: *kind },
+                        predefined_token_templates::definition(&base, card, *kind),
+                    ),
+                },
+            };
+            objects.push(self.enter_token(
+                (prior, timestamp),
+                card,
+                controller,
+                TokenIdentity {
+                    source,
+                    spec,
+                    definition,
+                },
+                tapped,
+            )?);
+        }
+        Ok(EventFacts {
+            creation: Some(TokenCreation {
+                objects,
+                controller,
+                original,
+                token,
+                predefined,
+                attacking: vec![],
+            }),
+            ..Default::default()
+        })
     }
 
-    pub(super) fn apply_token_event(
+    pub(super) fn apply_token_cessation(
         &mut self,
+        object: ObjectId,
         event: &ProposedEvent,
-        common: Option<&Self>,
     ) -> Result<EventFacts, String> {
-        // Keep all tokens in one creation on the same prior and timestamp.
-        let local;
-        let entry = if matches!(
-            event,
-            ProposedEvent::CeaseToken { .. } | ProposedEvent::CeaseSpellCopy { .. }
-        ) {
-            None
-        } else {
-            let timestamp = self.allocate_timestamp(common)?;
-            let prior = match common {
-                Some(prior) => prior,
-                None => {
-                    local = self.fork();
-                    &local
-                }
-            };
-            Some((prior, timestamp))
-        };
-        match event {
-            ProposedEvent::CreateTokenCopy {
-                controller,
-                source,
-                original,
-            } => {
-                if !self.is_live(*controller)
-                    || !self.is_controlled_creature_token(*controller, *original)?
-                {
-                    return Err("invalid token copy source".into());
-                }
-                let entry = entry.ok_or("missing token entry prior")?;
-                let count = self.created_count(entry.0, *controller, 1)?;
-                let copied = self.copiable_definition(*original)?.clone();
-                let mut objects = vec![];
-                for _ in 0..count {
-                    let card = self.next_token_card()?;
-                    objects.push(self.enter_token(
-                        entry,
-                        card,
-                        *controller,
-                        TokenIdentity {
-                            source: *source,
-                            spec: TokenTemplate::TokenCopy {
-                                original: *original,
-                            },
-                            definition: token_copy_definition(&copied, card),
-                        },
-                        false,
-                    )?);
-                }
-                Ok(EventFacts {
-                    creation: Some(TokenCreation {
-                        objects,
-                        controller: *controller,
-                        original: Some(*original),
-                        token: None,
-                        predefined: None,
-                        attacking: vec![],
-                    }),
-                    ..Default::default()
-                })
-            }
-            ProposedEvent::CreatePredefinedTokens {
-                controller,
-                source,
-                count,
-                kind,
-                tapped,
-            } => {
-                if !self.is_live(*controller) || *count == 0 {
-                    return Err("invalid predefined token controller or count".into());
-                }
-                let entry = entry.ok_or("missing token entry prior")?;
-                let count = self.created_count(entry.0, *controller, *count)?;
-                let definition = self.copiable_definition(source)?.clone();
-                let mut objects = Vec::new();
-                for _ in 0..count {
-                    let card = self.next_token_card()?;
-                    let identity = TokenIdentity {
-                        source: *source,
-                        spec: TokenTemplate::Predefined { kind: *kind },
-                        definition: predefined_token_templates::definition(
-                            &definition,
-                            card,
-                            *kind,
-                        ),
-                    };
-                    objects.push(self.enter_token(entry, card, *controller, identity, *tapped)?);
-                }
-                Ok(EventFacts {
-                    creation: Some(TokenCreation {
-                        objects,
-                        controller: *controller,
-                        predefined: Some(*kind),
-                        original: None,
-                        token: None,
-                        attacking: vec![],
-                    }),
-                    ..Default::default()
-                })
-            }
-            ProposedEvent::CreateCreatureTokens {
-                controller,
-                source,
-                count,
-                token,
-                tapped,
-            } => {
-                if !self.is_live(*controller) || *count == 0 {
-                    return Err("invalid token creator/count".into());
-                }
-                token.validate()?;
-                let entry = entry.ok_or("missing token entry prior")?;
-                let count = self.created_count(entry.0, *controller, *count)?;
-                let source_definition = self.copiable_definition(source)?.clone();
-                let mut objects = vec![];
-                for _ in 0..count {
-                    let card = self.next_token_card()?;
-                    let identity = TokenIdentity {
-                        source: *source,
-                        spec: TokenTemplate::Created(token.as_ref().clone()),
-                        definition: token_definition(&source_definition, card, token),
-                    };
-                    objects.push(self.enter_token(entry, card, *controller, identity, *tapped)?);
-                }
-                Ok(EventFacts {
-                    creation: Some(TokenCreation {
-                        objects,
-                        controller: *controller,
-                        token: Some(token.clone()),
-                        original: None,
-                        predefined: None,
-                        attacking: vec![],
-                    }),
-                    ..Default::default()
-                })
-            }
-            ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseSpellCopy { object } => {
-                if self.cessation(self.current(*object)?).as_ref() != Some(event) {
-                    return Err("invalid token cessation".into());
-                }
-                self.retain_source_lki(*object)?;
-                self.rules_mut().objects.remove(&object.card);
-                for library in self.rules_mut().libraries.values_mut() {
-                    library.retain(|c| *c != object.card);
-                }
-                Ok(EventFacts {
-                    object: Some(*object),
-                    ..Default::default()
-                })
-            }
-            _ => Err("unexpected token event".into()),
+        if self.cessation(self.current(object)?).as_ref() != Some(event) {
+            return Err("invalid token cessation".into());
         }
+        self.retain_source_lki(object)?;
+        self.rules_mut().objects.remove(&object.card);
+        for library in self.rules_mut().libraries.values_mut() {
+            library.retain(|c| *c != object.card);
+        }
+        Ok(EventFacts {
+            object: Some(object),
+            ..Default::default()
+        })
     }
     pub(crate) fn validate_tokens_state(&self) -> Result<(), String> {
         if self.allocated_capacity_count() > self.token_capacity() as usize

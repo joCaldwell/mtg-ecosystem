@@ -86,10 +86,14 @@ impl RulesTxn {
             SubjectChoiceAction::CopyToken => {
                 self.validate_pending(&pending)?;
                 let actual = self.commit(
-                    ProposedEvent::CreateTokenCopy {
+                    ProposedEvent::CreateTokens {
                         controller: request.player,
                         source: self.entry(frame.stack_id)?.source,
-                        original: pending.object()?,
+                        count: 1,
+                        spec: TokenCreationSpec::Copy {
+                            original: pending.object()?,
+                        },
+                        tapped: false,
                     },
                     cause,
                 )?;

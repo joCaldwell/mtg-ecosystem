@@ -3,6 +3,16 @@
 use crate::engine::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TokenCreationSpec {
+    Recipe {
+        token: Box<mtg_contracts::kir::TokenSpec>,
+    },
+    /// CR 707.2: read the chosen token's copiable values.
+    Copy { original: ObjectId },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProposedEvent {
     ChangeFace {
@@ -74,25 +84,13 @@ pub enum ProposedEvent {
         object: ObjectId,
     },
 
-    CreateTokenCopy {
-        controller: PlayerId,
-        source: ObjectId,
-        original: ObjectId,
-    },
-    CreatePredefinedTokens {
+    /// CR 111.1–3: one simultaneous creation under the creating player's control.
+    CreateTokens {
         controller: PlayerId,
         source: ObjectId,
         count: u32,
-        kind: mtg_contracts::PredefinedToken,
+        spec: TokenCreationSpec,
         /// CR 614.1c: the tokens enter tapped.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        tapped: bool,
-    },
-    CreateCreatureTokens {
-        controller: PlayerId,
-        source: ObjectId,
-        count: u32,
-        token: Box<mtg_contracts::CreatureToken>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tapped: bool,
     },

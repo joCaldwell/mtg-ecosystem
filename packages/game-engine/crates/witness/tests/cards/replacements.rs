@@ -750,11 +750,15 @@ fn an_oversized_replaced_creation_allocates_nothing() {
     g.commit_batch(
         BatchCause::Fixture,
         EventGroup::Occurrence {
-            proposed: ProposedEvent::CreatePredefinedTokens {
+            proposed: ProposedEvent::CreateTokens {
                 controller: PlayerId(1),
                 source: Driver::object(&g, 1),
                 count: free as u32 - 3,
-                kind: mtg_contracts::PredefinedToken::Treasure,
+                spec: TokenCreationSpec::Recipe {
+                    token: Box::new(kir::TokenSpec::Predefined {
+                        kind: mtg_contracts::PredefinedToken::Treasure,
+                    }),
+                },
                 tapped: false,
             },
         },
