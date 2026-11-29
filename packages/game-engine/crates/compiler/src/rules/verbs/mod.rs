@@ -842,6 +842,13 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
     let name = s.name();
     let name = name.as_str();
     match s {
+        E::CreateDelayedTrigger(e) => {
+            reads_only(
+                s,
+                &["trigger", "effects", "occurrence", "nextOnly", "targets"],
+            )?;
+            compose::resolution_triggers::delayed(e, cx.context, cx.source_block)
+        }
         E::GainControl(e) => {
             reads_only(s, &["who", "what", "duration"])?;
             continuous::control(cx, &e.who, &e.what, e.duration.as_deref())
@@ -1043,7 +1050,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::Attach(_)
         | E::Unattach(_)
         | E::Variant37(_)
-        | E::CreateDelayedTrigger(_)
         | E::CreateReflexiveTrigger(_)
         | E::SelfReplacement(_)
         | E::OptionalGroup(_)

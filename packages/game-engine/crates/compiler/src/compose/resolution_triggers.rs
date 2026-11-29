@@ -1,4 +1,4 @@
-//! R4's one-shot delayed and reflexive ability rows (CR 400.7j, 603.7, 603.12).
+//! Resolution-created abilities (CR 400.7j, 603.7, 603.12).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use kir::{DelayedEvent, Node, Verb};
@@ -35,93 +35,86 @@ fn body(step: &Value) -> Option<&Value> {
     Some(sentence)
 }
 
-pub(super) fn is_delayed(step: &Value) -> bool {
-    step["effect"] == "create-delayed-trigger"
-}
-
-pub(super) fn delayed(
-    step: &Value,
-    parent: &mut SpellProgram,
+/// Register a one-shot ability with its own scope (CR 603.7a, 603.7e).
+pub(crate) fn delayed(
+    effect: &ast::EffectCreateDelayedTrigger,
     context: Context,
     source_block: u32,
 ) -> Result<Instruction, Failure> {
-    if !fields(
-        step,
-        &[
-            "effect",
-            "trigger",
-            "occurrence",
-            "nextOnly",
-            "effects",
-            "targets",
-        ],
-    ) || step["occurrence"] != "next"
-        || step["nextOnly"] != true
-        || !matches!(
-            step["targets"].as_str(),
-            Some("enclosing-ability" | "delayed-ability")
+    let reject = |field| {
+        unsupported(
+            "effects.steps",
+            format!("verb:create-delayed-trigger:{field}"),
         )
-    {
-        return Err(reject("delayed"));
+    };
+    if effect.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Next {
+        return Err(reject("occurrence"));
     }
-    let header = &step["trigger"];
-    let mut event =
-        if *header == json!({"trigger":"phase", "phase":"end-step", "whose":"each-player"}) {
-            DelayedEvent::NextEndStep
-        } else if *header
-            == json!({"trigger":"phase-in-turn", "phase":"upkeep", "turn":{"turn":"next"}})
+    if effect.next_only.is_none() {
+        return Err(reject("nextOnly"));
+    }
+    use ast::{PhaseName, Trigger, TriggerAnyOfInPhasePhase, TriggerVariant37Whose, TurnOwner};
+    let trigger = effect.trigger.as_ref();
+    let event = match trigger {
+        Trigger::Variant37(phase) if trigger.unread(&["phase", "whose"]).is_none() => {
+            match (phase.phase, phase.whose.as_ref()) {
+                (PhaseName::EndStep, TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer)) => {
+                    DelayedEvent::NextEndStep
+                }
+                (PhaseName::Upkeep, TriggerVariant37Whose::TurnOwner(TurnOwner::Your)) => {
+                    DelayedEvent::NextUpkeep {
+                        of: kir::PlayerExpr::you(context),
+                    }
+                }
+                _ => return Err(reject("trigger")),
+            }
+        }
+        Trigger::PhaseInTurn(phase)
+            if trigger.unread(&["phase", "turn"]).is_none()
+                && phase.phase == TriggerAnyOfInPhasePhase::Upkeep
+                && matches!(phase.turn.as_ref(), ast::TurnRef::Next(next) if next.whose.is_none()) =>
         {
             DelayedEvent::NextTurnUpkeep
-        } else if *header == json!({"trigger":"phase", "phase":"upkeep", "whose":"your"}) {
-            DelayedEvent::NextUpkeep {
-                of: kir::PlayerExpr::you(context),
-            }
-        } else {
-            return Err(reject("delayed"));
-        };
-    let sentence = body(step).ok_or_else(|| reject("delayed"))?;
-    let child = sole_step(sentence).expect("body is one step");
-    let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    if child["effect"] == "move-zone" {
-        // The resolution table proves both pronoun references name the
-        // immediately preceding exile result. Replace that one instruction
-        // with a combined move and registration to capture its actual successor.
-        let Some(Instruction::Kernel {
-            node:
-                Node::Do(Verb::Move {
-                    what:
-                        kir::SetExpr::One {
-                            object: kir::Ref::Target { slot },
-                        },
-                    to: kir::Destination::Exile,
-                }),
-            source_block: exile_block,
-        }) = parent.instructions.last()
-        else {
-            return Err(reject("delayed"));
-        };
-        if event != DelayedEvent::NextEndStep
-            || *exile_block != source_block
-            || !is_owner_return(child)
-        {
-            return Err(reject("delayed"));
         }
-        event = DelayedEvent::NextEndStepAfterExile { slot: *slot };
-        parent.instructions.pop();
-        program.instructions.push(Instruction::Kernel {
-            node: Node::Do(Verb::ReturnCapturedExile {}),
-            source_block,
-        });
-    } else {
-        lower_body(&mut program, sentence, source_block, |typed| {
-            validate_damage_sources(
-                typed,
-                DamageSourceBinding::Invocation {
-                    first_it_is_self: false,
-                },
-            )
-        })?;
+        _ => return Err(reject("trigger")),
+    };
+    let [
+        sentence @ ast::Sentence {
+            condition: None,
+            condition_kind: None,
+            condition_position: None,
+            otherwise: None,
+            bindings: None,
+            after_conditional: None,
+            steps,
+        },
+    ] = effect.effects.as_slice()
+    else {
+        return Err(reject("effects"));
+    };
+    let [child] = steps.as_slice() else {
+        return Err(reject("effects"));
+    };
+    if matches!(child, ast::Effect::MoveZone(_)) {
+        // A return needs a proved link to the exiled incarnation (CR 400.7j).
+        return Err(reject("unproved_capture"));
     }
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    let body = [decode_sentence(&crate::ingest::archived(sentence))?];
+    validate_damage_sources(
+        &body,
+        DamageSourceBinding::Invocation {
+            first_it_is_self: false,
+        },
+    )?;
+    append_spell_effects(
+        &mut program,
+        &body,
+        source_block as usize,
+        &mut BTreeMap::new(),
+        PlayerBinding::Unbound,
+        Context::Triggered,
+    )?;
     Ok(Instruction::Kernel {
         node: Node::Delayed {
             event,
