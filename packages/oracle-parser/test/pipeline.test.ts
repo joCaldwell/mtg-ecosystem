@@ -190,6 +190,8 @@ describe("reproducible acceptance reporting", () => {
     assert.deepEqual(a, b);
     assert.equal(a.corpus.sha256, sha256(corpus));
     assert.match(a.parser.sourceSha256, /^[a-f0-9]{64}$/);
+    assert.deepEqual(Object.keys(a.outcomes.one), ["name", "ok", "astSha256"]);
+    assert.equal(Object.hasOwn(a, "bindingSummary"), false);
     assert.match(a.outcomes.one.astSha256!, /^[a-f0-9]{64}$/);
     const changed = evaluateCorpus([card("one", "Vigilance")]);
     assert.notEqual(changed.outcomes.one.astSha256, a.outcomes.one.astSha256);

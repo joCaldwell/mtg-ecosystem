@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseOracleText, analyzeCardBindings } from '../src/index.ts';
+import { parseOracleText } from '../src/index.ts';
 
 const x = { amount: 'x' };
 const eot = { duration: 'end-of-turn' };
@@ -32,15 +32,12 @@ describe('ability recipient domains', () => {
       }] }] },
     ]);
   });
-  it('does not invent either an object or player antecedent for the same pronoun', () => {
+  it('preserves an ambiguous recipient pronoun in the AST', () => {
     for (const prefix of ['Untap all creatures. Tap all artifacts.', 'Target player draws a card.']) {
       const result = parse(`${prefix} They gain hexproof until end of turn.`);
       const grant = result.abilities[0];
       assert.ok(grant.kind === 'spell');
       assert.deepEqual(grant.effects.at(-1), { steps: [{ effect: 'gain-abilities', what: { recipient: 'they' }, abilities: [{ gained: 'keyword', keyword: { keyword: 'hexproof' } }], duration: eot }] });
-      const binding = analyzeCardBindings({ identity: 'recipient', source: { name: 'Recipient fixture', layout: 'normal' }, faces: [{ sourceFaceIndex: 0, result }] });
-      assert.equal(binding.fullyBound, false);
-      assert.ok(binding.references.some(ref => 'recipient' in ref.expression && ref.expression.recipient === 'they' && ref.binding === 'unresolved'));
     }
   });
   it('keeps an explicitly named player and an explicitly named creature distinct', () => {

@@ -365,8 +365,9 @@ fn source_action_uses_frozen_text_on_both_cuts_without_the_resolution_gate() {
 
         let no_resolution = changed(r5, |row| {
             let row = row.as_object_mut().unwrap();
-            row.remove("resolution").unwrap();
-            row.remove("resolutionSha256").unwrap();
+            for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
+                row.remove(key).unwrap();
+            }
         });
         assert_eq!(lower(r5_origin, &no_resolution).unwrap().spell, old.spell);
         let missing = changed(r5, |row| {
@@ -416,11 +417,12 @@ fn source_authority_decides_life_and_discard_alike_on_both_cuts() {
             after.provenance.printed_sha256.as_deref(),
             row["printedSha256"].as_str()
         );
-        // The binder's projection is never read.
+        // The retired binder's fields are never read.
         let no_resolution = changed(old, |row| {
             let row = row.as_object_mut().unwrap();
-            row.remove("resolution").unwrap();
-            row.remove("resolutionSha256").unwrap();
+            for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
+                row.remove(key).unwrap();
+            }
         });
         assert_eq!(lower(r5, &no_resolution).unwrap().spell, before.spell);
     }
@@ -582,11 +584,12 @@ fn source_authority_counts_the_cards_discarded_this_way_on_both_cuts() {
             after.provenance.printed_sha256.as_deref(),
             row["printedSha256"].as_str()
         );
-        // The binder's projection is never read.
+        // The retired binder's fields are never read.
         let no_resolution = changed(old, |row| {
             let row = row.as_object_mut().unwrap();
-            row.remove("resolution").unwrap();
-            row.remove("resolutionSha256").unwrap();
+            for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
+                row.remove(key).unwrap();
+            }
         });
         assert_eq!(lower(r5, &no_resolution).unwrap().spell, before.spell);
     }
@@ -1038,7 +1041,7 @@ fn printed_text_and_ast_must_agree_on_choices_words_and_numbers() {
 fn changed_sources_reject_instead_of_dropping_or_guessing() {
     let rejected = |raw: &str| !matches!(compile(R5, raw), CompileResult::Lowered { .. });
     // A reflexive trigger the account has no vocabulary for rejects at the
-    // shape, not at a binder verdict.
+    // shape it declined.
     assert!(matches!(
         compile(R5, SPARKTONGUE_DRAGON),
         CompileResult::Unsupported { ref path, ref reason }
@@ -1156,12 +1159,6 @@ fn timing_table_lowers_printed_sorcery_speed() {
         let text = format!("{printed} Activate only as a sorcery.");
         row["source"]["oracle_text"] = json!(text);
         row["faces"][0]["result"]["lines"][0]["text"] = json!(text);
-        // The certificate the parser emits for the added clause.
-        let spans = &mut row["resolution"]["faces"][0]["blocks"][0]["spans"]["certificate"];
-        spans["bytes"] = json!(text.len());
-        spans["segments"].as_array_mut().unwrap().push(
-            json!({"start":printed.len() + 1,"end":text.len(),"fields":["/costs","/restriction"]}),
-        );
     });
     let CompileResult::Lowered { definition } = compile(R5, &sorcery) else {
         panic!("timing row must lower")
@@ -1341,7 +1338,9 @@ fn r5_resolution_mutations_reject() {
         resolution::Resolution::proved(serde_json::from_value(resolution).unwrap())
     };
     let row: serde_json::Value = serde_json::from_str(SAGA).unwrap();
-    let resolution = read(row["resolution"].clone());
+    let (_, trace) = crate::reference_trace::traced_with_source(|| compile(R5, SAGA));
+    let account = trace.proved_account.unwrap();
+    let resolution = read(account.clone());
     let (text, ability) = (
         row["faces"][0]["result"]["lines"][1]["text"]
             .as_str()
@@ -1349,7 +1348,7 @@ fn r5_resolution_mutations_reject() {
         &row["faces"][0]["result"]["abilities"][1],
     );
     assert!(resolution.spans(1, text, ability).is_ok());
-    let mut shifted = row["resolution"].clone();
+    let mut shifted = account;
     let dash = text.find('—').unwrap();
     shifted["faces"][0]["blocks"][1]["spans"]["certificate"]["segments"][0]["end"] =
         json!(dash + 1);
@@ -1364,18 +1363,19 @@ const BAUBLE: &str =
 const GALVANIC: &str =
     include_str!("../../../../tests/fixtures/phase1-r5/compose-galvanic-blast.json");
 
-/// CR 107.3a, 602.2b: composition never reads the binder: Kessig Wolf
-/// Run's announced X compiles to the same definition with the archive's
-/// resolution absent.
+/// CR 107.3a, 602.2b: composition never reads the retired binder's fields:
+/// Kessig Wolf Run's announced X compiles to the same definition with all
+/// four of them absent.
 #[test]
-fn records_compile_without_the_binder_resolution() {
-    let without_resolution = changed(KESSIG_WOLF_RUN, |row| {
-        row.as_object_mut().unwrap().remove("resolution");
-        row.as_object_mut().unwrap().remove("resolutionSha256");
+fn records_compile_without_the_binder_fields() {
+    let without_binder = changed(KESSIG_WOLF_RUN, |row| {
+        for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
+            row.as_object_mut().unwrap().remove(key).unwrap();
+        }
     });
     let archive = accepted_manifest(R5).unwrap();
     let (mut without, with) = (
-        lower(archive, &without_resolution).unwrap(),
+        lower(archive, &without_binder).unwrap(),
         lower(archive, KESSIG_WOLF_RUN).unwrap(),
     );
     without.provenance = with.provenance.clone();
@@ -1688,15 +1688,6 @@ fn printed_choices_match_their_carriers_in_number_and_polarity() {
         first.remove("conditionPosition");
         row["faces"][0]["result"]["lines"][1]["ability"] =
             row["faces"][0]["result"]["abilities"][1].clone();
-        row["resolution"]["faces"][0]["blocks"][1]["refs"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|r| {
-                !r["path"]
-                    .as_str()
-                    .unwrap()
-                    .starts_with("/effects/0/condition")
-            });
     });
     assert_eq!(rejection(&dropped), DISAGREES);
     // "If" and "unless" cannot stand in for each other.
@@ -1719,15 +1710,6 @@ fn printed_choices_match_their_carriers_in_number_and_polarity() {
         effects[0]["conditionKind"] = kind;
         row["faces"][0]["result"]["lines"][0]["ability"] =
             row["faces"][0]["result"]["abilities"][0].clone();
-        for entry in row["resolution"]["faces"][0]["blocks"][0]["refs"]
-            .as_array_mut()
-            .unwrap()
-        {
-            let path = entry["path"].as_str().unwrap().to_owned();
-            if let Some(rest) = path.strip_prefix("/effects/1/condition") {
-                entry["path"] = json!(format!("/effects/0/condition{rest}"));
-            }
-        }
     });
     assert_eq!(rejection(&moved), DISAGREES);
     // "If you do" cannot lower as "if you don't" (CR 118.12).
@@ -1749,10 +1731,6 @@ fn printed_choices_match_their_carriers_in_number_and_polarity() {
             .unwrap()
             .remove("condition");
         row["faces"][0]["result"]["lines"][0]["ability"] = ability.clone();
-        row["resolution"]["faces"][0]["blocks"][0]["refs"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|r| !r["path"].as_str().unwrap().starts_with("/effect/condition"));
     });
     assert_eq!(rejection(&unconditional), DISAGREES);
 }
@@ -1991,10 +1969,6 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
                 .as_array_mut()
                 .unwrap()
                 .truncate(3);
-            let bytes = line.len();
-            let cert = &mut row["resolution"]["faces"][0]["blocks"][0]["spans"]["certificate"];
-            cert["bytes"] = json!(bytes);
-            cert["segments"][0]["end"] = json!(bytes);
         })
     };
     for line in [
@@ -2052,10 +2026,6 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
             row["source"]["keywords"] = json!(["Prowess", "Protection"]);
             row["faces"][0]["result"]["lines"][0]["text"] = json!(line);
             row["faces"][0]["result"]["abilities"][0]["keywords"] = kws;
-            let bytes = line.len();
-            let cert = &mut row["resolution"]["faces"][0]["blocks"][0]["spans"]["certificate"];
-            cert["bytes"] = json!(bytes);
-            cert["segments"][0]["end"] = json!(bytes);
         });
         let protection_lowered = lowers(&protection_intact).unwrap();
         assert_eq!(
@@ -2113,10 +2083,6 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
             row["source"]["keywords"] = json!(["Prowess", "Protection"]);
             row["faces"][0]["result"]["lines"][0]["text"] = json!(line);
             row["faces"][0]["result"]["abilities"][0]["keywords"] = kws;
-            let bytes = line.len();
-            let cert = &mut row["resolution"]["faces"][0]["blocks"][0]["spans"]["certificate"];
-            cert["bytes"] = json!(bytes);
-            cert["segments"][0]["end"] = json!(bytes);
         });
         let all_colors_lowered = lowers(&all_colors_intact).unwrap();
         assert_eq!(
@@ -2180,10 +2146,6 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
             row["source"]["keywords"] = source_keywords.clone();
             row["faces"][0]["result"]["lines"][0]["text"] = json!(line);
             row["faces"][0]["result"]["abilities"][0]["keywords"] = kws.clone();
-            let bytes = line.len();
-            let cert = &mut row["resolution"]["faces"][0]["blocks"][0]["spans"]["certificate"];
-            cert["bytes"] = json!(bytes);
-            cert["segments"][0]["end"] = json!(bytes);
         });
         let failure = lowers(&corrupted).unwrap_err();
         // Every instance here is one the printed-keyword account claims, so
@@ -2252,10 +2214,6 @@ fn triggered_keywords_lower_their_defining_triggers_or_reject() {
                 .to_owned();
             row["source"]["oracle_text"] = json!(format!("{line}\n{rest}"));
             row["faces"][0]["result"]["lines"][0]["text"] = json!(line);
-            let bytes = line.len();
-            let cert = &mut row["resolution"]["faces"][0]["blocks"][0]["spans"]["certificate"];
-            cert["bytes"] = json!(bytes);
-            cert["segments"][0]["end"] = json!(bytes);
         });
         let failure = lowers(&corrupted).unwrap_err();
         assert_eq!(
@@ -2374,7 +2332,7 @@ fn combat_keywords_lower_their_defining_triggers() {
 /// ability it names no source and is a located rejection, not a silent
 /// exclusion.
 #[test]
-fn source_exclusion_requires_the_archive_source_referent() {
+fn source_exclusion_requires_the_source_referent() {
     const KAVU_MAULER: &str = include_str!(
         "../../../../tests/fixtures/phase1-r5/6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2.json"
     );
@@ -2386,8 +2344,7 @@ fn source_exclusion_requires_the_archive_source_referent() {
         let (definition, trace) =
             crate::reference_trace::traced_with_source(|| lower(archive, raw));
         definition.unwrap();
-        let archived: serde_json::Value = serde_json::from_str(raw).unwrap();
-        assert_eq!(trace.proved_account.unwrap(), archived["resolution"]);
+        assert_eq!(trace.proved_account.unwrap()["faces"], pinned_account(raw));
         let instant = changed(raw, |row| {
             row["source"]["type_line"] = json!("Instant");
         });
@@ -2560,9 +2517,8 @@ fn unreviewed_triggers_reject_at_their_field() {
 }
 
 /// CR 109.5, 201.5, 602.1, 603.1, 608.2c, 700.2: whole cards whose
-/// references are AST-local compile from the Rust account on both cuts with
-/// no binder read, and on R5 to the same definition with the binder's
-/// resolution absent.
+/// references are AST-local compile from the Rust account on both cuts,
+/// and on R5 to the same definition with the binder's fields absent.
 #[test]
 fn ast_local_reference_cards_compile_without_the_binder() {
     let (r5, r6) = (
@@ -2574,8 +2530,9 @@ fn ast_local_reference_cards_compile_without_the_binder() {
     let absent = |raw: &str| {
         crate::tests::changed_source(raw, |row| {
             let row = row.as_object_mut().unwrap();
-            row.remove("resolution").unwrap();
-            row.remove("resolutionSha256").unwrap();
+            for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
+                row.remove(key).unwrap();
+            }
         })
     };
     let attendant = both_cuts!("045a9d3d-c20d-427f-a77b-0bffc6f55526");
@@ -2629,8 +2586,8 @@ fn ast_local_reference_cards_compile_without_the_binder() {
 
 /// CR 702.1a, 702.2–702.21: a vanilla card and a card printing only
 /// parameterless keywords compile from the printed text on both
-/// cuts with no binder read, and on R5 to the same definition with the
-/// binder's resolution absent.
+/// cuts, and on R5 to the same definition with the binder's fields
+/// absent.
 #[test]
 fn printed_keyword_cards_compile_from_text_without_the_binder() {
     let (r5, r6) = (
@@ -2642,8 +2599,9 @@ fn printed_keyword_cards_compile_from_text_without_the_binder() {
     let absent = |raw: &str| {
         crate::tests::changed_source(raw, |row| {
             let row = row.as_object_mut().unwrap();
-            row.remove("resolution").unwrap();
-            row.remove("resolutionSha256").unwrap();
+            for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
+                row.remove(key).unwrap();
+            }
         })
     };
     let nighthawk = both_cuts!("feb244f8-bcb1-44cf-9940-2719221a7309");
@@ -2698,6 +2656,17 @@ fn printed_keyword_cards_compile_from_text_without_the_binder() {
             "printed keyword line differs from its keywords"
         )
     );
+}
+
+/// The pinned account of a frozen record's card
+/// (`tests/fixtures/proved-accounts.json`).
+fn pinned_account(raw: &str) -> serde_json::Value {
+    let accounts: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/proved-accounts.json"
+    ))
+    .unwrap();
+    let id = serde_json::from_str::<serde_json::Value>(raw).unwrap()["oracleIdentity"].clone();
+    accounts[id.as_str().unwrap()]["faces"].clone()
 }
 
 #[test]

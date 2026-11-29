@@ -5,7 +5,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseOracleText } from "../src/parser/index.ts";
 import { parseProhibitionEffect, parseStaticProhibition } from "../src/parser/prohibitions.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Card clauses checked against cached Scryfall oracle corpus SHA256
 // 5e97d5c4b94e8a080ec4615bbee6cc4528333ed921e47dd1d16990a28870ff60.
@@ -214,7 +213,7 @@ describe("damage prevention prohibitions", () => {
   });
 });
 
-describe("prohibition rejection and binding boundaries", () => {
+describe("prohibition grammar rejection", () => {
   it("rejects unsupported costs, quota scopes, negation lists, and incomplete instructions transactionally", () => {
     for (const text of [
       "Players can't activate abilities that aren't mana abilities or triggered abilities.",
@@ -236,21 +235,5 @@ describe("prohibition rejection and binding boundaries", () => {
     const cursor = new Cursor(lex("Target player can't cast spells this turn."));
     assert.equal(parseStaticProhibition(cursor), null);
     assert.equal(cursor.pos, 0);
-  });
-
-  it("does not certify unimplemented dynamic action-scope bindings", () => {
-    for (const text of [
-      "Your opponents can't cast spells from anywhere other than their hands.",
-      "Activated abilities of artifacts can't be activated.",
-      "Damage can't be prevented this turn.",
-      "Each player can't cast more than one spell each turn.",
-    ]) {
-      const result = parseOracleText(text, "Prohibition fixture", { includeSourceProvenance: true });
-      assert.ok(result.ok);
-      const binding = analyzeCardBindings({ identity: "prohibition", source: { name: "Prohibition fixture", layout: "normal" },
-        faces: [{ sourceFaceIndex: 0, result }] });
-      assert.equal(binding.fullyBound, false);
-      assert.ok(binding.diagnostics.some(diagnostic => diagnostic.code === "unsupported-scope"), text);
-    }
   });
 });

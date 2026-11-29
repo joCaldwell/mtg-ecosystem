@@ -180,7 +180,7 @@ def stage(binary, output, deck, archive):
             (records / f"{key}.json").write_bytes(raw + b"\n")
             provenance.append({"file": f"{key}.json", "oracle_id": key, "record_sha256": sha(raw),
                                "source_sha256": value["sourceSha256"], "ast_sha256": value["astSha256"],
-                               "binding_sha256": value["bindingSha256"], "archive": origin["manifest_file"],
+                               "archive": origin["manifest_file"],
                                "archive_line": number})
         (records / origin["manifest_file"]).write_bytes(header)
         rules = read(FIXTURES / "provenance.json")

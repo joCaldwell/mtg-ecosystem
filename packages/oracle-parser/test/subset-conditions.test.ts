@@ -5,7 +5,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseCondition } from "../src/parser/refs.ts";
 import { parseOracleText } from "../src/parser/index.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Actual Oracle clauses: Candlegrove Witch, Ambitious Farmhand, Might of the
 // Old Ways, Maze's End, Liliana's Contract, Field of the Dead, The Necrobloom.
@@ -83,13 +82,5 @@ describe("existence of a controlled qualifying subset", () => {
       "If there are nine or more lands with different names among lands you control, draw a card.",
       "If you control three or more creatures with different powers except this creature, draw a card.",
     ]) assert.equal(parseOracleText(text).ok, false, text);
-  });
-  it("diagnoses the new query scope independently of structural acceptance", () => {
-    const result = parseOracleText("If you control seven or more lands with different names, draw a card.", "Subset Fixture");
-    assert.ok(result.ok);
-    const graph = analyzeCardBindings({ identity: "subset-fixture", source: { name: "Subset Fixture", layout: "normal" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(graph.fullyBound, false);
-    assert.ok(graph.diagnostics.some(d => d.code === "unsupported-scope" && d.message.includes("subset existence")));
-    assert.equal(graph.nodes.some(node => node.node === "selection"), false);
   });
 });

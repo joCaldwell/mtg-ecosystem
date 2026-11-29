@@ -241,7 +241,6 @@ pub struct BulkIndexRow {
     pub source_index: u32,
     pub source_sha256: String,
     pub ast_sha256: Option<String>,
-    pub binding_sha256: Option<String>,
     pub status: BulkStatus,
     pub reason_code: Option<String>,
 }
@@ -379,7 +378,6 @@ fn validate_definition(
         || row.source_index != p.source_index
         || row.source_sha256 != p.source_sha256
         || row.ast_sha256.as_deref() != Some(p.ast_sha256.as_str())
-        || row.binding_sha256.as_deref() != Some(p.binding_sha256.as_str())
         || p.archive_manifest_sha256 != manifest.archive_manifest_sha256
         || p.parser_sha256 != manifest.parser_source_sha256
     {
@@ -419,11 +417,7 @@ pub fn validate_index(
             || !is_sha256(&row.source_sha256)
             || !is_sha256(&row.raw_row_sha256)
             || !is_sha256(&row.record_sha256)
-            || row
-                .ast_sha256
-                .iter()
-                .chain(&row.binding_sha256)
-                .any(|s| !is_sha256(s))
+            || row.ast_sha256.as_ref().is_some_and(|s| !is_sha256(s))
         {
             return Err("invalid bulk index row identity".into());
         }

@@ -4,7 +4,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseOracleText } from "../src/parser/index.ts";
 import { parsePlayerRef } from "../src/parser/refs.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 const n = (value: number) => ({ amount: "fixed", value } as const);
 function parsed(text: string, name?: string, typeLine?: string) {
@@ -39,12 +38,6 @@ describe("opponent-or-object target unions", () => {
       kind: "triggered", trigger: { trigger: "deals-damage", what: { ref: "this", noun: "creature" }, to: { ref: "filter", filter: { types: ["creature"], orOpponent: true }, count: n(1) } },
       effects: [{ steps: [{ effect: "damage", source: { ref: "this", noun: "creature" }, amount: { amount: "that-much" }, to: { to: "player", ref: { player: "you" } } }] }],
     }]);
-  });
-  it("classifies the union as an object-or-player reference domain", () => {
-    const text = "Burning Fields deals 5 damage to target opponent or planeswalker.";
-    const result = parseOracleText(text, "Burning Fields", { includeSourceProvenance: true, typeLine: "Sorcery" });
-    const graph = analyzeCardBindings({ identity: "burning-fields-fixture", source: { name: "Burning Fields", layout: "normal", type_line: "Sorcery" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(graph.nodes.filter(node => node.node === "selection" && node.selection === "target").length, 1);
   });
   it("rejects unions that are not one object class plus one player class", () => {
     fails("Burning Fields deals 5 damage to target player or opponent.");

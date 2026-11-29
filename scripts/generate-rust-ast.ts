@@ -1,6 +1,6 @@
 // Generate the compiler's archive AST and printed evidence from TypeScript.
-// The legacy AST is rooted in `ParseCardResult` (ast.ts) and `CardResolution`
-// (semantic/resolution.ts). Rust never mirrors these shapes by hand.
+// The legacy AST is rooted in `ParseCardResult` (ast.ts). Rust never mirrors
+// this shape by hand.
 //
 //   node scripts/generate-rust-ast.ts          rewrite the committed module
 //   node scripts/generate-rust-ast.ts --check  fail if it is stale (engine checks)
@@ -19,10 +19,9 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const SOURCES = ["packages/oracle-parser/src/ast.ts", "packages/oracle-parser/src/semantic/resolution.ts",
-  "packages/oracle-parser/src/semantic/spans.ts", "packages/oracle-parser/src/semantic/step-vocabulary.ts"];
+const SOURCES = ["packages/oracle-parser/src/ast.ts"];
 const OUTPUT = "packages/game-engine/crates/oracle-ast/src/generated.rs";
-const ROOTS: [string, string][] = [["packages/oracle-parser/src/ast.ts", "ParseCardResult"], ["packages/oracle-parser/src/semantic/resolution.ts", "CardResolution"]];
+const ROOTS: [string, string][] = [["packages/oracle-parser/src/ast.ts", "ParseCardResult"]];
 
 const KEYWORDS = new Set(["as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in",
   "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "static", "struct", "super", "trait", "true", "type",

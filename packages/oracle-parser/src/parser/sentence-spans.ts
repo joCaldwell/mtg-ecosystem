@@ -2,7 +2,6 @@
 // of an earlier sentence a folded clause completed). The sentence loop calls
 // `step` before each clause and `finish` once it accepts its sentences; only
 // tokens with source provenance are recorded, so ordinary parsing pays nothing.
-// The archive's span certificate is built from these records (semantic/spans.ts).
 import type { Token } from "../lexer.ts";
 import type { Sentence } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";

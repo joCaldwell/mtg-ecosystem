@@ -94,8 +94,6 @@ pub struct FixtureRecord {
     pub record_sha256: String,
     pub source_sha256: String,
     pub ast_sha256: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binding_sha256: Option<String>,
     pub archive: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_line: Option<usize>,
@@ -171,7 +169,7 @@ fn fixture_registry(
     if let Some(new) = proposed.get(embedded.len())
         && proposed.len() == embedded.len() + 1
         && proposed.starts_with(embedded)
-        && new.cut == ArchiveCut::R6
+        && new.cut.is_schema5()
         && !new.pending
         && !new.candidate
     {
@@ -275,10 +273,6 @@ fn build_with(
             || definition.provenance.source_sha256 != row.source_sha256
             || Some(definition.provenance.ast_sha256.as_str()) != row.ast_sha256.as_deref()
             || definition.provenance.archive_manifest_sha256 != archive.manifest_sha256
-            || row
-                .binding_sha256
-                .as_deref()
-                .is_some_and(|expected| definition.provenance.binding_sha256 != expected)
         {
             return Err(format!("{file}: provenance identity mismatch").into());
         }
@@ -431,7 +425,7 @@ fn verify_archive_with(
         }
         number = number.checked_add(1).ok_or("archive line count overflow")?;
         hash.update(&line);
-        if accepted.cut == ArchiveCut::R6 {
+        if accepted.cut.is_schema5() {
             let raw = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
             evidence.record(
                 raw.strip_suffix('\n').ok_or("R6 row is missing LF")?,
@@ -458,10 +452,6 @@ fn verify_archive_with(
                 || record["oracleIdentity"] != row.oracle_id
                 || record["sourceSha256"] != row.source_sha256
                 || record["astSha256"].as_str() != row.ast_sha256.as_deref()
-                || row
-                    .binding_sha256
-                    .as_deref()
-                    .is_some_and(|expected| record["bindingSha256"].as_str() != Some(expected))
             {
                 return Err(format!("{}: provenance identity/hash mismatch", row.file));
             }
@@ -571,7 +561,7 @@ fn extract_verified(
         }
         number += 1;
         hash.update(&line);
-        if accepted.cut == ArchiveCut::R6 {
+        if accepted.cut.is_schema5() {
             let raw = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
             evidence.record(
                 raw.strip_suffix('\n').ok_or("R6 row is missing LF")?,
@@ -613,12 +603,16 @@ fn extract_verified(
             ));
         }
     }
-    let fixture_directory = if accepted.cut == ArchiveCut::R6 {
-        let first = registry.iter().find(|a| a.cut == ArchiveCut::R6);
+    let fixture_directory = if accepted.cut.is_schema5() {
+        let base = match accepted.cut {
+            ArchiveCut::R6 => "phase1-r6",
+            _ => "phase1-r7",
+        };
+        let first = registry.iter().find(|a| a.cut == accepted.cut);
         if first == Some(accepted) {
-            "phase1-r6".to_string()
+            base.to_string()
         } else {
-            format!("phase1-r6/{}", accepted.manifest_sha256)
+            format!("{base}/{}", accepted.manifest_sha256)
         }
     } else {
         String::new()
@@ -626,7 +620,7 @@ fn extract_verified(
     let mut outputs = vec![];
     let mut report = vec![];
     for (id, (line_number, name, raw)) in selected {
-        let file = if accepted.cut == ArchiveCut::R6 {
+        let file = if accepted.cut.is_schema5() {
             format!("{fixture_directory}/{id}.json")
         } else {
             format!("{id}.json")
@@ -650,26 +644,14 @@ fn extract_verified(
             oracle_identity: String,
             source_sha256: String,
             source: Box<serde_json::value::RawValue>,
-            binding_sha256: Option<String>,
-            binding: Option<Box<serde_json::value::RawValue>>,
             ast_sha256: Option<String>,
         }
         let record: ExtractRecord = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
-        // Excluded archive records retain only their source and exclusion
-        // reason; binding exists only for in-scope records (oracle_parser.md#ast-archive).
-        let binding_valid = match (&record.binding, &record.binding_sha256) {
-            (Some(binding), Some(hash)) => sha256(binding.get().as_bytes()) == *hash,
-            (None, None) => true,
-            _ => false,
-        };
         if record.oracle_identity != id
             || record.record_type != "card"
             || sha256(record.source.get().as_bytes()) != record.source_sha256
-            || !binding_valid
         {
-            return Err(format!(
-                "{id}: invalid record identity or source/binding hashes"
-            ));
+            return Err(format!("{id}: invalid record identity or source hash"));
         }
         let ast_sha256 = record.ast_sha256;
         if let Some(expected_ast) = &ast_sha256 {
@@ -723,7 +705,6 @@ fn extract_verified(
             ),
             source_sha256: record.source_sha256,
             ast_sha256,
-            binding_sha256: None,
             archive: accepted.manifest_file.clone(),
             archive_line: Some(line_number),
         });
@@ -733,7 +714,7 @@ fn extract_verified(
         outputs.push((dir.join(file), raw));
     }
     // All selectors, identities, hashes and collisions are checked before writes.
-    if accepted.cut == ArchiveCut::R6 {
+    if accepted.cut.is_schema5() {
         fs::create_dir_all(dir.join(fixture_directory)).map_err(|e| e.to_string())?;
     }
     for (path, bytes) in outputs {
@@ -945,7 +926,6 @@ mod guard_tests {
             "missing",
             "record",
             "identity",
-            "binding",
             "archive",
             "header",
             "version",
@@ -983,9 +963,6 @@ mod guard_tests {
                         if change == "identity" {
                             row["oracle_id"] = "wrong".into();
                         }
-                        if change == "binding" {
-                            row["binding_sha256"] = "0".repeat(64).into();
-                        }
                         if change == "archive" {
                             row["archive"] = "unknown.json".into();
                         }
@@ -1008,10 +985,6 @@ mod guard_tests {
                 let (_, catalog) = result.expect("pinned R5 rows build unchanged");
                 assert_eq!(catalog.definitions.len(), 2);
                 continue;
-            }
-            if change == "binding" {
-                assert!(matches!(&result, Err(CatalogError::InvalidData { reason })
-                    if reason.contains("provenance identity mismatch")));
             }
             assert!(result.is_err(), "{change}");
         }
@@ -1174,13 +1147,20 @@ mod guard_tests {
         ));
     }
     #[test]
-    fn excluded_records_need_no_binding_or_faces_and_remain_nonexecutable() {
+    fn excluded_records_need_no_faces_and_remain_nonexecutable() {
         // Preserve raw source spelling while modeling the documented excluded
         // envelope. The private stream boundary uses its own synthetic file pin.
         let mut record: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
             serde_json::from_str(&embedded_file(Path::new("phase1-r5/island.json")).unwrap())
                 .unwrap();
-        for key in ["binding", "bindingSha256", "astSha256", "faces"] {
+        for key in [
+            "binding",
+            "bindingSha256",
+            "resolution",
+            "resolutionSha256",
+            "astSha256",
+            "faces",
+        ] {
             record.remove(key);
         }
         record.insert(

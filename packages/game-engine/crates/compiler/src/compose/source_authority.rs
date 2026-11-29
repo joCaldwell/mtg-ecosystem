@@ -55,7 +55,7 @@ pub(super) fn select(
 ) -> Result<Option<Claim>, Failure> {
     // The registered families each cover a single-face, single-line instant
     // or sorcery, read from an archive cut whose evidence contract they know.
-    let (ArchiveCut::R5 | ArchiveCut::R6) = archive.cut else {
+    let (ArchiveCut::R5 | ArchiveCut::R6 | ArchiveCut::R7) = archive.cut else {
         return Ok(None);
     };
     let [(source, face)] = card.faces.as_slice() else {

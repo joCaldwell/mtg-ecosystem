@@ -3044,7 +3044,6 @@ export interface SourceProvenance {
   abilities_json: string;
   archive_manifest_sha256: string;
   ast_sha256: string;
-  binding_sha256: string;
   parser_sha256: string;
   /**
    * Verified printed evidence hash when it governed semantic resolution.

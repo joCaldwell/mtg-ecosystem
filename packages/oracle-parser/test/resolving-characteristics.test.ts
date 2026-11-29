@@ -6,7 +6,6 @@ import { parseResolvingCharacteristics } from '../src/parser/resolving-character
 import { parseGainedAbilities } from '../src/parser/effects.ts';
 import { Cursor } from '../src/parser/cursor.ts';
 import { lex } from '../src/lexer.ts';
-import { analyzeCardBindings } from '../src/semantic/bindings.ts';
 
 // Pinned Oracle clauses: the animation changes are one continuous effect,
 // not independent selections or copiable definitions. CR205.1a/b,611.2c/d,
@@ -112,28 +111,5 @@ describe('resolving characteristic changes preserve layers, choices, and snapsho
     const c = new Cursor(lex('target land becomes a 2/2 creature with nonsense'));
     assert.equal(parseResolvingCharacteristics(c, undefined, parseGainedAbilities), null);
     assert.equal(c.pos, 0);
-  });
-  it('binds a characteristic change and leaves its layers to the engine', () => {
-    const result = parse('Target land becomes a 3/3 creature with haste until end of turn.');
-    const binding = analyzeCardBindings({ identity: 'resolving-characteristics-fixture', source: { name: 'Fixture', layout: 'normal', type_line: 'Instant' }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(binding.fullyBound, false);
-    assert.equal(binding.referencesBound, true, JSON.stringify(binding.diagnostics));
-    assert.ok(binding.engineFeatures.some(need => need.feature === 'characteristic-layers'));
-    assert.ok(binding.references.some(r => 'ref' in r.expression && r.expression.ref === 'target' && r.binding === 'bound'));
-  });
-  it('keeps existing object effects outside the new snapshot barrier', () => {
-    for (const text of [
-      'Destroy target creature.',
-      'Counter target spell.',
-      'Target creature gets +1/+1 until end of turn. Tap it.',
-      'Target creature gains flying until end of turn. Tap it.',
-    ]) {
-      const result = parse(text);
-      const binding = analyzeCardBindings({ identity: 'existing-effect-fixture', source: { name: 'Fixture', layout: 'normal', type_line: 'Instant' }, faces: [{ sourceFaceIndex: 0, result }] });
-      // A granted keyword binds in the recipient's scope; the target remains the later tap's antecedent.
-      assert.equal(binding.fullyBound, true, text + ': ' + JSON.stringify(binding.diagnostics));
-      assert.ok(!binding.diagnostics.some(d => /affected-object snapshot/.test(d.message)), text);
-      assert.ok(binding.references.every(r => r.binding === 'bound'), text);
-    }
   });
 });

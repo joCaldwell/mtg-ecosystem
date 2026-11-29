@@ -1,10 +1,9 @@
-//! Sweep-time transition differential for Rust reference selections.
+//! A record of the reference selections Rust made while lowering one card.
 //!
-//! The Rust antecedent rule is the only source of meaning. While Stage 1
-//! still reads the unchanged R5 archive, the sweep compares each antecedent
-//! the rule chose with the frozen TypeScript resolution and fails on any
-//! unexplained disagreement. Recording is off unless [`traced`] enables it
-//! on the current thread, and never changes lowering.
+//! The Rust antecedent rule and the proved account are the only source of
+//! meaning; witnesses read this record to name what they chose. Recording is
+//! off unless [`traced`] enables it on the current thread, and never changes
+//! lowering.
 use mtg_contracts::TargetDomain;
 use serde::Serialize;
 use std::cell::RefCell;
@@ -119,8 +118,8 @@ pub(crate) enum Cardinality {
 pub(crate) struct Trace {
     pub bound: Vec<Bound>,
     pub source: Vec<SourceChoice>,
-    /// The account Rust proved in place of the binder's resolution, for the
-    /// sweep to compare with the frozen binder answer.
+    /// The account Rust proved from the printed card, for witnesses that
+    /// pin it.
     pub proved_account: Option<serde_json::Value>,
 }
 

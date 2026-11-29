@@ -359,7 +359,6 @@ fn foundations_artifact() -> BulkArtifact {
                 source_index: p.source_index,
                 source_sha256: p.source_sha256.clone(),
                 ast_sha256: Some(p.ast_sha256.clone()),
-                binding_sha256: Some(p.binding_sha256.clone()),
                 status: BulkStatus::LoweredValidated,
                 reason_code: None,
             }

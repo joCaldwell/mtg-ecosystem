@@ -5,7 +5,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseOracleText } from "../src/parser/index.ts";
 import { parseProtectionAttachmentException } from "../src/parser/protection.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Cached Oracle text: Blue Ward, Spectra Ward, Tattoo Ward, Floating Shield,
 // Benevolent Blessing. CR 702.16n/p exempt only the specified protection
@@ -76,13 +75,5 @@ describe("instance-local protection attachment exceptions", () => {
     assert.equal(parseProtectionAttachmentException(cursor, creature, input), null);
     assert.equal(cursor.pos, 0);
     assert.equal(JSON.stringify(input), snapshot);
-  });
-  it("leaves grant-source and snapshot relations explicitly unbound", () => {
-    const text = "Enchanted creature has protection from blue. This effect doesn't remove Auras and Equipment you control that are already attached to it.";
-    const result = parseOracleText(text, "Test Aura", { includeSourceProvenance: true });
-    assert.ok(result.ok);
-    const analysis = analyzeCardBindings({ identity: "test-aura", source: { name: "Test Aura", layout: "normal" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(analysis.fullyBound, false);
-    assert.ok(analysis.diagnostics.some(diagnostic => diagnostic.code === "unsupported-scope"));
   });
 });

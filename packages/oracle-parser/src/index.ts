@@ -11,4 +11,3 @@ export type { ByteRange, Edit, PrintedCard, PrintedFace } from "./printed/schema
 export { lex, LexError, type Token } from "./lexer.ts";
 export { buildCardNameCatalog, CardNameCatalog, type CardNameSource, type CatalogNameKind, type CatalogNameSource, type CatalogNameMatch } from "./card-names.ts";
 export * from "./ast.ts";
-export * from "./semantic/index.ts";
