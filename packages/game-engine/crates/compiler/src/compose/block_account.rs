@@ -140,7 +140,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<Vec<Val
         .enumerate()
     {
         let steps = steps(whole);
-        let pruned = without_closed_riders(whole, value);
+        let pruned = without_closed_riders(whole, typed);
         let ability = pruned.as_ref().unwrap_or(whole);
         if let Some(field) = unadmitted(ability, None) {
             return Ok(Err(Decline(format!("vocabulary:{field}"))));
@@ -185,8 +185,8 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<Vec<Val
 /// reads whole, as one of its exact forms ("that spell can't be
 /// countered"), without its references; the account reads the rest of the
 /// block. The rider's steps stay in the block's step map.
-fn without_closed_riders(ability: &Node, value: &Value) -> Option<Node> {
-    crate::resolution::closed_rider(value)?;
+fn without_closed_riders(ability: &Node, typed: &ast::Ability) -> Option<Node> {
+    crate::resolution::closed_rider(typed)?;
     let mut pruned = ability.clone();
     let Node::Obj(fields) = &mut pruned else {
         return None;
