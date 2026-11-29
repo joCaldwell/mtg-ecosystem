@@ -196,9 +196,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   };
   const impls = names.filter(name => reachable.has(name)).map(name => {
     if (counterSpecs.has(name)) {
-      // The two power/toughness counter names (CR 122.1a) each print a one.
-      // An arbitrary name containing digits cannot supply an integer.
-      return emit(name, '        if matches!(self.r#type.as_str(), "+1/+1" | "-1/-1") {\n            at(path, "type", |path| walk.number(path, 1));\n        }');
+      return emit(name, '        visit_counter_numbers(&self.r#type, path, walk);');
     }
     const numeric = numericEnums.get(name);
     if (numeric) {
@@ -367,6 +365,21 @@ fn at(path: &mut String, segment: impl Display, f: impl FnOnce(&mut String)) {
     write!(path, "/{segment}").expect("writing to String");
     f(path);
     path.truncate(end);
+}
+
+// A power/toughness counter's two signed components (CR 122.1a) are
+// numeric spellings. Lowering still decides which counter kinds it admits.
+fn visit_counter_numbers(kind: &str, path: &mut String, walk: &mut Walk<'_, '_>) {
+    if let Some((power, toughness)) = kind.split_once('/')
+        && power.starts_with(['+', '-'])
+        && toughness.starts_with(['+', '-'])
+        && let (Ok(power), Ok(toughness)) = (power.parse::<i64>(), toughness.parse::<i64>())
+    {
+        at(path, "type", |path| {
+            walk.number(path, power);
+            walk.number(path, toughness);
+        });
+    }
 }
 
 impl<T: Visit> Visit for Box<T> {

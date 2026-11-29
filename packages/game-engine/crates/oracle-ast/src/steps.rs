@@ -296,6 +296,21 @@ fn at(path: &mut String, segment: impl Display, f: impl FnOnce(&mut String)) {
     path.truncate(end);
 }
 
+// A power/toughness counter's two signed components (CR 122.1a) are
+// numeric spellings. Lowering still decides which counter kinds it admits.
+fn visit_counter_numbers(kind: &str, path: &mut String, walk: &mut Walk<'_, '_>) {
+    if let Some((power, toughness)) = kind.split_once('/')
+        && power.starts_with(['+', '-'])
+        && toughness.starts_with(['+', '-'])
+        && let (Ok(power), Ok(toughness)) = (power.parse::<i64>(), toughness.parse::<i64>())
+    {
+        at(path, "type", |path| {
+            walk.number(path, power);
+            walk.number(path, toughness);
+        });
+    }
+}
+
 impl<T: Visit> Visit for Box<T> {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         (**self).visit(path, walk);
@@ -516,9 +531,7 @@ impl Visit for PropertyConstraint {
 impl Visit for ObjectFilterCounterConstraintsItemCounterCounterSpec {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.printed.is_none() { return; }
-        if matches!(self.r#type.as_str(), "+1/+1" | "-1/-1") {
-            at(path, "type", |path| walk.number(path, 1));
-        }
+        visit_counter_numbers(&self.r#type, path, walk);
     }
 }
 
@@ -1369,9 +1382,7 @@ impl Visit for AmountDamageHistoryTotal {
 impl Visit for CounterSpec {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.printed.is_none() { return; }
-        if matches!(self.r#type.as_str(), "+1/+1" | "-1/-1") {
-            at(path, "type", |path| walk.number(path, 1));
-        }
+        visit_counter_numbers(&self.r#type, path, walk);
     }
 }
 
@@ -6160,9 +6171,7 @@ impl Visit for EffectRemoveCounters {
 impl Visit for EffectDoubleCountersCounterCounterSpec {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.printed.is_none() { return; }
-        if matches!(self.r#type.as_str(), "+1/+1" | "-1/-1") {
-            at(path, "type", |path| walk.number(path, 1));
-        }
+        visit_counter_numbers(&self.r#type, path, walk);
     }
 }
 

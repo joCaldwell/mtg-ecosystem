@@ -505,6 +505,21 @@ mod tests {
     }
 
     #[test]
+    fn a_signed_counter_name_supplies_its_printed_components() {
+        let block = |kind| {
+            ability(json!({
+                "kind":"spell",
+                "effects":[{"steps":[{"effect":"put-counters",
+                    "on":{"ref":"each","filter":{"types":["creature"]}},
+                    "count":{"amount":"fixed","value":1},"counter":{"type":kind}}]}]
+            }))
+        };
+        let line = "Put a +0/+1 counter on each creature.";
+        assert!(numbers_printed(line, &block("+0/+1"), &[]).is_ok());
+        assert!(numbers_printed(line, &block("counter0"), &[]).is_err());
+    }
+
+    #[test]
     fn evaluated_causative_choice_uses_its_own_certified_sentence() {
         let ast::Ability::Spell(mut spell) = ability(json!({"kind":"spell","effects":[
             {"steps":[{"effect":"lose-life","who":{"player":"target-player"},
