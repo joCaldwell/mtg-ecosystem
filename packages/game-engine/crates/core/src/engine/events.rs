@@ -553,14 +553,12 @@ fn access(event: &ProposedEvent, game: &RulesTxn) -> (BTreeSet<FactKey>, BTreeSe
             (read, write)
         }
 
-        ProposedEvent::CreateTokenCopy { original, .. } => (
-            BTreeSet::from([FactKey::TokenAllocation, FactKey::Object(original.card)]),
-            BTreeSet::from([FactKey::TokenAllocation]),
-        ),
-        ProposedEvent::CreateCreatureTokens { .. }
-        | ProposedEvent::CreatePredefinedTokens { .. } => {
-            let keys = BTreeSet::from([FactKey::TokenAllocation]);
-            (keys.clone(), keys)
+        ProposedEvent::CreateTokens { spec, .. } => {
+            let mut reads = BTreeSet::from([FactKey::TokenAllocation]);
+            if let TokenCreationSpec::Copy { original } = spec {
+                reads.insert(FactKey::Object(original.card));
+            }
+            (reads, BTreeSet::from([FactKey::TokenAllocation]))
         }
         ProposedEvent::GivePlayerCounters { player, .. } => {
             let keys = BTreeSet::from([FactKey::PlayerCounters(*player)]);
@@ -853,9 +851,7 @@ fn collect<'a>(
                             | ProposedEvent::CleanupEffects
                             | ProposedEvent::ReversePermanentMana { .. }
                             | ProposedEvent::CounterStackObject { .. }
-                            | ProposedEvent::CreateTokenCopy { .. }
-                            | ProposedEvent::CreateCreatureTokens { .. }
-                            | ProposedEvent::CreatePredefinedTokens { .. }
+                            | ProposedEvent::CreateTokens { .. }
                             | ProposedEvent::ClearDamage { .. }
                             | ProposedEvent::TurnTransition { .. }
                             | ProposedEvent::DeclareAttackers { .. }
@@ -1063,19 +1059,15 @@ impl RulesTxn {
                     players.insert(*player);
                     objects.extend(looked.iter().copied());
                 }
-                ProposedEvent::CreateTokenCopy {
-                    controller,
-                    original,
-                    ..
+                ProposedEvent::CreateTokens {
+                    controller, spec, ..
                 } => {
                     players.insert(*controller);
-                    objects.insert(*original);
-                }
-                ProposedEvent::CreateCreatureTokens { controller, .. }
-                | ProposedEvent::CreatePredefinedTokens { controller, .. } => {
-                    // CR608.2m: the invocation owns its fixed token definition.
-                    // It reads no current source incarnation after departure.
-                    players.insert(*controller);
+                    // CR 608.2m, 707.2: a copy reads the original's incarnation.
+                    // A recipe belongs to the invocation even after its source leaves.
+                    if let TokenCreationSpec::Copy { original } = spec {
+                        objects.insert(*original);
+                    }
                 }
                 ProposedEvent::GivePlayerCounters { player, .. } => {
                     players.insert(*player);
@@ -1632,18 +1624,27 @@ impl RulesTxn {
                 }
             }
         }
-        if events
-            .iter()
-            .any(|e| matches!(e, ProposedEvent::CreateTokenCopy { .. }))
-        {
+        if events.iter().any(|e| {
+            matches!(
+                e,
+                ProposedEvent::CreateTokens {
+                    spec: TokenCreationSpec::Copy { .. },
+                    ..
+                }
+            )
+        }) {
             let (
                 Frame::ResolutionChoice {
                     frame,
                     choice: ResolutionChoice::Subjects {},
                 },
                 [
-                    ProposedEvent::CreateTokenCopy {
-                        controller, source, ..
+                    ProposedEvent::CreateTokens {
+                        controller,
+                        source,
+                        count: 1,
+                        spec: TokenCreationSpec::Copy { .. },
+                        tapped: false,
                     },
                 ],
             ) = (&self.state.rules.frame, events.as_slice())
@@ -2696,12 +2697,18 @@ impl RulesTxn {
                 }
                 EventFacts::default()
             }
-            event @ (ProposedEvent::CreateTokenCopy { .. }
-            | ProposedEvent::CreateCreatureTokens { .. }
-            | ProposedEvent::CreatePredefinedTokens { .. }
-            | ProposedEvent::CeaseToken { .. }
-            | ProposedEvent::CeaseSpellCopy { .. }) => {
-                self.apply_token_event(event, entry_state)?
+            ProposedEvent::CreateTokens {
+                controller,
+                source,
+                count,
+                spec,
+                tapped,
+            } => {
+                self.apply_token_creation(*controller, *source, *count, spec, *tapped, entry_state)?
+            }
+            event @ (ProposedEvent::CeaseToken { object }
+            | ProposedEvent::CeaseSpellCopy { object }) => {
+                self.apply_token_cessation(*object, event)?
             }
             ProposedEvent::Setup { action } => EventFacts {
                 setup: Some(self.apply_setup_action(action)?),

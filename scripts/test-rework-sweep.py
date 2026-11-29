@@ -245,7 +245,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
                                             'split_destruction_route',
-                                            'dead_status_proposal_sites',
+                                            'dead_status_proposal_sites', 'split_token_creation_route',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions', 'binder_fields',
@@ -594,6 +594,18 @@ class SweepTests(unittest.TestCase):
         ]})
         events.write_text('fn apply() { phase_in_for_next_untap(); }\n')
         self.assertEqual(guardrails(self.out)['dead_status_proposal_sites'], {'count': 0, 'sites': []})
+
+    def test_split_token_creation_route_counts_recipe_and_copy_proposals(self):
+        self.write_guardrail_sources(self.out)
+        tokens = self.out / 'core/src/engine/tokens.rs'
+        tokens.write_text('enum LocalProposal { CreateCreatureTokens {}, CreatePredefinedTokens {}, CreateTokenCopy {} }\n'
+                          'fn create() { ProposedEvent::CreatePredefinedTokens {}; }\n'
+                          '// ProposedEvent::CreateTokenCopy {}\n')
+        self.assertEqual(guardrails(self.out)['split_token_creation_route'], {'count': 2, 'sites': [
+            'core/src/engine/tokens.rs:1', 'core/src/engine/tokens.rs:2',
+        ]})
+        tokens.write_text('enum LocalProposal { CreateTokens {} }\n')
+        self.assertEqual(guardrails(self.out)['split_token_creation_route'], {'count': 0, 'sites': []})
 
     def test_dead_instruction_contracts_count_operands_and_known_recognizers(self):
         self.write_guardrail_sources(self.out)

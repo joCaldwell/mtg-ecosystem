@@ -241,11 +241,15 @@ fn simultaneous_prevalidation_preserves_typed_fault_and_rolls_back_everything_el
             let capacity = game.token_capacity();
             let requested = capacity + 1;
             let group = EventGroup::Simultaneous {
-                occurrences: vec![ProposedEvent::CreatePredefinedTokens {
+                occurrences: vec![ProposedEvent::CreateTokens {
                     source,
                     controller: PlayerId(2),
                     count: requested,
-                    kind: PredefinedToken::Treasure,
+                    spec: TokenCreationSpec::Recipe {
+                        token: Box::new(mtg_contracts::kir::TokenSpec::Predefined {
+                            kind: PredefinedToken::Treasure,
+                        }),
+                    },
                     tapped: false,
                 }],
             };
