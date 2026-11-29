@@ -510,6 +510,38 @@ def compiler_raw_restriction_sites(sources, strings):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_raw_trigger_sites(sources, strings):
+    """Inventory the trigger lowerer's raw-shape readers.
+
+    In `events.rs`, one site is a raw field access by string key, a `json!`
+    shape, or a re-encoded typed node (`archived(`); the archived comparison
+    adapter in `control.rs` and each caller of it are one site each. The
+    typed decode boundary (`decode`) and tests are outside.
+    """
+    access = re.compile(r'(?:[\w)\]]\[|\.(?:get|get_mut|remove|contains_key|insert)\()\s*$')
+    shapes = re.compile(r'\bjson!\s*\(|\barchived\s*\(')
+    path = 'compiler/src/compose/events.rs'
+    code = sources.get(path, '')
+    end = re.search(r'#\[cfg\(test\)\]', code)
+    production = code[:end.start()] if end else code
+    line = lambda name, source, offset: f'{name}:{source.count(chr(10), 0, offset) + 1}'
+    sites = [line(path, code, offset) for offset, _ in strings.get(path, ())
+             if offset < len(production) and access.search(code[max(0, offset - 60):offset])]
+    sites.extend(line(path, code, match.start()) for match in shapes.finditer(production))
+    control = 'compiler/src/compose/control.rs'
+    adapter = sources.get(control, '')
+    sites.extend(line(control, adapter, match.start())
+                 for match in re.finditer(r'\bfn\s+comparison\s*\(\s*\w+\s*:\s*&(?:serde_json::)?Value\b', adapter))
+    for name, source in sources.items():
+        if not name.startswith('compiler/src/') or re.search(r'(?:^|[/_])tests(?:\.rs$|/)', name):
+            continue
+        tests = re.search(r'#\[cfg\(test\)\]', source)
+        source = source[:tests.start()] if tests else source
+        sites.extend(line(name, source, match.start())
+                     for match in re.finditer(r'\bcontrol::comparison\s*\(', source))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def closed_delayed_event_variants(enums):
     closed = {'NextEndStepAfterExile', 'TargetLeavesAfterExilingSource'}
     names = sorted(name for name in one_enum(enums, 'DelayedEvent', optional=True) if name in closed)
@@ -782,6 +814,7 @@ def guardrails(crates):
         'compiler_raw_reveal_prefix_sites': compiler_raw_reveal_prefix_sites(sources, literals),
         'compiler_raw_control_peel_sites': compiler_raw_control_peel_sites(sources, literals),
         'compiler_raw_restriction_sites': compiler_raw_restriction_sites(sources, literals),
+        'compiler_raw_trigger_sites': compiler_raw_trigger_sites(sources, literals),
         'closed_delayed_event_variants': closed_delayed_event_variants(enums),
         'closed_object_sets': closed_object_sets(enums, sources),
         'split_destruction_route': split_destruction_route(sources),
