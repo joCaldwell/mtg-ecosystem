@@ -146,7 +146,7 @@ impl RulesTxn {
         entrant: &mut Object,
         modifiers: &EntryModifiers,
         token: Option<&tokens::TokenIdentity>,
-    ) -> Result<Vec<replacement::QuantityApplication>, String> {
+    ) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
         let definition = if entrant.face_down {
             face_down::face_down_definition()
         } else if let Some(token) = token {
@@ -295,7 +295,7 @@ impl RulesTxn {
         token: Option<&tokens::TokenIdentity>,
         counter: &mtg_contracts::kir::CounterKind,
         amount: &Quantity,
-    ) -> Result<replacement::QuantityApplication, String> {
+    ) -> Result<replacement::QuantityApplication, RuleError> {
         let creature = self.has_quantity_rules()?
             && self
                 .prospective_entry(entrant, token)?

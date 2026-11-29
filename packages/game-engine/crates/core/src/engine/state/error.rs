@@ -1,11 +1,8 @@
 //! Why a rules operation stopped.
 //!
-//! A rule step commits atomically or not at all. Its failure is one of three
-//! kinds, and none of them is a rules outcome (no win, loss or draw):
-//! an invariant of the state or of a snapshot does not hold; a declared
-//! capacity or counter is exhausted; or a proposed input is not a legal
-//! choice in this state. Callers that still report text convert with `From`.
-use crate::engine::RuleFault;
+//! A rule step commits atomically. It can fail or suspend for a replacement
+//! choice. Callers that still report failures as text convert with `From`.
+use crate::engine::{OrderRequest, RuleFault};
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +17,8 @@ pub enum RuleError {
     },
     /// A proposed input is not a legal choice in this state. Nothing changes.
     Illegal(String),
+    /// Roll back the staged step and ask the affected player (CR 616.1).
+    ReplacementOrder(Box<OrderRequest>),
 }
 
 impl RuleError {
@@ -47,7 +46,7 @@ impl RuleError {
     pub fn fault(&self) -> Option<&RuleFault> {
         match self {
             Self::Resource { fault, .. } => fault.as_ref(),
-            Self::Invariant(_) | Self::Illegal(_) => None,
+            Self::Invariant(_) | Self::Illegal(_) | Self::ReplacementOrder(_) => None,
         }
     }
     pub fn illegal(reason: impl Into<String>) -> Self {
@@ -58,6 +57,7 @@ impl RuleError {
             Self::Invariant(reason) | Self::Resource { reason, .. } | Self::Illegal(reason) => {
                 reason
             }
+            Self::ReplacementOrder(_) => "rule step awaits a replacement choice",
         }
     }
 }
@@ -87,6 +87,7 @@ impl From<RuleError> for String {
             RuleError::Invariant(reason)
             | RuleError::Resource { reason, .. }
             | RuleError::Illegal(reason) => reason,
+            RuleError::ReplacementOrder(_) => error.reason().into(),
         }
     }
 }
