@@ -607,6 +607,7 @@ fn top_search_shuffles_the_remainder_and_reveals_only_when_printed() {
         assert_eq!((d.player, &d.reason), (you, &Reason::SearchLibrary));
         assert_eq!(objects(&d).len(), if reveal { 1 } else { 3 });
         assert_hidden(&g, 1, library);
+        assert_recoverable((&g).into());
         let target = Driver::object(&g, 3);
         let picks = if choose {
             vec![d.index(&Candidate::Object { object: target }).unwrap()]

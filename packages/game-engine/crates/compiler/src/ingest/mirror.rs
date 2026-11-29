@@ -346,14 +346,6 @@ pub(crate) struct PlainMove<'a> {
     pub(crate) who: Option<&'a ast::PlayerRef>,
 }
 
-/// Whether a decoded AST value is exactly the archived spelling `json`.
-pub(crate) fn ast_is<T: serde::de::DeserializeOwned + PartialEq>(
-    value: &T,
-    json: serde_json::Value,
-) -> bool {
-    serde_json::from_value::<T>(json).is_ok_and(|expected| expected == *value)
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SourceToken {
