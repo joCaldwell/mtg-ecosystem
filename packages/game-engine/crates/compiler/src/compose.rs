@@ -1409,18 +1409,15 @@ fn compose_face(
                         .flatten()
                         .map(activation_cost_change)
                         .collect::<Result<Vec<_>, _>>()?;
-                    let (timing, restriction) = activation_restrictions::lower(
-                        restriction,
-                        &result.lines[block].text,
-                        &|path| {
+                    let (timing, restriction) =
+                        activation_restrictions::lower(restriction, &|path| {
                             resolution.control_player(
                                 block,
                                 &printed[block],
                                 path,
                                 Context::Activated,
                             )
-                        },
-                    )?;
+                        })?;
                     let mana_restriction = restriction
                         .as_ref()
                         .filter(|r| r.once_each_turn && r.window.is_none())
@@ -1468,21 +1465,16 @@ fn compose_face(
                             &resolution.segments(block)?,
                         );
                     }
-                    if let Some(mana) = conditional_mana::lower(
-                        &effects,
-                        &costs,
-                        kind,
-                        block,
-                        &result.lines[block].text,
-                        &|path| {
+                    if let Some(mana) =
+                        conditional_mana::lower(&effects, &costs, kind, block, &|path| {
                             resolution.control_player(
                                 block,
                                 &printed[block],
                                 path,
                                 Context::Activated,
                             )
-                        },
-                    )? {
+                        })?
+                    {
                         if spell_kind
                             || restriction.is_some()
                             || !cost_changes.is_empty()

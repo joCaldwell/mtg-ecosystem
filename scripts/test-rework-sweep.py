@@ -244,6 +244,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
+                                            'compiler_raw_restriction_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
                                             'split_destruction_route', 'compiler_source_action_sites', 'compiler_source_search_sites',
                                             'dead_status_proposal_sites', 'split_token_creation_route', 'split_tap_status_route',
@@ -576,6 +577,26 @@ class SweepTests(unittest.TestCase):
         composer.write_text('fn decode(v: &Value) { decode_typed(v); }\n')
         control.write_text('fn peel(s: &Sentence) { s.condition; }\n')
         self.assertEqual(guardrails(self.out)['compiler_raw_control_peel_sites'], {'count': 0, 'sites': []})
+
+    def test_raw_restriction_guardrail_counts_raw_reads_shapes_and_printed_words(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose'
+        compose.mkdir(parents=True, exist_ok=True)
+        restrictions = compose / 'activation_restrictions.rs'
+        mana = compose / 'conditional_mana.rs'
+        restrictions.write_text('fn lower(v: &Value) { v["who"]; let v = archived(c); json!({"a": 1}); }\n'
+                                'fn words(p: &mut Printed) { printed.expect("if "); "if "; }\n'
+                                '#[cfg(test)]\nmod tests { fn fixture() { row["who"]; json!(1); } }\n')
+        mana.write_text('fn lower(p: &str) { let mut printed = Printed(p); printed.expect("{T}: Add ").map_err(e); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_raw_restriction_sites'], {
+            'count': 6,
+            'sites': ['compiler/src/compose/activation_restrictions.rs:1'] * 3
+                     + ['compiler/src/compose/activation_restrictions.rs:2']
+                     + ['compiler/src/compose/conditional_mana.rs:1'] * 2,
+        })
+        restrictions.write_text('fn lower(c: &ast::Condition) { typed(c); "if "; }\n')
+        mana.unlink()
+        self.assertEqual(guardrails(self.out)['compiler_raw_restriction_sites'], {'count': 0, 'sites': []})
 
     def test_raw_reveal_prefix_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
         self.write_guardrail_sources(self.out)
