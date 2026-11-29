@@ -1277,6 +1277,7 @@ fn opponent_tensors(g: &mut Game) -> (String, mtg_observe::Row) {
 #[test]
 fn armillary_sphere_reveals_found_lands_before_they_move() {
     let g = sphere(&[4, 5]);
+    assert_recoverable((&g).into());
     let revealed = g.trace().occurrences()
         .position(|e| {
             matches!(e, OccurrenceResult {
