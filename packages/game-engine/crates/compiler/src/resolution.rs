@@ -29,6 +29,9 @@ pub(crate) use vocabulary::{
     BlockResolution, CardResolution, ControllerRole, FaceResolution, LitOracleResolution, RefEntry,
     ResolvedRef, SpanSegment, StepEntry,
 };
+pub(super) use vocabulary::{
+    BlockResolutionSpans, LitBullet, SpanCertificate, SpanSegmentFields, SpanSegmentTrivia,
+};
 
 /// The verified resolution of a card, with a selected face's printed blocks.
 pub(super) struct Resolution {

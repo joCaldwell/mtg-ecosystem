@@ -578,6 +578,206 @@ fn linked_counts_read_the_cards_discarded_this_way_on_both_cuts() {
     );
 }
 
+fn rejects_printed_action(raw: &str, change: impl FnOnce(&mut serde_json::Value), suffix: &str) {
+    let changed = changed(raw, |row| {
+        change(&mut row["faces"][0]["result"]["abilities"][0]["effects"]);
+    });
+    let failure = lower(accepted_manifest(R5).unwrap(), &changed).unwrap_err();
+    assert_eq!(failure.path, "account");
+    assert_eq!(failure.reason, format!("account:printed:{suffix}"));
+}
+
+#[test]
+fn printed_recipients_and_counts_belong_to_their_action() {
+    let r5 = accepted_manifest(R5).unwrap();
+    let r6 = accepted_manifest(R6).unwrap();
+    let sign = (
+        include_str!(
+            "../../../../tests/fixtures/phase1-r5/c6207f6a-a624-4754-88f5-dbe700c841ff.json"
+        ),
+        include_str!(
+            "../../../../tests/fixtures/phase1-r6/c6207f6a-a624-4754-88f5-dbe700c841ff.json"
+        ),
+    );
+    for (old, new) in [sign, (SYPHON_R5, SYPHON_R6)] {
+        assert_eq!(lower(r5, old).unwrap().spell, lower(r6, new).unwrap().spell);
+    }
+    // The draw's two cards cannot prove the other action's printed 2 life.
+    rejects_printed_action(
+        sign.0,
+        |effects| effects[0]["steps"][1]["amount"]["value"] = json!(3),
+        "count:/effects/0/steps/1",
+    );
+    // The subject of "and loses" still names the announced target.
+    rejects_printed_action(
+        sign.0,
+        |effects| effects[0]["steps"][1]["who"] = json!({"player": "you"}),
+        "recipient:/effects/0/steps/1",
+    );
+    rejects_printed_action(
+        SYPHON_R5,
+        |effects| effects[0]["steps"][0]["who"] = json!({"player": "each-player"}),
+        "recipient:/effects/0/steps/0",
+    );
+    rejects_printed_action(
+        SYPHON_R5,
+        |effects| effects[1]["steps"][0]["amount"]["value"] = json!(2),
+        "count:/effects/1/steps/0",
+    );
+    // A fixed draw cannot erase the printed multiplier. The linked result
+    // must also preserve the card qualification from the same clause.
+    rejects_printed_action(
+        SYPHON_R5,
+        |effects| {
+            effects[1]["steps"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("forEach");
+        },
+        "count:/effects/1/steps/0",
+    );
+    rejects_printed_action(
+        VERDICT_R5,
+        |effects| effects[1]["steps"][0]["forEach"]["types"] = json!(["creature"]),
+        "count:/effects/1/steps/0",
+    );
+    let collective = include_str!(
+        "../../../../tests/fixtures/phase1-r5/38abf769-e4ef-4b47-9c79-c8cda0b90f6c.json"
+    );
+    assert!(lower(r5, collective).is_ok());
+    rejects_printed_action(
+        collective,
+        |effects| {
+            effects[0]["steps"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("forEach");
+        },
+        "count:/effects/0/steps/0",
+    );
+    rejects_printed_action(
+        sign.0,
+        |effects| {
+            effects[0]["steps"][0]["forEach"] = json!({"types": ["creature"], "control": "you"})
+        },
+        "count:/effects/0/steps/0",
+    );
+}
+
+#[test]
+fn printed_counter_multipliers_require_the_name_and_the_count() {
+    let mind_unbound =
+        include_str!("../../../../tests/fixtures/0f12aec9-5898-4261-bebd-1b545e0aea68.json");
+    let r6 = include_str!(
+        "../../../../tests/fixtures/phase1-r6/0f12aec9-5898-4261-bebd-1b545e0aea68.json"
+    );
+    assert_eq!(
+        lower(accepted_manifest(R5).unwrap(), mind_unbound)
+            .unwrap()
+            .spell,
+        lower(accepted_manifest(R6).unwrap(), r6).unwrap().spell,
+    );
+    let suffix = "count:/effects/0/steps/1";
+    rejects_printed_action(
+        mind_unbound,
+        |effects| {
+            effects[0]["steps"][1]["amount"]["factors"][1]["counter"]["type"] = json!("charge");
+        },
+        suffix,
+    );
+    rejects_printed_action(
+        mind_unbound,
+        |effects| {
+            effects[0]["steps"][1]["amount"]["factors"]
+                .as_array_mut()
+                .unwrap()
+                .remove(1);
+        },
+        suffix,
+    );
+    rejects_printed_action(
+        mind_unbound,
+        |effects| effects[0]["steps"][1]["amount"] = json!({"amount": "fixed", "value": 1}),
+        suffix,
+    );
+}
+
+#[test]
+fn printed_modal_operands_cannot_borrow_another_options_words() {
+    let page = include_str!(
+        "../../../../tests/fixtures/phase1-r5/f1c87913-9374-41d7-ae70-444d427290b4.json"
+    );
+    assert!(lower(accepted_manifest(R5).unwrap(), page).is_ok());
+    // The first mode prints "You gain 2 life". Neither word belongs to
+    // the last mode, which prints "Each opponent loses 1 life".
+    rejects_printed_action(
+        page,
+        |effects| {
+            effects[0]["steps"][0]["options"][2]["effects"][0]["steps"][0]["amount"]["value"] =
+                json!(2);
+        },
+        "count:/effects/0/steps/0/options/2/effects/0/steps/0",
+    );
+    rejects_printed_action(
+        page,
+        |effects| {
+            effects[0]["steps"][0]["options"][2]["effects"][0]["steps"][0]["who"] =
+                json!({"player": "you"});
+        },
+        "recipient:/effects/0/steps/0/options/2/effects/0/steps/0",
+    );
+}
+
+#[test]
+fn printed_draw_mill_and_discard_prove_x_hand_and_random_operands() {
+    let hymn = include_str!(
+        "../../../../tests/fixtures/phase1-r5/992d9a72-d34d-47d7-96fb-37f0efb515ef.json"
+    );
+    let wheel = include_str!(
+        "../../../../tests/fixtures/phase1-r5/a8abd966-de7b-46a3-8ac7-8747ab35653a.json"
+    );
+    let indignation = include_str!(
+        "../../../../tests/fixtures/phase1-r5/c724dd2e-c62d-4a20-a1b9-54264d0b811a.json"
+    );
+    let r5 = accepted_manifest(R5).unwrap();
+    for raw in [hymn, wheel, indignation] {
+        assert!(lower(r5, raw).is_ok());
+    }
+    let suffix = "count:/effects/0/steps/0";
+    rejects_printed_action(
+        hymn,
+        |effects| {
+            effects[0]["steps"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("random");
+        },
+        suffix,
+    );
+    rejects_printed_action(
+        SYPHON_R5,
+        |effects| effects[0]["steps"][0]["random"] = json!(true),
+        suffix,
+    );
+    rejects_printed_action(
+        hymn,
+        |effects| effects[0]["steps"][0]["what"] = json!("hand"),
+        suffix,
+    );
+    rejects_printed_action(
+        wheel,
+        |effects| {
+            effects[0]["steps"][0]["what"] = json!({"ref": "filter", "filter": {"cls": "card"}, "count": {"amount": "fixed", "value": 1}});
+        },
+        suffix,
+    );
+    rejects_printed_action(
+        indignation,
+        |effects| effects[0]["steps"][0]["amount"] = json!({"amount": "fixed", "value": 2}),
+        suffix,
+    );
+}
+
 #[test]
 fn each_other_player_is_the_only_filtered_player_the_account_admits() {
     let r5 = accepted_manifest(R5).unwrap();
@@ -3645,13 +3845,13 @@ fn a_search_joins_only_a_plain_next_sentence_that_moves_its_cards() {
         }),
         "ref:step-result:selection:triggered",
     );
-    // A draw is not the search's move, so the search stands alone.
+    // A substituted draw lacks any printed action in the certified sentence.
     rejects(
         &changed(LOTUSLIGHT_DANCERS, |row| {
             next(row)["steps"][0] = json!({"effect": "draw", "who": {"player": "you"},
                 "amount": {"amount": "fixed", "value": 1}});
         }),
-        "verb:search:found_cards",
+        "account:printed:action:/effects/1/steps/0",
     );
 }
 
