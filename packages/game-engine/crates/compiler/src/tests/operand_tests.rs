@@ -479,11 +479,60 @@ fn lower_static_fixture(
 ) -> Result<Vec<StaticAbility>, Failure> {
     let effect = ast::StaticEffect::deserialize(raw)
         .map_err(|error| unsupported("static", error.to_string()))?;
-    lower_static(&effect, &json!({ "effect": raw }).to_string(), site)
+    lower_static(&effect, site)
 }
 
 fn read_characteristic_pt(raw: &serde_json::Value) -> Option<Result<StaticAbility, Failure>> {
     characteristic_pt(&ast::StaticEffect::deserialize(raw).unwrap())
+}
+
+#[test]
+fn as_enters_reads_exactly_one_unqualified_controller_choice() {
+    use kir::EntryChoiceSpec::{Color, CreatureType, Player};
+    let site = StaticSite {
+        quoted: &|_| unreachable!("no quoted ability"),
+    };
+    let choose =
+        |category| json!({"effect":"choose-value","who":{"player":"you"},"category":category});
+    let choose_player =
+        |player| json!({"effect":"choose-object","who":{"player":"you"},"what":{"player":player}});
+    let entry =
+        |step| json!({"static":"as-enters","what":{"ref":"self"},"effects":[{"steps":[step]}]});
+    for (step, expected) in [
+        (choose("creature-type"), CreatureType),
+        (choose("color"), Color),
+        (choose_player("a-player"), Player { opponent: false }),
+        (choose_player("an-opponent"), Player { opponent: true }),
+    ] {
+        let mut raw = entry(step);
+        let lowered = lower_static_fixture(&raw, &site).unwrap();
+        assert!(matches!(
+            lowered.as_slice(),
+            [StaticAbility { effect: StaticEffect::ChooseOnEntry { choice }, .. }]
+                if *choice == expected
+        ));
+
+        // Even an empty binding list or an optional step changes the
+        // exact shape the entry replacement admits.
+        let mut bindings = raw.clone();
+        bindings["effects"][0]["bindings"] = json!([]);
+        raw["effects"][0]["steps"][0]["optional"] = json!(true);
+        for qualified in [bindings, raw] {
+            assert_eq!(
+                lower_static_fixture(&qualified, &site).unwrap_err().reason,
+                "static:entry-choice:as-enters"
+            );
+        }
+    }
+
+    let mut color = choose("color");
+    color["count"] = json!(1);
+    assert_eq!(
+        lower_static_fixture(&entry(color), &site)
+            .unwrap_err()
+            .reason,
+        "static:entry-choice:as-enters"
+    );
 }
 
 #[test]
