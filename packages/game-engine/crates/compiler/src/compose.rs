@@ -538,11 +538,22 @@ fn trigger_event(
         return Ok(ability);
     }
     let mut reviewed = None;
+    // Keep the general event binding for resolution-created abilities.
+    // In particular, its self-death predicate identifies the source even
+    // if that permanent has lost its printed type (CR 700.4, 700.7).
+    // Both event paths lower the typed delayed step through the same dispatcher.
     let reviewed_effects: Option<Vec<Sentence>> = parts
         .iter()
         .map(|part| match part {
-            Part::Typed(sentence) => Some(sentence.clone()),
-            Part::Revealed(_) | Part::Reflexive(..) | Part::Departure(_) => None,
+            Part::Typed(sentence)
+                if sentence
+                    .steps
+                    .iter()
+                    .all(|step| !matches!(step, ast::Effect::CreateDelayedTrigger(_))) =>
+            {
+                Some(sentence.clone())
+            }
+            _ => None,
         })
         .collect();
     if table.is_none()
