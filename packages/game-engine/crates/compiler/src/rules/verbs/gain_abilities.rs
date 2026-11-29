@@ -52,13 +52,13 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     what: &ast::EffectGainAbilitiesWhat,
     abilities: &[ast::GainedAbility],
-    duration: &SourceDuration,
+    duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
-    let until = match duration.duration.as_str() {
-        "end-of-turn" | "this-turn" => kir::Until::EndOfTurn,
-        "your-next-turn" => kir::Until::ControllerNextTurn,
-        other => return Err(operand("granted_ability_duration", other)),
+    let until = match duration {
+        ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_) => kir::Until::EndOfTurn,
+        ast::Duration::YourNextTurn(_) => kir::Until::ControllerNextTurn,
+        other => return Err(operand("granted_ability_duration", variant(other))),
     };
     let keywords = abilities
         .iter()

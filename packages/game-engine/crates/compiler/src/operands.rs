@@ -227,10 +227,6 @@ pub(crate) fn lower_attack_subject(what: &Subject<'_>) -> Result<Pred, Failure> 
     }
 }
 
-pub(crate) fn fixed_one(count: &Count) -> bool {
-    count.amount == "fixed" && count.value == 1
-}
-
 /// A fixed count within `u32`.
 pub(crate) fn fixed_count(amount: &ast::Amount) -> Option<u32> {
     match amount {
@@ -304,6 +300,98 @@ fn nested_type_terms(filter: &ast::ObjectFilter) -> bool {
         .chain(&filter.any_of)
         .flatten()
         .all(type_terms_only)
+}
+
+/// A cast or sacrifice trigger's object filter, whose generated type
+/// repeats `ast::ObjectFilter` field for field (CR 601.2i, 701.21a). Both
+/// struct patterns are exhaustive, so a field either schema gains fails to
+/// compile here until it is moved.
+pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> ast::ObjectFilter {
+    macro_rules! twin {
+        ($($field:ident),* $(,)?) => {{
+            let ast::TriggerCastWhatObjectFilter { $($field),* } = what.clone();
+            ast::ObjectFilter { $($field),* }
+        }};
+    }
+    twin!(
+        characteristic_relations,
+        all_of,
+        damage_history,
+        zone_change_history,
+        any_of,
+        none_of,
+        types,
+        non_types,
+        cls,
+        ability_kind,
+        mana_ability,
+        tap_in_cost,
+        loyalty_ability,
+        tap_symbol_in_cost,
+        ability_keyword,
+        ability_source,
+        attached_to,
+        blocking,
+        blocked_by,
+        attacking,
+        attacking_lookup,
+        permanent,
+        commander,
+        ring_bearer,
+        sticker,
+        subtypes,
+        non_subtypes,
+        supertypes,
+        non_supertypes,
+        colors,
+        non_colors,
+        colorless,
+        multicolored,
+        monocolored,
+        non_token,
+        status,
+        non_status,
+        combat_history,
+        other,
+        other_than,
+        kicked,
+        mana_cost_contains,
+        adventure,
+        control,
+        controlled_by,
+        controller_matches,
+        cast,
+        cast_for_keyword_cost,
+        not_cast_this_way,
+        name,
+        not_name,
+        chosen_type,
+        not_chosen_type,
+        chosen_color,
+        value_of_choice,
+        chosen_name,
+        own,
+        parity,
+        owned_by,
+        zone,
+        outside_game,
+        drafted_not_in_deck,
+        outside_zone,
+        properties,
+        implicit_comparison,
+        implicit_same_controller,
+        targets,
+        targets_only,
+        single_target,
+        or_player,
+        or_opponent,
+        with_ability,
+        without_ability,
+        has_abilities,
+        counter_constraints,
+        relation,
+        from_among,
+    )
 }
 
 /// A filter of class, type, subtype and color terms only, nested to any
@@ -2646,10 +2734,10 @@ pub(crate) fn lower_zone_destination(zone: &ast::ZoneRef) -> Result<kir::Destina
 
 /// CR 611.2a, 514.2: "until end of turn", the one duration the
 /// until-end-of-turn cells execute.
-pub(crate) fn until_end_of_turn(duration: &SourceDuration) -> Result<(), Failure> {
-    match typed::<ast::Duration>(duration, "duration")? {
+pub(crate) fn until_end_of_turn(duration: &ast::Duration) -> Result<(), Failure> {
+    match duration {
         ast::Duration::EndOfTurn(_) => Ok(()),
-        other => Err(operand("duration", variant(&other))),
+        other => Err(operand("duration", variant(other))),
     }
 }
 

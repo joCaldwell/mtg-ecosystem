@@ -24,12 +24,12 @@ fn reject(detail: &str) -> Failure {
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     prevention: &ast::DamagePrevention,
-    duration: &SourceDuration,
+    duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
-    match typed::<ast::Duration>(duration, "duration")? {
+    match duration {
         ast::Duration::ThisTurn(_) | ast::Duration::EndOfTurn(_) => {}
-        other => return Err(operand("duration", variant(&other))),
+        other => return Err(operand("duration", variant(other))),
     }
     let p = prevention;
     if p.incoming_amount.is_some()

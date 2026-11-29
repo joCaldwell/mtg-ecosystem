@@ -91,7 +91,7 @@ pub(crate) fn lower_remove_counter_cost(
     else {
         return Err(unsupported("cost", "unsupported source counter removal"));
     };
-    let counter = serde_json::from_value::<crate::ingest::SourceCounter>(counter.clone())
+    let counter = serde_json::from_value::<ast::CounterSpec>(counter.clone())
         .map_err(|_| unsupported("cost", "source counter removal of any counter kind"))?;
     let count = serde_json::from_value::<crate::ingest::Count>(count.clone())
         .map_err(|_| unsupported("cost", "source counter removal of a variable count"))?;
@@ -137,11 +137,12 @@ fn collect_bundles(
 /// CR 106.4, 608.2h: a repeated bundle of one mana type counts the set once.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(super) fn counted_mana(
-    mana: &SourceMana,
+    mana: &ast::ManaProduction,
     for_each: &ast::ObjectFilter,
     context: kir::Context,
 ) -> Result<(Color, kir::Amount), Failure> {
-    if let SourceMana::Fixed { symbols } = mana
+    if let ast::ManaProduction::Fixed(fixed) = mana
+        && let symbols = mana_symbols(&fixed.symbols)?
         && let Some(&color) = symbols.first()
         && symbols.iter().all(|symbol| *symbol == color)
     {
@@ -157,33 +158,52 @@ pub(super) fn counted_mana(
     Err(unsupported("mana", "counted symbol bundle"))
 }
 
+/// CR 106.1a: printed mana symbols as mana types; any other symbol rejects.
+fn mana_symbols(symbols: &[String]) -> Result<Vec<Color>, Failure> {
+    symbols
+        .iter()
+        .map(|symbol| match symbol.as_str() {
+            "W" => Ok(Color::W),
+            "U" => Ok(Color::U),
+            "B" => Ok(Color::B),
+            "R" => Ok(Color::R),
+            "G" => Ok(Color::G),
+            "C" => Ok(Color::C),
+            _ => Err(unsupported("mana", "mana symbol")),
+        })
+        .collect()
+}
+
 /// CR 106.1a, 106.7: the complete production of the ability's one AddMana
 /// step. A choice lists distinct fixed bundles. A "could produce" over anything but one land
 /// controlled by "you" or "an opponent" rejects.
-fn production(mana: &SourceMana, you: &PlayerSelector) -> Result<ManaProduction, Failure> {
+fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
+    use ast::ManaProduction as M;
     let unsupported_production = || unsupported("mana", "unsupported complete mana production");
+    let one = |amount: &ast::Amount| fixed_count(amount) == Some(1);
     Ok(match mana {
-        SourceMana::Fixed { symbols } if !symbols.is_empty() => ManaProduction::Fixed {
-            symbols: symbols.clone(),
+        M::Fixed(fixed) if !fixed.symbols.is_empty() => ManaProduction::Fixed {
+            symbols: mana_symbols(&fixed.symbols)?,
         },
-        SourceMana::AnyColor { amount } if fixed_one(amount) => ManaProduction::AnyColor,
-        SourceMana::ChosenColor { amount, choice }
-            if *amount == serde_json::json!({"amount":"fixed","value":1})
-                && *choice
-                    == serde_json::json!({"choice":"chosen-value","category":"color","which":"chosen"}) =>
+        M::AnyColor(any) if one(&any.amount) => ManaProduction::AnyColor,
+        M::ChosenColor(chosen)
+            if one(&chosen.amount)
+                && chosen.choice.which == ast::ObjectFilterChosenColorWhich::Chosen =>
         {
             ManaProduction::SourceChosenColor
         }
-        SourceMana::CommanderColor { amount, whose } if fixed_one(amount) && whose == you => {
+        M::CommanderColor(commander)
+            if one(&commander.amount) && matches!(*commander.whose, ast::PlayerRef::You(_)) =>
+        {
             ManaProduction::CommanderColor
         }
-        SourceMana::Choice { options } => {
+        M::Choice(choice) => {
             let mut bundles = vec![];
-            for option in options {
-                let SourceMana::Fixed { symbols } = option else {
+            for option in &choice.options {
+                let M::Fixed(fixed) = option else {
                     return Err(unsupported_production());
                 };
-                let mut symbols = symbols.clone();
+                let mut symbols = mana_symbols(&fixed.symbols)?;
                 symbols.sort();
                 if symbols.is_empty() || symbols.len() > 5 || bundles.contains(&symbols) {
                     return Err(unsupported_production());
@@ -202,8 +222,10 @@ fn production(mana: &SourceMana, you: &PlayerSelector) -> Result<ManaProduction,
                 ManaProduction::Bundles { options: bundles }
             }
         }
-        SourceMana::Combination { amount, options } if options == "colors" => {
-            let amount = fixed_amount(amount)?;
+        M::Combination(combination)
+            if *combination.options == ast::ManaProductionCombinationOptions::Colors =>
+        {
+            let amount = fixed_positive_amount(&combination.amount)?;
             match amount.to_u32() {
                 Some(1) => ManaProduction::AnyColor,
                 Some(n @ 2..=5) => {
@@ -216,32 +238,41 @@ fn production(mana: &SourceMana, you: &PlayerSelector) -> Result<ManaProduction,
                 _ => return Err(unsupported_production()),
             }
         }
-        SourceMana::AnyOneColor { amount } => ManaProduction::Choose {
+        M::AnyOneColor(any) => ManaProduction::Choose {
             colors: ALL_COLORS.to_vec(),
-            amount: fixed_amount(amount)?,
+            amount: fixed_positive_amount(&any.amount)?,
         },
-        SourceMana::CouldProduce {
-            amount,
-            what,
-            color_only,
-        } if fixed_one(amount) => {
-            let lands = |control: &str| {
-                serde_json::json!({
-                    "ref": "filter",
-                    "filter": {"types": ["land"], "control": control},
-                    "count": {"amount": "fixed", "value": 1}
-                })
+        M::What(what)
+            if what.mana == ast::ManaProductionWhatMana::CouldProduce && one(&what.amount) =>
+        {
+            // One land controlled by "you" or "an opponent", nothing else printed.
+            let control = match &*what.what {
+                ast::ObjectRef::Filter(lands)
+                    if matches!(
+                        &**lands,
+                        ast::ObjectRefFilter {
+                            filter,
+                            count,
+                            up_to: None,
+                            group_constraints: None,
+                            random: None,
+                        } if one(count)
+                            && present_fields(filter) == ["types", "control"]
+                            && strings(&filter.types) == ["land"]
+                    ) =>
+                {
+                    lands.filter.control
+                }
+                _ => None,
             };
-            let controller = if *what == lands("you") {
-                ManaLandController::You
-            } else if *what == lands("opponent") {
-                ManaLandController::Opponents
-            } else {
-                return Err(unsupported("mana", "could-produce source set"));
+            let controller = match control {
+                Some(ast::ObjectFilterControl::You) => ManaLandController::You,
+                Some(ast::ObjectFilterControl::Opponent) => ManaLandController::Opponents,
+                _ => return Err(unsupported("mana", "could-produce source set")),
             };
             ManaProduction::LandsCouldProduce {
                 controller,
-                colors_only: *color_only,
+                colors_only: what.color_only,
             }
         }
         _ => return Err(unsupported_production()),
@@ -499,11 +530,6 @@ pub(crate) fn lower_mana_ability(
         ));
     }
     let mut steps = effects.iter().flat_map(|s| &s.steps).peekable();
-    let you = PlayerSelector {
-        player: "you".into(),
-        selection_id: None,
-        of: None,
-    };
     // "Choose a color" by the controller, with nothing else printed.
     let chose_color = matches!(steps.peek(), Some(choice @ ast::Effect::Color(color))
         if choice.unread(&["category", "who"]).is_none()
@@ -516,20 +542,21 @@ pub(crate) fn lower_mana_ability(
         return Err(unsupported("mana", "extra mana steps"));
     };
     super::verbs::reads_only(add, &["who", "mana", "forEach", "restriction", "riders"])?;
-    let mana: SourceMana = super::verbs::narrow(&added.mana, "add-mana", "mana")?;
+    let mana = &*added.mana;
     let for_each = added.for_each.as_deref();
     if !matches!(*added.who, ast::PlayerRef::You(_)) {
         return Err(unsupported("mana", "unsupported mana recipient"));
     }
     let production = if chose_color {
-        use serde_json::json;
-        let chosen = json!({"choice":"chosen-value","category":"color","which":"chosen"});
-        match &mana {
-            SourceMana::ChosenColor { amount, choice }
+        use ast::ObjectFilterChosenColorWhich::Chosen;
+        match mana {
+            ast::ManaProduction::ChosenColor(chosen)
                 if for_each.is_none()
-                    && *choice == chosen
-                    && *amount
-                        == json!({"amount":"devotion","who":{"player":"you"},"colors":chosen})
+                    && chosen.choice.which == Chosen
+                    && matches!(&*chosen.amount, ast::Amount::Devotion(devotion)
+                        if matches!(*devotion.who, ast::PlayerRef::You(_))
+                            && matches!(&*devotion.colors,
+                                ast::AmountDevotionColors::Choice(colors) if colors.which == Chosen))
                     && effects.len() == 2
                     && effects.iter().all(|sentence| sentence.steps.len() == 1) =>
             {
@@ -538,7 +565,7 @@ pub(crate) fn lower_mana_ability(
             _ => return Err(unsupported("mana", "chosen color devotion")),
         }
     } else if let Some(for_each) = for_each {
-        let (color, amount) = counted_mana(&mana, for_each, kir::Context::Activated)?;
+        let (color, amount) = counted_mana(mana, for_each, kir::Context::Activated)?;
         let (factor, count) = match amount {
             kir::Amount::Times { factor, of } => (factor, *of),
             count => (Quantity::from(1), count),
@@ -556,7 +583,7 @@ pub(crate) fn lower_mana_ability(
             filter,
         }
     } else {
-        production(&mana, &you)?
+        production(mana)?
     };
     let spend_restriction =
         lower_spend_rule(added.restriction.as_deref(), added.riders.as_deref())?;

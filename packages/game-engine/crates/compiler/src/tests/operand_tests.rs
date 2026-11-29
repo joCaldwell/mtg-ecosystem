@@ -243,8 +243,7 @@ fn amounts_players_destinations_and_durations_are_typed() {
         ),
         "operand:destination:battlefield"
     );
-    let duration =
-        |d: &str| serde_json::from_value::<SourceDuration>(json!({ "duration": d })).unwrap();
+    let duration = |d: &str| typed::<ast::Duration>(&json!({ "duration": d }), "duration").unwrap();
     until_end_of_turn(&duration("end-of-turn")).unwrap();
     assert_eq!(
         code(until_end_of_turn(&duration("end-of-combat")).unwrap_err()),
