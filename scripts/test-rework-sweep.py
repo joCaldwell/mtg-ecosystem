@@ -244,7 +244,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
-                                            'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites',
+                                            'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
                                             'split_destruction_route', 'compiler_source_action_sites', 'compiler_source_search_sites',
                                             'dead_status_proposal_sites', 'split_token_creation_route', 'split_tap_status_route',
@@ -629,6 +629,29 @@ class SweepTests(unittest.TestCase):
         events.write_text('fn pattern(t: &Trigger) { match t { T::Dies(d) => d.what } }\n')
         control.write_text('fn compare_fixed(c: &ast::Comparison) -> R { c.op }\n')
         self.assertEqual(guardrails(self.out)['compiler_raw_trigger_sites'], {'count': 0, 'sites': []})
+
+    def test_trigger_mirror_guardrail_counts_narrowing_mirror_types_and_trigger_reencodings(self):
+        self.write_guardrail_sources(self.out)
+        src = self.out / 'compiler/src'
+        (src / 'compose').mkdir(parents=True, exist_ok=True)
+        (src / 'rules').mkdir(parents=True, exist_ok=True)
+        (src / 'ingest').mkdir(parents=True, exist_ok=True)
+        events = src / 'compose/events.rs'
+        triggers = src / 'rules/triggers.rs'
+        events.write_text('fn p(t: &T) { narrow_trigger::<TriggerObject>(&t.what); }\n'
+                          '#[cfg(test)]\nmod tests { fn f() { narrow_trigger::<SourceAttacker>(x); } }\n')
+        triggers.write_text('fn narrow_trigger() { archived(v) }\nfn c(w: &SourceTypeFilter) {}\n')
+        (src / 'ingest/mirror.rs').write_text('enum TriggerObject {} fn archived() {}\n')
+        (src / 'operands.rs').write_text('fn d(w: &SourceDamageObject) { archived(w) }\n')
+        self.assertEqual(guardrails(self.out)['compiler_trigger_mirror_sites'], {
+            'count': 6,
+            'sites': ['compiler/src/compose/events.rs:1'] * 2 + ['compiler/src/operands.rs:1']
+                     + ['compiler/src/rules/triggers.rs:1'] * 2 + ['compiler/src/rules/triggers.rs:2'],
+        })
+        events.write_text('fn p(t: &T) { lower_event_filter(&t.what); }\n')
+        triggers.write_text('fn c(w: &ast::ObjectFilter) {}\n')
+        (src / 'operands.rs').write_text('fn d(w: &ast::ObjectRef) {}\n')
+        self.assertEqual(guardrails(self.out)['compiler_trigger_mirror_sites'], {'count': 0, 'sites': []})
 
     def test_raw_reveal_prefix_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
         self.write_guardrail_sources(self.out)
