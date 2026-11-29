@@ -130,16 +130,19 @@ fn event_alternatives_self_or_another_creature_leaves() {
 fn event_alternatives_self_or_another_creature_you_control_dies() {
     let mut g = Game::with_trace(
         prepare(
-            board_with(compiled(&[ZULAPORT_CUTTHROAT], false), TurnStep::PrecombatMain)
-                .permanent_or_hand("Zulaport Cutthroat", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Lightning Bolt", 1, 1, true)
-                .permanent_or_hand("Lightning Bolt", 1, 1, true)
-                .permanent_or_hand("Lightning Bolt", 1, 1, true)
-                .permanent_or_hand("Mountain", 1, 1, false)
-                .permanent_or_hand("Mountain", 1, 1, false)
-                .permanent_or_hand("Mountain", 1, 1, false),
+            board_with(
+                compiled(&[ZULAPORT_CUTTHROAT], false),
+                TurnStep::PrecombatMain,
+            )
+            .permanent_or_hand("Zulaport Cutthroat", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .permanent_or_hand("Lightning Bolt", 1, 1, true)
+            .permanent_or_hand("Lightning Bolt", 1, 1, true)
+            .permanent_or_hand("Lightning Bolt", 1, 1, true)
+            .permanent_or_hand("Mountain", 1, 1, false)
+            .permanent_or_hand("Mountain", 1, 1, false)
+            .permanent_or_hand("Mountain", 1, 1, false),
         ),
         TraceMode::Detailed,
     );
@@ -186,7 +189,14 @@ fn wipe_answer(d: &Decision<Rules>, cast: &mut bool, paid: &mut usize) -> Answer
             let infest = d
                 .candidates
                 .iter()
-                .find(|c| matches!(c, Candidate::Action { action: Action::Cast { .. } }))
+                .find(|c| {
+                    matches!(
+                        c,
+                        Candidate::Action {
+                            action: Action::Cast { .. }
+                        }
+                    )
+                })
                 .expect("Infest is castable")
                 .clone();
             d.pick_one(&infest).unwrap()
@@ -197,7 +207,14 @@ fn wipe_answer(d: &Decision<Rules>, cast: &mut bool, paid: &mut usize) -> Answer
             let source = d
                 .candidates
                 .iter()
-                .position(|c| matches!(c, Candidate::Action { action: Action::ActivateMana { .. } }))
+                .position(|c| {
+                    matches!(
+                        c,
+                        Candidate::Action {
+                            action: Action::ActivateMana { .. }
+                        }
+                    )
+                })
                 .expect("an untapped Swamp");
             Answer::Pay {
                 pay: PayAnswer::Activate {
