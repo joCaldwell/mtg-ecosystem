@@ -387,7 +387,7 @@ fn split_development_plays_a_land_first_and_retries_only_the_other_half() {
 fn selective_set_damage_uses_the_stack_controller_and_scores_lethal_recipients() {
     for (players, hits_controller, score) in [
         (kir::PlayerExpr::EachOpponent, false, i64::MAX),
-        (kir::PlayerExpr::you(Context::Spell), true, i64::MIN),
+        (kir::PlayerExpr::you(kir::Context::Spell), true, i64::MIN),
     ] {
         let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
         let card = catalog
@@ -1745,16 +1745,20 @@ mod shared_query_tests {
         assert!(s.object_matches(&v, &large, &strong, false));
         assert!(!s.object_matches(&v, &small, &strong, false));
         assert!(!s.object_matches(&v, &phased, &strong, true));
-        for set in [
-            ObjectSet::NonlandPermanents,
-            ObjectSet::OpponentNonlandPermanents,
-        ] {
-            assert!(s.in_set(&v, &small, &set));
-            assert!(!s.in_set(&v, &creature_land, &set));
-            assert!(!s.in_set(&v, &phased, &set));
+        let nonland = kir::Pred::nonland_permanents();
+        let mut opposing_nonland = nonland.clone();
+        opposing_nonland.0.push(kir::Atom::ControlledBy {
+            player: kir::PlayerExpr::EachOpponent,
+        });
+        for filter in [nonland, opposing_nonland] {
+            let set = SetExpr::battlefield(filter);
+            assert!(s.in_kernel_set(&v, &small, &set));
+            assert!(!s.in_kernel_set(&v, &creature_land, &set));
+            assert!(!s.in_kernel_set(&v, &phased, &set));
         }
-        assert!(s.in_set(&v, &creature_land, &ObjectSet::Creatures));
-        assert!(!s.in_set(&v, &phased, &ObjectSet::Creatures));
+        let creatures = SetExpr::battlefield(kir::Pred::creatures());
+        assert!(s.in_kernel_set(&v, &creature_land, &creatures));
+        assert!(!s.in_kernel_set(&v, &phased, &creatures));
     }
 }
 

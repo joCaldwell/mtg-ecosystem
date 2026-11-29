@@ -132,7 +132,7 @@ pub(crate) mod source_dies_nonland_destroy {
     fn sweep(block: u32) -> Instruction {
         Instruction::act(
             Verb::Destroy {
-                what: ObjectSet::NonlandPermanents.kernel(Context::Triggered),
+                what: SetExpr::battlefield(Pred::nonland_permanents()),
                 regeneration_forbidden: true,
             },
             block,

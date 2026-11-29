@@ -396,6 +396,13 @@ def closed_delayed_event_variants(enums):
     return {'count': len(names), 'names': names}
 
 
+def closed_object_sets(enums, sources):
+    names = [f'ObjectSet::{name}' for name in one_enum(enums, 'ObjectSet', optional=True)]
+    paths = r'\bfn\s+(lower_reviewed_set|matches_object_set)\b'
+    names.extend(name for code in sources.values() for name in re.findall(paths, code))
+    return {'count': len(names), 'names': sorted(names)}
+
+
 def dead_instruction_contracts(sources):
     operands = {'ActionRecipient', 'CascadeThreshold', 'CounterRecipient', 'EffectRecipient',
                 'LibraryRemainder', 'LifeRecipient', 'ManaResolutionQuantity', 'PlayWindow',
@@ -425,7 +432,7 @@ def guardrails(crates):
     mirror_sites = []
     unpermitted_builtins = []
     fingerprint = hashlib.sha256()
-    enum_names = {'Cell', 'KeywordAbility', 'BuiltinId', 'Verb', 'DelayedEvent', 'ManaSpendRestriction',
+    enum_names = {'Cell', 'KeywordAbility', 'BuiltinId', 'Verb', 'DelayedEvent', 'ObjectSet', 'ManaSpendRestriction',
                   'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Reason',
                   *CLOSED_KIR_VOCABULARY}
     for path in sorted(crates.glob('*/src/**/*.rs')):
@@ -549,6 +556,7 @@ def guardrails(crates):
         'compiler_unproved_symbol_readings': compiler_unproved_symbol_readings(sources, literals),
         'compiler_raw_resolution_readers': compiler_raw_resolution_readers(sources),
         'closed_delayed_event_variants': closed_delayed_event_variants(enums),
+        'closed_object_sets': closed_object_sets(enums, sources),
         'dead_instruction_contracts': dead_instruction_contracts(sources),
         'dead_effect_carriers': {
             'count': effect_carriers['count'] + visible_carriers['count'],

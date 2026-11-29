@@ -20,58 +20,75 @@ fn kind(kind: CardKind) -> Atom {
 }
 
 #[test]
-fn closed_legacy_filters_lower_to_the_same_sets_as_before() {
-    for (filter, legacy) in [
-        (json!({"types":["creature"]}), ObjectSet::Creatures),
-        (
-            json!({"nonTypes":["land"],"cls":"permanent"}),
-            ObjectSet::NonlandPermanents,
-        ),
-        (json!({"types":["enchantment"]}), ObjectSet::Enchantments),
-        (
-            json!({"types":["creature"],"status":["attacking"]}),
-            ObjectSet::AttackingCreatures,
-        ),
-        (
-            json!({"cls":"permanent","control":"you"}),
-            ObjectSet::ControllerPermanents,
-        ),
-        (
-            json!({"types":["creature"],"control":"you"}),
-            ObjectSet::ControllerCreatures,
-        ),
-        (
-            json!({"types":["creature"],"control":"opponent"}),
-            ObjectSet::OpponentCreatures,
-        ),
-        (
-            json!({"types":["creature"],"withAbility":["flying"]}),
-            ObjectSet::FlyingCreatures,
-        ),
-        (
-            json!({"types":["creature"],"withoutAbility":["flying"]}),
-            ObjectSet::NonflyingCreatures,
-        ),
-        (
-            json!({"nonTypes":["land"],"cls":"permanent","control":"opponent"}),
-            ObjectSet::OpponentNonlandPermanents,
-        ),
-    ] {
-        assert_eq!(
-            object(&json!({"ref":"all","filter":filter}))
-                .and_then(|what| lower_reviewed_set(&what, Context::Spell))
-                .ok(),
-            {
-                // The reviewed sets never named the opponents' nonland permanents.
-                (legacy != ObjectSet::OpponentNonlandPermanents)
-                    .then(|| legacy.kernel(Context::Spell))
+fn battlefield_filters_preserve_atom_order_and_invocation_control() {
+    let creature = kind(CardKind::Creature);
+    let nonland = Atom::NotType {
+        kind: CardKind::Land,
+    };
+    let opponent = Atom::ControlledBy {
+        player: PlayerExpr::EachOpponent,
+    };
+    for context in [Context::Spell, Context::Activated, Context::Triggered] {
+        let you = Atom::ControlledBy {
+            player: PlayerExpr::you(context),
+        };
+        for (filter, atoms) in [
+            (json!({"types":["creature"]}), vec![creature.clone()]),
+            (
+                json!({"nonTypes":["land"],"cls":"permanent"}),
+                vec![nonland.clone()],
+            ),
+            (
+                json!({"types":["enchantment"]}),
+                vec![kind(CardKind::Enchantment)],
+            ),
+            (
+                json!({"types":["creature"],"status":["attacking"]}),
+                vec![creature.clone(), Atom::Attacking],
+            ),
+            (
+                json!({"cls":"permanent","control":"you"}),
+                vec![you.clone()],
+            ),
+            (
+                json!({"types":["creature"],"control":"you"}),
+                vec![creature.clone(), you],
+            ),
+            (
+                json!({"types":["creature"],"control":"opponent"}),
+                vec![creature.clone(), opponent.clone()],
+            ),
+            (
+                json!({"types":["creature"],"withAbility":["flying"]}),
+                vec![
+                    creature.clone(),
+                    Atom::Keyword {
+                        keyword: KeywordAbility::Flying,
+                    },
+                ],
+            ),
+            (
+                json!({"types":["creature"],"withoutAbility":["flying"]}),
+                vec![
+                    creature.clone(),
+                    Atom::NotKeyword {
+                        keyword: KeywordAbility::Flying,
+                    },
+                ],
+            ),
+            (
+                json!({"nonTypes":["land"],"cls":"permanent","control":"opponent"}),
+                vec![nonland.clone(), opponent.clone()],
+            ),
+        ] {
+            for quantifier in ["all", "each"] {
+                assert_eq!(
+                    board(&json!({"ref":quantifier,"filter":filter}), context).unwrap(),
+                    SetExpr::battlefield(Pred(atoms.clone())),
+                    "{filter}"
+                );
             }
-        );
-        assert_eq!(
-            board(&json!({"ref":"each","filter":filter}), Context::Spell).unwrap(),
-            legacy.kernel(Context::Spell),
-            "{legacy:?}"
-        );
+        }
     }
 }
 

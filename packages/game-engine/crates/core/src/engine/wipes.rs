@@ -3,7 +3,6 @@
 //! 603.2c/10a, 608.2c/h, 611.2c, 614.1a/6, 701.8a, 903.9a/b, 514.2.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::ObjectSet;
 
 /// What a board-wide movement does with each member (CR 701.8, 400.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -285,34 +284,5 @@ impl RulesTxn {
             return Err("invalid mass return continuation".into());
         }
         Ok(())
-    }
-}
-
-impl RulesTxn {
-    pub(crate) fn valid_set_effect_targets(
-        &self,
-        e: &ResolvedEffect,
-        targets: &[ObjectId],
-        set: Option<&ObjectSet>,
-    ) -> bool {
-        e.target_handles.len() == targets.len() * 4
-            && targets.len() <= self.event_group_limit()
-            && targets.iter().collect::<BTreeSet<_>>().len() == targets.len()
-            && targets.iter().all(|o| {
-                self.state.rules.cards.contains_key(&o.card)
-                    && self.copiable_definition(o).is_ok_and(|d| match set {
-                        Some(ObjectSet::OpponentNonlandPermanents) => {
-                            !d.characteristics.has_type(CardKind::Land)
-                        }
-                        Some(ObjectSet::ControllerPermanents) => matches!(
-                            d.characteristics.kind,
-                            CardKind::Creature
-                                | CardKind::Artifact
-                                | CardKind::Enchantment
-                                | CardKind::Land
-                        ),
-                        _ => self.historical_creature_possible(&d.characteristics),
-                    })
-            })
     }
 }

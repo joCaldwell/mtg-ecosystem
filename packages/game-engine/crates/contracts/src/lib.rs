@@ -33,7 +33,7 @@ pub use predefined_tokens::PredefinedToken;
 
 pub use controller_library::matches_fixed_amount;
 
-use kir::{Context, PlayerExpr, SetExpr, Verb};
+use kir::{Context, PlayerExpr, Verb};
 
 use serde::{Deserialize, Serialize, de};
 use sha2::{Digest, Sha256};
@@ -605,75 +605,6 @@ pub enum CreaturePowerFilter {
     /// at resolution, or from its last known information once it has left
     /// the battlefield. Admitted only for a triggered ability's one target.
     LessThanSource {},
-}
-/// Closed non-targeted sets, evaluated as an instruction is performed (CR 608.2h).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum ObjectSet {
-    ControllerCreatures,
-    ControllerPermanents,
-    Creatures,
-    NonlandPermanents,
-    OpponentNonlandPermanents,
-    Enchantments,
-    Artifacts,
-    GraveyardCards,
-    AttackingCreatures,
-    OpponentCreatures,
-    FlyingCreatures,
-    NonflyingCreatures,
-}
-impl ObjectSet {
-    /// True when `what` is this set's kernel set in some context: "you" is
-    /// the spell's or the ability's controller (CR 109.5).
-    pub fn denotes(&self, what: &SetExpr) -> bool {
-        [Context::Spell, Context::Activated]
-            .into_iter()
-            .any(|context| *what == self.kernel(context))
-    }
-    /// The kernel set of an end-of-turn set pump (CR 613.4c).
-    pub fn pumped(instruction: &Instruction) -> Option<&SetExpr> {
-        instruction
-            .pumped()
-            .map(|(what, ..)| what)
-            .filter(|what| matches!(what, SetExpr::Matching { .. }))
-    }
-    /// The kernel set this closed set denotes for "you" in `context`. Kernel
-    /// verbs take a general filter; the instructions that still carry an
-    /// `ObjectSet` name one of these.
-    pub fn kernel(&self, context: Context) -> SetExpr {
-        use kir::Atom;
-        let kind = |kind| Atom::Type { kind };
-        let controlled = |player| Atom::ControlledBy { player };
-        let you = || controlled(PlayerExpr::you(context));
-        let opponents = || controlled(PlayerExpr::EachOpponent);
-        let flying = KeywordAbility::Flying;
-        let atoms = match self {
-            Self::GraveyardCards => return SetExpr::graveyards(),
-            Self::ControllerCreatures => vec![kind(CardKind::Creature), you()],
-            Self::ControllerPermanents => vec![you()],
-            Self::Creatures => vec![kind(CardKind::Creature)],
-            Self::NonlandPermanents => return SetExpr::battlefield(kir::Pred::nonland_permanents()),
-            Self::OpponentNonlandPermanents => vec![
-                Atom::NotType {
-                    kind: CardKind::Land,
-                },
-                opponents(),
-            ],
-            Self::Enchantments => vec![kind(CardKind::Enchantment)],
-            Self::Artifacts => vec![kind(CardKind::Artifact)],
-            Self::AttackingCreatures => vec![kind(CardKind::Creature), Atom::Attacking],
-            Self::OpponentCreatures => vec![kind(CardKind::Creature), opponents()],
-            Self::FlyingCreatures => {
-                vec![kind(CardKind::Creature), Atom::Keyword { keyword: flying }]
-            }
-            Self::NonflyingCreatures => vec![
-                kind(CardKind::Creature),
-                Atom::NotKeyword { keyword: flying },
-            ],
-        };
-        SetExpr::battlefield(kir::Pred(atoms))
-    }
 }
 /// CR 111.3–4: precisely defined creature tokens, never copied card definitions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
