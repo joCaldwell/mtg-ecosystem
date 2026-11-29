@@ -492,6 +492,28 @@ def compiler_source_action_sites(sources):
     sites = sorted(set(sites))
     return {'count': len(sites), 'sites': sites}
 
+def compiler_source_search_sites(sources):
+    """Inventory the whole-card grouped-search source authority.
+
+    Library searches for cards with different names or for separate printed
+    slots once had a second admission and lowering path: it parsed printed
+    text in Rust, rebuilt the archive JSON it expected, and exempted the
+    blocks it claimed from the block account. A site is a code reference to
+    the `source_search` module, its source-choice trace (`record_source`,
+    `SourceChoice`, `SourceSelection`) or the account's `source_blocks`
+    exemption, outside test modules. Grouped searches lower only through
+    `rules/verbs/library.rs`.
+    """
+    sites = []
+    pattern = r'\bsource_search\b|\brecord_source\b|\bSource(?:Choice|Selection)\b|\bsource_blocks\b'
+    for path, code in sources.items():
+        if not path.startswith('compiler/src/') or re.search(r'(?:^|[/_])tests(?:\.rs$|/)', path):
+            continue
+        sites.extend(f'{path}:{code.count(chr(10), 0, match.start()) + 1}'
+                     for match in re.finditer(pattern, code))
+    sites = sorted(set(sites))
+    return {'count': len(sites), 'sites': sites}
+
 def split_destruction_route(sources):
     """Count the separate singleton executor and creature destruction proposal."""
     pattern = re.compile(r'\b(?:kernel_destroy_target|DestroyCreature)\b')
@@ -695,6 +717,7 @@ def guardrails(crates):
         'closed_object_sets': closed_object_sets(enums, sources),
         'split_destruction_route': split_destruction_route(sources),
         'compiler_source_action_sites': compiler_source_action_sites(sources),
+        'compiler_source_search_sites': compiler_source_search_sites(sources),
         'dead_status_proposal_sites': dead_status_proposal_sites(sources),
         'split_token_creation_route': split_token_creation_route(sources),
         'split_tap_status_route': split_tap_status_route(sources),

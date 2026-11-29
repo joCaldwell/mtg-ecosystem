@@ -580,6 +580,7 @@ const ENTRY_STATICS: &[&str] = &[
 ];
 const EVALUATED_OBJECTS: &[&str] = &[
     "all",
+    "card-extraction-group",
     "commander",
     "each",
     "filter",
@@ -2844,6 +2845,7 @@ const FIELDS: &[&str] = &[
     "additional",
     "all",
     "allOf",
+    "allocation",
     "allowance",
     "among",
     "amount",
@@ -2875,6 +2877,7 @@ const FIELDS: &[&str] = &[
     "colorless",
     "colors",
     "combat",
+    "combine",
     "comparison",
     "condition",
     "conditionKind",
@@ -2930,6 +2933,7 @@ const FIELDS: &[&str] = &[
     "match",
     "max",
     "maximum",
+    "members",
     "min",
     "minimum",
     "mode",
@@ -3062,6 +3066,7 @@ const VALUES: &[(&str, &[&str])] = &[
         ],
     ),
     ("all", &["true"]),
+    ("allocation", &["distinct-objects"]),
     (
         "amount",
         &[
@@ -3104,6 +3109,7 @@ const VALUES: &[(&str, &[&str])] = &[
     ("colorOnly", &["false", "true"]),
     ("colorless", &["false", "true"]),
     ("combat", &["true"]),
+    ("combine", &["all", "any-nonempty"]),
     (
         "condition",
         &[
@@ -3136,7 +3142,7 @@ const VALUES: &[(&str, &[&str])] = &[
     ),
     ("conditionKind", &["if", "unless"]),
     ("conditionPosition", &["after"]),
-    ("constraint", &["shared-value"]),
+    ("constraint", &["pairwise-different", "shared-value"]),
     ("control", &["not-you", "opponent", "you"]),
     ("controller", &["owner", "you"]),
     (
@@ -3417,7 +3423,7 @@ const VALUES: &[(&str, &[&str])] = &[
     ("pretend", &["lacks-keyword"]),
     ("prevent", &["all", "half", "up-to"]),
     ("prohibition", &["prevent-damage"]),
-    ("property", &["mana-value", "power", "toughness"]),
+    ("property", &["mana-value", "name", "power", "toughness"]),
     ("random", &["true"]),
     ("recipients", &["each", "simultaneous"]),
     (
@@ -3425,6 +3431,7 @@ const VALUES: &[(&str, &[&str])] = &[
         &[
             "all",
             "any-target",
+            "card-extraction-group",
             "commander",
             "each",
             "enchanted",
@@ -3765,7 +3772,7 @@ mod tests {
     /// The account composition took, and the card's compile result.
     fn whole(manifest: &str, raw: &str) -> (crate::CompileResult, Option<Value>) {
         let (result, trace) =
-            crate::reference_trace::traced_with_source(|| crate::compile(manifest, raw));
+            crate::reference_trace::traced_record(|| crate::compile(manifest, raw));
         (result, trace.proved_account)
     }
 

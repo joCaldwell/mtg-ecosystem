@@ -54,7 +54,6 @@ fn grouped_board((r5, r6): (&str, &str), companions: &[&str]) -> Board {
             panic!("grouped search did not compile on both cuts: {legacy:?}; {printed:?}");
         }
     };
-    assert!(definition.provenance.printed_sha256.is_some());
     assert_eq!(definition_tiers(&control), definition_tiers(&definition));
     assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
     catalog.definitions.push(*definition);
@@ -145,15 +144,86 @@ fn finish(game: &mut Game, quantum: u64) {
     panic!("search did not finish");
 }
 
-/// Krosan Verge's "a Forest card and a Plains card" and Lotuslight Dancers'
-/// "a black card, a green card, and a blue card" are card-extraction groups
-/// the block account declines, so both reject whole on both cuts.
+/// The kernel offers only cards that still fit an open slot (CR 701.23b).
+/// A first Forest leaves only the Plains slot open for Krosan Verge's "a
+/// Forest card and a Plains card", so the second Forest is not offered;
+/// Yargle and Multani (black, red, green) fills one of Lotuslight Dancers'
+/// "a black card, a green card, and a blue card", so after Grizzly Bears
+/// takes green, Typhoid Rats (black) is not offered and Storm Crow is.
 #[test]
-fn grouped_search_rejects_overlapping_quality_groups_at_the_account() {
-    for (r5, r6) in [KROSAN_VERGE, LOTUSLIGHT_DANCERS] {
-        let reason = "account:vocabulary:ref=card-extraction-group";
-        crate::account_rejects(r5, reason);
-        crate::account_rejects_in(R6, r6, reason);
+fn grouped_search_fills_each_quality_slot_with_a_distinct_card() {
+    for mode in TRACE_MODES {
+        for quantum in [1, u64::MAX] {
+            let prepared = grouped_board(KROSAN_VERGE, &[])
+                .permanent_or_hand("Krosan Verge", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .library_card("Forest", 0)
+                .library_card("Forest", 0)
+                .library_card("Plains", 0)
+                .library_card("Mountain", 0)
+                .library_card("Forest", 1)
+                .prepare();
+            let mut game = Game::with_trace(prepared, mode);
+            let verge = Driver::object(&game, 0);
+            let request = Driver::request(&mut game, u64::MAX);
+            let abilities: Vec<_> = request
+                .candidates
+                .iter()
+                .filter_map(|candidate| match candidate {
+                    Candidate::Action {
+                        action: action @ Action::ActivateAbility { object, .. },
+                    } if *object == verge => Some(action.clone()),
+                    _ => None,
+                })
+                .collect();
+            let [activate] = abilities.as_slice() else {
+                panic!("{abilities:?}")
+            };
+            Driver::action(&mut game, activate.clone());
+            Driver::pay(&mut game, &[1, 2]);
+            search(&mut game, quantum, &[3, 4, 5], Some(3));
+            // Two Forests never fill both slots.
+            reject_forged_search_found(&game, &[3, 4]);
+            search(&mut game, quantum, &[5], Some(5));
+            finish(&mut game, quantum);
+            for card in [3, 5] {
+                let land = game.current(Driver::object(&game, card)).unwrap();
+                assert_eq!((land.zone, land.tapped), (Zone::Battlefield, true));
+            }
+            assert_eq!(library(&game, 0).len(), 2);
+            assert!(library(&game, 0).contains(&CardId(4)));
+
+            let mut board =
+                grouped_board(LOTUSLIGHT_DANCERS, &[]).permanent_or_hand("Lotuslight Dancers", 0, 0, true);
+            for land in ["Swamp", "Forest", "Island", "Forest", "Forest"] {
+                board = board.permanent_or_hand(land, 0, 0, false);
+            }
+            let prepared = board
+                .library_card("Yargle and Multani", 0)
+                .library_card("Grizzly Bears", 0)
+                .library_card("Typhoid Rats", 0)
+                .library_card("Storm Crow", 0)
+                .library_card("Mountain", 0)
+                .library_card("Forest", 1)
+                .prepare();
+            let mut game = Game::with_trace(prepared, mode);
+            Driver::cast(&mut game, CardId(0));
+            Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
+            search(&mut game, quantum, &[6, 7, 8, 9], Some(6));
+            search(&mut game, quantum, &[7, 8, 9], Some(7));
+            search(&mut game, quantum, &[9], Some(9));
+            finish(&mut game, quantum);
+            for card in [6, 7, 9] {
+                assert_eq!(
+                    game.zone(Driver::object(&game, card)),
+                    Some(Zone::Graveyard { owner: PlayerId(0) })
+                );
+            }
+            let mut rest = library(&game, 0);
+            rest.sort();
+            assert_eq!(rest, [CardId(8), CardId(10)]);
+        }
     }
 }
 

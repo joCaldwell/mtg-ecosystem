@@ -2,13 +2,13 @@ use super::*;
 use serde_json::json;
 
 fn lower(archive: &AcceptedArchive, raw: &str) -> Result<Definition, Failure> {
-    let evidence = ArchiveEvidence::verify_fixture(archive, raw)?;
-    super::lower(archive, raw, evidence.as_ref())
+    ArchiveEvidence::verify_fixture(archive, raw)?;
+    super::lower(archive, raw)
 }
 
 fn blockers(archive: &AcceptedArchive, raw: &str) -> Blockers {
-    let evidence = ArchiveEvidence::verify_fixture(archive, raw).unwrap();
-    super::blockers(archive, raw, evidence.as_ref())
+    ArchiveEvidence::verify_fixture(archive, raw).unwrap();
+    super::blockers(archive, raw)
 }
 
 fn card(kind: CardKind) -> Card<'static> {
@@ -1109,7 +1109,7 @@ fn r5_resolution_mutations_reject() {
         resolution::Resolution::proved(serde_json::from_value(resolution).unwrap())
     };
     let row: serde_json::Value = serde_json::from_str(SAGA).unwrap();
-    let (_, trace) = crate::reference_trace::traced_with_source(|| compile(R5, SAGA));
+    let (_, trace) = crate::reference_trace::traced_record(|| compile(R5, SAGA));
     let account = trace.proved_account.unwrap();
     let resolution = read(account.clone());
     let (text, ability) = (
@@ -2113,7 +2113,7 @@ fn source_exclusion_requires_the_source_referent() {
     let archive = accepted_manifest(R5).unwrap();
     for raw in [KAVU_MAULER, PILEDRIVER] {
         let (definition, trace) =
-            crate::reference_trace::traced_with_source(|| lower(archive, raw));
+            crate::reference_trace::traced_record(|| lower(archive, raw));
         definition.unwrap();
         assert_eq!(trace.proved_account.unwrap()["faces"], pinned_account(raw));
         let instant = changed(raw, |row| {
@@ -2302,7 +2302,7 @@ fn ast_local_reference_cards_compile_without_the_binder() {
         accepted_manifest(R6).unwrap(),
     );
     let traced =
-        |archive, raw: &str| crate::reference_trace::traced_with_source(|| lower(archive, raw));
+        |archive, raw: &str| crate::reference_trace::traced_record(|| lower(archive, raw));
     let absent = |raw: &str| {
         crate::tests::changed_source(raw, |row| {
             let row = row.as_object_mut().unwrap();
@@ -2371,7 +2371,7 @@ fn printed_keyword_cards_compile_from_text_without_the_binder() {
         accepted_manifest(R6).unwrap(),
     );
     let traced =
-        |archive, raw: &str| crate::reference_trace::traced_with_source(|| lower(archive, raw));
+        |archive, raw: &str| crate::reference_trace::traced_record(|| lower(archive, raw));
     let absent = |raw: &str| {
         crate::tests::changed_source(raw, |row| {
             let row = row.as_object_mut().unwrap();

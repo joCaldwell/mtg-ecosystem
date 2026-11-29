@@ -144,7 +144,7 @@ fn intake(
         }
         hash.update(&bytes);
         let raw = line_text(&bytes)?;
-        let card_evidence = evidence.record(raw, read, archive_line)?;
+        evidence.record(raw, read, archive_line)?;
         let row: Value =
             strict_read(raw).map_err(|e| format!("archive line {archive_line}: {e}"))?;
         let source = &row["source"];
@@ -174,7 +174,7 @@ fn intake(
         }
         let facts = BulkCardFacts::from_source(source)?;
         let (status, reason_code, phase, location) =
-            match assess_record(archive, raw, &row, card_evidence.as_ref()) {
+            match assess_record(archive, raw, &row) {
                 RecordAssessment::Definition(definition) => {
                     definitions.push(definition);
                     (

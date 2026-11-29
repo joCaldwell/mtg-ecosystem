@@ -3,7 +3,7 @@ use crate::{
     CompileResult,
     bulk::OutcomePhase,
     compile_result, compose,
-    ingest::{ArchiveEvidence, evidence::CardEvidence},
+    ingest::ArchiveEvidence,
 };
 use mtg_contracts::bulk_catalog::BulkStatus;
 use mtg_contracts::*;
@@ -42,7 +42,7 @@ fn io(e: std::io::Error) -> CoverageError {
 fn verified_rows(
     archive: &AcceptedArchive,
     text: &str,
-    mut visit: impl FnMut(usize, &str, Option<&CardEvidence>) -> Result<(), CoverageError>,
+    mut visit: impl FnMut(usize, &str) -> Result<(), CoverageError>,
 ) -> Result<(), CoverageError> {
     let mut lines = text.split_inclusive('\n');
     let invalid = |line, reason| CoverageError::InvalidRecord { line, reason };
@@ -55,10 +55,10 @@ fn verified_rows(
             None if !archive.cut.is_schema5() => line,
             None => return Err(invalid(number, "R6 row is missing LF".into())),
         };
-        let card = evidence
+        evidence
             .record(raw, line.len(), number)
             .map_err(|reason| invalid(number, reason))?;
-        visit(number, raw, card.as_ref())?;
+        visit(number, raw)?;
     }
     evidence.finish().map_err(|reason| invalid(1, reason))
 }
@@ -252,7 +252,6 @@ pub(crate) fn assess_record(
     accepted: &AcceptedArchive,
     raw: &str,
     row: &Value,
-    evidence: Option<&CardEvidence>,
 ) -> RecordAssessment {
     let gap = |status, reason, phase, location| RecordAssessment::Gap {
         status,
@@ -264,7 +263,7 @@ pub(crate) fn assess_record(
         return gap(BulkStatus::Unparsed, reason, OutcomePhase::Scope, None);
     }
     let ast = &row["faces"][0]["result"]["abilities"];
-    match compile_result(compose::lower(accepted, raw, evidence)) {
+    match compile_result(compose::lower(accepted, raw)) {
         CompileResult::Lowered { definition } => {
             let mut singleton = Catalog {
                 schema_version: CURRENT_IR_VERSION,
@@ -343,9 +342,8 @@ fn record_blockers(
     accepted: &AcceptedArchive,
     raw: &str,
     row: &Value,
-    evidence: Option<&CardEvidence>,
 ) -> Vec<Blocker> {
-    let found = crate::compose::blockers(accepted, raw, evidence);
+    let found = crate::compose::blockers(accepted, raw);
     let faces = row["faces"].as_array();
     let blocks = faces
         .into_iter()
@@ -409,13 +407,13 @@ pub fn composition_gaps(archive: &Path) -> Result<Vec<CompositionGap>, CoverageE
         return Err(CoverageError::ArchiveHashMismatch);
     }
     let mut gaps = vec![];
-    verified_rows(accepted, text, |line, raw, evidence| {
+    verified_rows(accepted, text, |line, raw| {
         let row: Value =
             strict_read(raw).map_err(|reason| CoverageError::InvalidRecord { line, reason })?;
-        if archive_exclusion(&row).is_some() || compose::lower(accepted, raw, evidence).is_ok() {
+        if archive_exclusion(&row).is_some() || compose::lower(accepted, raw).is_ok() {
             return Ok(());
         }
-        let blockers = record_blockers(accepted, raw, &row, evidence);
+        let blockers = record_blockers(accepted, raw, &row);
         if blockers.is_empty() {
             return Ok(());
         }
@@ -511,7 +509,7 @@ pub fn coverage_selected(
     let mut reasons: BTreeMap<(String, String), (usize, Vec<String>)> = BTreeMap::new();
     let mut tsv = String::from("oracle_id\tname\tstatus\treason\n");
     let mut blockers = String::from("oracle_id\tcommander_legal\tkind\tblock\tcode\n");
-    verified_rows(accepted, text, |line, raw, evidence| {
+    verified_rows(accepted, text, |line, raw| {
         let selected = match (only, row_identity(raw)) {
             (None, _) => None,
             (Some(only), Some(id)) if only.contains(id.as_ref()) => Some(id),
@@ -552,7 +550,7 @@ pub fn coverage_selected(
                 reason: "missing source.legalities.commander".into(),
             })?
             == "legal";
-        let result = assess_record(accepted, raw, &row, evidence);
+        let result = assess_record(accepted, raw, &row);
         if matches!(
             result,
             RecordAssessment::Gap {
@@ -560,7 +558,7 @@ pub fn coverage_selected(
                 ..
             }
         ) {
-            for blocker in record_blockers(accepted, raw, &row, evidence) {
+            for blocker in record_blockers(accepted, raw, &row) {
                 blockers.push_str(&format!(
                     "{}\t{legal}\t{}\t{}\t{}\n",
                     escape_tsv(id),

@@ -64,7 +64,12 @@ pub(super) fn search(
     {
         return Err(search_error("zones"));
     }
-    let (filter, maximum, up_to) = found(&searched.r#for)?;
+    let Found {
+        filter,
+        maximum,
+        up_to,
+        group,
+    } = found(&searched.r#for)?;
     // CR 701.23d: a search simply for a quantity must find that many.
     if up_to && filter.0.is_empty() {
         return Err(search_error("up_to_quantity"));
@@ -88,7 +93,7 @@ pub(super) fn search(
         ..,
     ] = &steps[at..]
     {
-        if !you || maximum != 1 || !top_after_shuffle(movement, &who_value) {
+        if !you || maximum != 1 || group.is_some() || !top_after_shuffle(movement, &who_value) {
             return Err(search_error("found_cards"));
         }
         validate_search_shuffle(shuffle, &who_value)?;
@@ -114,6 +119,7 @@ pub(super) fn search(
     if you
         && reveal
         && up_to
+        && group.is_none()
         && maximum == 2
         && matches!(cx.context, Context::Spell | Context::Activated)
         && matches!(steps.get(1), Some(ast::Effect::Reveal(revealed))
@@ -182,7 +188,7 @@ pub(super) fn search(
     let search = cx.act(Verb::Search {
         player: player.clone(),
         search: kir::SearchSpec {
-            group: None,
+            group,
             filter,
             maximum: Amount::fixed(maximum),
             to,
@@ -319,12 +325,28 @@ fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Fai
     }
 }
 
-/// The found cards: a filter, a fixed positive count and "up to".
-fn found(find: &ast::ObjectRef) -> Result<(kir::Pred, i64, bool), Failure> {
-    let ast::ObjectRef::Filter(found) = find else {
-        return Err(search_error("for"));
+/// The found cards: a filter, a fixed positive count and "up to", or a
+/// group with its own legality (CR 701.23a-b): "up to N [quality] cards
+/// with different names" (CR 201.2b) or separate printed slots ("a white
+/// card, a blue card, and a black card"), each found card filling a
+/// different slot. A player may fail to find any of them (CR 701.23b), so
+/// "and" and "and/or" between the slots find the same groups.
+fn found(find: &ast::ObjectRef) -> Result<Found, Failure> {
+    let found = match find {
+        ast::ObjectRef::Filter(found) => found,
+        ast::ObjectRef::CardExtractionGroup(group) => return extraction_group(group),
+        _ => return Err(search_error("for")),
     };
-    if found.group_constraints.is_some() || found.random.is_some() {
+    let group = match found.group_constraints.as_deref() {
+        None => None,
+        Some([ast::GroupConstraint::PairwiseDifferent(different)])
+            if different.property == ast::GroupConstraintPairwiseDifferentProperty::Name =>
+        {
+            Some(kir::SearchGroup::DifferentNames)
+        }
+        Some(_) => return Err(search_error("group")),
+    };
+    if found.random.is_some() {
         return Err(search_error("for"));
     }
     let maximum = match &*found.count {
@@ -336,7 +358,64 @@ fn found(find: &ast::ObjectRef) -> Result<(kir::Pred, i64, bool), Failure> {
         Some(true) => true,
         Some(false) => return Err(search_error("for")),
     };
-    Ok((lower_card_filter(&found.filter)?, maximum, up_to))
+    let filter = lower_card_filter(&found.filter)?;
+    if group.is_some() && filter.0.is_empty() {
+        return Err(search_error("group"));
+    }
+    Ok(Found {
+        filter,
+        maximum,
+        up_to,
+        group,
+    })
+}
+
+/// CR 701.23a: two to eight slots of the searcher's own library, one card
+/// each, every slot with a printed quality.
+fn extraction_group(group: &ast::ObjectRefCardExtractionGroup) -> Result<Found, Failure> {
+    let ast::ObjectRefCardExtractionGroup {
+        members,
+        combine: _,
+        allocation: _,
+        source: None,
+    } = group
+    else {
+        return Err(search_error("group"));
+    };
+    if !(2..=8).contains(&members.len()) {
+        return Err(search_error("group"));
+    }
+    let slots = members
+        .iter()
+        .map(|member| match member {
+            ast::CardExtractionSlot {
+                filter,
+                count,
+                up_to: None,
+                group_constraints: None,
+            } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => {
+                let slot = lower_card_filter(filter)?;
+                if slot.0.is_empty() {
+                    return Err(search_error("group"));
+                }
+                Ok(slot)
+            }
+            _ => Err(search_error("group")),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Found {
+        filter: kir::Pred::default(),
+        maximum: slots.len() as i64,
+        up_to: false,
+        group: Some(kir::SearchGroup::Separate { slots }),
+    })
+}
+
+struct Found {
+    filter: kir::Pred,
+    maximum: i64,
+    up_to: bool,
+    group: Option<kir::SearchGroup>,
 }
 
 /// A pronoun naming the found cards; the archive binding proves it names

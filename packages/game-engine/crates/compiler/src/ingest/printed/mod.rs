@@ -11,7 +11,6 @@ use serde_json::Value;
 )]
 pub(crate) mod evidence;
 mod facts;
-pub(crate) use facts::word_number;
 mod nodes;
 mod quotes;
 mod text;
