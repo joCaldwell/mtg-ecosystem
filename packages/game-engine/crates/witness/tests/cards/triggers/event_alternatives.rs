@@ -1,5 +1,6 @@
 //! Frozen R5 witnesses for disjoint trigger alternatives and same-kind
-//! departures (CR 119.9, 506.4, 509.1a, 509.3a, 603.2c, 603.6c, 603.10a).
+//! departures (CR 119.9, 506.4, 509.1a, 509.3a, 603.2c, 603.6c, 603.10a,
+//! 700.7).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
@@ -7,6 +8,7 @@ const SAVVY_HUNTER: &str = record!("602132c2-8ee8-41f8-bfac-cb17d32203f5");
 const VELA: &str = record!("185e34f0-60ae-4b07-94ac-96cef11b1604");
 const BRANDYWINE_FARMER: &str = record!("0fea3406-e5c7-4d5c-9890-6f1bc04a7cb8");
 const MACH_1: &str = record!("75810ce7-328c-4512-8e36-fd3badbd3997");
+const ZULAPORT_CUTTHROAT: &str = record!("76b003e0-15af-4f22-bdf2-1ade5430964a");
 
 fn tokens(g: &Game, seat: u8) -> usize {
     g.state
@@ -114,6 +116,57 @@ fn event_alternatives_self_or_another_creature_leaves() {
     assert!(g.current(vela).is_err());
     assert_eq!(life(&g, 1), plus(&before, -2));
     assert_eq!(collected(&g, vela), 2);
+    assert_recoverable((&g).into());
+}
+
+/// Zulaport Cutthroat: "Whenever this creature or another creature you
+/// control dies, each opponent loses 1 life and you gain 1 life." An
+/// opponent's creature dying does not trigger it; your Grizzly Bears and
+/// then the Cutthroat itself each do, the source matched by identity
+/// (CR 603.2c, 603.10a, 700.7).
+#[test]
+fn event_alternatives_self_or_another_creature_you_control_dies() {
+    let mut g = Game::with_trace(
+        prepare(
+            board(&[ZULAPORT_CUTTHROAT], TurnStep::PrecombatMain)
+                .permanent_or_hand("Zulaport Cutthroat", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Lightning Bolt", 1, 1, true)
+                .permanent_or_hand("Lightning Bolt", 1, 1, true)
+                .permanent_or_hand("Lightning Bolt", 1, 1, true)
+                .permanent_or_hand("Mountain", 1, 1, false)
+                .permanent_or_hand("Mountain", 1, 1, false)
+                .permanent_or_hand("Mountain", 1, 1, false),
+        ),
+        TraceMode::Detailed,
+    );
+    assert!(matches!(
+        g.definition(CardId(0)).unwrap().triggered[0].condition.pattern(),
+        EventPattern::Dies { object } if matches!(object.0.as_slice(), [kir::Atom::AnyOf { .. }])
+    ));
+    let (cutthroat, ours, theirs) = (
+        Driver::object(&g, 0),
+        Driver::object(&g, 1),
+        Driver::object(&g, 2),
+    );
+    let before = life(&g, 1);
+    for (bolt, mountain, victim, lost) in
+        [(3, 6, theirs, 0), (4, 7, ours, -1), (5, 8, cutthroat, -2)]
+    {
+        drive(&mut g, &[], |g| g.state.rules.priority == PlayerId(1));
+        Driver::cast(&mut g, CardId(bolt));
+        Driver::pick_object(&mut g, victim);
+        Driver::pay(&mut g, &[mountain]);
+        drive(&mut g, &[], |g| triggered(g) || g.current(victim).is_err());
+        if triggered(&g) {
+            checked(&g);
+        }
+        settle(&mut g);
+        assert!(g.current(victim).is_err());
+        assert_eq!(life(&g, 1), plus(&before, lost));
+    }
+    assert_eq!(collected(&g, cutthroat), 2);
     assert_recoverable((&g).into());
 }
 

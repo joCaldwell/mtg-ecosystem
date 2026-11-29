@@ -3011,6 +3011,12 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
             both_cuts!("4d67357c-5939-45c8-a656-aaf76728a5a6"),
             format!("Event {{ pattern: StepBegins {{ step: End, active: {controller} }}, intervening_if: Some(TurnHistory {{ fact: SpellsCast, cmp: Exactly, value: Quantity(0) }}), once_each_turn: false, your_turn: false }}"),
         ),
+        // "this creature or another creature [you control] dies" is one death
+        // matched by either alternative, the source by identity (CR 603.2c, 700.7).
+        (both_cuts!("76b003e0-15af-4f22-bdf2-1ade5430964a"), plain(&format!("Dies {{ object: Pred([AnyOf {{ alternatives: [{source}, Pred([Type {{ kind: Creature }}, ControlledBy {{ player: {controller} }}, IsNot {{ object: Source }}])] }}]) }}"))),
+        (both_cuts!("4cdbc466-42fc-471f-beab-397caec18101"), plain(&format!("Dies {{ object: Pred([AnyOf {{ alternatives: [{source}, Pred([Type {{ kind: Creature }}, ControlledBy {{ player: {controller} }}, IsNot {{ object: Source }}])] }}]) }}"))),
+        (both_cuts!("3739b179-bc81-4737-8376-66a57e16b942"), plain(&format!("Dies {{ object: Pred([AnyOf {{ alternatives: [{source}, Pred([Type {{ kind: Creature }}, IsNot {{ object: Source }}])] }}]) }}"))),
+        (both_cuts!("d61fb9e8-d05a-481a-a90f-5def300c9abb"), plain(&format!("Dies {{ object: Pred([AnyOf {{ alternatives: [{source}, Pred([Type {{ kind: Creature }}, IsNot {{ object: Source }}])] }}]) }}"))),
     ];
     for ((old, new), expected) in &cases {
         assert_eq!(event(old), *expected);
@@ -3108,6 +3114,34 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
         })),
         plain(&format!(
             "BecomesTarget {{ object: {source}, by: {controller}, kind: SpellOrAbility }}"
+        ))
+    );
+    // "this creature or a creature you control dies" overlaps at the source
+    // and still triggers once per death (CR 603.2c); a nontoken qualifier
+    // stays on the other alternative.
+    let cutthroat = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/phase1-r5/76b003e0-15af-4f22-bdf2-1ade5430964a.json"
+    ));
+    assert_eq!(
+        event(&ability(cutthroat, 0, |a| {
+            a["trigger"]["events"][1]["what"]["filter"]
+                .as_object_mut()
+                .unwrap()
+                .remove("other");
+        })),
+        plain(&format!(
+            "Dies {{ object: Pred([AnyOf {{ alternatives: [{source}, Pred([Type {{ kind: Creature }}, ControlledBy {{ player: {controller} }}])] }}]) }}"
+        ))
+    );
+    assert_eq!(
+        event(&ability(
+            cutthroat,
+            0,
+            |a| a["trigger"]["events"][1]["what"]["filter"]["nonToken"] = json!(true)
+        )),
+        plain(&format!(
+            "Dies {{ object: Pred([AnyOf {{ alternatives: [{source}, Pred([Type {{ kind: Creature }}, ControlledBy {{ player: {controller} }}, NotToken, IsNot {{ object: Source }}])] }}]) }}"
         ))
     );
     // Intervening-if: the neighbouring statuses, counts and polarity.
