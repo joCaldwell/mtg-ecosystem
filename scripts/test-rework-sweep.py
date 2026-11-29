@@ -242,6 +242,7 @@ class SweepTests(unittest.TestCase):
                                             'mirrored_shape_guards', 'routing_ladder_pairs',
                                             'runtime_bridge_references', 'library_continuation_block_copies',
                                             'dead_effect_carriers', 'redundant_loss_trace_records',
+                                            'compiler_wording_duplication',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions',
@@ -400,6 +401,23 @@ class SweepTests(unittest.TestCase):
         })
         sample.write_text('struct SearchSample { player: PlayerId }\n')
         self.assertEqual(guardrails(self.out)['library_continuation_block_copies']['count'], 2)
+
+    def test_compiler_wording_guardrail_counts_both_history_recognizers_and_phrase_paths(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose'
+        compose.mkdir(parents=True, exist_ok=True)
+        activation = compose / 'activation_restrictions.rs'
+        activation.write_text(
+            'fn condition(path: &str) -> Result<(Cond, Vec<String>), Failure> {}\n'
+            'fn combinations() {}\nfn term_phrases() {}\nfn turn_fact() {}\n'
+            'if line.ends_with(&format!("Activate only {joined}.")) {}\n'
+            '// fn turn_fact() {}\n')
+        events = compose / 'events.rs'
+        events.write_text('fn turn_history(raw: &Value) -> Option<Intervening> {}\n')
+        self.assertEqual(guardrails(self.out)['compiler_wording_duplication']['count'], 6)
+        activation.write_text('fn condition(ast: &Condition) -> Result<Cond, Failure> {}\n')
+        events.write_text('fn intervening(ast: &Condition) { turn_facts::lower(ast); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_wording_duplication'], {'count': 0, 'sites': []})
 
     def test_dead_carrier_guardrails_cover_native_and_visible_declarations(self):
         self.write_guardrail_sources(self.out)

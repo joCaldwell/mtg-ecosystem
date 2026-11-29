@@ -2699,3 +2699,53 @@ fn printed_keyword_cards_compile_from_text_without_the_binder() {
         )
     );
 }
+
+#[test]
+fn activation_and_intervening_if_read_the_same_turn_fact() {
+    use kir::{Cmp, Cond, Intervening, TurnFact};
+    use serde_json::Value;
+
+    let you = |_: &str| Ok(Some(PlayerExpr::you(kir::Context::Activated)));
+    let restriction = |condition: &Value, line: &str| {
+        activation_restrictions::lower(
+            Some(json!({"restriction": "condition", "condition": condition})),
+            line,
+            &you,
+        )
+    };
+    let read = |condition: &Value| events::intervening(condition, &EventPattern::self_enters());
+    let clause = json!({
+        "condition": "cast-count",
+        "who": {"player": "you"},
+        "what": {"cls": "spell", "nonTypes": ["creature"]},
+        "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 2}},
+        "during": "this-turn"
+    });
+    let printed =
+        "{1}: Add {C}. Activate only if you've cast two or more noncreature spells this turn.";
+    let (_, terms) = restriction(&clause, printed).unwrap();
+    let cond = terms.unwrap().condition.unwrap();
+    assert_eq!(
+        cond,
+        Cond::TurnHistory {
+            fact: TurnFact::NoncreatureSpellsCast,
+            cmp: Cmp::AtLeast,
+            value: 2.into(),
+        }
+    );
+    assert_eq!(read(&clause).unwrap(), Intervening::of(&cond).unwrap());
+    assert!(restriction(&clause, &printed.replace("two", "three")).is_err());
+    assert!(restriction(&clause, &printed.replace("noncreature ", "")).is_err());
+    assert!(restriction(&clause, &format!("{printed} Activate only once each turn.")).is_err());
+
+    let mut qualified = clause.clone();
+    qualified["what"]["colors"] = json!(["red"]);
+    let mut opponent = clause.clone();
+    opponent["who"]["player"] = json!("an-opponent");
+    let mut comparison = clause;
+    comparison["comparison"]["value"] = json!({"amount": "x"});
+    for unsupported in [qualified, opponent, comparison] {
+        assert!(restriction(&unsupported, printed).is_err());
+        assert!(read(&unsupported).is_err());
+    }
+}
