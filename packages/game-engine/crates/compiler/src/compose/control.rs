@@ -17,8 +17,9 @@
 //!   impossible).
 //! * CR 118.12a: "unless [player] pays" is [`Node::UnlessPays`] for
 //!   fixed mana, life or a single artifact discard.
-//! * CR 118.12, 608.2c: "[player] may pay [cost]. If they do/don't, ..."
-//!   is [`Node::IfPays`] / [`Node::UnlessPays`] over the next sentence.
+//! * CR 118.12, 608.2c: the typed "[player] may pay [cost]. If they
+//!   do/don't, ..." pair is [`Node::IfPays`] / [`Node::UnlessPays`] over
+//!   the next sentence.
 //!   A controller's optional sacrifice of one creature uses the same route.
 //! * CR 614.15: an "instead" step that changes only the amount of the
 //!   original effect is one [`Node::If`] with both branches.
@@ -110,11 +111,20 @@ enum Kind {
     Optional { who: Option<String> },
     /// `path` is the printed sentence; its condition is read on lowering.
     Condition { path: String, unless: bool },
-    /// `path` is the printed optional `pay-cost` step a following "if you
-    /// do" (`unless` false) or "if you don't" (`unless` true) reads.
-    Pays { path: String, unless: bool },
+    /// The exact preceding typed payment and its printed reference paths.
+    Pays {
+        path: String,
+        step: PaymentStep,
+        unless: bool,
+    },
     /// The step's original instruction precedes its replacement.
     Instead { path: String },
+}
+
+#[derive(Clone, Debug)]
+enum PaymentStep {
+    Pay(Box<ast::EffectPayCost>),
+    Sacrifice(Box<ast::EffectSacrifice>),
 }
 
 /// A block's sentences with their control peeled off.
@@ -141,10 +151,14 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
     let mut sentences = Vec::with_capacity(effects.len());
     let mut wraps = Vec::new();
     // The printed optional payment an "if you do/don't" sentence reads.
-    let mut payment: Option<String> = None;
+    let mut payment = None;
     for (index, sentence) in effects.iter().enumerate() {
-        if let Some(path) = paid_sentence(sentence, effects.get(index + 1)) {
-            payment = Some(format!("/effects/{index}/{path}"));
+        if let Some((step, unless)) = paid_sentence(sentence, effects.get(index + 1)) {
+            payment = Some(Kind::Pays {
+                path: format!("/effects/{index}/steps/0"),
+                step,
+                unless,
+            });
             continue;
         }
         let core_index = sentences.len();
@@ -169,8 +183,7 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
             core.insert("steps".into(), Value::Array(steps.clone()));
         }
         // CR 608.2c: where the condition is printed does not change it.
-        if let Some(path) = payment.take() {
-            let unless = fields["condition"]["condition"] == "you-dont";
+        if let Some(kind) = payment.take() {
             for key in ["condition", "conditionKind"] {
                 core.remove(key);
             }
@@ -179,7 +192,7 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
                 start: 0,
                 end: steps.len(),
                 depth: 0,
-                kind: Kind::Pays { path, unless },
+                kind,
             });
         } else if fields.contains_key("condition") {
             let unless = match fields.get("conditionKind").and_then(Value::as_str) {
@@ -239,34 +252,53 @@ fn private_selection(effects: &[Value]) -> bool {
 
 /// CR 118.12, 608.2c: a sentence that is only "[player] may pay [cost]",
 /// followed by an "If [they] do" or "If [they] don't" sentence, is the
-/// payment that sentence performs on. Returns the payment step's path within
-/// the sentence.
-fn paid_sentence(sentence: &Value, next: Option<&Value>) -> Option<&'static str> {
-    let fields = sentence.as_object()?;
-    let [step] = fields.get("steps")?.as_array()?.as_slice() else {
+/// payment that sentence performs on. An intervening action cannot supply
+/// this dependency, and the clause reads the choice to pay.
+fn paid_sentence(sentence: &Value, next: Option<&Value>) -> Option<(PaymentStep, bool)> {
+    let next = ast::Sentence::deserialize(next?).ok()?;
+    let unless = match next.condition.as_deref()? {
+        ast::Condition::YouDo(_) => false,
+        ast::Condition::YouDont(_) => true,
+        _ => return None,
+    };
+    if next.condition_kind != Some(ast::SentenceConditionKind::If)
+        || next.condition_position.is_some()
+    {
+        return None;
+    }
+    let ast::Sentence {
+        condition: None,
+        condition_kind: None,
+        condition_position: None,
+        otherwise: None,
+        bindings: None,
+        after_conditional: None,
+        steps,
+    } = ast::Sentence::deserialize(sentence).ok()?
+    else {
         return None;
     };
-    let step_fields = step.as_object()?;
-    let next = next?.as_object()?;
-    (fields.len() == 1
-        && step["optional"] == true
-        && (step["effect"] == "pay-cost" && step_fields.contains_key("costs")
-            || step["effect"] == "sacrifice" && step_fields.contains_key("what"))
-        && step_fields.keys().all(|k| match k.as_str() {
-            "effect" | "who" | "optional" | "decidedBy" => true,
-            "costs" => step["effect"] == "pay-cost",
-            "what" => step["effect"] == "sacrifice",
-            _ => false,
-        })
-        && step_fields.contains_key("who")
-        && next.get("conditionKind") == Some(&Value::from("if"))
-        && !next.contains_key("conditionPosition")
-        && matches!(
-            next.get("condition").and_then(Value::as_object),
-            Some(c) if c.len() == 1
-                && matches!(c.get("condition").and_then(Value::as_str), Some("you-do" | "you-dont"))
-        ))
-    .then_some("steps/0")
+    let [step] = <[ast::Effect; 1]>::try_from(steps).ok()?;
+    let step = match step {
+        ast::Effect::PayCost(pay)
+            if pay.optional.is_some()
+                && step
+                    .unread(&["who", "optional", "decidedBy", "costs"])
+                    .is_none() =>
+        {
+            PaymentStep::Pay(pay)
+        }
+        ast::Effect::Sacrifice(sacrifice)
+            if sacrifice.optional.is_some()
+                && step
+                    .unread(&["who", "optional", "decidedBy", "what"])
+                    .is_none() =>
+        {
+            PaymentStep::Sacrifice(sacrifice)
+        }
+        _ => return None,
+    };
+    Some((step, unless))
 }
 
 /// Append one printed step's core steps, recording its choice.
@@ -450,27 +482,34 @@ impl Site<'_> {
                 }
                 Node::Optional { chooser, node }
             }
-            Kind::Pays { path, unless } => {
-                let step = self.sentence(path)?;
+            Kind::Pays { path, step, unless } => {
                 let payer = self.player(&format!("{path}/who"))?;
-                let chooser = match step.get("decidedBy") {
-                    Some(_) => self.player(&format!("{path}/decidedBy"))?,
-                    None => PlayerExpr::you(self.context),
+                let decided_by = match step {
+                    PaymentStep::Pay(pay) => pay.decided_by.as_deref(),
+                    PaymentStep::Sacrifice(sacrifice) => sacrifice.decided_by.as_deref(),
+                };
+                let chooser = if decided_by.is_some() {
+                    self.player(&format!("{path}/decidedBy"))?
+                } else {
+                    PlayerExpr::you(self.context)
                 };
                 if chooser != payer {
                     return reject("payment_shape");
                 }
-                let payment = if step["effect"] == "sacrifice" {
-                    if !single_card(&step["what"], serde_json::json!({"types": ["creature"]})) {
-                        return reject("payment_sacrifice");
+                let payment = match step {
+                    PaymentStep::Pay(pay) => {
+                        self.implicit_payer(&format!("{path}/costs/0/payer"), &payer)?;
+                        payment(&pay.costs)?
                     }
-                    Payment::Sacrifice {
-                        count: 1,
-                        filter: kir::Pred::creatures(),
+                    PaymentStep::Sacrifice(sacrifice)
+                        if single_card(&sacrifice.what, "creature", None) =>
+                    {
+                        Payment::Sacrifice {
+                            count: 1,
+                            filter: kir::Pred::creatures(),
+                        }
                     }
-                } else {
-                    self.implicit_payer(&format!("{path}/costs/0/payer"), &payer)?;
-                    payment(&step["costs"])?
+                    PaymentStep::Sacrifice(_) => return reject("payment_sacrifice"),
                 };
                 if *unless {
                     Node::UnlessPays {
@@ -494,7 +533,10 @@ impl Site<'_> {
                 if *unless && condition["condition"] == "pays" {
                     return Ok(Node::UnlessPays {
                         payer: self.payer(path, condition, &node)?,
-                        payment: payment(&condition["cost"])?,
+                        payment: payment(
+                            &Vec::<ast::Cost>::deserialize(&condition["cost"])
+                                .map_err(|_| unsupported("compose.control", "payment_shape"))?,
+                        )?,
                         node,
                     });
                 }
@@ -718,7 +760,13 @@ impl Site<'_> {
                     identity: super::keywords::KICKER.into(),
                 })
             }
-            Some("you-do" | "you-dont") => reject("you_do"),
+            _ if matches!(
+                ast::Condition::deserialize(condition),
+                Ok(ast::Condition::YouDo(_) | ast::Condition::YouDont(_))
+            ) =>
+            {
+                reject("you_do")
+            }
             Some(other) => Err(unsupported("compose.control", format!("condition:{other}"))),
             None => reject("condition_shape"),
         }
@@ -803,36 +851,45 @@ fn own_library(node: &Node, player: &PlayerExpr) -> bool {
     }
 }
 
-fn single_card(what: &Value, filter: Value) -> bool {
-    *what
-        == serde_json::json!({
-            "ref": "filter", "filter": filter, "count": {"amount": "fixed", "value": 1}
-        })
+fn single_card(what: &ast::ObjectRef, kind: &str, class: Option<ast::ObjectFilterCls>) -> bool {
+    let ast::ObjectRef::Filter(what) = what else {
+        return false;
+    };
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to: None,
+        group_constraints: None,
+        random: None,
+    } = what.as_ref()
+    else {
+        return false;
+    };
+    matches!(count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
+        && matches!(filter.types.as_deref(), Some([name]) if name == kind)
+        && filter.cls == class
+        && matches!(
+            present_fields(filter).as_slice(),
+            ["types"] | ["types", "cls"]
+        )
 }
 
 /// CR 118.12a: the fixed cost of one resolution payment.
-fn payment(cost: &Value) -> Result<Payment, Failure> {
-    let Some([cost]) = cost.as_array().map(Vec::as_slice) else {
+fn payment(costs: &[ast::Cost]) -> Result<Payment, Failure> {
+    let [cost] = costs else {
         return reject("payment_shape");
     };
-    match cost["cost"].as_str() {
-        Some("mana") if cost.as_object().map(Map::len) == Some(2) => {
-            let symbols = cost["symbols"]
-                .as_array()
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| unsupported("compose.control", "payment_shape"))?;
-            let mut printed = String::new();
-            for symbol in symbols {
-                let symbol = symbol
-                    .as_str()
-                    .filter(|symbol| !symbol.contains(['{', '}']))
-                    .ok_or_else(|| unsupported("compose.control", "payment:mana_symbol"))?;
-                printed.push('{');
-                printed.push_str(symbol);
-                printed.push('}');
+    match cost {
+        ast::Cost::Mana(mana) if mana.multiplier.is_none() => {
+            if mana.symbols.is_empty() {
+                return reject("payment_shape");
             }
-            let cost = crate::ingest::mana_cost(&printed)
+            let mana = crate::ingest::activation_mana(&mana.symbols, "compose.control")
                 .map_err(|_| unsupported("compose.control", "payment:mana_symbol"))?;
+            if mana.x || !mana.hybrid.is_empty() {
+                return reject("payment:mana_symbol");
+            }
+            let cost = mana.base;
             if cost.colored.is_empty() {
                 Ok(Payment::Generic {
                     amount: kir::Amount::Fixed {
@@ -843,20 +900,15 @@ fn payment(cost: &Value) -> Result<Payment, Failure> {
                 Ok(Payment::Mana { mana: cost })
             }
         }
-        Some("pay-life") if cost.as_object().map(Map::len) == Some(2) => {
-            let amount: ast::Amount = typed(&cost["amount"], "amount")?;
-            Ok(Payment::Life {
-                amount: kir::Amount::Fixed {
-                    value: fixed_positive_amount(&amount)?,
-                },
-            })
-        }
-        Some("discard")
-            if cost.as_object().map(Map::len) == Some(2)
-                && single_card(
-                    &cost["what"],
-                    serde_json::json!({"types": ["artifact"], "cls": "card"}),
-                ) =>
+        ast::Cost::PayLife(life) if life.multiplier.is_none() => Ok(Payment::Life {
+            amount: kir::Amount::Fixed {
+                value: fixed_positive_amount(&life.amount)?,
+            },
+        }),
+        ast::Cost::Discard(discard)
+            if discard.random.is_none()
+                && matches!(discard.what.as_ref(), ast::CostDiscardWhat::ObjectRef(what)
+                    if single_card(what, "artifact", Some(ast::ObjectFilterCls::Card))) =>
         {
             Ok(Payment::Discard {
                 count: 1,
@@ -865,8 +917,7 @@ fn payment(cost: &Value) -> Result<Payment, Failure> {
                 }]),
             })
         }
-        Some(other) => Err(unsupported("compose.control", format!("payment:{other}"))),
-        None => reject("payment_shape"),
+        _ => reject("payment_shape"),
     }
 }
 
@@ -1088,6 +1139,40 @@ mod tests {
         );
         let failure = comparison(&gt(i64::MAX)).unwrap_err();
         assert_eq!(failure.reason, "comparison_range");
+    }
+
+    #[test]
+    fn dependent_clauses_read_only_their_immediate_optional_payment() {
+        let pay = json!({"steps": [{
+            "effect": "pay-cost", "who": {"player": "you"}, "optional": true,
+            "costs": [{"cost": "mana", "symbols": ["1"]}]
+        }]});
+        let draw = json!({"steps": [{
+            "effect": "draw", "who": {"player": "you"}, "amount": {"amount": "fixed", "value": 1}
+        }]});
+        let mut paid = draw.clone();
+        paid["conditionKind"] = json!("if");
+        paid["condition"] = json!({"condition": "you-do"});
+        let mut declined = paid.clone();
+        declined["condition"] = json!({"condition": "you-dont"});
+        let peeled = peel(&[pay.clone(), paid.clone(), pay.clone(), declined]).unwrap();
+        assert_eq!(peeled.sentences, [draw.clone(), draw.clone()]);
+        assert!(matches!(peeled.wraps.as_slice(), [first, second]
+            if first.sentence == 0 && second.sentence == 1
+            && matches!(&first.kind, Kind::Pays { path, unless: false, .. }
+                if path == "/effects/0/steps/0")
+            && matches!(&second.kind, Kind::Pays { path, unless: true, .. }
+                if path == "/effects/2/steps/0")));
+        let separated = peel(&[pay.clone(), draw, paid.clone()]).unwrap();
+        assert!(
+            !separated
+                .wraps
+                .iter()
+                .any(|w| matches!(w.kind, Kind::Pays { .. }))
+        );
+        let mut repeated = pay;
+        repeated["steps"][0]["forEach"] = json!({"types": ["creature"]});
+        assert!(paid_sentence(&repeated, Some(&paid)).is_none());
     }
 
     #[test]

@@ -243,7 +243,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_step_table_sites', 'compiler_trigger_dispatch_sites',
                                             'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
-                                            'compiler_raw_reveal_prefix_sites',
+                                            'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
                                             'split_destruction_route', 'compiler_source_action_sites',
                                             'dead_status_proposal_sites', 'split_token_creation_route', 'split_tap_status_route',
@@ -557,6 +557,25 @@ class SweepTests(unittest.TestCase):
         (compose / 'old.rs').unlink()
         library.write_text('fn pair(s: &[ast::Effect]) { if let [ast::Effect::LookAt(l)] = s { own(&l.who); } }\n')
         self.assertEqual(guardrails(self.out)['compiler_raw_library_look_sites'], {'count': 0, 'sites': []})
+
+    def test_raw_control_peel_guardrail_counts_field_accesses_and_counted_hooks(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose'
+        compose.mkdir(parents=True, exist_ok=True)
+        composer = compose.with_suffix('.rs')
+        control = compose / 'control.rs'
+        composer.write_text('fn decode(v: &Value) { control::counted_instruction(v); }\n')
+        control.write_text('fn peel(v: &Value) { v["steps"]["optional"]; v.get("condition"); }\n'
+                           '// v["steps"]\n'
+                           'fn typed(s: &Sentence) { s.condition; s.unread(&["who"]); }\n'
+                           '#[cfg(test)]\nmod tests { fn fixture() { row["steps"]; } }\n')
+        self.assertEqual(guardrails(self.out)['compiler_raw_control_peel_sites'], {
+            'count': 4,
+            'sites': ['compiler/src/compose.rs:1'] + ['compiler/src/compose/control.rs:1'] * 3,
+        })
+        composer.write_text('fn decode(v: &Value) { decode_typed(v); }\n')
+        control.write_text('fn peel(s: &Sentence) { s.condition; }\n')
+        self.assertEqual(guardrails(self.out)['compiler_raw_control_peel_sites'], {'count': 0, 'sites': []})
 
     def test_raw_reveal_prefix_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
         self.write_guardrail_sources(self.out)

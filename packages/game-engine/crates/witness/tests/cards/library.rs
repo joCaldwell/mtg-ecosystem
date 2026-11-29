@@ -540,6 +540,8 @@ fn eyes_of_the_watcher_scries_only_after_the_optional_payment() {
         Driver::cast(&mut g, CardId(1));
         Driver::pick_object(&mut g, bears);
         Driver::pay(&mut g, &[2]);
+        assert_eq!(next_choice(&mut g).reason, Reason::OptionalEffect);
+        assert_recoverable((&g).into());
         optional(&mut g, 0, pay);
         if pay {
             Driver::pay(&mut g, &[3]);
@@ -554,6 +556,7 @@ fn eyes_of_the_watcher_scries_only_after_the_optional_payment() {
             g.state.rules.objects[&bears.card].zone,
             Zone::Graveyard { owner: PlayerId(1) }
         );
+        assert_recoverable((&g).into());
     }
 }
 
@@ -703,6 +706,8 @@ fn knight_of_the_mists_destroys_the_target_knight_if_payment_is_declined() {
             d.entity_targets(vec![TargetEntity::Object { object: knight }]),
         )
         .unwrap();
+        assert_eq!(next_choice(&mut g).reason, Reason::OptionalEffect);
+        assert_recoverable((&g).into());
         optional(&mut g, 0, pay);
         if pay {
             Driver::pay(&mut g, &[4]);
@@ -714,6 +719,7 @@ fn knight_of_the_mists_destroys_the_target_knight_if_payment_is_declined() {
             Zone::Graveyard { owner: PlayerId(0) }
         };
         assert_eq!(g.state.rules.objects[&knight.card].zone, zone);
+        assert_recoverable((&g).into());
     }
 }
 
