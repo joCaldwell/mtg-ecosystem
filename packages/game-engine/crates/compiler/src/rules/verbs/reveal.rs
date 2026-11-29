@@ -71,7 +71,7 @@ fn your_prefix(effect: &ast::Effect, reveal: &ast::EffectReveal) -> Result<u32, 
     else {
         return Err(reject("library_prefix"));
     };
-    if effect.unread(&["who", "what"]).is_some() {
+    if effect.first_unread_field(&["who", "what"]).is_some() {
         return Err(reject("qualified"));
     }
     let ast::ZoneRef {
@@ -113,7 +113,11 @@ fn choice(sentence: &ast::Sentence) -> Result<ast::ObjectFilter, Failure> {
     let [step @ ast::Effect::MoveZone(movement)] = sentence.steps.as_slice() else {
         return Err(reject("selection_action"));
     };
-    if step.unread(&["what", "to", "optional"]).is_some() || movement.optional.is_none() {
+    if step
+        .first_unread_field(&["what", "to", "optional"])
+        .is_some()
+        || movement.optional.is_none()
+    {
         return Err(reject("selection"));
     }
     let ast::ObjectRef::Filter(selection) = movement.what.as_ref() else {
@@ -146,7 +150,7 @@ fn choice(sentence: &ast::Sentence) -> Result<ast::ObjectFilter, Failure> {
 fn rest_to_graveyard(sentence: &ast::Sentence) -> bool {
     match sentence.steps.as_slice() {
         [movement] => matches!(
-            movement.plain_move(),
+            plain_move(movement),
             Some(PlainMove {
                 what: ast::ObjectRef::Rest(rest),
                 to,

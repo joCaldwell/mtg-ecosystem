@@ -60,15 +60,15 @@ use super::*;
 /// | `any-of` | `events` (each read by its own form) |
 pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
     use ast::Trigger as T;
-    let name = trigger.name();
-    let reads = |read: &[&str]| match trigger.unread(read) {
-        Some(field) => Err(trigger_field(&name, &field)),
+    let name = trigger.tag();
+    let reads = |read: &[&str]| match trigger.first_unread_field(read) {
+        Some(field) => Err(trigger_field(name, field)),
         None => Ok(()),
     };
     let shaped = |what: &ast::ObjectRef, shape: Shape| {
         Subject::of(what, shape)
             .map(drop)
-            .ok_or_else(|| trigger_field(&name, "what"))
+            .ok_or_else(|| trigger_field(name, "what"))
     };
     let object = |what: &ast::ObjectRef| shaped(what, Shape::Event);
     match trigger {
@@ -77,7 +77,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             damage
                 .to
                 .as_ref()
-                .ok_or_else(|| trigger_field(&name, "to"))?;
+                .ok_or_else(|| trigger_field(name, "to"))?;
             shaped(&damage.what, Shape::Damage)?;
         }
         T::Attacks(attack) => {
@@ -94,13 +94,13 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         }
         T::Draws(draw) => {
             reads(&["who"])?;
-            selector(&draw.who).ok_or_else(|| trigger_field(&name, "who"))?;
+            selector(&draw.who).ok_or_else(|| trigger_field(name, "who"))?;
         }
         T::Variant37(_) => reads(&["phase", "whose"])?,
         T::PutIntoGraveyard(put) => {
             reads(&["what", "from", "to"])?;
             if matches!(*put.from, ast::TriggerPutIntoGraveyardFrom::ZoneRef(_)) {
-                return Err(trigger_field(&name, "from"));
+                return Err(trigger_field(name, "from"));
             }
             object(&put.what)?;
         }
@@ -121,7 +121,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             object(&face_up.what)?;
         }
         T::AnyOf(_) => reads(&["events"])?,
-        _ => return Err(trigger_field(&name, "unlowered")),
+        _ => return Err(trigger_field(name, "unlowered")),
     }
     Ok(())
 }
@@ -204,9 +204,9 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             return Ok(event);
         }
     }
-    let name = trigger.name();
+    let name = trigger.tag();
     let held = typed_fields(trigger).is_ok();
-    let only = |event: &ast::Trigger, read: &[&str]| event.unread(read).is_none();
+    let only = |event: &ast::Trigger, read: &[&str]| event.first_unread_field(read).is_none();
     let unbound = || {
         unsupported(
             "abilities.trigger",
@@ -214,7 +214,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
         )
     };
     let object = |what| Subject::of(what, Shape::Event);
-    let shaped = |what, shape| Subject::of(what, shape).ok_or_else(|| trigger_field(&name, "what"));
+    let shaped = |what, shape| Subject::of(what, shape).ok_or_else(|| trigger_field(name, "what"));
     let you = || PlayerExpr::you(Context::Triggered);
     // The three tiers, in order.
     let tiers = |attached: Option<EventPattern>,
@@ -374,7 +374,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
         T::Cast(cast) => tiers(None, cast_trigger(cast), &none),
         T::Draws(draw) => {
             let typed = match selector(&draw.who) {
-                None => Err(trigger_field(&name, "who")),
+                None => Err(trigger_field(name, "who")),
                 Some(_) => match draw.who.as_ref() {
                     ast::PlayerRef::You(_) => Ok(you()),
                     ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::EachOpponent),
@@ -502,7 +502,8 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                     // CR 702.29d: "cycles or discards" a card is one discard event, the
                     // two alternatives naming the same player and card.
                     if let (T::Cycle(cycle), T::Discards(discard)) = (a, b)
-                        && a.unread(&["who", "what"]) == b.unread(&["who", "what"])
+                        && a.first_unread_field(&["who", "what"])
+                            == b.first_unread_field(&["who", "what"])
                         && cycle.who == discard.who
                         && discard.what.as_ref() == Some(&cycle.what)
                     {
@@ -510,7 +511,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                             false,
                             &discard.who,
                             discard.what.as_deref(),
-                            b.unread(&["who", "what"]),
+                            b.first_unread_field(&["who", "what"]),
                         );
                     }
                     // CR 603.2, 701.21a: one player's sacrifice of either of two objects
@@ -732,7 +733,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 false,
                 &discard.who,
                 discard.what.as_deref(),
-                trigger.unread(&["who", "what"]),
+                trigger.first_unread_field(&["who", "what"]),
             )
         }),
         T::Cycle(cycle) => tiers(None, Err(unbound()), &|| {
@@ -740,7 +741,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 true,
                 &cycle.who,
                 Some(&cycle.what),
-                trigger.unread(&["who", "what"]),
+                trigger.first_unread_field(&["who", "what"]),
             )
         }),
         T::Recipient(_) => tiers(None, Err(unbound()), &|| single(trigger)),
@@ -935,7 +936,7 @@ fn discard_event(
     cycled: bool,
     who: &ast::PlayerRef,
     what: Option<&ast::ObjectRef>,
-    unread: Option<String>,
+    unread: Option<&str>,
 ) -> Result<Option<EventPattern>, Failure> {
     let reject = |detail: &str| {
         Err(unsupported(
@@ -944,7 +945,7 @@ fn discard_event(
         ))
     };
     if let Some(field) = unread {
-        return reject(&field);
+        return reject(field);
     }
     let Some(player) = event_player(who) else {
         return reject("player");
@@ -1038,7 +1039,7 @@ pub(super) fn object_effect(
     // CR 514.2: "until end of turn".
     let (Some(ast::Duration::EndOfTurn(_)), None, ast::ObjectRef::It(_)) = (
         pumped.duration.as_deref(),
-        pump.unread(&["what", "power", "toughness", "duration"]),
+        pump.first_unread_field(&["what", "power", "toughness", "duration"]),
         pumped.what.as_ref(),
     ) else {
         return Ok(None);

@@ -256,7 +256,7 @@ pub(crate) fn triggered_effects(
         && bindings.as_ref().is_none_or(Vec::is_empty)
         && let [untap @ ast::Effect::Variant105(untapped)] = steps.as_slice()
         && untapped.effect == ast::EffectVariant105Effect::Untap
-        && untap.unread(&["what"]).is_none()
+        && untap.first_unread_field(&["what"]).is_none()
         && matches!(untapped.what.as_ref(), ast::ObjectRef::All(all)
             if present_fields(&all.filter) == ["types", "control"]
                 && strings(&all.filter.types) == ["land"]

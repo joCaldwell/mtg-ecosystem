@@ -14,6 +14,8 @@ pub use steps::{AbilityNode, PrintedCarrier, PrintedClause, TriggerModifiers};
 
 // Generated layout is the generator's; rustfmt leaves it alone.
 #[rustfmt::skip]
+mod field_inventory;
+#[rustfmt::skip]
 mod generated;
 #[rustfmt::skip]
 pub mod printed;

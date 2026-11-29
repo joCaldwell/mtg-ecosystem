@@ -4,6 +4,7 @@
 //! no module, or whose operands a module does not represent, is rejected
 //! under its own code (`verb:<effect>:<detail>` or `operand:<kind>:<shape>`).
 use super::*;
+use crate::step_shape::{Introduced, PlainMove, is_evaluated, plain_move, step_facts};
 
 mod antecedent;
 pub(crate) mod card_result;
@@ -555,7 +556,7 @@ fn pilot_x_binding(
     if !sentence
         .steps
         .iter()
-        .all(|step| step.is_evaluated() || matches!(step, ast::Effect::Pump(_)))
+        .all(|step| is_evaluated(step) || matches!(step, ast::Effect::Pump(_)))
     {
         return Err(original);
     }
@@ -835,7 +836,7 @@ pub(crate) fn append_spell_effects(
                 && let Some(next @ ast::Effect::ModifyCharacteristics(modify)) =
                     sentence.steps.get(at + 1)
                 && next
-                    .unread(&["what", "modifiers", "snapshot", "duration"])
+                    .first_unread_field(&["what", "modifiers", "snapshot", "duration"])
                     .is_none()
                 && let Some(duration) = modify.duration.as_deref()
                 && continuous::all_types_with_setter(
@@ -920,8 +921,7 @@ pub(crate) fn append_spell_effects(
 /// field; an effect without a verb module rejects under its own name.
 fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
     use ast::Effect as E;
-    let name = s.name();
-    let name = name.as_str();
+    let name = s.tag();
     match s {
         E::CreateDelayedTrigger(e) => {
             reads_only(
@@ -1221,8 +1221,8 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
 /// CR 608.2c: a lowerer that reads only `read` rejects a step that prints
 /// any other field, at that field.
 pub(crate) fn reads_only(s: &ast::Effect, read: &[&str]) -> Result<(), Failure> {
-    match s.unread(read) {
-        Some(field) => Err(step(&s.name(), &field)),
+    match s.first_unread_field(read) {
+        Some(field) => Err(step(s.tag(), field)),
         None => Ok(()),
     }
 }

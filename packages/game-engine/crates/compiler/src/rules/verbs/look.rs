@@ -59,7 +59,7 @@ fn prefix(look: &ast::Effect) -> Result<u32, Failure> {
     let ast::EffectLookAtWhat::LookTop(top) = looked.what.as_ref() else {
         return Err(reject("look_prefix"));
     };
-    if look.unread(&["who", "what"]).is_some()
+    if look.first_unread_field(&["who", "what"]).is_some()
         || !matches!(looked.who.as_ref(), ast::PlayerRef::You(_))
         || !own(&top.of, ast::Zone::Library, None)
     {
@@ -70,7 +70,7 @@ fn prefix(look: &ast::Effect) -> Result<u32, Failure> {
 
 /// "Put [object] into your hand": the moved object, with no other rider.
 fn into_hand(movement: &ast::Effect) -> Option<&ast::ObjectRef> {
-    match movement.plain_move()? {
+    match plain_move(movement)? {
         PlainMove {
             what,
             to,
@@ -85,7 +85,7 @@ fn into_hand(movement: &ast::Effect) -> Option<&ast::ObjectRef> {
 
 /// "Put the rest on the bottom of your library": its printed order, if any.
 fn rest_to_bottom(movement: &ast::Effect) -> Option<Option<ast::EffectMoveZoneOrder>> {
-    match movement.plain_move()? {
+    match plain_move(movement)? {
         PlainMove {
             what: ast::ObjectRef::Rest(rest),
             to,
@@ -159,7 +159,7 @@ fn revealed(reveal: &ast::Effect, movement: &ast::Effect) -> Result<LookSelectio
     let ast::Effect::Reveal(revealed) = reveal else {
         return Err(reject("reveal"));
     };
-    if reveal.unread(&["who", "what"]).is_some()
+    if reveal.first_unread_field(&["who", "what"]).is_some()
         || !matches!(revealed.who.as_ref(), ast::PlayerRef::You(_))
     {
         return Err(reject("reveal"));
@@ -289,7 +289,7 @@ fn certify(steps: [&[ast::Effect]; 3], plain: bool) -> Result<(u32, LookSelectio
     let ([reveal, movement], true, None) = (
         optional.steps.as_slice(),
         matches!(optional.who.as_ref(), ast::PlayerRef::You(_)),
-        group_step.unread(&["who", "steps"]),
+        group_step.first_unread_field(&["who", "steps"]),
     ) else {
         return Err(reject("selection_group"));
     };
@@ -351,7 +351,9 @@ pub(crate) fn mandatory_pair(
     let [group @ ast::Effect::Simultaneous(members)] = movement.steps.as_slice() else {
         return Ok(None);
     };
-    if look_step.unread(&["who", "what"]).is_some() || group.unread(&["steps"]).is_some() {
+    if look_step.first_unread_field(&["who", "what"]).is_some()
+        || group.first_unread_field(&["steps"]).is_some()
+    {
         return Ok(None);
     }
     if !(plain(look) && plain(movement)) {
@@ -385,7 +387,7 @@ pub(super) fn reorder_top(
         tapped: None,
         controller: None,
         who: None,
-    }) = movement.plain_move()
+    }) = plain_move(movement)
     else {
         return Err(unlowered());
     };

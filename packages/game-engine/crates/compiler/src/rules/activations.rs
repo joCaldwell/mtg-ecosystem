@@ -564,7 +564,7 @@ pub(crate) fn lower_mana_ability(
     let mut steps = effects.iter().flat_map(|s| &s.steps).peekable();
     // "Choose a color" by the controller, with nothing else printed.
     let chose_color = matches!(steps.peek(), Some(choice @ ast::Effect::Color(color))
-        if choice.unread(&["category", "who"]).is_none()
+        if choice.first_unread_field(&["category", "who"]).is_none()
             && matches!(*color.who, ast::PlayerRef::You(_)));
     if chose_color {
         steps.next();

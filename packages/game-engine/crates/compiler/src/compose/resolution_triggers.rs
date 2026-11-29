@@ -38,7 +38,7 @@ pub(crate) fn delayed(
     use ast::{PhaseName, Trigger, TriggerAnyOfInPhasePhase, TriggerVariant37Whose, TurnOwner};
     let trigger = effect.trigger.as_ref();
     let event = match trigger {
-        Trigger::Variant37(phase) if trigger.unread(&["phase", "whose"]).is_none() => {
+        Trigger::Variant37(phase) if trigger.first_unread_field(&["phase", "whose"]).is_none() => {
             match (phase.phase, phase.whose.as_ref()) {
                 (PhaseName::EndStep, TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer)) => {
                     DelayedEvent::NextEndStep
@@ -52,7 +52,7 @@ pub(crate) fn delayed(
             }
         }
         Trigger::PhaseInTurn(phase)
-            if trigger.unread(&["phase", "turn"]).is_none()
+            if trigger.first_unread_field(&["phase", "turn"]).is_none()
                 && phase.phase == TriggerAnyOfInPhasePhase::Upkeep
                 && matches!(phase.turn.as_ref(), ast::TurnRef::Next(next) if next.whose.is_none()) =>
         {

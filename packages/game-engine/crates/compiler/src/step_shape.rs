@@ -1,11 +1,4 @@
-//! The typed lowering mirror of archived AST blocks: complete shapes with
-//! unknown fields rejected. Lowerers consume these, never raw strings.
-//!
-//! The mirror decides no rejection. Steps and triggers stay the typed AST;
-//! `StepRead::unread` and `TriggerRead::unread` name the first printed field
-//! outside the fields a lowering arm reads, and that arm's single owner (the
-//! step or trigger lowerer) rejects at that field. JSON outside the typed AST
-//! keeps the decode error.
+//! Typed step facts and exact operand shapes for lowering.
 use super::*;
 
 /// The objects one printed step names besides its own pronouns and the
@@ -33,7 +26,7 @@ impl Introduced {
     }
 }
 
-/// Read the facts shared by the legacy sentence decoder and typed composition.
+/// Read the binding facts for a typed step.
 /// CR 107.3: X can occur in a nested amount or an ability parameter.
 /// CR 113.10, 700.7: "this" in a quoted ability names its own source.
 pub(crate) fn step_facts(step: &ast::Effect) -> (bool, Introduced) {
@@ -118,137 +111,62 @@ pub(crate) fn step_facts(step: &ast::Effect) -> (bool, Introduced) {
     (reads_x, introduces)
 }
 
-/// The archived JSON of one decoded AST value. The generated encoders
-/// reproduce every archived row exactly (`typed_blocks_round_trip`).
-pub(crate) fn archived(value: &impl serde::Serialize) -> serde_json::Value {
-    serde_json::to_value(value).expect("generated AST values encode")
-}
-
-/// The first archived key of `value` other than its `tag` that is not in
-/// `read`.
-fn unread_key(value: serde_json::Value, tag: &str, read: &[&str]) -> Option<String> {
-    let serde_json::Value::Object(fields) = value else {
-        unreachable!("a tagged AST node encodes as an object");
+/// CR 400.3: a move with only the operands the shared routes read.
+pub(crate) fn plain_move(step: &ast::Effect) -> Option<PlainMove<'_>> {
+    let ast::Effect::MoveZone(movement) = step else {
+        return None;
     };
-    fields
-        .into_iter()
-        .map(|(field, _)| field)
-        .find(|field| field != tag && !read.contains(&field.as_str()))
+    let ast::EffectMoveZone {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        what,
+        to,
+        from: None,
+        tapped,
+        controller,
+        order,
+        who,
+        entry: None,
+    } = movement.as_ref()
+    else {
+        return None;
+    };
+    Some(PlainMove {
+        what,
+        to,
+        order: *order,
+        tapped: *tapped,
+        controller: *controller,
+        who: who.as_deref(),
+    })
 }
 
-/// The readers every trigger lowerer shares over the complete typed trigger.
-pub(crate) trait TriggerRead {
-    /// The archived `trigger` tag.
-    fn name(&self) -> String;
-    /// The first printed field outside `read`, by its archived name: a
-    /// lowerer that reads only `read` must reject the trigger at that field.
-    fn unread(&self, read: &[&str]) -> Option<String>;
+/// Whether the shared evaluator performs the verb and measures its amounts (CR 608.2h).
+pub(crate) fn is_evaluated(step: &ast::Effect) -> bool {
+    matches!(
+        step,
+        ast::Effect::Draw(_)
+            | ast::Effect::Variant99(_)
+            | ast::Effect::Damage(_)
+            | ast::Effect::PutCounters(_)
+            | ast::Effect::Sacrifice(_)
+            | ast::Effect::Discard(_)
+            | ast::Effect::Mill(_)
+            | ast::Effect::Exile(_)
+            | ast::Effect::ExileUntil(_)
+            | ast::Effect::ReturnToHand(_)
+            | ast::Effect::MoveZone(_)
+            | ast::Effect::SetPt(_)
+            | ast::Effect::CreateToken(_)
+    )
 }
 
-impl TriggerRead for ast::Trigger {
-    fn name(&self) -> String {
-        archived(self)["trigger"]
-            .as_str()
-            .expect("every trigger encodes its tag")
-            .to_owned()
-    }
-
-    fn unread(&self, read: &[&str]) -> Option<String> {
-        unread_key(archived(self), "trigger", read)
-    }
-}
-
-/// The step readers every lowerer shares over the complete typed step.
-pub(crate) trait StepRead {
-    /// The archived `effect` tag.
-    fn name(&self) -> String;
-    /// The first printed field outside `read`, by its archived name: a
-    /// lowerer that reads only `read` must reject the step at that field
-    /// (CR 608.2c: the whole instruction is followed or none of it).
-    fn unread(&self, read: &[&str]) -> Option<String>;
-    fn damage(&self) -> Option<&ast::EffectDamage>;
-    /// CR 400.3: a "put" step without the modifiers no lowering reads:
-    /// its object, destination, order, tapped entry, controller and mover.
-    fn plain_move(&self) -> Option<PlainMove<'_>>;
-    /// Whether the shared evaluator performs this step's verb, so any amount
-    /// it reads may be one the evaluator measures (CR 608.2h).
-    fn is_evaluated(&self) -> bool;
-}
-
-impl StepRead for ast::Effect {
-    fn name(&self) -> String {
-        archived(self)["effect"]
-            .as_str()
-            .expect("every effect encodes its tag")
-            .to_owned()
-    }
-
-    fn unread(&self, read: &[&str]) -> Option<String> {
-        unread_key(archived(self), "effect", read)
-    }
-
-    fn damage(&self) -> Option<&ast::EffectDamage> {
-        match self {
-            ast::Effect::Damage(effect) => Some(effect),
-            _ => None,
-        }
-    }
-
-    fn plain_move(&self) -> Option<PlainMove<'_>> {
-        let ast::Effect::MoveZone(movement) = self else {
-            return None;
-        };
-        let ast::EffectMoveZone {
-            optional: None,
-            decided_by: None,
-            starting_with: None,
-            for_each: None,
-            for_each_beyond: None,
-            for_each_vote: None,
-            duration: None,
-            what,
-            to,
-            from: None,
-            tapped,
-            controller,
-            order,
-            who,
-            entry: None,
-        } = movement.as_ref()
-        else {
-            return None;
-        };
-        Some(PlainMove {
-            what,
-            to,
-            order: *order,
-            tapped: *tapped,
-            controller: *controller,
-            who: who.as_deref(),
-        })
-    }
-
-    fn is_evaluated(&self) -> bool {
-        matches!(
-            self,
-            ast::Effect::Draw(_)
-                | ast::Effect::Variant99(_)
-                | ast::Effect::Damage(_)
-                | ast::Effect::PutCounters(_)
-                | ast::Effect::Sacrifice(_)
-                | ast::Effect::Discard(_)
-                | ast::Effect::Mill(_)
-                | ast::Effect::Exile(_)
-                | ast::Effect::ExileUntil(_)
-                | ast::Effect::ReturnToHand(_)
-                | ast::Effect::MoveZone(_)
-                | ast::Effect::SetPt(_)
-                | ast::Effect::CreateToken(_)
-        )
-    }
-}
-
-/// The operands of a [`StepRead::plain_move`].
+/// The operands of a [`plain_move`].
 pub(crate) struct PlainMove<'a> {
     pub(crate) what: &'a ast::ObjectRef,
     pub(crate) to: &'a ast::ZoneRef,

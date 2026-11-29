@@ -63,7 +63,8 @@ test("native plans admit the cache under their lock; gate and tooling retain eve
     assert.ok(fs.existsSync(fileURLToPath(new URL(`../${script}`, import.meta.url))), script);
   }
   const labels = (mode: keyof typeof engineCheckPlans) => engineCheckPlans[mode].phases.map(phase => phase.label);
-  const guards = ["structure-guard", "documentation-guard", "generated-ast-guard", "generated-step-visitor-guard"];
+  const guards = ["structure-guard", "documentation-guard", "generated-ast-guard",
+    "generated-step-visitor-guard", "generated-field-inventory-guard"];
   assert.deepEqual(labels("check"), ["cache-preflight", ...guards, "format", "rust-check", "production-check"]);
   assert.deepEqual(labels("gate"), ["cache-preflight", ...guards, "archive-parser", "format", "clippy", "production-check", "workspace-tests", "doc-tests", ...suites.map(([label]) => label)]);
   assert.deepEqual(labels("tooling"), [...suites.map(([label]) => label), ...guards]);

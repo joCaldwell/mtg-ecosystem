@@ -1,12 +1,10 @@
 //! Ingest: the exact archived record, source and per-face parse, and the
-//! typed lowering mirror of its resolved AST blocks. Nothing here lowers.
+//! printed evidence used to verify the source.
 use super::*;
 
-mod mirror;
 mod printed;
 pub(crate) use printed::evidence;
 mod r6;
-pub(crate) use mirror::*;
 pub(crate) use r6::ArchiveEvidence;
 
 #[derive(Deserialize)]
