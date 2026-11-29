@@ -267,6 +267,22 @@ def compiler_wording_duplication(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_step_table_sites(sources):
+    patterns = {
+        'compiler/src/compose.rs': (
+            r'\bPart::Table\b', r'^\s*Table\(Vec<serde_json::Value>\),',
+            r'\bsteps::(?:claims|lower)\b',
+        ),
+        'compiler/src/compose/steps.rs': (r'\bfn (?:predefined_tokens|claims|lower)\s*\(',),
+    }
+    sites = []
+    for path, checks in patterns.items():
+        code = sources.get(path, '')
+        sites.extend(f'{path}:{code.count(chr(10), 0, match.start()) + 1}'
+                     for check in checks for match in re.finditer(check, code, re.M))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def retired_carriers(sources, file, declaration, owner, retired):
     code = sources.get(file, '')
     start = code.find(declaration)
@@ -399,6 +415,7 @@ def guardrails(crates):
         'runtime_bridge_references': runtime_bridge_sites(crates, sources),
         'library_continuation_block_copies': library_continuation_block_copies(sources),
         'compiler_wording_duplication': compiler_wording_duplication(sources),
+        'compiler_step_table_sites': compiler_step_table_sites(sources),
         'dead_effect_carriers': {
             'count': effect_carriers['count'] + visible_carriers['count'],
             'names': effect_carriers['names'] + visible_carriers['names'],

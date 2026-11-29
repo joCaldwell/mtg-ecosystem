@@ -243,6 +243,7 @@ class SweepTests(unittest.TestCase):
                                             'runtime_bridge_references', 'library_continuation_block_copies',
                                             'dead_effect_carriers', 'redundant_loss_trace_records',
                                             'compiler_wording_duplication',
+                                            'compiler_step_table_sites',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions',
@@ -418,6 +419,21 @@ class SweepTests(unittest.TestCase):
         activation.write_text('fn condition(ast: &Condition) -> Result<Cond, Failure> {}\n')
         events.write_text('fn intervening(ast: &Condition) { turn_facts::lower(ast); }\n')
         self.assertEqual(guardrails(self.out)['compiler_wording_duplication'], {'count': 0, 'sites': []})
+
+    def test_compiler_step_table_guardrail_counts_declarations_and_routes(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose'
+        compose.mkdir(parents=True, exist_ok=True)
+        composer = compose.with_suffix('.rs')
+        composer.write_text('enum Part {\n    Table(Vec<serde_json::Value>),\n}\n'
+                            'fn route() { Part::Table(steps::lower()); }\n'
+                            '// Part::Table(steps::claims())\n')
+        steps = compose / 'steps.rs'
+        steps.write_text('fn predefined_tokens() {}\nfn claims() {}\nfn lower() {}\n')
+        self.assertEqual(guardrails(self.out)['compiler_step_table_sites']['count'], 6)
+        composer.write_text('fn route() { lower_step(effect); }\n')
+        steps.write_text('fn declared_shuffle() {}\n')
+        self.assertEqual(guardrails(self.out)['compiler_step_table_sites'], {'count': 0, 'sites': []})
 
     def test_dead_carrier_guardrails_cover_native_and_visible_declarations(self):
         self.write_guardrail_sources(self.out)

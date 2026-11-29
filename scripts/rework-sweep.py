@@ -424,6 +424,7 @@ def compare(baseline, candidate):
     for key in ('kernel_cells', 'undeclared_or_decomposable_builtins', 'mirrored_shape_guards', 'routing_ladder_pairs',
                 'runtime_bridge_references', 'library_continuation_block_copies', 'closed_group_node_references',
                 'dead_effect_carriers', 'redundant_loss_trace_records', 'compiler_wording_duplication',
+                'compiler_step_table_sites',
                 'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts', 'closed_mana_restrictions',
                 'binder_dependent_definitions', 'binder_fields'):
         old = before['guardrails'][key]['count']
@@ -546,6 +547,7 @@ def markdown(report):
                               ('Dead effect carrier declarations', metrics['dead_effect_carriers']['count']),
                               ('Redundant loss trace records', metrics['redundant_loss_trace_records']['count']),
                               ('Compiler wording duplication sites', metrics['compiler_wording_duplication']['count']),
+                              ('Compiler raw step-table sites', metrics['compiler_step_table_sites']['count']),
                               ('Closed mana restriction variants', metrics['closed_mana_restrictions']['count']),
                               ('Binder-dependent definitions', display(metrics['binder_dependent_definitions']['count'])),
                               ('Binder fields', metrics['binder_fields']['count']),
