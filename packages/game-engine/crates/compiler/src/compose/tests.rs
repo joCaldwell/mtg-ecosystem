@@ -2813,3 +2813,49 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
         );
     }
 }
+
+/// Rukh Egg names itself by identity even when it is no longer a creature
+/// (CR 700.4, 700.7). The delayed registration must retain that event binding.
+#[test]
+fn delayed_registration_on_self_death_uses_source_identity() {
+    let trigger = json!({"trigger": "dies", "what": {"ref": "this", "noun": "creature"}});
+    let effects = [json!({"steps": [{
+        "effect": "create-delayed-trigger",
+        "trigger": {"trigger": "phase", "phase": "end-step", "whose": "each-player"},
+        "occurrence": "next", "nextOnly": true, "targets": "enclosing-ability",
+        "effects": [{"steps": [{
+            "effect": "create-token", "count": {"amount": "fixed", "value": 1},
+            "token": {
+                "colors": ["red"], "supertypes": [], "types": ["creature"],
+                "subtypes": ["Bird"], "keywords": [{"keyword": "flying"}],
+                "power": {"amount": "fixed", "value": 4},
+                "toughness": {"amount": "fixed", "value": 4}
+            }
+        }]}]
+    }]})];
+    let ability = trigger_event(
+        &card(CardKind::Creature),
+        &trigger,
+        parts(&effects).unwrap(),
+        None,
+        0,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        *ability.condition.pattern(),
+        EventPattern::Dies {
+            object: kir::Pred::source()
+        }
+    );
+    assert!(matches!(
+        ability.program.instructions.as_slice(),
+        [Instruction::Kernel {
+            node: kir::Node::Delayed {
+                event: kir::DelayedEvent::NextEndStep,
+                ..
+            },
+            source_block: 0,
+        }]
+    ));
+}
