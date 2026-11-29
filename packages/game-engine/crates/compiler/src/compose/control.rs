@@ -986,13 +986,8 @@ fn payment(costs: &[ast::Cost]) -> Result<Payment, Failure> {
 
 /// A fixed comparison: `ge`, `le` and `eq` directly, `gt`/`lt` as their
 /// inclusive integer neighbour.
-pub(super) fn comparison(comparison: &Value) -> Result<(Cmp, Quantity), Failure> {
-    let comparison = ast::Comparison::deserialize(comparison)
-        .map_err(|_| unsupported("compose.control", "comparison_shape"))?;
-    compare_fixed(&comparison)
-}
-
-fn compare_fixed(comparison: &ast::Comparison) -> Result<(Cmp, Quantity), Failure> {
+/// A comparison against a fixed non-negative amount, as an integer bound.
+pub(super) fn compare_fixed(comparison: &ast::Comparison) -> Result<(Cmp, Quantity), Failure> {
     let ast::Amount::Fixed(fixed) = comparison.value.as_ref() else {
         return reject("comparison_shape");
     };
@@ -1202,11 +1197,13 @@ mod tests {
     #[test]
     fn a_strict_comparison_at_the_integer_limit_rejects() {
         let gt = |value: i64| json!({"op": "gt", "value": {"amount": "fixed", "value": value}});
+        let comparison =
+            |value: serde_json::Value| compare_fixed(&ast::Comparison::deserialize(value).unwrap());
         assert_eq!(
-            comparison(&gt(3)).unwrap(),
+            comparison(gt(3)).unwrap(),
             (Cmp::AtLeast, Quantity::from(4))
         );
-        let failure = comparison(&gt(i64::MAX)).unwrap_err();
+        let failure = comparison(gt(i64::MAX)).unwrap_err();
         assert_eq!(failure.reason, "comparison_range");
     }
 

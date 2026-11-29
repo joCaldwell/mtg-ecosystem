@@ -244,7 +244,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
-                                            'compiler_raw_restriction_sites',
+                                            'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
                                             'split_destruction_route', 'compiler_source_action_sites', 'compiler_source_search_sites',
                                             'dead_status_proposal_sites', 'split_token_creation_route', 'split_tap_status_route',
@@ -608,6 +608,27 @@ class SweepTests(unittest.TestCase):
         restrictions.write_text('fn lower(c: &ast::Condition) { typed(c); "if "; }\n')
         mana.unlink()
         self.assertEqual(guardrails(self.out)['compiler_raw_restriction_sites'], {'count': 0, 'sites': []})
+
+    def test_raw_trigger_guardrail_counts_raw_reads_shapes_and_the_comparison_adapter(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose'
+        compose.mkdir(parents=True, exist_ok=True)
+        events = compose / 'events.rs'
+        control = compose / 'control.rs'
+        events.write_text('fn decode(raw: &serde_json::Value) { from_value(raw); }\n'
+                          'fn pattern(t: &Trigger) { archived(&t.what) == json!({"ref": "self"}); w["count"]; }\n'
+                          'fn condition(c: &Value) { control::comparison(&c["comparison"]); c.get("who"); }\n'
+                          '#[cfg(test)]\nmod tests { fn fixture() { row["who"]; json!(1); } }\n')
+        control.write_text('pub(super) fn comparison(comparison: &Value) -> R { typed(comparison) }\n'
+                           'fn compare_fixed(c: &ast::Comparison) -> R { c.op }\n')
+        self.assertEqual(guardrails(self.out)['compiler_raw_trigger_sites'], {
+            'count': 7,
+            'sites': ['compiler/src/compose/control.rs:1']
+                     + ['compiler/src/compose/events.rs:2'] * 3 + ['compiler/src/compose/events.rs:3'] * 3,
+        })
+        events.write_text('fn pattern(t: &Trigger) { match t { T::Dies(d) => d.what } }\n')
+        control.write_text('fn compare_fixed(c: &ast::Comparison) -> R { c.op }\n')
+        self.assertEqual(guardrails(self.out)['compiler_raw_trigger_sites'], {'count': 0, 'sites': []})
 
     def test_raw_reveal_prefix_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
         self.write_guardrail_sources(self.out)

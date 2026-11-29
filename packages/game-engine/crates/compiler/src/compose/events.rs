@@ -104,7 +104,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         T::Variant37(_) => reads(&["phase", "whose"])?,
         T::PutIntoGraveyard(put) => {
             reads(&["what", "from", "to"])?;
-            if !archived(&put.from).is_string() {
+            if matches!(*put.from, ast::TriggerPutIntoGraveyardFrom::ZoneRef(_)) {
                 return Err(trigger_field(&name, "from"));
             }
             object(&put.what)?;
@@ -177,47 +177,36 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
     // that targets a [filtered permanent]" is the cast event without the
     // target clause, which then names the source or reads some permanent
     // the spell targets as it became cast.
-    if let T::Cast(cast) = trigger {
-        let mut what = archived(&cast.what);
-        if let Some(targets) = what.get("targets").cloned() {
-            let source = targets == serde_json::json!({"ref": "self"})
-                || targets["ref"] == "this"
-                    && targets.as_object().map(serde_json::Map::len) == Some(2)
-                    && targets["noun"]
-                        .as_str()
-                        .is_some_and(|noun| card.is_self(noun));
-            let filtered = targets["ref"] == "filter"
-                && targets.as_object().map(serde_json::Map::len) == Some(3)
-                && targets["count"] == serde_json::json!({"amount": "fixed", "value": 1});
-            if source || filtered {
-                let target = if filtered {
-                    Some(lower_event_filter(&typed(
-                        &targets["filter"],
-                        "trigger.what",
-                    )?)?)
-                } else {
-                    None
-                };
-                if let Some(fields) = what.as_object_mut() {
-                    fields.remove("targets");
-                }
-                let mut stripped = (**cast).clone();
-                stripped.what = typed(&what, "trigger.what")?;
-                let mut event = pattern(card, &T::Cast(Box::new(stripped)))?;
-                let EventPattern::Cast {
-                    targets_source,
-                    target: slot,
-                    ..
-                } = &mut event
-                else {
-                    return Err(unsupported("compose.block", "trigger:targets:event"));
-                };
-                match target {
-                    Some(target) => *slot = target,
-                    None => *targets_source = true,
-                }
-                return Ok(event);
+    if let T::Cast(cast) = trigger
+        && let ast::TriggerCastWhat::ObjectFilter(what) = &*cast.what
+        && let Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(targets)) =
+            what.targets.as_deref()
+    {
+        let target = match targets.as_ref() {
+            ast::ObjectRef::SelfObject(_) => Some(None),
+            ast::ObjectRef::This(this) if card.is_self(&this.noun) => Some(None),
+            other => one(other).map(Some),
+        };
+        if let Some(target) = target {
+            let target = target.map(lower_event_filter).transpose()?;
+            let mut what = what.clone();
+            what.targets = None;
+            let mut stripped = (**cast).clone();
+            stripped.what = Box::new(ast::TriggerCastWhat::ObjectFilter(what));
+            let mut event = pattern(card, &T::Cast(Box::new(stripped)))?;
+            let EventPattern::Cast {
+                targets_source,
+                target: slot,
+                ..
+            } = &mut event
+            else {
+                return Err(unsupported("compose.block", "trigger:targets:event"));
+            };
+            match target {
+                Some(target) => *slot = target,
+                None => *targets_source = true,
             }
+            return Ok(event);
         }
     }
     let name = trigger.name();
@@ -268,8 +257,19 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             T::Leaves(leaves) if only(event, &["what"]) => (Kind::Leaves, &leaves.what),
             T::Blocks(blocks) if only(event, &["what"]) => (Kind::Blocks, &blocks.what),
             T::PutIntoGraveyard(put) if only(event, &["what", "from", "to"]) => {
-                if archived(&put.from) != serde_json::json!("battlefield")
-                    || archived(&put.to) != serde_json::json!({"zone":"graveyard","owner":"any"})
+                let to_any_graveyard = matches!(
+                    &*put.to,
+                    ast::ZoneRef {
+                        zone: ast::Zone::Graveyard,
+                        position: None,
+                        depth: None,
+                        owner: Some(owner),
+                    } if matches!(**owner, ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any)
+                );
+                if !matches!(
+                    *put.from,
+                    ast::TriggerPutIntoGraveyardFrom::Zone(ast::Zone::Battlefield)
+                ) || !to_any_graveyard
                 {
                     return Ok(None);
                 }
@@ -299,10 +299,13 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
     };
     match trigger {
         T::DealsDamage(damage) => {
-            let to = damage.to.as_deref().map(archived);
-            let combat_any = damage.combat == Some(true)
-                && damage.grouping.is_none()
-                && to == Some(serde_json::json!("any"));
+            let to_any = matches!(damage.to.as_deref(), Some(ast::TriggerDealsDamageTo::Any));
+            let to_opponent = matches!(
+                damage.to.as_deref(),
+                Some(ast::TriggerDealsDamageTo::PlayerRef(to))
+                    if matches!(**to, ast::PlayerRef::AnOpponent(_))
+            );
+            let combat_any = damage.combat == Some(true) && damage.grouping.is_none() && to_any;
             let what = narrow_trigger::<SourceDamageObject>(&damage.what, &name, "what");
             let attached = match &what {
                 Ok(SourceDamageObject::Equipped { noun }) if combat_any => {
@@ -321,10 +324,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                         recipient: PlayerExpr::EachPlayer,
                     })
                 })
-            } else if damage.combat.is_none()
-                && damage.grouping.is_none()
-                && to == Some(serde_json::json!({"player":"an-opponent"}))
-            {
+            } else if damage.combat.is_none() && damage.grouping.is_none() && to_opponent {
                 what.and_then(|what| {
                     Ok(EventPattern::DealsDamage {
                         source: lower_damage_subject(&what)?,
@@ -339,7 +339,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 // CR 120.3: one filtered object deals combat damage.
                 if !(only(trigger, &["what", "combat", "to"])
                     && damage.combat == Some(true)
-                    && to == Some(serde_json::json!("any"))
+                    && to_any
                     && matches!(&*damage.what, ast::ObjectRef::Filter(_)))
                 {
                     return Ok(None);
@@ -392,27 +392,30 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             tiers(None, typed, &none)
         }
         T::Variant37(phase) => {
-            let step = match archived(&phase.phase).as_str() {
-                Some("upkeep") => Ok(BeginningStep::Upkeep),
-                Some("draw-step") => Ok(BeginningStep::Draw),
-                Some("end-step") => Ok(BeginningStep::End),
+            let step = match phase.phase {
+                ast::PhaseName::Upkeep => Ok(BeginningStep::Upkeep),
+                ast::PhaseName::DrawStep => Ok(BeginningStep::Draw),
+                ast::PhaseName::EndStep => Ok(BeginningStep::End),
                 // CR 507.1, 511.1: the beginning and end of combat steps.
-                Some("combat") => Ok(BeginningStep::BeginningOfCombat),
-                Some("end-of-combat") => Ok(BeginningStep::EndOfCombat),
+                ast::PhaseName::Combat => Ok(BeginningStep::BeginningOfCombat),
+                ast::PhaseName::EndOfCombat => Ok(BeginningStep::EndOfCombat),
                 // CR 505.1a: the main phase before combat, and the one after
                 // the turn's only combat phase.
-                Some("precombat-main") => Ok(BeginningStep::PrecombatMain),
-                Some("postcombat-main" | "second-main") => Ok(BeginningStep::PostcombatMain),
+                ast::PhaseName::PrecombatMain => Ok(BeginningStep::PrecombatMain),
+                ast::PhaseName::PostcombatMain | ast::PhaseName::SecondMain => {
+                    Ok(BeginningStep::PostcombatMain)
+                }
                 _ => Err(unsupported(
                     "abilities.trigger.phase",
                     "unsupported beginning step",
                 )),
             };
             let typed = step.and_then(|step| {
-                let active = match archived(&phase.whose).as_str() {
-                    Some("your") => you(),
-                    Some("each-player") => PlayerExpr::EachPlayer,
-                    Some("each-opponent") => PlayerExpr::EachOpponent,
+                use ast::TriggerVariant37Whose::TurnOwner as Whose;
+                let active = match *phase.whose {
+                    Whose(ast::TurnOwner::Your) => you(),
+                    Whose(ast::TurnOwner::EachPlayer) => PlayerExpr::EachPlayer,
+                    Whose(ast::TurnOwner::EachOpponent) => PlayerExpr::EachOpponent,
                     _ => {
                         return Err(unsupported(
                             "abilities.trigger.whose",
@@ -525,10 +528,9 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                     // CR 702.29d: "cycles or discards" a card is one discard event, the
                     // two alternatives naming the same player and card.
                     if let (T::Cycle(cycle), T::Discards(discard)) = (a, b)
-                        && archived(a).as_object().map(serde_json::Map::len)
-                            == archived(b).as_object().map(serde_json::Map::len)
-                        && archived(&cycle.who) == archived(&discard.who)
-                        && archived(&cycle.what) == archived(&discard.what)
+                        && a.unread(&["who", "what"]) == b.unread(&["who", "what"])
+                        && cycle.who == discard.who
+                        && discard.what.as_ref() == Some(&cycle.what)
                     {
                         return discard_event(
                             false,
@@ -541,7 +543,7 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                     // is one event, matched by whichever alternative the permanent
                     // satisfies.
                     if let (T::Sacrifices(first), T::Sacrifices(second)) = (a, b)
-                        && archived(&first.who) == archived(&second.who)
+                        && first.who == second.who
                         && let (
                             Some(EventPattern::Sacrifices {
                                 player,
@@ -710,26 +712,34 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             if !only(trigger, &["what", "of"]) {
                 return Ok(None);
             }
-            let mut of = archived(&targeted.of);
-            let Some(fields) = of.as_object_mut() else {
-                return Ok(None);
-            };
-            let by = match fields.remove("control") {
+            let mut of = targeted.of.as_ref().clone();
+            let by = match of.control.take() {
                 None => PlayerExpr::EachPlayer,
-                Some(control) if control == "you" => you(),
-                Some(control) if control == "opponent" => PlayerExpr::EachOpponent,
+                Some(ast::ObjectFilterControl::You) => you(),
+                Some(ast::ObjectFilterControl::Opponent) => PlayerExpr::EachOpponent,
                 _ => return Ok(None),
             };
-            let kind = if of == serde_json::json!({"cls":"spell"}) {
-                TargetingKind::Spell
-            } else if of == serde_json::json!({"cls":"ability"}) {
-                TargetingKind::Ability
-            } else if of
-                == serde_json::json!({"allOf":[{"anyOf":[{"cls":"spell"},{"cls":"ability"}]}]})
-            {
-                TargetingKind::SpellOrAbility
-            } else {
-                return Ok(None);
+            // A filter printing exactly one class.
+            let class = |filter: &ast::ObjectFilter| {
+                (present_fields(filter) == ["cls"])
+                    .then_some(filter.cls)
+                    .flatten()
+            };
+            use ast::ObjectFilterCls::{Ability, Spell};
+            let kind = match (class(&of), of.all_of.as_deref()) {
+                (Some(Spell), _) => TargetingKind::Spell,
+                (Some(Ability), _) => TargetingKind::Ability,
+                (None, Some([either]))
+                    if present_fields(&of) == ["all_of"]
+                        && present_fields(either) == ["any_of"]
+                        && either.any_of.as_deref().is_some_and(|any| {
+                            matches!(any, [a, b]
+                                if class(a) == Some(Spell) && class(b) == Some(Ability))
+                        }) =>
+                {
+                    TargetingKind::SpellOrAbility
+                }
+                _ => return Ok(None),
             };
             Ok(Some(EventPattern::BecomesTarget {
                 object: subject(card, &targeted.what)?,
@@ -831,7 +841,7 @@ fn gains_life(gains: &ast::TriggerGainsLife, only: bool) -> Option<EventPattern>
     if !only {
         return None;
     }
-    let player = event_player(&archived(&gains.who))?;
+    let player = event_player(&gains.who)?;
     Some(EventPattern::GainsLife { player, nth: None })
 }
 
@@ -846,14 +856,15 @@ fn sacrifices(
     if !only {
         return Ok(None);
     }
-    let Some(player) = event_player(&archived(&sacrificed.who)) else {
+    let Some(player) = event_player(&sacrificed.who) else {
         return Ok(None);
     };
-    let what = archived(&sacrificed.what);
-    let object = if what.get("ref").is_some() {
-        subject(card, &typed(&what, "trigger.what")?)?
-    } else {
-        lower_event_filter(&typed(&what, "trigger.what")?)?
+    let object = match sacrificed.what.as_ref() {
+        ast::TriggerCastWhat::ObjectRef(what) => subject(card, what)?,
+        // The cast-object filter is the object filter's schema.
+        ast::TriggerCastWhat::ObjectFilter(what) => {
+            lower_event_filter(&typed(what.as_ref(), "trigger.what")?)?
+        }
     };
     Ok(Some(EventPattern::Sacrifices { player, object }))
 }
@@ -869,26 +880,22 @@ fn blocking_pair(
     other: &ast::ObjectRef,
 ) -> Result<Option<EventPattern>, Failure> {
     // CR 301.5, 303.4: the creature this Equipment or Aura is attached to.
-    let printed = archived(what);
-    let host = [
-        ("equipped", kir::AttachmentKind::Equipped),
-        ("enchanted", kir::AttachmentKind::Enchanted),
-    ]
-    .into_iter()
-    .find(|(name, _)| printed == serde_json::json!({"ref": name, "noun": "creature"}));
+    let host = match what {
+        ast::ObjectRef::Variant29(host) if host.noun == "creature" => Some(match host.r#ref {
+            ast::ObjectRefVariant29Ref::Equipped => kir::AttachmentKind::Equipped,
+            ast::ObjectRefVariant29Ref::Enchanted => kir::AttachmentKind::Enchanted,
+        }),
+        _ => None,
+    };
     let source = match host {
-        Some((_, attachment)) if card.attaches_as(attachment) => Pred::attached_creature(),
+        Some(attachment) if card.attaches_as(attachment) => Pred::attached_creature(),
         Some(_) => return Ok(None),
         None => subject(card, what)?,
     };
-    let other = archived(other);
-    if other["ref"] != "filter"
-        || other.as_object().map(serde_json::Map::len) != Some(3)
-        || other["count"] != serde_json::json!({"amount": "fixed", "value": 1})
-    {
+    let Some(other) = one(other) else {
         return Ok(None);
-    }
-    let mut other = lower_event_filter(&typed(&other["filter"], "trigger.blocking")?)?;
+    };
+    let mut other = lower_event_filter(other)?;
     // CR 509.1a: only creatures block or attack.
     let kind = Atom::Type {
         kind: CardKind::Creature,
@@ -910,15 +917,28 @@ fn blocking_pair(
 }
 
 /// The event player "you", "an opponent" or "a player" (CR 109.5, 102.3).
-fn event_player(who: &serde_json::Value) -> Option<PlayerExpr> {
+fn event_player(who: &ast::PlayerRef) -> Option<PlayerExpr> {
     match who {
-        who if *who == serde_json::json!({"player": "you"}) => {
-            Some(PlayerExpr::you(Context::Triggered))
-        }
-        who if *who == serde_json::json!({"player": "an-opponent"}) => {
-            Some(PlayerExpr::EachOpponent)
-        }
-        who if *who == serde_json::json!({"player": "a-player"}) => Some(PlayerExpr::EachPlayer),
+        ast::PlayerRef::You(_) => Some(PlayerExpr::you(Context::Triggered)),
+        ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::EachOpponent),
+        ast::PlayerRef::APlayer(_) => Some(PlayerExpr::EachPlayer),
+        _ => None,
+    }
+}
+
+/// "a [filter]": exactly one object, with no quantity qualifier.
+fn one(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
+    let ast::ObjectRef::Filter(what) = what else {
+        return None;
+    };
+    match what.as_ref() {
+        ast::ObjectRefFilter {
+            filter,
+            count,
+            up_to: None,
+            group_constraints: None,
+            random: None,
+        } if matches!(count.as_ref(), ast::Amount::Fixed(n) if n.value == 1) => Some(filter),
         _ => None,
     }
 }
@@ -945,50 +965,39 @@ fn discard_event(
     if let Some(field) = unread {
         return reject(&field);
     }
-    let Some(player) = event_player(&archived(who)) else {
+    let Some(player) = event_player(who) else {
         return reject("player");
     };
-    let card = match what.map(archived) {
+    let card = match what {
         None if !cycled => Pred::default(),
         // CR 702.29c: "when you discard (or cycle) this card" functions from
         // the graveyard the card was put into.
-        Some(what)
-            if (what == serde_json::json!({"ref": "this", "noun": "card"})
-                || what == serde_json::json!({"ref": "self"}))
-                && player.is_you() =>
-        {
+        Some(ast::ObjectRef::This(this)) if this.noun == "card" && player.is_you() => {
             Pred::source()
         }
-        Some(what) if what["ref"] == "this" || what["ref"] == "self" => {
+        Some(ast::ObjectRef::SelfObject(_)) if player.is_you() => Pred::source(),
+        Some(ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_)) => {
             return reject("source-card");
         }
-        Some(what)
-            if what["ref"] == "filter"
-                && what.as_object().map(serde_json::Map::len) == Some(3)
-                && what["count"] == serde_json::json!({"amount": "fixed", "value": 1}) =>
-        {
+        Some(what) if let Some(filter) = one(what) => {
             // CR 108.1: the printed "card" class names the discarded object
             // itself, here and in each alternative.
-            fn strip(filter: &mut serde_json::Value) -> bool {
-                let Some(fields) = filter.as_object_mut() else {
-                    return false;
-                };
-                if fields.remove("cls") != Some(serde_json::json!("card")) {
-                    return false;
+            fn strip(filter: &ast::ObjectFilter) -> Option<ast::ObjectFilter> {
+                let mut filter = filter.clone();
+                if filter.cls.take() != Some(ast::ObjectFilterCls::Card) {
+                    return None;
                 }
-                match fields.get_mut("anyOf").and_then(|a| a.as_array_mut()) {
-                    Some(children) => children.iter_mut().all(|child| {
-                        child.get("cls").is_none()
-                            || strip(child) && child.as_object().is_some_and(|c| !c.is_empty())
-                    }),
-                    None => true,
+                for child in filter.any_of.iter_mut().flatten() {
+                    if child.cls.is_some() {
+                        *child = strip(child).filter(|child| !present_fields(child).is_empty())?;
+                    }
                 }
+                Some(filter)
             }
-            let mut filter = what["filter"].clone();
-            if !strip(&mut filter) {
+            let Some(filter) = strip(filter) else {
                 return reject("filter");
-            }
-            lower_event_filter(&typed(&filter, "trigger.what")?)?
+            };
+            lower_event_filter(&filter)?
         }
         _ => return reject("what"),
     };
@@ -1045,19 +1054,14 @@ pub(super) fn object_effect(
     let [pump @ ast::Effect::Pump(pumped)] = sentence.steps.as_slice() else {
         return Ok(None);
     };
-    let Some(duration) = pumped.duration.as_deref() else {
-        return Ok(None);
-    };
-    let (Ok(duration), None) = (
-        serde_json::from_value::<SourceDuration>(archived(duration)),
+    // CR 514.2: "until end of turn".
+    let (Some(ast::Duration::EndOfTurn(_)), None, ast::ObjectRef::It(_)) = (
+        pumped.duration.as_deref(),
         pump.unread(&["what", "power", "toughness", "duration"]),
+        pumped.what.as_ref(),
     ) else {
         return Ok(None);
     };
-    if archived(&pumped.what) != serde_json::json!({"ref":"it"}) {
-        return Ok(None);
-    }
-    until_end_of_turn(&duration)?;
     Ok(Some(Instruction::pump(
         kir::SetExpr::source(),
         signed_fixed(&pumped.power)?,
@@ -1080,193 +1084,232 @@ pub(super) fn intervening(
     trigger: &ast::Trigger,
     pattern: &EventPattern,
 ) -> Result<kir::Intervening, Failure> {
+    use ast::Condition as C;
     use kir::ControllerMeasure;
-    let entering_enchantment = matches!(trigger, ast::Trigger::Enters(enters)
-        if typed_fields(trigger).is_ok()
-            && matches!(narrow_trigger::<TriggerObject>(&enters.what, "enters", "what"),
-                Ok(TriggerObject::This { noun }) if noun == "enchantment"));
-    let source = serde_json::from_value::<SourceCondition>(condition.clone()).ok();
-    let reviewed = match &source {
-        Some(SourceCondition::WasCast { what, by })
-            if *pattern == EventPattern::self_enters()
-                && *what == serde_json::json!({"ref":"it"})
-                && by.player == "you"
-                && by.of.is_none()
-                && by.selection_id.is_none() =>
-        {
-            Some(kir::Intervening::SourceCastByController)
-        }
-        Some(SourceCondition::Control {
-            who,
-            what: TriggerObject::Filter { filter, count },
-        }) if entering_enchantment && who.player == "you" => {
-            power_entry_draw::minimum_power(filter, count)
-                .ok()
-                .map(
-                    |minimum_power| kir::Intervening::ControllerHasCreatureWithPower {
-                        minimum_power,
-                    },
-                )
-        }
-        Some(SourceCondition::CardsInHand { who, comparison })
-            if (*pattern == EventPattern::self_dies()
-                || matches!(pattern, EventPattern::StepBegins { .. }))
-                && who.player == "you"
-                && who.selection_id.is_none()
-                && who.of.is_none()
-                && comparison.op == "eq"
-                && comparison.value.amount == "fixed"
-                && comparison.value.value == 0 =>
-        {
-            Some(kir::Intervening::ControllerHandEmpty)
-        }
-        Some(SourceCondition::Status {
-            what: TriggerObject::This { noun },
-            status,
-        }) if matches!(pattern, EventPattern::StepBegins { .. })
-            && matches!(
-                noun.as_str(),
-                "artifact" | "creature" | "enchantment" | "permanent"
-            ) =>
-        {
-            Some(kir::Intervening::SourceTapped {
-                tapped: *status == TapStatus::Tapped,
-            })
-        }
-        _ => None,
-    };
-    if let Some(reviewed) = reviewed {
-        return Ok(reviewed);
-    }
     let reject = || {
         unsupported(
             "abilities.condition",
             "unsupported complete intervening-if condition",
         )
     };
-    if let Ok(clause) = typed::<ast::Condition>(condition, "intervening-if")
-        && let Some(turn_facts::Check { fact, cmp, value }) = turn_facts::lower(&clause)
-    {
+    let Ok(clause) = typed::<ast::Condition>(condition, "intervening-if") else {
+        return Err(reject());
+    };
+    let you = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
+    let entering_enchantment = matches!(trigger, ast::Trigger::Enters(enters)
+        if typed_fields(trigger).is_ok()
+            && matches!(narrow_trigger::<TriggerObject>(&enters.what, "enters", "what"),
+                Ok(TriggerObject::This { noun }) if noun == "enchantment"));
+    let steps = matches!(pattern, EventPattern::StepBegins { .. });
+    let reviewed =
+        match &clause {
+            C::WasCast(cast) if *pattern == EventPattern::self_enters() => match cast.as_ref() {
+                ast::ConditionWasCast {
+                    what,
+                    by: Some(by),
+                    from: None,
+                    not_from: None,
+                    when: None,
+                } if matches!(**what, ast::ObjectRef::It(_)) && you(by) => {
+                    Some(kir::Intervening::SourceCastByController)
+                }
+                _ => None,
+            },
+            C::Control(control) if entering_enchantment => match control.as_ref() {
+                ast::ConditionControl {
+                    who,
+                    what,
+                    time: None,
+                    as_of: None,
+                } if you(who) => {
+                    match narrow_trigger::<TriggerObject>(what, "intervening-if", "what") {
+                        Ok(TriggerObject::Filter { filter, count }) => {
+                            power_entry_draw::minimum_power(&filter, &count).ok().map(
+                                |minimum_power| kir::Intervening::ControllerHasCreatureWithPower {
+                                    minimum_power,
+                                },
+                            )
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            C::CardsInHand(hand) if *pattern == EventPattern::self_dies() || steps => {
+                let ast::ConditionCardsInHand { who, comparison } = hand.as_ref();
+                (you(who)
+                    && comparison.op == ast::ComparisonOp::Eq
+                    && matches!(comparison.value.as_ref(), ast::Amount::Fixed(n) if n.value == 0))
+                .then_some(kir::Intervening::ControllerHandEmpty)
+            }
+            C::Status(status) if steps => match status.as_ref() {
+                ast::ConditionStatus {
+                    what,
+                    status,
+                    time: None,
+                } if matches!(&**what, ast::ObjectRef::This(this) if matches!(
+                    this.noun.as_str(),
+                    "artifact" | "creature" | "enchantment" | "permanent"
+                )) =>
+                {
+                    match status.as_str() {
+                        "tapped" => Some(kir::Intervening::SourceTapped { tapped: true }),
+                        "untapped" => Some(kir::Intervening::SourceTapped { tapped: false }),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+    if let Some(reviewed) = reviewed {
+        return Ok(reviewed);
+    }
+    if let Some(turn_facts::Check { fact, cmp, value }) = turn_facts::lower(&clause) {
         let history = kir::Intervening::TurnHistory { fact, cmp, value };
         return history
             .admits(pattern)
             .then_some(history)
             .ok_or_else(reject);
     }
-    let shape = condition["condition"].as_str();
-    let fields = condition.as_object().map(|o| o.len());
-    let you = serde_json::json!({"player": "you"});
-    if *condition
-        == serde_json::json!({
-            "condition": "control", "who": you,
-            "what": {"ref": "commander", "owner": you, "count": {"amount": "fixed", "value": 1}}
-        })
-    {
-        let player = kir::PlayerExpr::you(Context::Triggered);
-        return Ok(kir::Intervening::BattlefieldCount {
-            filter: kir::Pred(vec![
-                kir::Atom::ControlledBy {
-                    player: player.clone(),
-                },
-                kir::Atom::CommanderOf { player },
-            ]),
-            cmp: kir::Cmp::AtLeast,
-            value: 1.into(),
-        });
-    }
-    for (printed, kind) in [("land", CardKind::Land), ("creature", CardKind::Creature)] {
-        for (player, actor) in [
-            ("an-opponent", kir::ComparedPlayer::Opponents { var: 0 }),
-            (
-                "that-player",
-                kir::ComparedPlayer::Event(match pattern {
+    // A filter printing only `types`, exactly `[kind]`.
+    let only_type = |filter: &ast::ObjectFilter, kind: &str| {
+        present_fields(filter) == ["types"] && filter.types.as_deref() == Some(&[kind.to_owned()])
+    };
+    // A filter of `kind` permanents "you" control.
+    let yours = |filter: &ast::ObjectFilter, kind: &str| {
+        present_fields(filter) == ["types", "control"]
+            && filter.types.as_deref() == Some(&[kind.to_owned()])
+            && filter.control == Some(ast::ObjectFilterControl::You)
+    };
+    match &clause {
+        // CR 903.3: "if you control your commander".
+        C::Control(control)
+            if matches!(control.as_ref(), ast::ConditionControl {
+                who,
+                what,
+                time: None,
+                as_of: None,
+            } if you(who) && matches!(&**what, ast::ObjectRef::Commander(commander)
+                if you(&commander.owner)
+                    && matches!(commander.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1))) =>
+        {
+            let player = kir::PlayerExpr::you(Context::Triggered);
+            return Ok(kir::Intervening::BattlefieldCount {
+                filter: kir::Pred(vec![
+                    kir::Atom::ControlledBy {
+                        player: player.clone(),
+                    },
+                    kir::Atom::CommanderOf { player },
+                ]),
+                cmp: kir::Cmp::AtLeast,
+                value: 1.into(),
+            });
+        }
+        // CR 102.2-102.3: "if an opponent (that player) controls more lands
+        // (creatures) than you".
+        C::ControlCount(count) => {
+            let ast::ConditionControlCount {
+                who,
+                of,
+                comparison,
+            } = count.as_ref();
+            let actor = match who.as_ref() {
+                ast::PlayerRef::AnOpponent(_) => Some(kir::ComparedPlayer::Opponents { var: 0 }),
+                ast::PlayerRef::ThatPlayer(_) => Some(kir::ComparedPlayer::Event(match pattern {
                     EventPattern::StepBegins { .. } => kir::EventPlayerRole::ActivePlayer,
                     _ => kir::EventPlayerRole::ControllerOfEventObject,
-                }),
-            ),
-        ] {
-            let candidate = kir::Intervening::BoardCountComparison(kir::BoardCountComparison {
-                filter: kir::Pred(vec![kir::Atom::Type { kind }]),
-                player: actor,
-            });
-            if *condition
-                == serde_json::json!({
-                    "condition": "control-count", "who": {"player": player},
-                    "of": {"types": [printed]}, "comparison": {
-                        "op": "gt", "value": {"amount": "count", "of": {"types": [printed], "control": "you"}}
-                    }
-                })
-                && candidate.admits(pattern)
-            {
-                return Ok(candidate);
+                })),
+                _ => None,
+            };
+            for (printed, kind) in [("land", CardKind::Land), ("creature", CardKind::Creature)] {
+                let Some(actor) = actor.clone() else {
+                    break;
+                };
+                let candidate = kir::Intervening::BoardCountComparison(kir::BoardCountComparison {
+                    filter: kir::Pred(vec![kir::Atom::Type { kind }]),
+                    player: actor,
+                });
+                if comparison.op == ast::ComparisonOp::Gt
+                    && only_type(of, printed)
+                    && matches!(comparison.value.as_ref(), ast::Amount::Count(mine)
+                        if yours(&mine.of, printed))
+                    && candidate.admits(pattern)
+                {
+                    return Ok(candidate);
+                }
             }
         }
-    }
-    if *condition
-        == serde_json::json!({
-            "condition": "compare", "comparison": &condition["comparison"],
-            "value": {"amount": "attribute-sum", "attribute": "power",
-                "among": {"ref": "each", "filter": {"types": ["creature"], "control": "you"}}}
-        })
-    {
-        let (cmp, value) = control::comparison(&condition["comparison"]).map_err(|_| reject())?;
-        let candidate = kir::Intervening::ControllerComparison {
-            measure: ControllerMeasure::BattlefieldTotal {
-                filter: kir::Pred(vec![
-                    kir::Atom::Type {
-                        kind: CardKind::Creature,
-                    },
-                    kir::Atom::ControlledBy {
-                        player: kir::PlayerExpr::you(Context::Triggered),
-                    },
-                ]),
-                stat: kir::Stat::Power,
-            },
-            cmp,
-            value,
-        };
-        return candidate
-            .admits(pattern)
-            .then_some(candidate)
-            .ok_or_else(reject);
+        // CR 208.1, 603.4: "if creatures you control have total power N or
+        // greater".
+        C::Compare(compare)
+            if matches!(compare.value.as_ref(), ast::Amount::AttributeSum(sum)
+                if sum.attribute == ast::ObjectFilterImplicitComparisonAttribute::Power
+                    && matches!(sum.among.as_ref(), ast::ObjectRef::Each(each)
+                        if yours(&each.filter, "creature"))) =>
+        {
+            let (cmp, value) = control::compare_fixed(&compare.comparison).map_err(|_| reject())?;
+            let candidate = kir::Intervening::ControllerComparison {
+                measure: ControllerMeasure::BattlefieldTotal {
+                    filter: kir::Pred(vec![
+                        kir::Atom::Type {
+                            kind: CardKind::Creature,
+                        },
+                        kir::Atom::ControlledBy {
+                            player: kir::PlayerExpr::you(Context::Triggered),
+                        },
+                    ]),
+                    stat: kir::Stat::Power,
+                },
+                cmp,
+                value,
+            };
+            return candidate
+                .admits(pattern)
+                .then_some(candidate)
+                .ok_or_else(reject);
+        }
+        _ => {}
     }
     // CR 603.4, 109.5: compare the number of matching permanents "you"
     // control, including a check that there are zero. The filter may say
     // "other" (CR 201.5).
     let board = || -> Result<kir::Intervening, Failure> {
-        let absent = condition["condition"] == "not";
-        let condition = if absent {
-            if condition.as_object().map(|o| o.len()) != Some(2)
-                || condition["of"]["condition"] != "control"
-            {
-                return Err(reject());
-            }
-            &condition["of"]
-        } else {
-            condition
+        let (absent, clause) = match &clause {
+            C::Not(not) => (true, not.of.as_ref()),
+            clause => (false, clause),
         };
-        let fields = condition.as_object().map(|o| o.len()).unwrap_or(0);
-        if condition.get("who") != Some(&serde_json::json!({"player": "you"})) {
-            return Err(reject());
-        }
-        let (filter, cmp, value) = match condition.get("condition").and_then(|c| c.as_str()) {
-            Some("control") if fields == 3 => {
-                let what = &condition["what"];
-                if what.as_object().map(|o| o.len()) != Some(3)
-                    || what["ref"] != "filter"
-                    || what["count"] != serde_json::json!({"amount": "fixed", "value": 1})
-                {
+        let (filter, cmp, value) = match clause {
+            C::Control(control) => {
+                let ast::ConditionControl {
+                    who,
+                    what,
+                    time: None,
+                    as_of: None,
+                } = control.as_ref()
+                else {
+                    return Err(reject());
+                };
+                let (true, Some(filter)) = (you(who), one(what)) else {
+                    return Err(reject());
+                };
+                if absent {
+                    (filter, Cmp::Exactly, Quantity::zero())
+                } else {
+                    (filter, Cmp::AtLeast, Quantity::from(1))
+                }
+            }
+            C::ControlCount(count) if !absent => {
+                let ast::ConditionControlCount {
+                    who,
+                    of,
+                    comparison,
+                } = count.as_ref();
+                if !you(who) {
                     return Err(reject());
                 }
-                if absent {
-                    (&what["filter"], Cmp::Exactly, Quantity::zero())
-                } else {
-                    (&what["filter"], Cmp::AtLeast, Quantity::from(1))
-                }
-            }
-            Some("control-count") if fields == 4 => {
-                let (cmp, value) = control::comparison(&condition["comparison"])?;
-                (&condition["of"], cmp, value)
+                let (cmp, value) = control::compare_fixed(comparison)?;
+                (of.as_ref(), cmp, value)
             }
             _ => return Err(reject()),
         };
@@ -1274,26 +1317,26 @@ pub(super) fn intervening(
         // controller's own permanents. Ties qualify; an empty own set does
         // not.
         if !absent
-            && condition["condition"] == "control"
-            && let Some([kind]) = filter["types"].as_array().map(Vec::as_slice)
-            && let Some(kind) = kind.as_str()
-            && *filter
-                == serde_json::json!({
-                    "types":[kind],"properties":[{"property":"mana-value",
-                        "comparison":{"op":"eq","value":{"amount":"attribute-extremum",
-                          "extremum":"maximum","attribute":"mana-value","among":{"types":[kind]}}}}]
-                })
+            && matches!(clause, C::Control(_))
+            && present_fields(filter) == ["types", "properties"]
+            && let Some([kind]) = filter.types.as_deref()
+            && let Some([property]) = filter.properties.as_deref()
+            && property.property == ast::PropertyConstraintProperty::ManaValue
+            && property.comparison.op == ast::ComparisonOp::Eq
+            && matches!(property.comparison.value.as_ref(), ast::Amount::AttributeExtremum(most)
+                if most.extremum == ast::AmountAttributeExtremumExtremum::Maximum
+                    && most.attribute == ast::ObjectFilterImplicitComparisonAttribute::ManaValue
+                    && only_type(&most.among, kind))
         {
             let candidate = kir::Intervening::ControlsGreatestManaValue {
                 kind: card_kind(kind, "abilities.condition")?,
             };
             return kir::Intervening::of(&candidate.condition()).map_err(|_| reject());
         }
-        if filter.get("control").is_some() || filter.get("zone").is_some() {
+        if filter.control.is_some() || filter.zone.is_some() {
             return Err(reject());
         }
-        let filter: ast::ObjectFilter = typed(filter, "filter")?;
-        let mut pred = lower_event_filter(&filter)?;
+        let mut pred = lower_event_filter(filter)?;
         pred.0.push(Atom::ControlledBy {
             player: PlayerExpr::you(Context::Triggered),
         });
@@ -1308,40 +1351,43 @@ pub(super) fn intervening(
             _ => Err(reject()),
         }
     };
-    let measure = match shape {
-        Some("life-total" | "cards-in-hand") if fields == Some(3) && condition["who"] == you => {
-            if shape == Some("life-total") {
-                ControllerMeasure::Life
-            } else {
-                ControllerMeasure::HandCount
-            }
-        }
-        Some("count") if fields == Some(3) => {
-            let of = &condition["of"];
-            let zone = &of["zone"];
-            if of["cls"] != "card"
-                || zone.as_object().map(|o| o.len()) != Some(2)
-                || zone["zone"] != "graveyard"
-                || !(zone["owner"] == "your" || zone["owner"] == you)
-            {
+    let (measure, comparison) = match &clause {
+        C::LifeTotal(life) if you(&life.who) => (ControllerMeasure::Life, &life.comparison),
+        C::CardsInHand(hand) if you(&hand.who) => (ControllerMeasure::HandCount, &hand.comparison),
+        // CR 404: cards in "your" own graveyard.
+        C::Count(count) => {
+            let ast::ConditionCount { of, comparison } = count.as_ref();
+            let graveyard = of.zone.as_ref().is_some_and(|zone| {
+                matches!(zone.as_ref(), ast::ZoneRef {
+                    zone: ast::Zone::Graveyard,
+                    position: None,
+                    depth: None,
+                    owner: Some(owner),
+                } if matches!(owner.as_ref(),
+                    ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your)
+                    || matches!(owner.as_ref(),
+                        ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::PlayerRef(who)
+                            if you(who)))
+            });
+            if of.cls != Some(ast::ObjectFilterCls::Card) || !graveyard {
                 return Err(reject());
             }
-            let filter = match of.as_object().map(|o| o.len()) {
-                Some(2) => Pred::default(),
-                Some(3) if of["permanent"] == true => ControllerMeasure::permanent_cards(),
-                Some(3) if let Some([kind]) = of["types"].as_array().map(Vec::as_slice) => {
-                    let kind = kind.as_str().ok_or_else(reject)?;
-                    Pred(vec![Atom::Type {
+            let filter = match present_fields(of).as_slice() {
+                ["cls", "zone"] => Pred::default(),
+                ["cls", "permanent", "zone"] => ControllerMeasure::permanent_cards(),
+                ["types", "cls", "zone"] => match of.types.as_deref() {
+                    Some([kind]) => Pred(vec![Atom::Type {
                         kind: card_kind(kind, "abilities.condition")?,
-                    }])
-                }
+                    }]),
+                    _ => return Err(reject()),
+                },
                 _ => return Err(reject()),
             };
-            ControllerMeasure::GraveyardCount(filter)
+            (ControllerMeasure::GraveyardCount(filter), comparison)
         }
         _ => return board(),
     };
-    let (cmp, value) = control::comparison(&condition["comparison"]).map_err(|_| reject())?;
+    let (cmp, value) = control::compare_fixed(comparison).map_err(|_| reject())?;
     let candidate = kir::Intervening::ControllerComparison {
         measure,
         cmp,
