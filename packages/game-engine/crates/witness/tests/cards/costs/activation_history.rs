@@ -107,6 +107,7 @@ fn idol_of_oblivion_draws_after_its_controller_creates_a_token() {
     }
     settle(&mut g);
     assert_eq!(hand_size(&g, 0), hand + 1);
+    assert_recoverable((&g).into());
 }
 
 /// Skirsdag High Priest: "Morbid — {T}, Tap two untapped creatures you
