@@ -1129,8 +1129,7 @@ fn compose_face(
                         return Ok(());
                     }
                     let quoted = |ability: &ast::Ability| quoted_ability(ability, block, kind);
-                    let abilities =
-                        lower_static(&effect, raw.get(), &StaticSite { quoted: &quoted })?;
+                    let abilities = lower_static(&effect, &StaticSite { quoted: &quoted })?;
                     labels.statics.extend(abilities.iter().map(|_| label));
                     definition.static_abilities.extend(abilities);
                 }

@@ -247,6 +247,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_operand_retirement_sites',
                                             'compiler_sentence_carrier_sites',
                                             'compiler_block_header_sites',
+                                            'compiler_raw_static_carrier_sites',
                                             'compiler_raw_account_resolution_sites', 'compiler_raw_printed_clause_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
@@ -691,6 +692,20 @@ class SweepTests(unittest.TestCase):
             'sites': ['compiler/src/compose.rs:1'] * 2
                      + ['compiler/src/compose.rs:2'] * 2
                      + ['compiler/src/compose/events.rs:1'],
+        })
+
+    def test_raw_static_carrier_guardrail_counts_lowering_inputs_only(self):
+        self.write_guardrail_sources(self.out)
+        src = self.out / 'compiler/src'
+        (src / 'rules').mkdir(parents=True, exist_ok=True)
+        (src / 'compose.rs').write_text('fn f() { lower_static(&effect, lowering, &site); }\n')
+        (src / 'rules/statics.rs').write_text(
+            'fn lower(raw: &serde_json::Value) { raw_items(raw, "effects"); }\n'
+            '// json!({ "static": "as-enters" })\n'
+            '#[cfg(test)]\nmod tests { fn fixture() { let _ = json!({}); } }\n')
+        self.assertEqual(guardrails(self.out)['compiler_raw_static_carrier_sites'], {
+            'count': 3,
+            'sites': ['compiler/src/compose.rs:1'] + ['compiler/src/rules/statics.rs:1'] * 2,
         })
 
     def test_raw_control_peel_guardrail_counts_field_accesses_and_counted_hooks(self):

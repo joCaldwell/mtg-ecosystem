@@ -24,16 +24,6 @@ pub(crate) struct StaticSite<'a> {
     pub quoted: &'a dyn Fn(&ast::Ability) -> Result<QuotedAbility, Failure>,
 }
 
-pub(crate) fn lower_static(
-    effect: &ast::StaticEffect,
-    block: &str,
-    site: &StaticSite<'_>,
-) -> Result<Vec<StaticAbility>, Failure> {
-    let block: serde_json::Value =
-        serde_json::from_str(block).map_err(|error| gap(&format!("ast:{error}")))?;
-    lower(effect, &block["effect"], site)
-}
-
 /// CR 205.3m: "is every creature type" (archived as setting or adding all
 /// creature subtypes) and nothing else.
 fn every_creature_type(change: &ast::TypeChange) -> bool {
@@ -268,9 +258,8 @@ fn rule(
     ability(functioning_zone, StaticEffect::Rule { rule, condition })
 }
 
-fn lower(
+pub(crate) fn lower_static(
     effect: &ast::StaticEffect,
-    raw: &serde_json::Value,
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
     use FunctioningZone::{Battlefield, Stack};
@@ -303,7 +292,7 @@ fn lower(
                 return Err(gap("conditional:otherwise"));
             }
             let guard = condition(&x.condition)?;
-            let mut abilities = lower(&x.effect, &raw["effect"], site)?;
+            let mut abilities = lower_static(&x.effect, site)?;
             for a in &mut abilities {
                 let condition = match &mut a.effect {
                     // CR 613.8: a condition on a layer-4 creature-type change
@@ -339,11 +328,8 @@ fn lower(
         }
         S::Group(x) if !x.effects.is_empty() => {
             let mut abilities = Vec::new();
-            if raw_items(raw, "effects").count() != x.effects.len() {
-                return Err(gap("group:raw-shape"));
-            }
-            for (effect, raw) in x.effects.iter().zip(raw_items(raw, "effects")) {
-                abilities.extend(lower(effect, raw, site)?);
+            for effect in &x.effects {
+                abilities.extend(lower_static(effect, site)?);
             }
             return Ok(abilities);
         }
@@ -430,10 +416,9 @@ fn lower(
         },
         S::SpellAdditionalCost(_) => return Err(gap("spell-additional-cost")),
         S::AsEnters(x) => {
-            use serde_json::json;
             let ast::StaticEffectAsEnters {
                 what,
-                effects: _,
+                effects,
                 enters_with: None,
             } = &**x
             else {
@@ -442,28 +427,7 @@ fn lower(
             if !entry_source(what) {
                 return Err(gap("entry-choice:source"));
             }
-            let choose = |category| {
-                json!([{"steps":[{
-                    "effect":"choose-value","who":{"player":"you"},"category":category
-                }]}])
-            };
-            let player = |kind| {
-                json!([{"steps":[{
-                    "effect":"choose-object","who":{"player":"you"},"what":{"player":kind}
-                }]}])
-            };
-            let effects = &raw["effects"];
-            let choice = if *effects == choose("creature-type") {
-                kir::EntryChoiceSpec::CreatureType
-            } else if *effects == choose("color") {
-                kir::EntryChoiceSpec::Color
-            } else if *effects == player("a-player") {
-                kir::EntryChoiceSpec::Player { opponent: false }
-            } else if *effects == player("an-opponent") {
-                kir::EntryChoiceSpec::Player { opponent: true }
-            } else {
-                return Err(gap("entry-choice:as-enters"));
-            };
+            let choice = entry_choice(effects).ok_or_else(|| gap("entry-choice:as-enters"))?;
             ability(Battlefield, StaticEffect::ChooseOnEntry { choice })
         }
         S::AsTurnedFaceUp(_) => return Err(gap("as-turned-face-up")),
@@ -628,13 +592,96 @@ fn entry_source(what: &ast::ObjectRef) -> bool {
             "permanent" | "creature" | "artifact" | "enchantment" | "aura" | "land" | "planeswalker"))
 }
 
-/// The raw JSON items beside a typed array, in order; a missing array
-/// yields none, so a zip with the typed items stops at once.
-fn raw_items<'a>(
-    raw: &'a serde_json::Value,
-    field: &str,
-) -> impl Iterator<Item = &'a serde_json::Value> {
-    raw[field].as_array().into_iter().flatten()
+/// CR 614.1c, 614.12a: the entering permanent's controller makes a
+/// single, unqualified choice as part of the entry replacement.
+fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
+    use kir::EntryChoiceSpec as Choice;
+    let [
+        ast::Sentence {
+            condition: None,
+            condition_kind: None,
+            condition_position: None,
+            steps,
+            otherwise: None,
+            bindings: None,
+            after_conditional: None,
+        },
+    ] = effects
+    else {
+        return None;
+    };
+    let [effect] = steps.as_slice() else {
+        return None;
+    };
+    let (who, choice) = match effect {
+        ast::Effect::CreatureType(value) => {
+            let ast::EffectCreatureType {
+                effect: ast::LitChooseValue::ChooseValue,
+                who,
+                optional: None,
+                decided_by: None,
+                starting_with: None,
+                for_each: None,
+                for_each_beyond: None,
+                for_each_vote: None,
+                duration: None,
+                excluding: None,
+            } = value.as_ref()
+            else {
+                return None;
+            };
+            (who, Choice::CreatureType)
+        }
+        ast::Effect::Color(value) => {
+            let ast::EffectColor {
+                effect: ast::LitChooseValue::ChooseValue,
+                who,
+                optional: None,
+                decided_by: None,
+                starting_with: None,
+                for_each: None,
+                for_each_beyond: None,
+                for_each_vote: None,
+                duration: None,
+                count: None,
+                excluding: None,
+                options: None,
+                among: None,
+            } = value.as_ref()
+            else {
+                return None;
+            };
+            (who, Choice::Color)
+        }
+        ast::Effect::ChooseObject(value) => {
+            let ast::EffectChooseObject {
+                who,
+                what,
+                optional: None,
+                decided_by: None,
+                starting_with: None,
+                for_each: None,
+                for_each_beyond: None,
+                for_each_vote: None,
+                duration: None,
+                per_permanent_type: None,
+            } = value.as_ref()
+            else {
+                return None;
+            };
+            let ast::AmountCounterCountOn::PlayerRef(player) = what.as_ref() else {
+                return None;
+            };
+            let opponent = match player.as_ref() {
+                ast::PlayerRef::APlayer(_) => false,
+                ast::PlayerRef::AnOpponent(_) => true,
+                _ => return None,
+            };
+            (who, Choice::Player { opponent })
+        }
+        _ => return None,
+    };
+    matches!(who.as_ref(), ast::PlayerRef::You(_)).then_some(choice)
 }
 
 fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
@@ -911,10 +958,8 @@ fn counted_set(
             use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
             if owner.as_deref() != Some(&Owner::Your)
                 || controller.is_some()
-                || serde_json::from_value::<ast::ObjectFilter>(serde_json::json!({"cls": "card"}))
-                    .ok()
-                    .as_ref()
-                    != Some(&terms)
+                || terms.cls != Some(ast::ObjectFilterCls::Card)
+                || present_fields(&terms) != ["cls"]
             {
                 return Err(gap("conditional:hand"));
             }
