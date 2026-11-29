@@ -245,7 +245,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
                                             'split_destruction_route',
-                                            'dead_status_proposal_sites', 'split_token_creation_route',
+                                            'dead_status_proposal_sites', 'split_token_creation_route', 'split_tap_status_route',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions', 'binder_fields',
@@ -606,6 +606,18 @@ class SweepTests(unittest.TestCase):
         ]})
         tokens.write_text('enum LocalProposal { CreateTokens {} }\n')
         self.assertEqual(guardrails(self.out)['split_token_creation_route'], {'count': 0, 'sites': []})
+
+    def test_split_tap_status_route_counts_singleton_executor_and_call(self):
+        self.write_guardrail_sources(self.out)
+        tap = self.out / 'core/src/engine/tap.rs'
+        tap.write_text('fn kernel_tap_one() {}\n'
+                       'fn procedure() { self.kernel_tap_one(); }\n'
+                       '// kernel_tap_one\n')
+        self.assertEqual(guardrails(self.out)['split_tap_status_route'], {'count': 2, 'sites': [
+            'core/src/engine/tap.rs:1', 'core/src/engine/tap.rs:2',
+        ]})
+        tap.write_text('fn procedure() { self.kernel_tap_objects(); }\n')
+        self.assertEqual(guardrails(self.out)['split_tap_status_route'], {'count': 0, 'sites': []})
 
     def test_dead_instruction_contracts_count_operands_and_known_recognizers(self):
         self.write_guardrail_sources(self.out)

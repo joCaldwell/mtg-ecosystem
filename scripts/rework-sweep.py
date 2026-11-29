@@ -408,7 +408,7 @@ def compare(baseline, candidate):
                 'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
                 'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                 'closed_delayed_event_variants', 'closed_object_sets', 'split_destruction_route',
-                'dead_status_proposal_sites', 'split_token_creation_route',
+                'dead_status_proposal_sites', 'split_token_creation_route', 'split_tap_status_route',
                 'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts', 'closed_mana_restrictions',
                 'binder_fields', 'retired_cut_references'):
         old = before['guardrails'][key]['count']
@@ -543,6 +543,7 @@ def markdown(report):
                               ('Split destruction route', metrics['split_destruction_route']['count']),
                               ('Dead status proposal sites', metrics['dead_status_proposal_sites']['count']),
                               ('Split token creation route', metrics['split_token_creation_route']['count']),
+                              ('Split tap status route', metrics['split_tap_status_route']['count']),
                               ('Closed mana restriction variants', metrics['closed_mana_restrictions']['count']),
                               ('Binder fields', metrics['binder_fields']['count']),
                               ('Retired R4 cut references', metrics['retired_cut_references']['count']),
