@@ -11,7 +11,7 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SourceKeyword {
     pub(crate) keyword: String,
-    pub(crate) cost: Option<Vec<SourceCost>>,
+    pub(crate) cost: Option<Vec<ast::Cost>>,
     pub(crate) filter: Option<serde_json::Value>,
     pub(crate) protection_from: Option<Vec<SourceProtectionQuality>>,
     /// The printed N of a parameterized keyword ("Bushido 2", CR 702.45a).
@@ -522,46 +522,6 @@ pub(crate) struct SourceToken {
 #[serde(tag = "restriction", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum SourceActivationRestriction {
     OnceEachTurn {},
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields, tag = "cost", rename_all = "kebab-case")]
-pub(crate) enum SourceCost {
-    Discard {
-        what: serde_json::Value,
-        random: Option<bool>,
-    },
-    TapObjects {
-        what: serde_json::Value,
-    },
-    Exile {
-        what: serde_json::Value,
-        from: Option<serde_json::Value>,
-    },
-    /// CR 602.1a: the counter kind and count stay raw; the remove-counter
-    /// cost lowerer decides which it admits.
-    RemoveCounters {
-        counter: serde_json::Value,
-        count: serde_json::Value,
-        from: serde_json::Value,
-    },
-    Sacrifice {
-        what: serde_json::Value,
-    },
-    TapSelf {},
-    PayLife {
-        amount: serde_json::Value,
-    },
-    Mana {
-        symbols: Vec<String>,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Count {
-    pub(crate) amount: String,
-    pub(crate) value: u32,
 }
 
 // Optional AST flags may be omitted, but a present value must be a boolean.

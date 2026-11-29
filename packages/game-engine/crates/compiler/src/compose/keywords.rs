@@ -453,7 +453,14 @@ pub(super) fn equip(
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
     let costs = keyword.cost.as_deref().unwrap_or_default();
-    let [SourceCost::Mana { symbols }] = costs else {
+    let [ast::Cost::Mana(mana)] = costs else {
+        return Err(unsupported("keyword", "keyword:equip:cost"));
+    };
+    let ast::CostMana {
+        symbols,
+        multiplier: None,
+    } = &**mana
+    else {
         return Err(unsupported("keyword", "keyword:equip:cost"));
     };
     let printed = symbols
@@ -498,7 +505,14 @@ fn printed_mana(symbols: &[String]) -> String {
 fn keyword_mana(keyword: &SourceKeyword, name: &str, text: &str) -> Result<ManaCost, Failure> {
     let costs = keyword.cost.as_deref().unwrap_or_default();
     let reject = || unsupported("keyword", format!("keyword:{}:cost", keyword.keyword));
-    let [SourceCost::Mana { symbols }] = costs else {
+    let [ast::Cost::Mana(mana)] = costs else {
+        return Err(reject());
+    };
+    let ast::CostMana {
+        symbols,
+        multiplier: None,
+    } = &**mana
+    else {
         return Err(reject());
     };
     if (keyword.keyword != "typecycling" && keyword.filter.is_some())
@@ -683,28 +697,32 @@ pub(super) fn unearth(
 /// graveyard.", printed exactly; other escape costs reject.
 pub(super) fn escape(keyword: &SourceKeyword, text: &str) -> Result<EscapeCost, Failure> {
     let reject = || unsupported("keyword", "keyword:escape:cost");
-    let [
-        SourceCost::Mana { symbols },
-        SourceCost::Exile { what, from: None },
-    ] = keyword.cost.as_deref().unwrap_or_default()
+    let [ast::Cost::Mana(mana), ast::Cost::Exile(exile)] =
+        keyword.cost.as_deref().unwrap_or_default()
+    else {
+        return Err(reject());
+    };
+    let (
+        ast::CostMana {
+            symbols,
+            multiplier: None,
+        },
+        ast::CostExile { what, from: None },
+    ) = (&**mana, &**exile)
     else {
         return Err(reject());
     };
     let words = [
         "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
     ];
-    let count = what
-        .pointer("/count/value")
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
-        .filter(|n| (2..=10).contains(n))
+    let (filter, count) = costs::chosen_objects(what)
+        .filter(|(_, n)| (2..=10).contains(n))
         .ok_or_else(reject)?;
-    let expected = serde_json::json!({
-        "ref": "filter",
-        "filter": {"other": true, "cls": "card", "zone": {"zone": "graveyard", "owner": "your"}},
-        "count": {"amount": "fixed", "value": count},
-    });
-    if *what != expected
+    // "N other cards from your graveyard" (CR 109.1, 404.1).
+    if present_fields(filter) != ["cls", "other", "zone"]
+        || filter.cls != Some(ast::ObjectFilterCls::Card)
+        || filter.other != Some(true)
+        || !filter.zone.as_deref().is_some_and(costs::your_graveyard)
         || keyword.filter.is_some()
         || symbols.is_empty()
         || symbols

@@ -140,7 +140,7 @@ enum Block {
         restriction: Option<serde_json::Value>,
         #[serde(rename = "abilityWord")]
         ability_word: Option<String>,
-        costs: Vec<SourceCost>,
+        costs: Vec<ast::Cost>,
         effects: Vec<serde_json::Value>,
         /// CR 601.2f, 602.2b: "This ability costs ... less to activate".
         #[serde(rename = "costModifications")]
@@ -151,7 +151,7 @@ enum Block {
     AdditionalCost {
         #[serde(rename = "abilityWord")]
         ability_word: Option<String>,
-        costs: Vec<serde_json::Value>,
+        costs: Vec<ast::Cost>,
         optional: Option<serde_json::Value>,
         #[serde(rename = "costModifications")]
         cost_modifications: Option<serde_json::Value>,
@@ -358,7 +358,7 @@ fn append_typed_effects(
 
 fn activation(
     card: &Card<'_>,
-    costs: &[SourceCost],
+    costs: &[ast::Cost],
     parts: Vec<Part>,
     timing: SpellTiming,
     block: usize,
@@ -384,7 +384,7 @@ fn activation(
 
 fn activation_header(
     card: &Card<'_>,
-    costs: &[SourceCost],
+    costs: &[ast::Cost],
     timing: SpellTiming,
     printed: &str,
 ) -> Result<ActivatedAbility, Failure> {

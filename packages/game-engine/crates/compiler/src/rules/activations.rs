@@ -9,26 +9,30 @@ use super::*;
 
 const ALL_COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 
-fn fixed_amount(value: &serde_json::Value) -> Result<Quantity, Failure> {
-    fixed_positive_amount(&typed(value, "amount")?)
-}
-
 /// A mana ability's costs and its two-color hybrid symbols (CR 107.4e).
 pub(crate) fn lower_permanent_costs(
-    costs: &[SourceCost],
+    costs: &[ast::Cost],
     kind: CardKind,
     is_self: &dyn Fn(&str) -> bool,
 ) -> Result<(PermanentActivationCosts, Vec<ColorHybridSymbol>), Failure> {
+    let noun = match kind {
+        CardKind::Artifact => "artifact",
+        CardKind::Enchantment => "enchantment",
+        CardKind::Land => "land",
+        _ => "creature",
+    };
     let mut hybrid = vec![];
     let mut result = PermanentActivationCosts::default();
     for cost in costs {
         match cost {
-            SourceCost::RemoveCounters { .. } if result.remove_source_counters.is_none() => {
-                result.remove_source_counters = Some(lower_remove_counter_cost(cost, is_self)?);
+            ast::Cost::RemoveCounters(remove) if result.remove_source_counters.is_none() => {
+                result.remove_source_counters = Some(lower_remove_counter_cost(remove, is_self)?);
             }
-            SourceCost::TapSelf {} if !result.tap => result.tap = true,
-            SourceCost::Mana { symbols } if result.mana.is_none() && hybrid.is_empty() => {
-                let m = activation_mana(symbols, "cost")?;
+            ast::Cost::TapSelf(_) if !result.tap => result.tap = true,
+            ast::Cost::Mana(mana)
+                if mana.multiplier.is_none() && result.mana.is_none() && hybrid.is_empty() =>
+            {
+                let m = activation_mana(&mana.symbols, "cost")?;
                 if m.base.colored.contains(&Color::C) {
                     return Err(unsupported("cost", "colorless-specific costs excluded"));
                 }
@@ -50,18 +54,12 @@ pub(crate) fn lower_permanent_costs(
                 }
             }
             // CR 118.3, 119.4: a fixed positive life payment.
-            SourceCost::PayLife { amount } if result.pay_life.is_none() => {
-                result.pay_life = Some(fixed_amount(amount)?);
+            ast::Cost::PayLife(pay) if pay.multiplier.is_none() && result.pay_life.is_none() => {
+                result.pay_life = Some(fixed_positive_amount(&pay.amount)?);
             }
-            SourceCost::Sacrifice { what }
+            ast::Cost::Sacrifice(sacrifice)
                 if !result.sacrifice
-                    && *what
-                        == serde_json::json!({"ref":"this","noun":match kind {
-                            CardKind::Artifact => "artifact",
-                            CardKind::Enchantment => "enchantment",
-                            CardKind::Land => "land",
-                            _ => "creature",
-                        }}) =>
+                    && matches!(&*sacrifice.what, ast::ObjectRef::This(this) if this.noun == noun) =>
             {
                 result.sacrifice = true
             }
@@ -77,34 +75,45 @@ pub(crate) fn lower_permanent_costs(
 }
 
 /// CR 602.1a: the cost names the source, one counter kind and a positive
-/// fixed number. "Remove a counter" of any kind (CR 122.1) and a count of X
-/// or "all" (CR 107.3a) reject by name.
+/// fixed number. "Remove a counter" of any kind (CR 122.1), a count of X
+/// or "all" (CR 107.3a) and counters distributed among several permanents
+/// reject by name.
 pub(crate) fn lower_remove_counter_cost(
-    cost: &SourceCost,
+    cost: &ast::CostRemoveCounters,
     is_self: &dyn Fn(&str) -> bool,
 ) -> Result<RemoveCounterCost, Failure> {
-    let SourceCost::RemoveCounters {
+    let ast::CostRemoveCounters {
         counter,
         count,
         from,
-    } = cost
-    else {
-        return Err(unsupported("cost", "unsupported source counter removal"));
+        distributed,
+    } = cost;
+    let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) = &**counter else {
+        return Err(unsupported(
+            "cost",
+            "source counter removal of any counter kind",
+        ));
     };
-    let counter = serde_json::from_value::<ast::CounterSpec>(counter.clone())
-        .map_err(|_| unsupported("cost", "source counter removal of any counter kind"))?;
-    let count = serde_json::from_value::<crate::ingest::Count>(count.clone())
-        .map_err(|_| unsupported("cost", "source counter removal of a variable count"))?;
-    if (from == &serde_json::json!({"ref":"self"})
-        || from.as_object().is_some_and(|o| o.len() == 2)
-            && from["ref"] == "this"
-            && from["noun"].as_str().is_some_and(is_self))
-        && count.amount == "fixed"
-        && count.value > 0
-    {
+    let ast::CostRemoveCountersCount::Amount(count) = &**count else {
+        return Err(unsupported(
+            "cost",
+            "source counter removal of a variable count",
+        ));
+    };
+    let count = fixed_count(count)
+        .ok_or_else(|| unsupported("cost", "source counter removal of a variable count"))?;
+    if distributed.is_some() {
+        return Err(unsupported("cost", "distributed source counter removal"));
+    }
+    let source = match &**from {
+        ast::ObjectRef::SelfObject(_) => true,
+        ast::ObjectRef::This(this) => is_self(&this.noun),
+        _ => false,
+    };
+    if source && count > 0 {
         return Ok(RemoveCounterCost {
             kind: crate::operands::object_counter_kind(&counter.r#type)?,
-            amount: Quantity::from(i64::from(count.value)),
+            amount: Quantity::from(i64::from(count)),
         });
     }
     Err(unsupported("cost", "unsupported source counter removal"))
@@ -506,7 +515,7 @@ fn spend_filter(mut filter: ast::ObjectFilter, context: kir::Context) -> Result<
 }
 
 pub(crate) fn lower_mana_ability(
-    costs: &[SourceCost],
+    costs: &[ast::Cost],
     effects: &[Sentence],
     restriction: Option<&SourceActivationRestriction>,
     block: usize,
@@ -599,7 +608,7 @@ pub(crate) fn lower_mana_ability(
     // CR 118.3, 302.6, 605.3a: the written tap and tap symbol form one
     // chosen-object cost. Its tap symbol belongs to the source alone.
     let (costs, chosen_cost, hybrid_mana) =
-        if let [SourceCost::TapSelf {}, cost @ SourceCost::TapObjects { .. }] = costs {
+        if let [ast::Cost::TapSelf(_), cost @ ast::Cost::TapObjects(_)] = costs {
             let mut chosen = crate::compose::lower_chosen_object_cost(cost)?;
             chosen.tap_source = true;
             (PermanentActivationCosts::default(), Some(chosen), vec![])
