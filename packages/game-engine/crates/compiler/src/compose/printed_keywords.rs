@@ -35,7 +35,6 @@
 //! **Use.** A claimed card whose text differs from its keywords rejects; it
 //! never falls back.
 use super::*;
-use serde_json::json;
 
 /// Whether `block`'s printed `text` spells its keywords: `Ok(false)` for a
 /// keyword with no form above, which the account declines as unspelled,
@@ -95,79 +94,74 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         return None;
     };
     if let (Some(cost), None, None, None) = (cost, amount, from, filter)
-        && let Some(printed) = ward_cost(name, &archived(cost))
+        && let Some(printed) = ward_cost(name, cost)
     {
         return Some(printed);
     }
     let mana = match cost {
         None => None,
-        Some(cost) => Some(mana_cost(&archived(cost))?),
+        Some(cost) => Some(mana_cost(cost)?),
     };
-    let printed = match (amount, from, filter, &mana) {
+    let fields = filter.as_deref().map(present_fields);
+    let fields = fields.as_deref();
+    let printed = match (amount.as_deref(), from, filter.as_deref(), &mana) {
         (None, None, None, _) => name.clone(),
         // A keyword with a printed number: "Bushido 1", "Crew 2".
-        (Some(amount), None, None, None) => {
-            let count = archived(amount).as_u64()?;
+        (Some(ast::KeywordInstanceAmount::Number(count @ 0..)), None, None, None) => {
             format!("{name} {count}")
         }
         // CR 702.14a: "[land type]walk" for one land subtype.
         // CR 702.14c: "nonbasic landwalk".
         (None, None, Some(filter), None)
             if name == "landwalk"
-                && archived(filter) == json!({"types": ["land"], "nonSupertypes": ["basic"]}) =>
+                && fields == Some(&["types", "non_supertypes"])
+                && strings(&filter.types) == ["land"]
+                && strings(&filter.non_supertypes) == ["basic"] =>
         {
             "nonbasic landwalk".to_owned()
         }
         (None, None, Some(filter), None) if name == "landwalk" => {
-            let filter = archived(filter);
-            let [subtype] = filter.get("subtypes")?.as_array()?.as_slice() else {
+            let [subtype] = strings(&filter.subtypes) else {
                 return None;
             };
-            (filter.as_object()?.len() == 2 && filter["types"] == json!(["land"]))
-                .then(|| {
-                    format!(
-                        "{}walk",
-                        subtype.as_str().unwrap_or_default().to_lowercase()
-                    )
-                })
-                .filter(|walk| walk.len() > "walk".len())?
+            (fields == Some(&["types", "subtypes"])
+                && strings(&filter.types) == ["land"]
+                && !subtype.is_empty())
+            .then(|| format!("{}walk", subtype.to_lowercase()))?
         }
         // CR 702.29e: "[subtype]cycling" for one subtype, and "basic
         // landcycling".
         (None, None, Some(filter), Some(_)) if name == "typecycling" => {
-            let filter = archived(filter);
-            if filter == json!({"types": ["land"], "supertypes": ["basic"]}) {
+            if fields == Some(&["types", "supertypes"])
+                && strings(&filter.types) == ["land"]
+                && strings(&filter.supertypes) == ["basic"]
+            {
                 "basic landcycling".to_owned()
             } else {
-                let [subtype] = filter.get("subtypes")?.as_array()?.as_slice() else {
+                let [subtype] = strings(&filter.subtypes) else {
                     return None;
                 };
-                let subtype = subtype.as_str()?.to_lowercase();
-                (filter.as_object()?.len() == 1 && !subtype.is_empty())
-                    .then(|| format!("{subtype}cycling"))?
+                (fields == Some(&["subtypes"]) && !subtype.is_empty())
+                    .then(|| format!("{}cycling", subtype.to_lowercase()))?
             }
         }
         // CR 702.41a: "affinity for [card type]s"; CR 702.5a: "enchant
         // [card type]".
         // CR 702.5a: "enchant permanent".
         (None, None, Some(filter), None)
-            if name == "enchant" && archived(filter) == json!({"cls": "permanent"}) =>
+            if name == "enchant"
+                && fields == Some(&["cls"])
+                && filter.cls == Some(ast::ObjectFilterCls::Permanent) =>
         {
             "enchant permanent".to_owned()
         }
         // CR 702.41a, 205.3i: "affinity for [basic land type]s"; Plains is
         // its own plural.
-        (None, None, Some(filter), None)
-            if name == "affinity"
-                && archived(filter)
-                    .as_object()
-                    .is_some_and(|f| f.len() == 1 && f.contains_key("subtypes")) =>
-        {
-            let filter = archived(filter);
-            let [subtype] = filter.get("subtypes")?.as_array()?.as_slice() else {
+        (None, None, Some(filter), None) if name == "affinity" && fields == Some(&["subtypes"]) => {
+            let [subtype] = strings(&filter.subtypes) else {
                 return None;
             };
-            match subtype.as_str()? {
+            match subtype.as_str() {
                 "Plains" => "affinity for plains".to_owned(),
                 land @ ("Island" | "Swamp" | "Mountain" | "Forest") => {
                     format!("affinity for {}s", land.to_lowercase())
@@ -176,12 +170,12 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
             }
         }
         (None, None, Some(filter), None) if matches!(name.as_str(), "affinity" | "enchant") => {
-            let filter = archived(filter);
-            let [kind] = filter.get("types")?.as_array()?.as_slice() else {
+            let [kind] = strings(&filter.types) else {
                 return None;
             };
-            let single = filter.as_object()?.len() == 1;
-            let kind = kind.as_str().filter(|k| single && !k.is_empty())?;
+            if fields != Some(&["types"]) || kind.is_empty() {
+                return None;
+            }
             match name.as_str() {
                 "affinity" => format!("affinity for {kind}s"),
                 _ => format!("enchant {kind}"),
@@ -190,7 +184,7 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         // CR 702.16a, 105.1: protection from each of the five colors.
         (None, Some(from), None, None)
             if name == "protection"
-                && matches!(from.as_slice(), [scope] if archived(scope) == serde_json::json!({"scope": "all-colors"})) =>
+                && matches!(from.as_slice(), [ast::ProtectionScope::AllColors(_)]) =>
         {
             "protection from each color".to_owned()
         }
@@ -199,11 +193,9 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         (None, Some(from), None, None) if name == "protection" && matches!(from.len(), 1 | 2) => {
             let colors = from
                 .iter()
-                .map(|scope| {
-                    let scope = archived(scope);
-                    (scope.as_object()?.len() == 2 && scope["scope"] == "color")
-                        .then(|| scope["color"].as_str().map(str::to_owned))
-                        .flatten()
+                .map(|scope| match scope {
+                    ast::ProtectionScope::Color(scope) => Some(scope.color.as_str()),
+                    _ => None,
                 })
                 .collect::<Option<Vec<_>>>()?;
             format!("protection from {}", colors.join(" and from "))
@@ -218,35 +210,42 @@ fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
 
 /// CR 702.21a, 118.1: ward with one non-mana cost is printed after a dash,
 /// as the sentence "Ward—Pay 3 life." or "Ward—Discard a card."
-fn ward_cost(name: &str, cost: &serde_json::Value) -> Option<String> {
-    let [term] = cost.as_array()?.as_slice() else {
-        return None;
-    };
-    let life = term["amount"]["value"].as_u64();
-    let printed = if life.is_some_and(|n| {
-        *term == serde_json::json!({"cost": "pay-life", "amount": {"amount": "fixed", "value": n}})
-    }) {
-        format!("Pay {} life", life?)
-    } else if *term
-        == serde_json::json!({"cost": "discard", "what": {"ref": "filter",
-            "count": {"amount": "fixed", "value": 1}, "filter": {"cls": "card"}}})
-    {
-        "Discard a card".to_owned()
-    } else {
-        return None;
+fn ward_cost(name: &str, cost: &[ast::Cost]) -> Option<String> {
+    let printed = match cost {
+        [ast::Cost::PayLife(life)] => match (&*life.amount, &life.multiplier) {
+            (ast::Amount::Fixed(n), None) if n.value >= 0 => format!("Pay {} life", n.value),
+            _ => return None,
+        },
+        [ast::Cost::Discard(discard)] => {
+            let ast::CostDiscard { what, random: None } = &**discard else {
+                return None;
+            };
+            let ast::CostDiscardWhat::ObjectRef(what) = &**what else {
+                return None;
+            };
+            let (filter, 1) = costs::chosen_objects(what)? else {
+                return None;
+            };
+            (present_fields(filter) == ["cls"] && filter.cls == Some(ast::ObjectFilterCls::Card))
+                .then(|| "Discard a card".to_owned())?
+        }
+        _ => return None,
     };
     (name == "ward").then(|| format!("ward—{printed}."))
 }
 
 /// A cost of only mana symbols, printed as "{2}{W}".
-fn mana_cost(cost: &serde_json::Value) -> Option<String> {
-    let parts = cost.as_array()?;
+fn mana_cost(cost: &[ast::Cost]) -> Option<String> {
     let mut printed = String::new();
-    for part in parts {
-        let symbols = (part.as_object()?.len() == 2 && part["cost"] == "mana")
-            .then(|| part["symbols"].as_array())??;
-        for symbol in symbols {
-            printed.push_str(&format!("{{{}}}", symbol.as_str()?));
+    for part in cost {
+        let ast::Cost::Mana(mana) = part else {
+            return None;
+        };
+        if mana.multiplier.is_some() {
+            return None;
+        }
+        for symbol in &mana.symbols {
+            printed.push_str(&format!("{{{symbol}}}"));
         }
     }
     (!printed.is_empty()).then_some(printed)
