@@ -1501,17 +1501,23 @@ impl Walker<'_> {
             self.push(path.to_owned(), json!({"ref": entry}));
         }
         if x_symbol(node) {
-            let (true, Some("costs"), Some(Node::Arr(symbols))) =
-                (self.kind == "activated", field, node.get("symbols"))
-            else {
+            let Some(Node::Arr(symbols)) = node.get("symbols") else {
                 return Err(no("binding:x-symbol"));
+            };
+            // CR 107.3a, 107.3m: an activation cost's X is announced with
+            // it; another {X} is the value its sentence's "where X is"
+            // defines.
+            let entry = match (
+                &self.bound_x,
+                self.kind == "activated" && field == Some("costs"),
+            ) {
+                (None, true) => json!({"ref": "announced-x"}),
+                (Some(id), false) => json!({"ref": "bound-var", "id": id}),
+                _ => return Err(no("binding:x-symbol")),
             };
             for (i, symbol) in symbols.iter().enumerate() {
                 if matches!(symbol, Node::Str(x) if x == "X") {
-                    self.push(
-                        format!("{path}/symbols/{i}"),
-                        json!({"ref": {"ref": "announced-x"}}),
-                    );
+                    self.push(format!("{path}/symbols/{i}"), json!({ "ref": entry }));
                 }
             }
         }
