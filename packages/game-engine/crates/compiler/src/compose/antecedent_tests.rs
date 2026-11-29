@@ -75,11 +75,19 @@ fn lower_printed_block(
         .collect::<Vec<_>>();
     traced(|| {
         direct_sentences(&effects)?;
+        let mut event = ast::Trigger::deserialize(&block["trigger"]).unwrap();
+        let modifiers = event.take_modifiers(false);
+        let condition = block
+            .get("condition")
+            .map(ast::Condition::deserialize)
+            .transpose()
+            .unwrap();
         trigger(
             &printed(kind),
-            &block["trigger"],
+            &event,
+            &modifiers,
             TriggerBody::Effects(&effects),
-            block.get("condition"),
+            condition.as_ref(),
             index,
         )
     })

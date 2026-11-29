@@ -111,6 +111,7 @@ pub fn check(node: &Node, env: &Env<'_>) -> Result<DerivedRequirements, KirError
     let mut walk = Walk {
         env,
         scan: false,
+        event_subject: None,
         bound: vec![],
         steps: Vec::new(),
         direct_sequence_member: false,
@@ -241,25 +242,30 @@ pub(in crate::kir) fn hidden_card_filter(filter: &Pred) -> bool {
 /// validation uses this to prove every announced target is read (CR 601.2c);
 /// [`check`] remains the admission decision.
 pub fn target_slots(node: &Node) -> BTreeSet<u32> {
-    let env = Env {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    // A scan reports no scope or audit error; a malformed literal can only
+    // end it early, and `check` reports that literal.
+    let _ = walk.node(node, false);
+    walk.out.target_slots
+}
+
+/// Whether a program can distinguish the subjects of a grouped trigger
+/// (CR 603.2c). If an operand could not be inspected, the fold has no proof.
+pub fn reads_event_subject(program: &SpellProgram) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, Some(false));
+    walk.program(program).is_err() || walk.event_subject == Some(true)
+}
+
+fn scan_env() -> Env<'static> {
+    Env {
         context: Context::Spell,
         targets: &[],
         event: None,
         announced_x: false,
         single_sacrifice_cost: false,
-    };
-    let mut walk = Walk {
-        env: &env,
-        scan: true,
-        bound: vec![],
-        steps: Vec::new(),
-        direct_sequence_member: false,
-        out: DerivedRequirements::default(),
-    };
-    // A scan reports no scope or audit error; a malformed literal can only
-    // end it early, and `check` reports that literal.
-    let _ = walk.node(node, false);
-    walk.out.target_slots
+    }
 }
 
 fn resolution_trigger_body(program: &SpellProgram) -> Result<&Node, KirError> {
@@ -282,6 +288,8 @@ struct Walk<'a, 'e> {
     env: &'a Env<'e>,
     /// Collect references only: no scope, kind or audit judgement.
     scan: bool,
+    /// When scanning event subjects, whether any reference was found.
+    event_subject: Option<bool>,
     /// Variables bound by enclosing `ForEach`/`Choose` nodes, with their kind.
     bound: Vec<(u32, RefKind)>,
     /// Completed steps of the innermost enclosing `Seq`.
@@ -326,7 +334,26 @@ fn kind<T>(detail: impl Into<String>) -> Result<T, KirError> {
 fn unaudited<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Unaudited(detail.into()))
 }
-impl Walk<'_, '_> {
+impl<'a, 'e> Walk<'a, 'e> {
+    fn scan(env: &'a Env<'e>, event_subject: Option<bool>) -> Self {
+        Self {
+            env,
+            scan: true,
+            event_subject,
+            bound: vec![],
+            steps: Vec::new(),
+            direct_sequence_member: false,
+            out: DerivedRequirements::default(),
+        }
+    }
+
+    fn program(&mut self, program: &SpellProgram) -> Result<(), KirError> {
+        program.instructions.iter().try_for_each(|instruction| {
+            let Instruction::Kernel { node, .. } = instruction;
+            self.node(node, false)
+        })
+    }
+
     fn domain(&self, slot: u32) -> Result<TargetDomain, KirError> {
         match self.env.targets.get(slot as usize) {
             Some(target) if target.slot == slot => Ok(target.domain),
@@ -350,8 +377,16 @@ impl Walk<'_, '_> {
 
     fn reference(&mut self, reference: &Ref) -> Result<RefKind, KirError> {
         if self.scan {
-            if let Ref::Target { slot } = reference {
-                self.out.target_slots.insert(*slot);
+            match reference {
+                Ref::Target { slot } => {
+                    self.out.target_slots.insert(*slot);
+                }
+                Ref::EventObject { .. } | Ref::EventPlayer { .. } => {
+                    if let Some(found) = &mut self.event_subject {
+                        *found = true;
+                    }
+                }
+                _ => {}
             }
             return Ok(RefKind::Object);
         }
@@ -1485,6 +1520,10 @@ impl Walk<'_, '_> {
                 program,
             } => {
                 if self.scan {
+                    if self.event_subject.is_some() {
+                        self.delayed(event)?;
+                        self.program(program)?;
+                    }
                     return Ok(());
                 }
                 if in_control {
@@ -1543,6 +1582,9 @@ impl Walk<'_, '_> {
             }
             Node::Reflexive { payment, program } => {
                 if self.scan {
+                    if self.event_subject.is_some() {
+                        self.program(program)?;
+                    }
                     return Ok(());
                 }
                 if in_control

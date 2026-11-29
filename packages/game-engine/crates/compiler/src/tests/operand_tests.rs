@@ -473,6 +473,19 @@ fn bound_x_rejects_by_name_where_its_reads_are_not_exact() {
 
 /// CR 614.12, 701.20a: "you may reveal a [filter] card from your hand"
 /// lowers to its hidden-card filter; every other reveal shape rejects by name.
+fn lower_static_fixture(
+    raw: &serde_json::Value,
+    site: &StaticSite<'_>,
+) -> Result<Vec<StaticAbility>, Failure> {
+    let effect = ast::StaticEffect::deserialize(raw)
+        .map_err(|error| unsupported("static", error.to_string()))?;
+    lower_static(&effect, &json!({ "effect": raw }).to_string(), site)
+}
+
+fn read_characteristic_pt(raw: &serde_json::Value) -> Option<Result<StaticAbility, Failure>> {
+    characteristic_pt(&ast::StaticEffect::deserialize(raw).unwrap())
+}
+
 #[test]
 fn entry_reveal_lowers_one_filtered_hand_card_or_rejects() {
     let reveal = |what: serde_json::Value| {
@@ -488,7 +501,7 @@ fn entry_reveal_lowers_one_filtered_hand_card_or_rejects() {
     let site = StaticSite {
         quoted: &|_| unreachable!("no quoted ability"),
     };
-    let lowered = lower_static(
+    let lowered = lower_static_fixture(
         &reveal(hand(
             json!({"allOf":[{"anyOf":[{"subtypes":["Plains"]},{"subtypes":["Island"]}]}]}),
             1,
@@ -534,7 +547,8 @@ fn entry_reveal_lowers_one_filtered_hand_card_or_rejects() {
             "operand:filter:library_card:control",
         ),
     ] {
-        let failure = lower_static(&reveal(what.clone()), &site).expect_err("rejected reveal");
+        let failure =
+            lower_static_fixture(&reveal(what.clone()), &site).expect_err("rejected reveal");
         assert_eq!(code(failure), expected, "{what}");
     }
 }
@@ -551,14 +565,15 @@ fn entry_choice_rejects_a_linked_counters_clause() {
             "effect": "choose-value", "who": {"player": "you"}, "category": "creature-type"
         }]}]
     });
-    assert!(lower_static(&choice, &site).is_ok());
+    assert!(lower_static_fixture(&choice, &site).is_ok());
     choice["entersWith"] = json!({
         "static": "enters-with-counters",
         "what": {"ref": "this", "noun": "artifact"},
         "counter": {"type": "fellowship"},
         "count": {"amount": "fixed", "value": 1}
     });
-    let failure = lower_static(&choice, &site).expect_err("reject the combined entry ability");
+    let failure =
+        lower_static_fixture(&choice, &site).expect_err("reject the combined entry ability");
     assert_eq!(code(failure), "static:entry-choice:with-counters");
 }
 
@@ -578,7 +593,7 @@ fn printed_stars_need_their_characteristic_defining_ability() {
     }
     let count = json!({"amount":"count","of":{"types":["creature"],"cls":"card",
         "zone":{"zone":"graveyard","owner":"all-players"}}});
-    let lhurgoyf = characteristic_pt(&json!({"static":"group","effects":[
+    let lhurgoyf = read_characteristic_pt(&json!({"static":"group","effects":[
         {"static":"cda-pt","what":{"ref":"self"},"stat":"power","value":count},
         {"static":"cda-pt","what":{"ref":"self"},"stat":"toughness",
          "value":{"amount":"plus","a":count,"b":{"amount":"fixed","value":1}}}]}))
@@ -607,7 +622,7 @@ fn printed_stars_need_their_characteristic_defining_ability() {
             "printed star without a characteristic-defining ability"
         )
     );
-    let life = characteristic_pt(&json!({"static":"cda-pt","what":{"ref":"self"},
+    let life = read_characteristic_pt(&json!({"static":"cda-pt","what":{"ref":"self"},
         "stat":"both","value":{"amount":"life-total","of":{"player":"you"}}}))
     .unwrap()
     .unwrap_err();
@@ -622,7 +637,7 @@ fn printed_stars_need_their_characteristic_defining_ability() {
             "static:cda-pt:filter:status:face-down",
         ),
     ] {
-        let failure = characteristic_pt(&json!({"static":"cda-pt","what":{"ref":"self"},
+        let failure = read_characteristic_pt(&json!({"static":"cda-pt","what":{"ref":"self"},
             "stat":"both","value":{"amount":"count","of":filter}}))
         .unwrap()
         .unwrap_err();

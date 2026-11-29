@@ -95,77 +95,16 @@ fn ability_word(word: &Option<String>, line: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The block mirror holds typed effects and keeps the remaining activation
-/// restriction and other operands in their archived form. Unknown kinds and
-/// fields reject.
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum Block {
-    Keywords {
-        #[serde(rename = "abilityWord")]
-        ability_word: Option<String>,
-        keywords: Vec<ast::KeywordInstance>,
-    },
-    Static {
-        #[serde(rename = "abilityWord")]
-        ability_word: Option<String>,
-        effect: serde_json::Value,
-    },
-    Triggered {
-        #[serde(rename = "abilityWord")]
-        ability_word: Option<String>,
-        condition: Option<serde_json::Value>,
-        trigger: Box<serde_json::Value>,
-        effects: Vec<ast::Sentence>,
-        /// "This ability triggers only once each turn."
-        limit: Option<serde_json::Value>,
-    },
-    Chapter {
-        chapters: Vec<i64>,
-        #[serde(rename = "abilityWord")]
-        ability_word: Option<String>,
-        effects: Vec<ast::Sentence>,
-    },
-    Spell {
-        #[serde(rename = "abilityWord")]
-        ability_word: Option<String>,
-        effects: Vec<ast::Sentence>,
-    },
-    Loyalty {
-        cost: LoyaltyCost,
-        effects: Vec<ast::Sentence>,
-    },
-    Activated {
-        restriction: Option<serde_json::Value>,
-        #[serde(rename = "abilityWord")]
-        ability_word: Option<String>,
-        costs: Vec<ast::Cost>,
-        effects: Vec<ast::Sentence>,
-        /// CR 601.2f, 602.2b: "This ability costs ... less to activate".
-        #[serde(rename = "costModifications")]
-        cost_modifications: Option<Vec<serde_json::Value>>,
-    },
-    /// CR 601.2b, 601.2f-h: "As an additional cost to cast this spell, ...".
-    #[serde(rename = "additional-cost")]
-    AdditionalCost {
-        #[serde(rename = "abilityWord")]
-        ability_word: Option<String>,
-        costs: Vec<ast::Cost>,
-        optional: Option<serde_json::Value>,
-        #[serde(rename = "costModifications")]
-        cost_modifications: Option<serde_json::Value>,
-        #[serde(rename = "variableConstraints")]
-        variable_constraints: Option<serde_json::Value>,
-    },
-}
-
-/// CR 107.7, 606.4: the loyalty symbol. Its amount is a number or "x"
-/// ([-X]); the loyalty lowerer decides which it admits.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LoyaltyCost {
-    sign: i64,
-    amount: serde_json::Value,
+/// A typed ability can carry additional fields that the block tables do
+/// not consume; keep their rejection at the ability header.
+fn check_block_fields(fields: &[(&str, bool)]) -> Result<(), Failure> {
+    match fields.iter().find(|(_, present)| *present) {
+        Some((field, _)) => Err(unsupported(
+            "compose.block",
+            format!("unread ability field {field}"),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// A trigger executes its printed effects or creates an independent
@@ -181,29 +120,37 @@ enum TriggerBody<'a> {
 /// quoted ability's own scope), so no card-specific source predicate
 /// applies. Any other quoted form rejects by name.
 fn quoted_ability(
-    raw: &serde_json::Value,
+    ability: &ast::Ability,
     block: usize,
     kind: CardKind,
 ) -> Result<QuotedAbility, Failure> {
     let quoted = || unsupported("static", "static:modifier:grant:quoted");
-    let Ok(Block::Activated {
+    let ast::Ability::Activated(ability) = ability else {
+        return Err(quoted());
+    };
+    let ast::AbilityActivated {
         restriction: None,
         ability_word: None,
         costs,
         effects,
         cost_modifications: None,
-    }) = serde_json::from_value::<Block>(raw.clone())
+        variable_constraints: None,
+        variable_definitions: None,
+        payment_restriction: None,
+        keyword: None,
+        permission: None,
+    } = ability.as_ref()
     else {
         return Err(quoted());
     };
-    if modal::declared(&effects) {
+    if modal::declared(effects) {
         return Err(quoted());
     }
-    let peeled = control::peel(&effects)?;
+    let peeled = control::peel(effects)?;
     if !peeled.is_plain() {
         return Err(quoted());
     }
-    let mana = lower_mana_ability(&costs, &peeled.sentences, None, block, kind, &|_| false)?
+    let mana = lower_mana_ability(costs, &peeled.sentences, None, block, kind, &|_| false)?
         .ok_or_else(quoted)?;
     Ok(QuotedAbility::Mana(mana))
 }
@@ -363,53 +310,43 @@ fn activation_header(
 /// name.
 fn trigger(
     card: &Card<'_>,
-    raw: &serde_json::Value,
+    event: &ast::Trigger,
+    modifiers: &ast::TriggerModifiers,
     body: TriggerBody<'_>,
-    condition: Option<&serde_json::Value>,
+    condition: Option<&ast::Condition>,
     block: usize,
 ) -> Result<TriggeredAbility, Failure> {
-    if let Some(during) = raw.get("during") {
-        if during != "your" {
-            return Err(unsupported("compose.block", "trigger:window:during"));
-        }
-        let mut stripped = raw.clone();
-        if let Some(fields) = stripped.as_object_mut() {
-            fields.remove("during");
-        }
-        let mut ability = trigger(card, &stripped, body, condition, block)?;
-        let TriggerCondition::Event { your_turn, .. } = &mut ability.condition;
-        *your_turn = true;
-        return Ok(ability);
-    }
-    let Some(occurrence) = raw.get("occurrence") else {
-        return trigger_event(card, raw, body, condition, block);
+    let your_turn = match modifiers.during {
+        None => false,
+        Some(ast::TurnOwner::Your) => true,
+        Some(_) => return Err(unsupported("compose.block", "trigger:window:during")),
     };
     let reject =
         |detail: &str| unsupported("compose.block", format!("trigger:occurrence:{detail}"));
-    let fields = occurrence.as_object().ok_or_else(|| reject("shape"))?;
-    let nth = fields
-        .get("ordinal")
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
-        .filter(|n| (1..=4).contains(n))
-        .ok_or_else(|| reject("ordinal"))?;
-    let per_player = match fields.get("per") {
-        None => false,
-        Some(per) if per == "player" => true,
-        Some(_) => return Err(reject("per")),
+    let occurrence = modifiers
+        .occurrence
+        .as_deref()
+        .map(|occurrence| -> Result<_, Failure> {
+            let ast::TriggerAnyOfOccurrence {
+                ordinal,
+                period: ast::LitTurn::Turn,
+                per,
+            } = occurrence;
+            let nth = u32::try_from(*ordinal)
+                .ok()
+                .filter(|n| (1..=4).contains(n))
+                .ok_or_else(|| reject("ordinal"))?;
+            Ok((nth, matches!(per, Some(ast::LitPlayer::Player))))
+        })
+        .transpose()?;
+    let mut ability = trigger_event(card, event, body, condition, block)?;
+    let TriggerCondition::Event {
+        your_turn: window, ..
+    } = &mut ability.condition;
+    *window = your_turn;
+    let Some((nth, per_player)) = occurrence else {
+        return Ok(ability);
     };
-    if fields.get("period") != Some(&serde_json::json!("turn"))
-        || fields
-            .keys()
-            .any(|k| !matches!(k.as_str(), "ordinal" | "period" | "per"))
-    {
-        return Err(reject("period"));
-    }
-    let mut stripped = raw.clone();
-    if let Some(object) = stripped.as_object_mut() {
-        object.remove("occurrence");
-    }
-    let mut ability = trigger_event(card, &stripped, body, condition, block)?;
     let TriggerCondition::Event { pattern, .. } = &mut ability.condition;
     // "your Nth" and "their Nth" count the event player's own events; only
     // "the Nth spell of a turn" (each player, no per-player count) counts
@@ -444,23 +381,22 @@ fn trigger(
     Ok(ability)
 }
 
-/// The event of `raw` ([`events::pattern`]), its intervening clause
+/// The base event ([`events::pattern`]), its intervening clause
 /// ([`events::intervening`]) and the ability's effects, lowered once
 /// against that event (CR 603.2, 603.4). A discard of this card triggers
 /// from the graveyard (CR 702.29c).
 fn trigger_event(
     card: &Card<'_>,
-    raw: &serde_json::Value,
+    trigger: &ast::Trigger,
     body: TriggerBody<'_>,
-    condition: Option<&serde_json::Value>,
+    condition: Option<&ast::Condition>,
     block: usize,
 ) -> Result<TriggeredAbility, Failure> {
-    let trigger = events::decode(raw)?;
-    let pattern = events::pattern(card, &trigger)?;
+    let pattern = events::pattern(card, trigger)?;
     // CR 603.4: the clause is read against the event; a clause no row reads
     // rejects after the effects, so an effect rejection names the effect.
     let intervening = condition
-        .map(|condition| events::intervening(condition, &trigger, &pattern))
+        .map(|condition| events::intervening(condition, trigger, &pattern))
         .transpose();
     let mut condition = TriggerCondition::Event {
         pattern,
@@ -512,55 +448,29 @@ fn trigger_event(
 /// "This ability triggers only once each turn" (CR 603.2): the one printed
 /// limit, at most one triggering per source incarnation each turn. Other
 /// counts or periods reject by name.
-fn trigger_limit(limit: Option<&serde_json::Value>) -> Result<bool, Failure> {
+fn trigger_limit(limit: Option<&ast::TriggerLimit>) -> Result<bool, Failure> {
     match limit {
         None => Ok(false),
-        Some(limit) if *limit == serde_json::json!({"maximum": 1, "period": "turn"}) => Ok(true),
+        Some(ast::TriggerLimit {
+            maximum: 1,
+            period: ast::TriggerLimitPeriod::Turn,
+        }) => Ok(true),
         Some(_) => Err(unsupported("compose.block", "trigger:limit:period")),
     }
 }
 
-/// CR 603.2c: "Whenever one or more [objects] ..." triggers once per event
-/// however many objects it affects. Limited to once each turn, it triggers
-/// exactly when the first occurrence of the turn would trigger the
-/// per-object form, so it lowers as that form when nothing in the ability
-/// refers to the event's objects or players and no intervening condition
-/// could tell the occurrences apart.
-fn grouped_once(
-    event: Box<serde_json::Value>,
-    once_each_turn: bool,
-) -> (Box<serde_json::Value>, bool) {
-    if !once_each_turn || event.get("grouping") != Some(&serde_json::json!("one-or-more")) {
-        return (event, false);
-    }
-    let mut event = event;
-    if let Some(fields) = event.as_object_mut() {
-        fields.remove("grouping");
-    }
-    (event, true)
-}
-
-fn references_trigger_event(value: &serde_json::Value) -> bool {
-    match value {
-        serde_json::Value::String(value) => {
-            matches!(value.as_str(), "event_object" | "event_player")
-        }
-        serde_json::Value::Array(values) => values.iter().any(references_trigger_event),
-        serde_json::Value::Object(fields) => fields.values().any(references_trigger_event),
-        _ => false,
-    }
-}
-
+/// CR 603.2c: a grouped event capped at once each turn has the same first
+/// occurrence as its per-object form. A condition or an event subject read
+/// can distinguish the occurrences and precludes that fold.
 fn limit_trigger(ability: &mut TriggeredAbility, once: bool, grouped: bool) -> Result<(), Failure> {
-    if grouped {
-        let program = serde_json::to_value(ability.programs().collect::<Vec<_>>())
-            .map_err(|e| unsupported("compose.block", e.to_string()))?;
-        if ability.condition.intervening_if().is_some() || references_trigger_event(&program) {
-            return Err(unsupported(
-                "compose.block",
-                "trigger:grouping:event-reference",
-            ));
-        }
+    if grouped
+        && (ability.condition.intervening_if().is_some()
+            || ability.programs().any(kir::reads_event_subject))
+    {
+        return Err(unsupported(
+            "compose.block",
+            "trigger:grouping:event-reference",
+        ));
     }
     let TriggerCondition::Event { once_each_turn, .. } = &mut ability.condition;
     *once_each_turn = once;
@@ -922,15 +832,12 @@ fn compose_face(
                 None
             };
             let lowering = bound.as_deref().unwrap_or(raw.get());
-            let mut ability: Block = serde_json::from_str(lowering)
+            let mut ability: ast::Ability = serde_json::from_str(lowering)
                 .map_err(|e| unsupported("compose.block", e.to_string()))?;
             // CR 702.21a: ward instances lower whole from the typed AST; every
             // other keyword instance is admitted by name before a row reads it.
-            if let Block::Keywords {
-                keywords: listed, ..
-            } = &mut ability
-            {
-                for keyword in listed.iter_mut().filter(|k| k.keyword != "ward") {
+            if let ast::Ability::Keywords(ability) = &mut ability {
+                for keyword in ability.keywords.iter_mut().filter(|k| k.keyword != "ward") {
                     keywords::admit(keyword)?;
                 }
             }
@@ -940,10 +847,11 @@ fn compose_face(
             // targets after the earlier blocks' (CR 601.2c).
             let spell_targets = definition.spell.as_ref().map_or(0, |p| p.targets.len());
             match ability {
-                Block::Keywords {
-                    ability_word: word,
-                    keywords: listed,
-                } => {
+                ast::Ability::Keywords(ability) => {
+                    let ast::AbilityKeywords {
+                        ability_word: word,
+                        keywords: listed,
+                    } = *ability;
                     // Every keyword of the block in order, `None` for ward.
                     let names: Vec<Option<String>> = listed
                         .iter()
@@ -1232,10 +1140,11 @@ fn compose_face(
                             .extend(keywords::lower(card.kind, &keywords, text)?),
                     }
                 }
-                Block::Static {
-                    ability_word: word,
-                    effect,
-                } => {
+                ast::Ability::Static(ability) => {
+                    let ast::AbilityStatic {
+                        ability_word: word,
+                        effect,
+                    } = *ability;
                     ability_word(&word, &result.lines[block].text)?;
                     if let Some(cda) = rules::characteristic_pt(&effect) {
                         definition.static_abilities.push(cda?);
@@ -1250,15 +1159,23 @@ fn compose_face(
                         definition.characteristics.all_creature_types = true;
                         return Ok(());
                     }
-                    let quoted = |raw: &serde_json::Value| quoted_ability(raw, block, kind);
-                    let abilities = lower_static(&effect, &StaticSite { quoted: &quoted })?;
+                    let quoted = |ability: &ast::Ability| quoted_ability(ability, block, kind);
+                    let abilities =
+                        lower_static(&effect, lowering, &StaticSite { quoted: &quoted })?;
                     labels.statics.extend(abilities.iter().map(|_| label));
                     definition.static_abilities.extend(abilities);
                 }
-                Block::Spell {
-                    ability_word: word,
-                    effects,
-                } if spell_kind => {
+                ast::Ability::Spell(ability) if spell_kind => {
+                    let ast::AbilitySpell {
+                        ability_word: word,
+                        effects,
+                        variable_constraints,
+                        cleaved,
+                    } = *ability;
+                    check_block_fields(&[
+                        ("variableConstraints", variable_constraints.is_some()),
+                        ("cleaved", cleaved.is_some()),
+                    ])?;
                     ability_word(&word, &result.lines[block].text)?;
                     slots.clear();
                     let site = control::Site {
@@ -1318,15 +1235,33 @@ fn compose_face(
                         &control_env(Context::Spell, &program.targets, None),
                     )?;
                 }
-                Block::Loyalty { cost, effects } => {
+                ast::Ability::Loyalty(ability) => {
+                    let ast::AbilityLoyalty {
+                        cost,
+                        effects,
+                        restriction,
+                        cost_modifications,
+                        permission,
+                    } = *ability;
+                    check_block_fields(&[
+                        ("restriction", restriction.is_some()),
+                        ("costModifications", cost_modifications.is_some()),
+                        ("permission", permission.is_some()),
+                    ])?;
                     // CR 606.4: fixed printed loyalty change is the sole cost.
                     // CR 107.3a: a [-X] cost announces X on activation, which
                     // the loyalty payment does not read.
                     let text = &result.lines[block].text;
-                    let Some(amount) = cost.amount.as_i64() else {
+                    let ast::AbilityLoyaltyCost { sign, amount } = *cost;
+                    let ast::AbilityLoyaltyCostAmount::Number(amount) = *amount else {
                         return Err(unsupported("compose.cost", "loyalty cost with X"));
                     };
-                    let printed_cost = match (cost.sign, amount) {
+                    let sign = match *sign {
+                        ast::AbilityLoyaltyCostSign::N1 => 1,
+                        ast::AbilityLoyaltyCostSign::Minus1 => -1,
+                        ast::AbilityLoyaltyCostSign::N0 => 0,
+                    };
+                    let printed_cost = match (sign, amount) {
                         (1, amount) if amount > 0 => format!("+{amount}"),
                         (-1, amount) if amount > 0 => format!("-{amount}"),
                         (0, 0) => "0".to_owned(),
@@ -1367,19 +1302,32 @@ fn compose_face(
                         functioning_zone: FunctioningZone::Battlefield,
                         restriction: None,
                         cost: ActivationCost::Loyalty {
-                            change: Quantity::from(cost.sign * amount),
+                            change: Quantity::from(sign * amount),
                         },
                         program,
                     });
                     labels.activated.push(label);
                 }
-                Block::Activated {
-                    ability_word: word,
-                    restriction,
-                    costs,
-                    effects,
-                    cost_modifications,
-                } => {
+                ast::Ability::Activated(ability) => {
+                    let ast::AbilityActivated {
+                        ability_word: word,
+                        restriction,
+                        costs,
+                        effects,
+                        cost_modifications,
+                        variable_constraints,
+                        variable_definitions,
+                        payment_restriction,
+                        keyword,
+                        permission,
+                    } = *ability;
+                    check_block_fields(&[
+                        ("variableConstraints", variable_constraints.is_some()),
+                        ("variableDefinitions", variable_definitions.is_some()),
+                        ("paymentRestriction", payment_restriction.is_some()),
+                        ("keyword", keyword.is_some()),
+                        ("permission", permission.is_some()),
+                    ])?;
                     ability_word(&word, &result.lines[block].text)?;
                     let cost_changes = cost_modifications
                         .iter()
@@ -1387,7 +1335,7 @@ fn compose_face(
                         .map(activation_cost_change)
                         .collect::<Result<Vec<_>, _>>()?;
                     let (timing, restriction) =
-                        activation_restrictions::lower(restriction, &|path| {
+                        activation_restrictions::lower(restriction.as_deref(), &|path| {
                             resolution.control_player(
                                 block,
                                 &printed[block],
@@ -1398,7 +1346,7 @@ fn compose_face(
                     let mana_restriction = restriction
                         .as_ref()
                         .filter(|r| r.once_each_turn && r.window.is_none())
-                        .map(|_| SourceActivationRestriction::OnceEachTurn {});
+                        .map(|_| ManaActivationRestriction::OnceEachTurn);
                     // CR 602.2b, 700.2: modes are chosen as the ability is
                     // activated; a mana ability has no modes here.
                     if modal::declared(&effects) {
@@ -1473,7 +1421,7 @@ fn compose_face(
                         lower_mana_ability(
                             &costs,
                             &peeled.sentences,
-                            mana_restriction.as_ref(),
+                            mana_restriction,
                             block,
                             kind,
                             &|noun| card.is_self(noun),
@@ -1547,20 +1495,21 @@ fn compose_face(
                         definition.activated.push(ability);
                     }
                 }
-                Block::AdditionalCost {
-                    ability_word: word,
-                    costs,
-                    optional,
-                    cost_modifications,
-                    variable_constraints,
-                } => {
+                ast::Ability::AdditionalCost(ability) => {
+                    let ast::AbilityAdditionalCost {
+                        ability_word: word,
+                        costs,
+                        optional,
+                        cost_modifications,
+                        variable_constraints,
+                    } = *ability;
                     ability_word(&word, &result.lines[block].text)?;
-                    for (field, value) in [
-                        ("optional", optional),
-                        ("cost-modifications", cost_modifications),
-                        ("variable-constraints", variable_constraints),
+                    for (field, present) in [
+                        ("optional", optional.is_some()),
+                        ("cost-modifications", cost_modifications.is_some()),
+                        ("variable-constraints", variable_constraints.is_some()),
                     ] {
-                        if value.is_some() {
+                        if present {
                             return Err(unsupported(
                                 "additional-cost",
                                 format!("kind:additional-cost:{field}"),
@@ -1573,11 +1522,12 @@ fn compose_face(
                         .ok_or_else(|| unsupported("additional-cost", "source"))?;
                     costs::spell_additional(&costs, &result.lines[block].text, spell)?;
                 }
-                Block::Chapter {
-                    chapters,
-                    ability_word,
-                    effects,
-                } => {
+                ast::Ability::Chapter(ability) => {
+                    let ast::AbilityChapter {
+                        chapters,
+                        ability_word,
+                        effects,
+                    } = *ability;
                     let site = control::Site {
                         resolution,
                         index: block,
@@ -1598,15 +1548,22 @@ fn compose_face(
                         .extend(std::iter::repeat_n(label, abilities.len()));
                     definition.triggered.extend(abilities);
                 }
-                Block::Triggered {
-                    ability_word: word,
-                    condition,
-                    trigger: event,
-                    effects,
-                    limit,
-                } if !spell_kind => {
-                    let once_each_turn = trigger_limit(limit.as_ref())?;
-                    let (event, grouped) = grouped_once(event, once_each_turn);
+                ast::Ability::Triggered(ability) if !spell_kind => {
+                    let ast::AbilityTriggered {
+                        ability_word: word,
+                        condition,
+                        trigger: mut event,
+                        effects,
+                        limit,
+                        variable_constraints,
+                        action_limit,
+                    } = *ability;
+                    check_block_fields(&[
+                        ("variableConstraints", variable_constraints.is_some()),
+                        ("actionLimit", action_limit.is_some()),
+                    ])?;
+                    let once_each_turn = trigger_limit(limit.as_deref())?;
+                    let modifiers = event.take_modifiers(once_each_turn);
                     ability_word(&word, &result.lines[block].text)?;
                     printed::intervening_if(
                         &result.lines[block].text,
@@ -1634,15 +1591,16 @@ fn compose_face(
                                 trigger(
                                     &card,
                                     &event,
+                                    &modifiers,
                                     TriggerBody::Effects(sentences),
-                                    condition.as_ref(),
+                                    condition.as_deref(),
                                     block,
                                 )
                             },
                             |a: &mut TriggeredAbility| &mut a.program,
                         )?;
                         ability.modal = Some(modal);
-                        limit_trigger(&mut ability, once_each_turn, grouped)?;
+                        limit_trigger(&mut ability, once_each_turn, modifiers.grouped)?;
                         labels.triggered.push(label);
                         definition.triggered.push(ability);
                         return printed::choices_printed(
@@ -1662,15 +1620,16 @@ fn compose_face(
                     let ability = if let Some(body) =
                         resolution_triggers::reflexive(&effects, &site, &result.lines[block].text)?
                     {
-                        trigger(&card, &event, body, condition.as_ref(), block)?
+                        trigger(&card, &event, &modifiers, body, condition.as_deref(), block)?
                     } else {
                         let peeled = control::peel(&effects)?;
                         let lower = |sentences: &[ast::Sentence]| {
                             trigger(
                                 &card,
                                 &event,
+                                &modifiers,
                                 TriggerBody::Effects(sentences),
-                                condition.as_ref(),
+                                condition.as_deref(),
                                 block,
                             )
                         };
@@ -1694,7 +1653,7 @@ fn compose_face(
                         ability
                     };
                     let mut ability = ability;
-                    limit_trigger(&mut ability, once_each_turn, grouped)?;
+                    limit_trigger(&mut ability, once_each_turn, modifiers.grouped)?;
                     labels.triggered.push(label);
                     definition.triggered.push(ability);
                 }
