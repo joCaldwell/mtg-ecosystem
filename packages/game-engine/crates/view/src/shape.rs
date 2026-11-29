@@ -121,6 +121,7 @@ pub struct CombatLethal {
 #[serde(deny_unknown_fields)]
 pub struct ManaPool {
     pub unrestricted: BTreeMap<Color, Quantity>,
+    /// Eligible buckets in canonical rule and color order (CR 106.6).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restricted: Vec<RestrictedMana>,
 }

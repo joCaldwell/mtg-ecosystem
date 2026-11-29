@@ -154,7 +154,7 @@ pub fn subtract_restricted_mana(
     }
     for unit in selected {
         let index = pool
-            .binary_search_by_key(&unit.key(), mtg_contracts::RestrictedMana::key)
+            .binary_search_by(|bucket| bucket.key().cmp(&unit.key()))
             .map_err(|_| "restricted mana bucket unavailable")?;
         if unit.amount <= Quantity::zero() || unit.amount > pool[index].amount {
             return Err("invalid restricted mana amount".into());

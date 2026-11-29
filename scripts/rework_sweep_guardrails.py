@@ -203,6 +203,24 @@ def runtime_bridge_sites(crates, sources):
     return {'count': sum(row['count'] for row in families.values()), 'families': families}
 
 
+def sampled_world_shortcuts(sources):
+    """Track the inventoried loss of root facts during sample construction."""
+    name = 'core/src/engine/search/world.rs'
+    code = sources.get(name, '')
+    pattern = re.compile(
+        r'\b(?:attached_to|attachment_timestamp):\s*None\b'
+        r'|\b(?:plus_one_counters|loyalty_counters):\s*Quantity::zero\('
+        r'|\bcounters:\s*vec!\[\]'
+        r'|\bcontrol_upkeeps:\s*\(row\.zone'
+        r'|\brestricted_mana\s*=\s*row\.restricted_mana'
+        r'|\.allocate_timestamp\(None\)'
+        r'|\bRulesTxn::with_trace\(prepared, TraceMode::Off\)(?![\s\S]*?\.cast_history\s*=)'
+    )
+    sites = sorted({f'{name}:{code.count(chr(10), 0, m.start()) + 1}'
+                    for m in pattern.finditer(code)})
+    return {'count': len(sites), 'sites': sites}
+
+
 def guardrails(crates):
     crates = Path(crates)
     sources = {}
@@ -210,7 +228,7 @@ def guardrails(crates):
     mirror_sites = []
     unpermitted_builtins = []
     fingerprint = hashlib.sha256()
-    enum_names = {'Cell', 'KeywordAbility', 'BuiltinId', 'Verb', 'DelayedEvent',
+    enum_names = {'Cell', 'KeywordAbility', 'BuiltinId', 'Verb', 'DelayedEvent', 'ManaSpendRestriction',
                   'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Reason',
                   *CLOSED_KIR_VOCABULARY}
     for path in sorted(crates.glob('*/src/**/*.rs')):
@@ -234,6 +252,7 @@ def guardrails(crates):
                                 for offset, literal in strings if 'shape outside the lowering mirror' in literal)
 
     declared_cells = one_enum(enums, 'Cell', optional=True)
+    mana_restrictions = one_enum(enums, 'ManaSpendRestriction', optional=True)
     check_sources = '\n'.join(code for name, code in sources.items()
                               if name.startswith('contracts/src/kir/check/'))
     cell_references = set(re.findall(r'\bCell::(\w+)', check_sources))
@@ -319,6 +338,8 @@ def guardrails(crates):
             'names': sorted(unpermitted_builtins),
         },
         'runtime_bridge_references': runtime_bridge_sites(crates, sources),
+        'sampled_world_shortcuts': sampled_world_shortcuts(sources),
+        'closed_mana_restrictions': {'count': len(mana_restrictions), 'names': sorted(mana_restrictions)},
         'closed_group_node_references': closed_group_sites(sources),
         'closed_kir_vocabulary': closed_kir_vocabulary(enums),
         'direct_kernel_routes': direct_kernel_routes(dispatch_body),

@@ -2,9 +2,9 @@
 use mtg_core::testkit::*;
 use serde::Serialize;
 use std::{collections::BTreeMap, sync::Arc};
-mod search {
+pub(crate) mod search {
     use super::*;
-    mod shared_history_tests;
+    pub(crate) mod shared_history_tests;
     mod tests;
 }
 mod work {

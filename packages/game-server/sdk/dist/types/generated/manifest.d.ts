@@ -1374,70 +1374,34 @@ export type ManaReplacementCondition =
  */
 export type ManaActivationRestriction = "once_each_turn";
 /**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ManaSpendRestriction".
- */
-export type ManaSpendRestriction =
-  | (
-      | "activated_ability"
-      | "artifact_spell_or_artifact_ability"
-      | "artifact_ability"
-      | "colorless_spell"
-      | "colorless_eldrazi_spell_or_ability"
-      | "legendary_spell_uncounterable"
-      | "instant_or_sorcery_uncounterable"
-      | "colorless_spell_or_activated_ability"
-      | "creature_spell_or_battlefield_creature_ability"
-    )
-  | {
-      spell_type: {
-        kind: CardKind;
-      };
-    }
-  | {
-      spell_subtypes: {
-        /**
-         * @minItems 3
-         * @maxItems 3
-         */
-        any_of: [ManaSpellSubtype, ManaSpellSubtype, ManaSpellSubtype];
-      };
-    }
-  | {
-      creature_type: {
-        ability_sources: boolean;
-        on_spend?: ManaSpendRider | null;
-        selection: CreatureTypeSpend;
-      };
-    };
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ManaSpellSubtype".
- */
-export type ManaSpellSubtype = "dwarf" | "equipment" | "saga";
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ManaSpendRider".
- */
-export type ManaSpendRider = "uncounterable_spell";
-/**
- * The checked link in printed abilities and the bound value in produced mana.
+ * CR 106.6, 101.2: an effect on the spell the unit was spent to cast.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "CreatureTypeSpend".
+ * via the `definition` "ManaSpendEffect".
  */
-export type CreatureTypeSpend =
-  | ("source_choice" | "unchosen")
-  | {
-      chosen: CreatureType;
-    };
+export type ManaSpendEffect = {
+  effect: "cannot_be_countered";
+  spell: Pred;
+};
 /**
- * A validated choice from CR 205.3m, serialized by its printed name.
+ * CR 601.2h, 602.2b, 608.2d: purchases whose cost a mana unit can pay.
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "CreatureType".
+ * via the `definition` "ManaSpendPermit".
  */
-export type CreatureType = string;
+export type ManaSpendPermit =
+  | {
+      filter: Pred;
+      purchase: "spell";
+    }
+  | {
+      battlefield: boolean;
+      purchase: "activation";
+      source: Pred;
+    }
+  | {
+      purchase: "resolution";
+    };
 /**
  * CR 613.1: the layer a continuous change applies in.
  *
@@ -2866,7 +2830,18 @@ export interface ManaAbility {
    */
   riders?: Node[];
   source_block: number;
-  spend_restriction?: ManaSpendRestriction | null;
+  spend_restriction?: ManaUnitRule | null;
+}
+/**
+ * CR 106.6: permissions form a disjunction over purchases. A spend effect
+ * applies to the paid spell only when this exact unit pays part of its cost.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ManaUnitRule".
+ */
+export interface ManaUnitRule {
+  on_spend?: ManaSpendEffect | null;
+  permit: ManaSpendPermit[];
 }
 /**
  * CR 615.1, 615.7, 611.2a: a prevention effect a resolving spell or

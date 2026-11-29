@@ -1,7 +1,9 @@
 //! Predicates, zones and object sets (CR 608.2h).
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Cmp {
     AtLeast,
@@ -13,7 +15,7 @@ pub enum Cmp {
 /// are the object's current ones (CR 205, 613.1d); colors are current colors
 /// (CR 105, 613.1e); power, toughness and keywords are fully derived
 /// (CR 613.4, 613.1f).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "atom", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Atom {
     Type {
@@ -115,9 +117,31 @@ pub enum Atom {
     },
 }
 
+impl Atom {
+    /// Evaluates the characteristic-only atoms shared by object queries and mana payment.
+    pub fn matches_characteristics(&self, c: &crate::Characteristics) -> Option<bool> {
+        Some(match self {
+            Self::Type { kind } => c.has_type(*kind),
+            Self::NotType { kind } => !c.has_type(*kind),
+            Self::AnyType { kinds } => kinds.iter().any(|kind| c.has_type(*kind)),
+            Self::Subtype { subtype } => c.has_subtype(subtype),
+            Self::NotSubtype { subtype } => !c.has_subtype(subtype),
+            Self::Legendary => c.legendary,
+            Self::NotLegendary => !c.legendary,
+            Self::Basic => c.basic,
+            Self::NotBasic => !c.basic,
+            Self::Color { color } => c.colors.contains(color),
+            Self::NotColor { color } => !c.colors.contains(color),
+            _ => return None,
+        })
+    }
+}
+
 /// A conjunction of atoms. The empty predicate admits every object of the
 /// zone it is evaluated in.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(transparent)]
 pub struct Pred(pub Vec<Atom>);
 
@@ -128,7 +152,7 @@ impl Pred {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ZoneExpr {
     /// CR 110.1, 702.26b: phased-in permanents.
@@ -160,14 +184,16 @@ impl ZoneExpr {
 }
 
 /// The public destination whose exact successor a later instruction names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ResultZone {
     Battlefield,
     Exile,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "set", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SetExpr {
     /// The single object a reference denotes.
@@ -200,7 +226,9 @@ pub enum SetExpr {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Stat {
     Power,

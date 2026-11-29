@@ -20,6 +20,7 @@
 //! its lineage; a ninth suspends an evaluated move on a commander owner's
 //! choice. Damage settlement samples retain positive hits, resulting balances,
 //! replacement proofs and cancelled recipients.
+//! A restricted mana pool retains its purchase predicates and spend effect.
 use super::*;
 use mtg_contracts::{canonical, sha256};
 use mtg_core::testkit::formats::*;
@@ -28,16 +29,42 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "49543a161c1f818c5373045cda6af0f6b809c9c90b601dfa8395644e8ae7e744",
+    "2aa06ed8b563f04b2ef8dacd2fb03b0df6934f50c32a7ce53586ed4b810829ef",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "888fc9152afa6ff190a2a6a7f33897b908e9e96a9ecff40f47aac740f9fbdce2",
+    "21d128eb59d958d3456772a2aaa1d01a28780156351b1af5954ebc07a7242825",
 );
 const WORK_PIN: (u32, &str) = (
     71,
     "5f071e11dd1a310b17ad5138750df874ff9213dfe6ff6cd4a1efde04714ffd82",
 );
+const CAPTURE_PIN: (u32, &str) = (
+    3,
+    "f59fd064d1dd00a2a1963495bcac068eb0a7c68556936a91549bb96f3ef41dec",
+);
+
+#[test]
+fn capture_shape_fingerprint_is_pinned_to_capture_version() {
+    let wire = crate::search_work::search::shared_history_tests::format_projection_capture();
+    let mut value: Value = serde_json::from_str(&wire).unwrap();
+    let battlefield = value["projection"]["battlefield"].as_object_mut().unwrap();
+    // Opaque handles index the supplemental root facts.
+    assert!(!battlefield.is_empty());
+    *battlefield = std::mem::take(battlefield)
+        .into_values()
+        .enumerate()
+        .map(|(index, facts)| (index.to_string(), facts))
+        .collect();
+    let actual = shape_digest(&[canonical(&value).unwrap()]);
+    check(
+        "SearchCaptureData",
+        "CAPTURE_VERSION",
+        CAPTURE_VERSION,
+        CAPTURE_PIN,
+        &actual,
+    );
+}
 
 fn check(format: &str, constant: &str, version: u32, pin: (u32, &str), actual: &str) {
     if pin == (version, actual) {
@@ -1532,6 +1559,57 @@ fn registered_move_capture() -> Game {
     game
 }
 
+fn restricted_mana_pool() -> Game {
+    use mtg_contracts::kir::{Atom, Pred};
+    let restriction = ManaUnitRule::new(
+        vec![
+            ManaSpendPermit::Spell {
+                filter: Pred(vec![Atom::AnyOf {
+                    alternatives: vec![
+                        Pred(vec![Atom::Legendary]),
+                        Pred(vec![Atom::Type {
+                            kind: CardKind::Sorcery,
+                        }]),
+                    ],
+                }]),
+            },
+            ManaSpendPermit::Activation {
+                source: Pred(vec![Atom::Type {
+                    kind: CardKind::Artifact,
+                }]),
+                battlefield: true,
+            },
+        ],
+        Some(ManaSpendEffect::CannotBeCountered {
+            spell: Pred(vec![Atom::Legendary]),
+        }),
+    );
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let producer = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Llanowar Elves")
+        .unwrap();
+    producer.mana_abilities[0].spend_restriction = Some(restriction);
+    producer.capabilities = producer.requirements();
+    producer.validate().unwrap();
+    let mut game = Game::new(
+        Board::new(catalog, "restricted-mana-format-witness")
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Llanowar Elves", 0, 0, false)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    let object = Driver::object(&game, 0);
+    Driver::action(&mut game, Action::ActivateMana { object });
+    Driver::request(&mut game, u64::MAX);
+    assert_eq!(game.state.rules.players[0].restricted_mana.len(), 1);
+    let raw = game.snapshot().unwrap();
+    let restored = Game::restore(game.prepared.as_ref().clone(), &raw).unwrap();
+    assert_eq!(restored.snapshot().unwrap(), raw);
+    game
+}
+
 #[test]
 fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     let samples = representatives()
@@ -1552,6 +1630,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_turn_draw(),
             registered_permanent_completion(),
             registered_move_capture(),
+            restricted_mana_pool(),
         ])
         .chain(suspended_replacement_order())
         .chain(mana_riders())

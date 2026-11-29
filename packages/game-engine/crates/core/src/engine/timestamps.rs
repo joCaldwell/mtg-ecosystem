@@ -13,6 +13,10 @@ impl Default for TimestampAllocator {
 }
 
 impl TimestampAllocator {
+    pub(super) fn after_projection(timestamp_count: u64) -> Self {
+        Self(timestamp_count + 1)
+    }
+
     #[cfg(feature = "testkit")]
     pub fn test_next(self) -> u64 {
         self.next()

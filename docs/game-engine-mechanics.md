@@ -345,12 +345,12 @@ buckets, and the encoded player row counts both, its restricted part in
 column 20. Outside a payment the own-pool globals (19–24) also include
 restricted mana; payment globals count only what that payment may spend.
 `mana` keeps its unrestricted meaning because funding treats it as freely
-spendable. The finite rows cover spell types, colorless spells, artifact spells
-and battlefield artifact abilities, colorless Eldrazi spells and battlefield
-colorless Eldrazi abilities, and activated abilities generally. Mana with an
-uncounterable rider protects the paid spell only when that allocation spends
-it. The legendary row restricts the payment itself; the instant-or-sorcery row
-can pay other costs without protecting them. Linked creature-type permissions
+spendable. Each `ManaUnitRule` carries purchase permissions and an optional
+spend effect. Spell and activated-ability source filters use KIR characteristic
+predicates. A spend effect protects the paid spell only when that allocation
+spends a unit whose effect matches it. The legendary permission restricts the
+payment itself. A unit with an instant-or-sorcery spend effect and unrestricted
+permissions can pay other costs without protecting them. Linked creature-type permissions
 capture the public choice when mana is produced, then test the purchased spell
 or creature ability source at payment, even in a zone such as the hand; mana
 carrying the uncounterable rider applies it when actually spent on the eligible

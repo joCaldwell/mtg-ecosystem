@@ -28,6 +28,7 @@ mod replacement_prevention;
 mod replacements;
 mod resolution_moves;
 mod sagas;
+mod search_projection;
 mod source_exclusion;
 mod split;
 mod subtype_pump;

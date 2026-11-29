@@ -36,6 +36,11 @@ pub struct SampleRestoreWork {
     snapshot: Box<SampleSnapshot>,
 }
 impl SampledGame {
+    #[cfg(feature = "testkit")]
+    pub fn test_game(&self) -> &Game {
+        &self.game
+    }
+
     pub(super) fn from_origin(
         game: Game,
         capture: SearchCapture,
@@ -116,6 +121,16 @@ impl SampledGame {
         json: &str,
         budget: Budget,
     ) -> SampleRestoreOutcome {
+        Self::restore_from(capture, json, budget, |proposal| {
+            SampleBuildWork::new(catalog, capture, proposal)
+        })
+    }
+    pub(super) fn restore_from(
+        capture: &SearchCapture,
+        json: &str,
+        budget: Budget,
+        rebuild: impl FnOnce(WorldProposal) -> Result<SampleBuildWork, SearchRejection>,
+    ) -> SampleRestoreOutcome {
         let snapshot = match strict_read::<SampleSnapshot>(json) {
             Ok(s) => s,
             Err(e) => return SampleRestoreOutcome::Rejected(invalid(e)),
@@ -134,11 +149,10 @@ impl SampledGame {
         {
             return SampleRestoreOutcome::Rejected(invalid("sample origin envelope"));
         }
-        let work =
-            match SampleBuildWork::start_for_restore(catalog, capture, snapshot.proposal.clone()) {
-                Ok(work) => work,
-                Err(e) => return SampleRestoreOutcome::Rejected(e),
-            };
+        let work = match rebuild(snapshot.proposal.clone()) {
+            Ok(work) => work,
+            Err(e) => return SampleRestoreOutcome::Rejected(e),
+        };
         SampleRestoreWork {
             stage: Some(RestoreStage::Build(work)),
             snapshot: Box::new(snapshot),

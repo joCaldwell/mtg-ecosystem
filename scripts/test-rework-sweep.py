@@ -241,7 +241,8 @@ class SweepTests(unittest.TestCase):
             **{key: {'count': 1} for key in ('kernel_cells', 'undeclared_or_decomposable_builtins',
                                             'mirrored_shape_guards', 'routing_ladder_pairs',
                                             'runtime_bridge_references', 'closed_group_node_references',
-                                            'closed_kir_vocabulary', 'direct_kernel_routes',
+                                            'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
+                                            'closed_mana_restrictions',
                                             'binder_dependent_definitions', 'binder_fields')},
             'mechanic_named_variants': {'Verb': {'count': 1, 'names': ['Dash']}},
         }}
@@ -357,6 +358,30 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(metric['families']['move_witness']['count'], 1)
         witness.unlink()
         self.assertEqual(guardrails(self.out)['runtime_bridge_references']['count'], 0)
+
+    def test_closed_mana_guardrail_counts_variants(self):
+        self.write_guardrail_sources(self.out)
+        path = self.out / 'contracts/src/mana_spend.rs'
+        path.write_text('pub enum ManaSpendRestriction { ActivatedAbility, SpellType { kind: CardKind } }\n')
+        self.assertEqual(guardrails(self.out)['closed_mana_restrictions'],
+                         {'count': 2, 'names': ['ActivatedAbility', 'SpellType']})
+        path.write_text('pub struct ManaUnitRule { permit: Permit }\n')
+        self.assertEqual(guardrails(self.out)['closed_mana_restrictions']['count'], 0)
+
+    def test_sampled_world_guardrail_counts_defaults_and_rebuilds(self):
+        self.write_guardrail_sources(self.out)
+        world = self.out / 'core/src/engine/search/world.rs'
+        world.parent.mkdir(parents=True, exist_ok=True)
+        world.write_text(
+            'let game = RulesTxn::with_trace(prepared, TraceMode::Off);\n'
+            '// attached_to: None\n'
+            'let timestamp = game.allocate_timestamp(None);\n'
+            'Object { counters: vec![], ..projected };\n'
+        )
+        self.assertEqual(guardrails(self.out)['sampled_world_shortcuts']['count'], 3)
+        world.write_text('let game = RulesTxn::with_trace(prepared, TraceMode::Off);\n'
+                         'game.rules_mut().cast_history = projection.history;\n')
+        self.assertEqual(guardrails(self.out)['sampled_world_shortcuts']['count'], 0)
 
     def test_closed_group_reference_guardrail_counts_source_lines(self):
         self.write_guardrail_sources(self.out)

@@ -10,7 +10,7 @@ pub use cycling::hand_discard_activation;
 
 pub mod mana_spend;
 
-pub use mana_spend::{ManaSpellSubtype, ManaSpellTraits, ManaSpendRestriction, RestrictedMana};
+pub use mana_spend::{ManaSpendEffect, ManaSpendPermit, ManaUnitRule, RestrictedMana};
 
 pub mod cast_subtype;
 
@@ -1465,7 +1465,7 @@ pub struct ManaAbility {
     pub hybrid_mana: Vec<ColorHybridSymbol>,
     pub production: ManaProduction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spend_restriction: Option<ManaSpendRestriction>,
+    pub spend_restriction: Option<ManaUnitRule>,
     /// CR 605.1a, 605.3b: the ability's other printed instructions, Kernel
     /// nodes performed in order after the mana is added, while the ability
     /// resolves immediately and without the stack. A mana ability has no

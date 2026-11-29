@@ -17,9 +17,9 @@ transaction, combat declaration, announcement, resolution or private continuatio
 Creature marked damage is zero for this reconstruction schema.
 
 Four, three and two living seats are supported with original seating and departed
-facts; roots may carry arbitrary public battlefields, completed casts, own
-mulligans, known bottoms, public mana (restricted buckets included) and physical
-Commander histories. Every other root rejects explicitly (`priority == active`
+facts. Roots can carry projected public battlefields, own mulligans, known bottoms,
+public mana and physical Commander histories. Every other root rejects explicitly
+(`priority == active`
 alone does not prove an empty pass round) and is never replaced by another root or
 an authoritative full-state fork. Every future-relevant field must come from
 permitted facts, complete hypotheses or a documented schema invariant; missing
@@ -32,7 +32,25 @@ a typed rejection. A sealed capture contains no real state, game, fork, snapshot
 journal, private physical map, true RNG or secret seed-bound digest, and private
 authority never enters sampler inputs or hashes. Its public identity hashes the
 profile, current observation, complete ordered permitted history (nothing omitted
-or summarized), own knowledge ledger, known bottom and remembered-hand constraints.
+or summarized), root projection, own knowledge ledger, known bottom and
+remembered-hand constraints.
+
+The root projection binds counters and attachments to current permitted battlefield
+handles. It preserves relative entry, attachment and counter timestamps, including
+ties and their recorded APNAP ranks (CR 122.1 and 613.7a,c,e,m). Ranks across
+public timestamps conceal gaps in the rules clock. The projection carries entry
+turn and upkeep counts from public turn events, public turn action totals and
+exact mana permissions (CR 106.4 and 106.6). The pool retains the spend restriction
+on each amount. The sampled incarnation map resolves both ends of each attachment.
+
+Capture rejects at the missing field when it would need filtered cast history,
+combat source incarnations, limited-use ledgers or a registered delayed effect.
+This includes a completed cast during the current turn. Face-down and linked hidden
+cards reject in the current view and in permitted history. Other unsupported
+object states also reject at capture. The filtered cast
+ledger contains frozen stack objects with internal identities and can record
+face-down spells. It remains outside the projection. Existing own-hand permission
+and remembered library constraints still come from the viewer's permitted inputs.
 
 The owner-local ledger records only applied redraws, bottoms and draws; memory
 references are not object handles. A later own shuffle invalidates positional
@@ -67,7 +85,9 @@ binding; proposals cannot override public facts, change the catalog or supply a
 handle map. Construction uses a fresh namespace with no real hidden IDs, and
 chooser-facing namespaces hold no proposal or future-RNG digest, so worlds with
 identical permitted facts yield identical observations until they diverge visibly.
-Non-public root fields need explicit future-equivalence arguments, not defaults.
+No exposed continuation binds a departed player at this boundary. A fresh
+turn-step clock is sufficient because any registered delayed effect rejects.
+Future RNG streams start at the proposal seed.
 Permitted history is knowledge, never a hypothetical journal; other players' real
 private histories are never copied. Rollout policies are stateless current-view.
 

@@ -548,7 +548,16 @@ fn spell_only_mana_cannot_pay_a_nested_activation() {
         color: Color::C,
         amount: 1.into(),
         source: forest,
-        restriction: Some(mtg_contracts::ManaSpendRestriction::ColorlessSpell),
+        restriction: Some(ManaUnitRule::new(
+            vec![ManaSpendPermit::Spell {
+                filter: mtg_contracts::kir::Pred(
+                    [Color::W, Color::U, Color::B, Color::R, Color::G]
+                        .map(|color| mtg_contracts::kir::Atom::NotColor { color })
+                        .into(),
+                ),
+            }],
+            None,
+        )),
     })
     .unwrap();
     activate(&mut g, 0);
@@ -833,12 +842,6 @@ fn unsupported_named_mana_riders_and_restrictions_reject() {
     }
     for (name, raw, path, reason) in [
         (
-            "Castle Garenbrig",
-            record!("de75e5dd-8a52-406c-b55c-96d686885500"),
-            "mana",
-            "unsupported spend restriction",
-        ),
-        (
             "Hall of the Bandit Lord",
             record!("32fe7ac4-86f5-44af-9f73-ee8f6a9ce2ba"),
             "account",
@@ -853,6 +856,42 @@ fn unsupported_named_mana_riders_and_restrictions_reject() {
     ] {
         assert_mana_rejection(name, raw, path, reason);
     }
+}
+
+/// CR 106.6: Castle Garenbrig's "Spend this mana only to cast creature
+/// spells or activate abilities of creatures." lowers from the proved
+/// account as one rule over both uses; its {T}: Add {G} stays unrestricted.
+#[test]
+fn castle_garenbrig_restricts_its_six_mana_to_creature_spells_and_abilities() {
+    let raw = include_str!(
+        "../../../../../tests/fixtures/phase1-r5/de75e5dd-8a52-406c-b55c-96d686885500.json"
+    );
+    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile(MANIFEST, raw)
+    else {
+        panic!("Castle Garenbrig must lower")
+    };
+    let creature = || {
+        mtg_contracts::kir::Pred(vec![mtg_contracts::kir::Atom::Type {
+            kind: CardKind::Creature,
+        }])
+    };
+    let [plain, six] = definition.mana_abilities.as_slice() else {
+        panic!("two mana abilities")
+    };
+    assert_eq!(plain.spend_restriction, None);
+    assert_eq!(
+        six.spend_restriction,
+        Some(ManaUnitRule::new(
+            vec![
+                ManaSpendPermit::Spell { filter: creature() },
+                ManaSpendPermit::Activation {
+                    source: creature(),
+                    battlefield: true,
+                },
+            ],
+            None,
+        ))
+    );
 }
 
 /// The witness catalog plus Omen Hawker ("{T}: Add {C}{U}. Spend this mana
@@ -993,10 +1032,14 @@ fn activation_only_mana_is_visible_to_every_seat_and_reverses_with_its_receipt()
         units,
         BTreeMap::from([(Color::U, 1.into()), (Color::C, 1.into())])
     );
-    assert!(
-        held.iter()
-            .all(|u| u.restriction == ManaSpendRestriction::ActivatedAbility)
-    );
+    assert!(held.iter().all(|u| u.restriction
+        == ManaUnitRule::new(
+            vec![ManaSpendPermit::Activation {
+                source: mtg_contracts::kir::Pred::default(),
+                battlefield: false
+            }],
+            None,
+        )));
     let own = observed(&game, 0);
     let Some(Decision {
         shape: Shape::Pay { pool, .. },
@@ -1098,12 +1141,16 @@ fn activation_only_mana_keeps_a_payable_activation_in_the_environment_mask() {
         payer.mana_total(),
         BTreeMap::from([(Color::C, 1.into()), (Color::U, 1.into())])
     );
-    assert!(
-        payer
-            .restricted_mana
-            .iter()
-            .all(|unit| { unit.restriction == ManaSpendRestriction::ActivatedAbility })
-    );
+    assert!(payer.restricted_mana.iter().all(|unit| {
+        unit.restriction
+            == ManaUnitRule::new(
+                vec![ManaSpendPermit::Activation {
+                    source: mtg_contracts::kir::Pred::default(),
+                    battlefield: false,
+                }],
+                None,
+            )
+    }));
     assert_eq!(payer.restricted_mana.len(), 2);
     assert_eq!(
         game.state.rules.objects[&CardId(0)].zone,

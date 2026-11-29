@@ -1212,7 +1212,7 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
             .as_ref()
             .is_some_and(|cost| !cost.valid())
         || a.restriction.is_some()
-        || a.spend_restriction.is_some_and(|r| {
+        || a.spend_restriction.as_ref().is_some_and(|r| {
             !r.valid_production()
                 || r.reads_creature_type_choice()
                     && !d.static_abilities.iter().any(|a| {

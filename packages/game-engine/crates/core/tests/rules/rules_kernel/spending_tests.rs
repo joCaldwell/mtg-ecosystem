@@ -577,7 +577,7 @@ fn spending_recovery(g: &Game) {
     }
 }
 
-fn restricted(restriction: ManaSpendRestriction, color: Color, amount: i64) -> RestrictedMana {
+fn restricted(restriction: ManaUnitRule, color: Color, amount: i64) -> RestrictedMana {
     RestrictedMana {
         restriction,
         color,
@@ -613,16 +613,32 @@ fn restricted_pool_buckets_are_public_to_every_seat_and_omitted_when_empty() {
         }
     }
     let unrestricted = g.state.rules.players[0].mana.clone();
-    let buckets = vec![
-        restricted(ManaSpendRestriction::ActivatedAbility, Color::C, 2),
+    let mut buckets = vec![
         restricted(
-            ManaSpendRestriction::SpellType {
-                kind: CardKind::Artifact,
-            },
+            ManaUnitRule::new(
+                vec![ManaSpendPermit::Activation {
+                    source: mtg_contracts::kir::Pred::default(),
+                    battlefield: false,
+                }],
+                None,
+            ),
+            Color::C,
+            2,
+        ),
+        restricted(
+            ManaUnitRule::new(
+                vec![ManaSpendPermit::Spell {
+                    filter: mtg_contracts::kir::Pred(vec![mtg_contracts::kir::Atom::Type {
+                        kind: CardKind::Artifact,
+                    }]),
+                }],
+                None,
+            ),
             Color::G,
             1,
         ),
     ];
+    buckets.sort_by(|a, b| a.key().cmp(&b.key()));
     g.state.rules.players[0].restricted_mana = buckets.clone();
     g.validate_state().unwrap();
     let after = observe_all(&g);

@@ -1089,62 +1089,33 @@ export type SlotRole =
       role: "hybrid_symbol";
     };
 /**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "ManaSpendRestriction".
- */
-export type ManaSpendRestriction =
-  | (
-      | "activated_ability"
-      | "artifact_spell_or_artifact_ability"
-      | "artifact_ability"
-      | "colorless_spell"
-      | "colorless_eldrazi_spell_or_ability"
-      | "legendary_spell_uncounterable"
-      | "instant_or_sorcery_uncounterable"
-      | "colorless_spell_or_activated_ability"
-      | "creature_spell_or_battlefield_creature_ability"
-    )
-  | {
-      spell_type: {
-        kind: CardKind;
-      };
-    }
-  | {
-      spell_subtypes: {
-        /**
-         * @minItems 3
-         * @maxItems 3
-         */
-        any_of: [ManaSpellSubtype, ManaSpellSubtype, ManaSpellSubtype];
-      };
-    }
-  | {
-      creature_type: {
-        ability_sources: boolean;
-        on_spend?: ManaSpendRider | null;
-        selection: CreatureTypeSpend;
-      };
-    };
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "ManaSpellSubtype".
- */
-export type ManaSpellSubtype = "dwarf" | "equipment" | "saga";
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "ManaSpendRider".
- */
-export type ManaSpendRider = "uncounterable_spell";
-/**
- * The checked link in printed abilities and the bound value in produced mana.
+ * CR 106.6, 101.2: an effect on the spell the unit was spent to cast.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "CreatureTypeSpend".
+ * via the `definition` "ManaSpendEffect".
  */
-export type CreatureTypeSpend =
-  | ("source_choice" | "unchosen")
+export type ManaSpendEffect = {
+  effect: "cannot_be_countered";
+  spell: Pred;
+};
+/**
+ * CR 601.2h, 602.2b, 608.2d: purchases whose cost a mana unit can pay.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ManaSpendPermit".
+ */
+export type ManaSpendPermit =
   | {
-      chosen: CreatureType;
+      filter: Pred;
+      purchase: "spell";
+    }
+  | {
+      battlefield: boolean;
+      purchase: "activation";
+      source: Pred;
+    }
+  | {
+      purchase: "resolution";
     };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -2760,6 +2731,9 @@ export interface CombatLethal {
  * via the `definition` "ManaPool".
  */
 export interface ManaPool {
+  /**
+   * Eligible buckets in canonical rule and color order (CR 106.6).
+   */
   restricted?: RestrictedMana[];
   unrestricted: {
     B?: ExactQuantity;
@@ -2777,7 +2751,18 @@ export interface ManaPool {
 export interface RestrictedMana {
   amount: ExactQuantity;
   color: Color;
-  restriction: ManaSpendRestriction;
+  restriction: ManaUnitRule;
+}
+/**
+ * CR 106.6: permissions form a disjunction over purchases. A spend effect
+ * applies to the paid spell only when this exact unit pays part of its cost.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ManaUnitRule".
+ */
+export interface ManaUnitRule {
+  on_spend?: ManaSpendEffect | null;
+  permit: ManaSpendPermit[];
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -2975,7 +2960,7 @@ export interface ManaAbility {
    */
   riders?: Node[];
   source_block: number;
-  spend_restriction?: ManaSpendRestriction | null;
+  spend_restriction?: ManaUnitRule | null;
 }
 /**
  * CR 602.2b, 601.2g-h: one fixed chosen-object term paid after any mana.
