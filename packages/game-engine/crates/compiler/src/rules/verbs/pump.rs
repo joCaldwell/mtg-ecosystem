@@ -13,7 +13,7 @@ pub(super) fn lower(
     what: &ast::ObjectRef,
     power: &ast::SignedAmount,
     toughness: &ast::SignedAmount,
-    duration: &SourceDuration,
+    duration: &ast::Duration,
     for_each: Option<&ast::ObjectFilter>,
 ) -> Result<Instruction, Failure> {
     let bound = cx.bound_x();

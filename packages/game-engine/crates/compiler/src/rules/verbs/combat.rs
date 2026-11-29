@@ -7,7 +7,7 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     action: &ast::CantAction,
-    duration: &SourceDuration,
+    duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     use ast::CantAction as A;
@@ -18,9 +18,9 @@ pub(super) fn lower(
         A::BeBlocked => CombatRequirement::CantBeBlocked,
         other => return Err(step("cant", &variant(other))),
     };
-    match typed::<ast::Duration>(duration, "duration")? {
+    match duration {
         ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_) => {}
-        other => return Err(operand("duration", variant(&other))),
+        other => return Err(operand("duration", variant(other))),
     }
     let target = |slot| CombatProhibitionScope::Target {
         target: kir::Ref::Target { slot },
@@ -66,7 +66,7 @@ pub(super) fn lower_rule(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     rule: &ast::CombatRule,
-    duration: &SourceDuration,
+    duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     use ast::CombatRule as C;
@@ -92,9 +92,9 @@ pub(super) fn lower_rule(
         }
         _ => return Err(reject()),
     };
-    match typed::<ast::Duration>(duration, "duration")? {
+    match duration {
         ast::Duration::EndOfTurn(_) | ast::Duration::ThisTurn(_) => {}
-        other => return Err(operand("duration", variant(&other))),
+        other => return Err(operand("duration", variant(other))),
     }
     let target = match what {
         ast::ObjectRef::Target(_) => kir::Ref::Target {
