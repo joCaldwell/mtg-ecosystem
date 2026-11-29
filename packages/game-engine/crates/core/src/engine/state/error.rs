@@ -2,7 +2,7 @@
 //!
 //! A rule step commits atomically. It can fail or suspend for a replacement
 //! choice. Callers that still report failures as text convert with `From`.
-use crate::engine::{OrderRequest, RuleFault};
+use crate::engine::{RuleFault, replacement::OrderRequest};
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
