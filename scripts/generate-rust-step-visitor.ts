@@ -18,23 +18,36 @@ interface StepVariant {
   tag: string | undefined;
 }
 
-// Ability fields that can reach an instruction list form a recursive graph
-// (for example, a token can grant a triggered ability). Walk only those
-// fields, with paths built from the same keys as the archive decoder.
+// Instruction lists and their operands can be nested through a recursive
+// graph (for example, a token can grant a triggered ability). Visit the
+// fields that can reach a node, using the keys of the archive decoder.
 function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, StepVariant[]>): string {
   const names = [...structs.keys(), ...unions.keys()];
   const dependencies = (type: string | undefined) => type?.match(/\b[A-Z]\w*\b/g) ?? [];
   const isSteps = ({ key, type }: StepField) => key === "steps" && type === "Vec<Effect>";
-  const canVisit = new Set<string>();
+  const nodes = new Map([
+    ["Effect", "Effect"],
+    ["ObjectRef", "Object"],
+    ["PlayerRef", "Player"],
+    ["DamageTarget", "DamageTarget"],
+    ["ObjectFilterZoneChangeHistoryFromZoneRefOwner", "ZoneOwner"],
+  ]);
+  const closure = (seeds: Iterable<string>) => {
+    const reachable = new Set(seeds);
+    const reaches = (type: string | undefined) => dependencies(type).some(name => reachable.has(name));
+    let previousSize = -1;
+    while (previousSize !== reachable.size) {
+      previousSize = reachable.size;
+      for (const [name, fields] of structs)
+        if (fields.some(field => isSteps(field) || reaches(field.type))) reachable.add(name);
+      for (const [name, variants] of unions)
+        if (variants.some(variant => reaches(variant.type))) reachable.add(name);
+    }
+    return reachable;
+  };
+  const stepTypes = closure([]);
+  const canVisit = closure(nodes.keys());
   const visits = (type: string | undefined) => dependencies(type).some(name => canVisit.has(name));
-  let previousSize = -1;
-  while (previousSize !== canVisit.size) {
-    previousSize = canVisit.size;
-    for (const [name, fields] of structs)
-      if (fields.some(field => isSteps(field) || visits(field.type))) canVisit.add(name);
-    for (const [name, variants] of unions)
-      if (variants.some(variant => visits(variant.type))) canVisit.add(name);
-  }
 
   const reachable = new Set<string>();
   function include(name: string): void {
@@ -49,13 +62,19 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   if (!reachable.has("Ability") || !reachable.has("Effect")) throw new Error("missing ability step lists");
 
   const visitType = (type: string) => {
-    if (type === "(Vec<Effect>, Vec<Effect>)") return;
+    const pair = type.match(/^\(([^(),]+), ([^(),]+)\)$/);
+    if (pair && visits(pair[1]) && visits(pair[2])) return;
     if (!/^(?:(?:Vec|Box|Option)<)*[A-Z]\w*>*$/.test(type))
       throw new Error(`unsupported step visitor field ${type}`);
   };
-  const visit = "fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect))";
-  const emit = (name: string, body: string) =>
-    `impl VisitSteps for ${name} {\n    ${visit} {\n${body}\n    }\n}`;
+  const visit = "fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>)";
+  const emit = (name: string, body: string) => {
+    const kind = nodes.get(name);
+    const prune = stepTypes.has(name) ? "" : "        if walk.steps_only { return; }";
+    const observe = kind ? `        walk.node(path, AbilityNode::${kind}(self));` : "";
+    const content = [prune, observe, body].filter(Boolean).join("\n");
+    return `impl Visit for ${name} {\n    ${visit} {\n${content}\n    }\n}`;
+  };
   const impls = names.filter(name => reachable.has(name)).map(name => {
     const fields = structs.get(name);
     if (fields) {
@@ -65,7 +84,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
           throw new Error(`${name}: unsupported instruction list ${field.type}`);
         const key = JSON.stringify(field.key.replaceAll("~", "~0").replaceAll("/", "~1"));
         const child = `self.${field.field}`;
-        const call = isSteps(field) ? `visit_list(&${child}, path, step)` : `${child}.visit_steps(path, step)`;
+        const call = isSteps(field) ? `visit_list(&${child}, path, walk)` : `${child}.visit(path, walk)`;
         return `        at(path, ${key}, |path| ${call});`;
       }).join("\n"));
     }
@@ -74,12 +93,13 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     if (children.length === 1 && children.length !== variants.length) {
       const { variant, type } = children[0];
       visitType(type!);
-      return emit(name, `        if let Self::${variant}(member) = self {\n            member.visit_steps(path, step);\n        }`);
+      return emit(name, `        if let Self::${variant}(member) = self {\n            member.visit(path, walk);\n        }`);
     }
     const arms = children.map(({ variant, type }) => {
       visitType(type!);
-      return `            Self::${variant}(member) => member.visit_steps(path, step),`;
+      return `            Self::${variant}(member) => member.visit(path, walk),`;
     });
+    if (arms.length === 0) return emit(name, "");
     if (arms.length !== variants.length) arms.push("            _ => {}");
     return emit(name, `        match self {\n${arms.join("\n")}\n        }`);
   });
@@ -92,11 +112,33 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
 use super::generated::*;
 use std::fmt::{Display, Write as _};
 
+/// A typed node and its archive path in an ability.
+#[derive(Clone, Copy)]
+pub enum AbilityNode<'a> {
+    /// A direct member of a step list, visited before the list's descendants.
+    Step(&'a Effect),
+    Effect(&'a Effect),
+    Object(&'a ObjectRef),
+    Player(&'a PlayerRef),
+    DamageTarget(&'a DamageTarget),
+    ZoneOwner(&'a ObjectFilterZoneChangeHistoryFromZoneRefOwner),
+}
+
 impl Ability {
+    /// Visit typed instructions and operands at their block-relative paths.
+    pub fn visit_nodes<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, node: &mut node });
+    }
+
     /// Visit every instruction in a typed step list at its block-relative path.
     /// A list records all its direct members before visiting their children.
     pub fn visit_steps<'a>(&'a self, mut step: impl FnMut(&str, &'a Effect)) {
-        VisitSteps::visit_steps(self, &mut String::new(), &mut step);
+        let mut visitor = |path: &str, node| {
+            if let AbilityNode::Step(effect) = node {
+                step(path, effect);
+            }
+        };
+        self.visit(&mut String::new(), &mut Walk { steps_only: true, node: &mut visitor });
     }
 }
 
@@ -109,8 +151,21 @@ ${tags.join("\n")}
     }
 }
 
-trait VisitSteps {
+trait Visit {
     ${visit};
+}
+
+struct Walk<'f, 'a> {
+    steps_only: bool,
+    node: &'f mut dyn FnMut(&str, AbilityNode<'a>),
+}
+
+impl<'a> Walk<'_, 'a> {
+    fn node(&mut self, path: &str, node: AbilityNode<'a>) {
+        if !self.steps_only || matches!(node, AbilityNode::Step(_)) {
+            (self.node)(path, node);
+        }
+    }
 }
 
 fn at(path: &mut String, segment: impl Display, f: impl FnOnce(&mut String)) {
@@ -120,41 +175,41 @@ fn at(path: &mut String, segment: impl Display, f: impl FnOnce(&mut String)) {
     path.truncate(end);
 }
 
-impl<T: VisitSteps> VisitSteps for Box<T> {
+impl<T: Visit> Visit for Box<T> {
     ${visit} {
-        (**self).visit_steps(path, step);
+        (**self).visit(path, walk);
     }
 }
 
-impl<T: VisitSteps> VisitSteps for Option<T> {
+impl<T: Visit> Visit for Option<T> {
     ${visit} {
         if let Some(child) = self {
-            child.visit_steps(path, step);
+            child.visit(path, walk);
         }
     }
 }
 
-impl<T: VisitSteps> VisitSteps for Vec<T> {
+impl<T: Visit> Visit for Vec<T> {
     ${visit} {
         for (index, child) in self.iter().enumerate() {
-            at(path, index, |path| child.visit_steps(path, step));
+            at(path, index, |path| child.visit(path, walk));
         }
     }
 }
 
-impl VisitSteps for (Vec<Effect>, Vec<Effect>) {
+impl<A: Visit, B: Visit> Visit for (A, B) {
     ${visit} {
-        at(path, 0, |path| self.0.visit_steps(path, step));
-        at(path, 1, |path| self.1.visit_steps(path, step));
+        at(path, 0, |path| self.0.visit(path, walk));
+        at(path, 1, |path| self.1.visit(path, walk));
     }
 }
 
-fn visit_list<'a>(list: &'a [Effect], path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+fn visit_list<'a>(list: &'a [Effect], path: &mut String, walk: &mut Walk<'_, 'a>) {
     for (index, effect) in list.iter().enumerate() {
-        at(path, index, |path| step(path, effect));
+        at(path, index, |path| walk.node(path, AbilityNode::Step(effect)));
     }
     for (index, effect) in list.iter().enumerate() {
-        at(path, index, |path| effect.visit_steps(path, step));
+        at(path, index, |path| effect.visit(path, walk));
     }
 }
 
