@@ -105,6 +105,38 @@ fn target_references_need_an_announced_slot_of_the_right_kind() {
 }
 
 #[test]
+fn grouped_trigger_proof_reads_event_subjects_in_nested_programs() {
+    let program = |node| {
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        program.instructions.push(Instruction::Kernel {
+            node,
+            source_block: 0,
+        });
+        program
+    };
+    let effect = |player| gain(player, Amount::fixed(1));
+    let target = effect(PlayerExpr::target(0));
+    assert!(!reads_event_subject(&program(target.clone())));
+    assert_eq!(target_slots(&target), BTreeSet::from([0]));
+
+    let event_player = effect(PlayerExpr::event(EventPlayerRole::ControllerOfEventObject));
+    assert!(reads_event_subject(&program(event_player)));
+    let event_object = effect(PlayerExpr::ControllerOf {
+        object: Ref::EventObject {
+            role: EventObjectRole::Died,
+        },
+    });
+    let nested = Node::Reflexive {
+        payment: ManaCost {
+            generic: 1.into(),
+            colored: vec![],
+        },
+        program: Box::new(program(event_object)),
+    };
+    assert!(reads_event_subject(&program(nested)));
+}
+
+#[test]
 fn event_players_exist_only_for_events_that_supply_the_role() {
     let caster = gain(PlayerExpr::event(EventPlayerRole::Caster), Amount::fixed(1));
     let cast = TriggerCondition::on(EventPattern::Cast {

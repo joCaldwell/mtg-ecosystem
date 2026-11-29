@@ -257,9 +257,3 @@ pub(crate) struct PlainMove<'a> {
     pub(crate) controller: Option<ast::EffectMoveZoneController>,
     pub(crate) who: Option<&'a ast::PlayerRef>,
 }
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(tag = "restriction", rename_all = "kebab-case", deny_unknown_fields)]
-pub(crate) enum SourceActivationRestriction {
-    OnceEachTurn {},
-}

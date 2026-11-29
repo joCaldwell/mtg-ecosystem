@@ -42,16 +42,6 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-/// The typed trigger `raw` prints, holding no explicit null.
-pub(super) fn decode(raw: &serde_json::Value) -> Result<ast::Trigger, Failure> {
-    let trigger = serde_json::from_value::<ast::Trigger>(raw.clone())
-        .map_err(|error| unsupported("compose.block", error.to_string()))?;
-    match crate::operands::null_field(raw, "trigger") {
-        Some(field) => Err(trigger_field(&trigger.name(), &field)),
-        None => Ok(trigger),
-    }
-}
-
 /// CR 603.2: the trigger forms the typed rows read, and the fields each
 /// reads. A trigger outside them, or printing a field its form does not
 /// read (a controller, occurrence, phase or cause qualifier), takes no
@@ -1071,7 +1061,7 @@ pub(super) fn object_effect(
 /// against. CR 109.5: "you" is the frozen ability controller. A graveyard
 /// comparison reads only cards in that player's own graveyard (CR 404).
 pub(super) fn intervening(
-    condition: &serde_json::Value,
+    clause: &ast::Condition,
     trigger: &ast::Trigger,
     pattern: &EventPattern,
 ) -> Result<kir::Intervening, Failure> {
@@ -1083,16 +1073,13 @@ pub(super) fn intervening(
             "unsupported complete intervening-if condition",
         )
     };
-    let Ok(clause) = typed::<ast::Condition>(condition, "intervening-if") else {
-        return Err(reject());
-    };
     let you = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
     let entering_enchantment = matches!(trigger, ast::Trigger::Enters(enters)
         if typed_fields(trigger).is_ok()
             && matches!(Subject::of(&enters.what, Shape::Event),
                 Some(Subject::This(noun)) if noun == "enchantment"));
     let steps = matches!(pattern, EventPattern::StepBegins { .. });
-    let reviewed = match &clause {
+    let reviewed = match clause {
         C::WasCast(cast) if *pattern == EventPattern::self_enters() => match cast.as_ref() {
             ast::ConditionWasCast {
                 what,
@@ -1265,7 +1252,7 @@ pub(super) fn intervening(
     // control, including a check that there are zero. The filter may say
     // "other" (CR 201.5).
     let board = || -> Result<kir::Intervening, Failure> {
-        let (absent, clause) = match &clause {
+        let (absent, clause) = match clause {
             C::Not(not) => (true, not.of.as_ref()),
             clause => (false, clause),
         };

@@ -20,17 +20,18 @@ pub(crate) enum QuotedAbility {
 /// to another lowerer; a new leaf (for example an entry choice) adds a hook
 /// here rather than a branch in the composer.
 pub(crate) struct StaticSite<'a> {
-    /// Lowers the raw quoted ability at a grant leaf.
-    pub quoted: &'a dyn Fn(&serde_json::Value) -> Result<QuotedAbility, Failure>,
+    /// Lowers the quoted ability at a grant leaf.
+    pub quoted: &'a dyn Fn(&ast::Ability) -> Result<QuotedAbility, Failure>,
 }
 
 pub(crate) fn lower_static(
-    value: &serde_json::Value,
+    effect: &ast::StaticEffect,
+    block: &str,
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
-    let effect = typed::<ast::StaticEffect>(value, "static")
-        .map_err(|error| gap(&format!("ast:{}", error.reason)))?;
-    lower(&effect, value, site)
+    let block: serde_json::Value =
+        serde_json::from_str(block).map_err(|error| gap(&format!("ast:{error}")))?;
+    lower(effect, &block["effect"], site)
 }
 
 /// CR 205.3m: "is every creature type" (archived as setting or adding all
@@ -51,11 +52,8 @@ fn every_creature_type(change: &ast::TypeChange) -> bool {
 /// characteristic-defining ability of the object itself. It functions in
 /// every zone, so it is a printed characteristic rather than a static
 /// ability. `None` means the block is some other static.
-pub(crate) fn every_creature_type_cda(value: &serde_json::Value) -> Option<Result<(), Failure>> {
-    if value.get("static")?.as_str()? != "cda-types" {
-        return None;
-    }
-    let ast::StaticEffect::CdaTypes(x) = typed::<ast::StaticEffect>(value, "static").ok()? else {
+pub(crate) fn every_creature_type_cda(effect: &ast::StaticEffect) -> Option<Result<(), Failure>> {
+    let ast::StaticEffect::CdaTypes(x) = effect else {
         return None;
     };
     Some(
@@ -74,10 +72,9 @@ pub(crate) fn every_creature_type_cda(value: &serde_json::Value) -> Option<Resul
 /// characteristic-defining ability of the source itself, functioning in
 /// every zone. `None` means the block is some other static.
 pub(crate) fn characteristic_pt(
-    value: &serde_json::Value,
+    effect: &ast::StaticEffect,
 ) -> Option<Result<StaticAbility, Failure>> {
-    let effect = typed::<ast::StaticEffect>(value, "static").ok()?;
-    let parts: Vec<&ast::StaticEffectCdaPt> = match &effect {
+    let parts: Vec<&ast::StaticEffectCdaPt> = match effect {
         ast::StaticEffect::CdaPt(x) => vec![&**x],
         ast::StaticEffect::Group(g)
             if !g.effects.is_empty()
@@ -297,7 +294,7 @@ fn lower(
             };
             ability(Battlefield, effect)
         }
-        S::Modify(x) => return modify(x, raw, site),
+        S::Modify(x) => return modify(x, site),
         S::Conditional(x) => {
             if matches!(&*x.effect, S::LinkedCreatureCharacteristics(_)) {
                 return Err(gap("linked-creature-characteristics:last-exiled"));
@@ -1348,23 +1345,27 @@ fn spell_cost(x: &ast::StaticEffectCostModification) -> Result<StaticAbility, Fa
 /// [for each ...] [if ...]". The multiplier and condition read the source as
 /// its statics do; any other qualifier rejects the whole ability.
 pub(crate) fn activation_cost_change(
-    raw: &serde_json::Value,
+    adjustment: &ast::CostModification,
 ) -> Result<mtg_contracts::ActivationCostChange, Failure> {
-    let x: ast::CostModification = serde_json::from_value(raw.clone())
-        .map_err(|_| gap("cost-modification:activation-shape"))?;
-    if x.minimum_total_mana.is_some()
-        || x.maximum_reduction.is_some()
-        || x.colored_only.is_some()
-        || x.only_color.is_some()
-    {
+    let ast::CostModification {
+        change,
+        multiplier,
+        bindings,
+        condition: clause,
+        minimum_total_mana: None,
+        maximum_reduction: None,
+        colored_only: None,
+        only_color: None,
+    } = adjustment
+    else {
         return Err(gap("cost-modification:activation-qualifier"));
-    }
+    };
     let (change, multiplier) =
-        bound_cost_change(&x.change, x.bindings.as_deref(), x.multiplier.as_deref())?;
+        bound_cost_change(change, bindings.as_deref(), multiplier.as_deref())?;
     Ok(mtg_contracts::ActivationCostChange {
         change,
         multiplier,
-        condition: x.condition.as_deref().map(condition).transpose()?,
+        condition: clause.as_deref().map(condition).transpose()?,
     })
 }
 
@@ -1512,7 +1513,6 @@ fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {
 
 fn modify(
     x: &ast::StaticEffectModify,
-    raw: &serde_json::Value,
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
     if x.condition_scope.is_some()
@@ -1542,11 +1542,7 @@ fn modify(
         };
     }
     use ast::StaticModifier as M;
-    let raw_modifiers: Vec<_> = raw_items(raw, "modifiers").collect();
-    if raw_modifiers.len() != x.modifiers.len() {
-        return Err(gap("modifier:raw-shape"));
-    }
-    for (modifier, raw_modifier) in x.modifiers.iter().zip(raw_modifiers) {
+    for modifier in &x.modifiers {
         let change = match modifier {
             M::Pt(m) => match &m.for_each {
                 Some(each)
@@ -1588,15 +1584,11 @@ fn modify(
                 plain!(m);
                 // CR 113.10, 613.1f: one layer-6 effect may add keywords and
                 // quoted abilities; each kind is its own change.
-                let raw_abilities: Vec<_> = raw_items(raw_modifier, "abilities").collect();
-                if raw_abilities.len() != m.abilities.len() {
-                    return Err(gap("modifier:raw-shape"));
-                }
                 let (mut keywords, mut mana) = (Vec::new(), Vec::new());
-                for (grant, raw_grant) in m.abilities.iter().zip(raw_abilities) {
+                for grant in &m.abilities {
                     match grant {
-                        ast::GainedAbility::Quoted(_) => {
-                            match (site.quoted)(&raw_grant["ability"])? {
+                        ast::GainedAbility::Quoted(quoted) => {
+                            match (site.quoted)(&quoted.ability)? {
                                 QuotedAbility::Mana(ability) => mana.push(ability),
                             }
                         }

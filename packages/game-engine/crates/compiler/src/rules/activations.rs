@@ -539,7 +539,7 @@ fn spend_filter(mut filter: ast::ObjectFilter, context: kir::Context) -> Result<
 pub(crate) fn lower_mana_ability(
     costs: &[ast::Cost],
     effects: &[ast::Sentence],
-    restriction: Option<&SourceActivationRestriction>,
+    restriction: Option<ManaActivationRestriction>,
     block: usize,
     kind: CardKind,
     is_self: &dyn Fn(&str) -> bool,
@@ -662,7 +662,7 @@ pub(crate) fn lower_mana_ability(
         return Err(unsupported("mana", "rider on a sacrificed mana source"));
     }
     Ok(Some(ManaAbility {
-        restriction: restriction.map(|_| ManaActivationRestriction::OnceEachTurn),
+        restriction,
         condition: None,
         costs,
         chosen_cost,
