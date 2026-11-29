@@ -41,7 +41,6 @@ const KODAMAS_REACH: &str = record!("1593ea18-2f2f-4ab4-83fb-6ccc0bec8a90");
 const TROOP_OF_PONIES: &str = record!("bb52b3c3-09f0-4506-b7c0-250ab0b91866");
 const BEACON_OF_DESTRUCTION: &str = record!("15feb59b-bbbe-462a-8d38-d20735bbc2f3");
 const OBLATION: &str = record!("860e744d-899c-43c7-84bb-d52c69d2f45a");
-const WHITE_SUNS_ZENITH: &str = record!("ea4a9299-c2b3-4092-89dd-28142b203d60");
 const NATURAL_OBSOLESCENCE: &str = record!("fbafbe3a-3980-4457-a77b-3f72df7b3329");
 const ANTICIPATE: &str = record!("a97da5a9-17fc-4367-81e1-17ff81601a63");
 const IMPULSE: &str = record!("f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01");
@@ -834,154 +833,14 @@ fn consider_surveils_into_the_graveyard_then_draws() {
     }
 }
 
-/// CR 608.2c, d, f, 701.23b, e: reveal the chosen lands before the split,
-/// put the sole land onto the battlefield when finding just one, and
-/// shuffle even when there are no matching cards.
+/// Cultivate, Kodama's Reach and Troop of Ponies "put one onto the
+/// battlefield tapped and the other into your hand": "the other" is a rest
+/// of the found group the block account declines, so each rejects whole.
 #[test]
-fn split_basic_land_search_reveals_and_routes_zero_one_or_two() {
-    use mtg_observe::action::{Composer, Step};
-    use mtg_sim::policy::{Policy, PolicyMemory};
-    for (name, raw) in [("Cultivate", CULTIVATE), ("Kodama's Reach", KODAMAS_REACH)] {
-        for count in 0..=2 {
-            let mut worlds = Vec::new();
-            for hidden in ["Grizzly Bears", "Lightning Bolt"] {
-                let mut setup = board(&[raw])
-                    .permanent_or_hand(name, 0, 0, true)
-                    .permanent_or_hand("Forest", 0, 0, false)
-                    .permanent_or_hand("Forest", 0, 0, false)
-                    .permanent_or_hand("Forest", 0, 0, false)
-                    .library_card(hidden, 0);
-                for land in ["Island", "Plains"].into_iter().take(count) {
-                    setup = setup.library_card(land, 0);
-                }
-                let mut g = Game::with_trace(
-                    setup.library_card("Forest", 1).prepare(),
-                    TraceMode::Detailed,
-                );
-                Driver::cast(&mut g, CardId(0));
-                Driver::pay(&mut g, &[1, 2, 3]);
-                assert_eq!(next_choice(&mut g).candidates.len(), count);
-                private_to(&mut g, 0, count + 1);
-                let before = observation(&g, 1);
-                if count == 2 {
-                    assert_recoverable((&g).into());
-                }
-                let found = objects(&g, &(5..5 + count as u32).collect::<Vec<_>>());
-                answer(&mut g, 0, Reason::SearchLibrary, &found);
-                let mut after_reveal = None;
-                if count == 2 {
-                    assert_eq!(next_choice(&mut g).reason, Reason::SearchSplitBattlefield);
-                    private_to(&mut g, 0, 2);
-                    checked(&g);
-                    assert_recoverable((&g).into());
-                    let opponent = observation(&g, 1);
-                    let mut identities =
-                        ["Island", "Plains"].map(|name| (PlayerId(0), identity(name)));
-                    identities.sort();
-                    assert_eq!(opponent.view.revealed_library_cards, identities);
-                    after_reveal = Some(opponent);
-
-                    let observation = observation(&g, 0);
-                    let d = observation.decision.as_ref().unwrap();
-                    let Step::Choose(mask) = Composer::compose(d, &[], None).unwrap() else {
-                        panic!("split needs a decision");
-                    };
-                    assert_eq!(mask.pointer.iter().filter(|bit| **bit == 1).count(), 2);
-                    assert_eq!(
-                        PolicyMemory::default()
-                            .choose(g.prepared.catalog.as_ref(), Policy::Develop, &observation)
-                            .unwrap(),
-                        Answer::Pick {
-                            picks: vec![vec![0]]
-                        }
-                    );
-                    let Step::Answer(response) = Composer::compose(d, &[1], None).unwrap() else {
-                        panic!("one choice completes the split");
-                    };
-                    let QueryResult::Complete(QueryValue::Validated(receipt)) = g
-                        .check_player_response(
-                            d.player,
-                            d.id.clone(),
-                            response,
-                            Budget::unlimited(),
-                        )
-                    else {
-                        panic!("composed answer rejected");
-                    };
-                    g.submit(receipt).unwrap();
-                }
-                settle(&mut g);
-                if count > 0 {
-                    let land = g.current(Driver::object(&g, 4 + count as u32)).unwrap();
-                    assert_eq!(land.zone, Zone::Battlefield);
-                    assert!(land.tapped);
-                }
-                let revealed: Vec<_> = g
-                    .trace()
-                    .occurrences()
-                    .filter_map(|e| match e {
-                        OccurrenceResult {
-                            proposed: ProposedEvent::RevealFound { .. },
-                            actual: EventFacts { objects, .. },
-                            ..
-                        } => Some(objects.as_slice()),
-                        _ => None,
-                    })
-                    .collect();
-                assert_eq!(
-                    revealed,
-                    (count > 0)
-                        .then_some(found.as_slice())
-                        .into_iter()
-                        .collect::<Vec<_>>()
-                );
-                let known = (count == 2)
-                    .then(|| (PlayerId(0), identity("Island")))
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                assert_eq!(observation(&g, 1).view.known_searched_hand, known);
-                assert_eq!(library(&g, 0), &[CardId(4)]);
-                assert_eq!(shuffles(&g, 0), 1);
-                assert_eq!(shuffles(&g, 1), 0);
-                worlds.push((before, after_reveal, opponent_tensors(&mut g)));
-            }
-            assert!(worlds[0] == worlds[1], "hidden library identity leaked");
-        }
+fn split_basic_land_searches_reject_their_other_found_land() {
+    for raw in [CULTIVATE, KODAMAS_REACH, TROOP_OF_PONIES] {
+        crate::account_rejects(raw, "account:rest:group");
     }
-}
-
-/// CR 602.2b, 608.2c: an activation pays and sacrifices the source before
-/// performing the same library split under the ability controller.
-#[test]
-fn troop_of_ponies_splits_its_found_lands_after_sacrificing_itself() {
-    let prepared = board(&[TROOP_OF_PONIES])
-        .permanent_or_hand("Troop of Ponies", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .library_card("Plains", 0)
-        .library_card("Island", 0)
-        .library_card("Forest", 1)
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let object = Driver::object(&g, 0);
-    Driver::action(&mut g, Action::ActivateAbility { object, ability: 0 });
-    Driver::pay(&mut g, &[1, 2]);
-    assert_eq!(
-        g.zone(Driver::object(&g, 0)),
-        Some(Zone::Graveyard { owner: PlayerId(0) })
-    );
-    let found = objects(&g, &[3, 4]);
-    answer(&mut g, 0, Reason::SearchLibrary, &found);
-    answer(&mut g, 0, Reason::SearchSplitBattlefield, &[found[0]]);
-    settle(&mut g);
-    let land = g.current(Driver::object(&g, 3)).unwrap();
-    assert_eq!(land.zone, Zone::Battlefield);
-    assert!(land.tapped);
-    assert_eq!(
-        observation(&g, 1).view.known_searched_hand,
-        vec![(PlayerId(0), identity("Island"))]
-    );
-    assert_eq!(shuffles(&g, 0), 1);
 }
 
 /// CR 608.2c, n, 701.24c: the resolving instant deals damage, then goes
@@ -1022,134 +881,12 @@ fn beacon_of_destruction_shuffles_the_resolving_spell() {
     assert_eq!(shuffles(&g, 1), 0);
 }
 
-/// CR 108.3, 121.2, 701.24c, 903.9b: the target's owner acts, even
-/// when a different player controlled it and it went to command.
+/// Oblation: "The owner of target nonland permanent shuffles it into their
+/// library": "it" names the target through a pronoun the block account
+/// declines, so Oblation rejects whole.
 #[test]
-fn oblation_shuffles_for_the_owner_even_with_commander_replacement() {
-    for to_command in [false, true] {
-        let prepared = board(&[OBLATION])
-            .permanent_or_hand("Oblation", 0, 0, true)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Isamaru, Hound of Konda", 1, 0, false)
-            .commander(CardId(4))
-            .library_card("Forest", 0)
-            .library_card("Plains", 1)
-            .library_card("Island", 1)
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        let commander = Driver::object(&g, 4);
-        Driver::pick_object(&mut g, commander);
-        Driver::pay(&mut g, &[1, 2, 3]);
-        let d = next_choice(&mut g);
-        assert_eq!(d.player, PlayerId(1));
-        assert!(matches!(
-            d.reason,
-            Reason::CommanderReturn {
-                destination: Zone::Library { owner: PlayerId(1) },
-                ..
-            }
-        ));
-        checked(&g);
-        assert_recoverable((&g).into());
-        let flag = if to_command {
-            Flag::CommandZone
-        } else {
-            Flag::Destination
-        };
-        g.respond(
-            d.player,
-            d.id,
-            d.pick_one(&Candidate::Flag { flag }).unwrap(),
-        )
-        .unwrap();
-        if !to_command {
-            let draw = next_choice(&mut g);
-            assert!(matches!(
-                draw.reason,
-                Reason::CommanderReturn {
-                    destination: Zone::Hand { owner: PlayerId(1) },
-                    ..
-                }
-            ));
-            checked(&g);
-            g.respond(
-                draw.player,
-                draw.id,
-                draw.pick_one(&Candidate::Flag {
-                    flag: Flag::Destination,
-                })
-                .unwrap(),
-            )
-            .unwrap();
-        }
-        settle(&mut g);
-        assert_eq!(shuffles(&g, 0), 0);
-        assert_eq!(shuffles(&g, 1), 1);
-        assert_eq!(library(&g, 1).len(), usize::from(!to_command));
-        assert_eq!(
-            observation(&g, 1)
-                .view
-                .objects
-                .iter()
-                .filter(|o| o.zone == (Zone::Hand { owner: PlayerId(1) }))
-                .count(),
-            2
-        );
-        if to_command {
-            assert_eq!(
-                g.zone(Driver::object(&g, 4)),
-                Some(Zone::Command { owner: PlayerId(1) })
-            );
-        }
-    }
-}
-
-/// CR 111.6–8, 121.1, 701.24a, 704.5d: a tucked token is in the zone
-/// until SBAs, and neither consumes a draw nor becomes a card in hand.
-#[test]
-fn oblation_draws_two_actual_cards_when_its_target_is_a_token() {
-    for seed in [SEED, [8; 32], [9; 32]] {
-        let prepared = board(&[OBLATION, WHITE_SUNS_ZENITH])
-            .seed(seed)
-            .permanent_or_hand("White Sun's Zenith", 0, 0, true)
-            .permanent_or_hand("Oblation", 0, 0, true)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .library_card("Island", 0)
-            .library_card("Forest", 1)
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        let x = Driver::request(&mut g, 1);
-        assert_eq!(x.reason, Reason::AnnounceX);
-        g.respond(x.player, x.id, Answer::Number { value: 1.into() })
-            .unwrap();
-        Driver::pay(&mut g, &[2, 3, 4, 5]);
-        settle(&mut g);
-        let token = g.state.rules.tokens.keys().next().copied().unwrap();
-        Driver::cast(&mut g, CardId(1));
-        let target = g.object_id(token).unwrap();
-        Driver::pick_object(&mut g, target);
-        Driver::pay(&mut g, &[6, 7, 8]);
-        settle(&mut g);
-        assert!(g.object_id(token).is_none());
-        for card in [0, 9] {
-            assert_eq!(
-                g.zone(Driver::object(&g, card)),
-                Some(Zone::Hand { owner: PlayerId(0) })
-            );
-        }
-        assert_eq!(shuffles(&g, 0), 2);
-        assert!(library(&g, 0).is_empty());
-    }
+fn oblation_rejects_its_indirect_target_pronoun() {
+    crate::account_rejects(OBLATION, "account:pronoun:not-direct");
 }
 
 /// CR 601.2c, 608.2b, 701.24c: the declared target is chosen at
@@ -3371,34 +3108,12 @@ fn private_top_selection_rejects_adjacent_destination() {
     }
 }
 
+/// Pictures of Spider-Man's "reveal up to two creature cards from among
+/// them" refines the looked-at group through a pronoun the block account
+/// declines, so the card rejects whole.
 #[test]
-fn private_top_selection_up_to_two_keeps_filter_feasibility_private() {
-    let mut worlds = vec![];
-    for (hidden, eligible) in [("Grizzly Bears", 2), ("Forest", 0)] {
-        let prepared = board(&[PICTURES_OF_SPIDER_MAN])
-            .seats(4)
-            .permanent_or_hand("Pictures of Spider-Man", 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .library_card(hidden, 0)
-            .library_card(hidden, 0)
-            .library_card("Plains", 0)
-            .prepare();
-        let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-        Driver::cast(&mut game, CardId(0));
-        Driver::pay(&mut game, &[1, 2, 3]);
-        let pending = inspect_private_prefix(&mut game, 3, eligible, 0, eligible as u32);
-        answer(&mut game, 0, Reason::LookChooseHand, &[]);
-        settle(&mut game);
-        worlds.push((
-            pending,
-            (1..4)
-                .map(|seat| observation(&game, seat))
-                .collect::<Vec<_>>(),
-        ));
-    }
-    assert_eq!(worlds[0], worlds[1]);
+fn private_top_selection_up_to_two_rejects_its_refined_group() {
+    crate::account_rejects(PICTURES_OF_SPIDER_MAN, "account:pronoun:refined-group");
 }
 
 #[test]

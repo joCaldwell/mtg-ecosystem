@@ -931,7 +931,7 @@ fn compose(
         return source_authority::compose(archive, &mut card, claim, evidence);
     }
     let mut searches = source_search::discover(archive, &card, evidence)?;
-    // A sole claimed spell has no untouched block that requires the binder.
+    // A sole claimed spell has no untouched block that requires the account.
     if searches
         .get(&0)
         .is_some_and(source_search::CheckedSearch::spell)
@@ -962,21 +962,25 @@ fn compose(
         return Ok(definition);
     }
     let proved_source = !searches.is_empty();
-    let r = &card.record;
-    // A card Rust accounts for in full never reads the binder.
-    let mut resolution = match source_authority::account(archive, &card)? {
-        Some(account) => account,
-        None => {
-            crate::reference_trace::record_binder_dependency();
-            resolution::Resolution::read(r.resolution.as_deref(), r.resolution_sha256.as_deref())?
+    // The generated AST, the account and the lowering mirror all read an
+    // explicit `null` as an absent term; the archive never prints one, so a
+    // `null` anywhere (an object member or an array element) rejects under
+    // its field's name before any decoder can drop it.
+    for (source, face) in &card.faces {
+        let printed: serde_json::Value = decode(face.abilities.get(), "abilities")?;
+        if let Some(field) = null_field(&printed, "abilities") {
+            return Err(unsupported("operand", format!("operand:ast:null:{field}")));
         }
-    };
+        printed_lines(source, face)?;
+    }
+    // Rust accounts for every reference; a card it cannot account for is
+    // rejected at the shape it declined.
+    let mut resolution = source_authority::account(archive, &card)?;
     resolution.source_blocks(searches.keys().copied());
     if resolution.face_count() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));
     }
     for (index, (_, face)) in card.faces.iter().enumerate() {
-        resolution.cover_spend_riders(index, face.abilities.get())?;
         resolution.cover_control(index, face.abilities.get())?;
         if face.abilities.get().contains("\"final-chapter-ability\"") {
             let abilities: Vec<serde_json::Value> = decode(face.abilities.get(), "abilities")?;
@@ -1083,6 +1087,47 @@ fn compose(
     Ok(front)
 }
 
+/// The normalized source must be exactly the parsed blocks, and each line
+/// must carry the same AST as the aggregate; nothing may be unaccounted.
+/// Checked before the account reads either.
+fn printed_lines(source: &SourceFace, result: &ParseResult) -> Result<(), Failure> {
+    let normalized = source_lines(&source.oracle_text, &source.name, &source.type_line)?;
+    let parsed: Vec<String> = result
+        .lines
+        .iter()
+        .map(|l| normalization::literal_spelling(&l.text))
+        .collect();
+    if normalized != parsed {
+        // The same printed lines grouped into different blocks (the parser
+        // keeps a rider line such as an ability-word "instead" with the block
+        // it modifies) are accounted for, but outside the block mirror.
+        return Err(if normalized.join("\n") == parsed.join("\n") {
+            unsupported("lines", "parsed block grouping outside the block mirror")
+        } else if normalization::differs_only_in_self_names(
+            &normalized,
+            &parsed,
+            &source.name,
+            &source.type_line,
+        ) {
+            unsupported("lines", "self name spelled differently from the parse")
+        } else {
+            invalid(
+                "lines",
+                "source contains unaccounted or mismatched normalized blocks",
+            )
+        });
+    }
+    let original: Vec<Box<RawValue>> = decode(result.abilities.get(), "abilities")?;
+    for (line, ability) in result.lines.iter().zip(&original) {
+        let a: serde_json::Value = decode(line.ability.get(), "lines.ability")?;
+        let b: serde_json::Value = decode(ability.get(), "abilities")?;
+        if a != b || line.text.is_empty() {
+            return Err(invalid("lines", "line and aggregate ability disagree"));
+        }
+    }
+    Ok(())
+}
+
 fn compose_face(
     archive: &AcceptedArchive,
     card_source: &CardSource,
@@ -1093,13 +1138,6 @@ fn compose_face(
     mut deferred: Option<&mut Blockers>,
 ) -> Result<Definition, Failure> {
     let printed: serde_json::Value = decode(result.abilities.get(), "abilities")?;
-    // The generated AST and the lowering mirror both read an explicit `null`
-    // as an absent term; the archive never prints one, so a `null` anywhere
-    // (an object member or an array element) rejects under its field's name
-    // before either decoder can drop it.
-    if let Some(field) = null_field(&printed, "abilities") {
-        return Err(unsupported("operand", format!("operand:ast:null:{field}")));
-    }
     // The complete typed AST: an unknown shape is named, never an opaque
     // untagged-enum failure further down.
     let typed_blocks: Vec<ast::Ability> = decode(result.abilities.get(), "abilities")?;
@@ -1139,38 +1177,10 @@ fn compose_face(
         CardKind::Instant | CardKind::Sorcery => "spell",
     };
     let canonical = resolution.canonical_abilities(result.abilities.get(), noun)?;
-    // The normalized source must be exactly the parsed blocks, and each line
-    // must carry the same AST as the aggregate; nothing may be unaccounted.
-    let normalized = source_lines(&source.oracle_text, &source.name, &source.type_line)?;
-    let parsed: Vec<String> = result
-        .lines
-        .iter()
-        .map(|l| normalization::literal_spelling(&l.text))
-        .collect();
-    if normalized != parsed {
-        // The same printed lines grouped into different blocks (the parser
-        // keeps a rider line such as an ability-word "instead" with the block
-        // it modifies) are accounted for, but outside the block mirror.
-        return Err(if normalized.join("\n") == parsed.join("\n") {
-            unsupported("lines", "parsed block grouping outside the block mirror")
-        } else {
-            invalid(
-                "lines",
-                "source contains unaccounted or mismatched normalized blocks",
-            )
-        });
-    }
     let original: Vec<Box<RawValue>> = decode(result.abilities.get(), "abilities")?;
     let blocks: Vec<Box<RawValue>> = decode(&canonical, "abilities")?;
     if original.len() != result.lines.len() || blocks.len() != original.len() {
         return Err(invalid("lines", "unaccounted archived ability block"));
-    }
-    for (line, ability) in result.lines.iter().zip(&original) {
-        let a: serde_json::Value = decode(line.ability.get(), "lines.ability")?;
-        let b: serde_json::Value = decode(ability.get(), "abilities")?;
-        if a != b || line.text.is_empty() {
-            return Err(invalid("lines", "line and aggregate ability disagree"));
-        }
     }
     let block_offset = resolution.block_offset();
     let spell_kind = matches!(kind, CardKind::Instant | CardKind::Sorcery);

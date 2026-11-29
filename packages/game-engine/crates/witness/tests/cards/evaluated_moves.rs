@@ -1,7 +1,7 @@
 //! Frozen R5 zone changes performed by the shared evaluator.
 //! CR 110.2a, 400.3, 400.7, 401.4, 603.2, 608.2b-c, 608.2h, 701.24a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{self, Verb};
+use mtg_contracts::kir;
 use mtg_contracts::{Definition, Instruction};
 use mtg_core::testkit::*;
 
@@ -444,122 +444,20 @@ fn counters_act_on_the_entered_incarnation() {
     );
 }
 
+/// Chaos Warp, Coiling Oracle, Satyr Wayfinder, Grisly Salvage and Rashmi
+/// each reveal the top card or cards of a library: the block account
+/// declines that library-cards reference, so each card rejects whole.
 #[test]
-fn the_owner_reveals_after_chaos_warps_shuffle() {
-    let mut game = Game::new(
-        board(&[CHAOS_WARP], 4)
-            .permanent_or_hand("Chaos Warp", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 1, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .library_card("Island", 0)
-            .prepare(),
-    );
-    let prior = Driver::object(&game, 1);
-    cast_at(&mut game, 0, 1, &[2, 3, 4]);
-    settle(&mut game);
-    let entered = Driver::object(&game, 1);
-    assert_eq!(entered.incarnation, prior.incarnation + 2);
-    assert_eq!(game.zone(entered), Some(Zone::Battlefield));
-    assert_eq!(
-        game.state.rules.objects[&entered.card].controller,
-        PlayerId(1)
-    );
-    assert_eq!(library(&game, 0), [CardId(5)]);
-}
-
-#[test]
-fn a_revealed_top_card_uses_the_matching_branch_and_remains_known_in_hand() {
-    for (name, destination) in [
-        ("Plains", Zone::Battlefield),
-        ("Grizzly Bears", Zone::Hand { owner: PlayerId(0) }),
+fn revealed_library_cards_reject_at_the_account() {
+    for raw in [
+        CHAOS_WARP,
+        COILING_ORACLE,
+        SATYR_WAYFINDER,
+        GRISLY_SALVAGE,
+        RASHMI,
     ] {
-        let mut game = Game::new(
-            board(&[COILING_ORACLE], 4)
-                .permanent_or_hand("Coiling Oracle", 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .library_card(name, 0)
-                .library_card("Mountain", 0)
-                .prepare(),
-        );
-        Driver::cast(&mut game, CardId(0));
-        Driver::pay(&mut game, &[1, 2]);
-        settle(&mut game);
-        assert_eq!(game.zone(Driver::object(&game, 3)), Some(destination));
-        let mut seen = vec![];
-        for seat in 0..4 {
-            let view = observation(&game, seat).view;
-            assert!(view.known_library_positions.is_empty());
-            seen.push(view.known_searched_hand);
-        }
-        assert!(seen.windows(2).all(|pair| pair[0] == pair[1]));
-        assert_eq!(
-            seen[0].len(),
-            usize::from(matches!(destination, Zone::Hand { .. }))
-        );
+        crate::account_rejects(raw, "account:vocabulary:ref=library-cards");
     }
-}
-
-#[test]
-fn revealed_prefix_choice_binds_only_the_picked_member_and_its_remainder() {
-    let make_game = |tail| {
-        Game::new(
-            board(&[SATYR_WAYFINDER], 4)
-                .permanent_or_hand("Satyr Wayfinder", 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .library_card("Grizzly Bears", 0)
-                .library_card("Plains", 0)
-                .library_card("Grizzly Bears", 0)
-                .library_card("Grizzly Bears", 0)
-                .library_card(tail, 0)
-                .prepare(),
-        )
-    };
-    let (mut game, mut alternate) = (make_game("Mountain"), make_game("Island"));
-    for game in [&mut game, &mut alternate] {
-        Driver::cast(game, CardId(0));
-        Driver::pay(game, &[1, 2]);
-    }
-    let ask = next_choice(&mut game);
-    assert_eq!(next_choice(&mut alternate), ask);
-    assert_eq!(ask.player, PlayerId(0));
-    assert_eq!(ask.reason, Reason::OptionalEffect);
-    for seat in 0..4 {
-        let seen = observation(&game, seat);
-        assert_eq!(seen, observation(&alternate, seat));
-        assert_eq!(seen.view.known_library_positions.len(), 4);
-    }
-    assert_recoverable((&game).into());
-    game.respond(
-        ask.player,
-        ask.id,
-        ask.pick_one(&Candidate::Flag { flag: Flag::Accept })
-            .unwrap(),
-    )
-    .unwrap();
-    settle(&mut game);
-    assert_eq!(
-        game.zone(Driver::object(&game, 4)),
-        Some(Zone::Hand { owner: PlayerId(0) })
-    );
-    for object in [3, 5, 6] {
-        assert_eq!(
-            game.zone(Driver::object(&game, object)),
-            Some(Zone::Graveyard { owner: PlayerId(0) })
-        );
-    }
-    assert_eq!(library(&game, 0), [CardId(7)]);
-    assert!(crate::has_verb(&lowered(GRISLY_SALVAGE), |verb| matches!(
-        verb,
-        Verb::Move { .. }
-    )));
-    assert!(matches!(
-        mtg_witness::compile(mtg_witness::R5_MANIFEST, RASHMI),
-        mtg_compiler::CompileResult::Unsupported { .. }
-    ));
 }
 
 /// CR 608.2b, 400.7: Unsummon's target left before it resolved, so the
@@ -672,25 +570,21 @@ fn reanimated_creature_triggers_for_its_controller_and_returns_to_its_owner() {
     );
 }
 
-/// CR 401.4, 701.24a: a permanent goes on top of or under its owner's
-/// library, or into it and that library is shuffled. No seat receives a
-/// library position the others lack, and the same seed shuffles the same
-/// way.
+/// CR 401.4: a permanent goes on top of or under its owner's library. No
+/// seat receives a library position the others lack, and the same seed
+/// plays the same way. Oblation's "shuffles it into their library" refers to
+/// its target through a pronoun the block account declines.
 #[test]
-fn library_moves_place_on_top_bottom_or_shuffle_deterministically() {
+fn library_moves_place_on_top_or_bottom_deterministically() {
+    crate::account_rejects(OBLATION, "account:pronoun:not-direct");
     let run = || {
-        let mut setup = board(&[RUN_AGROUND, NATURAL_OBSOLESCENCE, OBLATION], 2)
+        let mut setup = board(&[RUN_AGROUND, NATURAL_OBSOLESCENCE], 2)
             .permanent_or_hand("Run Aground", 0, 0, true)
             .permanent_or_hand("Natural Obsolescence", 0, 0, true)
-            .permanent_or_hand("Oblation", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Sol Ring", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false);
+            .permanent_or_hand("Sol Ring", 1, 1, false);
         for land in ["Island", "Island", "Island", "Island", "Forest", "Forest"] {
             setup = setup.permanent_or_hand(land, 0, 0, false);
-        }
-        for _ in 0..3 {
-            setup = setup.permanent_or_hand("Plains", 0, 0, false);
         }
         let mut g = Game::new(
             setup
@@ -699,29 +593,18 @@ fn library_moves_place_on_top_bottom_or_shuffle_deterministically() {
                 .prepare(),
         );
         let bears_id = oracle_id(FixtureCatalog::Witness.get(), "Grizzly Bears").to_owned();
-        cast_at(&mut g, 0, 3, &[6, 7, 8, 9]);
+        cast_at(&mut g, 0, 2, &[4, 5, 6, 7]);
         settle(&mut g);
-        assert_eq!(library(&g, 1).first(), Some(&CardId(3)));
+        assert_eq!(library(&g, 1).first(), Some(&CardId(2)));
         for viewer in 0..2 {
             assert!(
                 !known_library(&g, viewer).contains(&bears_id),
                 "viewer {viewer}"
             );
         }
-        cast_at(&mut g, 1, 4, &[10, 11]);
+        cast_at(&mut g, 1, 3, &[8, 9]);
         settle(&mut g);
-        assert_eq!(library(&g, 1).last(), Some(&CardId(4)));
-        let size = library(&g, 1).len();
-        cast_at(&mut g, 2, 5, &[12, 13, 14]);
-        settle(&mut g);
-        // Oblation: shuffled in, then its owner draws two (CR 701.24a).
-        assert_eq!(library(&g, 1).len(), size + 1 - 2);
-        for viewer in 0..2 {
-            assert!(
-                !known_library(&g, viewer).contains(&bears_id),
-                "viewer {viewer}"
-            );
-        }
+        assert_eq!(library(&g, 1).last(), Some(&CardId(3)));
         library(&g, 1)
     };
     assert_eq!(run(), run());
@@ -856,40 +739,11 @@ fn a_returned_creature_counts_by_its_last_known_characteristics() {
     );
 }
 
-/// CR 400.3, 401.4: Landscaper Colos puts a card from an opponent's
-/// graveyard on the bottom of that card's owner's library, not its
-/// controller's.
+/// Landscaper Colos puts a card "on the bottom of their library": the block
+/// account declines the owner relation "their", so it rejects whole.
 #[test]
-fn landscaper_colos_puts_an_opponents_card_under_their_library() {
-    let mut setup = board(&[LANDSCAPER_COLOS], 2)
-        .permanent_or_hand("Landscaper Colos", 0, 0, true)
-        .card(
-            "Grizzly Bears",
-            1,
-            1,
-            Zone::Graveyard { owner: PlayerId(1) },
-        );
-    for _ in 0..6 {
-        setup = setup.permanent_or_hand("Plains", 0, 0, false);
-    }
-    let mut g = Game::new(setup.libraries("Forest", 3).prepare());
-    let own = library(&g, 0);
-    let theirs = library(&g, 1);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[2, 3, 4, 5, 6, 7]);
-    let trigger = next_choice(&mut g);
-    assert_eq!(trigger.player, PlayerId(0));
-    let target = Driver::object(&g, 1);
-    Driver::pick_object(&mut g, target);
-    settle(&mut g);
-    assert_eq!(library(&g, 0), own);
-    let mut expected = theirs;
-    expected.push(CardId(1));
-    assert_eq!(library(&g, 1), expected);
-    assert_eq!(
-        g.zone(Driver::object(&g, 1)),
-        Some(Zone::Library { owner: PlayerId(1) })
-    );
+fn landscaper_colos_rejects_its_their_library_owner() {
+    crate::account_rejects(LANDSCAPER_COLOS, "account:relation:owner=their");
 }
 
 /// CR 122.6, 614.1c, 614.12: a creature card returned from a graveyard to

@@ -79,9 +79,5 @@ fn subtype_pump_reads_the_demon_subtype_the_aura_granted_on_entry() {
 
 #[test]
 fn subtype_pump_with_an_unbound_chosen_type_stays_unsupported() {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, CHOSEN);
-    assert!(
-        matches!(&result, CompileResult::Unsupported { reason, .. } if reason.contains("not_chosen_type")),
-        "{result:?}"
-    );
+    crate::account_rejects(CHOSEN, "account:vocabulary:notChosenType");
 }

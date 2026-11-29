@@ -312,18 +312,11 @@ fn the_six_quantity_candidates_compile() {
     }
 }
 
-/// The adjacent subtraction rejects by name (CR 614.1a): "that many minus
-/// one" is not an admitted quantity change.
+/// The adjacent subtraction rejects by name (CR 614.1a): the block account
+/// declines "that many minus one" as a subtract operation.
 #[test]
 fn vizier_of_remedies_subtraction_rejects_by_name() {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, VIZIER_OF_REMEDIES);
-    let mtg_compiler::CompileResult::Unsupported { reason, .. } = &result else {
-        panic!("Vizier of Remedies lowered: {result:?}");
-    };
-    assert!(
-        reason.ends_with("static:replacement:put-counters:change"),
-        "{reason}"
-    );
+    crate::account_rejects(VIZIER_OF_REMEDIES, "account:vocabulary:operation=subtract");
 }
 
 /// "Each of up to two target creatures" lowers to one placement over the

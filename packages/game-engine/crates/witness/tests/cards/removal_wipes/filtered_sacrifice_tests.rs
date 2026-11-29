@@ -139,84 +139,25 @@ fn filtered_sacrifice_apnap_suspends_before_any_move() {
     ));
 }
 
+/// Roiling Regrowth and Planar Engineering sacrifice lands, then "put them
+/// onto the battlefield tapped": "them" could name the sacrificed or the
+/// found lands, an ambiguity the block account declines. A land with
+/// hexproof keeps its own located rejection.
 #[test]
-fn controller_sacrifices_two_lands_before_searching() {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    add(
-        &mut catalog,
+fn sacrifice_then_search_rejects_its_ambiguous_found_lands_pronoun() {
+    for raw in [
         include_str!(
             "../../../../../tests/fixtures/phase1-r5/65d63518-3261-40b5-87b8-19c152b29ee3.json"
         ),
-    );
-    add(
-        &mut catalog,
         include_str!(
             "../../../../../tests/fixtures/phase1-r5/dc48079a-b1c4-4c43-a989-418c78a264ec.json"
         ),
-    );
-    add(
-        &mut catalog,
-        include_str!(
-            "../../../../../tests/fixtures/phase1-r5/9ae669dd-7e60-4649-b96e-35da28be641a.json"
-        ),
-    );
+    ] {
+        crate::account_rejects(raw, "account:pronoun:ambiguous");
+    }
     assert!(matches!(compile(include_str!(
         "../../../../../tests/fixtures/phase1-r5/134d5b82-7940-4b33-a922-7f9d1f403e50.json"
     )), mtg_compiler::CompileResult::Unsupported { reason, .. } if reason == "cell:keyword:hexproof:land"));
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog, "controller-fixed-sacrifice")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Planar Engineering", 0, 0, true);
-    for _ in 0..4 {
-        board = board.permanent_or_hand("Forest", 0, 0, false);
-    }
-    let prepared = board
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Forest", 1, 1, false)
-        .libraries("Forest", 5)
-        .seed([47; 32])
-        .prepare();
-    let mut game = Game::new(prepared.clone());
-    cast_and_pass(&mut game, &[1, 2, 3, 4], Color::G);
-    let choice = Driver::request(&mut game, u64::MAX);
-    assert_eq!(
-        (choice.player, &choice.reason),
-        (PlayerId(0), &Reason::Sacrifice)
-    );
-    assert_eq!(choice.required_count(), 2);
-    let offered = [1, 2, 3, 4].map(|card| Driver::object(&game, card));
-    assert_eq!(choice.objects_offered(), offered);
-    let mut restored = Game::restore(prepared, &game.snapshot().unwrap()).unwrap();
-    assert_eq!(Driver::request(&mut restored, u64::MAX), choice);
-    Driver::answer(
-        &mut restored,
-        u64::MAX,
-        choice.pick_objects(offered[..2].to_vec()),
-    );
-    let search = Driver::request(&mut restored, u64::MAX);
-    assert_eq!(search.reason, Reason::SearchLibrary);
-    for card in [1, 2] {
-        let current = Driver::object(&restored, card);
-        assert_eq!(
-            restored.current(current).unwrap().zone,
-            Zone::Graveyard { owner: PlayerId(0) }
-        );
-    }
-    let lands = search.objects_offered();
-    Driver::answer(
-        &mut restored,
-        u64::MAX,
-        search.pick_objects(lands[..4].to_vec()),
-    );
-    Driver::request(&mut restored, u64::MAX);
-    for land in &lands[..4] {
-        let current = Driver::object(&restored, land.card.0);
-        let object = restored.current(current).unwrap();
-        assert_eq!(object.zone, Zone::Battlefield);
-        assert!(object.tapped);
-    }
 }
 
 fn cast_and_pass(game: &mut Game, lands: &[u32], color: Color) {
@@ -374,57 +315,16 @@ fn each_player_chooses_their_fixed_count_before_the_batch() {
     assert_eq!(restored.current(offers[2]).unwrap().zone, Zone::Battlefield);
 }
 
+/// Crackling Doom's "the greatest power among creatures that player
+/// controls" reads a control relation the block account declines.
 #[test]
-fn greatest_power_is_per_opponent_and_offers_every_tie() {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    add(
-        &mut catalog,
+fn crackling_doom_rejects_its_that_player_control() {
+    crate::account_rejects(
         include_str!(
             "../../../../../tests/fixtures/phase1-r5/ee81f37b-2a81-46d7-8d2f-9091123846c4.json"
         ),
+        "account:vocabulary:control=that-player",
     );
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let prepared = Board::new(catalog, "greatest-power-sacrifice")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Crackling Doom", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Llanowar Elves", 1, 1, false)
-        .permanent_or_hand("Kamahl, Pit Fighter", 2, 2, false)
-        .permanent_or_hand("Grizzly Bears", 2, 2, false)
-        .libraries("Forest", 4)
-        .prepare();
-    let mut game = Game::new(prepared);
-    cast_and_pass_with_mana(&mut game, &[(1, Color::W), (2, Color::B), (3, Color::R)]);
-    let first = Driver::request(&mut game, u64::MAX);
-    assert_eq!(first.player, PlayerId(1));
-    assert_eq!(game.state.rules.players[1].life, 38.into());
-    assert_eq!(game.state.rules.players[2].life, 38.into());
-    let ties = [4, 5].map(|card| Driver::object(&game, card));
-    assert_eq!(first.objects_offered(), ties);
-    Driver::answer(&mut game, u64::MAX, first.pick_object(ties[1]));
-    let second = Driver::request(&mut game, u64::MAX);
-    assert_eq!(second.player, PlayerId(2));
-    let greatest = Driver::object(&game, 7);
-    assert_eq!(second.objects_offered(), vec![greatest]);
-    assert_eq!(game.current(ties[1]).unwrap().zone, Zone::Battlefield);
-    Driver::answer(&mut game, u64::MAX, second.pick_object(greatest));
-    Driver::request(&mut game, u64::MAX);
-    assert_eq!(game.current(ties[0]).unwrap().zone, Zone::Battlefield);
-    for (object, player) in [(ties[1], 1), (greatest, 2)] {
-        let current = Driver::object(&game, object.card.0);
-        assert_eq!(
-            game.current(current).unwrap().zone,
-            Zone::Graveyard {
-                owner: PlayerId(player)
-            }
-        );
-    }
 }
 
 #[test]

@@ -16,27 +16,51 @@
 //! | every cost's payer; `{T}`'s source; a milled or discarded-hand cost's zone owner | the controller; the source | CR 118.1, 601.2h, 602.2b |
 //! | an unprinted creator or recipient of tokens, counters or a zone move; your (next) turn | the controller | CR 109.5, 111.2 |
 //! | "other"/"another" | the source | CR 109.2, 201.5 |
-//! | "it"/"that" | the one target or source named before it | CR 608.2c |
+//! | `{Q}`'s source; a "you attack" trigger's attacker | the source; the controller | CR 107.6, 508.1 |
+//! | an announced `{X}` of an activation cost; another `{X}` or X of a sentence that says "where X is" | the announced X; the bound value | CR 107.3a, 107.3m |
+//! | a ward cost's payer | the player whose spell or ability targets the source | CR 702.21a |
+//! | an entry static's filter; what happens as the permanent enters | the static's controller; the entering controller | CR 109.5, 614.12 |
+//! | "under its owner's control", "its owner's library" | the moved object's owner | CR 110.2a |
+//! | defending player | the attacker's defending player | CR 506.2, 508.1b |
+//! | an ability a static grants in quotes | its own block's account, scoped to it | CR 113.10 |
+//! | "it"/"that"/"them" | the one antecedent below | CR 608.2c |
+//!
+//! A pronoun's antecedent is the direct object of an earlier instruction,
+//! the trigger's object, a blocker a "becomes blocked by" trigger names,
+//! the cast spell a trigger describes when the noun restates its class, or
+//! the source (CR 603.2, 608.2c). It is read within its mode (CR 700.2);
+//! a condition's objects (CR 603.4), the step's own selection under its
+//! chooser (CR 701.21a) and a cost's objects (CR 601.2h, 602.2b) yield to
+//! the instructions' objects; a noun restating card types prefers the
+//! antecedent described with them; an instant or sorcery spell is never
+//! "them" or a permanent's noun; "that card" is the card a permanent was
+//! (CR 109.2, 608.2h); "it" after "from among them" is the selected card.
+//! "It's still a land." completes the sentence that added the type
+//! (CR 205.1b), and a token's restated characteristics fold into its
+//! creation (CR 111.4).
 //!
 //! The controller role is the block's: a spell's controller, a static
 //! ability's controller, or (activated, triggered, chapter, loyalty and
 //! activated or triggered keyword abilities, CR 702) the ability's.
 //!
-//! **Rejected shapes keep the binder.** Another pronoun or player word; a
-//! nested ability; bindings; an announced X; a keyword cost of a static
-//! keyword; a payer chosen at resolution ("unless any player pays");
-//! intrinsic payment choices; an entry, alternative-cost or permission
-//! static that names its player; a granted ability's references (their own
-//! scope, CR 113.10). "Other" excludes the source only in a permanent's
-//! ability (CR 110.4), before any instruction or other named object, while
-//! the source has not left (CR 400.7); in a cost, only as a sacrifice
-//! cost's own exclusion. A pronoun's antecedent is the direct object of an
-//! earlier instruction, never a trigger's event object (CR 603.7c) or one
-//! named in an amount, and the account names none once an instruction has
-//! moved an object (CR 400.7) or introduced objects no reference names (a
-//! token, milled or looked-at cards). After a cost moved the source, "it"
-//! names the source only as a damage source, by its last known information
-//! (CR 608.2h).
+//! **Rejected shapes reject the card**, located at `account` with their
+//! reason: an AST field or value outside the vocabulary
+//! (`vocabulary:<field>[=<value>]`); another pronoun or player word; a
+//! nested ability other than a quoted grant, or a delayed or reflexive
+//! trigger whose instructions take its own targets, relations or bound
+//! values (CR 603.7, 603.12); a pronoun inside a delayed trigger whose event
+//! has an object (CR 603.7c); more than one binding or an unannounced X; a
+//! keyword cost of a static keyword; a payer chosen at resolution ("unless
+//! any player pays"); intrinsic payment choices; an entry, alternative-cost
+//! or permission static that names its player. "Other" excludes the source
+//! only in a permanent's ability (CR 110.4), before any instruction or other
+//! named object, while the source has not left (CR 400.7); in a cost, only
+//! as a sacrifice cost's own exclusion. A pronoun with no antecedent above,
+//! or more than one, rejects, as does one named in its own instruction's
+//! amount; the account names none once an instruction has moved an object
+//! (CR 400.7) or introduced objects no reference names (a token, milled or
+//! looked-at cards). After a cost moved the source, "it" names the source
+//! only as a damage source, by its last known information (CR 608.2h).
 //! "If you do"/"If you don't" follows exactly one optional instruction of
 //! the preceding sentence (CR 608.2c-d).
 //!
@@ -47,36 +71,41 @@
 //! a cost through its colon (CR 602.1), a trigger condition through its
 //! first clause comma, past list commas and an intervening "if" (CR 603.1,
 //! 603.4), chapter numerals (CR 714.2b); one sentence per effect, with
-//! "Spend this mana only …" and "It can't be regenerated." completing the
+//! "Spend this mana only …", "If that mana is spent …", "It can't be
+//! regenerated." and an "… instead" self-replacement completing the
 //! sentence before them and activation or trigger limits belonging to the
 //! block's other fields; and one modal bullet per option (CR 700.2).
 //! Keyword lines must spell their keywords
 //! ([`printed_keywords`](super::printed_keywords)). The words of a clause
 //! are the pinned grammar's reading of it; the proof checks the clause
-//! structure the account certifies. A text or count that
-//! disagrees with the AST keeps the binder; a keyword line that does not
-//! spell its keywords rejects.
+//! structure the account certifies. A text, count or keyword line that
+//! disagrees with the AST rejects.
 //!
-//! **Use.** Composition takes this account in place of the archive's
-//! resolution and never reads the binder for a claimed card.
+//! **Use.** Composition takes this account for every card in place of the
+//! archive's resolution; no binder verdict is read, and a declined card
+//! rejects with no fallback.
 use super::*;
 use regex::Regex;
 use serde::de::{MapAccess, SeqAccess, Visitor};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
-/// The account Rust proves for `card`, if it claims the card.
+/// The account Rust proves for `card`, or the located shape it declines,
+/// which rejects the card.
 pub(super) fn account(
     archive: &AcceptedArchive,
     card: &CardSource,
-) -> Result<Option<resolution::Resolution>, Failure> {
+) -> Result<resolution::Resolution, Failure> {
     let (ArchiveCut::R5 | ArchiveCut::R6) = archive.cut else {
-        return Ok(None);
+        return Err(unsupported("account", "account:archive-cut"));
     };
     let mut faces = Vec::with_capacity(card.faces.len());
     for (index, (source, face)) in card.faces.iter().enumerate() {
-        let Some(blocks) = face_account(source, face)? else {
-            return Ok(None);
+        let blocks = match face_account(source, face)? {
+            Ok(blocks) => blocks,
+            Err(Decline(reason)) => {
+                return Err(unsupported("account", format!("account:{reason}")));
+            }
         };
         faces.push(json!({"sourceFaceIndex": index, "blocks": blocks}));
     }
@@ -90,45 +119,159 @@ pub(super) fn account(
     crate::reference_trace::record_proved_account(|| account.clone());
     let account = serde_json::from_value(account)
         .map_err(|e| invalid("compose.block_account", e.to_string()))?;
-    Ok(Some(resolution::Resolution::proved(account)))
+    Ok(resolution::Resolution::proved(account))
 }
 
-fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Option<Vec<Value>>, Failure> {
+fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<Vec<Value>>, Failure> {
     if !face.ok || face.lines.iter().any(|line| !line.ok) {
-        return Ok(None);
+        return Ok(Err(no("face:unparsed")));
     }
     let Ok(Node::Arr(abilities)) = decode::<Node>(face.abilities.get(), "abilities") else {
-        return Ok(None);
+        return Ok(Err(no("face:abilities")));
     };
     let Ok(typed) = decode::<Vec<ast::Ability>>(face.abilities.get(), "abilities") else {
-        return Ok(None);
+        return Ok(Err(no("face:abilities")));
     };
     if abilities.len() != face.lines.len() || typed.len() != face.lines.len() {
-        return Ok(None);
+        return Ok(Err(no("face:line-count")));
     }
+    let Ok(values) = decode::<Vec<Value>>(face.abilities.get(), "abilities") else {
+        return Ok(Err(no("face:abilities")));
+    };
     let permanent = permanent(&source.type_line);
+    let entry_choices = entry_choices(&abilities);
     let mut blocks = Vec::with_capacity(abilities.len());
-    for ((ability, typed), line) in abilities.iter().zip(&typed).zip(&face.lines) {
-        if !admitted(ability, None) {
-            return Ok(None);
+    for (block, (((whole, typed), line), value)) in abilities
+        .iter()
+        .zip(&typed)
+        .zip(&face.lines)
+        .zip(&values)
+        .enumerate()
+    {
+        let steps = steps(whole);
+        let pruned = without_closed_riders(whole, value);
+        let ability = pruned.as_ref().unwrap_or(whole);
+        if let Some(field) = unadmitted(ability, None) {
+            return Ok(Err(Decline(format!("vocabulary:{field}"))));
         }
-        let (Ok(refs), Ok(spans)) = (refs(ability, permanent), spans(ability, &line.text)) else {
-            return Ok(None);
+        let linked: Vec<_> = entry_choices
+            .iter()
+            .filter(|c| c.block != block)
+            .cloned()
+            .collect();
+        let refs = match refs(
+            ability,
+            permanent,
+            source.mana_cost.contains("{X}"),
+            &linked,
+        ) {
+            Ok(refs) => refs,
+            Err(decline) => return Ok(Err(decline)),
+        };
+        let spans = match spans(whole, &line.text) {
+            Ok(spans) => spans,
+            Err(decline) => return Ok(Err(decline)),
         };
         if let ast::Ability::Keywords(block) = typed
             && !printed_keywords::proved(block, &line.text)?
         {
-            return Ok(None);
+            return Ok(Err(no("keywords:unspelled")));
         }
         blocks.push(json!({
             "refs": refs,
-            "steps": steps(ability),
+            "steps": steps,
             "spans": spans,
             "engineFeatures": [],
             "residuals": [],
         }));
     }
-    Ok(Some(blocks))
+    Ok(Ok(blocks))
+}
+
+/// CR 106.6: a mana ability whose spending rider the mana-rider lowerer
+/// reads whole, as one of its exact forms ("that spell can't be
+/// countered"), without its references; the account reads the rest of the
+/// block. The rider's steps stay in the block's step map.
+fn without_closed_riders(ability: &Node, value: &Value) -> Option<Node> {
+    crate::resolution::closed_rider(value)?;
+    let mut pruned = ability.clone();
+    let Node::Obj(fields) = &mut pruned else {
+        return None;
+    };
+    let (_, Node::Arr(effects)) = fields.iter_mut().find(|(k, _)| k == "effects")? else {
+        return None;
+    };
+    let Node::Obj(effect) = effects.first_mut()? else {
+        return None;
+    };
+    let (_, Node::Arr(steps)) = effect.iter_mut().find(|(k, _)| k == "steps")? else {
+        return None;
+    };
+    let Node::Obj(step) = steps.first_mut()? else {
+        return None;
+    };
+    step.retain(|(k, _)| k != "riders");
+    Some(pruned)
+}
+
+/// A choice an instruction makes: its block, step and category.
+#[derive(Clone)]
+struct Choice {
+    block: usize,
+    step: String,
+    category: String,
+}
+
+/// CR 614.12, 607.2d: the choices "as this enters" abilities make, which the
+/// face's other abilities name as "the chosen" value.
+fn entry_choices(abilities: &[Node]) -> Vec<Choice> {
+    let mut choices = vec![];
+    for (block, ability) in abilities.iter().enumerate() {
+        if ability.str("kind") == Some("static")
+            && ability.get("effect").and_then(|e| e.str("static")) == Some("as-enters")
+        {
+            choice_steps(ability, "", block, &mut choices);
+        }
+    }
+    choices
+}
+
+fn choice_steps(node: &Node, path: &str, block: usize, out: &mut Vec<Choice>) {
+    match node {
+        Node::Obj(fields) => {
+            if let Some(category) = choice_category(node) {
+                out.push(Choice {
+                    block,
+                    step: path.to_owned(),
+                    category: category.to_owned(),
+                });
+            }
+            for (key, value) in fields {
+                choice_steps(value, &format!("{path}/{key}"), block, out);
+            }
+        }
+        Node::Arr(items) => {
+            for (i, item) in items.iter().enumerate() {
+                choice_steps(item, &format!("{path}/{i}"), block, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn choice_category(node: &Node) -> Option<&str> {
+    (node.str("effect") == Some("choose-value"))
+        .then(|| node.str("category"))
+        .flatten()
+}
+
+/// Whether "the chosen" value `node` names a choice of `category`.
+fn names_choice(node: &Node, category: &str) -> bool {
+    match node.str("choice") {
+        Some("chosen-type") => category.ends_with("type"),
+        Some("chosen-value") => node.str("category") == Some(category),
+        _ => false,
+    }
 }
 
 /// CR 110.4: a permanent card's main types (before its subtypes).
@@ -147,6 +290,7 @@ fn permanent(type_line: &str) -> bool {
 }
 
 /// The archived AST in its printed field order.
+#[derive(Clone, PartialEq)]
 enum Node {
     Null,
     Bool(bool),
@@ -264,41 +408,55 @@ const DATA: &[&str] = &[
     "types",
 ];
 
-/// Whether every field and every structural value of `node` is in the
-/// account's vocabulary.
-fn admitted(node: &Node, field: Option<&str>) -> bool {
+/// The first field or structural value of `node` outside the account's
+/// vocabulary, as `field` or `field=value`.
+fn unadmitted(node: &Node, field: Option<&str>) -> Option<String> {
     match node {
-        Node::Obj(fields) => fields.iter().all(|(key, value)| {
+        Node::Obj(fields) => fields.iter().find_map(|(key, value)| {
             let printed = NAMES.contains(&key.as_str())
                 && match value {
                     Node::Arr(items) => items.iter().all(Node::is_scalar),
                     other => other.is_scalar(),
                 };
-            printed || (FIELDS.contains(&key.as_str()) && admitted(value, Some(key)))
+            if printed {
+                None
+            } else if FIELDS.contains(&key.as_str()) {
+                unadmitted(value, Some(key))
+            } else {
+                Some(key.clone())
+            }
         }),
-        Node::Arr(items) => items.iter().all(|item| admitted(item, field)),
+        Node::Arr(items) => items.iter().find_map(|item| unadmitted(item, field)),
         Node::Str(_) | Node::Bool(_) => {
-            let Some(field) = field else { return false };
+            let Some(field) = field else {
+                return Some("<scalar>".into());
+            };
             if DATA.contains(&field) {
-                return true;
+                return None;
             }
             let value = match node {
                 Node::Str(s) => s.as_str(),
                 Node::Bool(true) => "true",
                 _ => "false",
             };
-            VALUES
+            let known = VALUES
                 .iter()
                 .find(|(name, _)| *name == field)
-                .is_some_and(|(_, values)| values.contains(&value))
+                .is_some_and(|(_, values)| values.contains(&value));
+            (!known).then(|| format!("{field}={value}"))
         }
-        Node::Null | Node::Number => true,
+        Node::Null | Node::Number => None,
     }
 }
 
+/// Why the account names no proof for a block: the located shape it declines.
 #[derive(Debug)]
-struct Decline;
+struct Decline(String);
 type Proof<T> = Result<T, Decline>;
+
+fn no(reason: &str) -> Decline {
+    Decline(reason.to_owned())
+}
 
 /// Structural effects and the scope their members take.
 const STRUCTURAL: &[(&str, &str)] = &[
@@ -375,17 +533,40 @@ const ACTIVATED_OR_TRIGGERED_KEYWORDS: &[&str] = &[
     "typecycling",
     "unearth",
 ];
+/// CR 601.2b, 601.2f-h: the player casting the card pays an alternative or
+/// additional cost a keyword prints; CR 116.2c, 702.37c: turning a face-down
+/// permanent up is the special-action player's; CR 702.21a: ward's cost is
+/// paid by the player whose spell or ability targets the permanent.
+const KEYWORD_PAYERS: &[(&str, &str)] = &[
+    ("buyback", "prospective-caster"),
+    ("dash", "prospective-caster"),
+    ("escape", "prospective-caster"),
+    ("evoke", "prospective-caster"),
+    ("flashback", "prospective-caster"),
+    ("kicker", "prospective-caster"),
+    ("megamorph", "special-action-player"),
+    ("morph", "special-action-player"),
+    ("ward", "becomes-target"),
+];
 /// Statics whose player is a prospective controller or caster.
-const PROSPECTIVE_STATICS: &[&str] = &[
-    "alternative-cost",
+const PROSPECTIVE_STATICS: &[&str] = &["alternative-cost", "entry-copy"];
+/// CR 614.1c, 614.12: replacement effects that modify how a permanent enters;
+/// "you" is the player under whose control it will enter.
+const ENTRY_STATICS: &[&str] = &[
     "as-enters",
     "enters-tapped",
     "enters-with-counters",
     "entry-choice",
-    "entry-copy",
-    "play-permission",
 ];
-const EVALUATED_OBJECTS: &[&str] = &["all", "commander", "each", "filter", "zone-cards"];
+const EVALUATED_OBJECTS: &[&str] = &[
+    "all",
+    "commander",
+    "each",
+    "filter",
+    "from-pool",
+    "library-cards",
+    "zone-cards",
+];
 const EVALUATED_PLAYERS: &[&str] = &[
     "a-player",
     "an-opponent",
@@ -395,6 +576,96 @@ const EVALUATED_PLAYERS: &[&str] = &[
     "owner",
 ];
 const TARGET_PLAYERS: &[&str] = &["target-opponent", "target-player"];
+/// "It's still a land.": the restated types of an animated object.
+static STILL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(It's still an? [a-z]+|They're still [a-z]+s)\.$").unwrap());
+/// "It has flying.", "They have "…"", "Its power is …": the restated
+/// characteristics of a created token.
+static TOKEN_RESTATED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(It has|They have|Its power|Their power) ").unwrap());
+
+/// "They have "…"": only quoted abilities.
+static QUOTES_ONLY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^(It has|They have) "[^"]*"( and "[^"]*")?\.?"?$"#).unwrap());
+
+/// The one step of a sentence that adds card types, and its types modifier.
+fn added_types(sentence: &Node) -> Option<(usize, usize)> {
+    let Some(Node::Arr(steps)) = sentence.get("steps") else {
+        return None;
+    };
+    let found: Vec<(usize, usize)> = steps
+        .iter()
+        .enumerate()
+        .filter_map(|(j, step)| {
+            let Some(Node::Arr(modifiers)) = step.get("modifiers") else {
+                return None;
+            };
+            modifiers
+                .iter()
+                .position(|m| {
+                    m.str("modifier") == Some("types")
+                        && m.get("change")
+                            .and_then(|c| c.get("cardTypes"))
+                            .and_then(|c| c.str("operation"))
+                            == Some("add")
+                })
+                .map(|k| (j, k))
+        })
+        .collect();
+    match found.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
+}
+
+/// The one step of a sentence that creates a token.
+fn created_token(sentence: &Node) -> Option<usize> {
+    let Some(Node::Arr(steps)) = sentence.get("steps") else {
+        return None;
+    };
+    let found: Vec<usize> = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| step.str("effect") == Some("create-token") && step.has("token"))
+        .map(|(j, _)| j)
+        .collect();
+    match found.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
+}
+
+/// Roots the instruction and binding paths a reference names at `at`.
+fn reroot(value: &mut Value, at: &str) {
+    match value {
+        Value::Object(fields) => {
+            for (key, value) in fields.iter_mut() {
+                match value {
+                    Value::String(inner) if matches!(key.as_str(), "id" | "step") => {
+                        *inner = format!("{at}{inner}");
+                    }
+                    _ => reroot(value, at),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| reroot(item, at)),
+        _ => {}
+    }
+}
+
+/// A quoted ability a static grants.
+static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/abilities/\d+/ability$").unwrap());
+/// The kinds of an ability block.
+const ABILITY_KINDS: &[&str] = &[
+    "activated",
+    "additional-cost",
+    "chapter",
+    "keywords",
+    "loyalty",
+    "spell",
+    "static",
+    "triggered",
+];
 /// "You"/"your" in a relation field.
 const YOUR: &[(&str, &str)] = &[
     ("control", "you"),
@@ -428,6 +699,23 @@ const OTHER_PLAYERS: &[&str] = &[
     "owner",
     "that-player",
     "their",
+];
+/// CR 102.2, 102.3: a relation word naming the block controller's
+/// opponents or the other players, by the field that prints it.
+const DERIVED_PLAYERS: &[(&str, &str, &str)] = &[
+    ("control", "opponent", "opponents"),
+    ("control", "not-you", "other-players"),
+    ("owner", "an-opponent", "opponents"),
+    ("whose", "each-opponent", "opponents"),
+];
+/// Triggers whose event measures a quantity: damage dealt or life changed.
+const MEASURED_TRIGGERS: &[&str] = &[
+    "deals-damage",
+    "gains-life",
+    "is-dealt-damage",
+    "loses-life",
+    "pays-life",
+    "player-dealt-damage",
 ];
 /// Effects whose unprinted creator or recipient is the controller.
 const IMPLICIT_WHO: &[&str] = &["create-token", "move-zone", "put-counters"];
@@ -470,6 +758,18 @@ const NEW_OBJECT_MOVES: &[&str] = &[
 /// created token, milled, scried or surveilled cards, a keyword action's
 /// tokens.
 const INTRODUCING: &[&str] = &["create-token", "keyword-action", "mill", "scry", "surveil"];
+/// CR 400.7, 608.2c: instructions whose result is the objects they moved,
+/// made or looked at, which a later pronoun names.
+const PRODUCING: &[&str] = &[
+    "copy-card",
+    "create-token",
+    "draw",
+    "exile",
+    "look-at",
+    "mill",
+    "move-zone",
+    "scan-library",
+];
 const LEAVE_TRIGGERS: &[&str] = &[
     "dies",
     "enters-or-dies",
@@ -491,28 +791,106 @@ enum You {
 enum Named {
     Source,
     Target(usize),
-    /// Named by the trigger event.
+    /// Named in the trigger condition but not its subject.
     Event,
+    /// The trigger's subject (CR 603.2): the source or what it is attached
+    /// to (an alias, meant only when nothing else is named), or a described
+    /// object.
+    EventObject {
+        alias: bool,
+    },
     Selection,
+    /// The objects an instruction moved, made or looked at (CR 400.7), and
+    /// what it named.
+    Produced {
+        moved: Vec<(Named, String)>,
+        onto_battlefield: bool,
+    },
     Player,
+    Attached,
 }
 
 struct Walker<'a> {
     kind: &'a str,
+    /// The trigger's discriminant, the role of its event object.
+    trigger: Option<&'a str>,
+    /// The trigger matches one or more objects at once.
+    grouped: bool,
+    /// The players "that player" may name: the trigger's, then each target
+    /// player.
+    players: Vec<Value>,
+    /// An instruction evaluated a player selection.
+    evaluated_players: bool,
+    /// The face's entry choices other blocks make.
+    linked: &'a [Choice],
+    /// The choices this block's instructions made so far.
+    choices: Vec<Choice>,
     permanent: bool,
+    /// The block's X is announced with it.
+    x_announced: bool,
+    /// The sentence binding that defines X ("where X is ..."), in scope.
+    bound_x: Option<String>,
+    /// A keyword cost's payer other than a controller.
+    payer: Option<Value>,
     /// The source moves to another zone outside its trigger.
     moved: bool,
     /// The trigger is the source leaving the battlefield.
     left: bool,
     named: Vec<(Named, String)>,
+    /// The class of the event's object a trigger describes without a
+    /// reference ("whenever you cast a spell").
+    event_class: Option<String>,
+    /// The selections the block's sacrifices choose (CR 701.21a).
+    sacrificed: Vec<String>,
+    /// The instructions of delayed triggers whose events have objects.
+    delayed_events: Vec<String>,
+    /// The trigger names the creature blocking the source.
+    blocked_by: bool,
+    /// The card types each described object's printed description names.
+    described: Vec<(String, Vec<String>)>,
     moved_before: bool,
     /// An instruction introduced an object no reference names.
     introduced: bool,
     /// A cost moved the source.
     source_moved: bool,
     mentioned: bool,
+    /// The trigger's subject is the source itself (CR 603.2).
+    source_event: bool,
+    /// Instructions whose objects a later selection was drawn from.
+    refined: Vec<String>,
+    /// Zone owners printed "their", named by their instruction's subject.
+    their: Vec<String>,
+    /// The printed subjects of the steps that group the instructions being
+    /// walked, innermost last.
+    subjects: Vec<(String, Node)>,
+    /// Target slots whose description names permanents (CR 109.2).
+    permanent_targets: Vec<usize>,
+    /// The object of a "kicked" condition.
+    kicked: Option<String>,
+    /// The accounted references of quoted abilities the block grants.
+    granted: Vec<(String, Value)>,
     slots: Vec<String>,
     out: Vec<(String, Value)>,
+}
+
+/// The card types an object's printed description names, when it names
+/// them as one plain list.
+fn described_types(node: &Node) -> Option<Vec<String>> {
+    let description = match node.get("filter") {
+        Some(filter) => filter,
+        None if node.has("cls") && !node.has("ref") => node,
+        None => return None,
+    };
+    let Some(Node::Arr(types)) = description.get("types") else {
+        return None;
+    };
+    types
+        .iter()
+        .map(|t| match t {
+            Node::Str(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn moves_source(node: &Node, skip_trigger: bool) -> bool {
@@ -584,26 +962,110 @@ fn decisions_linked(node: &Node) -> bool {
     }
 }
 
+/// CR 603.2: the one player of the triggering event a later "that player"
+/// names, by the trigger's kernel role (CR 500.1: a step's player is the
+/// active player; CR 601.2, 602.2: the caster or activator) or else its
+/// discriminant.
+fn event_player(trigger: &Node) -> Option<Value> {
+    let kind = trigger.str("trigger")?;
+    let named = match trigger.get("who") {
+        Some(who @ Node::Obj(fields)) => {
+            fields.len() == 1 && matches!(who.str("player"), Some("a-player" | "an-opponent"))
+        }
+        _ => false,
+    };
+    let damaged =
+        kind == "deals-damage" && trigger.str("to") == Some("any") && !trigger.has("recipients");
+    let each_turn =
+        kind == "phase" && matches!(trigger.str("whose"), Some("each-player" | "each-opponent"));
+    if !(named && matches!(kind, "cast" | "draws")) && !damaged && !each_turn {
+        return None;
+    }
+    let role = match kind {
+        "phase" => "active-player",
+        "cast" => "caster",
+        other => other,
+    };
+    Some(json!({"ref": "event-player", "role": role}))
+}
+
+/// Whether a cost's mana symbols include X.
+fn x_symbol(node: &Node) -> bool {
+    match node.get("symbols") {
+        Some(Node::Arr(symbols)) => symbols
+            .iter()
+            .any(|s| matches!(s, Node::Str(x) if x == "X")),
+        Some(Node::Str(symbols)) => symbols.contains('X'),
+        _ => false,
+    }
+}
+
 fn controller(you: You) -> Proof<Value> {
     match you {
         You::Role(role) => Ok(json!({"ref": "controller", "role": role})),
-        You::Prospective => Err(Decline),
+        You::Prospective => Err(no("player:prospective")),
     }
 }
 
 /// The block's reference account, sorted by path.
-fn refs(ability: &Node, permanent: bool) -> Proof<Vec<Value>> {
+fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Proof<Vec<Value>> {
     let kind = ability.str("kind").unwrap_or_default();
     let role = match kind {
         "spell" => "spell-controller",
+        // CR 108.4a, 109.5: a permission to play the card itself works
+        // from a zone where it has no controller; "you" is its owner.
+        "static"
+            if ability.get("effect").is_some_and(|e| {
+                e.str("static") == Some("play-permission")
+                    && e.get("permission")
+                        .and_then(|p| p.get("what"))
+                        .is_some_and(Node::is_this)
+            }) =>
+        {
+            "card-owner"
+        }
         "static" => "static-controller",
+        // CR 601.2b, 601.2f-h: the player casting the spell announces and
+        // pays its additional costs.
+        "additional-cost" => "prospective-caster",
         "activated" | "triggered" | "chapter" | "loyalty" | "keywords" => "ability-controller",
-        _ => return Err(Decline),
+        _ => return Err(no("block:kind")),
     };
     let trigger = ability.get("trigger");
+    // CR 107.3a, 601.2b, 602.2b: X in a spell's mana cost or an activated
+    // ability's cost is announced as the spell or ability is put on the stack.
+    // CR 107.3m: an entering permanent's replacement effect or
+    // enters-the-battlefield trigger that refers to X uses the X of the spell
+    // that became it.
+    let entering = match kind {
+        "static" => ability
+            .get("effect")
+            .and_then(|e| e.str("static"))
+            .is_some_and(|s| ENTRY_STATICS.contains(&s)),
+        "triggered" => trigger.is_some_and(|t| {
+            t.str("trigger") == Some("enters") && t.get("what").is_some_and(Node::is_this)
+        }),
+        _ => false,
+    };
+    let x_announced = match kind {
+        "spell" => x_cost,
+        "activated" => {
+            matches!(ability.get("costs"), Some(Node::Arr(costs)) if costs.iter().any(x_symbol))
+        }
+        _ => permanent && x_cost && entering,
+    };
     let mut walker = Walker {
         kind,
+        trigger: trigger.and_then(|t| t.str("trigger")),
+        grouped: trigger.is_some_and(|t| t.has("grouping")),
+        players: trigger.and_then(event_player).into_iter().collect(),
+        linked,
+        choices: vec![],
+        evaluated_players: false,
         permanent,
+        x_announced,
+        bound_x: None,
+        payer: None,
         moved: moves_source(ability, true),
         left: trigger.is_some_and(|t| {
             t.str("trigger")
@@ -611,25 +1073,42 @@ fn refs(ability: &Node, permanent: bool) -> Proof<Vec<Value>> {
                 && t.get("what").is_some_and(Node::is_this)
         }),
         named: vec![],
+        event_class: None,
+        delayed_events: vec![],
+        sacrificed: vec![],
+        blocked_by: trigger.is_some_and(|t| t.has("by")),
+        described: vec![],
         moved_before: false,
         introduced: false,
         source_moved: false,
         mentioned: false,
+        source_event: false,
+        refined: vec![],
+        their: vec![],
+        subjects: vec![],
+        permanent_targets: vec![],
+        kicked: None,
+        granted: vec![],
         slots: vec![],
         out: vec![],
     };
     if !decisions_linked(ability) {
-        return Err(Decline);
+        return Err(no("decision:unlinked"));
     }
     walker.walk(ability, "", None, You::Role(role))?;
+    for path in std::mem::take(&mut walker.their) {
+        let subject = their(ability, &path, &walker.out)?;
+        walker.push(path, subject);
+    }
     // CR 113.10: a granted ability's references belong to its own scope.
     if walker
         .out
         .iter()
         .any(|(path, _)| path.contains("/abilities/"))
     {
-        return Err(Decline);
+        return Err(no("scope:granted-ability"));
     }
+    walker.out.append(&mut walker.granted);
     let mut out = walker.out;
     out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out
@@ -641,9 +1120,106 @@ fn refs(ability: &Node, permanent: bool) -> Proof<Vec<Value>> {
         .collect())
 }
 
+/// The node at JSON pointer `path` below `node`.
+fn node_at<'n>(node: &'n Node, path: &str) -> Option<&'n Node> {
+    path.split('/').skip(1).try_fold(node, |n, key| match n {
+        Node::Arr(items) => items.get(key.parse::<usize>().ok()?),
+        _ => n.get(key),
+    })
+}
+
+/// CR 109.5: a zone owner printed "their" names the one third-person
+/// player its instruction's subject names: the step's printed `who`, or, in
+/// a sentence binding, the one `who` every step of the sentence prints. An
+/// unprinted subject ("its owner's library" prints the same word), "you"
+/// (whose zones are "your"), a subject of several players (each owns their
+/// own zone) and one chosen or evaluated as it resolves are not accounted.
+fn their(ability: &Node, path: &str, out: &[(String, Value)]) -> Proof<Value> {
+    static BINDING: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^/effects/(\d+)/bindings/").unwrap());
+    let steps: Vec<String> = match step_of(path) {
+        Some(step) => vec![step.to_owned()],
+        None => {
+            let sentence = BINDING
+                .captures(path)
+                .and_then(|m| m[1].parse::<usize>().ok())
+                .ok_or_else(|| no("relation:owner=their"))?;
+            match node_at(ability, &format!("/effects/{sentence}/steps")) {
+                Some(Node::Arr(steps)) => (0..steps.len())
+                    .map(|i| format!("/effects/{sentence}/steps/{i}"))
+                    .collect(),
+                _ => vec![],
+            }
+        }
+    };
+    // A counted player selection may name several players.
+    let singular = |who: &Node| !who.has("count");
+    let named = steps
+        .iter()
+        .map(|step| {
+            let who = node_at(ability, step)?.get("who")?;
+            singular(who).then_some(())?;
+            let subject = format!("{step}/who");
+            let entry = out.iter().find(|(p, _)| *p == subject).map(|(_, v)| v)?;
+            // "Its controller searches their library": the one player the
+            // instruction evaluated.
+            if entry == &json!({"evaluated": "selection"}) {
+                matches!(who.str("player"), Some("controller" | "owner")).then_some(())?;
+                return Some(
+                    json!({"ref": {"ref": "step-result", "step": subject, "role": "selection"}}),
+                );
+            }
+            Some(entry.clone())
+        })
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default();
+    match named.as_slice() {
+        [first, rest @ ..]
+            if rest.iter().all(|v| v == first)
+                && (first.get("derived").is_some()
+                    || first
+                        .get("ref")
+                        .is_some_and(|r| r.get("ref") != Some(&json!("controller")))) =>
+        {
+            Ok(first.clone())
+        }
+        _ => Err(no("relation:owner=their")),
+    }
+}
+
+/// Whether `path` lies in an instruction after the step at `step`: a later
+/// sentence, or a later step of its sentence.
+fn after(step: &str, path: &str) -> bool {
+    static SENTENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/effects/(\d+)").unwrap());
+    let sentence = |p: &str| {
+        SENTENCE
+            .captures(p)
+            .and_then(|m| m[1].parse::<usize>().ok())
+    };
+    // Step indices from the sentence down: a later step, a member of a
+    // later step, or the step itself; not a step before it or the group
+    // that contains it.
+    let indices = |p: &str| -> Vec<usize> {
+        p.split('/')
+            .skip(2)
+            .filter_map(|key| key.parse().ok())
+            .collect()
+    };
+    match (sentence(step), sentence(path), step_of(path)) {
+        (Some(s), Some(p), _) if p != s => p > s,
+        (Some(_), Some(_), Some(at)) => {
+            // A containing group's indices are a prefix, so they sort first.
+            indices(at) >= indices(step)
+        }
+        _ => false,
+    }
+}
+
+/// The instruction at `path`: a sentence's step, or a member step of a
+/// step that groups instructions.
 fn step_of(path: &str) -> Option<&str> {
     static STEP: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^/effects/\d+/steps/\d+").unwrap());
+        LazyLock::new(|| Regex::new(r"^/effects/\d+/steps/\d+(/steps/\d+)*").unwrap());
     STEP.find(path).map(|m| m.as_str())
 }
 
@@ -652,9 +1228,88 @@ impl Walker<'_> {
         self.out.push((path, entry));
     }
 
+    /// "Its controller may search their library, put that card onto the
+    /// battlefield, then shuffle": a member instruction's player printed as
+    /// its group's subject is that subject's player, accounted as the
+    /// group's `who` was.
+    fn repeats_subject(&mut self, node: &Node, path: &str, field: Option<&str>) -> bool {
+        let Some((subject, who)) = self.subjects.last() else {
+            return false;
+        };
+        let Some(group) = subject.strip_suffix("/who") else {
+            return false;
+        };
+        if !matches!(field, Some("who" | "owner"))
+            || node != who
+            || !path.starts_with(&format!("{group}/steps/"))
+        {
+            return false;
+        }
+        let copies: Vec<(String, Value)> = self
+            .out
+            .iter()
+            .filter_map(|(at, entry)| {
+                let rest = at.strip_prefix(subject.as_str())?;
+                (rest.is_empty() || rest.starts_with('/'))
+                    .then(|| (format!("{path}{rest}"), entry.clone()))
+            })
+            .collect();
+        if copies.is_empty() {
+            return false;
+        }
+        self.out.extend(copies);
+        true
+    }
+
+    /// The references of a quoted ability at `path`, granted by the static
+    /// at its parent: its controller, targets, relations, bound values and
+    /// selections are scoped to the ability; "this" is the object the grant
+    /// gives it to, scoped to the grant; evaluated selections, event objects
+    /// and instruction results need no scope.
+    fn quoted(&mut self, ability: &Node, path: &str) -> Proof<()> {
+        let grant = path.strip_suffix("/ability").unwrap_or(path);
+        for mut entry in refs(ability, true, false, &[])? {
+            let inner = entry["path"].as_str().unwrap_or_default().to_owned();
+            entry.as_object_mut().map(|e| e.remove("path"));
+            // The ability's own paths, in its references and scopes, are
+            // paths of the granting block.
+            for part in ["ref", "derived"] {
+                if let Some(value) = entry.get_mut(part) {
+                    reroot(value, path);
+                }
+            }
+            if let Some(at) = entry["scope"].as_str() {
+                entry["scope"] = json!(format!("{path}{at}"));
+                self.granted.push((format!("{path}{inner}"), entry));
+                continue;
+            }
+            let scope = match entry["ref"]["ref"].as_str() {
+                Some("source") => Some(grant),
+                Some("controller" | "target" | "bound-var") => Some(path),
+                Some("step-result")
+                    if matches!(
+                        entry["ref"]["role"].as_str(),
+                        Some("selection" | "remainder")
+                    ) =>
+                {
+                    Some(path)
+                }
+                // CR 702.21a: ward's payer is of the ward trigger's event.
+                Some("event-player") if entry["ref"]["role"] == "becomes-target" => Some(path),
+                _ if entry.get("derived").is_some() => Some(path),
+                _ => None,
+            };
+            if let Some(scope) = scope {
+                entry["scope"] = json!(scope);
+            }
+            self.granted.push((format!("{path}{inner}"), entry));
+        }
+        Ok(())
+    }
+
     fn target(&mut self, node: &Node) -> Proof<usize> {
         let Some(id) = node.str("selectionId").filter(|id| !id.is_empty()) else {
-            return Err(Decline);
+            return Err(no("target:no-selection"));
         };
         Ok(match self.slots.iter().position(|s| s == id) {
             Some(slot) => slot,
@@ -667,6 +1322,41 @@ impl Walker<'_> {
 
     fn walk(&mut self, node: &Node, path: &str, field: Option<&str>, you: You) -> Proof<()> {
         match node {
+            Node::Obj(_) if self.repeats_subject(node, path, field) => Ok(()),
+            Node::Obj(fields) if node.has("effect") && node.has("steps") && node.has("who") => {
+                let who = node.get("who").cloned().unwrap_or(Node::Null);
+                self.subjects.push((format!("{path}/who"), who));
+                let walked = self.object(node, fields, path, field, you);
+                self.subjects.pop();
+                walked
+            }
+            // CR 603.7, 603.12: a delayed or reflexive trigger is an ability
+            // of its own; the targets it chooses, its relations and bound
+            // values take its scope, which the account does not model. The
+            // enclosing ability's objects it names keep theirs.
+            Node::Obj(fields)
+                if matches!(
+                    node.str("effect"),
+                    Some("create-delayed-trigger" | "create-reflexive-trigger")
+                ) =>
+            {
+                let (before, slots) = (self.out.len(), self.slots.len());
+                if node.get("trigger").is_some_and(|t| t.has("what")) {
+                    self.delayed_events.push(format!("{path}/effects/"));
+                }
+                self.object(node, fields, path, field, you)?;
+                let inner = format!("{path}/");
+                if self.slots.len() > slots
+                    || self.out[before..].iter().any(|(at, entry)| {
+                        at.starts_with(&inner)
+                            && (entry.get("derived").is_some()
+                                || entry["ref"]["ref"] == "bound-var")
+                    })
+                {
+                    return Err(no("scope:nested-ability"));
+                }
+                Ok(())
+            }
             Node::Obj(fields) => self.object(node, fields, path, field, you),
             Node::Arr(items) => {
                 for (i, item) in items.iter().enumerate() {
@@ -679,11 +1369,28 @@ impl Walker<'_> {
                 if YOUR.contains(&(field, word.as_str())) {
                     let you = controller(you)?;
                     self.push(path.to_owned(), json!({"ref": you}));
-                } else if field == "owner" && word == "its-owner" && path.ends_with("/to/owner") {
+                } else if field == "owner"
+                    && word == "its-owner"
+                    && (path.ends_with("/to/owner") || path.ends_with("/library/owner"))
+                {
                     // The library or hand of the moved object's owner.
+                } else if matches!(field, "to" | "controller") && word == "owner" {
+                    // The moved object's owner, accounted with its step.
+                } else if let Some(relation) = DERIVED_PLAYERS
+                    .iter()
+                    .find(|(f, w, _)| *f == field && *w == word)
+                    .map(|(_, _, relation)| relation)
+                {
+                    let of = controller(you)?;
+                    self.push(
+                        path.to_owned(),
+                        json!({"derived": {"relation": relation, "of": of}}),
+                    );
+                } else if field == "owner" && word == "their" {
+                    self.their.push(path.to_owned());
                 } else if RELATION_FIELDS.contains(&field) && OTHER_PLAYERS.contains(&word.as_str())
                 {
-                    return Err(Decline);
+                    return Err(Decline(format!("relation:{field}={word}")));
                 }
                 Ok(())
             }
@@ -700,8 +1407,74 @@ impl Walker<'_> {
         field: Option<&str>,
         mut you: You,
     ) -> Proof<()> {
-        if !path.is_empty() && node.str("kind").is_some() {
-            return Err(Decline);
+        if node.str("condition") == Some("kicked") {
+            self.kicked = Some(format!("{path}/what"));
+        }
+        if let Some(types) = described_types(node) {
+            self.described.push((path.to_owned(), types));
+        }
+        if (node.str("cost") == Some("sacrifice") || node.str("effect") == Some("sacrifice"))
+            && node
+                .get("what")
+                .and_then(|w| w.str("ref"))
+                .is_some_and(|r| EVALUATED_OBJECTS.contains(&r))
+        {
+            self.sacrificed.push(format!("{path}/what"));
+        }
+        // CR 113.10: an ability a static grants in quotes is accounted as
+        // its own block, scoped to it.
+        if field == Some("ability") && QUOTED.is_match(path) && node.str("kind").is_some() {
+            return self.quoted(node, path);
+        }
+        // CR 113.10: a nested ability has its own scope; a prevention's
+        // `kind` is the damage it prevents (CR 615.1), not an ability.
+        if !path.is_empty() && node.str("kind").is_some_and(|k| ABILITY_KINDS.contains(&k)) {
+            return Err(no("scope:nested-ability"));
+        }
+        if let Some(category) = choice_category(node) {
+            self.choices.push(Choice {
+                block: 0,
+                step: path.to_owned(),
+                category: category.to_owned(),
+            });
+        }
+        // CR 607.2d: "the chosen" value is the one choice of its kind this
+        // block made, else the one its entry ability made.
+        if matches!(node.str("choice"), Some("chosen-type" | "chosen-value"))
+            && fields
+                .iter()
+                .all(|(k, _)| matches!(k.as_str(), "choice" | "category" | "which"))
+            && node.str("which").is_none_or(|w| w == "chosen")
+        {
+            let own: Vec<_> = self
+                .choices
+                .iter()
+                .filter(|c| names_choice(node, &c.category))
+                .collect();
+            let entry = match own.as_slice() {
+                [choice] => {
+                    json!({"ref": {"ref": "step-result", "role": "choice", "step": choice.step}})
+                }
+                [] => match self
+                    .linked
+                    .iter()
+                    .filter(|c| names_choice(node, &c.category))
+                    .collect::<Vec<_>>()
+                    .as_slice()
+                {
+                    [choice] => json!({"ref": {
+                        "ref": "linked-result",
+                        "block": choice.block,
+                        "step": choice.step,
+                        "role": "choice",
+                    }}),
+                    [] => return Err(no("choice:unmade")),
+                    _ => return Err(no("choice:ambiguous")),
+                },
+                _ => return Err(no("choice:ambiguous")),
+            };
+            self.push(path.to_owned(), entry);
+            return Ok(());
         }
         if node
             .str("static")
@@ -709,39 +1482,101 @@ impl Walker<'_> {
         {
             you = You::Prospective;
         }
-        if node.has("bindings")
-            || node.has("variableDefinitions")
-            || node.str("amount") == Some("x")
+        // CR 109.5, 614.12: the permanents a static's entry replacement
+        // applies to are filtered from its controller's view; only what
+        // happens as one enters is its entering controller's.
+        let applies_to = you;
+        if node
+            .str("static")
+            .is_some_and(|s| ENTRY_STATICS.contains(&s))
         {
-            return Err(Decline);
+            you = You::Role("entering-controller");
         }
-        match node.get("symbols") {
-            Some(Node::Arr(symbols))
-                if symbols
-                    .iter()
-                    .any(|s| matches!(s, Node::Str(x) if x == "X")) =>
-            {
-                return Err(Decline);
+        if node.has("variableDefinitions") {
+            return Err(no("binding:variables"));
+        }
+        let scope = (self.bound_x.clone(), self.payer.clone());
+        if let Some(bindings) = node.get("bindings") {
+            // CR 107.3: "where X is ..." defines X for its own sentence.
+            let Node::Arr(bindings) = bindings else {
+                return Err(no("binding:shape"));
+            };
+            match bindings.as_slice() {
+                [binding] if binding.str("variable") == Some("x") && self.bound_x.is_none() => {
+                    self.bound_x = Some(format!("{path}/bindings/0"));
+                }
+                _ => return Err(no("binding:shape")),
             }
-            Some(Node::Str(symbols)) if symbols.contains('X') => return Err(Decline),
-            _ => {}
+        }
+        // CR 603.2, 608.2c: "that much" in the ability's first instruction
+        // is the quantity the triggering event measured; after another
+        // instruction it may count that instruction's result ("discards
+        // their hand, then draws that many cards").
+        if node.str("amount") == Some("that-much") {
+            static FIRST: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"^/effects/0/steps/0(/steps/0)*$").unwrap());
+            if self.kind != "triggered"
+                || self.grouped
+                || !self.trigger.is_some_and(|t| MEASURED_TRIGGERS.contains(&t))
+                || !step_of(path).is_some_and(|step| FIRST.is_match(step))
+            {
+                return Err(no("amount:that-much"));
+            }
+            self.push(
+                path.to_owned(),
+                json!({"ref": {"ref": "step-result", "step": "/trigger", "role": "quantity"}}),
+            );
+        }
+        if node.str("amount") == Some("x") {
+            let entry = match (&self.bound_x, self.x_announced) {
+                (Some(id), false) => json!({"ref": "bound-var", "id": id}),
+                (None, true) => json!({"ref": "announced-x"}),
+                _ => return Err(no("binding:x-unannounced")),
+            };
+            self.push(path.to_owned(), json!({"ref": entry}));
+        }
+        if x_symbol(node) {
+            let Some(Node::Arr(symbols)) = node.get("symbols") else {
+                return Err(no("binding:x-symbol"));
+            };
+            // CR 107.3a, 107.3m: an activation cost's X is announced with
+            // it; another {X} is the value its sentence's "where X is"
+            // defines.
+            let entry = match (
+                &self.bound_x,
+                self.kind == "activated" && field == Some("costs"),
+            ) {
+                (None, true) => json!({"ref": "announced-x"}),
+                (Some(id), false) => json!({"ref": "bound-var", "id": id}),
+                _ => return Err(no("binding:x-symbol")),
+            };
+            for (i, symbol) in symbols.iter().enumerate() {
+                if matches!(symbol, Node::Str(x) if x == "X") {
+                    self.push(format!("{path}/symbols/{i}"), json!({ "ref": entry }));
+                }
+            }
         }
         if field == Some("keywords")
             && let Some(keyword) = node.str("keyword")
         {
             let activated = ACTIVATED_OR_TRIGGERED_KEYWORDS.contains(&keyword);
-            if !activated
-                && (node.has("cost")
-                    || node.has("costModifications")
-                    || node.has("additionalCosts"))
-            {
-                return Err(Decline);
+            let paid = KEYWORD_PAYERS.iter().find(|(k, _)| *k == keyword);
+            if node.has("costModifications") || node.has("additionalCosts") {
+                return Err(no("keyword:cost-modification"));
             }
-            you = You::Role(if activated {
-                "ability-controller"
-            } else {
-                "static-controller"
-            });
+            if !activated && paid.is_none() && node.has("cost") {
+                return Err(no("keyword:static-cost"));
+            }
+            you = match paid {
+                // CR 702.21a: the player whose spell or ability targets it.
+                Some((_, "becomes-target")) => {
+                    self.payer = Some(json!({"ref": "event-player", "role": "becomes-target"}));
+                    You::Prospective
+                }
+                Some((_, role)) => You::Role(role),
+                None if activated => You::Role("ability-controller"),
+                None => You::Role("static-controller"),
+            };
         }
         // CR 400.7: a moved object is a new object; a source a cost moved
         // is known only by its last known information (CR 608.2h).
@@ -750,30 +1585,52 @@ impl Walker<'_> {
         {
             self.source_moved = true;
         }
-        if node
-            .str("effect")
-            .is_some_and(|e| NEW_OBJECT_MOVES.contains(&e))
-        {
-            self.moved_before = true;
-        }
         let in_trigger = path.starts_with("/trigger");
         let reference = node.str("ref");
+        // CR 603.2: "whenever you cast a Spirit spell" describes the event's
+        // object without a reference.
+        // "They gain haste": a recipient pronoun is "them".
+        if let [(key, Node::Str(word))] = fields
+            && key == "recipient"
+            && word == "they"
+        {
+            let named = self.antecedent(path, false, false, false, None, &[])?;
+            self.push(path.to_owned(), json!({ "ref": named }));
+            return Ok(());
+        }
+        if path == "/trigger/what" && reference.is_none() {
+            self.event_class = node.str("cls").map(str::to_owned);
+        }
+        // CR 109.2, 603.2: a pronoun for the source names no other object.
+        let mut names_source = false;
         if let Some(r) = reference {
             match r {
                 "this" | "self" => {
-                    let named = if in_trigger {
-                        Named::Event
+                    self.source_event |= path == "/trigger/what";
+                    // CR 603.2, 603.6c: the event names the source; the
+                    // source a trigger mentions otherwise is still the source.
+                    let named = if path == "/trigger/what" {
+                        Named::EventObject { alias: true }
                     } else {
                         Named::Source
                     };
                     self.named.push((named, path.to_owned()));
                     if self.left && !in_trigger {
-                        return Err(Decline);
+                        return Err(no("source:left"));
                     }
                     self.push(path.to_owned(), json!({"ref": {"ref": "source"}}));
                 }
-                "target" => {
+                // CR 115.4: "any target" is a target.
+                "target" | "any-target" => {
                     let slot = self.target(node)?;
+                    // CR 109.2: a description without "card" or a zone
+                    // names a permanent on the battlefield.
+                    if node.get("filter").is_some_and(|f| {
+                        matches!(f.str("cls"), None | Some("permanent")) && !f.has("zone")
+                    }) && !self.permanent_targets.contains(&slot)
+                    {
+                        self.permanent_targets.push(slot);
+                    }
                     self.push(
                         path.to_owned(),
                         json!({"ref": {"ref": "target", "slot": slot}}),
@@ -785,19 +1642,116 @@ impl Walker<'_> {
                     };
                     self.named.push((named, path.to_owned()));
                 }
+                // CR 301.5f, 303.4m: what the source is attached to.
+                "enchanted" | "equipped" | "fortified" => {
+                    if self.moved || self.left || self.source_moved {
+                        return Err(no("attached:source-moved"));
+                    }
+                    self.push(path.to_owned(), json!({"ref": {"ref": "attached-to"}}));
+                    let named = if path == "/trigger/what" {
+                        Named::EventObject { alias: true }
+                    } else if in_trigger {
+                        Named::Event
+                    } else {
+                        Named::Attached
+                    };
+                    self.named.push((named, path.to_owned()));
+                }
                 r if EVALUATED_OBJECTS.contains(&r) => {
                     self.push(path.to_owned(), json!({"evaluated": "selection"}));
-                    self.named.push((Named::Selection, path.to_owned()));
+                    // CR 509.1h: the creature a "becomes blocked by"
+                    // trigger names is its event's object, the blocker.
+                    let named = if path == "/trigger/what"
+                        || (path == "/trigger/by" && self.trigger == Some("becomes-blocked"))
+                    {
+                        Named::EventObject { alias: false }
+                    } else if in_trigger {
+                        Named::Event
+                    } else {
+                        Named::Selection
+                    };
+                    self.named.push((named, path.to_owned()));
                 }
-                "it" | "that"
+                // CR 702.33d: "if it was kicked" asks of the source, the
+                // permanent the kicked spell became.
+                "it" if self.source_event
+                    && fields.len() == 1
+                    && self.kicked.as_deref() == Some(path) =>
+                {
+                    self.push(path.to_owned(), json!({"ref": {"ref": "source"}}));
+                    names_source = true;
+                }
+                "it" | "that" | "them"
+                    if fields.iter().all(|(k, v)| {
+                        matches!(k.as_str(), "ref" | "noun" | "filter")
+                            || (k == "plural" && r == "that" && *v == Node::Bool(true))
+                    }) =>
+                {
+                    let card = node.get("filter").and_then(|f| f.str("cls")) == Some("card");
+                    let types = described_types(node).unwrap_or_default();
+                    let cls = node.get("filter").and_then(|f| f.str("cls"));
+                    // "Those cards" is "them" with a noun.
+                    let one = r != "them" && !node.has("plural");
+                    let named = self.antecedent(path, r == "it", card, one, cls, &types)?;
+                    // CR 608.2c: "reveal a card from among them" ("put one
+                    // of them") selects one of the instruction's objects.
+                    if (path.ends_with("/fromAmong") || path.ends_with("/pool"))
+                        && named["role"] == "objects"
+                        && let Some(step) = named["step"].as_str()
+                    {
+                        self.refined.push(step.to_owned());
+                    }
+                    names_source = named == json!({"ref": "source"})
+                        || (self.source_event && named["ref"] == "event-object");
+                    self.push(path.to_owned(), json!({"ref": named}));
+                }
+                // CR 608.2c: "the rest" are the objects of the one group a
+                // selection was drawn from that the selection left, as the
+                // remainder of the instruction that moves them.
+                "rest"
                     if fields
                         .iter()
                         .all(|(k, _)| matches!(k.as_str(), "ref" | "noun" | "filter")) =>
                 {
-                    let named = self.antecedent(path)?;
-                    self.push(path.to_owned(), json!({"ref": named}));
+                    let [_] = self.refined.as_slice() else {
+                        return Err(no("rest:group"));
+                    };
+                    let step = step_of(path).ok_or_else(|| no("rest:step"))?;
+                    self.push(
+                        path.to_owned(),
+                        json!({"ref": {"ref": "step-result", "step": step, "role": "remainder"}}),
+                    );
                 }
-                _ => return Err(Decline),
+                // CR 701.21a: "the sacrificed creature" is the one object
+                // the block's sacrifice selected.
+                "related"
+                    if node.str("number") == Some("singular")
+                        && node.get("relation").is_some_and(|relation| {
+                            relation.str("relation") == Some("event-result")
+                                && relation.str("event") == Some("sacrifice")
+                                && relation.str("scope") == Some("contextual")
+                                && matches!(relation, Node::Obj(f) if f.len() == 3)
+                        })
+                        && fields.iter().all(|(k, _)| {
+                            matches!(k.as_str(), "ref" | "number" | "filter" | "relation")
+                        }) =>
+                {
+                    let [step] = self.sacrificed.as_slice() else {
+                        return Err(no("related:sacrificed"));
+                    };
+                    if !step.starts_with("/costs/")
+                        && !step_of(step).is_some_and(|s| {
+                            s != step_of(path).unwrap_or_default() && after(s, path)
+                        })
+                    {
+                        return Err(no("related:sacrificed"));
+                    }
+                    self.push(
+                        path.to_owned(),
+                        json!({"ref": {"ref": "step-result", "step": step, "role": "selection"}}),
+                    );
+                }
+                r => return Err(Decline(format!("ref:{r}"))),
             }
         } else if let Some(player) = node.str("player") {
             match player {
@@ -812,11 +1766,41 @@ impl Walker<'_> {
                         json!({"ref": {"ref": "target", "slot": slot}}),
                     );
                     self.named.push((Named::Player, path.to_owned()));
+                    let candidate = json!({"ref": "target", "slot": slot});
+                    if !self.players.contains(&candidate) {
+                        self.players.push(candidate);
+                    }
                 }
                 p if EVALUATED_PLAYERS.contains(&p) => {
                     self.push(path.to_owned(), json!({"evaluated": "selection"}));
+                    if !path.starts_with("/trigger") {
+                        self.evaluated_players = true;
+                    }
                 }
-                _ => return Err(Decline),
+                // CR 603.2: "that player" is the trigger's player, or the one
+                // target player the block named.
+                "that-player" | "they" if fields.len() == 1 => {
+                    let player = self.that_player()?;
+                    self.push(path.to_owned(), json!({"ref": player}));
+                }
+                // CR 506.2, 508.1b: the defending player is the player the
+                // attacking creature attacks: the attacker of an attack or
+                // block trigger's event, or a static's source.
+                "defending-player" if fields.len() == 1 => {
+                    let of = match (self.kind, self.trigger) {
+                        (
+                            "triggered",
+                            Some(t @ ("attacks" | "attacks-and-isnt-blocked" | "becomes-blocked")),
+                        ) if !self.grouped => json!({"ref": "event-object", "role": t}),
+                        ("static", _) => json!({"ref": "source"}),
+                        _ => return Err(no("player:defending-player")),
+                    };
+                    self.push(
+                        path.to_owned(),
+                        json!({"derived": {"relation": "defending", "of": of}}),
+                    );
+                }
+                p => return Err(Decline(format!("player:{p}"))),
             }
         } else if let (Some(to), Some("to")) = (node.str("to"), field) {
             match to {
@@ -828,34 +1812,67 @@ impl Walker<'_> {
                     );
                 }
                 "object" | "player" | "each" => {}
-                _ => return Err(Decline),
+                to => return Err(Decline(format!("to:{to}"))),
             }
         }
-        // A cost in a condition is paid by the condition's player
-        // ("unless any player pays {2}"), chosen as it resolves.
-        if field == Some("condition")
-            && node.has("cost")
-            && node
-                .get("who")
-                .is_some_and(|who| !matches!(who, Node::Obj(f) if f.len() == 1 && who.str("player") == Some("you")))
-        {
-            return Err(Decline);
+        // CR 118.12a: a cost in a condition is paid by the condition's
+        // player: "that player" pays as the named player, "its controller"
+        // as the controller the condition evaluates; a player chosen as it
+        // resolves ("unless any player pays {2}") is not accounted.
+        if field == Some("condition") && node.has("cost") {
+            match node.get("who") {
+                Some(who @ Node::Obj(f)) if f.len() == 1 && who.str("player") == Some("you") => {}
+                Some(who @ Node::Obj(f))
+                    if f.len() == 1
+                        && matches!(who.str("player"), Some("that-player" | "they")) =>
+                {
+                    self.payer = Some(self.that_player()?);
+                }
+                // "Unless its controller pays": the controller the
+                // condition evaluates is the payer.
+                Some(who @ Node::Obj(f))
+                    if f.len() == 2 && who.str("player") == Some("controller") && who.has("of") =>
+                {
+                    self.payer = Some(json!({
+                        "ref": "step-result", "step": format!("{path}/who"), "role": "selection"
+                    }));
+                }
+                _ => return Err(no("payer:condition")),
+            }
         }
         if let Some(cost) = node.str("cost") {
             if INTRINSIC_PAYMENTS.contains(&cost) {
-                return Err(Decline);
+                return Err(no("payment:intrinsic"));
             }
-            let payer = controller(you)?;
+            let payer = match &self.payer {
+                Some(payer) => payer.clone(),
+                None => controller(you)?,
+            };
             self.push(format!("{path}/payer"), json!({"ref": payer.clone()}));
             if cost == "mill" || (cost == "discard" && node.str("what") == Some("hand")) {
                 self.push(format!("{path}/zone-owner"), json!({"ref": payer}));
             }
-            if cost == "tap-self" {
+            // CR 107.5, 107.6: {T} and {Q} are this object's own.
+            if matches!(cost, "tap-self" | "untap-self") {
                 self.push(format!("{path}/source"), json!({"ref": {"ref": "source"}}));
             }
         }
+        // CR 508.1: "whenever you attack" is its controller declaring
+        // attackers.
+        if node.str("trigger") == Some("you-attack") && !node.has("who") {
+            let you = controller(you)?;
+            self.push(format!("{path}/who"), json!({"ref": you}));
+        }
         let your_turn = matches!(node.str("condition"), Some("your-turn" | "not-your-turn"))
-            || node.str("duration") == Some("your-next-turn");
+            || matches!(
+                node.str("duration"),
+                Some(
+                    "your-next-turn"
+                        | "end-of-your-next-turn"
+                        | "your-next-end-step"
+                        | "your-next-upkeep"
+                )
+            );
         if your_turn && !node.has("whose") {
             let you = controller(you)?;
             self.push(format!("{path}/whose"), json!({"ref": you}));
@@ -869,52 +1886,383 @@ impl Walker<'_> {
             self.push(format!("{path}/who"), json!({"ref": you}));
         }
         for (key, child) in fields {
+            let you = if key == "what" && node.has("static") {
+                applies_to
+            } else {
+                you
+            };
             self.walk(child, &format!("{path}/{}", esc(key)), Some(key), you)?;
         }
-        if reference.is_some_and(|r| !matches!(r, "this" | "self")) {
+        // CR 400.3: "its owner's hand" names the owner of the moved object;
+        // CR 110.2a: so does "under its owner's control".
+        for key in ["to", "controller"] {
+            if field == Some(key) || node.str(key) != Some("owner") {
+                continue;
+            }
+            let what = format!("{path}/what");
+            let of = match self.out.iter().rev().find(|(at, _)| *at == what) {
+                Some((_, entry)) if entry.get("ref").is_some() => entry["ref"].clone(),
+                Some((_, entry)) if entry.get("evaluated").is_some() => {
+                    json!({"ref": "step-result", "step": what, "role": "selection"})
+                }
+                _ => return Err(no(&format!("{key}:owner-of"))),
+            };
+            self.push(
+                format!("{path}/{key}"),
+                json!({"derived": {"relation": "owner", "of": of}}),
+            );
+        }
+        if reference.is_some_and(|r| !matches!(r, "this" | "self")) && !names_source {
             self.mentioned = true;
         }
-        // Later pronouns may name what this instruction introduced.
-        if node.str("effect").is_some_and(|e| INTRODUCING.contains(&e)) {
-            self.introduced = true;
+        // Later pronouns may name what this instruction introduced, or the
+        // new object a moved one became (CR 400.7).
+        let effect = node.str("effect");
+        if step_of(path) == Some(path) && effect.is_some_and(|e| PRODUCING.contains(&e)) {
+            // The instruction's objects replace what it named, which stays
+            // known by its last known information (CR 608.2h).
+            let inside = format!("{path}/");
+            let (moved, kept) = std::mem::take(&mut self.named)
+                .into_iter()
+                .partition(|(_, at)| at.starts_with(&inside));
+            self.named = kept;
+            // CR 400.7: a card put onto the battlefield is known afterwards
+            // only as the new permanent.
+            let onto_battlefield =
+                node.get("to").and_then(|to| to.str("zone")) == Some("battlefield");
+            self.named.push((
+                Named::Produced {
+                    moved,
+                    onto_battlefield,
+                },
+                path.to_owned(),
+            ));
+        } else {
+            if effect.is_some_and(|e| INTRODUCING.contains(&e)) {
+                self.introduced = true;
+            }
+            if effect.is_some_and(|e| NEW_OBJECT_MOVES.contains(&e)) {
+                self.moved_before = true;
+            }
         }
+        (self.bound_x, self.payer) = scope;
         Ok(())
     }
 
-    /// CR 608.2c: the one object the block named before `path`, as the
-    /// direct object of an earlier instruction.
-    fn antecedent(&self, path: &str) -> Proof<Value> {
-        static DIRECT: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^/effects/\d+/steps/\d+/[A-Za-z]+$").unwrap());
-        for (named, at) in &self.named {
-            if matches!(named, Named::Target(_))
-                && (!DIRECT.is_match(at) || step_of(at) == step_of(path))
-            {
-                return Err(Decline);
-            }
-        }
-        let mut distinct: Vec<&Named> = vec![];
-        for (named, _) in &self.named {
-            if !distinct.contains(&named) {
-                distinct.push(named);
-            }
-        }
-        let source = self.permanent && self.kind != "spell";
-        let entry = match distinct.as_slice() {
-            [Named::Target(slot)] => json!({"ref": "target", "slot": slot}),
-            [Named::Source] if source => json!({"ref": "source"}),
-            _ => return Err(Decline),
+    /// CR 603.2: "that player" is the trigger's player, or the one target
+    /// player the block named, while no instruction evaluated a player
+    /// selection.
+    fn that_player(&self) -> Proof<Value> {
+        let [player] = self.players.as_slice() else {
+            return Err(no("player:that-player:ambiguous"));
         };
-        if path.contains("/amount")
-            || self.left
-            || self.moved_before
-            || self.introduced
-            || (self.source_moved && !path.ends_with("/source"))
-            || self.kind == "triggered"
-        {
-            return Err(Decline);
+        if self.evaluated_players {
+            return Err(no("player:that-player:selection"));
         }
-        Ok(entry)
+        Ok(player.clone())
+    }
+
+    /// CR 608.2c: the one object the block named before `path`: the
+    /// trigger's subject (CR 603.2) or the direct object of an earlier
+    /// instruction. The trigger's own source, and the source named by an
+    /// instruction of a permanent's ability, are meant only when nothing
+    /// else is named.
+    fn antecedent(
+        &self,
+        path: &str,
+        singular: bool,
+        card: bool,
+        one: bool,
+        cls: Option<&str>,
+        types: &[String],
+    ) -> Proof<Value> {
+        // CR 700.2: a mode's instructions are read within the mode.
+        let local = |p: &'_ str| -> (String, String) {
+            match OPTION.find_iter(p).last() {
+                Some(m) => (p[..m.end()].to_owned(), p[m.end()..].to_owned()),
+                None => (String::new(), p.to_owned()),
+            }
+        };
+        let sentence_of = |p: &str| {
+            let (option, rest) = local(p);
+            option + &rest.split('/').take(3).collect::<Vec<_>>().join("/")
+        };
+        let mut found: Vec<Value> = vec![];
+        let mut near = false;
+        let mut cost_objects = false;
+        static DIRECT: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"^/effects/\d+/steps/\d+(/steps/\d+)*/([A-Za-z]+|to/ref)$").unwrap()
+        });
+        static OPTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/options/\d+").unwrap());
+        let (option, path_local) = local(path);
+        // An instruction's own operand, also of an instruction a delayed
+        // trigger of this block makes.
+        static OPERAND: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"^(/effects/\d+/steps/\d+(/steps/\d+)*)+/(permission/)?[A-Za-z]+$").unwrap()
+        });
+        // CR 603.7c: a delayed trigger's instructions may name its own
+        // event's object, which the account does not model.
+        if self
+            .delayed_events
+            .iter()
+            .any(|d| path.starts_with(d.as_str()))
+        {
+            return Err(no("pronoun:delayed-event"));
+        }
+        let mut candidates: Vec<(Value, bool)> = vec![];
+        // Candidates whose descriptions name other card types than the
+        // pronoun's noun ("that creature").
+        let mut disagree: Vec<Value> = vec![];
+        let mut agree = false;
+        for (named, at) in &self.named {
+            // An object's own description ("from among them") cannot name
+            // the object it describes.
+            if path
+                .strip_prefix(at.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+            {
+                continue;
+            }
+            // CR 700.2: another mode's objects are not this mode's.
+            let (at_option, at_local) = local(at);
+            if !at_option.is_empty() && at_option != option {
+                continue;
+            }
+            if matches!(named, Named::Selection) {
+                // CR 603.4, 608.2c: a condition's objects are what it
+                // checks, not objects its instructions act on.
+                if at.contains("/condition/") || at.starts_with("/trigger/condition") {
+                    continue;
+                }
+                // CR 701.21a: the player an instruction names chooses what
+                // it selects, so does not refer to it.
+                if let Some(step) = step_of(path)
+                    && step_of(at) == Some(step)
+                    && ["who", "chosenBy"]
+                        .iter()
+                        .any(|f| path.starts_with(&format!("{step}/{f}/")))
+                {
+                    continue;
+                }
+            }
+            // CR 601.2h, 602.2b: an object a cost names is an antecedent
+            // only where the instructions name none.
+            if matches!(named, Named::Target(_) | Named::Selection) && at.starts_with("/costs/") {
+                cost_objects = true;
+                continue;
+            }
+            // "It deals 3 damage to target opponent and 3 damage to …": a
+            // recipient is not a later instruction's damage source.
+            let recipient_as_source = at.ends_with("/to/ref") && path.ends_with("/source");
+            if matches!(named, Named::Target(_) | Named::Selection)
+                && (!DIRECT.is_match(&at_local)
+                    || (if at_option.is_empty() {
+                        step_of(at) == step_of(path)
+                    } else {
+                        step_of(&at_local) == step_of(&path_local)
+                    })
+                    || recipient_as_source)
+            {
+                return Err(no("pronoun:not-direct"));
+            }
+            // CR 608.2c: an instruction's objects exist only for the
+            // instructions after it, not its own sentence's definitions.
+            if matches!(named, Named::Produced { .. }) && !after(at, path) {
+                continue;
+            }
+            // CR 608.2c: once one object is selected from among an
+            // instruction's objects, "it" names the selected object; any
+            // other pronoun could mean either.
+            if matches!(named, Named::Produced { .. }) && self.refined.contains(at) {
+                if singular {
+                    continue;
+                }
+                return Err(no("pronoun:refined-group"));
+            }
+            // CR 109.2, 400.7: "that card" names a card, not a targeted
+            // permanent, which is a new object once it leaves the battlefield.
+            if card && matches!(named, Named::Target(slot) if self.permanent_targets.contains(slot))
+            {
+                continue;
+            }
+            // CR 109.2: nor the permanent a battlefield event's object is.
+            if card
+                && matches!(named, Named::EventObject { .. })
+                && self.trigger.is_some_and(|t| {
+                    matches!(t, "enters" | "attacks" | "blocks" | "becomes-blocked")
+                })
+            {
+                continue;
+            }
+            // CR 112.1, 304.1: an instant or sorcery spell is one object of
+            // its own types, not "them" or "that creature".
+            if matches!(named, Named::Source)
+                && (self.kind == "spell" || !self.permanent)
+                && (!one
+                    || (!types.is_empty()
+                        && !types
+                            .iter()
+                            .any(|t| matches!(t.as_str(), "instant" | "sorcery"))))
+            {
+                continue;
+            }
+
+            let candidate = match named {
+                Named::Target(slot) => (json!({"ref": "target", "slot": slot}), false),
+                Named::Selection => (
+                    json!({"ref": "step-result", "step": at, "role": "selection"}),
+                    false,
+                ),
+                // CR 509.1h: with a blocker as the event's object, the
+                // blocked source is the source.
+                Named::EventObject { alias: true }
+                    if self.blocked_by && self.trigger == Some("becomes-blocked") =>
+                {
+                    (json!({"ref": "source"}), true)
+                }
+                Named::EventObject { alias } => {
+                    let role = self.trigger.ok_or_else(|| no("pronoun:event"))?;
+                    // CR 603.2c: "one or more" names a group, not one object.
+                    if self.grouped {
+                        return Err(no("pronoun:event-group"));
+                    }
+                    (json!({"ref": "event-object", "role": role}), *alias)
+                }
+                Named::Source if self.permanent && self.kind != "spell" => {
+                    if self.left {
+                        return Err(no("pronoun:source-left"));
+                    }
+                    // An earlier sentence's instruction that acts on the
+                    // source makes it a pronoun's antecedent as much as the
+                    // event's object.
+                    // A damage source is not what its instruction acts on.
+                    let earlier = DIRECT.is_match(at)
+                        && !at.ends_with("/source")
+                        && sentence_of(at) != sentence_of(path)
+                        && !path.starts_with(&format!("{}/", sentence_of(at)));
+                    (json!({"ref": "source"}), !earlier)
+                }
+                // CR 109.2, 608.2h: "that card" is not the permanent a card
+                // became on the battlefield, but the card it was.
+                Named::Produced {
+                    moved,
+                    onto_battlefield: true,
+                } if card => match moved.as_slice() {
+                    [(Named::Target(slot), _)] if !self.permanent_targets.contains(slot) => {
+                        (json!({"ref": "target", "slot": slot}), false)
+                    }
+                    _ => continue,
+                },
+                // A later instruction acts on the new objects; another
+                // reference reads what the instruction named (CR 608.2h).
+                Named::Produced {
+                    moved,
+                    onto_battlefield: false,
+                } if !OPERAND.is_match(&path_local) && !moved.is_empty() => {
+                    match moved.as_slice() {
+                        [(Named::Target(slot), _)] => {
+                            (json!({"ref": "target", "slot": slot}), false)
+                        }
+                        _ => return Err(no("pronoun:moved-object")),
+                    }
+                }
+                Named::Produced { .. } => (
+                    json!({"ref": "step-result", "step": at, "role": "objects"}),
+                    false,
+                ),
+                Named::Player => continue,
+                _ => return Err(no("pronoun:ambiguous")),
+            };
+            if one
+                && matches!(named, Named::Selection)
+                && at.ends_with("/for")
+                && sentence_of(at) == sentence_of(path)
+                && after(step_of(at).unwrap_or_default(), path)
+            {
+                found.push(candidate.0.clone());
+            } else if sentence_of(at) == sentence_of(path) {
+                near = true;
+            }
+            if !types.is_empty()
+                && let Some((_, described)) = self.described.iter().find(|(p, _)| p == at)
+            {
+                if types.iter().all(|t| described.contains(t)) {
+                    agree = true;
+                } else {
+                    disagree.push(candidate.0.clone());
+                }
+            }
+            if !candidates.contains(&candidate) {
+                candidates.push(candidate);
+            }
+        }
+        // "Whenever you cast a spell, ... that spell's mana value": a noun
+        // restating the described class names the event's object.
+        if let Some(class) = &self.event_class
+            && cls == Some(class.as_str())
+            && let Some(role) = self.trigger
+            && !self.grouped
+        {
+            let candidate = (json!({"ref": "event-object", "role": role}), false);
+            if !candidates.contains(&candidate) {
+                candidates.push(candidate);
+            }
+        }
+        // "Put a counter on target creature. That creature gains flying":
+        // the noun restates an antecedent's described type.
+        if agree {
+            candidates.retain(|(c, _)| !disagree.contains(c));
+        }
+        if candidates.iter().any(|(_, fallback)| !fallback) {
+            candidates.retain(|(_, fallback)| !fallback);
+        } else if cost_objects {
+            return Err(no("pronoun:not-direct"));
+        }
+        // CR 701.23a: "search their library for a card, put that card (it)
+        // onto the battlefield": the pronoun names the card the sentence's
+        // search found, over objects an earlier sentence named; an object a
+        // later instruction of the sentence made (CR 400.7) may be meant.
+        if let [card] = found.as_slice()
+            && candidates.len() > 1
+            && !near
+        {
+            candidates.retain(|(c, _)| c == card);
+        }
+        let [(entry, _)] = candidates.as_slice() else {
+            return Err(no("pronoun:ambiguous"));
+        };
+        // "This creature deals damage equal to its power": an amount may
+        // read the object its own instruction names; "it deals damage equal
+        // to its power" reads the damage source both pronouns name.
+        let step = step_of(path);
+        let subject = step.and_then(|step| {
+            let source = format!("{step}/source");
+            self.out
+                .iter()
+                .find(|(at, _)| *at == source)
+                .map(|(_, value)| &value["ref"])
+        });
+        if path.contains("/amount")
+            && subject != Some(entry)
+            && self
+                .named
+                .iter()
+                .any(|(_, at)| step_of(at).is_some() && step_of(at) == step)
+        {
+            return Err(no("pronoun:amount"));
+        }
+        if self.moved_before {
+            return Err(no("pronoun:after-move"));
+        }
+        if self.introduced {
+            return Err(no("pronoun:after-new-object"));
+        }
+        // CR 400.7, 608.2h: a source a cost moved is known only by its last
+        // known information, as a damage source.
+        if self.source_moved && entry == &json!({"ref": "source"}) && !path.ends_with("/source") {
+            return Err(no("pronoun:source-moved"));
+        }
+        Ok(entry.clone())
     }
 
     /// CR 201.5: "other"/"another" in a permanent's ability excludes the
@@ -930,18 +2278,43 @@ impl Walker<'_> {
             || self.mentioned
             || ((self.moved || self.left) && !path.starts_with("/trigger"))
         {
-            return Err(Decline);
+            return Err(no("other:context"));
         }
         if let Some(m) = INSTRUCTION.captures(path)
             && (&m[1] != "0" || m.get(3).is_some_and(|s| s.as_str() != "0"))
         {
-            return Err(Decline);
+            return Err(no("other:later-instruction"));
         }
         if COST.is_match(path) && !SACRIFICED.is_match(path) {
-            return Err(Decline);
+            return Err(no("other:cost"));
+        }
+        // CR 601.2c: "two other targets" are other than the instruction's
+        // first target, not the source.
+        if let Some(target) = path.strip_suffix("/other")
+            && self
+                .out
+                .iter()
+                .any(|(at, entry)| at == target && entry["ref"]["ref"] == "target")
+        {
+            return Err(no("other:target"));
         }
         self.push(path.to_owned(), json!({"ref": {"ref": "source"}}));
         Ok(())
+    }
+}
+
+/// The one self-replacement step of a sentence's effect.
+fn self_replacement(effect: &Node) -> Option<usize> {
+    let Some(Node::Arr(steps)) = effect.get("steps") else {
+        return None;
+    };
+    let mut replacing = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.str("effect") == Some("self-replacement"));
+    match (replacing.next(), replacing.next()) {
+        (Some((j, _)), None) => Some(j),
+        _ => None,
     }
 }
 
@@ -1033,19 +2406,19 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
     let mut lines = text.split('\n');
     let header = lines.next().unwrap_or_default();
     let Node::Obj(entries) = ability else {
-        return Err(Decline);
+        return Err(no("spans:shape"));
     };
     let mut segments: Vec<(usize, usize, Vec<String>)> = vec![];
     let mut pos = 0;
     if let Some(label) = ability.str("abilityWord") {
         let opening = format!("{label} — ");
         if ability.has("chapters") || !header.starts_with(&opening) {
-            return Err(Decline);
+            return Err(no("spans:ability-word"));
         }
         segments.push((0, opening.len() - 1, vec!["/abilityWord".into()]));
         pos = opening.len();
     } else if !matches!(ability.get("abilityWord"), None | Some(Node::Null)) {
-        return Err(Decline);
+        return Err(no("spans:ability-word"));
     }
     let rest: Vec<String> = entries
         .iter()
@@ -1064,28 +2437,38 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
         }
         Some(effects) => {
             let Node::Arr(effects) = effects else {
-                return Err(Decline);
+                return Err(no("spans:effects"));
             };
             let kind = ability.str("kind").unwrap_or_default();
             let mut prefix = 0;
             if kind == "activated" || (kind == "loyalty" && ability.has("cost")) {
-                prefix = clauses(body, ':').first().ok_or(Decline)?.1;
+                prefix = clauses(body, ':')
+                    .first()
+                    .ok_or_else(|| no("spans:cost"))?
+                    .1;
             } else if kind == "triggered" {
                 let commas: Vec<(usize, usize)> = clauses(body, ',')
                     .into_iter()
                     .filter(|c| !LIST_TAIL.is_match(&body[c.1..]))
                     .collect();
-                prefix = commas.first().ok_or(Decline)?.1;
+                prefix = commas.first().ok_or_else(|| no("spans:trigger"))?.1;
                 if ability.has("condition") {
                     if !body[prefix..].trim_start().starts_with("if ") {
-                        return Err(Decline);
+                        return Err(no("spans:trigger-if"));
                     }
-                    prefix = commas.iter().find(|c| c.0 >= prefix).ok_or(Decline)?.1;
+                    prefix = commas
+                        .iter()
+                        .find(|c| c.0 >= prefix)
+                        .ok_or_else(|| no("spans:trigger-if"))?
+                        .1;
                 }
             } else if kind == "chapter" {
-                prefix = NUMERALS.find(body).ok_or(Decline)?.end();
+                prefix = NUMERALS
+                    .find(body)
+                    .ok_or_else(|| no("spans:chapter"))?
+                    .end();
             } else if !rest.is_empty() && kind != "spell" {
-                return Err(Decline);
+                return Err(no("spans:fields"));
             }
             let sentences: Vec<(usize, usize)> = clauses(&body[prefix..], '.')
                 .into_iter()
@@ -1093,7 +2476,7 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
                 .collect();
             if prefix > 0 {
                 if rest.is_empty() {
-                    return Err(Decline);
+                    return Err(no("spans:prefix"));
                 }
                 segments.push((pos + lead, pos + prefix, rest.clone()));
             }
@@ -1102,8 +2485,19 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
             let mut kept: Vec<(usize, usize)> = vec![];
             for (a, b) in sentences {
                 let sentence = &body[a..b];
+                let kept_len = kept.len();
                 if !kept.is_empty() && sentence.starts_with("Spend this mana only") {
                     folded.push((a, b, vec![format!("/effects/{}", kept.len() - 1)]));
+                } else if let Some(i) = kept.len().checked_sub(1).filter(|&i| {
+                    sentence.starts_with("If that mana is spent")
+                        && effects
+                            .get(i)
+                            .and_then(|e| e.get("steps"))
+                            .is_some_and(|s| matches!(s, Node::Arr(s) if s.first().is_some_and(|s| s.has("riders"))))
+                }) {
+                    // CR 106.6: "If that mana is spent on …" is the rider of
+                    // the mana the sentence before it adds.
+                    folded.push((a, b, vec![format!("/effects/{i}/steps/0/riders")]));
                 } else if !kept.is_empty()
                     && matches!(
                         sentence,
@@ -1123,13 +2517,41 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
                         _ => vec![],
                     };
                     let [j] = forbidden.as_slice() else {
-                        return Err(Decline);
+                        return Err(no("spans:regeneration"));
                     };
                     folded.push((
                         a,
                         b,
                         vec![format!("/effects/{i}/steps/{j}/regenerationForbidden")],
                     ));
+                } else if let Some(last) = kept.last_mut().filter(|_| {
+                    STILL.is_match(sentence)
+                        && effects
+                            .get(kept_len - 1)
+                            .is_some_and(|e| added_types(e).is_some())
+                }) {
+                    // CR 205.1b: "It's still a land" restates that the
+                    // sentence before it adds types to the object's own.
+                    last.1 = b;
+                } else if let Some((i, j)) = kept_len
+                    .checked_sub(1)
+                    .filter(|_| TOKEN_RESTATED.is_match(sentence))
+                    .and_then(|i| Some(i).zip(created_token(effects.get(i)?)))
+                {
+                    // CR 111.4: the characteristics of the token the
+                    // sentence before it creates, or only its quoted
+                    // abilities.
+                    let part = if QUOTES_ONLY.is_match(sentence) { "/abilities" } else { "" };
+                    folded.push((a, b, vec![format!("/effects/{i}/steps/{j}/token{part}")]));
+                } else if let Some(j) = kept
+                    .len()
+                    .checked_sub(1)
+                    .filter(|_| sentence.contains(" instead"))
+                    .and_then(|i| self_replacement(effects.get(i)?))
+                {
+                    // CR 614.1a, 614.6: "... instead" completes the
+                    // self-replacement step of the sentence before it.
+                    folded.push((a, b, vec![format!("/effects/{}/steps/{j}", kept.len() - 1)]));
                 } else {
                     kept.push((a, b));
                 }
@@ -1144,7 +2566,7 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
                 || (!limits.is_empty() && rest.is_empty())
                 || (prefix == 0 && !rest.is_empty() && limits.is_empty())
             {
-                return Err(Decline);
+                return Err(no("spans:sentences"));
             }
             let mut clauses: Vec<(usize, usize, Vec<String>)> = kept[..n]
                 .iter()
@@ -1182,9 +2604,9 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
             .iter()
             .any(|l| !(l.starts_with("• ") || l.starts_with("+ ")))
         {
-            return Err(Decline);
+            return Err(no("spans:bullet"));
         }
-        let pointer = options_pointer(ability, options.len()).ok_or(Decline)?;
+        let pointer = options_pointer(ability, options.len()).ok_or_else(|| no("spans:options"))?;
         let mut base = header.len() + 1;
         for (index, line) in options.iter().enumerate() {
             let mark = line.chars().next().map_or(0, char::len_utf8);
@@ -1212,6 +2634,7 @@ fn spans(ability: &Node, text: &str) -> Proof<Value> {
 const FIELDS: &[&str] = &[
     "a",
     "abilities",
+    "ability",
     "abilityKind",
     "action",
     "additional",
@@ -1226,16 +2649,22 @@ const FIELDS: &[&str] = &[
     "attribute",
     "b",
     "before",
+    "bindings",
     "blockers",
     "blocking",
     "by",
     "capacity",
     "cardTypes",
     "caster",
+    "category",
+    "cause",
     "change",
     "chapters",
     "characteristic",
+    "choice",
     "chosenBy",
+    "chosenColor",
+    "chosenType",
     "cls",
     "color",
     "colorOnly",
@@ -1247,15 +2676,19 @@ const FIELDS: &[&str] = &[
     "conditionKind",
     "conditionPosition",
     "conditions",
+    "constraint",
     "control",
     "controlledBy",
     "controller",
+    "controllerAtMove",
     "cost",
     "costModifications",
     "costs",
     "count",
     "counter",
     "counterConstraints",
+    "decidedBy",
+    "declined",
     "defender",
     "defenders",
     "direction",
@@ -1264,27 +2697,37 @@ const FIELDS: &[&str] = &[
     "effect",
     "effects",
     "event",
+    "eventScope",
     "events",
     "exactly",
     "extremum",
+    "factor",
     "factors",
     "family",
     "filter",
+    "for",
     "forEach",
     "frequency",
     "from",
+    "fromAmong",
     "gained",
+    "groupConstraints",
     "grouping",
     "in",
     "inAddition",
+    "instead",
+    "involving",
     "keyword",
     "keywords",
     "kind",
+    "library",
     "limit",
     "mana",
+    "match",
     "max",
     "maximum",
     "min",
+    "minimum",
     "mode",
     "modifier",
     "modifiers",
@@ -1297,6 +2740,7 @@ const FIELDS: &[&str] = &[
     "nonSupertypes",
     "nonToken",
     "nonTypes",
+    "number",
     "occurrence",
     "of",
     "on",
@@ -1305,7 +2749,9 @@ const FIELDS: &[&str] = &[
     "optional",
     "options",
     "orPlayer",
+    "order",
     "ordinal",
+    "original",
     "other",
     "otherThan",
     "own",
@@ -1316,55 +2762,79 @@ const FIELDS: &[&str] = &[
     "permission",
     "phase",
     "player",
+    "plural",
+    "pool",
     "position",
     "power",
     "predefined",
     "pretend",
     "pretense",
+    "prevent",
+    "prevention",
+    "prohibition",
     "properties",
     "property",
+    "quantity",
     "random",
+    "recipients",
     "ref",
     "refs",
     "regenerationForbidden",
     "relation",
     "removal",
+    "replace",
+    "replacement",
     "restriction",
     "restrictions",
     "round",
     "rule",
     "scope",
+    "selection",
+    "shield",
     "sign",
+    "snapshot",
     "source",
+    "sources",
     "spec",
     "spells",
     "stat",
+    "statedAs",
     "static",
     "status",
     "steps",
+    "subject",
     "subtypes",
     "supertypes",
     "tapped",
+    "targetPolicy",
     "targets",
+    "than",
+    "time",
     "timing",
     "to",
     "token",
+    "tokens",
+    "top",
     "toughness",
     "trigger",
     "turn",
     "type",
     "types",
+    "under",
     "upTo",
     "use",
     "uses",
     "value",
+    "variable",
     "what",
+    "which",
     "who",
     "whose",
     "withAbility",
     "withoutAbility",
     "withoutDying",
     "zone",
+    "zones",
 ];
 
 /// Every value a claimed block may give each named field (booleans as
@@ -1380,7 +2850,9 @@ const VALUES: &[(&str, &[&str])] = &[
             "be-countered",
             "block",
             "cast",
+            "create-token",
             "investigate",
+            "play-land",
             "populate",
             "proliferate",
         ],
@@ -1392,9 +2864,12 @@ const VALUES: &[(&str, &[&str])] = &[
             "attribute",
             "attribute-extremum",
             "attribute-sum",
+            "chosen",
             "count",
             "counter-count",
+            "devotion",
             "distinct-count",
+            "event-quantity",
             "fixed",
             "half",
             "life-total",
@@ -1403,13 +2878,25 @@ const VALUES: &[(&str, &[&str])] = &[
             "plus",
             "product",
             "starting-life-total",
+            "that-much",
             "twice",
+            "x",
         ],
     ),
     ("attribute", &["mana-value", "power", "toughness"]),
     ("before", &["declare-attackers"]),
-    ("characteristic", &["basic-land-type", "card-type", "color"]),
-    ("cls", &["ability", "card", "permanent", "spell", "token"]),
+    ("category", &["color", "creature-type"]),
+    ("cause", &["any", "effect"]),
+    ("change", &["gained", "lost"]),
+    (
+        "characteristic",
+        &["basic-land-type", "card-type", "color", "name"],
+    ),
+    ("choice", &["chosen-type", "chosen-value"]),
+    (
+        "cls",
+        &["ability", "card", "permanent", "source", "spell", "token"],
+    ),
     ("colorOnly", &["false", "true"]),
     ("colorless", &["false", "true"]),
     ("combat", &["true"]),
@@ -1418,27 +2905,36 @@ const VALUES: &[(&str, &[&str])] = &[
         &[
             "all-of",
             "any-of",
+            "attacked",
             "cards-in-hand",
             "cast-count",
             "compare",
             "control",
             "control-count",
+            "controls-subset",
             "count",
+            "is-filter",
+            "kicked",
+            "life-change",
             "life-total",
             "not",
             "not-your-turn",
+            "opponent-count",
             "pays",
+            "player-action-history",
             "remains",
             "status",
             "you-do",
             "you-dont",
             "your-turn",
+            "zone-change-history",
         ],
     ),
     ("conditionKind", &["if", "unless"]),
     ("conditionPosition", &["after"]),
-    ("control", &["you"]),
-    ("controller", &["you"]),
+    ("constraint", &["shared-value"]),
+    ("control", &["not-you", "opponent", "you"]),
+    ("controller", &["owner", "you"]),
     (
         "cost",
         &[
@@ -1447,6 +2943,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "mana",
             "pay-life",
             "remove-counters",
+            "reveal",
             "sacrifice",
             "tap-objects",
             "tap-self",
@@ -1466,11 +2963,13 @@ const VALUES: &[(&str, &[&str])] = &[
             "additional-land-plays",
             "become",
             "cant",
+            "choose-value",
             "combat-rule",
             "counter",
             "create-delayed-trigger",
             "create-token",
             "damage",
+            "declare-target",
             "destroy",
             "discard",
             "draw",
@@ -1481,18 +2980,28 @@ const VALUES: &[(&str, &[&str])] = &[
             "gain-life",
             "get-counters",
             "keyword-action",
+            "look-at",
             "lose-life",
             "mill",
             "modal",
+            "modify-characteristics",
             "move-zone",
+            "optional-group",
             "pay-cost",
+            "prevent-damage",
             "pump",
             "put-counters",
             "regenerate",
+            "remove-counters",
             "return-to-hand",
+            "reveal",
             "sacrifice",
             "scry",
+            "search",
+            "self-replacement",
             "set-pt",
+            "shuffle",
+            "shuffle-into-library",
             "simultaneous",
             "surveil",
             "tap",
@@ -1500,12 +3009,28 @@ const VALUES: &[(&str, &[&str])] = &[
             "untap",
         ],
     ),
-    ("event", &["discard", "draw", "exile", "mill"]),
+    (
+        "event",
+        &[
+            "create-token",
+            "damage",
+            "dies",
+            "discard",
+            "draw",
+            "enters",
+            "exile",
+            "leaves-battlefield",
+            "life-change",
+            "mill",
+            "put-counters",
+            "sacrifice",
+        ],
+    ),
     ("extremum", &["maximum"]),
     ("family", &["creature", "land"]),
     ("frequency", &["each-combat"]),
     ("from", &["battlefield"]),
-    ("gained", &["keyword"]),
+    ("gained", &["keyword", "quoted"]),
     ("grouping", &["one-or-more"]),
     ("inAddition", &["types"]),
     (
@@ -1517,10 +3042,12 @@ const VALUES: &[(&str, &[&str])] = &[
             "annihilator",
             "battle cry",
             "bushido",
+            "buyback",
             "changeling",
             "convoke",
             "crew",
             "cycling",
+            "dash",
             "deathtouch",
             "defender",
             "delve",
@@ -1529,11 +3056,14 @@ const VALUES: &[(&str, &[&str])] = &[
             "echo",
             "enchant",
             "encore",
+            "equip",
+            "evoke",
             "exalted",
             "fear",
             "first strike",
             "flanking",
             "flash",
+            "flashback",
             "flying",
             "haste",
             "hexproof",
@@ -1541,11 +3071,14 @@ const VALUES: &[(&str, &[&str])] = &[
             "improvise",
             "indestructible",
             "intimidate",
+            "kicker",
             "landwalk",
             "lifelink",
+            "megamorph",
             "melee",
             "menace",
             "mentor",
+            "morph",
             "myriad",
             "protection",
             "prowess",
@@ -1561,15 +3094,20 @@ const VALUES: &[(&str, &[&str])] = &[
             "typecycling",
             "unearth",
             "vigilance",
+            "ward",
         ],
     ),
     (
         "kind",
         &[
             "activated",
+            "additional-cost",
+            "all",
             "chapter",
+            "combat",
             "keywords",
             "loyalty",
+            "noncombat",
             "spell",
             "static",
             "triggered",
@@ -1581,12 +3119,14 @@ const VALUES: &[(&str, &[&str])] = &[
             "any-color",
             "any-one-color",
             "choice",
+            "chosen-color",
             "combination",
             "commander-color",
             "could-produce",
             "fixed",
         ],
     ),
+    ("match", &["creation-event", "filter", "object"]),
     ("maximum", &["unlimited"]),
     ("mode", &["exclude", "only"]),
     (
@@ -1595,6 +3135,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "abilities",
             "base-pt",
             "cant",
+            "cant-have-abilities",
             "colors",
             "combat-rule",
             "lose-abilities",
@@ -1606,18 +3147,33 @@ const VALUES: &[(&str, &[&str])] = &[
     ("multicolored", &["true"]),
     ("nextOnly", &["true"]),
     ("nonToken", &["true"]),
-    ("occurrence", &["next"]),
+    ("number", &["singular"]),
+    ("occurrence", &["each", "next"]),
     ("of", &["affected-creature"]),
     ("op", &["eq", "ge", "gt", "le", "lt"]),
-    ("operation", &["add", "increase", "none", "reduce", "set"]),
+    (
+        "operation",
+        &[
+            "add", "increase", "multiply", "none", "reduce", "remove", "set",
+        ],
+    ),
     ("optional", &["true"]),
     ("options", &["colors"]),
     ("orPlayer", &["true"]),
+    ("order", &["any", "random"]),
     ("other", &["true"]),
     ("own", &["you"]),
     (
         "owner",
-        &["all-opponents", "all-players", "any", "its-owner", "your"],
+        &[
+            "all-opponents",
+            "all-players",
+            "an-opponent",
+            "any",
+            "its-owner",
+            "their",
+            "your",
+        ],
     ),
     ("per", &["player"]),
     ("period", &["turn"]),
@@ -1640,37 +3196,52 @@ const VALUES: &[(&str, &[&str])] = &[
             "a-player",
             "an-opponent",
             "controller",
+            "defending-player",
             "each-opponent",
             "each-player",
             "owner",
             "target-opponent",
             "target-player",
+            "that-player",
+            "they",
             "you",
         ],
     ),
+    ("plural", &["true"]),
     ("position", &["bottom", "top"]),
     ("predefined", &["Clue", "Food", "Gold", "Treasure"]),
     ("pretend", &["lacks-keyword"]),
+    ("prevent", &["all", "half", "up-to"]),
+    ("prohibition", &["prevent-damage"]),
     ("property", &["mana-value", "power", "toughness"]),
     ("random", &["true"]),
+    ("recipients", &["each", "simultaneous"]),
     (
         "ref",
         &[
             "all",
+            "any-target",
             "commander",
             "each",
+            "enchanted",
+            "equipped",
             "filter",
+            "from-pool",
             "it",
+            "related",
+            "rest",
             "self",
             "target",
             "that",
+            "them",
             "this",
             "zone-cards",
         ],
     ),
     ("regenerationForbidden", &["true"]),
-    ("relation", &["event-result"]),
-    ("removal", &["all"]),
+    ("relation", &["event-result", "zone-change"]),
+    ("removal", &["all", "all-other", "listed"]),
+    ("replacement", &["modify-quantity"]),
     (
         "restriction",
         &[
@@ -1683,7 +3254,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "timing",
         ],
     ),
-    ("round", &["up"]),
+    ("round", &["down", "up"]),
     (
         "rule",
         &[
@@ -1698,12 +3269,18 @@ const VALUES: &[(&str, &[&str])] = &[
             "maximum-hand-size",
         ],
     ),
-    ("scope", &["all-colors", "color", "this-way"]),
+    ("scope", &["all-colors", "color", "contextual", "this-way"]),
+    ("selection", &["all"]),
+    ("shield", &["damage-budget", "events"]),
+    ("snapshot", &["effect-created"]),
+    ("sources", &["each", "simultaneous"]),
     ("stat", &["both", "power", "toughness"]),
+    ("statedAs", &["has"]),
     (
         "static",
         &[
             "additional-land-plays",
+            "as-enters",
             "cant",
             "cda-pt",
             "cda-types",
@@ -1712,20 +3289,35 @@ const VALUES: &[(&str, &[&str])] = &[
             "cost-modification",
             "enters-tapped",
             "enters-with-counters",
+            "entry-choice",
             "group",
             "modify",
             "must-attack",
             "play-permission",
             "player-rule",
+            "prevent-damage",
+            "prohibit",
+            "replacement",
         ],
     ),
     ("status", &["attacking", "blocking", "tapped", "untapped"]),
     ("tapped", &["true"]),
+    ("targetPolicy", &["retain-original"]),
     ("targets", &["delayed-ability", "enclosing-ability"]),
+    ("than", &["abilities-granted-by-this-effect"]),
+    ("time", &["previous"]),
     ("timing", &["as-though-flash"]),
     (
         "to",
-        &["any", "any-target", "each", "object", "player", "your"],
+        &[
+            "any",
+            "any-target",
+            "each",
+            "object",
+            "owner",
+            "player",
+            "your",
+        ],
     ),
     (
         "trigger",
@@ -1748,19 +3340,24 @@ const VALUES: &[(&str, &[&str])] = &[
             "is-dealt-damage",
             "leaves",
             "phase",
+            "phase-in-turn",
             "put-into-graveyard",
             "sacrifices",
+            "turned-face-up",
         ],
     ),
-    ("turn", &["your"]),
+    ("turn", &["next", "your"]),
     ("upTo", &["true"]),
     ("use", &["activate", "cast"]),
+    ("variable", &["x"]),
     ("what", &["hand"]),
-    ("whose", &["each-player", "your"]),
+    ("which", &["chosen"]),
+    ("whose", &["each-opponent", "each-player", "your"]),
     (
         "withAbility",
         &[
             "defender",
+            "first strike",
             "flying",
             "horsemanship",
             "islandwalk",
@@ -1768,7 +3365,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "reach",
         ],
     ),
-    ("withoutAbility", &["flying"]),
+    ("withoutAbility", &["flying", "trample"]),
     ("withoutDying", &["true"]),
     ("zone", &["battlefield", "graveyard", "hand", "library"]),
 ];
@@ -1835,7 +3432,7 @@ mod tests {
 
     fn proved(ability: &Node, text: &str, permanent: bool) -> Proof<Value> {
         Ok(json!({
-            "refs": refs(ability, permanent)?,
+            "refs": refs(ability, permanent, false, &[])?,
             "steps": steps(ability),
             "spans": spans(ability, text)?,
             "engineFeatures": [],
@@ -1850,7 +3447,7 @@ mod tests {
     fn printed_blocks_prove_their_archived_account() {
         for raw in [SOULS_ATTENDANT, DAWNBRINGER_CLERIC, VAMPIRE_HOUNDS] {
             let (ability, text) = block(raw);
-            assert!(admitted(&ability, None));
+            assert_eq!(unadmitted(&ability, None), None);
             assert_eq!(proved(&ability, &text, true).unwrap(), archived(raw));
         }
     }
@@ -1859,15 +3456,18 @@ mod tests {
     fn unproved_shapes_decline() {
         // CR 110.4: "another" in a nonpermanent's ability names no source.
         let (attendant, text) = block(SOULS_ATTENDANT);
-        assert!(refs(&attendant, false).is_err());
-        // CR 400.7: "it" after an exile names a new object.
+        assert!(refs(&attendant, false, false, &[]).is_err());
+        // CR 400.7, 608.2h: "it" in the condition after an exile is the
+        // exiled target, known by its last known information.
         let (ooze, ooze_text) = block(SCAVENGING_OOZE);
-        assert!(refs(&ooze, true).is_err());
-        assert!(spans(&ooze, &ooze_text).is_ok());
+        assert_eq!(
+            proved(&ooze, &ooze_text, true).unwrap(),
+            archived(SCAVENGING_OOZE)
+        );
         // A field outside the vocabulary.
         let unknown =
             SOULS_ATTENDANT.replace(r#""optional":true"#, r#""optional":true,"unvocabulary":1"#);
-        assert!(!admitted(&block(&unknown).0, None));
+        assert!(unadmitted(&block(&unknown).0, None).is_some());
         // A sentence the AST does not carry, and a missing modal bullet.
         assert!(spans(&attendant, &format!("{text} Draw a card.")).is_err());
         let (cleric, cleric_text) = block(DAWNBRINGER_CLERIC);
@@ -1880,14 +3480,14 @@ mod tests {
                 {"steps": [{"effect": "draw"}], "condition": {"condition": "you-do"}}]}"#,
         )
         .unwrap();
-        assert!(refs(&two_optional, false).is_err());
+        assert!(refs(&two_optional, false, false, &[]).is_err());
         let one_optional: Node = serde_json::from_str(
             r#"{"kind": "spell", "effects": [
                 {"steps": [{"effect": "draw", "optional": true}]},
                 {"steps": [{"effect": "draw"}], "condition": {"condition": "you-do"}}]}"#,
         )
         .unwrap();
-        assert!(refs(&one_optional, false).is_ok());
+        assert!(refs(&one_optional, false, false, &[]).is_ok());
         // A pronoun after a created token, or after a cost moved the
         // source, names no earlier object (CR 400.7, 608.2c).
         let after_token: Node = serde_json::from_str(
@@ -1897,31 +3497,152 @@ mod tests {
                 {"steps": [{"effect": "pump", "what": {"ref": "it"}}]}]}"#,
         )
         .unwrap();
-        assert!(refs(&after_token, false).is_err());
+        assert!(refs(&after_token, false, false, &[]).is_err());
         let without_token: Node = serde_json::from_str(
             r#"{"kind": "spell", "effects": [
                 {"steps": [{"effect": "tap", "what": {"ref": "target", "selectionId": "t"}}]},
                 {"steps": [{"effect": "pump", "what": {"ref": "it"}}]}]}"#,
         )
         .unwrap();
-        assert!(refs(&without_token, false).is_ok());
+        assert!(refs(&without_token, false, false, &[]).is_ok());
         let sacrificed: Node = serde_json::from_str(
             r#"{"kind": "activated", "costs": [{"cost": "sacrifice", "what": {"ref": "this"}}],
                 "effects": [{"steps": [{"effect": "pump", "what": {"ref": "it"}}]}]}"#,
         )
         .unwrap();
-        assert!(refs(&sacrificed, true).is_err());
+        assert!(refs(&sacrificed, true, false, &[]).is_err());
         let fanatic: Node = serde_json::from_str(
             r#"{"kind": "activated", "costs": [{"cost": "sacrifice", "what": {"ref": "this"}}],
                 "effects": [{"steps": [{"effect": "damage", "source": {"ref": "it"}}]}]}"#,
         )
         .unwrap();
-        assert!(refs(&fanatic, true).is_ok());
+        assert!(refs(&fanatic, true, false, &[]).is_ok());
         // CR 113.10: a granted ability's references are its own.
         let granted: Node = serde_json::from_str(
             r#"{"kind": "static", "static": "grant", "abilities": [{"cost": "tap-self"}]}"#,
         )
         .unwrap();
-        assert!(refs(&granted, true).is_err());
+        assert!(refs(&granted, true, false, &[]).is_err());
+    }
+
+    macro_rules! cuts {
+        ($id:literal) => {
+            [
+                (
+                    include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
+                    include_str!(concat!("../../../../tests/fixtures/phase1-r5/", $id, ".json")),
+                ),
+                (
+                    include_str!(
+                        "../../../../tests/fixtures/archive-manifest-r6-candidate-6a4226a5e7c5ed8d0044770ac4ededc8c2e5586217b80e53b454dd4a9f952b37.json"
+                    ),
+                    include_str!(concat!("../../../../tests/fixtures/phase1-r6/", $id, ".json")),
+                ),
+            ]
+        };
+    }
+
+    /// The account composition took, and the card's compile result.
+    fn whole(manifest: &str, raw: &str) -> (crate::CompileResult, Option<Value>) {
+        let (result, trace) =
+            crate::reference_trace::traced_with_source(|| crate::compile(manifest, raw));
+        (result, trace.proved_account)
+    }
+
+    /// Two unrelated frozen cards for each reference family the account
+    /// proves: on both cuts each lowers, and its whole-card account is the
+    /// archive's frozen resolution.
+    #[test]
+    fn whole_cards_prove_the_frozen_resolution_on_both_cuts() {
+        let families = [
+            // CR 301.5a, 303.4a: what the source is attached to.
+            ("attached-to", cuts!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330")), // Pacifism
+            ("attached-to", cuts!("65986c1b-8e51-4604-b685-d82fa7d1263a")), // Skullclamp
+            // CR 107.3a: X announced with the spell.
+            ("announced-x", cuts!("038c0165-32b6-4e81-8180-604b49905207")), // Black Sun's Zenith
+            ("announced-x", cuts!("103d9ad0-d655-4bd5-a899-e9f8869e333d")), // Gaze of Granite
+            // CR 107.3c, 602.2b: X bound by its own ability or cost.
+            ("bound-var", cuts!("086b2564-9114-4ba2-94fd-b490f98f38a7")), // Chain Reaction
+            ("bound-var", cuts!("12aba1d4-477f-4d36-96bb-c3c7bbd51b75")), // Hellkite Igniter
+            // CR 603.2, 603.6a: the trigger event's object.
+            ("enters", cuts!("42fb1a1c-ab3d-4cdc-a6ff-a591f7481583")), // Warstorm Surge
+            ("enters", cuts!("78427103-9543-41fb-b6d4-72963fe87275")), // The Great Henge
+            ("attacks", cuts!("4d74d12b-1ffb-482f-8bac-635a8d4d32e9")), // Goblin Piledriver
+            ("attacks", cuts!("6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2")), // Kavu Mauler
+            ("dies", cuts!("5f4ff27f-ebc1-4a86-8b0b-eeea470a25fb")),   // Stalking Vengeance
+            ("dies", cuts!("6343cf6f-b1e3-49ce-8933-8fe6c9dc83f3")),   // Kresh the Bloodbraided
+            // CR 509.1h: "becomes blocked by a creature" names the blocker.
+            (
+                "becomes-blocked",
+                cuts!("e5cc1492-c9cc-48f0-8c11-02ead883675c"),
+            ), // Gloom Sower
+            (
+                "becomes-blocked",
+                cuts!("f5b374d8-bf22-44f7-a18a-18c096a84640"),
+            ), // Quagmire Lamprey
+            // CR 608.2c: an earlier step's cards and the rest of them.
+            ("remainder", cuts!("f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01")), // Impulse
+            ("remainder", cuts!("f8b17b89-26ce-4208-874a-9e1d66514640")), // Dig Through Time
+            ("objects", cuts!("19ea326f-45ff-4bc0-a957-7d3f22dd8c6f")),   // Flicker
+            ("objects", cuts!("02090581-61aa-4348-ad57-451be8ee91c2")),   // Ponder
+            // CR 607.2a: a linked "chosen" value.
+            ("linked", cuts!("0396ef40-3774-4684-9971-160aaccf6ac6")), // Sol Grail
+            ("linked", cuts!("dc8210b4-8e17-4156-994b-e95e215e3e34")), // Engineered Plague
+            // CR 108.3: the source's owner.
+            ("owner", cuts!("3db1ac09-e35a-4f50-97c4-f65dbc28daef")), // Selenia, Dark Angel
+            ("owner", cuts!("a26f6958-9bc8-46f8-8ca7-7f55098e1291")), // Blinking Spirit
+        ];
+        for (family, cuts) in families {
+            for (cut, (manifest, raw)) in cuts.into_iter().enumerate() {
+                let (result, account) = whole(manifest, raw);
+                assert!(
+                    matches!(result, crate::CompileResult::Lowered { .. }),
+                    "{family} cut {cut}: {result:?}"
+                );
+                let frozen =
+                    serde_json::from_str::<Value>(raw).unwrap()["resolution"]["faces"].clone();
+                assert_eq!(account.unwrap()["faces"], frozen, "{family} cut {cut}");
+            }
+        }
+    }
+
+    /// Negative neighbours: a pronoun after its object moved, an ambiguous
+    /// antecedent, an indirect target pronoun, an X no ability announces and
+    /// an ambiguous "that player" each reject the whole card, located at
+    /// `account`, on both cuts.
+    #[test]
+    fn whole_cards_with_unproved_references_reject_at_the_account() {
+        let neighbours = [
+            (
+                "account:pronoun:after-move",
+                cuts!("2244bef9-1e4e-44ed-9b27-810f04f9e611"),
+            ), // Entrapment Maneuver
+            (
+                "account:pronoun:ambiguous",
+                cuts!("65d63518-3261-40b5-87b8-19c152b29ee3"),
+            ), // Roiling Regrowth
+            (
+                "account:pronoun:not-direct",
+                cuts!("860e744d-899c-43c7-84bb-d52c69d2f45a"),
+            ), // Oblation
+            (
+                "account:binding:x-unannounced",
+                cuts!("48e3f6dd-68ab-420a-ad4d-fe7ee39486d3"),
+            ), // Arcbound Javelineer
+            (
+                "account:player:that-player:ambiguous",
+                cuts!("3ba19659-461f-482c-b882-b4fca7d5d1f8"),
+            ), // Assault Intercessor
+        ];
+        for (reason, cuts) in neighbours {
+            for (cut, (manifest, raw)) in cuts.into_iter().enumerate() {
+                let (result, _) = whole(manifest, raw);
+                assert!(
+                    matches!(&result, crate::CompileResult::Unsupported { path, reason: r }
+                        if path == "account" && r == reason),
+                    "{reason} cut {cut}: {result:?}"
+                );
+            }
+        }
     }
 }

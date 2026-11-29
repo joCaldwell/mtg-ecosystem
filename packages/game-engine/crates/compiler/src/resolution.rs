@@ -24,7 +24,6 @@ use serde_json::Value;
 pub(super) struct Resolution {
     card: CardResolution,
     face: usize,
-    spend_riders: BTreeSet<(usize, usize)>,
     control: BTreeMap<(usize, usize), ControlCoverage>,
     source_blocks: BTreeSet<usize>,
 }
@@ -35,8 +34,21 @@ struct ControlCoverage {
     steps: BTreeSet<String>,
 }
 
-const SPEND_RIDER_STEP: &str = "/effects/0/steps/0/riders/0/effects/0/steps/0";
-const SPEND_RIDER_REF: &str = "/effects/0/steps/0/riders/0/effects/0/steps/0/what";
+/// CR 106.6: the riders of a mana ability's spending restriction that the
+/// mana-rider lowerer reads whole, as one of its exact forms. Their "that
+/// spell" is fixed by the form, so they carry no reference entries.
+pub(super) fn closed_rider(ability: &Value) -> Option<&'static str> {
+    const RIDERS: &str = "/effects/0/steps/0/riders";
+    let step = ability.pointer("/effects/0/steps/0")?;
+    (ability["kind"] == "activated"
+        && step["effect"] == "add-mana"
+        && step.get("riders").is_some()
+        && matches!(
+            crate::rules::lower_spend_restriction(step.get("restriction"), step.get("riders")),
+            Ok(Some(_))
+        ))
+    .then_some(RIDERS)
+}
 
 fn draw_players_after_draw(ability: &Value, path: &str) -> bool {
     let Some((steps, suffix)) = path.rsplit_once("/steps/") else {
@@ -122,47 +134,11 @@ fn certified_private_look(ability: &Value) -> bool {
 }
 
 impl Resolution {
-    /// Decode and hash-check the record's resolution. Its absence means the
-    /// archive predates R4; composition never reads the diagnostic graph.
-    pub(super) fn read(raw: Option<&RawValue>, sha: Option<&str>) -> Result<Self, Failure> {
-        let (Some(raw), Some(sha)) = (raw, sha) else {
-            return Err(unsupported(
-                "resolution",
-                "composition requires an archive R4 resolution",
-            ));
-        };
-        if sha256(raw.get().as_bytes()) != sha {
-            return Err(invalid("resolution", "resolution hash mismatch"));
-        }
-        let card: CardResolution = decode(raw.get(), "resolution")?;
-        let residual_free = card.residuals.is_empty()
-            && card.faces.iter().all(|f| {
-                f.blocks
-                    .as_ref()
-                    .is_some_and(|b| b.iter().all(|b| b.residuals.is_empty()))
-            });
-        if card.complete != residual_free {
-            return Err(invalid(
-                "resolution",
-                "completeness disagrees with residuals",
-            ));
-        }
-        Ok(Self {
-            card,
-            face: 0,
-            spend_riders: BTreeSet::new(),
-            control: BTreeMap::new(),
-            source_blocks: BTreeSet::new(),
-        })
-    }
-
-    /// An account Rust proved from the printed card, read in place of the
-    /// archive's resolution.
+    /// The account Rust proved from the printed card.
     pub(super) fn proved(card: CardResolution) -> Self {
         Self {
             card,
             face: 0,
-            spend_riders: BTreeSet::new(),
             control: BTreeMap::new(),
             source_blocks: BTreeSet::new(),
         }
@@ -286,53 +262,6 @@ impl Resolution {
             .ok_or_else(|| unsupported("resolution", "face:unparsed"))
     }
 
-    // R5 left the referent of these exact CR 106.6 riders unresolved.
-    // The spend allocation binds it later, to the purchased spell. Require
-    // the complete rider AST and both exact residual sites before discharging
-    // the frozen diagnostics. Other references and steps still pass the gate.
-    pub(super) fn cover_spend_riders(&mut self, face: usize, raw: &str) -> Result<(), Failure> {
-        let printed: Value = decode(raw, "abilities")?;
-        let Some(printed) = printed.as_array() else {
-            // The ordinary composition guard owns malformed and null operands.
-            return Ok(());
-        };
-        let Some(blocks) = self.card.faces[face].blocks.as_ref() else {
-            return Ok(());
-        };
-        for (index, (ability, block)) in printed.iter().zip(blocks).enumerate() {
-            let Some(step) = ability.pointer("/effects/0/steps/0") else {
-                continue;
-            };
-            if ability["kind"] != "activated"
-                || step["effect"] != "add-mana"
-                || step.get("riders").is_none()
-                || crate::rules::lower_spend_restriction(
-                    step.get("restriction"),
-                    step.get("riders"),
-                )
-                .is_err()
-                || block.residuals
-                    != [
-                        "diagnostic:missing-antecedent",
-                        "ref:missing-antecedent",
-                        "step:cant",
-                    ]
-                || !block.refs.iter().any(|r| {
-                    matches!(r, RefEntry::Unresolved(u)
-                    if u.path == SPEND_RIDER_REF && u.unresolved == "missing-antecedent")
-                })
-                || !block.steps.iter().any(|entry| {
-                    matches!(entry, StepEntry::Unaccounted(u)
-                    if u.path == SPEND_RIDER_STEP && u.ast_effect.as_str() == "cant")
-                })
-            {
-                continue;
-            }
-            self.spend_riders.insert((face, index));
-        }
-        Ok(())
-    }
-
     /// Every reference resolved in the closed vocabulary, every step
     /// accounted for and every token attributed; otherwise the first exact
     /// residual (card-level first, then by block).
@@ -348,8 +277,7 @@ impl Resolution {
                         .flatten()
                         .enumerate()
                         .filter(move |(block, _)| {
-                            !self.spend_riders.contains(&(face, *block))
-                                && !self.control.contains_key(&(face, *block))
+                            !self.control.contains_key(&(face, *block))
                                 && !self.source_bound(face, *block)
                         })
                 })
@@ -396,13 +324,6 @@ impl Resolution {
                     }
                     RefEntry::Derived(d) => (&d.path, d.scope.as_deref(), Role::Unbound),
                     RefEntry::Evaluated(e) => (&e.path, e.scope.as_deref(), Role::Unbound),
-                    RefEntry::Unresolved(u)
-                        if u.path == SPEND_RIDER_REF
-                            && u.unresolved == "missing-antecedent"
-                            && self.spend_riders.contains(&(self.face, index)) =>
-                    {
-                        continue;
-                    }
                     RefEntry::Unresolved(u)
                         if self
                             .control
@@ -559,7 +480,9 @@ impl Resolution {
 
     /// CR 608.2c: every reference operand the AST prints (`{"ref":..}` or
     /// `{"player":..}`) carries its resolution entry; a deleted entry would
-    /// otherwise leave the lowerer reading the operand by shape alone.
+    /// otherwise leave the lowerer reading the operand by shape alone. A
+    /// spending rider the mana-rider lowerer reads whole is the exception
+    /// ([`closed_rider`]).
     pub(super) fn referenced(&self, abilities: &Value) -> Result<(), Failure> {
         for (index, block) in self.blocks()?.iter().enumerate() {
             if self.source_bound(self.face, index) {
@@ -568,7 +491,10 @@ impl Resolution {
             let resolved: BTreeSet<&str> = block.refs.iter().map(entry_path).collect();
             let mut operands = Vec::new();
             collect_operands(&abilities[index], String::new(), &mut operands);
-            if let Some(path) = operands.iter().find(|p| !resolved.contains(p.as_str())) {
+            let rider = closed_rider(&abilities[index]);
+            if let Some(path) = operands.iter().find(|p| {
+                !resolved.contains(p.as_str()) && !rider.is_some_and(|r| p.starts_with(r))
+            }) {
                 return Err(unsupported(
                     "resolution",
                     format!("unresolved reference operand {path}"),
@@ -759,9 +685,6 @@ impl Resolution {
                     return Err(mismatch("step", path));
                 }
                 if !accounted
-                    && !(path == SPEND_RIDER_STEP
-                        && effect == "cant"
-                        && self.spend_riders.contains(&(self.face, index)))
                     && !self
                         .control
                         .get(&(self.face, index))
@@ -892,7 +815,30 @@ impl Resolution {
             .get(index)
             .ok_or_else(|| invalid("resolution", "missing block"))?;
         let kind = BlockKind::of(ability);
+        let of = format!("{path}/of");
         Ok(block.refs.iter().find_map(|entry| match entry {
+            // CR 608.2h: "its controller" the account evaluates, whose
+            // object is one of the block's announced targets.
+            RefEntry::Evaluated(e)
+                if e.path == path
+                    && e.scope.is_none()
+                    && ability.pointer(path).and_then(|who| who.get("player"))
+                        == Some(&Value::from("controller")) =>
+            {
+                block.refs.iter().find_map(|entry| match entry {
+                    RefEntry::Ref(r) if r.path == of && r.scope.is_none() => {
+                        match &*r.r#ref {
+                            ResolvedRef::Target(t) => u32::try_from(t.slot).ok().map(|slot| {
+                                kir::PlayerExpr::ControllerOf {
+                                    object: kir::Ref::Target { slot },
+                                }
+                            }),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                })
+            }
             RefEntry::Ref(r) if r.path == path && r.scope.is_none() => match &*r.r#ref {
                 ResolvedRef::Controller(c) if Some(c.role) == kind.controller() => {
                     Some(kir::PlayerExpr::you(context))
@@ -2076,10 +2022,8 @@ mod linked_result_tests {
     fn block(entry: Value) -> Resolution {
         let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{"sourceFaceIndex":0,
             "blocks":[{"refs":[entry],"steps":[],"spans":{"unsupported":"synthetic"},"engineFeatures":[],
-            "residuals":[]}]}],"residuals":[],"complete":true})
-        .to_string();
-        let raw = RawValue::from_string(card.clone()).unwrap();
-        Resolution::read(Some(raw.as_ref()), Some(&sha256(card.as_bytes()))).unwrap()
+            "residuals":[]}]}],"residuals":[],"complete":true});
+        Resolution::proved(serde_json::from_value(card).unwrap())
     }
 
     /// CR 607.2d, 601.2h: another block's linked result decodes and is

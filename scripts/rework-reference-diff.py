@@ -151,7 +151,9 @@ def read_archive(path, wanted):
 
 
 def compare_references(archive, trace, unchanged):
-    rows = [json.loads(line) for line in trace.read_text().splitlines() if line]
+    # The trace also lists proved accounts of cards that did not lower.
+    rows = [row for line in trace.read_text().splitlines() if line
+            if (row := json.loads(line)).get('lowered', True)]
     records = read_archive(archive, {row['oracle_id'] for row in rows})
     counts = Counter()
     disagreements = []
@@ -291,7 +293,8 @@ def compare_source_choices(archive, trace):
     different occurrence is a divergence."""
     with trace.open() as stream:
         choices = {row['oracle_id']: row['source_choices']
-                   for line in stream if (row := json.loads(line)).get('source_choices')}
+                   for line in stream if (row := json.loads(line)).get('source_choices')
+                   and row.get('lowered', True)}
     records = read_archive(archive, choices.keys()) if choices else {}
     table = []
     families = Counter()

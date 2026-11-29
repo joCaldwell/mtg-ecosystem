@@ -22,12 +22,12 @@ pub(crate) struct Record {
     pub(crate) ast_sha256: Option<String>,
     pub(crate) binding: Box<RawValue>,
     pub(crate) binding_sha256: String,
-    /// Archive R4 (schema 4): the authoritative resolution. Absent from older
-    /// archives, whose rows therefore reject.
-    #[serde(default)]
-    pub(crate) resolution: Option<Box<RawValue>>,
-    #[serde(default)]
-    pub(crate) resolution_sha256: Option<String>,
+    /// The binder's resolution (archive R4 onward) and its hash. Rust proves
+    /// its own account from the printed card and never reads them.
+    #[serde(default, rename = "resolution")]
+    _resolution: serde::de::IgnoredAny,
+    #[serde(default, rename = "resolutionSha256")]
+    _resolution_sha256: serde::de::IgnoredAny,
 }
 
 #[derive(Deserialize)]

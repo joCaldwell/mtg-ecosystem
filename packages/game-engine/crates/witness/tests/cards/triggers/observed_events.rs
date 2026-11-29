@@ -559,38 +559,12 @@ fn observed_events_keeper_compares_only_the_opponent_whose_step_began() {
     }
 }
 
+/// Archaeomancer's Map: "if that player controls more lands than you" has
+/// an ambiguous "that player", which the block account declines.
 #[test]
-fn observed_events_map_compares_only_the_entering_lands_controller() {
+fn observed_events_map_rejects_its_ambiguous_that_player() {
     const MAP: &str = record!("ef833546-f755-4ac5-867a-3926984e68a0");
-    let mut game = Game::with_trace(
-        prepare(
-            board_with(compiled(&[MAP], false), TurnStep::PrecombatMain)
-                .seats(3)
-                .permanent_or_hand("Archaeomancer's Map", 1, 1, false)
-                .permanent_or_hand("Island", 0, 0, true)
-                .permanent_or_hand("Island", 2, 2, false)
-                .permanent_or_hand("Plains", 2, 2, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let map = Driver::object(&game, 0);
-    let land = Driver::object(&game, 1);
-    Driver::action(&mut game, Action::PlayLand { object: land });
-    drive(&mut game, &[], triggered);
-    let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
-    let StackKind::Triggered {
-        match_condition: Some(InterveningCheck::BoardCountComparison { opponents, .. }),
-        ..
-    } = &mut forged.state.rules.stack.last_mut().unwrap().kind
-    else {
-        panic!("missing entrant controller comparison");
-    };
-    assert_eq!(*opponents, [(PlayerId(0), 1)]);
-    opponents[0].0 = PlayerId(2);
-    assert_forgery_rejected(&game, forged, "invalid trigger match condition proof");
-    checked(&game);
-    settle(&mut game);
-    assert_eq!(intervening(&game, map), [(true, true), (false, true)]);
+    crate::account_rejects(MAP, "account:player:that-player:ambiguous");
 }
 
 #[test]

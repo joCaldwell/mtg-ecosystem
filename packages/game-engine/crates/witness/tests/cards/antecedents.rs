@@ -19,7 +19,6 @@ const BRIGHTMARE: &str = record!("32025108-0dba-40bd-88db-5fcc48e3d054");
 const CALDERA_PYREMAW: &str = record!("3eb5ae68-7f76-4874-80a4-80058b10fc7a");
 const KAERVEK: &str = record!("c7b72d38-0aa0-4e17-9dd5-9276d7cb21ec");
 const BOUNTEOUS_KIRIN: &str = record!("31d572b8-2c5e-4819-b2a6-e7ef90872d9e");
-const BLAZE: &str = record!("0596920f-9946-42f4-a03b-24aab67f9f1b");
 const SWALLOWING_PLAGUE: &str = record!("91cac048-90ca-41bc-9177-56c78453c4a2");
 const JET: &str = record!("77cd2246-6906-4dce-8580-4c9d2e68c477");
 const SOMBERWALD_VIGILANTE: &str = record!("31c77036-8627-476a-996b-2a6b005c9e12");
@@ -150,42 +149,11 @@ fn caldera_pyremaw_deals_its_own_power_after_the_counter() {
     assert!(game.current(bears).is_err());
 }
 
-/// "Whenever an opponent casts a spell, Kaervek deals damage equal to that
-/// spell's mana value to any target": Blaze with X = 3 has mana value 4
-/// on the stack (CR 202.3e), not its printed 1.
+/// "Kaervek deals damage equal to that spell's mana value": the block
+/// account does not prove the amount's pronoun, so Kaervek rejects whole.
 #[test]
-fn kaervek_reads_the_cast_spells_mana_value_with_x() {
-    let prepared = board(&[KAERVEK, BLAZE])
-        .permanent_or_hand("Kaervek the Merciless", 1, 1, false)
-        .permanent_or_hand("Blaze", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .libraries("Mountain", 4)
-        .prepare();
-    let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-    let before = [life(&game, 0), life(&game, 1)];
-    Driver::cast(&mut game, CardId(1));
-    let x = Driver::request(&mut game, u64::MAX);
-    assert_eq!(x.reason, Reason::AnnounceX);
-    game.respond(x.player, x.id, Answer::Number { value: 3.into() })
-        .unwrap();
-    let blaze = Driver::request(&mut game, u64::MAX);
-    let answer = blaze.entity_targets(vec![TargetEntity::Player {
-        player: PlayerId(1),
-    }]);
-    game.respond(blaze.player, blaze.id, answer).unwrap();
-    Driver::pay(&mut game, &[2, 3, 4, 5]);
-    drive(&mut game, |request| {
-        assert_eq!(request.player, PlayerId(1));
-        request.entity_targets(vec![TargetEntity::Player {
-            player: PlayerId(0),
-        }])
-    });
-    let [caster, kaervek] = before;
-    assert_eq!(life(&game, 0), minus(caster, 4));
-    assert_eq!(life(&game, 1), minus(kaervek, 3));
+fn kaervek_rejects_its_unproved_spell_mana_value_pronoun() {
+    crate::account_rejects(KAERVEK, "account:pronoun:amount");
 }
 
 /// "Whenever you cast a Spirit or Arcane spell, you may gain life equal to

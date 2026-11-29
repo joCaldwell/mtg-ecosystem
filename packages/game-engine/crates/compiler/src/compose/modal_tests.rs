@@ -99,22 +99,22 @@ fn modal_declarations_that_disagree_with_print_reject_by_name() {
         row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0] = step;
     });
     assert_eq!(reason(&recount), "verb:modal:count_disagrees_with_print");
-    // Every printed bullet is one AST option; the resolution already binds
-    // each bullet's references, so a dropped option never reaches lowering.
+    // Every printed bullet is one AST option; the account spans each
+    // bullet, so a dropped option never reaches lowering.
     let dropped = changed(GRIXIS_CHARM, |row| {
         let mut step = options(row);
         step["options"].as_array_mut().unwrap().pop();
         row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0] = step;
     });
-    assert!(reason(&dropped).contains("does not cover the AST"));
-    // CR 700.2d: a repeat declaration must be present in the printed
-    // header as well as in the AST.
+    assert_eq!(reason(&dropped), "account:spans:options");
+    // CR 700.2d: a repeat declaration the header does not print is outside
+    // the account's vocabulary.
     let extra = changed(GRIXIS_CHARM, |row| {
         let mut step = options(row);
         step["allowRepeat"] = json!(true);
         row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0] = step;
     });
-    assert_eq!(reason(&extra), "verb:modal:printed_repeat");
+    assert_eq!(reason(&extra), "account:vocabulary:allowRepeat");
 }
 
 #[test]

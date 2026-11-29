@@ -972,74 +972,14 @@ fn dash_return_respects_the_commander_replacement_choice() {
     }
 }
 
-/// Glimpse of Freedom: "Draw a card. Escape—{2}{U}, Exile five other cards
-/// from your graveyard." With four other graveyard cards it offers no cast.
-/// With six, the graveyard cast pays {2}{U} instead of {1}{U} (CR 118.9),
-/// then exiles exactly five other cards, chosen one at a time; the
-/// resolved spell returns to the graveyard, not exile (CR 702.138a).
+/// Glimpse of Freedom's "Escape—{2}{U}, Exile five other cards from your
+/// graveyard" is a keyword the block account declines, so it rejects whole.
 #[test]
-fn glimpse_of_freedom_escapes_by_exiling_five_other_cards() {
-    for others in [4u32, 6] {
-        let mut fixture = board(&[(GLIMPSE_OF_FREEDOM, Some(Tiers::EXECUTES))]).card(
-            "Glimpse of Freedom",
-            0,
-            0,
-            Zone::Graveyard { owner: PlayerId(0) },
-        );
-        for _ in 0..3 {
-            fixture = fixture.permanent_or_hand("Island", 0, 0, false);
-        }
-        for _ in 0..others {
-            fixture = fixture.card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) });
-        }
-        let mut g = Game::with_trace(
-            fixture.libraries("Island", 4).prepare(),
-            TraceMode::Detailed,
-        );
-        let escape = Action::Cast {
-            card: Driver::object(&g, 0),
-        };
-        let offered = actions(&mut g);
-        if others < 5 {
-            assert!(!offered.contains(&escape), "too few other cards to exile");
-            continue;
-        }
-        assert!(offered.contains(&escape));
-        Driver::action(&mut g, escape);
-        Driver::request(&mut g, u64::MAX);
-        assert_eq!(
-            g.state.rules.stack.last().unwrap().total_cost.generic,
-            Quantity::from(2),
-            "the escape cost replaces the mana cost"
-        );
-        Driver::pay(&mut g, &[1, 2, 3]);
-        for _ in 0..5 {
-            let d = expect(
-                &mut g,
-                0,
-                Reason::ChosenObjectCost {
-                    action: mtg_contracts::ChosenCostAction::ExileFromGraveyard,
-                },
-            );
-            checked(&g);
-            g.respond(d.player, d.id, d.pick_one(&d.candidates[0]).unwrap())
-                .unwrap();
-        }
-        resolve_all(&mut g);
-        assert_eq!(hand_size(&g, 0), 1, "it drew a card");
-        assert_eq!(
-            zone(&g, 0),
-            Some(Zone::Graveyard { owner: PlayerId(0) }),
-            "an escaped instant is not exiled"
-        );
-        let exiled = (4..4 + others)
-            .filter(|card| zone(&g, *card) == Some(Zone::Exile))
-            .count();
-        assert_eq!(exiled, 5);
-    }
+fn glimpse_of_freedom_rejects_its_escape_keyword() {
+    crate::account_rejects(GLIMPSE_OF_FREEDOM, "account:vocabulary:keyword=escape");
 }
 
-/// The Develop policy plans retrace, escape and dash casts only from the
+/// The Develop policy plans retrace and dash casts only from the
 /// engine quote, which includes God-Pharaoh's Statue's increase for its
 /// controller's opponents (CR 601.2f). With the Statue none is affordable
 /// and the policy passes; without it each is cast (and dash announced). An
@@ -1048,15 +988,8 @@ fn glimpse_of_freedom_escapes_by_exiling_five_other_cards() {
 fn simulator_plans_graveyard_casts_and_dash_only_from_the_engine_quote() {
     use mtg_sim::policy::{Policy, Strategy};
     // (record, card, zone, lands on the battlefield, quoted generic without/with the Statue)
-    let cases: [(&str, &str, bool, &[&str], i64); 3] = [
+    let cases: [(&str, &str, bool, &[&str], i64); 2] = [
         (FLAME_JAB, "Flame Jab", true, &["Mountain"], 0),
-        (
-            GLIMPSE_OF_FREEDOM,
-            "Glimpse of Freedom",
-            true,
-            &["Island", "Island", "Island"],
-            2,
-        ),
         (
             MARDU_SCOUT,
             "Mardu Scout",

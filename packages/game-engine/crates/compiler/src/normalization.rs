@@ -263,6 +263,23 @@ pub(super) fn literal_spelling(text: &str) -> String {
     .into_owned()
 }
 
+/// CR 201.5: whether parsed blocks differ from the normalized source only
+/// where the source spells a self name as `~` and the parse kept the printed
+/// name (another card's name containing this card's short name).
+pub(super) fn differs_only_in_self_names(
+    source: &[String],
+    parsed: &[String],
+    name: &str,
+    type_line: &str,
+) -> bool {
+    let name = normalize_punctuation(name);
+    source.len() == parsed.len()
+        && source
+            .iter()
+            .zip(parsed)
+            .all(|(s, p)| literal_spelling(&normalize_self_names(p, &name, type_line)) == *s)
+}
+
 pub(super) fn source_lines(
     text: &str,
     name: &str,
@@ -334,4 +351,39 @@ pub(super) fn source_lines(
         i = j;
     }
     Ok(blocks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CR 201.5: Galactus's "Silver Surfer, Galactus's Herald" keeps
+    /// another card's printed name in the parse, while the source spells the
+    /// short self name as `~`; any other text difference is not this case.
+    #[test]
+    fn only_a_self_name_spelling_differs() {
+        let (name, type_line) = (
+            "Galactus, Devourer of Worlds",
+            "Legendary Creature — Elder Cosmic Being",
+        );
+        let source = source_lines(
+            "Unless you control a creature named \"Silver Surfer, Galactus's Herald\", ~ attacks.",
+            name,
+            type_line,
+        )
+        .unwrap();
+        let parsed = [
+            "Unless you control a creature named \"Silver Surfer, Galactus's Herald\", ~ attacks."
+                .to_owned(),
+        ];
+        assert_ne!(source, parsed);
+        assert!(differs_only_in_self_names(
+            &source, &parsed, name, type_line
+        ));
+        let other =
+            ["Unless you control a creature named \"Silver Surfer\", ~ attacks.".to_owned()];
+        assert!(!differs_only_in_self_names(
+            &source, &other, name, type_line
+        ));
+    }
 }

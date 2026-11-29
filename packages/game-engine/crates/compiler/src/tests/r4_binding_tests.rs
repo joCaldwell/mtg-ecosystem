@@ -11,10 +11,8 @@ fn event_player_block(role: &str, scope: Option<&str>) -> resolution::Resolution
     }
     let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{"sourceFaceIndex":0,
         "blocks":[{"refs":[entry],"steps":[],"spans":{"unsupported":"synthetic"},"engineFeatures":[],
-        "residuals":[]}]}],"residuals":[],"complete":true})
-    .to_string();
-    let raw = serde_json::value::RawValue::from_string(card.clone()).unwrap();
-    resolution::Resolution::read(Some(raw.as_ref()), Some(&sha256(card.as_bytes()))).unwrap()
+        "residuals":[]}]}],"residuals":[],"complete":true});
+    resolution::Resolution::proved(serde_json::from_value(card).unwrap())
 }
 
 #[test]
@@ -95,10 +93,8 @@ fn kernel_event_players_belong_to_the_trigger_that_supplies_them() {
 fn reference_block(path: &str, resolved: Value) -> resolution::Resolution {
     let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{"sourceFaceIndex":0,
         "blocks":[{"refs":[{"path":path,"ref":resolved}],"steps":[],"spans":{"unsupported":"synthetic"},
-        "engineFeatures":[],"residuals":[]}]}],"residuals":[],"complete":true})
-    .to_string();
-    let raw = serde_json::value::RawValue::from_string(card.clone()).unwrap();
-    resolution::Resolution::read(Some(raw.as_ref()), Some(&sha256(card.as_bytes()))).unwrap()
+        "engineFeatures":[],"residuals":[]}]}],"residuals":[],"complete":true});
+    resolution::Resolution::proved(serde_json::from_value(card).unwrap())
 }
 
 #[test]
