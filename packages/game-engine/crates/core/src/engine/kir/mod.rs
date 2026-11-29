@@ -66,16 +66,8 @@ impl RulesTxn {
             };
             return Ok(());
         }
-        if let Node::Delayed {
-            event,
-            capture_from,
-            ..
-        } = &node
-        {
-            return self.execute_delayed_trigger(frame, event, *capture_from, source_block);
-        }
-        if matches!(node, Node::Do(Verb::ReturnCapturedExile {})) {
-            return self.execute_captured_return(frame, source_block);
+        if let Node::Delayed { capture_from, .. } = &node {
+            return self.execute_delayed_trigger(frame, *capture_from);
         }
         if let Node::Do(Verb::MoveCapturedPermanent { to }) = node {
             return self.execute_captured_permanent_move(frame, to, source_block);

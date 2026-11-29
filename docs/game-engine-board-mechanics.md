@@ -597,7 +597,7 @@ record `InterveningCheck` evidence (CR 603.4). These rows earn `Executes`
 
 **Canonical event witnesses (E1–E3 contract).** The matcher reads the
 `Created`, `Entered` and `Moved` facets, with at most one witness in those
-families per member; delayed departure watchers read movement. Cast provenance
+families per member. Cast provenance
 of a resolved permanent spell cross-checks the completion player against the
 spell controller. The `AnyOf` branch audit ensures admitted alternatives
 describe distinct occurrences. Restore rejects duplicate ordinary triggers by
@@ -624,17 +624,16 @@ controller (CR 603.7, 603.12).
 
 | Actual occurrence | Admitted body |
 | --- | --- |
-| Next end step begins | Draw, create fixed tokens, or return the creature card exiled by the parent under its owner's control. |
+| Next end step begins | Draw or create fixed tokens. |
 | Next turn's upkeep begins | Controller draws fixed cards. |
 | Controller's next upkeep begins | Controller draws or randomly discards a fixed count. |
-| Chosen creature leaves | Return the card the parent exiled after its own death, under its owner's control. |
 | Optional fixed mana payment completes | Announce one target for the separate reflexive ability. |
 
-Captures bind exact incarnations (CR 603.7c). Watchers see actual departures,
-including SBAs, replacement moves and concession exile (CR 603.6c, 800.4a);
-mana undo restores watchers of reversed sacrifices. Phased-out sources use the
+Captures bind exact incarnations (CR 603.7c). Phased-out sources use the
 parent's last-known facts. Step watermarks and retired receipts prevent
 duplicate firings. These one-shot rows earn `Executes` (`ResolutionTriggerV1`).
+The frozen block account currently declines reflexive bodies. A delayed
+departure return requires a proved exile capture and a bound departure event.
 
 A permanent spell's paid alternative cost may register a delayed body that
 captures the exact battlefield incarnation created on resolution. Dash uses

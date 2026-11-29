@@ -374,6 +374,28 @@ def compiler_unproved_symbol_readings(sources, strings):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_raw_resolution_readers(sources):
+    """Inventory raw reader signatures and the payload they forward to trigger lowering."""
+    compose = 'compiler/src/compose.rs'
+    lowerer = 'compiler/src/compose/resolution_triggers.rs'
+    patterns = {
+        compose: (r'\bReflexive\s*\(\s*ManaCost\s*,\s*(?:serde_json::)?Value\b',),
+        lowerer: (r'\bfn\s+\w+[^{]*?\bValue\b[^{]*\{',),
+    }
+    sites = []
+    for path, checks in patterns.items():
+        code = sources.get(path, '')
+        sites.extend(f'{path}:{code.count(chr(10), 0, match.start()) + 1}'
+                     for check in checks for match in re.finditer(check, code))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
+def closed_delayed_event_variants(enums):
+    closed = {'NextEndStepAfterExile', 'TargetLeavesAfterExilingSource'}
+    names = sorted(name for name in one_enum(enums, 'DelayedEvent', optional=True) if name in closed)
+    return {'count': len(names), 'names': names}
+
+
 def retired_carriers(sources, file, declaration, owner, retired):
     code = sources.get(file, '')
     start = code.find(declaration)
@@ -512,6 +534,8 @@ def guardrails(crates):
         'compiler_trigger_dispatch_sites': compiler_trigger_dispatch_sites(sources, literals),
         'compiler_declared_clause_sites': compiler_declared_clause_sites(sources),
         'compiler_unproved_symbol_readings': compiler_unproved_symbol_readings(sources, literals),
+        'compiler_raw_resolution_readers': compiler_raw_resolution_readers(sources),
+        'closed_delayed_event_variants': closed_delayed_event_variants(enums),
         'dead_effect_carriers': {
             'count': effect_carriers['count'] + visible_carriers['count'],
             'names': effect_carriers['names'] + visible_carriers['names'],

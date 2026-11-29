@@ -1025,9 +1025,6 @@ export type Verb =
       verb: "install_replacement";
     }
   | {
-      verb: "return_captured_exile";
-    }
-  | {
       to: CapturedPermanentDestination;
       verb: "move_captured_permanent";
     }
@@ -1519,14 +1516,6 @@ export type DelayedEvent =
     }
   | {
       at: "next_turn_upkeep";
-    }
-  | {
-      at: "next_end_step_after_exile";
-      slot: number;
-    }
-  | {
-      at: "target_leaves_after_exiling_source";
-      slot: number;
     }
   | {
       at: "next_upkeep";

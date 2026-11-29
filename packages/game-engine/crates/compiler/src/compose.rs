@@ -179,8 +179,7 @@ struct LoyaltyCost {
 enum Part {
     Typed(Sentence),
     Revealed(Vec<serde_json::Value>),
-    Reflexive(ManaCost, serde_json::Value),
-    Departure(SpellProgram),
+    Reflexive(ManaCost, ast::Sentence),
 }
 
 /// CR 113.10a, 605.1a: a quoted ability a static grants. The admitted form
@@ -215,7 +214,7 @@ fn quoted_ability(
         .into_iter()
         .map(|p| match p {
             Part::Typed(s) => Ok(s),
-            Part::Revealed(_) | Part::Reflexive(..) | Part::Departure(_) => Err(quoted()),
+            Part::Revealed(_) | Part::Reflexive(..) => Err(quoted()),
         })
         .collect::<Result<_, _>>()?;
     let mana =
@@ -231,6 +230,33 @@ fn parts(effects: &[serde_json::Value]) -> Result<Vec<Part>, Failure> {
         .iter()
         .map(|sentence| decode_sentence(sentence).map(Part::Typed))
         .collect()
+}
+
+/// A reflexive payment is shared with the ability it creates. Read the
+/// original sentences before the resolving-control pass separates choices.
+fn reflexive_part(
+    effects: &[serde_json::Value],
+    site: &control::Site<'_>,
+    line: &str,
+) -> Result<Option<Part>, Failure> {
+    let Ok(typed) =
+        serde_json::from_value::<Vec<ast::Sentence>>(serde_json::Value::Array(effects.to_vec()))
+    else {
+        // Ordinary effects still take the shared resolving-control decoder.
+        return Ok(None);
+    };
+    let part = resolution_triggers::reflexive(&typed, site, line)?;
+    if part.is_some()
+        && let Some(field) = effects
+            .iter()
+            .find_map(|sentence| crate::operands::null_field(sentence, "effects"))
+    {
+        return Err(unsupported(
+            "effects.steps",
+            format!("explicit null in a step: {field}"),
+        ));
+    }
+    Ok(part)
 }
 
 /// Decode one effect sentence; every step decodes through the generated
@@ -283,7 +309,7 @@ fn append_effects(
         .into_iter()
         .map(|part| match part {
             Part::Typed(sentence) => Ok(sentence),
-            Part::Revealed(_) | Part::Reflexive(..) | Part::Departure(_) => Err(unsupported(
+            Part::Revealed(_) | Part::Reflexive(..) => Err(unsupported(
                 "compose.step",
                 "effect requires its whole-block lowering",
             )),
@@ -473,9 +499,7 @@ fn trigger_event(
             _ => None,
         })
         .collect::<Option<Vec<_>>>();
-    if let [Part::Departure(parent)] = parts.as_slice() {
-        program = parent.clone();
-    } else if let [Part::Reflexive(payment, sentence)] = parts.as_slice() {
+    if let [Part::Reflexive(payment, sentence)] = parts.as_slice() {
         program
             .instructions
             .push(resolution_triggers::lower_reflexive(
@@ -926,7 +950,6 @@ fn compose_face(
             }
         }
         binding_gate(resolution.referenced(&printed), &mut deferred)?;
-        binding_gate(resolution.validate_delayed_returns(&printed), &mut deferred)?;
         binding_gate(resolution.source_exclusions(&printed), &mut deferred)?;
     }
     let types = type_line::parse(
@@ -1548,7 +1571,7 @@ fn compose_face(
                         .iter()
                         .map(|p| match p {
                             Part::Typed(s) => Some(s.clone()),
-                            Part::Revealed(_) | Part::Reflexive(..) | Part::Departure(_) => None,
+                            Part::Revealed(_) | Part::Reflexive(..) => None,
                         })
                         .collect();
                     // A mana ability has no resolution-time control (CR 605.3b).
@@ -1730,18 +1753,8 @@ fn compose_face(
                         printed: &printed[block],
                         context: Context::Triggered,
                     };
-                    let ability = if let Some(parent) =
-                        resolution_triggers::departure(&effects, &site, &result.lines[block].text)?
-                    {
-                        trigger(
-                            &card,
-                            &event,
-                            vec![Part::Departure(parent)],
-                            condition.as_ref(),
-                            block,
-                        )?
-                    } else if let Some(part) =
-                        resolution_triggers::reflexive(&effects, &site, &result.lines[block].text)?
+                    let ability = if let Some(part) =
+                        reflexive_part(&effects, &site, &result.lines[block].text)?
                     {
                         trigger(&card, &event, vec![part], condition.as_ref(), block)?
                     } else {

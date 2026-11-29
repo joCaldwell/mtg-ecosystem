@@ -1,12 +1,12 @@
 //! One-shot triggered abilities owned by a resolving invocation.
 //!
 //! Step watchers cover the next end step, next turn's upkeep and a
-//! controller's upkeep. Departure watchers bind an exact incarnation.
+//! controller's upkeep.
 //! Reflexive watchers fire on the invocation's actual payment. A permanent
 //! spell's paid alternative cost can register a step watcher against the
 //! battlefield incarnation produced by resolution.
 //!
-//! CR 400.7e/j, 513.2, 603.6c, 603.7a–e, 603.12, 800.4a.
+//! CR 400.7j, 513.2, 603.7a–e, 603.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::tokens::TokenTemplate;
 use super::*;
@@ -62,7 +62,6 @@ pub struct ResolutionTrigger {
     step: TurnStep,
     source_facts: ObjectBefore,
     capture: Option<Capture>,
-    watched: Option<ObjectId>,
     firing: Option<Firing>,
     retired: bool,
 }
@@ -116,7 +115,7 @@ impl CreatorProgram {
 impl ResolutionTrigger {
     fn due(&self, event: &DelayedEvent, step: TurnStep, owner: PlayerId, turn: u64) -> bool {
         match event {
-            DelayedEvent::NextEndStep | DelayedEvent::NextEndStepAfterExile { .. } => {
+            DelayedEvent::NextEndStep => {
                 let offset = u64::from(matches!(self.step, TurnStep::End | TurnStep::Cleanup));
                 step == TurnStep::End && self.turn.checked_add(offset) == Some(turn)
             }
@@ -202,7 +201,6 @@ impl RulesTxn {
         &mut self,
         frame: &Resolving,
         capture: Option<Capture>,
-        watched: Option<ObjectId>,
     ) -> Result<(), String> {
         let entry = self.entry(frame.stack_id)?;
         if !self.is_live(entry.controller) {
@@ -223,7 +221,6 @@ impl RulesTxn {
             step: self.state.rules.turn.step,
             source_facts,
             capture,
-            watched,
             firing: None,
             retired: false,
         };
@@ -277,7 +274,6 @@ impl RulesTxn {
                 actual: movement,
             }),
             source_facts,
-            watched: None,
             firing: None,
             retired: false,
         };
@@ -357,9 +353,7 @@ impl RulesTxn {
     pub(super) fn execute_delayed_trigger(
         &mut self,
         frame: Resolving,
-        event: &DelayedEvent,
         capture_from: Option<u32>,
-        block: u32,
     ) -> Result<(), String> {
         if let Some(producer) = capture_from {
             let outcome = frame
@@ -374,164 +368,12 @@ impl RulesTxn {
                         target: actual.previous,
                         actual: actual.clone(),
                     }),
-                    None,
                 )?;
             }
-            return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
+        } else {
+            self.register_resolution_trigger(&frame, None)?;
         }
-        let mut capture = None;
-        let mut watched = None;
-        match *event {
-            DelayedEvent::NextEndStepAfterExile { slot } => {
-                if let Some(target) = self.resolving_creature(&frame, slot)? {
-                    let actual = self.move_object_for(
-                        target,
-                        Zone::Exile,
-                        self.instruction_cause(&frame, block)?,
-                    )?;
-                    capture = Some(Capture { target, actual });
-                } else {
-                    return self
-                        .finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-                }
-            }
-            DelayedEvent::TargetLeavesAfterExilingSource { slot } => {
-                watched = self.resolving_creature(&frame, slot)?;
-                let StackKind::Triggered {
-                    witness:
-                        TriggerEventWitness::ZoneChange {
-                            change: movement, ..
-                        },
-                    ..
-                } = &self.entry(frame.stack_id)?.kind
-                else {
-                    return Err("delayed departure watcher requires a dies trigger".into());
-                };
-                let target = movement.successor;
-                if self
-                    .current(target)
-                    .is_ok_and(|o| matches!(o.zone, Zone::Graveyard { .. }))
-                    && !self.state.rules.tokens.contains_key(&target.card)
-                {
-                    let actual = self.move_object_for(
-                        target,
-                        Zone::Exile,
-                        self.instruction_cause(&frame, block)?,
-                    )?;
-                    capture = Some(Capture { target, actual });
-                }
-                if watched.is_none() {
-                    return self.finish_instruction(
-                        frame,
-                        InstructionOutcome::Effect {
-                            actual: capture.map(|capture| EventFacts {
-                                movement: Some(capture.actual),
-                                ..Default::default()
-                            }),
-                        },
-                    );
-                }
-            }
-            _ => {}
-        }
-        let actual = capture.as_ref().map(|capture| EventFacts {
-            movement: Some(capture.actual.clone()),
-            ..Default::default()
-        });
-        self.register_resolution_trigger(&frame, capture, watched)?;
-        self.finish_instruction(frame, InstructionOutcome::Effect { actual })
-    }
-
-    fn resolving_creature(&self, frame: &Resolving, slot: u32) -> Result<Option<ObjectId>, String> {
-        Ok(self
-            .entry(frame.stack_id)?
-            .targets
-            .get(slot as usize)
-            .copied()
-            .filter(|&object| {
-                frame.legal_targets.get(slot as usize) == Some(&true)
-                    && self
-                        .current(object)
-                        .is_ok_and(|object| object.present_on_battlefield())
-            }))
-    }
-
-    /// CR 603.6c, 603.7c: a watcher fires on each actual departure of its
-    /// exact incarnation, read from the movement facet.
-    pub(super) fn collect_resolution_departure(
-        &mut self,
-        before: &RulesTxn,
-        event: &OccurrenceId,
-        members: &[Actual],
-    ) -> Result<(), String> {
-        for actual in members {
-            let Some(witness) = Self::actual_witness(actual).filter(TriggerEventWitness::leaves)
-            else {
-                continue;
-            };
-            let object = witness.subject().ok_or("missing departure subject")?;
-            self.fire_departure_watchers(before, event, object, witness)?;
-        }
-        Ok(())
-    }
-
-    fn fire_departure_watchers(
-        &mut self,
-        before: &RulesTxn,
-        event: &OccurrenceId,
-        object: ObjectId,
-        witness: TriggerEventWitness,
-    ) -> Result<(), String> {
-        let ready: Vec<_> = self
-            .state
-            .rules
-            .resolution_triggers
-            .iter()
-            .filter_map(|(&creator, row)| {
-                (row.watched == Some(object)
-                    && !row.retired
-                    && row.firing.is_none()
-                    && self.is_live(row.controller))
-                .then_some(creator)
-            })
-            .collect();
-        if ready.is_empty() {
-            return Ok(());
-        }
-        self.preflight_trigger_emission(ready.len())?;
-        let binding = before.followup_event_binding(&witness)?;
-        for creator in ready {
-            self.fire_resolution_trigger(
-                creator,
-                TriggerOccurrenceId::Batch(event.clone()),
-                witness.clone(),
-                binding.clone(),
-            )?;
-        }
-        Ok(())
-    }
-
-    // CR 733.1: reversing a paid mana ability cancels any watcher firing from
-    // an undone cost occurrence and restores its still-waiting incarnation.
-    pub(super) fn undo_resolution_departure(&mut self, events: &[EventId]) {
-        let undone = |fire: &Firing| {
-            matches!(&fire.occurrence, TriggerOccurrenceId::Batch(id)
-                if events.iter().any(|event| event.occurrence == *id))
-        };
-        if !self
-            .state
-            .rules
-            .resolution_triggers
-            .values()
-            .any(|row| row.watched.is_some() && row.firing.as_ref().is_some_and(undone))
-        {
-            return;
-        }
-        for row in self.rules_mut().resolution_triggers.values_mut() {
-            if row.watched.is_some() && row.firing.as_ref().is_some_and(undone) {
-                row.firing = None;
-            }
-        }
+        self.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
     }
 
     pub(super) fn collect_reflexive_payment(
@@ -549,7 +391,7 @@ impl RulesTxn {
         {
             return Err("reflexive trigger requires actual payment".into());
         }
-        self.register_resolution_trigger(&frame, None, None)?;
+        self.register_resolution_trigger(&frame, None)?;
         let witness = TriggerEventWitness::ResolutionPaid {
             player: controller,
             cost: cost.clone(),
@@ -728,52 +570,6 @@ impl RulesTxn {
         };
         self.move_board_objects(frame, objects, action, block, false)
     }
-
-    pub(super) fn execute_captured_return(
-        &mut self,
-        frame: Resolving,
-        block: u32,
-    ) -> Result<(), String> {
-        let entry = self.entry(frame.stack_id)?;
-        let StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Followup { creator },
-            ..
-        } = entry.kind
-        else {
-            return Err("captured return has no delayed invocation".into());
-        };
-        let row = self
-            .state
-            .rules
-            .resolution_triggers
-            .get(&creator)
-            .ok_or("missing captured return origin")?;
-        let target = row.capture.as_ref().map(|capture| capture.actual.successor);
-        let actual = if let Some(target) = target
-            && self
-                .current(target)
-                .is_ok_and(|object| object.zone == Zone::Exile)
-            && !self.state.rules.tokens.contains_key(&target.card)
-            // CR 712.14b: a modal card returning from exile uses its
-            // front face. An instant or sorcery front stays in exile.
-            && !matches!(
-                self.copiable_definition(target)?.characteristics.kind,
-                CardKind::Instant | CardKind::Sorcery
-            ) {
-            let movement = self.move_object_for(
-                target,
-                Zone::Battlefield,
-                self.instruction_cause(&frame, block)?,
-            )?;
-            Some(EventFacts {
-                movement: Some(movement),
-                ..Default::default()
-            })
-        } else {
-            None
-        };
-        self.finish_instruction(frame, InstructionOutcome::Effect { actual })
-    }
 }
 
 impl RulesTxn {
@@ -812,9 +608,7 @@ impl RulesTxn {
             .iter()
             .filter_map(|(&id, row)| {
                 (!row.retired
-                    && (row.firing.is_some()
-                        || !self.is_live(row.controller)
-                        || self.watch_removed_with_owner(row))
+                    && (row.firing.is_some() || !self.is_live(row.controller))
                     && !in_flight.contains(&id))
                 .then_some(id)
             })
@@ -827,20 +621,6 @@ impl RulesTxn {
                     .retired = true;
             }
         }
-    }
-
-    // A phased-out permanent that leaves with its owner does not trigger a
-    // leaves-the-battlefield ability (CR 603.6c). Its incarnation is gone.
-    fn watch_removed_with_owner(&self, row: &ResolutionTrigger) -> bool {
-        row.watched.is_some_and(|watched| {
-            self.current(watched).is_err()
-                && self
-                    .state
-                    .rules
-                    .cards
-                    .get(&watched.card)
-                    .is_some_and(|card| !self.is_live(card.owner))
-        })
     }
 
     pub(super) fn resolution_trigger_history_charge(&self) -> usize {
@@ -909,10 +689,7 @@ impl RulesTxn {
                 || !seated(row.source_facts.controller)
                 || !seated(row.source_facts.default_controller)
                 || (!row.retired && row.firing.is_none() && !self.is_live(row.controller))
-                || (row.retired
-                    && row.firing.is_none()
-                    && self.is_live(row.controller)
-                    && !self.watch_removed_with_owner(row))
+                || (row.retired && row.firing.is_none() && self.is_live(row.controller))
                 || in_flight.contains(&creator) != (row.firing.is_some() && !row.retired)
                 // CR 712.18: only a transforming card changes face or count.
                 || ((row.source_face != row.source.face || row.source_transforms > 0)
@@ -954,24 +731,9 @@ impl RulesTxn {
                     capture_from,
                     ..
                 } => {
-                    let leaves =
-                        if let DelayedEvent::TargetLeavesAfterExilingSource { slot } = event {
-                            let watched = row.watched.ok_or("missing delayed departure subject")?;
-                            self.validate_resolution_departure(creator, row, watched, *slot)?;
-                            true
-                        } else {
-                            if row.watched.is_some() {
-                                return Err("unexpected delayed departure subject".into());
-                            }
-                            false
-                        };
                     if let Some(capture) = &row.capture {
                         let movement = &capture.actual;
-                        let landed = if from_completion || capture_from.is_some() {
-                            Zone::Battlefield
-                        } else {
-                            Zone::Exile
-                        };
+                        let landed = Zone::Battlefield;
                         let bound = match event {
                             DelayedEvent::NextEndStep if from_completion => {
                                 movement.from == Zone::Stack && capture.target == row.source
@@ -983,22 +745,6 @@ impl RulesTxn {
                                     })
                                     && capture.target == row.source
                                     && row.source_facts.owner == row.controller
-                            }
-                            DelayedEvent::NextEndStepAfterExile { slot } => {
-                                movement.from == Zone::Battlefield
-                                    && !self.entry(creator).is_ok_and(|e| {
-                                        e.targets.get(*slot as usize) != Some(&capture.target)
-                                    })
-                            }
-                            DelayedEvent::TargetLeavesAfterExilingSource { .. } => {
-                                movement.from
-                                    == (Zone::Graveyard {
-                                        owner: row.source_facts.owner,
-                                    })
-                                    && capture.target.card == row.source.card
-                                    && capture.target.face.is_front()
-                                    && row.source.incarnation.checked_add(1)
-                                        == Some(capture.target.incarnation)
                             }
                             _ => false,
                         };
@@ -1023,20 +769,12 @@ impl RulesTxn {
                         {
                             return Err("resolution trigger captured incarnation invariant".into());
                         }
-                    } else if from_completion
-                        || capture_from.is_some()
-                        || matches!(event, DelayedEvent::NextEndStepAfterExile { .. })
-                    {
+                    } else if from_completion || capture_from.is_some() {
                         return Err("resolution trigger lacks captured movement".into());
-                    }
-                    if leaves {
-                        continue;
                     }
                     let after = |stamp: &StepStamp| stamp.batch >= row.first_batch;
                     let due = match event {
-                        DelayedEvent::NextEndStep | DelayedEvent::NextEndStepAfterExile { .. } => {
-                            clock.end.as_ref().is_some_and(after)
-                        }
+                        DelayedEvent::NextEndStep => clock.end.as_ref().is_some_and(after),
                         DelayedEvent::NextTurnUpkeep => clock
                             .upkeep
                             .iter()
@@ -1085,7 +823,6 @@ impl RulesTxn {
                 }
                 Node::Reflexive { payment, .. } => {
                     if row.capture.is_some()
-                        || row.watched.is_some()
                         || !matches!(&row.firing,
                         Some(Firing { occurrence: TriggerOccurrenceId::Batch(event), witness: TriggerEventWitness::ResolutionPaid { player, cost }, .. })
                         if event.path.is_empty() && event.batch.checked_add(1) == Some(row.first_batch)
@@ -1096,60 +833,6 @@ impl RulesTxn {
                 }
                 _ => return Err("invalid resolution trigger origin node".into()),
             }
-        }
-        Ok(())
-    }
-
-    fn validate_resolution_departure(
-        &self,
-        creator: StackId,
-        row: &ResolutionTrigger,
-        watched: ObjectId,
-        slot: u32,
-    ) -> Result<(), String> {
-        let rules = &self.state.rules;
-        if self.copiable_definition(watched).is_err()
-            || self
-                .entry(creator)
-                .is_ok_and(|e| e.targets.get(slot as usize) != Some(&watched))
-        {
-            return Err("delayed departure subject invariant".into());
-        }
-        if let Some(fire) = &row.firing {
-            let valid = match &fire.witness {
-                TriggerEventWitness::ZoneChange {
-                    member,
-                    change: movement,
-                } => {
-                    matches!(&fire.occurrence, TriggerOccurrenceId::Batch(id) if *id == member.occurrence)
-                        && movement.previous == watched
-                        && movement.from == Zone::Battlefield
-                        && movement.destination != Zone::Battlefield
-                        && movement.previous.card == movement.successor.card
-                        && movement.successor.face.is_front()
-                        && watched.incarnation.checked_add(1)
-                            == Some(movement.successor.incarnation)
-                }
-                TriggerEventWitness::PermanentLeftGame { object, owner } => {
-                    *object == watched
-                        && !self.is_live(*owner)
-                        && rules.cards[&object.card].owner == *owner
-                }
-                _ => false,
-            };
-            if !valid
-                || self.current(watched).is_ok()
-                || !matches!(&fire.occurrence, TriggerOccurrenceId::Batch(id)
-                    if id.batch >= row.first_batch && id.batch < rules.next_batch_id)
-            {
-                return Err("delayed departure firing evidence invariant".into());
-            }
-        } else if !row.retired
-            && !self
-                .current(watched)
-                .is_ok_and(|object| object.zone == Zone::Battlefield)
-        {
-            return Err("delayed departure already occurred".into());
         }
         Ok(())
     }
