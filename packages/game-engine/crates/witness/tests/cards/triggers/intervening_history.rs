@@ -109,6 +109,7 @@ fn intervening_history_creature_death_uses_its_pre_move_controller() {
             .plus_one_counters,
         1.into()
     );
+    assert_recoverable((&game).into());
 }
 
 /// Nightpack Ambusher's "Other Wolves and Werewolves you control get +1/+1"

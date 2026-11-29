@@ -130,6 +130,7 @@ fn skirsdag_high_priest_reads_any_creature_dying() {
     assert!(may(&g, 0, priest, 0));
     assert!(actions(&mut g).contains(&activate(priest, 0)));
     checked(&g);
+    assert_recoverable((&g).into());
 }
 
 /// Endless Atlas: "{2}, {T}: Draw a card. Activate only if you control three
