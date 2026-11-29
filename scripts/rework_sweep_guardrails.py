@@ -22,6 +22,11 @@ def binder_guardrails(archive, trace, supported):
             if trace is None or row['oracleIdentity'] not in trace:
                 continue
             record = trace[row['oracleIdentity']]
+            # A card composed from Rust's proved account reads no binder
+            # verdict.
+            if 'proved_account' in record:
+                independent.add(row['oracleIdentity'])
+                continue
             if 'binder_dependent' in record:
                 if record['binder_dependent'] is False:
                     independent.add(row['oracleIdentity'])

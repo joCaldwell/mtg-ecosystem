@@ -423,14 +423,16 @@ class SweepTests(unittest.TestCase):
             {'oracleIdentity': 'sole', 'faces': faces, 'binding': {}, 'resolutionSha256': 'hash'},
             {'oracleIdentity': 'mixed', 'faces': [*faces, *faces]},
             {'oracleIdentity': 'explicit', 'faces': faces},
+            {'oracleIdentity': 'proved', 'faces': faces},
         ]
         archive.write_text(''.join(json.dumps(row) + '\n' for row in [{}, *rows]))
         search = {'source_choices': [{'family': 'grouped-search', 'block': 0}]}
-        trace = {'sole': search, 'mixed': search, 'explicit': {**search, 'binder_dependent': True}}
+        trace = {'sole': search, 'mixed': search, 'explicit': {**search, 'binder_dependent': True},
+                 'proved': {'proved_account': {}}}
         result = binder_guardrails(archive, trace, set(trace))
         self.assertEqual(result['binder_fields'], {'count': 2, 'names': ['binding', 'resolutionSha256']})
         self.assertEqual(result['binder_dependent_definitions'],
-                         {'count': 2, 'binder_independent': ['sole']})
+                         {'count': 2, 'binder_independent': ['proved', 'sole']})
         self.assertIsNone(binder_guardrails(archive, None, set(trace))['binder_dependent_definitions']['count'])
 
     def test_guardrails_rejects_missing_kernel_source(self):

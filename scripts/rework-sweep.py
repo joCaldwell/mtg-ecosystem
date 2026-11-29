@@ -349,6 +349,8 @@ def measure_run(options, archive, pools, cohorts, out):
                 require(oid not in trace, f'duplicate reference trace identity: {oid}')
                 require(type(row.get('binder_dependent', False)) is bool, 'invalid binder dependency marker')
                 trace[oid] = row
+        # The trace also lists proved accounts of cards that did not lower.
+        trace = {oid: row for oid, row in trace.items() if row.get('lowered', True)}
         require(trace.keys() == supported, 'reference trace identities differ from lowered coverage')
         report['reference_trace_sha256'] = sha256(reference_trace)
     if sim and not bulk:
