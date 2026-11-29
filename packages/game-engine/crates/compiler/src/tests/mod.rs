@@ -63,9 +63,10 @@ fn rejects_hash_version_unknown_field_and_incomplete_face() {
 
 #[test]
 fn synthetic_cast_color_uses_spell_characteristics() {
-    let filter: SourceTypeFilter =
+    let filter: ast::ObjectFilter =
         serde_json::from_str(r#"{"cls":"spell","colors":["blue"]}"#).unwrap();
-    let predicate = lower_type_predicate(&filter, Some("spell"), true, 0).unwrap();
+    let predicate =
+        lower_type_predicate(&filter, Some(ast::ObjectFilterCls::Spell), true, 0).unwrap();
     let mut spell: Characteristics = serde_json::from_value(serde_json::json!({
         "kind":"instant", "subtypes":[], "basic":false, "legendary":false,
         "mana_cost":{"generic":"0","colored":[]}, "colors":["R"], "color_identity":["R","U"],

@@ -148,25 +148,28 @@ pub(crate) mod power_entry_draw {
         )
     }
 
+    /// A filter `Shape::Event` holds, counted `count`.
     pub(crate) fn minimum_power(
-        filter: &TriggerFilter,
-        count: &Count,
+        filter: &ast::ObjectFilter,
+        count: u32,
     ) -> Result<Quantity, Failure> {
-        let Some([property]) = &filter.properties else {
+        let Some([property]) = filter.properties.as_deref() else {
             return Err(shape_error());
         };
-        if !fixed_one(count)
-            || filter.types != ["creature"]
+        let Some(minimum) = fixed_count(&property.comparison.value) else {
+            return Err(shape_error());
+        };
+        if count != 1
+            || strings(&filter.types) != ["creature"]
             || filter.control.is_some()
-            || filter.other
-            || filter.non_token
-            || !filter.non_subtypes.is_empty()
-            || property.property != "power"
-            || property.comparison.op != "ge"
-            || property.comparison.value.amount != "fixed"
+            || filter.other == Some(true)
+            || filter.non_token == Some(true)
+            || !strings(&filter.non_subtypes).is_empty()
+            || property.property != ast::PropertyConstraintProperty::Power
+            || property.comparison.op != ast::ComparisonOp::Ge
         {
             return Err(shape_error());
         }
-        Ok(i64::from(property.comparison.value.value).into())
+        Ok(i64::from(minimum).into())
     }
 }
