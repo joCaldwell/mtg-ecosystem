@@ -132,6 +132,7 @@ impl RulesTxn {
             .ok_or("no live player after resolution")?;
         self.stabilize()
     }
+    #[cfg(any(test, feature = "testkit"))]
     pub(crate) fn payment_pool(
         &self,
         player: PlayerId,
