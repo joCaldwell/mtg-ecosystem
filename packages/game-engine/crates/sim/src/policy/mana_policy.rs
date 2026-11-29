@@ -727,6 +727,7 @@ pub(super) fn plan_with_reservations(
         for (identity, ability) in printed.chain(granted) {
             if ability
                 .spend_restriction
+                .as_ref()
                 .is_some_and(|rule| !rule.permits_resolution_payment())
                 || !usable_printed(ability, o, &life)
                 || !condition_holds(view, o, ability.condition.as_ref())

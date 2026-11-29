@@ -1,11 +1,10 @@
 use super::*;
 
 /// CR 106.6: the purchase that owns this exact payment window.
-#[derive(Clone, Copy)]
 pub(in crate::engine) enum ManaUse {
-    Spell(ManaSpellTraits),
+    Spell(Characteristics),
     Activation {
-        source: Option<ManaSpellTraits>,
+        source: Option<Characteristics>,
         battlefield: bool,
     },
     Resolution,
@@ -69,16 +68,16 @@ impl RulesTxn {
         let restricted = payer
             .restricted_mana
             .iter()
-            .filter(|unit| match use_on {
-                ManaUse::Spell(spell) => unit.restriction.permits_spell(spell),
-                ManaUse::Activation {
-                    source,
-                    battlefield,
-                } => source.map_or_else(
-                    || unit.restriction.permits_activation(false),
-                    |source| unit.restriction.permits_activation_of(source, battlefield),
-                ),
-                ManaUse::Resolution => unit.restriction.permits_resolution_payment(),
+            .filter(|unit| {
+                let rule = &unit.restriction;
+                match &use_on {
+                    ManaUse::Spell(spell) => rule.permits_spell(spell),
+                    ManaUse::Activation {
+                        source,
+                        battlefield,
+                    } => rule.permits_activation(source.as_ref(), *battlefield),
+                    ManaUse::Resolution => rule.permits_resolution_payment(),
+                }
             })
             .cloned()
             .collect();
@@ -104,9 +103,7 @@ impl RulesTxn {
 
     pub(super) fn announced_mana_use(&self, stack: &StackInstance) -> Result<ManaUse, String> {
         Ok(if stack.kind.is_spell() {
-            ManaUse::Spell(ManaSpellTraits::from_characteristics(
-                &self.derived_characteristics_with_sources(stack.source, None)?,
-            ))
+            ManaUse::Spell(self.derived_characteristics_with_sources(stack.source, None)?)
         } else {
             self.activation_mana_use(stack.source, stack.source_facts.as_ref())?
         })
@@ -119,15 +116,10 @@ impl RulesTxn {
     ) -> Result<ManaUse, String> {
         let (source, battlefield) = match self.current(source) {
             Ok(object) => (
-                Some(ManaSpellTraits::from_characteristics(
-                    &self.derived_characteristics_with_sources(source, None)?,
-                )),
+                Some(self.derived_characteristics_with_sources(source, None)?),
                 object.present_on_battlefield(),
             ),
-            Err(_) => (
-                last.map(|facts| ManaSpellTraits::from_characteristics(&facts.characteristics)),
-                false,
-            ),
+            Err(_) => (last.map(|facts| facts.characteristics.clone()), false),
         };
         Ok(ManaUse::Activation {
             source,
@@ -648,7 +640,7 @@ impl RulesTxn {
             ManaUse::Spell(spell) => cast
                 .spending_restricted
                 .iter()
-                .any(|unit| unit.restriction.prevents_countering(spell)),
+                .any(|unit| unit.restriction.prevents_countering(&spell)),
             _ => false,
         };
         let proposed = {

@@ -17,6 +17,7 @@ fn board() -> Board {
     for raw in [
         record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361"), // Ancient Ziggurat
         record!("36937483-30cb-449a-8028-75017a124922"), // Boseiju
+        record!("f9d3b046-0b95-4103-a630-4b3fb88bb60b"), // Delighted Halfling
         record!("215fd0b4-5817-4335-a0ed-1694e44bde41"), // Omen Hawker
         record!("cc187110-1148-4090-bbb8-e205694a39f5"), // Counterspell
         record!("3407fe41-fdd3-4119-8f70-4bc4590a379f"), // Negate
@@ -601,6 +602,7 @@ fn creature_only_mana_is_bound_to_the_purchase_on_restore() {
     Driver::request(&mut game, Q);
     assert!(game.state.rules.players[0].restricted_mana.is_empty());
     assert!(game.state.rules.stack.last().unwrap().paid.is_some());
+    assert_recoverable((&game).into());
 }
 
 #[test]
@@ -650,7 +652,63 @@ fn uncounterable_rider_uses_the_selected_mana_and_only_that_spell() {
         counter(&mut game, 4, &[5, 6]);
         resolve(&mut game);
         assert_eq!(game.state.rules.stack.len(), usize::from(use_rider));
+        assert_recoverable((&game).into());
     }
+}
+
+#[test]
+fn halfling_mana_pays_for_and_protects_only_a_legendary_spell() {
+    use std::collections::BTreeMap;
+    let board = board()
+        .permanent_or_hand("Delighted Halfling", 0, 0, false)
+        .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, true)
+        .permanent_or_hand("Llanowar Elves", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Counterspell", 1, 1, true)
+        .permanent_or_hand("Island", 1, 1, false)
+        .permanent_or_hand("Island", 1, 1, false);
+    let mut game = Game::new(board.libraries("Forest", 4).prepare());
+    priority_mana(&mut game, 0);
+    select(
+        &mut game,
+        Candidate::ManaAbility {
+            ability: mtg_core::ManaAbilityIdentity::Printed { index: 1 },
+        },
+    );
+    select(&mut game, Candidate::Color { color: Color::W });
+    priority_mana(&mut game, 3);
+    let mut game = round_trip(&game);
+    let bucket = game.state.rules.players[0].restricted_mana.clone();
+    assert_eq!(bucket.len(), 1);
+
+    let mut nonlegendary = round_trip(&game);
+    Driver::cast(&mut nonlegendary, CardId(2));
+    assert!(witness_pool(&mut nonlegendary).restricted.is_empty());
+    finish_mana(&mut nonlegendary);
+    Driver::answer(
+        &mut nonlegendary,
+        Q,
+        Answer::Pay {
+            pay: PayAnswer::Spend {
+                unrestricted: BTreeMap::from([(Color::G, 1.into())]),
+            },
+        },
+    );
+    Driver::request(&mut nonlegendary, Q);
+    assert!(!nonlegendary.state.rules.stack[0].mana_uncounterable);
+    assert_eq!(nonlegendary.state.rules.players[0].restricted_mana, bucket);
+    assert_recoverable((&nonlegendary).into());
+
+    Driver::cast(&mut game, CardId(1));
+    assert_eq!(witness_pool(&mut game).restricted, bucket);
+    finish_mana(&mut game);
+    spend_witness(&mut game, BTreeMap::new(), bucket);
+    Driver::request(&mut game, Q);
+    assert!(game.state.rules.stack[0].mana_uncounterable);
+    counter(&mut game, 4, &[5, 6]);
+    resolve(&mut game);
+    assert_eq!(game.state.rules.stack.len(), 1);
+    assert_recoverable((&game).into());
 }
 
 #[test]
@@ -716,26 +774,49 @@ fn activation_mana_is_eligible_only_for_activation_while_rider_mana_can_pay_reso
     assert_eq!(zone(&game, 0), Zone::Stack);
     assert!(!game.state.rules.stack[0].mana_uncounterable);
     assert_eq!(game.state.rules.players[0].restricted_mana.len(), 2);
+    assert_recoverable((&game).into());
 }
 
 #[test]
 fn ranked_frozen_spend_restrictions_compile() {
+    use mtg_contracts::kir::{Atom, Pred};
+    let spell = |filter| ManaSpendPermit::Spell { filter };
+    let ability = |source| ManaSpendPermit::Activation {
+        source,
+        battlefield: true,
+    };
+    let artifact = Pred(vec![Atom::Type {
+        kind: CardKind::Artifact,
+    }]);
+    let colorless = Pred(
+        [Color::W, Color::U, Color::B, Color::R, Color::G]
+            .map(|color| Atom::NotColor { color })
+            .into(),
+    );
+    let mut eldrazi = colorless.clone();
+    eldrazi.0.push(Atom::Subtype {
+        subtype: "Eldrazi".into(),
+    });
+    let legendary = Pred(vec![Atom::Legendary]);
     for (raw, expected) in [
         (
             record!("7fab8d65-af51-47d3-8f10-2676bf6e8ba3"),
-            mtg_contracts::ManaSpendRestriction::ColorlessEldraziSpellOrAbility,
+            ManaUnitRule::new(vec![spell(eldrazi.clone()), ability(eldrazi)], None),
         ),
         (
             record!("8ea46945-d5ab-4209-b473-4769e7b8b962"),
-            mtg_contracts::ManaSpendRestriction::ColorlessSpell,
+            ManaUnitRule::new(vec![spell(colorless)], None),
         ),
         (
             record!("b36accb4-cde6-4b1d-b549-8c975cfa999d"),
-            mtg_contracts::ManaSpendRestriction::ArtifactSpellOrArtifactAbility,
+            ManaUnitRule::new(vec![spell(artifact.clone()), ability(artifact)], None),
         ),
         (
             record!("f9d3b046-0b95-4103-a630-4b3fb88bb60b"),
-            mtg_contracts::ManaSpendRestriction::LegendarySpellUncounterable,
+            ManaUnitRule::new(
+                vec![spell(legendary.clone())],
+                Some(ManaSpendEffect::CannotBeCountered { spell: legendary }),
+            ),
         ),
     ] {
         let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
@@ -746,7 +827,7 @@ fn ranked_frozen_spend_restrictions_compile() {
             definition
                 .mana_abilities
                 .iter()
-                .any(|ability| ability.spend_restriction == Some(expected))
+                .any(|ability| ability.spend_restriction.as_ref() == Some(&expected))
         );
     }
 }

@@ -163,7 +163,7 @@ fn printed(text: &str, statics: bool) -> Counts {
 
 /// The carrier one AST member is: `key` holding `child` in an object whose
 /// `conditionKind` is `kind`. Then every carrier inside `child`.
-fn member(key: &str, child: &Value, kind: Option<&str>, found: &mut Counts) {
+fn member(parent: &Value, key: &str, child: &Value, kind: Option<&str>, found: &mut Counts) {
     match (key, child) {
         ("optional", Value::Bool(true)) => found.may += 1,
         ("effect" | "static", Value::String(tag)) => match tag.as_str() {
@@ -205,14 +205,7 @@ fn member(key: &str, child: &Value, kind: Option<&str>, found: &mut Counts) {
             found.condition += 1;
         }
         // CR 106.6: the conditional rider is scoped to the spend, not the activation.
-        ("riders", Value::Array(_))
-            if matches!(
-                crate::rules::lower_spend_restriction(None, Some(child)),
-                Ok(Some(ManaSpendRestriction::InstantOrSorceryUncounterable))
-            ) =>
-        {
-            found.condition += 1;
-        }
+        ("riders", Value::Array(_)) if conditional_mana_rider(parent) => found.condition += 1,
         ("countered", _) => found.condition += 1,
         ("rule", Value::String(rule)) if rule.ends_with("-requirement") => found.condition += 1,
         ("upTo", Value::Bool(true)) => found.limit += 1,
@@ -220,6 +213,14 @@ fn member(key: &str, child: &Value, kind: Option<&str>, found: &mut Counts) {
         _ => {}
     }
     carriers(child, found);
+}
+
+fn conditional_mana_rider(step: &Value) -> bool {
+    step["effect"] == "add-mana"
+        && step.get("riders").is_some_and(|riders| {
+            crate::rules::lower_spend_restriction(step.get("restriction"), Some(riders))
+                .is_ok_and(|rule| rule.is_some_and(|rule| rule.permits_resolution_payment()))
+        })
 }
 
 // CR 601.2c: "any number of target" has no printed bound. Preserve
@@ -239,7 +240,7 @@ fn selection_member(
     {
         found.unbounded_targets += 1;
     } else {
-        member(key, child, kind, found);
+        member(parent, key, child, kind, found);
     }
 }
 
@@ -383,12 +384,7 @@ pub(super) fn choices_printed(
                 if segments
                     .iter()
                     .any(|(fields, ..)| fields.contains(&rider_path))
-                    && ability.pointer(&rider_path).is_some_and(|riders| {
-                        matches!(
-                            crate::rules::lower_spend_restriction(None, Some(riders)),
-                            Ok(Some(ManaSpendRestriction::InstantOrSorceryUncounterable))
-                        )
-                    })
+                    && node["steps"].get(0).is_some_and(conditional_mana_rider)
                 {
                     found.condition -= 1;
                 }

@@ -1,282 +1,233 @@
-//! Restricted mana remains restricted until spent or lost (CR 106.6).
+//! CR 106.6: the production rule remains with a mana unit until spent or lost.
+//! Purchase predicates cover spells, activated abilities and resolution
+//! payments (CR 601.2h, 602.2b, 608.2d). They share the KIR characteristic
+//! atoms and linked creature-type choice (CR 205, 607.2d). A spend effect
+//! can prohibit countering the paid spell (CR 101.2, 701.6).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use crate::kir::CreatureType;
+use crate::kir::{Atom, CreatureType, Pred};
 use std::collections::BTreeMap;
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum ManaSpendRestriction {
-    ActivatedAbility,
-    ArtifactSpellOrArtifactAbility,
-    ArtifactAbility,
-    ColorlessSpell,
-    ColorlessEldraziSpellOrAbility,
-    SpellType {
-        kind: CardKind,
-    },
-    LegendarySpellUncounterable,
-    InstantOrSorceryUncounterable,
-    ColorlessSpellOrActivatedAbility,
-    CreatureSpellOrBattlefieldCreatureAbility,
-    SpellSubtypes {
-        any_of: [ManaSpellSubtype; 3],
-    },
-    CreatureType {
-        selection: CreatureTypeSpend,
-        ability_sources: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        on_spend: Option<ManaSpendRider>,
-    },
+/// CR 106.6: permissions form a disjunction over purchases. A spend effect
+/// applies to the paid spell only when this exact unit pays part of its cost.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManaUnitRule {
+    pub permit: Vec<ManaSpendPermit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_spend: Option<ManaSpendEffect>,
 }
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ManaSpellSubtype {
-    Dwarf,
-    Equipment,
-    Saga,
+/// CR 601.2h, 602.2b, 608.2d: purchases whose cost a mana unit can pay.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "purchase", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ManaSpendPermit {
+    Spell { filter: Pred },
+    Activation { source: Pred, battlefield: bool },
+    Resolution {},
 }
 
-/// The checked link in printed abilities and the bound value in produced mana.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum CreatureTypeSpend {
-    SourceChoice,
-    Unchosen,
-    Chosen(CreatureType),
+/// CR 106.6, 101.2: an effect on the spell the unit was spent to cast.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ManaSpendEffect {
+    CannotBeCountered { spell: Pred },
 }
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ManaSpendRider {
-    UncounterableSpell,
-}
-
-impl ManaSpellSubtype {
-    fn printed(self) -> &'static str {
-        match self {
-            Self::Dwarf => "Dwarf",
-            Self::Equipment => "Equipment",
-            Self::Saga => "Saga",
-        }
-    }
-
-    fn index(self) -> u8 {
-        match self {
-            Self::Dwarf => 0,
-            Self::Equipment => 1,
-            Self::Saga => 2,
-        }
-    }
-}
-
-const SPELL_SUBTYPES: [ManaSpellSubtype; 3] = [
-    ManaSpellSubtype::Dwarf,
-    ManaSpellSubtype::Equipment,
-    ManaSpellSubtype::Saga,
-];
-
-/// Only characteristics consulted by the supported spending predicates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ManaSpellTraits {
-    colorless: bool,
-    creature: bool,
-    subtypes: u8,
-    types: u8,
-    eldrazi: bool,
-    legendary: bool,
-    creature_types: [u64; 6],
-    all_creature_types: bool,
-}
-
-impl ManaSpellTraits {
-    fn has_type(self, kind: CardKind) -> bool {
-        self.types & (1 << kind as u8) != 0
-    }
-
-    fn has_creature_type(self, kind: CreatureType) -> bool {
-        let index = usize::from(kind.index());
-        self.creature
-            && (self.all_creature_types
-                || self.creature_types[index / 64] & (1 << (index % 64)) != 0)
-    }
-
-    pub fn from_characteristics(c: &Characteristics) -> Self {
-        let mut subtypes = 0;
-        for subtype in SPELL_SUBTYPES {
-            if c.has_subtype(subtype.printed()) {
-                subtypes |= 1 << subtype.index();
+impl ManaUnitRule {
+    pub fn new(mut permit: Vec<ManaSpendPermit>, mut on_spend: Option<ManaSpendEffect>) -> Self {
+        for purchase in &mut permit {
+            match purchase {
+                ManaSpendPermit::Spell { filter } => normalize(filter),
+                ManaSpendPermit::Activation { source, .. } => normalize(source),
+                ManaSpendPermit::Resolution {} => (),
             }
         }
-        let mut creature_types = [0; 6];
-        for subtype in &c.subtypes {
-            if let Some(kind) = CreatureType::from_name(subtype) {
-                let index = usize::from(kind.index());
-                creature_types[index / 64] |= 1 << (index % 64);
+        if let Some(ManaSpendEffect::CannotBeCountered { spell }) = &mut on_spend {
+            normalize(spell);
+        }
+        permit.sort_unstable();
+        permit.dedup();
+        Self { permit, on_spend }
+    }
+
+    pub fn valid_production(&self) -> bool {
+        self.valid(true)
+    }
+
+    pub fn valid_bucket(&self) -> bool {
+        self.valid(false)
+    }
+
+    fn valid(&self, linked: bool) -> bool {
+        !self.permit.is_empty()
+            && self.permit.windows(2).all(|pair| pair[0] < pair[1])
+            && self.predicates().all(|pred| valid_predicate(pred, linked))
+    }
+
+    fn predicates(&self) -> impl Iterator<Item = &Pred> {
+        self.permit
+            .iter()
+            .filter_map(|purchase| match purchase {
+                ManaSpendPermit::Spell { filter } => Some(filter),
+                ManaSpendPermit::Activation { source, .. } => Some(source),
+                ManaSpendPermit::Resolution {} => None,
+            })
+            .chain(self.on_spend.iter().map(|effect| match effect {
+                ManaSpendEffect::CannotBeCountered { spell } => spell,
+            }))
+    }
+
+    pub fn reads_creature_type_choice(&self) -> bool {
+        self.predicates().any(reads_choice)
+    }
+
+    /// CR 607.2d, 106.6: the producing source's choice travels with the mana.
+    pub fn bind_creature_type(mut self, kind: Option<CreatureType>) -> Self {
+        if !self.reads_creature_type_choice() {
+            return self;
+        }
+        for purchase in &mut self.permit {
+            match purchase {
+                ManaSpendPermit::Spell { filter } => bind_choice(filter, kind),
+                ManaSpendPermit::Activation { source, .. } => bind_choice(source, kind),
+                ManaSpendPermit::Resolution {} => (),
             }
         }
-        Self {
-            creature_types,
-            all_creature_types: c.all_creature_types,
-            colorless: c.colors.is_empty(),
-            creature: c.has_type(CardKind::Creature),
-            subtypes,
-            types: [
-                CardKind::Land,
-                CardKind::Creature,
-                CardKind::Instant,
-                CardKind::Sorcery,
-                CardKind::Enchantment,
-                CardKind::Artifact,
-            ]
-            .into_iter()
-            .filter(|kind| c.has_type(*kind))
-            .fold(0, |bits, kind| bits | (1 << kind as u8)),
-            eldrazi: c.has_subtype("Eldrazi"),
-            legendary: c.legendary,
+        if let Some(ManaSpendEffect::CannotBeCountered { spell }) = &mut self.on_spend {
+            bind_choice(spell, kind);
         }
-    }
-}
-
-impl ManaSpendRestriction {
-    pub fn is_canonical(self) -> bool {
-        match self {
-            Self::SpellSubtypes { any_of } => any_of == SPELL_SUBTYPES,
-            Self::SpellType { kind } => matches!(
-                kind,
-                CardKind::Creature
-                    | CardKind::Artifact
-                    | CardKind::Enchantment
-                    | CardKind::Instant
-                    | CardKind::Sorcery
-            ),
-            _ => true,
-        }
+        Self::new(self.permit, self.on_spend)
     }
 
-    pub fn valid_production(self) -> bool {
-        self.is_canonical()
-            && (!matches!(self, Self::CreatureType { .. }) || self.reads_creature_type_choice())
+    pub fn permits_spell(&self, spell: &Characteristics) -> bool {
+        self.permit.iter().any(|purchase| {
+            matches!(purchase, ManaSpendPermit::Spell { filter } if matches(filter, spell))
+        })
     }
 
-    pub fn valid_bucket(self) -> bool {
-        self.is_canonical() && !self.reads_creature_type_choice()
-    }
-
-    pub fn reads_creature_type_choice(self) -> bool {
-        matches!(
-            self,
-            Self::CreatureType {
-                selection: CreatureTypeSpend::SourceChoice,
-                ..
-            }
-        )
-    }
-
-    pub fn bind_creature_type(self, kind: Option<CreatureType>) -> Self {
-        match self {
-            Self::CreatureType {
-                selection: CreatureTypeSpend::SourceChoice,
-                ability_sources,
-                on_spend,
-            } => Self::CreatureType {
-                selection: kind.map_or(CreatureTypeSpend::Unchosen, CreatureTypeSpend::Chosen),
-                ability_sources,
-                on_spend,
-            },
-            _ => self,
-        }
-    }
-
-    // CR 109.2b and 106.6: this tests the spell on the stack, using subtype
-    // membership. An Equipment subtype differs from the artifact card type.
-    pub fn permits_spell(self, spell: ManaSpellTraits) -> bool {
-        match self {
-            Self::ActivatedAbility | Self::ArtifactAbility => false,
-            Self::ArtifactSpellOrArtifactAbility => spell.has_type(CardKind::Artifact),
-            Self::SpellType { kind } => spell.has_type(kind),
-            Self::ColorlessSpell => spell.colorless,
-            Self::ColorlessEldraziSpellOrAbility => spell.colorless && spell.eldrazi,
-            Self::LegendarySpellUncounterable => spell.legendary,
-            Self::InstantOrSorceryUncounterable => true,
-            Self::ColorlessSpellOrActivatedAbility => spell.colorless,
-            Self::CreatureSpellOrBattlefieldCreatureAbility => spell.creature,
-            Self::CreatureType { selection, .. } => {
-                matches!(selection, CreatureTypeSpend::Chosen(kind) if spell.has_creature_type(kind))
-            }
-            Self::SpellSubtypes { any_of } => any_of
-                .into_iter()
-                .any(|subtype| spell.subtypes & (1 << subtype.index()) != 0),
-        }
-    }
-
-    pub fn prevents_countering(self, spell: ManaSpellTraits) -> bool {
-        match self {
-            Self::LegendarySpellUncounterable => spell.legendary,
-            Self::CreatureType {
-                on_spend: Some(ManaSpendRider::UncounterableSpell),
-                ..
-            } => self.permits_spell(spell),
-            Self::InstantOrSorceryUncounterable => {
-                spell.has_type(CardKind::Instant) || spell.has_type(CardKind::Sorcery)
+    pub fn permits_activation(
+        &self,
+        facts: Option<&Characteristics>,
+        on_battlefield: bool,
+    ) -> bool {
+        self.permit.iter().any(|purchase| match purchase {
+            ManaSpendPermit::Activation {
+                source,
+                battlefield,
+            } => {
+                (!battlefield || on_battlefield)
+                    && (source.is_empty() || facts.is_some_and(|facts| matches(source, facts)))
             }
             _ => false,
+        })
+    }
+
+    pub fn permits_resolution_payment(&self) -> bool {
+        self.permit.contains(&ManaSpendPermit::Resolution {})
+    }
+
+    pub fn prevents_countering(&self, facts: &Characteristics) -> bool {
+        self.permits_spell(facts)
+            && matches!(&self.on_spend,
+                Some(ManaSpendEffect::CannotBeCountered { spell }) if matches(spell, facts))
+    }
+}
+
+fn matches(pred: &Pred, facts: &Characteristics) -> bool {
+    pred.0.iter().all(|atom| match atom {
+        Atom::AnyOf { alternatives } => alternatives.iter().any(|pred| matches(pred, facts)),
+        atom => atom.matches_characteristics(facts) == Some(true),
+    })
+}
+
+fn normalize(pred: &mut Pred) {
+    for atom in &mut pred.0 {
+        match atom {
+            Atom::AnyOf { alternatives } => {
+                alternatives.iter_mut().for_each(normalize);
+                alternatives.sort_unstable();
+                alternatives.dedup();
+            }
+            Atom::AnyType { kinds } => {
+                kinds.sort_unstable();
+                kinds.dedup();
+            }
+            _ => (),
         }
     }
+    pred.0.sort_unstable();
+    pred.0.dedup();
+}
 
-    pub fn permits_activation_of(self, source: ManaSpellTraits, battlefield: bool) -> bool {
-        match self {
-            Self::ArtifactAbility | Self::ArtifactSpellOrArtifactAbility => {
-                battlefield && source.has_type(CardKind::Artifact)
+fn valid_predicate(pred: &Pred, linked: bool) -> bool {
+    pred.0.windows(2).all(|pair| pair[0] < pair[1])
+        && pred.0.iter().all(|atom| match atom {
+            Atom::AnyOf { alternatives } => {
+                (!linked || !alternatives.is_empty())
+                    && alternatives.windows(2).all(|pair| pair[0] < pair[1])
+                    && alternatives
+                        .iter()
+                        .all(|pred| valid_predicate(pred, linked))
             }
-            Self::ColorlessEldraziSpellOrAbility => {
-                battlefield && source.colorless && source.eldrazi
+            Atom::AnyType { kinds } => {
+                !kinds.is_empty() && kinds.windows(2).all(|pair| pair[0] < pair[1])
             }
-            // CR 106.6, 113.7: a creature source may be a creature card
-            // outside the battlefield, such as one using cycling.
-            Self::CreatureType {
-                selection: CreatureTypeSpend::Chosen(kind),
-                ability_sources: true,
-                ..
-            } => source.has_creature_type(kind),
-            _ => self.permits_activation(battlefield && source.creature),
+            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
+            Atom::Color { color } | Atom::NotColor { color } => *color != Color::C,
+            Atom::Type { .. }
+            | Atom::NotType { .. }
+            | Atom::Legendary
+            | Atom::NotLegendary
+            | Atom::Basic
+            | Atom::NotBasic => true,
+            Atom::SourceChosenCreatureType {} => linked,
+            _ => false,
+        })
+}
+
+fn reads_choice(pred: &Pred) -> bool {
+    pred.0.iter().any(|atom| match atom {
+        Atom::SourceChosenCreatureType {} => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(reads_choice),
+        _ => false,
+    })
+}
+
+fn bind_choice(pred: &mut Pred, kind: Option<CreatureType>) {
+    for atom in &mut pred.0 {
+        match atom {
+            Atom::SourceChosenCreatureType {} => {
+                *atom = match kind {
+                    Some(kind) => Atom::Subtype {
+                        subtype: kind.name().into(),
+                    },
+                    None => Atom::AnyOf {
+                        alternatives: vec![],
+                    },
+                };
+            }
+            Atom::AnyOf { alternatives } => {
+                alternatives
+                    .iter_mut()
+                    .for_each(|pred| bind_choice(pred, kind));
+            }
+            _ => (),
         }
-    }
-
-    pub fn permits_resolution_payment(self) -> bool {
-        self == Self::InstantOrSorceryUncounterable
-    }
-
-    pub fn permits_activation(self, battlefield_creature: bool) -> bool {
-        matches!(
-            self,
-            Self::ActivatedAbility
-                | Self::ColorlessSpellOrActivatedAbility
-                | Self::InstantOrSorceryUncounterable
-        ) || battlefield_creature && self == Self::CreatureSpellOrBattlefieldCreatureAbility
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RestrictedMana {
-    pub restriction: ManaSpendRestriction,
+    pub restriction: ManaUnitRule,
     pub color: Color,
     pub amount: Quantity,
 }
 
 impl RestrictedMana {
-    pub fn key(&self) -> (ManaSpendRestriction, Color) {
-        (self.restriction, self.color)
+    pub fn key(&self) -> (&ManaUnitRule, Color) {
+        (&self.restriction, self.color)
     }
 }
 
@@ -337,13 +288,104 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spell_type_restrictions_accept_only_supported_spell_types() {
-        for kind in CardKind::CARD_TYPES {
-            assert_eq!(
-                ManaSpendRestriction::SpellType { kind }.is_canonical(),
-                !matches!(kind, CardKind::Land | CardKind::Planeswalker),
-                "{kind:?}"
-            );
+    fn spell_payment_matches_any_complete_alternative() {
+        let permit = |alternatives| {
+            ManaUnitRule::new(
+                vec![ManaSpendPermit::Spell {
+                    filter: Pred(vec![Atom::AnyOf { alternatives }]),
+                }],
+                None,
+            )
+        };
+        let subtypes = permit(
+            ["Dwarf", "Equipment", "Saga"]
+                .map(|subtype| {
+                    Pred(vec![Atom::Subtype {
+                        subtype: subtype.into(),
+                    }])
+                })
+                .into(),
+        );
+        let colors = [Color::W, Color::U, Color::B, Color::R, Color::G];
+        let multicolored = permit(
+            colors
+                .iter()
+                .enumerate()
+                .flat_map(|(i, &first)| {
+                    colors.into_iter().skip(i + 1).map(move |second| {
+                        Pred(vec![
+                            Atom::Color { color: first },
+                            Atom::Color { color: second },
+                        ])
+                    })
+                })
+                .collect(),
+        );
+        let spell = |kind, subtype: &str, colors| Characteristics {
+            kind,
+            additional_types: vec![],
+            subtypes: vec![subtype.into()],
+            all_creature_types: false,
+            basic: false,
+            legendary: false,
+            snow: false,
+            hybrid_mana: vec![],
+            mana_cost: ManaCost {
+                generic: Quantity::zero(),
+                colored: vec![],
+            },
+            colors,
+            color_identity: vec![],
+            power: None,
+            toughness: None,
+            loyalty: None,
+            front_face_mana_value: None,
+        };
+        assert!(subtypes.permits_spell(&spell(CardKind::Creature, "Dwarf", vec![Color::R])));
+        assert!(subtypes.permits_spell(&spell(CardKind::Artifact, "Equipment", vec![])));
+        assert!(subtypes.permits_spell(&spell(CardKind::Enchantment, "Saga", vec![Color::U])));
+        assert!(!subtypes.permits_spell(&spell(CardKind::Creature, "Elf", vec![Color::G])));
+        for colors in [vec![Color::W, Color::U], vec![Color::B, Color::R, Color::G]] {
+            assert!(multicolored.permits_spell(&spell(CardKind::Creature, "Elf", colors)));
         }
+        for colors in [vec![], vec![Color::G]] {
+            assert!(!multicolored.permits_spell(&spell(CardKind::Creature, "Dwarf", colors)));
+        }
+    }
+
+    #[test]
+    fn spending_rules_check_and_bind_their_predicate_scope() {
+        let source = Pred(vec![
+            Atom::SourceChosenCreatureType {},
+            Atom::Type {
+                kind: CardKind::Creature,
+            },
+        ]);
+        let rule = ManaUnitRule::new(
+            vec![ManaSpendPermit::Activation {
+                source,
+                battlefield: false,
+            }],
+            None,
+        );
+        assert!(rule.valid_production());
+        assert!(!rule.valid_bucket());
+        let bound = rule
+            .clone()
+            .bind_creature_type(CreatureType::from_name("Elf"));
+        assert!(bound.valid_bucket());
+        assert!(!bound.reads_creature_type_choice());
+        let unchosen = rule.bind_creature_type(None);
+        assert!(unchosen.valid_bucket());
+        assert!(!unchosen.valid_production());
+
+        let private = ManaUnitRule::new(
+            vec![ManaSpendPermit::Spell {
+                filter: Pred(vec![Atom::Tapped]),
+            }],
+            None,
+        );
+        assert!(!private.valid_production());
+        assert!(!private.valid_bucket());
     }
 }

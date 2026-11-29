@@ -149,7 +149,7 @@ pub enum Ref {
     EventStackObject,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "player", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PlayerExpr {
     /// The player a reference denotes.

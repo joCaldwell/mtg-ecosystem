@@ -283,19 +283,21 @@ fn compare_quantities(actual: &Quantity, cmp: Cmp, value: &Quantity) -> bool {
 /// (CR 613.1f, 613.4). An operand this reader cannot evaluate is `Unknown`.
 pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tri {
     match atom {
-        Atom::Type { kind } => known(object.structural(), |c| c.has_type(*kind)),
-        Atom::NotType { kind } => known(object.structural(), |c| !c.has_type(*kind)),
-        Atom::AnyType { kinds } => known(object.structural(), |c| {
-            kinds.iter().any(|kind| c.has_type(*kind))
+        Atom::Type { .. }
+        | Atom::NotType { .. }
+        | Atom::AnyType { .. }
+        | Atom::Legendary
+        | Atom::NotLegendary
+        | Atom::Basic
+        | Atom::NotBasic => known(object.structural(), |c| {
+            atom.matches_characteristics(c).unwrap()
         }),
-        Atom::Subtype { subtype } => known(object.derived(), |c| c.has_subtype(subtype)),
-        Atom::NotSubtype { subtype } => known(object.derived(), |c| !c.has_subtype(subtype)),
-        Atom::Legendary => known(object.structural(), |c| c.legendary),
-        Atom::NotLegendary => known(object.structural(), |c| !c.legendary),
-        Atom::Basic => known(object.structural(), |c| c.basic),
-        Atom::NotBasic => known(object.structural(), |c| !c.basic),
-        Atom::Color { color } => known(object.current(), |c| c.colors.contains(color)),
-        Atom::NotColor { color } => known(object.current(), |c| !c.colors.contains(color)),
+        Atom::Subtype { .. } | Atom::NotSubtype { .. } => known(object.derived(), |c| {
+            atom.matches_characteristics(c).unwrap()
+        }),
+        Atom::Color { .. } | Atom::NotColor { .. } => known(object.current(), |c| {
+            atom.matches_characteristics(c).unwrap()
+        }),
         Atom::ControlledBy { player } => controlled_by(object, you, player),
         Atom::CommanderOf { player } if player.is_you() => object.commander_for(you),
         Atom::CommanderOf { .. } => Tri::Unknown,

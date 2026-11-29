@@ -76,12 +76,27 @@ pub(super) fn select(
 }
 
 /// The whole-card account an account family proves, if one claims the card.
-/// A claimed card never reads the binder, including on a proof failure.
+/// Standalone spending permissions require this source proof.
 pub(super) fn account(
     archive: &AcceptedArchive,
     card: &CardSource,
 ) -> Result<Option<resolution::Resolution>, Failure> {
-    block_account::account(archive, card)
+    let account = block_account::account(archive, card)?;
+    if account.is_none() {
+        for (face, (_, result)) in card.faces.iter().enumerate() {
+            let Ok(abilities) = decode::<Vec<ast::Ability>>(result.abilities.get(), "abilities")
+            else {
+                continue;
+            };
+            if let Some(line) = abilities.iter().position(uses_standalone_spend_permission) {
+                return Err(unsupported(
+                    &format!("faces[{face}].result.lines[{line}].ability"),
+                    "mana:spend:unproved_source_account",
+                ));
+            }
+        }
+    }
+    Ok(account)
 }
 
 fn claim(
