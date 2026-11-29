@@ -1618,6 +1618,27 @@ fn restricted_mana_pool() -> Game {
 }
 
 #[test]
+fn retired_status_proposals_are_rejected_by_native_wire() {
+    let samples = [
+        serde_json::json!({"proposal": "phase_out_controlled", "controller": PlayerId(0)}),
+        serde_json::json!({
+            "proposal": "phase_out_target",
+            "object": Driver::object(&mid_resolution(), 0),
+        }),
+        serde_json::json!({"proposal": "freeze_life_until_next_turn", "player": PlayerId(0)}),
+    ];
+    for sample in samples {
+        let tag = sample["proposal"].as_str().unwrap().to_owned();
+        let error = serde_json::from_value::<ProposedEvent>(sample).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("unknown variant `{tag}`"))
+        );
+    }
+}
+
+#[test]
 fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     let samples = representatives()
         .into_iter()

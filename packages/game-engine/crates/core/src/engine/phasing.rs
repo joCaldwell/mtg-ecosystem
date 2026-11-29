@@ -1,5 +1,6 @@
-//! Private pre-event phasing selection and return timing, CR 502.1, 702.26a,
-//! 702.26d, 702.26g–i, 702.26n. Phasing uses exact battlefield incarnations.
+//! Return timing for phased permanents and private selection for test boards.
+//! Phasing uses exact battlefield incarnations (CR 502.1, 702.26a, 702.26d,
+//! 702.26g–i, 702.26n).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
@@ -18,28 +19,22 @@ pub enum PhaseReturn {
 }
 
 #[derive(Clone, Copy)]
+#[cfg(feature = "testkit")]
 pub enum PhaseSelection {
     Controlled(PlayerId),
     Target(ObjectId),
 }
 
 impl PhasingSchedule {
-    pub fn return_condition(&self, object: ObjectId) -> Option<PhaseReturn> {
+    #[cfg(feature = "testkit")]
+    fn return_condition(&self, object: ObjectId) -> Option<PhaseReturn> {
         self.members.get(&object).copied()
     }
 
     /// Construct the simultaneous status transition from one unmodified game
     /// state. Objects already phased out cannot be selected a second time.
-    /// The caller owns the eventual event and the installation of this projection.
-    pub fn phase_out_controlled(
-        &mut self,
-        game: &RulesTxn,
-        controller: PlayerId,
-    ) -> Result<Vec<ObjectId>, String> {
-        self.phase_out(game, PhaseSelection::Controlled(controller))
-    }
-
-    pub(super) fn phase_out(
+    #[cfg(feature = "testkit")]
+    fn phase_out(
         &mut self,
         game: &RulesTxn,
         selection: PhaseSelection,
@@ -227,6 +222,7 @@ impl RulesTxn {
         Ok(())
     }
 
+    #[cfg(feature = "testkit")]
     pub(crate) fn phase_out_permanents(
         &mut self,
         selection: PhaseSelection,

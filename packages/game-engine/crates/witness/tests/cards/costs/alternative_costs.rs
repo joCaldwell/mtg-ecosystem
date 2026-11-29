@@ -1129,6 +1129,16 @@ fn dash_does_not_return_a_phased_out_permanent() {
     g.validate_state().unwrap();
     assert_eq!(g.zone(scout), Some(Zone::Battlefield), "not returned");
     assert!(g.current(scout).unwrap().phased_out.is_some());
+
+    let phased_turn = g.state.rules.turn.number;
+    advance_unchecked(&mut g, &[], |g, d| {
+        d.reason == Reason::Priority
+            && g.state.rules.turn_owner == PlayerId(0)
+            && g.state.rules.turn.number > phased_turn
+    });
+    assert_eq!(Driver::object(&g, 0), scout);
+    assert!(g.current(scout).unwrap().phased_out.is_none());
+    g.validate_state().unwrap();
 }
 
 #[test]

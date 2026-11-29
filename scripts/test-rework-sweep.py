@@ -245,6 +245,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
                                             'split_destruction_route', 'compiler_source_action_sites',
+                                            'dead_status_proposal_sites',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions', 'binder_fields',
@@ -595,6 +596,18 @@ class SweepTests(unittest.TestCase):
         ]})
         compose.write_text('mod source_search;\nfn f() { block_account::account(card); }\n')
         self.assertEqual(guardrails(self.out)['compiler_source_action_sites'], {'count': 0, 'sites': []})
+
+    def test_dead_status_proposal_sites_count_tags_and_handlers(self):
+        self.write_guardrail_sources(self.out)
+        events = self.out / 'core/src/engine/event.rs'
+        events.write_text('enum ProposedEvent { PhaseOutTarget {}, PhaseOutControlled {}, FreezeLifeUntilNextTurn {} }\n'
+                          'fn apply() { match proposal { ProposedEvent::PhaseOutTarget {} => {} } }\n'
+                          '// ProposedEvent::PhaseOutControlled {}\n')
+        self.assertEqual(guardrails(self.out)['dead_status_proposal_sites'], {'count': 2, 'sites': [
+            'core/src/engine/event.rs:1', 'core/src/engine/event.rs:2',
+        ]})
+        events.write_text('fn apply() { phase_in_for_next_untap(); }\n')
+        self.assertEqual(guardrails(self.out)['dead_status_proposal_sites'], {'count': 0, 'sites': []})
 
     def test_dead_instruction_contracts_count_operands_and_known_recognizers(self):
         self.write_guardrail_sources(self.out)
