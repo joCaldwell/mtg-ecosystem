@@ -335,6 +335,7 @@ fn proved_quantity(action: &Action<'_>, tail: &[&str]) -> Option<usize> {
         (Quantity::PerCounter(factor, name), Some(words))
             if printed == Quantity::Fixed(factor) && words.iter().copied().eq(name.split(' ')) =>
         {
+            // The account's reference proof binds the counted object.
             count + words.len() + 4
         }
         (quantity, None) if quantity == printed => count,
@@ -346,7 +347,13 @@ fn proved_quantity(action: &Action<'_>, tail: &[&str]) -> Option<usize> {
         return None;
     }
     let count = count + 2 * usize::from(random);
-    Some(count + linked_words(action, &tail[count..])?)
+    let multiplier = &tail[count..];
+    // The literal factor cannot stand in for an entire printed set count.
+    // The typed lowerer checks the set predicate itself.
+    if multiplier.starts_with(&["for", "each"]) != action.for_each.is_some() {
+        return None;
+    }
+    Some(count + linked_words(action, multiplier)?)
 }
 
 // CR 608.2c, 701.9c, 701.17c: the literal count can be a multiplier of
@@ -611,7 +618,7 @@ pub(in crate::compose) fn action_operands(
         _ => {}
     });
     for (path, action) in &actions {
-        let (_, owned) = clauses
+        let owned = clauses
             .iter_mut()
             .filter_map(|(clause, owned)| {
                 let depth = clause
@@ -627,9 +634,14 @@ pub(in crate::compose) fn action_operands(
                     })
                     .map(String::len)
                     .max()?;
-                Some((depth, owned))
+                Some((depth, Some(owned)))
             })
-            .max_by_key(|(depth, _)| *depth)
+            .reduce(|best, next| match next.0.cmp(&best.0) {
+                std::cmp::Ordering::Greater => next,
+                std::cmp::Ordering::Less => best,
+                std::cmp::Ordering::Equal => (best.0, None),
+            })
+            .and_then(|(_, owned)| owned)
             .ok_or_else(|| format!("printed:action-span:{path}"))?;
         owned.push((path.as_str(), *action));
     }
