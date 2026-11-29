@@ -101,10 +101,7 @@ fn certified_inspection(ability: &Value) -> bool {
 impl Resolution {
     /// The account Rust proved from the printed card.
     pub(super) fn proved(card: CardResolution) -> Self {
-        Self {
-            card,
-            face: 0,
-        }
+        Self { card, face: 0 }
     }
 
     pub(super) fn face_count(&self) -> usize {

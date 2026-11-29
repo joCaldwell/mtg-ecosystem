@@ -1,10 +1,5 @@
 //! Reproducible whole-archive intake measurement; no header substitution.
-use crate::{
-    CompileResult,
-    bulk::OutcomePhase,
-    compile_result, compose,
-    ingest::ArchiveEvidence,
-};
+use crate::{CompileResult, bulk::OutcomePhase, compile_result, compose, ingest::ArchiveEvidence};
 use mtg_contracts::bulk_catalog::BulkStatus;
 use mtg_contracts::*;
 use serde::{Deserialize, Serialize};
@@ -338,11 +333,7 @@ pub struct Blocker {
 /// failure outside the blocks. Lowering still rejects at the first; this
 /// report defers the binding checks and goes on past a failed block, so no
 /// blocker is hidden behind another.
-fn record_blockers(
-    accepted: &AcceptedArchive,
-    raw: &str,
-    row: &Value,
-) -> Vec<Blocker> {
+fn record_blockers(accepted: &AcceptedArchive, raw: &str, row: &Value) -> Vec<Blocker> {
     let found = crate::compose::blockers(accepted, raw);
     let faces = row["faces"].as_array();
     let blocks = faces

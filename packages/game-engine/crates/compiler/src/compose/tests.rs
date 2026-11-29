@@ -2112,8 +2112,7 @@ fn source_exclusion_requires_the_source_referent() {
     );
     let archive = accepted_manifest(R5).unwrap();
     for raw in [KAVU_MAULER, PILEDRIVER] {
-        let (definition, trace) =
-            crate::reference_trace::traced_record(|| lower(archive, raw));
+        let (definition, trace) = crate::reference_trace::traced_record(|| lower(archive, raw));
         definition.unwrap();
         assert_eq!(trace.proved_account.unwrap()["faces"], pinned_account(raw));
         let instant = changed(raw, |row| {
@@ -2301,8 +2300,7 @@ fn ast_local_reference_cards_compile_without_the_binder() {
         accepted_manifest(R5).unwrap(),
         accepted_manifest(R6).unwrap(),
     );
-    let traced =
-        |archive, raw: &str| crate::reference_trace::traced_record(|| lower(archive, raw));
+    let traced = |archive, raw: &str| crate::reference_trace::traced_record(|| lower(archive, raw));
     let absent = |raw: &str| {
         crate::tests::changed_source(raw, |row| {
             let row = row.as_object_mut().unwrap();
@@ -2370,8 +2368,7 @@ fn printed_keyword_cards_compile_from_text_without_the_binder() {
         accepted_manifest(R5).unwrap(),
         accepted_manifest(R6).unwrap(),
     );
-    let traced =
-        |archive, raw: &str| crate::reference_trace::traced_record(|| lower(archive, raw));
+    let traced = |archive, raw: &str| crate::reference_trace::traced_record(|| lower(archive, raw));
     let absent = |raw: &str| {
         crate::tests::changed_source(raw, |row| {
             let row = row.as_object_mut().unwrap();

@@ -194,8 +194,12 @@ fn grouped_search_fills_each_quality_slot_with_a_distinct_card() {
             assert_eq!(library(&game, 0).len(), 2);
             assert!(library(&game, 0).contains(&CardId(4)));
 
-            let mut board =
-                grouped_board(LOTUSLIGHT_DANCERS, &[]).permanent_or_hand("Lotuslight Dancers", 0, 0, true);
+            let mut board = grouped_board(LOTUSLIGHT_DANCERS, &[]).permanent_or_hand(
+                "Lotuslight Dancers",
+                0,
+                0,
+                true,
+            );
             for land in ["Swamp", "Forest", "Island", "Forest", "Forest"] {
                 board = board.permanent_or_hand(land, 0, 0, false);
             }
