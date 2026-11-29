@@ -242,7 +242,8 @@ class SweepTests(unittest.TestCase):
                                             'compiler_wording_duplication',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
-                                            'closed_mana_restrictions', 'binder_fields')},
+                                            'closed_mana_restrictions', 'binder_fields',
+                                            'retired_cut_references')},
             'mechanic_named_variants': {'Verb': {'count': 1, 'names': ['Dash']}},
         }}
         old = sweep.Measurement(report, {'a', 'b'}, {'a'}, ('corpus',), {'a': sweep.SUPPORTED, 'b': 'resolve'})
@@ -522,6 +523,31 @@ class SweepTests(unittest.TestCase):
         self.write_guardrail_sources(self.out)
         (self.out / 'core/src/engine/kir/mod.rs').write_text('fn execute_kernel() {}')
         self.assertEqual(guardrails(self.out)['routing_ladder_pairs'], {'count': 0, 'pairs': []})
+
+
+    def test_retired_cut_guardrail_counts_r4_code_registry_and_fixtures(self):
+        crates = self.out / 'engine/crates'
+        self.write_guardrail_sources(crates)
+        archives = crates / 'contracts/src/archives.rs'
+        archives.write_text('enum ArchiveCut { R4, R5 }\n'
+                            'fn f(c: ArchiveCut) { matches!(c, ArchiveCut::R4); } // ArchiveCut::R4\n'
+                            'const S: &str = "ArchiveCut::R4";\n')
+        fixtures = crates.parent / 'tests/fixtures'
+        fixtures.mkdir(parents=True)
+        (fixtures / 'accepted-archives.json').write_text(json.dumps(
+            [{'cut': 'r4', 'manifest_file': 'archive-manifest-phase1-r4.json'},
+             {'cut': 'r5', 'manifest_file': 'archive-manifest-phase1-r5.json'}]))
+        for name in ('archive-manifest-phase1-r4.json', 'archive-manifest-phase1-r5.json', 'r4-library.json'):
+            (fixtures / name).write_text('{}')
+        self.assertEqual(guardrails(crates)['retired_cut_references']['names'], [
+            'contracts/src/archives.rs:ArchiveCut::R4', 'contracts/src/archives.rs:enum ArchiveCut::R4',
+            'accepted-archives.json:archive-manifest-phase1-r4.json',
+            'archive-manifest-phase1-r4.json', 'r4-library.json'])
+        archives.write_text('enum ArchiveCut { R5 }\n')
+        (fixtures / 'accepted-archives.json').write_text('[]')
+        for name in ('archive-manifest-phase1-r4.json', 'r4-library.json'):
+            (fixtures / name).unlink()
+        self.assertEqual(guardrails(crates)['retired_cut_references'], {'count': 0, 'names': []})
 
 
 if __name__ == '__main__':
