@@ -619,6 +619,24 @@ def compiler_serialized_field_admission_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_r5_ingest_bridge_sites(sources, strings):
+    """Count the R6/R7-to-R5 conversion, synthesized fields, and copied error."""
+    sites = []
+    for file in ('mod.rs', 'r6.rs'):
+        path = f'compiler/src/ingest/{file}'
+        code = sources.get(path, '')
+        tests = re.search(r'#\[cfg\(test\)\]', code)
+        production = code[:tests.start()] if tests else code
+        offsets = [match.start() for match in re.finditer(r'\binto_legacy\s*\(', production)]
+        if file == 'r6.rs':
+            synthetic = r'\b_(?:binding|resolution)(?:_sha256)?\s*:\s*serde::de::IgnoredAny\b'
+            offsets.extend(match.start() for match in re.finditer(synthetic, production))
+            offsets.extend(offset for offset, value in strings.get(path, [])
+                           if offset < len(production) and value == '"unknown field `name`"')
+        sites.extend(f'{path}:{production.count(chr(10), 0, offset) + 1}' for offset in offsets)
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_raw_reveal_prefix_sites(sources, strings):
     """Inventory raw-JSON lowering of public library-prefix reveals.
 
@@ -1132,6 +1150,7 @@ def guardrails(crates):
         'compiler_block_header_sites': compiler_block_header_sites(sources, literals),
         'compiler_raw_static_carrier_sites': compiler_raw_static_carrier_sites(sources),
         'compiler_serialized_field_admission_sites': compiler_serialized_field_admission_sites(sources),
+        'compiler_r5_ingest_bridge_sites': compiler_r5_ingest_bridge_sites(sources, literals),
         'compiler_raw_reveal_prefix_sites': compiler_raw_reveal_prefix_sites(sources, literals),
         'compiler_raw_control_peel_sites': compiler_raw_control_peel_sites(sources, literals),
         'compiler_raw_restriction_sites': compiler_raw_restriction_sites(sources, literals),
