@@ -248,6 +248,25 @@ def library_continuation_block_copies(sources):
     return {'count': len(names), 'names': sorted(names)}
 
 
+def compiler_wording_duplication(sources):
+    root = 'compiler/src/compose/'
+    patterns = {
+        'activation_restrictions.rs': (
+            r'\bfn (?:combinations|term_phrases|turn_fact)\s*\(',
+            r'\bfn condition\s*\([^)]*\)\s*->\s*Result<\(Cond,\s*Vec<String>',
+            r'\.ends_with\(\s*&format!\(',
+        ),
+        'events.rs': (r'\bfn turn_history\s*\(',),
+    }
+    sites = []
+    for name, checks in patterns.items():
+        path = root + name
+        code = sources.get(path, '')
+        sites.extend(f'{path}:{code.count(chr(10), 0, match.start()) + 1}'
+                     for check in checks for match in re.finditer(check, code))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def retired_carriers(sources, file, declaration, owner, retired):
     code = sources.get(file, '')
     start = code.find(declaration)
@@ -379,6 +398,7 @@ def guardrails(crates):
         },
         'runtime_bridge_references': runtime_bridge_sites(crates, sources),
         'library_continuation_block_copies': library_continuation_block_copies(sources),
+        'compiler_wording_duplication': compiler_wording_duplication(sources),
         'dead_effect_carriers': {
             'count': effect_carriers['count'] + visible_carriers['count'],
             'names': effect_carriers['names'] + visible_carriers['names'],
