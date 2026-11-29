@@ -241,7 +241,8 @@ class SweepTests(unittest.TestCase):
                                             'dead_instruction_contracts', 'dead_effect_carriers', 'redundant_loss_trace_records',
                                             'compiler_wording_duplication',
                                             'compiler_step_table_sites', 'compiler_trigger_dispatch_sites',
-                                            'compiler_declared_clause_sites', 'compiler_raw_resolution_readers',
+                                            'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
+                                            'compiler_raw_resolution_readers',
                                             'closed_delayed_event_variants', 'closed_object_sets',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
@@ -477,6 +478,30 @@ class SweepTests(unittest.TestCase):
         composer.write_text('fn route() { append_effects(); }\n')
         steps.unlink()
         self.assertEqual(guardrails(self.out)['compiler_declared_clause_sites'], {'count': 0, 'sites': []})
+
+    def test_compiler_unproved_symbol_guardrail_needs_the_called_comparison(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose'
+        compose.mkdir(parents=True, exist_ok=True)
+        account = compose / 'block_account.rs'
+        account.write_text('const FIELDS: &[&str] = &["symbols"];\n'
+                           'fn face_account() { spans(); }\n'
+                           'fn cost(c: &str) -> bool { matches!(c, "tap-self") }\n'
+                           'const EFFECTS: &[&str] = &["get-counters"];\n'
+                           '// "symbols" in a comment\n')
+        found = guardrails(self.out)['compiler_unproved_symbol_readings']
+        self.assertEqual([site.split()[-1] for site in found['sites']], ['symbols', 'tap-self', 'get-counters'])
+        account.write_text('const FIELDS: &[&str] = &["symbols"];\n'
+                           'fn face_account() { let _ = printed_symbols(v); }\n'
+                           'fn read_symbols() { ("tap-self", "get-counters", "symbols"); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_unproved_symbol_readings']['count'], 3)
+        account.write_text('const FIELDS: &[&str] = &["symbols"];\n'
+                           'fn face_account() { if let Err(decline) = printed_symbols(v) { return; } }\n'
+                           'fn read_symbols() { ("tap-self", "get-counters", "symbols"); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_unproved_symbol_readings'], {'count': 0, 'sites': []})
+        account.write_text('fn face_account() { spans(); }\n'
+                           'fn read_symbols() { ("tap-self", "get-counters", "symbols"); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_unproved_symbol_readings']['count'], 3)
 
     def test_resolution_trigger_guardrails_count_raw_readers_and_closed_events(self):
         self.write_guardrail_sources(self.out)

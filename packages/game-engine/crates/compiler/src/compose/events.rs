@@ -20,12 +20,12 @@
 //!    115.1); draws (CR 121.2); the beginning of a step or main phase (CR
 //!    500.1, 505.1a); the entry of this permanent or another creature (CR
 //!    603.6a); the death of this creature, an opponent's creature or a
-//!    filtered creature you control, and the disjoint unions of those (CR
-//!    700.4).
+//!    filtered creature you control (CR 700.4).
 //! 3. **Object and player rows**: the enters, dies, put-into-a-graveyard-
 //!    from-the-battlefield, attacks, leaves, blocks, becomes-blocked and
 //!    is-dealt-damage events of this permanent or one filtered object, and
-//!    their alternatives (CR 603.2c, 603.6c, 509.3a); blocking pairs (CR
+//!    their alternatives, one event matched by either object (CR 603.2c,
+//!    603.6c, 509.3a, 700.7); blocking pairs (CR
 //!    509.3b, 509.3d); becoming a target (CR 115.1); gaining life (CR
 //!    119.9); sacrificing (CR 701.21a); discarding and cycling (CR 701.9a,
 //!    702.29a, 702.29d).
@@ -297,12 +297,6 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             _ => Ok(None),
         }
     };
-    // The object a typed `dies` alternative names, when the typed rows
-    // read every field it prints.
-    let death = |event: &ast::Trigger| match event {
-        T::Dies(died) if typed_fields(event).is_ok() => object(&died.what),
-        _ => None,
-    };
     match trigger {
         T::DealsDamage(damage) => {
             let to = damage.to.as_deref().map(archived);
@@ -519,42 +513,11 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             };
             tiers(attached, Err(unbound()), &none)
         }
+        // CR 603.2, 603.2c, 700.7: [this creature dies OR another creature
+        // dies] is one death matched by either alternative, the source by
+        // identity; the general row below lowers every such union.
         T::AnyOf(any) => {
-            let source_death =
-                |event: &ast::Trigger| death(event).is_some_and(|w| is_source_creature(&w));
-            // CR 700.4: [this creature dies OR another creature dies] is
-            // every creature death, once per actual move; a union that is
-            // not disjoint rejects.
-            let typed = match any.events.as_slice() {
-                [first, second]
-                    if source_death(first)
-                        && let Some(second) = death(second)
-                        && let Some((object, other)) = creature_death(&second) =>
-                {
-                    if other && object.0.len() == 2 {
-                        Ok(EventPattern::Dies { object })
-                    } else {
-                        Err(unsupported("trigger", "non-disjoint dies union"))
-                    }
-                }
-                events
-                    if events.len() == 2
-                        && events.iter().filter(|e| source_death(e)).count() == 1
-                        && events
-                            .iter()
-                            .filter(|e| death(e).is_some_and(|w| is_other_creature(&w)))
-                            .count()
-                            == 1 =>
-                {
-                    Ok(EventPattern::Dies {
-                        object: Pred(vec![Atom::Type {
-                            kind: CardKind::Creature,
-                        }]),
-                    })
-                }
-                _ => Err(unbound()),
-            };
-            tiers(None, typed, &|| {
+            tiers(None, Err(unbound()), &|| {
                 if !only(trigger, &["events"]) {
                     return Ok(None);
                 }

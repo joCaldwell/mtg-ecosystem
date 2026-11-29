@@ -337,6 +337,43 @@ def compiler_declared_clause_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_unproved_symbol_readings(sources, strings):
+    """Count printed-symbol readings the block account admits unproved.
+
+    The account admits three AST readings of a printed `{…}` symbol: a
+    `symbols` array, a `tap-self` cost and a `get-counters` energy count. A
+    reading is proved when `face_account` acts on `printed_symbols` and the
+    reading's literal appears in `read_symbols`, the one comparison against
+    the printed tokens.
+    """
+    path = 'compiler/src/compose/block_account.rs'
+    code = sources.get(path, '')
+    literals = strings.get(path, ())
+
+    def function(name):
+        match = re.search(rf'\bfn {name}\s*\(', code)
+        if match is None:
+            return None
+        opening = code.find('{', match.end())
+        return opening, opening + 1 + len(body(code, match.end()))
+
+    face, reader = function('face_account'), function('read_symbols')
+    # The comparison's result must decide the block: an `if let Err(..)` or a
+    # `?` on the call, not a discarded value.
+    compared = face is not None and re.search(
+        r'\bif\s+let\s+Err\s*\(\s*\w+\s*\)\s*=\s*printed_symbols\s*\(|\bprinted_symbols\s*\([^;{}]*\)\s*\?',
+        code[face[0]:face[1]])
+    sites = []
+    for reading in ('"symbols"', '"tap-self"', '"get-counters"'):
+        offsets = [offset for offset, literal in literals if literal == reading]
+        if not offsets:
+            continue
+        proved = compared and reader is not None and any(reader[0] <= offset < reader[1] for offset in offsets)
+        if not proved:
+            sites.append(f'{path}:{code.count(chr(10), 0, offsets[0]) + 1} {reading.strip(chr(34))}')
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_raw_resolution_readers(sources):
     """Inventory raw reader signatures and the payload they forward to trigger lowering."""
     compose = 'compiler/src/compose.rs'
@@ -516,6 +553,7 @@ def guardrails(crates):
         'compiler_step_table_sites': compiler_step_table_sites(sources),
         'compiler_trigger_dispatch_sites': compiler_trigger_dispatch_sites(sources, literals),
         'compiler_declared_clause_sites': compiler_declared_clause_sites(sources),
+        'compiler_unproved_symbol_readings': compiler_unproved_symbol_readings(sources, literals),
         'compiler_raw_resolution_readers': compiler_raw_resolution_readers(sources),
         'closed_delayed_event_variants': closed_delayed_event_variants(enums),
         'closed_object_sets': closed_object_sets(enums, sources),
