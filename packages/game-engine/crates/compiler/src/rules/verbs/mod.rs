@@ -619,6 +619,31 @@ pub(crate) fn append_spell_effects(
     }
     let source_block = source_block(block)?;
     let mut sentences = effects.iter().peekable();
+    // CR 601.2c: a leading standalone declaration announces a target.
+    // It contributes to the antecedent scope and emits no resolving instruction.
+    if let Some(sentence) = sentences.peek()
+        && let [action @ ast::Effect::DeclareTarget(declaration)] = sentence.steps.as_slice()
+    {
+        reads_only(action, &["what"])?;
+        let reject = || step("declare-target", "mandatory_permanent");
+        if context != Context::Spell
+            || !program.targets.is_empty()
+            || sentence.condition.is_some()
+            || sentence.condition_kind.is_some()
+            || !sentence.bindings.is_empty()
+        {
+            return Err(reject());
+        }
+        let ast::AmountCounterCountOn::ObjectRef(object) = declaration.what.as_ref() else {
+            return Err(reject());
+        };
+        bind_permanent_target(program, slots, object)?;
+        if program.optional_target {
+            return Err(reject());
+        }
+        prior = prior.join(sentence.introduces[0]);
+        sentences.next();
+    }
     while let Some(sentence) = sentences.next() {
         if let Some(next) = sentences.peek()
             && let Some(verb) = library::look_choose_hand(sentence, next, context)?

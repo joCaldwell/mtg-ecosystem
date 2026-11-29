@@ -350,19 +350,30 @@ pub(super) fn shuffle_into(
     let [what] = what else {
         return Err(reject());
     };
-    let (what, library) = (archived(what), archived(library));
-    let object = match who {
-        ast::PlayerRef::You(_)
-            if what == json!({"ref":"this","noun":"spell"})
-                && library == json!({"zone":"library","owner":"its-owner"}) =>
+    let library = archived(library);
+    let object = match (who, what) {
+        (ast::PlayerRef::You(_), ast::ObjectRef::This(this))
+            if this.noun == "spell" && library == json!({"zone":"library","owner":"its-owner"}) =>
         {
             SetExpr::source()
         }
-        ast::PlayerRef::Owner(owner)
-            if what == json!({"ref":"it"})
-                && library == json!({"zone":"library","owner":"their"}) =>
+        (ast::PlayerRef::Owner(owner), ast::ObjectRef::It(_))
+            if library == json!({"zone":"library","owner":"their"}) =>
         {
-            let slot = bind_permanent_target(cx.program, cx.slots, &owner.of)?;
+            // CR 608.2c: "its owner" and "it" name the same permanent.
+            // A separate announcement uses the ordinary antecedent proof.
+            let slot = match owner.of.as_ref() {
+                target @ ast::ObjectRef::Target(_) => {
+                    bind_permanent_target(cx.program, cx.slots, target)?
+                }
+                pronoun @ ast::ObjectRef::It(_) => {
+                    let Ref::Target { slot } = antecedent::permanent(cx, pronoun)? else {
+                        return Err(reject());
+                    };
+                    slot
+                }
+                _ => return Err(reject()),
+            };
             if cx.program.optional_target {
                 return Err(reject());
             }
