@@ -3302,6 +3302,12 @@ fn private_looks_lower_from_typed_steps_and_reject_their_neighbours() {
             .as_array_mut()
             .unwrap()
     }
+    let mut row = serde_json::from_str(GLINT_NEST_CRANE).unwrap();
+    let mut typed: Vec<ast::Sentence> = serde_json::from_value(json!(effects(&mut row))).unwrap();
+    assert!(crate::rules::look::certifies_inspection(&typed));
+    typed[1].condition_position = Some(ast::LitAfter::After);
+    assert!(!crate::rules::look::certifies_inspection(&typed));
+
     // Each neighbour rejects whole (often first at the printed account), and
     // the typed row itself rejects it at the named boundary.
     let rejects = |raw: &str, change: &dyn Fn(&mut Vec<serde_json::Value>), detail: &str| {
@@ -3312,6 +3318,11 @@ fn private_looks_lower_from_typed_steps_and_reject_their_neighbours() {
         );
         let mut row: serde_json::Value = serde_json::from_str(raw).unwrap();
         change(effects(&mut row));
+        let typed: Vec<ast::Sentence> = serde_json::from_value(json!(effects(&mut row))).unwrap();
+        assert!(
+            !crate::rules::look::certifies_inspection(&typed),
+            "{detail}"
+        );
         let sentences: Vec<Sentence> = effects(&mut row)
             .iter()
             .map(|s| decode_sentence(s).unwrap())

@@ -243,6 +243,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_step_table_sites', 'compiler_trigger_dispatch_sites',
                                             'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
+                                            'compiler_raw_account_resolution_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
@@ -533,6 +534,34 @@ class SweepTests(unittest.TestCase):
         report = guardrails(self.out)
         self.assertEqual(report['compiler_raw_resolution_readers'], {'count': 0, 'sites': []})
         self.assertEqual(report['closed_delayed_event_variants'], {'count': 0, 'names': []})
+
+    def test_raw_account_resolution_guardrail_counts_production_sites(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose'
+        resolution = self.out / 'compiler/src/resolution'
+        compose.mkdir(parents=True, exist_ok=True)
+        resolution.mkdir()
+        account = compose / 'block_account.rs'
+        reader = resolution.with_suffix('.rs')
+        reader.write_text('fn read(v: &Value, key: &str) { v["steps"]; v.get(key); v.pointer("/steps"); }\n'
+                          '#[cfg(test)]\nfn helper() {}\n'
+                          'fn prove() { from_value(json!({})); archived(&v); }\n'
+                          '#[cfg(test)]\nmod tests { fn test() { json!({}); } }\n')
+        account.write_text('const FIELDS: &[&str] = &["steps"];\n'
+                           'fn spans() { Regex::new("printed"); }\n'
+                           '// v.get("steps");\n')
+        (resolution / 'steps.rs').write_text('fn read(v: &Value) { v.get("steps"); v.get(0); }')
+        (resolution / 'steps_tests.rs').write_text('fn witness() { json!({}); }')
+        (resolution / 'vocabulary.rs').write_text('fn strict(v: Value) { from_value(v); }')
+        report = guardrails(self.out)['compiler_raw_account_resolution_sites']
+        self.assertEqual(report['count'], 9)
+        self.assertIn('compiler/src/resolution.rs:4 archive shape', report['sites'])
+        self.assertIn('compiler/src/resolution/steps.rs:1 literal field', report['sites'])
+        account.write_text('fn spans() { printed_steps(); }')
+        reader.write_text('fn prove(block: &ast::Ability) { typed_account(block); }')
+        (resolution / 'steps.rs').write_text('fn read(steps: &[ast::Effect]) { steps.first(); }')
+        self.assertEqual(guardrails(self.out)['compiler_raw_account_resolution_sites'],
+                         {'count': 0, 'sites': []})
 
     def test_raw_library_look_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
         self.write_guardrail_sources(self.out)

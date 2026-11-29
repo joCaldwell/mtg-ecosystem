@@ -10,6 +10,8 @@
 //! own ability, CR 109.1, 201.5), which lowers only when the account names
 //! the source or the proven previous-step subject; spell text and any other
 //! referent reject at `ref:other:unproved:<kind>`.
+//! The spending-rider and private-inspection exceptions use the typed
+//! lowering proofs for their complete forms (CR 106.6, 608.2c/d, 701.20e).
 //!
 //! CR 102.1, 109.5, 113.7a, 201.5, 601.2c, 603.2, 608.2c, 608.2h, 700.2 (pinned 2026-09-25).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -29,16 +31,19 @@ pub(super) struct Resolution {
 /// CR 106.6: the riders of a mana ability's spending restriction that the
 /// mana-rider lowerer reads whole, as one of its exact forms. Their "that
 /// spell" is fixed by the form, so they carry no reference entries.
-pub(super) fn closed_rider(ability: &Value) -> Option<&'static str> {
+pub(super) fn closed_rider(ability: &ast::Ability) -> Option<&'static str> {
     const RIDERS: &str = "/effects/0/steps/0/riders";
-    let step = ability.pointer("/effects/0/steps/0")?;
-    (ability["kind"] == "activated"
-        && step["effect"] == "add-mana"
-        && step.get("riders").is_some()
-        && matches!(
-            crate::rules::lower_spend_restriction(step.get("restriction"), step.get("riders")),
-            Ok(Some(_))
-        ))
+    let ast::Ability::Activated(ability) = ability else {
+        return None;
+    };
+    let ast::Effect::AddMana(step) = ability.effects.first()?.steps.first()? else {
+        return None;
+    };
+    let riders = step.riders.as_deref()?;
+    matches!(
+        crate::rules::lower_spend_rule(step.restriction.as_deref(), Some(riders)),
+        Ok(Some(_))
+    )
     .then_some(RIDERS)
 }
 
@@ -85,17 +90,17 @@ fn local_creature_type_choice(site: &Site<'_>, result: &vocabulary::ResolvedRefS
 
 /// CR 608.2c/d, 701.20e: the shared step lowering proves the whole private
 /// inspection block, so its effect references need no table row.
-fn certified_inspection(ability: &Value) -> bool {
-    let Some(effects) = ability["effects"].as_array() else {
-        return false;
+fn certified_inspection(ability: &ast::Ability) -> bool {
+    let effects = match ability {
+        ast::Ability::Activated(block) => &block.effects,
+        ast::Ability::Loyalty(block) => &block.effects,
+        ast::Ability::Triggered(block) => &block.effects,
+        ast::Ability::Spell(block) => &block.effects,
+        ast::Ability::Chapter(block) => &block.effects,
+        ast::Ability::Visit(block) => &block.effects,
+        _ => return false,
     };
-    effects
-        .iter()
-        .map(super::compose::decode_sentence)
-        .collect::<Result<Vec<_>, _>>()
-        .is_ok_and(|sentences| {
-            matches!(crate::rules::look::optional_block(&sentences), Some(Ok(_)))
-        })
+    crate::rules::look::certifies_inspection(effects)
 }
 
 impl Resolution {
@@ -148,7 +153,8 @@ impl Resolution {
         for (index, block) in self.blocks()?.iter().enumerate() {
             let ability = &abilities[index];
             let kind = BlockKind::of(ability);
-            let inspection = certified_inspection(ability);
+            let typed_ability = typed.get(index);
+            let inspection = typed_ability.is_some_and(certified_inspection);
             for entry in &block.refs {
                 let (path, scope, role) = match entry {
                     RefEntry::Ref(r) => (&r.path, r.scope.as_deref(), Role::Resolved(&r.r#ref)),
@@ -181,9 +187,7 @@ impl Resolution {
                 {
                     continue;
                 }
-                let evaluated = typed
-                    .get(index)
-                    .and_then(|block| evaluated_site(block, path));
+                let evaluated = typed_ability.and_then(|block| evaluated_site(block, path));
                 let admitted = match (evaluated, role) {
                     (Some(kind), Role::Resolved(reference)) => {
                         evaluated_reference(reference, kind, &site)
@@ -248,12 +252,16 @@ impl Resolution {
     /// otherwise leave the lowerer reading the operand by shape alone. A
     /// spending rider the mana-rider lowerer reads whole is the exception
     /// ([`closed_rider`]).
-    pub(super) fn referenced(&self, abilities: &Value) -> Result<(), Failure> {
+    pub(super) fn referenced(
+        &self,
+        abilities: &Value,
+        typed: &[ast::Ability],
+    ) -> Result<(), Failure> {
         for (index, block) in self.blocks()?.iter().enumerate() {
             let resolved: BTreeSet<&str> = block.refs.iter().map(entry_path).collect();
             let mut operands = Vec::new();
             collect_operands(&abilities[index], String::new(), &mut operands);
-            let rider = closed_rider(&abilities[index]);
+            let rider = typed.get(index).and_then(closed_rider);
             if let Some(path) = operands.iter().find(|p| {
                 !resolved.contains(p.as_str()) && !rider.is_some_and(|r| p.starts_with(r))
             }) {
@@ -1716,9 +1724,41 @@ fn step_producer(
 }
 
 #[cfg(test)]
-mod linked_result_tests {
+mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_a_proved_rider_on_the_first_activated_step_is_closed() {
+        for fixture in [
+            include_str!(
+                "../../../tests/fixtures/phase1-r5/36937483-30cb-449a-8028-75017a124922.json"
+            ),
+            include_str!(
+                "../../../tests/fixtures/phase1-r5/f9d3b046-0b95-4103-a630-4b3fb88bb60b.json"
+            ),
+        ] {
+            let row: Value = serde_json::from_str(fixture).unwrap();
+            let ability = row.pointer("/faces/0/result/abilities/1").unwrap().clone();
+            let closed = |ability| closed_rider(&serde_json::from_value(ability).unwrap());
+            let path = "/effects/0/steps/0/riders";
+            assert_eq!(closed(ability.clone()), Some(path));
+
+            let mut bad_purchase = ability.clone();
+            bad_purchase.pointer_mut(path).unwrap()[0]["spentOn"] = json!([]);
+            assert_eq!(closed(bad_purchase), None);
+
+            let mut moved = ability.clone();
+            let first = moved["effects"][0]["steps"].as_array_mut().unwrap();
+            let mut plain_mana = first[0].clone();
+            plain_mana.as_object_mut().unwrap().remove("riders");
+            first.insert(0, plain_mana);
+            assert_eq!(closed(moved), None);
+
+            let spell = json!({"kind":"spell","effects":ability["effects"]});
+            assert_eq!(closed(spell), None);
+        }
+    }
 
     /// One block whose single reference resolves to `entry`.
     fn block(entry: Value) -> Resolution {

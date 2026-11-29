@@ -390,6 +390,38 @@ def compiler_raw_resolution_readers(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_raw_account_resolution_sites(sources, strings):
+    """Inventory archive reads, JSON shapes and printed string tables in the account."""
+    owners = ('compiler/src/compose/block_account', 'compiler/src/resolution')
+    literal_read = re.compile(r'(?:[\w)\]]\[|\.(?:get|get_mut|remove|contains_key|insert|has|str)\()\s*$')
+    checks = {
+        'dynamic field': r'\.(?:get|get_mut|remove|contains_key|has|str)\(\s*(?:key|field|part|tag)\s*\)',
+        'pointer': r'\.pointer(?:_mut)?\s*\(',
+        'JSON': r'\bjson!\s*\(|\bfrom_value\s*(?:::<[^;\n]+>)?\s*\(|\bValue::from\s*\(',
+        'regex': r'\bRegex::new\s*\(',
+        'registry': r'\bconst\s+\w+\s*:\s*&?\s*\[[^=;\n]*(?:&str|str\b)[^=\n]*\]\s*=\s*&?\s*\[',
+        'archive shape': r'\b(?:archived|ast_is)\s*\(',
+    }
+    sites = []
+    for path, code in sources.items():
+        if not any(path == owner + '.rs' or path.startswith(owner + '/') for owner in owners):
+            continue
+        # This module serializes the Rust-owned account vocabulary.
+        if path == 'compiler/src/resolution/vocabulary.rs':
+            continue
+        if re.search(r'(?:^|[/_])tests(?:\.rs$|/)', path):
+            continue
+        if test_module := re.search(r'^#\[cfg\(test\)\]\s*mod\s+', code, re.M):
+            code = code[:test_module.start()]
+        reads = [(offset, 'literal field') for offset, _ in strings.get(path, ())
+                 if offset < len(code) and literal_read.search(code[max(0, offset - 60):offset])]
+        reads.extend((match.start(), label) for label, pattern in checks.items()
+                     for match in re.finditer(pattern, code))
+        sites.extend(f'{path}:{code.count(chr(10), 0, offset) + 1} {label}'
+                     for offset, label in reads)
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_raw_library_look_sites(sources, strings):
     """Inventory raw-JSON lowering of private library looks.
 
@@ -815,6 +847,7 @@ def guardrails(crates):
         'compiler_declared_clause_sites': compiler_declared_clause_sites(sources),
         'compiler_unproved_symbol_readings': compiler_unproved_symbol_readings(sources, literals),
         'compiler_raw_resolution_readers': compiler_raw_resolution_readers(sources),
+        'compiler_raw_account_resolution_sites': compiler_raw_account_resolution_sites(sources, literals),
         'compiler_raw_library_look_sites': compiler_raw_library_look_sites(sources, literals),
         'compiler_raw_reveal_prefix_sites': compiler_raw_reveal_prefix_sites(sources, literals),
         'compiler_raw_control_peel_sites': compiler_raw_control_peel_sites(sources, literals),

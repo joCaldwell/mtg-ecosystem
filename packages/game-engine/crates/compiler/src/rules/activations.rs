@@ -334,7 +334,8 @@ pub(crate) fn lower_spend_restriction(
     lower_spend_rule(restriction.as_ref(), riders.as_deref())
 }
 
-fn lower_spend_rule(
+/// CR 106.6: prove the permit and spend-time rider for each unit of mana.
+pub(crate) fn lower_spend_rule(
     restriction: Option<&ast::ManaSpendingRestriction>,
     riders: Option<&[ast::ManaSpendingRider]>,
 ) -> Result<Option<ManaUnitRule>, Failure> {
