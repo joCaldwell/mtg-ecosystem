@@ -100,20 +100,26 @@ pub(super) fn account(card: &CardSource) -> Result<resolution::Resolution, Failu
                 return Err(unsupported("account", format!("account:{reason}")));
             }
         };
-        faces.push(json!({"sourceFaceIndex": index, "blocks": blocks}));
+        faces.push(resolution::FaceResolution {
+            source_face_index: i64::try_from(index).expect("card face index fits i64"),
+            blocks: Some(blocks),
+        });
     }
-    let account = json!({
-        "artifactKind": "oracle-resolution",
-        "schemaVersion": 1,
-        "faces": faces,
+    let account = resolution::CardResolution {
+        artifact_kind: resolution::LitOracleResolution::OracleResolution,
+        schema_version: ast::Int,
+        faces,
+    };
+    crate::reference_trace::record_proved_account(|| {
+        serde_json::to_value(&account).expect("account is serializable")
     });
-    crate::reference_trace::record_proved_account(|| account.clone());
-    let account = serde_json::from_value(account)
-        .map_err(|e| invalid("compose.block_account", e.to_string()))?;
     Ok(resolution::Resolution::proved(account))
 }
 
-fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<Vec<Value>>, Failure> {
+fn face_account(
+    source: &SourceFace,
+    face: &ParseResult,
+) -> Result<Proof<Vec<resolution::BlockResolution>>, Failure> {
     if !face.ok || face.lines.iter().any(|line| !line.ok) {
         return Ok(Err(no("face:unparsed")));
     }
@@ -139,7 +145,6 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<Vec<Val
         .zip(&values)
         .enumerate()
     {
-        let steps = steps(whole);
         let pruned = without_closed_riders(whole, typed);
         let ability = pruned.as_ref().unwrap_or(whole);
         if let Some(field) = unadmitted(ability, None) {
@@ -171,12 +176,13 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<Vec<Val
         {
             return Ok(Err(no("keywords:unspelled")));
         }
-        blocks.push(json!({
-            "refs": refs,
-            "steps": steps,
-            "spans": spans,
-
-        }));
+        let invalid_account =
+            |e: serde_json::Error| invalid("compose.block_account", e.to_string());
+        blocks.push(resolution::BlockResolution {
+            refs: serde_json::from_value(Value::Array(refs)).map_err(invalid_account)?,
+            steps: resolution::step_entries(typed)?,
+            spans: serde_json::from_value(spans).map_err(invalid_account)?,
+        });
     }
     Ok(Ok(blocks))
 }
@@ -476,56 +482,6 @@ type Proof<T> = Result<T, Decline>;
 
 fn no(reason: &str) -> Decline {
     Decline(reason.to_owned())
-}
-
-/// Structural effects and the scope their members take.
-const STRUCTURAL: &[(&str, &str)] = &[
-    ("create-delayed-trigger", "nested-ability"),
-    ("create-reflexive-trigger", "nested-ability"),
-    ("create-replacement", "replacement"),
-    ("for-each", "iteration"),
-    ("modal", "member-steps"),
-    ("modify-characteristics", "continuous-effect"),
-    ("optional-group", "member-steps"),
-    ("self-replacement", "replacement"),
-    ("simultaneous", "member-steps"),
-];
-
-/// Every step of the block, in printed order.
-fn steps(ability: &Node) -> Vec<Value> {
-    fn collect(node: &Node, path: &str, out: &mut Vec<Value>) {
-        match node {
-            Node::Arr(items) => {
-                for (i, item) in items.iter().enumerate() {
-                    collect(item, &format!("{path}/{i}"), out);
-                }
-            }
-            Node::Obj(fields) => {
-                for (key, child) in fields {
-                    let child_path = format!("{path}/{}", esc(key));
-                    if let ("steps", Node::Arr(steps)) = (key.as_str(), child) {
-                        for (i, step) in steps.iter().enumerate() {
-                            let Some(effect) = step.str("effect") else {
-                                continue;
-                            };
-                            let at = format!("{child_path}/{i}");
-                            out.push(match STRUCTURAL.iter().find(|(e, _)| *e == effect) {
-                                Some((_, scope)) => {
-                                    json!({"path": at, "astEffect": effect, "scope": scope})
-                                }
-                                None => json!({"path": at, "astEffect": effect, "event": effect}),
-                            });
-                        }
-                    }
-                    collect(child, &child_path, out);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut out = vec![];
-    collect(ability, "", &mut out);
-    out
 }
 
 /// CR 702: keyword abilities that are activated or triggered abilities.
@@ -3665,11 +3621,15 @@ mod tests {
         pinned(raw)[0]["blocks"][0].clone()
     }
 
-    fn proved(ability: &Node, text: &str, permanent: bool) -> Proof<Value> {
+    fn proved(raw: &str, permanent: bool) -> Proof<Value> {
+        let (ability, text) = block(raw);
+        let row: Value = serde_json::from_str(raw).unwrap();
+        let typed: ast::Ability =
+            serde_json::from_value(row["faces"][0]["result"]["abilities"][0].clone()).unwrap();
         Ok(json!({
-            "refs": refs(ability, permanent, false, &[])?,
-            "steps": steps(ability),
-            "spans": spans(ability, text)?,
+            "refs": refs(&ability, permanent, false, &[])?,
+            "steps": resolution::step_entries(&typed).unwrap(),
+            "spans": spans(&ability, &text)?,
         }))
     }
 
@@ -3679,9 +3639,9 @@ mod tests {
     #[test]
     fn printed_blocks_prove_their_pinned_account() {
         for raw in [SOULS_ATTENDANT, DAWNBRINGER_CLERIC, VAMPIRE_HOUNDS] {
-            let (ability, text) = block(raw);
+            let (ability, _) = block(raw);
             assert_eq!(unadmitted(&ability, None), None);
-            assert_eq!(proved(&ability, &text, true).unwrap(), archived(raw));
+            assert_eq!(proved(raw, true).unwrap(), archived(raw));
         }
     }
 
@@ -3692,9 +3652,8 @@ mod tests {
         assert!(refs(&attendant, false, false, &[]).is_err());
         // CR 400.7, 608.2h: "it" in the condition after an exile is the
         // exiled target, known by its last known information.
-        let (ooze, ooze_text) = block(SCAVENGING_OOZE);
         assert_eq!(
-            proved(&ooze, &ooze_text, true).unwrap(),
+            proved(SCAVENGING_OOZE, true).unwrap(),
             archived(SCAVENGING_OOZE)
         );
         // A field outside the vocabulary.

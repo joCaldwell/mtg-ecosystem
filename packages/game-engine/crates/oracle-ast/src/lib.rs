@@ -18,6 +18,8 @@ mod generated;
 pub mod printed;
 mod printed_decode;
 #[rustfmt::skip]
+mod steps;
+#[rustfmt::skip]
 pub mod vocab;
 
 /// Decode one already-dispatched union member.

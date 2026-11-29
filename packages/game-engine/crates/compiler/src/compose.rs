@@ -922,7 +922,7 @@ fn compose_face(
         )?;
         // Every unaccounted step is its own binding blocker; `lower`
         // rejects at the first.
-        match resolution.unaccounted_steps(&printed) {
+        match resolution.unaccounted_steps(&printed, &typed_blocks) {
             Err(failure) => binding_gate(Err(failure), &mut deferred)?,
             Ok(steps) => {
                 for (_, _, effect) in steps {

@@ -16,11 +16,14 @@
 //! CR 102.1, 109.5, 113.7a, 201.5, 601.2c, 603.2, 608.2c, 608.2h, 700.2 (pinned 2026-09-25).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+mod step_inventory;
 mod step_producers;
 mod vocabulary;
 use serde_json::Value;
+pub(super) use step_inventory::entries as step_entries;
 pub(crate) use vocabulary::{
-    BlockResolution, CardResolution, ControllerRole, RefEntry, ResolvedRef, SpanSegment, StepEntry,
+    BlockResolution, CardResolution, ControllerRole, FaceResolution, LitOracleResolution, RefEntry,
+    ResolvedRef, SpanSegment, StepEntry,
 };
 
 /// The verified resolution of a card, with a selected face's printed blocks.
@@ -409,19 +412,21 @@ impl Resolution {
     pub(super) fn unaccounted_steps(
         &self,
         abilities: &Value,
+        typed: &[ast::Ability],
     ) -> Result<Vec<(usize, String, String)>, Failure> {
         let mut unaccounted = Vec::new();
         let blocks = self.blocks()?;
         let printed = abilities
             .as_array()
             .ok_or_else(|| invalid("abilities", "expected blocks"))?;
-        if printed.len() != blocks.len() {
+        if printed.len() != blocks.len() || typed.len() != blocks.len() {
             return Err(unsupported(
                 "resolution",
                 "resolution does not cover the AST blocks",
             ));
         }
-        for (index, (ability, block)) in printed.iter().zip(blocks).enumerate() {
+        for (index, ((ability, typed), block)) in printed.iter().zip(typed).zip(blocks).enumerate()
+        {
             let mismatch = |what: &str, path: &str| {
                 unsupported(
                     "resolution",
@@ -439,21 +444,26 @@ impl Resolution {
                     return Err(mismatch("reference", path));
                 }
             }
-            let mut steps = BTreeMap::new();
-            collect_steps(ability, String::new(), &mut steps);
+            let mut steps = Vec::with_capacity(block.steps.len());
+            typed.visit_steps(|path, effect| steps.push((path.to_owned(), effect)));
             if steps.len() != block.steps.len() {
                 return Err(mismatch("step map", ""));
             }
-            for entry in &block.steps {
-                let (path, effect, accounted) = match entry {
+            for ((expected_path, expected_effect), entry) in steps.into_iter().zip(&block.steps) {
+                let expected_scope = step_inventory::scope(expected_effect);
+                let (path, effect, scope, accounted) = match entry {
                     StepEntry::Event(e) => (
                         &e.path,
                         e.ast_effect.as_str(),
+                        None,
                         e.event.as_str() == e.ast_effect.as_str(),
                     ),
-                    StepEntry::Scope(s) => (&s.path, s.ast_effect.as_str(), true),
+                    StepEntry::Scope(s) => (&s.path, s.ast_effect.as_str(), Some(s.scope), true),
                 };
-                if steps.get(path.as_str()).map(String::as_str) != Some(effect) {
+                if expected_path != *path
+                    || expected_effect.tag() != effect
+                    || scope != expected_scope
+                {
                     return Err(mismatch("step", path));
                 }
                 if !accounted {
@@ -1398,34 +1408,6 @@ fn describe(entry: &RefEntry) -> String {
     }
 }
 
-/// Every step object (an object with an `effect` in a `steps` array), by its
-/// block-relative path: the same rule the parser's resolution uses.
-fn collect_steps(value: &Value, path: String, out: &mut BTreeMap<String, String>) {
-    match value {
-        Value::Array(items) => {
-            for (i, item) in items.iter().enumerate() {
-                collect_steps(item, format!("{path}/{i}"), out);
-            }
-        }
-        Value::Object(fields) => {
-            for (key, child) in fields {
-                let child_path = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
-                if key == "steps"
-                    && let Some(steps) = child.as_array()
-                {
-                    for (i, step) in steps.iter().enumerate() {
-                        if let Some(effect) = step.get("effect").and_then(Value::as_str) {
-                            out.insert(format!("{child_path}/{i}"), effect.to_owned());
-                        }
-                    }
-                }
-                collect_steps(child, child_path, out);
-            }
-        }
-        _ => {}
-    }
-}
-
 /// Rewrite one block's JSON in its original field order.
 fn canonical(
     raw: &str,
@@ -1639,6 +1621,47 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn modal_step_map_requires_paths_in_order_and_their_expected_scope() {
+        let row: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/phase1-r5/387ae7be-1cb5-4ae8-bb63-edf4941945a9.json"
+        ))
+        .unwrap();
+        let printed = &row["faces"][0]["result"]["abilities"];
+        let typed: Vec<ast::Ability> = serde_json::from_value(printed.clone()).unwrap();
+        let entries = step_entries(&typed[0]).unwrap();
+        assert_eq!(
+            serde_json::to_value(&entries).unwrap(),
+            json!([
+                {"path":"/effects/0/steps/0","astEffect":"modal","scope":"member-steps"},
+                {"path":"/effects/0/steps/0/options/0/effects/0/steps/0","astEffect":"return-to-hand","event":"return-to-hand"},
+                {"path":"/effects/0/steps/0/options/1/effects/0/steps/0","astEffect":"pump","event":"pump"},
+                {"path":"/effects/0/steps/0/options/2/effects/0/steps/0","astEffect":"pump","event":"pump"}
+            ])
+        );
+
+        let verify = |steps| {
+            let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{
+                "sourceFaceIndex":0,"blocks":[{"refs":[],"steps":steps,"spans":{"certificate":{"bytes":0,"segments":[]}}}]
+            }]});
+            Resolution::proved(serde_json::from_value(card).unwrap())
+                .unaccounted_steps(printed, &typed)
+        };
+        assert!(verify(entries.clone()).unwrap().is_empty());
+
+        // The last two steps have the same verb, so only the paths prove
+        // their position. Scope must also agree with the typed modal step.
+        let mut reordered = entries.clone();
+        reordered.swap(2, 3);
+        assert!(verify(reordered).is_err());
+        let mut wrong_scope = entries;
+        let StepEntry::Scope(modal) = &mut wrong_scope[0] else {
+            panic!("modal scope")
+        };
+        modal.scope = vocabulary::StructuralScope::Iteration;
+        assert!(verify(wrong_scope).is_err());
+    }
+
+    #[test]
     fn only_a_proved_rider_on_the_first_activated_step_is_closed() {
         for fixture in [
             include_str!(
@@ -1653,6 +1676,16 @@ mod tests {
             let closed = |ability| closed_rider(&serde_json::from_value(ability).unwrap());
             let path = "/effects/0/steps/0/riders";
             assert_eq!(closed(ability.clone()), Some(path));
+            let typed: ast::Ability = serde_json::from_value(ability.clone()).unwrap();
+            let mut sites = Vec::new();
+            typed.visit_steps(|path, step| sites.push((path.to_owned(), step.tag())));
+            assert_eq!(
+                sites,
+                [
+                    ("/effects/0/steps/0".to_owned(), "add-mana"),
+                    (format!("{path}/0/effects/0/steps/0"), "cant"),
+                ]
+            );
 
             let mut bad_purchase = ability.clone();
             bad_purchase.pointer_mut(path).unwrap()[0]["spentOn"] = json!([]);
