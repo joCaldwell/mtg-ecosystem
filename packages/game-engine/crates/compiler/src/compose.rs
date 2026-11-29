@@ -1332,6 +1332,7 @@ fn compose_face(
                         resolution,
                         index: block,
                         printed: &printed[block],
+                        typed: &typed_blocks[block],
                         context: Context::Spell,
                     };
                     if modal::declared(&effects) {
@@ -1479,6 +1480,7 @@ fn compose_face(
                             resolution,
                             index: block,
                             printed: &printed[block],
+                            typed: &typed_blocks[block],
                             context: Context::Activated,
                         };
                         let (mut ability, modal) = modal::lower_ability(
@@ -1591,6 +1593,7 @@ fn compose_face(
                             resolution,
                             index: block,
                             printed: &printed[block],
+                            typed: &typed_blocks[block],
                             context: Context::Activated,
                         };
                         control::apply(
@@ -1644,6 +1647,7 @@ fn compose_face(
                         resolution,
                         index: block,
                         printed: &printed[block],
+                        typed: &typed_blocks[block],
                         context: Context::Triggered,
                     };
                     let abilities = sagas::chapters(
@@ -1682,6 +1686,7 @@ fn compose_face(
                             resolution,
                             index: block,
                             printed: &printed[block],
+                            typed: &typed_blocks[block],
                             context: Context::Triggered,
                         };
                         let (mut ability, modal) = modal::lower_ability(
@@ -1708,6 +1713,7 @@ fn compose_face(
                         resolution,
                         index: block,
                         printed: &printed[block],
+                        typed: &typed_blocks[block],
                         context: Context::Triggered,
                     };
                     let ability = if let Some(part) =
@@ -1801,7 +1807,7 @@ fn compose_face(
                     });
                 resolution.target_slots_with_reflexive(
                     block,
-                    &printed[block],
+                    &typed_blocks[block],
                     &targets,
                     reflexive,
                 )?;

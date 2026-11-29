@@ -2,11 +2,33 @@
 use super::generated::*;
 use std::fmt::{Display, Write as _};
 
+/// A typed node and its archive path in an ability.
+#[derive(Clone, Copy)]
+pub enum AbilityNode<'a> {
+    /// A direct member of a step list, visited before the list's descendants.
+    Step(&'a Effect),
+    Effect(&'a Effect),
+    Object(&'a ObjectRef),
+    Player(&'a PlayerRef),
+    DamageTarget(&'a DamageTarget),
+    ZoneOwner(&'a ObjectFilterZoneChangeHistoryFromZoneRefOwner),
+}
+
 impl Ability {
+    /// Visit typed instructions and operands at their block-relative paths.
+    pub fn visit_nodes<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, node: &mut node });
+    }
+
     /// Visit every instruction in a typed step list at its block-relative path.
     /// A list records all its direct members before visiting their children.
     pub fn visit_steps<'a>(&'a self, mut step: impl FnMut(&str, &'a Effect)) {
-        VisitSteps::visit_steps(self, &mut String::new(), &mut step);
+        let mut visitor = |path: &str, node| {
+            if let AbilityNode::Step(effect) = node {
+                step(path, effect);
+            }
+        };
+        self.visit(&mut String::new(), &mut Walk { steps_only: true, node: &mut visitor });
     }
 }
 
@@ -179,8 +201,21 @@ impl Effect {
     }
 }
 
-trait VisitSteps {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect));
+trait Visit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>);
+}
+
+struct Walk<'f, 'a> {
+    steps_only: bool,
+    node: &'f mut dyn FnMut(&str, AbilityNode<'a>),
+}
+
+impl<'a> Walk<'_, 'a> {
+    fn node(&mut self, path: &str, node: AbilityNode<'a>) {
+        if !self.steps_only || matches!(node, AbilityNode::Step(_)) {
+            (self.node)(path, node);
+        }
+    }
 }
 
 fn at(path: &mut String, segment: impl Display, f: impl FnOnce(&mut String)) {
@@ -190,906 +225,9280 @@ fn at(path: &mut String, segment: impl Display, f: impl FnOnce(&mut String)) {
     path.truncate(end);
 }
 
-impl<T: VisitSteps> VisitSteps for Box<T> {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        (**self).visit_steps(path, step);
+impl<T: Visit> Visit for Box<T> {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        (**self).visit(path, walk);
     }
 }
 
-impl<T: VisitSteps> VisitSteps for Option<T> {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl<T: Visit> Visit for Option<T> {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if let Some(child) = self {
-            child.visit_steps(path, step);
+            child.visit(path, walk);
         }
     }
 }
 
-impl<T: VisitSteps> VisitSteps for Vec<T> {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl<T: Visit> Visit for Vec<T> {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         for (index, child) in self.iter().enumerate() {
-            at(path, index, |path| child.visit_steps(path, step));
+            at(path, index, |path| child.visit(path, walk));
         }
     }
 }
 
-impl VisitSteps for (Vec<Effect>, Vec<Effect>) {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, 0, |path| self.0.visit_steps(path, step));
-        at(path, 1, |path| self.1.visit_steps(path, step));
+impl<A: Visit, B: Visit> Visit for (A, B) {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, 0, |path| self.0.visit(path, walk));
+        at(path, 1, |path| self.1.visit(path, walk));
     }
 }
 
-fn visit_list<'a>(list: &'a [Effect], path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+fn visit_list<'a>(list: &'a [Effect], path: &mut String, walk: &mut Walk<'_, 'a>) {
     for (index, effect) in list.iter().enumerate() {
-        at(path, index, |path| step(path, effect));
+        at(path, index, |path| walk.node(path, AbilityNode::Step(effect)));
     }
     for (index, effect) in list.iter().enumerate() {
-        at(path, index, |path| effect.visit_steps(path, step));
+        at(path, index, |path| effect.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectForEach {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for PlayerRefPlayerOfChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "chooser", |path| self.chooser.visit(path, walk));
     }
 }
 
-impl VisitSteps for DiceResultTableRowsItem {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for CharacteristicOperandObject {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
     }
 }
 
-impl VisitSteps for DiceResultTable {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "rows", |path| self.rows.visit_steps(path, step));
+impl Visit for CharacteristicOperandMatchingSet {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectRollDice {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "table", |path| self.table.visit_steps(path, step));
+impl Visit for CharacteristicRelationSharedValue {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "with", |path| self.with.visit(path, walk));
     }
 }
 
-impl VisitSteps for CoinFlipOutcome {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for CharacteristicRelationDifferentName {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "from", |path| self.from.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectFlipCoin {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "outcomes", |path| self.outcomes.visit_steps(path, step));
+impl Visit for CharacteristicRelationNot {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
     }
 }
 
-impl VisitSteps for GainedAbilityQuoted {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "ability", |path| self.ability.visit_steps(path, step));
+impl Visit for DamageHistoryPredicateRecipient {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "source", |path| self.source.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectGetEmblem {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for DamageHistoryPredicateSource {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "to", |path| self.to.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectCreateDelayedTrigger {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for ObjectFilterZoneChangeHistoryFromZoneRef {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "owner", |path| self.owner.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectCreateReflexiveTrigger {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for ZoneRef {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "owner", |path| self.owner.visit(path, walk));
     }
 }
 
-impl VisitSteps for TokenSpecSpecifiedTokenSpec {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for ObjectFilterZoneChangeHistory {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "controllerAtMove", |path| self.controller_at_move.visit(path, walk));
     }
 }
 
-impl VisitSteps for CopyCharacteristicChangeAbilities {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for CombatDefenderPlayer {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for BecomeSpec {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "copyExceptions", |path| self.copy_exceptions.visit_steps(path, step));
+impl Visit for CombatDefenderObject {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
     }
 }
 
-impl VisitSteps for CopyModificationCharacteristics {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "spec", |path| self.spec.visit_steps(path, step));
+impl Visit for CombatDefenderPlayerOtherThan {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for CopyModificationAbilities {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for ObjectFilterCombatHistoryBlocked {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "attacker", |path| self.attacker.visit(path, walk));
     }
 }
 
-impl VisitSteps for TokenSpecCopyOf {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "modifications", |path| self.modifications.visit_steps(path, step));
+impl Visit for ObjectFilterCombatHistoryWasBlocked {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "blocker", |path| self.blocker.visit(path, walk));
     }
 }
 
-impl VisitSteps for ReplacementInstructionReplaceAugmentTokens {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "token", |path| self.token.visit_steps(path, step));
+impl Visit for ObjectFilterCast {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "by", |path| self.by.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
     }
 }
 
-impl VisitSteps for ReplacementInstructionReplaceReplaceTokenSpec {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "token", |path| self.token.visit_steps(path, step));
+impl Visit for ObjectFilterValueOfChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for ReplacementInstructionReplaceSkip {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "after", |path| self.after.visit_steps(path, step));
+impl Visit for ObjectFilterDraftedNotInDeck {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "drafter", |path| self.drafter.visit(path, walk));
     }
 }
 
-impl VisitSteps for ReplacementInstructionReplaceEffects {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for Comparison {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "value", |path| self.value.visit(path, walk));
     }
 }
 
-impl VisitSteps for ReplacementInstruction {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "replace", |path| self.replace.visit_steps(path, step));
+impl Visit for PropertyConstraint {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectCreateReplacement {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "replacement", |path| self.replacement.visit_steps(path, step));
+impl Visit for ObjectFilterCounterConstraintsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectSelfReplacementOriginalInstructionSequence {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "sequence", |path| self.sequence.visit_steps(path, step));
+impl Visit for ObjectRelationEventResult {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectSelfReplacementInsteadInstructionSequence {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "sequence", |path| self.sequence.visit_steps(path, step));
+impl Visit for ObjectRelationZoneChange {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectSelfReplacement {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "original", |path| self.original.visit_steps(path, step));
-        at(path, "instead", |path| self.instead.visit_steps(path, step));
+impl Visit for ObjectRelationLinkedExile {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "source", |path| self.source.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectOptionalGroup {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "steps", |path| visit_list(&self.steps, path, step));
+impl Visit for ObjectRelationLinkedEntry {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "source", |path| self.source.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectChoice {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "options", |path| self.options.visit_steps(path, step));
+impl Visit for ObjectRelationReplacementExileResults {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectVillainousChoice {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "options", |path| self.options.visit_steps(path, step));
+impl Visit for ObjectRelationExileAndSearchResults {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectSimultaneous {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "steps", |path| visit_list(&self.steps, path, step));
+impl Visit for ObjectRelationGroupedSearchResults {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for PermissionRiderCastOffSorceryTiming {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for ObjectRelationGroupedRevealResults {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for PermissionRiderGainAbilities {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for ObjectRelationCraftMaterial {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "of", |path| self.of.visit(path, walk));
     }
 }
 
-impl VisitSteps for PermissionRiderUseTrigger {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for ObjectRelationLinkedCreation {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "source", |path| self.source.visit(path, walk));
     }
 }
 
-impl VisitSteps for CardPlayInstruction {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "riders", |path| self.riders.visit_steps(path, step));
+impl Visit for ObjectRelationCountersPut {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectPlayCard {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "instruction", |path| self.instruction.visit_steps(path, step));
+impl Visit for ObjectRelationDevoured {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectGrantPlayPermission {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "permission", |path| self.permission.visit_steps(path, step));
+impl Visit for ObjectRelationTappedForCost {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "of", |path| self.of.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectCreateToken {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "token", |path| self.token.visit_steps(path, step));
+impl Visit for ObjectFilter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "characteristicRelations", |path| self.characteristic_relations.visit(path, walk));
+        at(path, "allOf", |path| self.all_of.visit(path, walk));
+        at(path, "damageHistory", |path| self.damage_history.visit(path, walk));
+        at(path, "zoneChangeHistory", |path| self.zone_change_history.visit(path, walk));
+        at(path, "anyOf", |path| self.any_of.visit(path, walk));
+        at(path, "noneOf", |path| self.none_of.visit(path, walk));
+        at(path, "abilitySource", |path| self.ability_source.visit(path, walk));
+        at(path, "attachedTo", |path| self.attached_to.visit(path, walk));
+        at(path, "blocking", |path| self.blocking.visit(path, walk));
+        at(path, "blockedBy", |path| self.blocked_by.visit(path, walk));
+        at(path, "attacking", |path| self.attacking.visit(path, walk));
+        at(path, "combatHistory", |path| self.combat_history.visit(path, walk));
+        at(path, "otherThan", |path| self.other_than.visit(path, walk));
+        at(path, "controlledBy", |path| self.controlled_by.visit(path, walk));
+        at(path, "controllerMatches", |path| self.controller_matches.visit(path, walk));
+        at(path, "cast", |path| self.cast.visit(path, walk));
+        at(path, "valueOfChoice", |path| self.value_of_choice.visit(path, walk));
+        at(path, "ownedBy", |path| self.owned_by.visit(path, walk));
+        at(path, "zone", |path| self.zone.visit(path, walk));
+        at(path, "draftedNotInDeck", |path| self.drafted_not_in_deck.visit(path, walk));
+        at(path, "outsideZone", |path| self.outside_zone.visit(path, walk));
+        at(path, "properties", |path| self.properties.visit(path, walk));
+        at(path, "targets", |path| self.targets.visit(path, walk));
+        at(path, "targetsOnly", |path| self.targets_only.visit(path, walk));
+        at(path, "counterConstraints", |path| self.counter_constraints.visit(path, walk));
+        at(path, "relation", |path| self.relation.visit(path, walk));
+        at(path, "fromAmong", |path| self.from_among.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityRemovalListed {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for ObjectRefChoiceResult {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectLoseAbilities {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "removal", |path| self.removal.visit_steps(path, step));
+impl Visit for ObjectRefLibraryCards {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "of", |path| self.of.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectGainAbilities {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for ObjectRefGraveyardCards {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "matching", |path| self.matching.visit(path, walk));
+        at(path, "of", |path| self.of.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectPlayerGainAbilities {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for ObjectRefVariantChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for ManaSpendingRiderEffect {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for ObjectRefThat {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
     }
 }
 
-impl VisitSteps for ManaSpendingRiderDelayedTrigger {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for GroupConstraintAttributeSum {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectAddMana {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "riders", |path| self.riders.visit_steps(path, step));
+impl Visit for ObjectRefFromPool {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "pool", |path| self.pool.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "groupConstraints", |path| self.group_constraints.visit(path, walk));
     }
 }
 
-impl VisitSteps for ModalOption {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for CardExtractionSlot {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "groupConstraints", |path| self.group_constraints.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectModal {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "options", |path| self.options.visit_steps(path, step));
+impl Visit for ObjectRefCardExtractionGroupSourcePool {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "pool", |path| self.pool.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectCopyStackObjectCopyGrant {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for ObjectRefCardExtractionGroupSourceZone {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "zone", |path| self.zone.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectCopyStackObject {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "copyExceptions", |path| self.copy_exceptions.visit_steps(path, step));
-        at(path, "copyGrant", |path| self.copy_grant.visit_steps(path, step));
+impl Visit for ObjectRefCardExtractionGroup {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "members", |path| self.members.visit(path, walk));
+        at(path, "source", |path| self.source.visit(path, walk));
     }
 }
 
-impl VisitSteps for DamagePrevention {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "after", |path| self.after.visit_steps(path, step));
+impl Visit for ObjectRefTarget {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "groupConstraints", |path| self.group_constraints.visit(path, walk));
+        at(path, "chosenBy", |path| self.chosen_by.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectPreventDamage {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "prevention", |path| self.prevention.visit_steps(path, step));
+impl Visit for ObjectRefAnyTarget {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "chosenBy", |path| self.chosen_by.visit(path, walk));
+        at(path, "excluding", |path| self.excluding.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectModifySpellsCastModifiersItemAbilities {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for ObjectRefTargetedBy {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "source", |path| self.source.visit(path, walk));
+        at(path, "filter", |path| self.filter.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectModifySpellsCast {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "modifiers", |path| self.modifiers.visit_steps(path, step));
+impl Visit for ObjectRefRelated {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "relation", |path| self.relation.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectBecome {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "spec", |path| self.spec.visit_steps(path, step));
+impl Visit for ObjectRefSoulbondPair {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
     }
 }
 
-impl VisitSteps for ResolvingCharacteristicModifierAbilities {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for ObjectRefRest {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
     }
 }
 
-impl VisitSteps for ResolvingCharacteristicModifierLoseAbilities {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "removal", |path| self.removal.visit_steps(path, step));
+impl Visit for ObjectRefZoneCards {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "owner", |path| self.owner.visit(path, walk));
     }
 }
 
-impl VisitSteps for EffectModifyCharacteristics {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "modifiers", |path| self.modifiers.visit_steps(path, step));
+impl Visit for ObjectRefCommander {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "owner", |path| self.owner.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
     }
 }
 
-impl VisitSteps for SentenceOtherwise {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "steps", |path| visit_list(&self.steps, path, step));
+impl Visit for ObjectRefEach {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
     }
 }
 
-impl VisitSteps for Sentence {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "steps", |path| visit_list(&self.steps, path, step));
-        at(path, "otherwise", |path| self.otherwise.visit_steps(path, step));
+impl Visit for ObjectRefVoteLeaders {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityActivated {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for ObjectRefAll {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityLoyalty {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for ObjectRefFilter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "groupConstraints", |path| self.group_constraints.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityTriggered {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for PlayerFilterDamageHistory {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "source", |path| self.source.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectGroup {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for PlayerFilterCounterConstraintsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectEntryCopy {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "changes", |path| self.changes.visit_steps(path, step));
+impl Visit for PlayerFilterControls {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectLevelBand {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for PlayerFilterCastHistory {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectStationBand {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for PlayerFilterAttackHistory {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "with", |path| self.with.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectReplacement {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "replacement", |path| self.replacement.visit_steps(path, step));
+impl Visit for PlayerFilterEventResults {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectAsEnters {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for PlayerFilterSearched {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "zone", |path| self.zone.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectAsTurnedFaceUp {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for PlayerFilterVotedFor {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "as", |path| self.r#as.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectAsTransforms {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for PlayerFilter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "allOf", |path| self.all_of.visit(path, walk));
+        at(path, "damageHistory", |path| self.damage_history.visit(path, walk));
+        at(path, "handSize", |path| self.hand_size.visit(path, walk));
+        at(path, "lifeTotal", |path| self.life_total.visit(path, walk));
+        at(path, "counterConstraints", |path| self.counter_constraints.visit(path, walk));
+        at(path, "controls", |path| self.controls.visit(path, walk));
+        at(path, "castHistory", |path| self.cast_history.visit(path, walk));
+        at(path, "attackHistory", |path| self.attack_history.visit(path, walk));
+        at(path, "otherThan", |path| self.other_than.visit(path, walk));
+        at(path, "attackingPlayer", |path| self.attacking_player.visit(path, walk));
+        at(path, "eventResults", |path| self.event_results.visit(path, walk));
+        at(path, "searched", |path| self.searched.visit(path, walk));
+        at(path, "votedFor", |path| self.voted_for.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectPreventDamage {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "prevention", |path| self.prevention.visit_steps(path, step));
+impl Visit for PlayerRefFiltered {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "base", |path| self.base.visit(path, walk));
+        at(path, "filter", |path| self.filter.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectPlayPermission {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "permission", |path| self.permission.visit_steps(path, step));
+impl Visit for PlayerRefEachOpponentOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectPlayPermissionChoice {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "permissions", |path| self.permissions.visit_steps(path, step));
+impl Visit for PlayerRefTargetPlayer {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectCommanderPregameChoice {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "linked", |path| self.linked.visit_steps(path, step));
+impl Visit for PlayerRefTargetOpponent {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectReveal {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for PlayerRefAnyOneOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "among", |path| self.among.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectPregameDeckReveal {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for PlayerRefThatPlayerOrController {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectCastSpellAbilities {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for PlayerRefDefinite {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectPlayerAbilities {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for PlayerRefGroup {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "members", |path| self.members.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticModifierLoseAbilities {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "removal", |path| self.removal.visit_steps(path, step));
+impl Visit for PlayerRefController {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticModifierAbilities {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for PlayerRefOwner {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectModify {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "modifiers", |path| self.modifiers.visit_steps(path, step));
+impl Visit for AmountSpeed {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectConditional {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effect", |path| self.effect.visit_steps(path, step));
-        at(path, "otherwise", |path| self.otherwise.visit_steps(path, step));
+impl Visit for AmountVariantLifeChange {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticEffectEntersWithAbilities {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for AmountVariantCoinFlip {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityStatic {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effect", |path| self.effect.visit_steps(path, step));
+impl Visit for AmountVariantManaPaid {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilitySpell {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
-        at(path, "cleaved", |path| self.cleaved.visit_steps(path, step));
+impl Visit for AmountVariantDamage {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "by", |path| self.by.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityChapter {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for AmountChosen {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "maximum", |path| self.maximum.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityMaxSpeed {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "ability", |path| self.ability.visit_steps(path, step));
+impl Visit for AmountCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityInfinity {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "ability", |path| self.ability.visit_steps(path, step));
+impl Visit for AmountUnlockedDoorCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "among", |path| self.among.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityVisit {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for AmountCommanderColorIdentityCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "whose", |path| self.whose.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityStickerStickerAbility {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "ability", |path| self.ability.visit_steps(path, step));
+impl Visit for AmountTargetCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+        at(path, "matching", |path| self.matching.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilitySticker {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "sticker", |path| self.sticker.visit_steps(path, step));
+impl Visit for PlayerHistoryActionVariant0 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityExertOnAttack {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "reflexive", |path| self.reflexive.visit_steps(path, step));
+impl Visit for PlayerHistoryActionActivate {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
     }
 }
 
-impl VisitSteps for StaticAbility {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effect", |path| self.effect.visit_steps(path, step));
+impl Visit for PlayerHistoryActionPutCountersOnObject {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
     }
 }
 
-impl VisitSteps for TriggeredAbility {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for PlayerHistoryActionPutCountersOnFilter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityLinkedTriggers {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "static", |path| self.r#static.visit_steps(path, step));
-        at(path, "triggers", |path| self.triggers.visit_steps(path, step));
+impl Visit for PlayerHistoryActionPutCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "on", |path| self.on.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityClassLevelBar {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "abilities", |path| self.abilities.visit_steps(path, step));
+impl Visit for AmountPlayerActionCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "action", |path| self.action.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityCaseSolvedAbilityActivated {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for AmountCastCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "notFrom", |path| self.not_from.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityCaseSolvedAbilityLoyalty {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for AmountCastManaValueSum {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "excluding", |path| self.excluding.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityCaseSolvedAbilityTriggered {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for AmountEnergyPaidOrLost {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityCaseSolvedAbilityStatic {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effect", |path| self.effect.visit_steps(path, step));
+impl Visit for AmountTimesCast {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityCaseSolved {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "ability", |path| self.ability.visit_steps(path, step));
+impl Visit for AmountPartySize {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityAnchorWordsOptionsItemAbilityActivated {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for AmountOpponentCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityAnchorWordsOptionsItemAbilityTriggered {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effects", |path| self.effects.visit_steps(path, step));
+impl Visit for AmountAttackedPlayerCountWhichStatus {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "by", |path| self.by.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityAnchorWordsOptionsItemAbilityStatic {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "effect", |path| self.effect.visit_steps(path, step));
+impl Visit for AmountAttackedPlayerCountWhichDuring {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "by", |path| self.by.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityAnchorWordsOptionsItem {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "ability", |path| self.ability.visit_steps(path, step));
+impl Visit for AmountAttackedPlayerCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "which", |path| self.which.visit(path, walk));
     }
 }
 
-impl VisitSteps for AbilityAnchorWords {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        at(path, "options", |path| self.options.visit_steps(path, step));
+impl Visit for AmountPlayerCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
     }
 }
 
-impl VisitSteps for GainedAbility {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        if let Self::Quoted(member) = self {
-            member.visit_steps(path, step);
-        }
+impl Visit for AmountCombatHistoryCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "by", |path| self.by.visit(path, walk));
     }
 }
 
-impl VisitSteps for CopyCharacteristicChange {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        if let Self::Abilities(member) = self {
-            member.visit_steps(path, step);
-        }
+impl Visit for AmountDistinctCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "among", |path| self.among.visit(path, walk));
     }
 }
 
-impl VisitSteps for CopyModification {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl Visit for AmountManaSpent {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "source", |path| self.source.visit(path, walk));
+    }
+}
+
+impl Visit for AmountEntryPayment {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for AmountAttributeSum {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "among", |path| self.among.visit(path, walk));
+    }
+}
+
+impl Visit for AmountProduct {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "factors", |path| self.factors.visit(path, walk));
+    }
+}
+
+impl Visit for AmountCounterCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "on", |path| self.on.visit(path, walk));
+    }
+}
+
+impl Visit for AmountKickerCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for AmountMutationCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for AmountAttributeExtremum {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "among", |path| self.among.visit(path, walk));
+    }
+}
+
+impl Visit for AmountAttribute {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for AmountDevotion {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for AmountManaSymbols {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "in", |path| self.r#in.visit(path, walk));
+    }
+}
+
+impl Visit for AmountLifeTotal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for AmountLifeTotalExtremum {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "among", |path| self.among.visit(path, walk));
+    }
+}
+
+impl Visit for PerPlayerCountControlled {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for PerPlayerCountEventResult {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for AmountPerPlayerExtremum {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "among", |path| self.among.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for AmountStartingLifeTotal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for AmountLifeChange {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for AmountLifeLostOnEntry {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for AmountDamageHistoryTotal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "sourceControllerAtDamage", |path| self.source_controller_at_damage.visit(path, walk));
+    }
+}
+
+impl Visit for AmountCounterCountBeforeZoneChange {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for AmountTwice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for AmountHalf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for AmountPlus {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "a", |path| self.a.visit(path, walk));
+        at(path, "b", |path| self.b.visit(path, walk));
+    }
+}
+
+impl Visit for AmountMinus {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "a", |path| self.a.visit(path, walk));
+        at(path, "b", |path| self.b.visit(path, walk));
+    }
+}
+
+impl Visit for CostMana {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+    }
+}
+
+impl Visit for CostManaAmount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for CostManaCostOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for CostEnergy {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for CostPayLife {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+    }
+}
+
+impl Visit for CostHaveGainLife {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for CostSacrifice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for CostDiscard {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for CostReveal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for CostChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "options", |path| self.options.visit(path, walk));
+    }
+}
+
+impl Visit for CostExile {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for CostTapObjects {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for CostUntapObjects {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for CostUnattach {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for CostExert {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for CostMill {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for CostReturn {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for CostRemoveCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for CostPutCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "on", |path| self.on.visit(path, walk));
+    }
+}
+
+impl Visit for CostMoveZone {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+    }
+}
+
+impl Visit for CostCollectEvidence {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for CostBehold {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "quality", |path| self.quality.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for CostBlight {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for CostGetCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for CostModificationBindingsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "value", |path| self.value.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionIsDefendingPlayer {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for PutActionSubjectObject {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for PutActionSubjectDefiniteDescription {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+    }
+}
+
+impl Visit for PutActionSubjectFilter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionPutActionHistory {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "subject", |path| self.subject.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionCurrentPhase {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionDamagePrevented {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "source", |path| self.source.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionDiceResult {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionSearchedZone {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "zone", |path| self.zone.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionAttacked {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "with", |path| self.with.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "groupConstraints", |path| self.group_constraints.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionWasAttacked {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionCombatActionHistoryDuringLastTurnOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "lastTurnOf", |path| self.last_turn_of.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionCombatActionHistory {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "during", |path| self.during.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionWasCastWhen {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionWasCast {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "notFrom", |path| self.not_from.visit(path, walk));
+        at(path, "when", |path| self.when.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionDamageHistory {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "source", |path| self.source.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionManaSpentToCast {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+        at(path, "source", |path| self.source.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionHasKeyword {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionPaired {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "with", |path| self.with.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionZoneChangeHistorySubjectFilter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionZoneChangeHistorySubjectObject {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionZoneChangeHistory {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "subject", |path| self.subject.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "controllerAtMove", |path| self.controller_at_move.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionEnteredFrom {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionTargets {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "target", |path| self.target.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionCharacteristicRelation {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "test", |path| self.test.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionCompare {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "value", |path| self.value.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionStrictAttributeExtremum {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "among", |path| self.among.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionPlayerCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionConditions {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "conditions", |path| self.conditions.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionNot {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionKicked {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+        at(path, "kickerCost", |path| self.kicker_cost.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionKeywordChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionAlternativeCostPaid {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "cost", |path| self.cost.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionVariant27 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "cost", |path| self.cost.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionVariant28 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerAnyOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "events", |path| self.events.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerEventGateCondition {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerEventGated {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "event", |path| self.event.visit(path, walk));
+        at(path, "gate", |path| self.gate.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerState {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerEnters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "notFrom", |path| self.not_from.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerLeaves {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerLeavesZone {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerDies {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerEntersOrLeaves {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerEntersOrAttacks {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerEntersOrDies {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerPutIntoGraveyardFromZoneRef {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "owner", |path| self.owner.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerPutIntoGraveyard {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "notFrom", |path| self.not_from.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerPutIntoZone {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "fromAnyOf", |path| self.from_any_of.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerCastWhatObjectFilter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "characteristicRelations", |path| self.characteristic_relations.visit(path, walk));
+        at(path, "allOf", |path| self.all_of.visit(path, walk));
+        at(path, "damageHistory", |path| self.damage_history.visit(path, walk));
+        at(path, "zoneChangeHistory", |path| self.zone_change_history.visit(path, walk));
+        at(path, "anyOf", |path| self.any_of.visit(path, walk));
+        at(path, "noneOf", |path| self.none_of.visit(path, walk));
+        at(path, "abilitySource", |path| self.ability_source.visit(path, walk));
+        at(path, "attachedTo", |path| self.attached_to.visit(path, walk));
+        at(path, "blocking", |path| self.blocking.visit(path, walk));
+        at(path, "blockedBy", |path| self.blocked_by.visit(path, walk));
+        at(path, "attacking", |path| self.attacking.visit(path, walk));
+        at(path, "combatHistory", |path| self.combat_history.visit(path, walk));
+        at(path, "otherThan", |path| self.other_than.visit(path, walk));
+        at(path, "controlledBy", |path| self.controlled_by.visit(path, walk));
+        at(path, "controllerMatches", |path| self.controller_matches.visit(path, walk));
+        at(path, "cast", |path| self.cast.visit(path, walk));
+        at(path, "valueOfChoice", |path| self.value_of_choice.visit(path, walk));
+        at(path, "ownedBy", |path| self.owned_by.visit(path, walk));
+        at(path, "zone", |path| self.zone.visit(path, walk));
+        at(path, "draftedNotInDeck", |path| self.drafted_not_in_deck.visit(path, walk));
+        at(path, "outsideZone", |path| self.outside_zone.visit(path, walk));
+        at(path, "properties", |path| self.properties.visit(path, walk));
+        at(path, "targets", |path| self.targets.visit(path, walk));
+        at(path, "targetsOnly", |path| self.targets_only.visit(path, walk));
+        at(path, "counterConstraints", |path| self.counter_constraints.visit(path, walk));
+        at(path, "relation", |path| self.relation.visit(path, walk));
+        at(path, "fromAmong", |path| self.from_among.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerCast {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "notFrom", |path| self.not_from.visit(path, walk));
+        at(path, "usingManaFrom", |path| self.using_mana_from.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerPlays {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "notFrom", |path| self.not_from.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerAttacksAlongside {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerAttacks {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "whom", |path| self.whom.visit(path, walk));
+        at(path, "alongside", |path| self.alongside.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerAttacksAndIsntBlocked {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "whom", |path| self.whom.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerYouAttack {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerIsAttacked {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerPlayerAttacks {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "with", |path| self.with.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "whom", |path| self.whom.visit(path, walk));
+        at(path, "whomPermanents", |path| self.whom_permanents.visit(path, walk));
+        at(path, "totalPower", |path| self.total_power.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerBlocks {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "blocking", |path| self.blocking.visit(path, walk));
+        at(path, "blockingSize", |path| self.blocking_size.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerBecomesBlocked {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
+        at(path, "bySize", |path| self.by_size.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerBecomesTarget {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerPlayerBecomesTarget {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerBecomesAttached {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerBecomesUnattached {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerVariant25 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerBecomesStatus {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerBecomesClassLevel {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerActivate {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for CounterChangeSingleRecipientObject {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for CounterChangeSingleRecipientPlayer {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for CounterChangeRecipientAnyOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "recipients", |path| self.recipients.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerCounterChange {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "on", |path| self.on.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerRollDice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerCycle {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerCopy {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerVariant33 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerVariant34 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerRecipient {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "recipient", |path| self.recipient.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerTransformsIntoFilter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerTransforms {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "into", |path| self.into.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerVariant37 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerFirstEachTurn {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerDayNightChanges {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+    }
+}
+
+impl Visit for TurnRefNext {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for TurnRefFirst {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerPhaseInTurn {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "turn", |path| self.turn.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerPhaseInstance {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerDealsDamage {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerIsDealtDamage {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerPlayerDealtDamage {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerGainsLife {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerLosesLife {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerDraws {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerDiscards {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerSacrifices {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerVariant50 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerVariant51 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerTurnsFaceUp {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerRevealsLinked {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerPutsSticker {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "on", |path| self.on.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerPaysLife {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerFinalChapterAbility {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerPaysUpkeepCost {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerPlayersFinishVoting {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerVariant59 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerLosesControl {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerGainsControl {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerTaps {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerClashes {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerCoinFlip {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerCreatesToken {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerMills {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerPutsOntoBattlefield {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerExerts {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerExploits {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "exploited", |path| self.exploited.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerCommitsCrime {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerExpends {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerUnlocksDoor {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerFullyUnlocks {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerCranks {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerTapsForMana {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerAddsManaFromAbility {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "abilitySource", |path| self.ability_source.visit(path, walk));
+        at(path, "quantity", |path| self.quantity.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionFirstEvent {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "event", |path| self.event.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionAbilityActivationCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionLifeChange {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionPlayerActionHistory {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "action", |path| self.action.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionCastOrdinal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionCastCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionControl {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionControlCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "of", |path| self.of.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerQuantityControlledCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionPlayerComparison {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "quantity", |path| self.quantity.visit(path, walk));
+        at(path, "than", |path| self.than.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionOpponentCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionControlsSubset {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "of", |path| self.of.visit(path, walk));
+        at(path, "minimum", |path| self.minimum.visit(path, walk));
+        at(path, "groupConstraints", |path| self.group_constraints.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionClashResult {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionBeheld {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "quality", |path| self.quality.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionMaxSpeed {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionRingTempted {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionRingBearerChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "chosen", |path| self.chosen.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionNotCast {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionPrecedingAction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionPays {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "cost", |path| self.cost.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionHasDamageDealt {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "source", |path| self.source.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionStatus {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionIsFilter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "filter", |path| self.filter.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionMostCommonColor {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "among", |path| self.among.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionLifeTotal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionTurnOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionDesignation {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionCompletedDungeon {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionFullParty {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionRemains {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "zone", |path| self.zone.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionGraveyardPositionAboveDirectly {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionGraveyardPositionAboveCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionGraveyardPosition {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "graveyard", |path| self.graveyard.visit(path, walk));
+        at(path, "above", |path| self.above.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionCardsInHand {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionDeclarationAttacked {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "defenders", |path| self.defenders.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionRestatedActionUnableAction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for ConditionRestatedActionUnable {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "action", |path| self.action.visit(path, walk));
+    }
+}
+
+impl Visit for CostModification {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "bindings", |path| self.bindings.visit(path, walk));
+        at(path, "minimumTotalMana", |path| self.minimum_total_mana.visit(path, walk));
+        at(path, "maximumReduction", |path| self.maximum_reduction.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for ActivationRestrictionCondition {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for ActivationRestrictionAllOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "restrictions", |path| self.restrictions.visit(path, walk));
+    }
+}
+
+impl Visit for KeywordInstanceBindingsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "value", |path| self.value.visit(path, walk));
+    }
+}
+
+impl Visit for VariableConstraintMaximum {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "maximum", |path| self.maximum.visit(path, walk));
+    }
+}
+
+impl Visit for ProtectionScopeFreshChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ProtectionScopeColorsOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for ProtectionScopeColorsOutsideCommanderIdentity {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for ProtectionScopeFilter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+    }
+}
+
+impl Visit for ProtectionScopePlayer {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "player", |path| self.player.visit(path, walk));
+    }
+}
+
+impl Visit for CraftMaterial {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "groupConstraints", |path| self.group_constraints.visit(path, walk));
+    }
+}
+
+impl Visit for CompanionConditionEach {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+        at(path, "matches", |path| self.matches.visit(path, walk));
+    }
+}
+
+impl Visit for CompanionConditionGroup {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+        at(path, "constraint", |path| self.constraint.visit(path, walk));
+    }
+}
+
+impl Visit for KeywordInstancePrototype {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "power", |path| self.power.visit(path, walk));
+        at(path, "toughness", |path| self.toughness.visit(path, walk));
+    }
+}
+
+impl Visit for KeywordInstance {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "cost", |path| self.cost.visit(path, walk));
+        at(path, "costModifications", |path| self.cost_modifications.visit(path, walk));
+        at(path, "restriction", |path| self.restriction.visit(path, walk));
+        at(path, "bindings", |path| self.bindings.visit(path, walk));
+        at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "materials", |path| self.materials.visit(path, walk));
+        at(path, "companion", |path| self.companion.visit(path, walk));
+        at(path, "prototype", |path| self.prototype.visit(path, walk));
+        at(path, "additionalCosts", |path| self.additional_costs.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityKeywords {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "keywords", |path| self.keywords.visit(path, walk));
+    }
+}
+
+impl Visit for DurationAsLongAs {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for DurationUntilCast {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for DurationUntilNextLinkedExile {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "source", |path| self.source.visit(path, walk));
+    }
+}
+
+impl Visit for DurationDuringNextTurnOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for DurationDuringNextCombatOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSkipTimeOccurrencesNext {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSkipTimeDuring {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSkipTime {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "occurrences", |path| self.occurrences.visit(path, walk));
+        at(path, "during", |path| self.during.visit(path, walk));
+    }
+}
+
+impl Visit for EffectAddTurns {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for EffectAddSteps {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for EffectAddPhasesSequenceItemVariant0 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for EffectAddPhasesSequenceItemOnlyStep {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for EffectAddPhases {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "sequence", |path| self.sequence.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVariant4 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+    }
+}
+
+impl Visit for EffectForEach {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "each", |path| self.each.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for EffectRollDiceAdjustmentsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for DiceResultTableRowsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for DiceResultTable {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "rows", |path| self.rows.visit(path, walk));
+    }
+}
+
+impl Visit for EffectRollDice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "adjustments", |path| self.adjustments.visit(path, walk));
+        at(path, "table", |path| self.table.visit(path, walk));
+    }
+}
+
+impl Visit for EffectRollAgain {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for CoinFlipOutcome {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for EffectFlipCoin {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "outcomes", |path| self.outcomes.visit(path, walk));
+    }
+}
+
+impl Visit for EffectChooseRandom {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectDraw {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for EffectGetCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for EffectLoseCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ProtectionAttachmentExceptionSourceAura {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "aura", |path| self.aura.visit(path, walk));
+    }
+}
+
+impl Visit for ProtectionAttachmentExceptionAlreadyAttached {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+    }
+}
+
+impl Visit for GrantedKeywordCost {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "additional", |path| self.additional.visit(path, walk));
+    }
+}
+
+impl Visit for GainedAbilityKeyword {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "keyword", |path| self.keyword.visit(path, walk));
+        at(path, "protectionAttachmentException", |path| self.protection_attachment_exception.visit(path, walk));
+        at(path, "costDefinition", |path| self.cost_definition.visit(path, walk));
+    }
+}
+
+impl Visit for GainedAbilityKeywordChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "options", |path| self.options.visit(path, walk));
+    }
+}
+
+impl Visit for GainedAbilityAbilitiesOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for GainedAbilityQuoted {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "ability", |path| self.ability.visit(path, walk));
+    }
+}
+
+impl Visit for EffectGetEmblem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for EffectDeclareTarget {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectChooseObject {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectChooseFriendOrFoe {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "players", |path| self.players.visit(path, walk));
+    }
+}
+
+impl Visit for EffectColor {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "among", |path| self.among.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCardType {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCreatureType {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVariant20 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectNumber {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectParity {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCardName {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "excluding", |path| self.excluding.visit(path, walk));
+    }
+}
+
+impl Visit for EffectType {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVariant25 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectFlip {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVariant27 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectManifestDread {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "times", |path| self.times.visit(path, walk));
+    }
+}
+
+impl Visit for FaceDownCharacteristics {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "power", |path| self.power.visit(path, walk));
+        at(path, "toughness", |path| self.toughness.visit(path, walk));
+    }
+}
+
+impl Visit for EffectTurnFace {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "characteristics", |path| self.characteristics.visit(path, walk));
+    }
+}
+
+impl Visit for EffectDetain {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVariant31 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVariant32 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectBecomeStatus {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSetDayNight {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+    }
+}
+
+impl Visit for EffectAttach {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectUnattach {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVariant37 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCreateDelayedTrigger {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "trigger", |path| self.trigger.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCreateReflexiveTriggerEventPrecedingAction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCreateReflexiveTriggerEventRepeatedPayment {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCreateReflexiveTriggerEventEventResult {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCreateReflexiveTriggerEventConnived {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCreateReflexiveTriggerEventRegenerated {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCreateReflexiveTriggerEventDamagePrevented {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "source", |path| self.source.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCreateReflexiveTrigger {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "event", |path| self.event.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventMoveZone {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "notControlledByBefore", |path| self.not_controlled_by_before.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventDestroy {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventDiscard {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "cause", |path| self.cause.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventDamage {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "source", |path| self.source.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "quantity", |path| self.quantity.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventVariant4 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventCopySpell {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "quantity", |path| self.quantity.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventDamageLifeReduction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "below", |path| self.below.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventLoseGame {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventDraw {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "quantity", |path| self.quantity.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventVariant9 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "quantity", |path| self.quantity.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventProliferate {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventRollDice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "quantity", |path| self.quantity.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventFlipCoin {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventBeginTime {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventTapForMana {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
+        at(path, "quantity", |path| self.quantity.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventLoseUnspentMana {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventCreateToken {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "under", |path| self.under.visit(path, walk));
+        at(path, "tokens", |path| self.tokens.visit(path, walk));
+        at(path, "quantity", |path| self.quantity.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementEventPutCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "on", |path| self.on.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
+        at(path, "quantity", |path| self.quantity.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionOptional {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceModifyQuantityChangeAmount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceModifyQuantity {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "change", |path| self.change.visit(path, walk));
+    }
+}
+
+impl Visit for TokenSpecSpecifiedTokenSpec {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "power", |path| self.power.visit(path, walk));
+        at(path, "toughness", |path| self.toughness.visit(path, walk));
+        at(path, "keywords", |path| self.keywords.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+        at(path, "attackingDefender", |path| self.attacking_defender.visit(path, walk));
+        at(path, "blocking", |path| self.blocking.visit(path, walk));
+    }
+}
+
+impl Visit for TokenSpecPredefined {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "attackingDefender", |path| self.attacking_defender.visit(path, walk));
+        at(path, "blocking", |path| self.blocking.visit(path, walk));
+    }
+}
+
+impl Visit for TypeChangeSubtypesItemTypesChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for TypeChangeSubtypesItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "types", |path| self.types.visit(path, walk));
+    }
+}
+
+impl Visit for TypeChange {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "subtypes", |path| self.subtypes.visit(path, walk));
+    }
+}
+
+impl Visit for CopyCharacteristicChangeTypes {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "types", |path| self.types.visit(path, walk));
+    }
+}
+
+impl Visit for CopyCharacteristicChangePowerToughness {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "power", |path| self.power.visit(path, walk));
+        at(path, "toughness", |path| self.toughness.visit(path, walk));
+    }
+}
+
+impl Visit for CopyCharacteristicChangeAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for BecomeSpec {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "copyOf", |path| self.copy_of.visit(path, walk));
+        at(path, "copyExceptions", |path| self.copy_exceptions.visit(path, walk));
+        at(path, "power", |path| self.power.visit(path, walk));
+        at(path, "toughness", |path| self.toughness.visit(path, walk));
+    }
+}
+
+impl Visit for CopyModificationCharacteristics {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "spec", |path| self.spec.visit(path, walk));
+    }
+}
+
+impl Visit for CopyModificationAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for TokenSpecCopyOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "copyOf", |path| self.copy_of.visit(path, walk));
+        at(path, "modifications", |path| self.modifications.visit(path, walk));
+        at(path, "attackingDefender", |path| self.attacking_defender.visit(path, walk));
+        at(path, "blocking", |path| self.blocking.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceAugmentTokens {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "token", |path| self.token.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceReplaceTokenSpec {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "token", |path| self.token.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceReduceLifeTo {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceRollAndIgnoreChange {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceRollAndIgnoreIgnoreChosen {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceRollAndIgnore {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "change", |path| self.change.visit(path, walk));
+        at(path, "ignore", |path| self.ignore.visit(path, walk));
+    }
+}
+
+impl Visit for ManaProductionTriggerEventColor {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for ManaProductionChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "options", |path| self.options.visit(path, walk));
+    }
+}
+
+impl Visit for ManaProductionChosenColor {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for ManaProductionAnyColor {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for ManaProductionDifferentColors {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for ManaProductionColorAmong {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+        at(path, "among", |path| self.among.visit(path, walk));
+    }
+}
+
+impl Visit for ManaProductionEachColorAmong {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "among", |path| self.among.visit(path, walk));
+    }
+}
+
+impl Visit for ManaProductionAnyType {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for ManaProductionAnyOneColor {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for ManaProductionCommanderColor {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for ManaProductionCombination {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for ManaProductionScaledSymbol {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for ManaProductionWhat {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceMana {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "mana", |path| self.mana.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceManaTypeTypeChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceManaType {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "type", |path| self.r#type.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceSkip {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "after", |path| self.after.visit(path, walk));
+    }
+}
+
+impl Visit for BattlefieldEntryModifiersCountersItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for BattlefieldEntryModifiersAttackingDefender {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "defender", |path| self.defender.visit(path, walk));
+    }
+}
+
+impl Visit for BattlefieldEntryModifiersFaceDown {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "characteristics", |path| self.characteristics.visit(path, walk));
+    }
+}
+
+impl Visit for BattlefieldEntryModifiers {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "counters", |path| self.counters.visit(path, walk));
+        at(path, "attacking", |path| self.attacking.visit(path, walk));
+        at(path, "blocking", |path| self.blocking.visit(path, walk));
+        at(path, "attachedTo", |path| self.attached_to.visit(path, walk));
+        at(path, "faceDown", |path| self.face_down.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceEntryModifiers {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "modifiers", |path| self.modifiers.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceEffects {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for ReplacementInstruction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "event", |path| self.event.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "optional", |path| self.optional.visit(path, walk));
+        at(path, "replace", |path| self.replace.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCreateReplacement {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "replacement", |path| self.replacement.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSelfReplacementOriginalInstructionSequence {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "sequence", |path| self.sequence.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSelfReplacementInsteadInstructionSequence {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "sequence", |path| self.sequence.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSelfReplacementReplacementChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSelfReplacement {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "original", |path| self.original.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "instead", |path| self.instead.visit(path, walk));
+        at(path, "replacementChoice", |path| self.replacement_choice.visit(path, walk));
+    }
+}
+
+impl Visit for EffectOptionalGroup {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "steps", |path| visit_list(&self.steps, path, walk));
+    }
+}
+
+impl Visit for EffectRepeatProcess {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "times", |path| self.times.visit(path, walk));
+    }
+}
+
+impl Visit for EffectChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "options", |path| self.options.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVillainousChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "options", |path| self.options.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSimultaneous {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "steps", |path| visit_list(&self.steps, path, walk));
+    }
+}
+
+impl Visit for EffectPayCostTimesUpTo {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "upTo", |path| self.up_to.visit(path, walk));
+    }
+}
+
+impl Visit for EffectPayCost {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "costs", |path| self.costs.visit(path, walk));
+        at(path, "times", |path| self.times.visit(path, walk));
+        at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
+    }
+}
+
+impl Visit for CardPlayInstructionFromZoneRef {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "owner", |path| self.owner.visit(path, walk));
+    }
+}
+
+impl Visit for CardPlayInstructionFromAnyOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "anyOf", |path| self.any_of.visit(path, walk));
+    }
+}
+
+impl Visit for CardPlayInstructionAlternativeCostPay {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "costs", |path| self.costs.visit(path, walk));
+    }
+}
+
+impl Visit for CardPlayInstructionOptionalAlternativeCost {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for CardPlayInstructionUseLimitVariant1 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "maximum", |path| self.maximum.visit(path, walk));
+    }
+}
+
+impl Visit for PermissionRiderEntry {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "appliesTo", |path| self.applies_to.visit(path, walk));
+        at(path, "counters", |path| self.counters.visit(path, walk));
+    }
+}
+
+impl Visit for PermissionRiderCastOffSorceryTiming {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for PermissionRiderCostChange {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "caster", |path| self.caster.visit(path, walk));
+    }
+}
+
+impl Visit for PermissionRiderGainAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "appliesTo", |path| self.applies_to.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+    }
+}
+
+impl Visit for PermissionRiderUseTrigger {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "appliesTo", |path| self.applies_to.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for CardPlayInstruction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "fromAmong", |path| self.from_among.visit(path, walk));
+        at(path, "alternativeCost", |path| self.alternative_cost.visit(path, walk));
+        at(path, "optionalAlternativeCost", |path| self.optional_alternative_cost.visit(path, walk));
+        at(path, "additionalCosts", |path| self.additional_costs.visit(path, walk));
+        at(path, "spellAbilities", |path| self.spell_abilities.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "useLimit", |path| self.use_limit.visit(path, walk));
+        at(path, "riders", |path| self.riders.visit(path, walk));
+    }
+}
+
+impl Visit for EffectPlayCard {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "instruction", |path| self.instruction.visit(path, walk));
+    }
+}
+
+impl Visit for EffectGrantPlayPermissionDurationAsLongAs {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for EffectGrantPlayPermissionDurationUntilCast {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for EffectGrantPlayPermissionDurationUntilNextLinkedExile {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "source", |path| self.source.visit(path, walk));
+    }
+}
+
+impl Visit for EffectGrantPlayPermissionDurationDuringNextTurnOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectGrantPlayPermissionDurationDuringNextCombatOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectGrantPlayPermission {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "permission", |path| self.permission.visit(path, walk));
+    }
+}
+
+impl Visit for LookPermission {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectGrantLookPermission {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "permission", |path| self.permission.visit(path, walk));
+    }
+}
+
+impl Visit for LandPlayAllowance {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "additional", |path| self.additional.visit(path, walk));
+    }
+}
+
+impl Visit for EffectAdditionalLandPlays {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "allowance", |path| self.allowance.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVariant52 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "times", |path| self.times.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVariant53 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectTimeTravel {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "times", |path| self.times.visit(path, walk));
+    }
+}
+
+impl Visit for EffectAssembleContraption {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for EffectChaosEnsues {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+    }
+}
+
+impl Visit for EffectBehold {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "quality", |path| self.quality.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCollectEvidence {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVenture {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectIncubate {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+        at(path, "times", |path| self.times.visit(path, walk));
+    }
+}
+
+impl Visit for EffectEarthbend {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectAirbend {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectGoad {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectUnlockDoor {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectLockOrUnlockDoor {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectEndure {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for EffectEmpowerJace {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for EffectClash {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "with", |path| self.with.visit(path, walk));
+    }
+}
+
+impl Visit for VoteChoicesObjects {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVote {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "starting", |path| self.starting.visit(path, walk));
+        at(path, "choices", |path| self.choices.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSecretChoiceDamage {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCreateRole {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "attachedTo", |path| self.attached_to.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectRecruit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectBlight {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for EffectDiscover {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for EffectAmass {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVariant76 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for EffectExplore {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "times", |path| self.times.visit(path, walk));
+    }
+}
+
+impl Visit for EffectConnive {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for DamageTargetObject {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "ref", |path| self.r#ref.visit(path, walk));
+    }
+}
+
+impl Visit for DamageTargetPlayer {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "ref", |path| self.r#ref.visit(path, walk));
+    }
+}
+
+impl Visit for DamageTargetAttacked {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "by", |path| self.by.visit(path, walk));
+    }
+}
+
+impl Visit for DamageTargetEach {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "refs", |path| self.refs.visit(path, walk));
+    }
+}
+
+impl Visit for DamageTargetDivided {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "among", |path| self.among.visit(path, walk));
+    }
+}
+
+impl Visit for EffectDamage {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "source", |path| self.source.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "excessTo", |path| self.excess_to.visit(path, walk));
+        at(path, "excessCondition", |path| self.excess_condition.visit(path, walk));
+    }
+}
+
+impl Visit for EffectDestroy {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectExileCountersItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for EffectExile {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "counters", |path| self.counters.visit(path, walk));
+    }
+}
+
+impl Visit for EffectShufflePile {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSeparatePiles {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectChoosePile {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectExileUntilUntilLeavesBattlefield {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectExileUntilUntilBecomesMonarch {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectExileUntil {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "until", |path| self.until.visit(path, walk));
+    }
+}
+
+impl Visit for CounteredSpellDestination {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "only", |path| self.only.visit(path, walk));
+        at(path, "counters", |path| self.counters.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCounter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "countered", |path| self.countered.visit(path, walk));
+    }
+}
+
+impl Visit for EffectMoveZone {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "entry", |path| self.entry.visit(path, walk));
+    }
+}
+
+impl Visit for EffectReturnToHand {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCreateToken {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "token", |path| self.token.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for SignedAmount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for EffectPump {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "power", |path| self.power.visit(path, walk));
+        at(path, "toughness", |path| self.toughness.visit(path, walk));
+    }
+}
+
+impl Visit for EffectMultiplyPt {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "times", |path| self.times.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSwitchPt {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSetPt {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "power", |path| self.power.visit(path, walk));
+        at(path, "toughness", |path| self.toughness.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityRemovalListed {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityRemovalChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "options", |path| self.options.visit(path, walk));
+    }
+}
+
+impl Visit for EffectLoseAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "removal", |path| self.removal.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCantHaveAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for EffectGainAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for EffectGrantCastKeyword {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+    }
+}
+
+impl Visit for EffectPlayerGainAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVariant99 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for EffectLoseUnspentMana {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSetLifeTotal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for EffectDoubleLifeTotal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectDoubleManaPool {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVariant104 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVariant105 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectRemoveFromCombat {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for UntapStepWindow {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "owner", |path| self.owner.visit(path, walk));
+    }
+}
+
+impl Visit for EffectUntapStepSuppression {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "step", |path| self.step.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSacrifice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "chosenBy", |path| self.chosen_by.visit(path, walk));
+    }
+}
+
+impl Visit for EffectDiscard {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectMill {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for EffectVariant111 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectFateseal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for EffectPutCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "on", |path| self.on.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "maxTotal", |path| self.max_total.visit(path, walk));
+    }
+}
+
+impl Visit for EffectPutSticker {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "on", |path| self.on.visit(path, walk));
+    }
+}
+
+impl Visit for EffectRemoveCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for EffectDoubleCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "on", |path| self.on.visit(path, walk));
+    }
+}
+
+impl Visit for EffectPutCountersOfCountersVariant0 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for EffectPutCountersOfCountersSelect {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for EffectPutCountersOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "counters", |path| self.counters.visit(path, walk));
+        at(path, "on", |path| self.on.visit(path, walk));
+    }
+}
+
+impl Visit for EffectMoveCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+    }
+}
+
+impl Visit for EffectDistributeCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "among", |path| self.among.visit(path, walk));
+    }
+}
+
+impl Visit for ManaSpendingUseCast {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for ManaSpendingUseCastCommander {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for ManaSpendingUseActivate {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "source", |path| self.source.visit(path, walk));
+    }
+}
+
+impl Visit for ManaSpendingUseTurnFaceUp {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for ManaSpendingUseActivateAbilitiesOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "source", |path| self.source.visit(path, walk));
+    }
+}
+
+impl Visit for ManaSpendingRestriction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "uses", |path| self.uses.visit(path, walk));
+    }
+}
+
+impl Visit for ManaSpendingRiderEffect {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "spentOn", |path| self.spent_on.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for ManaSpendingRiderDelayedTrigger {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "spentOn", |path| self.spent_on.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for ManaSpendingRiderEntryEffectBindingsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "value", |path| self.value.visit(path, walk));
+    }
+}
+
+impl Visit for ManaSpendingRiderEntryEffect {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "bindings", |path| self.bindings.visit(path, walk));
+    }
+}
+
+impl Visit for ManaSpendingRiderEntry {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "spentOn", |path| self.spent_on.visit(path, walk));
+        at(path, "effect", |path| self.effect.visit(path, walk));
+    }
+}
+
+impl Visit for EffectAddMana {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "mana", |path| self.mana.visit(path, walk));
+        at(path, "restriction", |path| self.restriction.visit(path, walk));
+        at(path, "riders", |path| self.riders.visit(path, walk));
+    }
+}
+
+impl Visit for SearchZones {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for EffectSearch {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "zones", |path| self.zones.visit(path, walk));
+        at(path, "for", |path| self.r#for.visit(path, walk));
+    }
+}
+
+impl Visit for EffectShuffle {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "library", |path| self.library.visit(path, walk));
+    }
+}
+
+impl Visit for EffectShuffleIntoLibrary {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "library", |path| self.library.visit(path, walk));
+    }
+}
+
+impl Visit for EffectGainControl {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectExchangeControl {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectExchangeLifeTotals {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "between", |path| self.between.visit(path, walk));
+    }
+}
+
+impl Visit for ExchangeValueLifeTotal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for ExchangeValueVariant1 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for EffectExchangeValues {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "a", |path| self.a.visit(path, walk));
+        at(path, "b", |path| self.b.visit(path, walk));
+    }
+}
+
+impl Visit for EffectExchangeZones {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "a", |path| self.a.visit(path, walk));
+        at(path, "b", |path| self.b.visit(path, walk));
+    }
+}
+
+impl Visit for EffectReveal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectScanLibraryUntil {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "matching", |path| self.matching.visit(path, walk));
+    }
+}
+
+impl Visit for EffectScanLibrary {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "library", |path| self.library.visit(path, walk));
+        at(path, "until", |path| self.until.visit(path, walk));
+    }
+}
+
+impl Visit for EffectLookAtWhatLookTop {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "top", |path| self.top.visit(path, walk));
+        at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for EffectLookAt {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for EffectLookTopMayRevealForMana {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+    }
+}
+
+impl Visit for EffectFightPairing {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectFight {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "a", |path| self.a.visit(path, walk));
+        at(path, "b", |path| self.b.visit(path, walk));
+        at(path, "pairing", |path| self.pairing.visit(path, walk));
+    }
+}
+
+impl Visit for EffectFightEachOther {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for ModalOption {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effects", |path| self.effects.visit(path, walk));
+        at(path, "additionalCost", |path| self.additional_cost.visit(path, walk));
+    }
+}
+
+impl Visit for EffectModalConditionalCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for EffectModal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "options", |path| self.options.visit(path, walk));
+        at(path, "conditionalCount", |path| self.conditional_count.visit(path, walk));
+        at(path, "chooser", |path| self.chooser.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCopyStackObjectRetarget {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCopyStackObjectFixedTargets {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCopyStackObjectCopyGrant {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCopyStackObject {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "retarget", |path| self.retarget.visit(path, walk));
+        at(path, "copyExceptions", |path| self.copy_exceptions.visit(path, walk));
+        at(path, "fixedTargets", |path| self.fixed_targets.visit(path, walk));
+        at(path, "copyGrant", |path| self.copy_grant.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCopyCard {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for EffectChooseNewTargets {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectChangeTargetsReselection {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "excluding", |path| self.excluding.visit(path, walk));
+    }
+}
+
+impl Visit for EffectChangeTargetsNewTargetObject {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+    }
+}
+
+impl Visit for EffectChangeTargets {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "reselection", |path| self.reselection.visit(path, walk));
+        at(path, "also", |path| self.also.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "newTarget", |path| self.new_target.visit(path, walk));
+    }
+}
+
+impl Visit for EffectChangeText {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectRegenerate {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for DamagePreventionShieldDamageBudget {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for PreventionQuantityAmount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for DamagePreventionShieldEvents {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "prevent", |path| self.prevent.visit(path, walk));
+    }
+}
+
+impl Visit for DamagePreventionByDamageSourceChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "filter", |path| self.filter.visit(path, walk));
+    }
+}
+
+impl Visit for DamagePreventionOptional {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for DamagePreventionBindingsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "value", |path| self.value.visit(path, walk));
+    }
+}
+
+impl Visit for DamagePrevention {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "shield", |path| self.shield.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "involving", |path| self.involving.visit(path, walk));
+        at(path, "incomingAmount", |path| self.incoming_amount.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "optional", |path| self.optional.visit(path, walk));
+        at(path, "bindings", |path| self.bindings.visit(path, walk));
+        at(path, "after", |path| self.after.visit(path, walk));
+    }
+}
+
+impl Visit for EffectPreventDamage {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "prevention", |path| self.prevention.visit(path, walk));
+    }
+}
+
+impl Visit for DamageRedirectionShieldDamageBudget {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for DamageRedirectionOptional {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for DamageRedirection {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "shield", |path| self.shield.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+        at(path, "redirectTo", |path| self.redirect_to.visit(path, walk));
+        at(path, "optional", |path| self.optional.visit(path, walk));
+    }
+}
+
+impl Visit for EffectRedirectDamage {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "redirection", |path| self.redirection.visit(path, walk));
+    }
+}
+
+impl Visit for ProhibitionWindowTurn {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for ProhibitionWindowNextTurn {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for ProhibitionWindowFirstTurns {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for ProhibitionSourceZonesItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "owner", |path| self.owner.visit(path, walk));
+    }
+}
+
+impl Visit for ProhibitionSource {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "zones", |path| self.zones.visit(path, walk));
+    }
+}
+
+impl Visit for GameProhibitionVariant0 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "when", |path| self.when.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for GameProhibitionActivate {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "when", |path| self.when.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for GameProhibitionCausedAction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "when", |path| self.when.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
+    }
+}
+
+impl Visit for GameProhibitionEnterBattlefield {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "when", |path| self.when.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for GameProhibitionPreventDamage {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "when", |path| self.when.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
+        at(path, "to", |path| self.to.visit(path, walk));
+    }
+}
+
+impl Visit for EffectProhibit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "prohibition", |path| self.prohibition.visit(path, walk));
+    }
+}
+
+impl Visit for CastLimit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "maximum", |path| self.maximum.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCastLimit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "limit", |path| self.limit.visit(path, walk));
+    }
+}
+
+impl Visit for EffectTargetingAsThough {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
+    }
+}
+
+impl Visit for EffectLoyaltyActivationLimit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "sources", |path| self.sources.visit(path, walk));
+    }
+}
+
+impl Visit for EffectEndEffectAction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "costs", |path| self.costs.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerRuleMaximumHandSizeChangeSet {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "value", |path| self.value.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerRuleMaximumHandSizeChangeAmount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "amount", |path| self.amount.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerRuleMaximumHandSize {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "change", |path| self.change.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerRuleVariant1 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerRuleVariant2 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerRuleVariant3 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerRuleNoLossAtZeroLife {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerRuleKeepUnspentMana {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerRuleAdditionalVotes {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectPlayerRule {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "rule", |path| self.rule.visit(path, walk));
+    }
+}
+
+impl Visit for EffectControlPlayerDuring {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "whose", |path| self.whose.visit(path, walk));
+    }
+}
+
+impl Visit for EffectControlPlayer {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "controlled", |path| self.controlled.visit(path, walk));
+        at(path, "during", |path| self.during.visit(path, walk));
+    }
+}
+
+impl Visit for EffectLegendRuleExemption {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for CostModificationScopeCastFromZoneRef {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "owner", |path| self.owner.visit(path, walk));
+    }
+}
+
+impl Visit for CostModificationScopeCastFromAnyOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "anyOf", |path| self.any_of.visit(path, walk));
+    }
+}
+
+impl Visit for CostModificationScopeCast {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "spells", |path| self.spells.visit(path, walk));
+        at(path, "caster", |path| self.caster.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "notFrom", |path| self.not_from.visit(path, walk));
+    }
+}
+
+impl Visit for CostModificationScopeActivate {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "source", |path| self.source.visit(path, walk));
+        at(path, "activator", |path| self.activator.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for CostModificationScopeVariant2 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "payer", |path| self.payer.visit(path, walk));
+    }
+}
+
+impl Visit for CostModificationScopePlot {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "payer", |path| self.payer.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCostModification {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "scope", |path| self.scope.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "bindings", |path| self.bindings.visit(path, walk));
+        at(path, "minimumTotalMana", |path| self.minimum_total_mana.visit(path, walk));
+        at(path, "maximumReduction", |path| self.maximum_reduction.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for EffectModifySpellsCastScope {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "spells", |path| self.spells.visit(path, walk));
+        at(path, "caster", |path| self.caster.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "notFrom", |path| self.not_from.visit(path, walk));
+    }
+}
+
+impl Visit for CantActionAction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "by", |path| self.by.visit(path, walk));
+    }
+}
+
+impl Visit for EffectModifySpellsCastModifiersItemCant {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "action", |path| self.action.visit(path, walk));
+    }
+}
+
+impl Visit for EffectModifySpellsCastModifiersItemAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for EffectModifySpellsCast {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "scope", |path| self.scope.visit(path, walk));
+        at(path, "modifiers", |path| self.modifiers.visit(path, walk));
+    }
+}
+
+impl Visit for EffectBecome {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "spec", |path| self.spec.visit(path, walk));
+    }
+}
+
+impl Visit for ResolvingCharacteristicModifierTypes {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "change", |path| self.change.visit(path, walk));
+    }
+}
+
+impl Visit for ResolvingCharacteristicModifierColorsColorsFreshChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ResolvingCharacteristicModifierColors {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "colors", |path| self.colors.visit(path, walk));
+    }
+}
+
+impl Visit for ResolvingCharacteristicModifierVariantModifier {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "power", |path| self.power.visit(path, walk));
+        at(path, "toughness", |path| self.toughness.visit(path, walk));
+    }
+}
+
+impl Visit for ResolvingCharacteristicModifierAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for ResolvingCharacteristicModifierLoseAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "removal", |path| self.removal.visit(path, walk));
+    }
+}
+
+impl Visit for EffectModifyCharacteristics {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "modifiers", |path| self.modifiers.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCant {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "action", |path| self.action.visit(path, walk));
+    }
+}
+
+impl Visit for EffectBecomeBlocked {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleReselectAttackDefender {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleBlockerFilter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "blockers", |path| self.blockers.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleBlockerCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleBlockingFilter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "attackers", |path| self.attackers.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleBlockCapacityCapacityAdditional {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "additional", |path| self.additional.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleBlockCapacityCapacityMaximum {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "maximum", |path| self.maximum.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleBlockCapacity {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "capacity", |path| self.capacity.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleAttackRequirement {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "defender", |path| self.defender.visit(path, walk));
+        at(path, "whenAttacking", |path| self.when_attacking.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleBlockRequirement {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "attackers", |path| self.attackers.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleBlockedRequirement {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "blockers", |path| self.blockers.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleAttackRestriction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "defenders", |path| self.defenders.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleDeclaredWith {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "others", |path| self.others.visit(path, walk));
+        at(path, "minimum", |path| self.minimum.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleAloneRestriction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for CombatPretenseKeyword {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "keyword", |path| self.keyword.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleAsThough {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "pretense", |path| self.pretense.visit(path, walk));
+        at(path, "defenders", |path| self.defenders.visit(path, walk));
+        at(path, "attackers", |path| self.attackers.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleDamageAssignmentValue {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleAssignAsUnblocked {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "chooser", |path| self.chooser.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleAssignsNoCombatDamage {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleDeclarationCostBindingsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "value", |path| self.value.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleDeclarationCost {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "costs", |path| self.costs.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "defenders", |path| self.defenders.visit(path, walk));
+        at(path, "attackers", |path| self.attackers.visit(path, walk));
+        at(path, "bindings", |path| self.bindings.visit(path, walk));
+    }
+}
+
+impl Visit for CombatRuleAllOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "rules", |path| self.rules.visit(path, walk));
+    }
+}
+
+impl Visit for EffectCombatRule {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "rule", |path| self.rule.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerCombatRuleAttackRestriction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "defenders", |path| self.defenders.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerCombatRuleAttackRequirement {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "defenders", |path| self.defenders.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerCombatRuleBlockLimit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "maximum", |path| self.maximum.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerCombatRuleAttackLimit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "maximum", |path| self.maximum.visit(path, walk));
+        at(path, "defenders", |path| self.defenders.visit(path, walk));
+    }
+}
+
+impl Visit for EffectPlayerCombatRule {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "rule", |path| self.rule.visit(path, walk));
+    }
+}
+
+impl Visit for EffectChooseOption {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for SentenceOtherwise {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "steps", |path| visit_list(&self.steps, path, walk));
+    }
+}
+
+impl Visit for SentenceBindingsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "value", |path| self.value.visit(path, walk));
+    }
+}
+
+impl Visit for Sentence {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "steps", |path| visit_list(&self.steps, path, walk));
+        at(path, "otherwise", |path| self.otherwise.visit(path, walk));
+        at(path, "bindings", |path| self.bindings.visit(path, walk));
+    }
+}
+
+impl Visit for VariableDefinition {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "value", |path| self.value.visit(path, walk));
+    }
+}
+
+impl Visit for PaymentRestrictionManaProducedBy {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "sources", |path| self.sources.visit(path, walk));
+    }
+}
+
+impl Visit for PaymentRestriction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "mana", |path| self.mana.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityActivated {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "costs", |path| self.costs.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+        at(path, "restriction", |path| self.restriction.visit(path, walk));
+        at(path, "costModifications", |path| self.cost_modifications.visit(path, walk));
+        at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
+        at(path, "variableDefinitions", |path| self.variable_definitions.visit(path, walk));
+        at(path, "paymentRestriction", |path| self.payment_restriction.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityLoyalty {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effects", |path| self.effects.visit(path, walk));
+        at(path, "restriction", |path| self.restriction.visit(path, walk));
+        at(path, "costModifications", |path| self.cost_modifications.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityTriggered {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "trigger", |path| self.trigger.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+        at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectLandwalkForBasicLandTypes {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "among", |path| self.among.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectKeywordActivationLimit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectGroup {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntryCopyModelChoose {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "filter", |path| self.filter.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntryCopyModelReference {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntryCopyOptional {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntryCopyEntryExceptionsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntryCopy {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "model", |path| self.model.visit(path, walk));
+        at(path, "optional", |path| self.optional.visit(path, walk));
+        at(path, "changes", |path| self.changes.visit(path, walk));
+        at(path, "entryExceptions", |path| self.entry_exceptions.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectSkipTime {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectLevelBand {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectStationBand {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectReplacement {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "replacement", |path| self.replacement.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectCostModification {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "scope", |path| self.scope.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "bindings", |path| self.bindings.visit(path, walk));
+        at(path, "minimumTotalMana", |path| self.minimum_total_mana.visit(path, walk));
+        at(path, "maximumReduction", |path| self.maximum_reduction.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectSpellAdditionalCost {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "scope", |path| self.scope.visit(path, walk));
+        at(path, "costs", |path| self.costs.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectAsEnters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+        at(path, "entersWith", |path| self.enters_with.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectAsTurnedFaceUp {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectAsTransforms {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntryChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "costs", |path| self.costs.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectPreventDamage {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "prevention", |path| self.prevention.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectRedirectDamage {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "redirection", |path| self.redirection.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectProhibit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "prohibition", |path| self.prohibition.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectCastLimit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "limit", |path| self.limit.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectPlayerRule {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "rule", |path| self.rule.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectLegendRuleExemption {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectAdditionalTriggers {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+        at(path, "cause", |path| self.cause.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectTriggerSuppression {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+        at(path, "cause", |path| self.cause.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectRetainDamageDuringCleanup {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectPlayPermission {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "permission", |path| self.permission.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectPlayPermissionChoiceUseLimitVariantVariant1 {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "maximum", |path| self.maximum.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectPlayPermissionChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "permissions", |path| self.permissions.visit(path, walk));
+        at(path, "useLimit", |path| self.use_limit.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectLookPermission {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "permission", |path| self.permission.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectCastRestriction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectTargetChoiceRequirement {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "mustChoose", |path| self.must_choose.visit(path, walk));
+        at(path, "minimum", |path| self.minimum.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectAdditionalLandPlays {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "allowance", |path| self.allowance.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectActivationAsThoughHaste {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "sources", |path| self.sources.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectLoyaltyActivationLimit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "sources", |path| self.sources.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectActivationTiming {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectTargetingAsThough {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "by", |path| self.by.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectManaSpending {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "uses", |path| self.uses.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectPlayRevealed {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectRevealFirstDraw {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for ValueChoiceColor {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "among", |path| self.among.visit(path, walk));
+    }
+}
+
+impl Visit for ValueChoiceCardName {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "excluding", |path| self.excluding.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectCommanderPregameChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "choice", |path| self.choice.visit(path, walk));
+        at(path, "linked", |path| self.linked.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectBeginOnBattlefield {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectReveal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectPregameDeckReveal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectOptionalUntapStep {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "owner", |path| self.owner.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectOptionalUntap {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "step", |path| self.step.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectUntapDuringStepStep {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "owner", |path| self.owner.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectUntapDuringStep {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "step", |path| self.step.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectUntapStepLimit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "maximum", |path| self.maximum.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectCastSpellAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "scope", |path| self.scope.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectCastTiming {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "scope", |path| self.scope.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectAlternativeCost {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "spells", |path| self.spells.visit(path, walk));
+        at(path, "costs", |path| self.costs.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "bindings", |path| self.bindings.visit(path, walk));
+        at(path, "paymentRestriction", |path| self.payment_restriction.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectDamageAsThough {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "to", |path| self.to.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectAlternativeActivationCostScope {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "source", |path| self.source.visit(path, walk));
+        at(path, "activator", |path| self.activator.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectAlternativeActivationCost {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "scope", |path| self.scope.visit(path, walk));
+        at(path, "costs", |path| self.costs.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectPaymentRestriction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "restriction", |path| self.restriction.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectVariableConstraints {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "constraints", |path| self.constraints.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectPlayerAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectControl {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for StaticModifierCombatRule {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "rule", |path| self.rule.visit(path, walk));
+    }
+}
+
+impl Visit for StaticModifierCant {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "action", |path| self.action.visit(path, walk));
+    }
+}
+
+impl Visit for StaticModifierGoaded {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for StaticModifierPt {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "power", |path| self.power.visit(path, walk));
+        at(path, "toughness", |path| self.toughness.visit(path, walk));
+    }
+}
+
+impl Visit for StaticModifierBasePt {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "power", |path| self.power.visit(path, walk));
+        at(path, "toughness", |path| self.toughness.visit(path, walk));
+    }
+}
+
+impl Visit for StaticModifierColors {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for StaticModifierTypes {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "change", |path| self.change.visit(path, walk));
+    }
+}
+
+impl Visit for StaticModifierLoseAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "removal", |path| self.removal.visit(path, walk));
+    }
+}
+
+impl Visit for StaticModifierCantHaveAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for StaticModifierCantHaveCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for StaticModifierAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectModifyBindingsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "value", |path| self.value.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectModify {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "modifiers", |path| self.modifiers.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "bindings", |path| self.bindings.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectLinkedCreatureCharacteristicsFrom {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "linkedTo", |path| self.linked_to.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectLinkedCreatureCharacteristics {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectCdaPt {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "value", |path| self.value.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectConditional {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "effect", |path| self.effect.visit(path, walk));
+        at(path, "otherwise", |path| self.otherwise.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectCdaColors {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectCdaTypes {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "change", |path| self.change.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntersTapped {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntersUntapped {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntersPrepared {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntersUnderControlController {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntersUnderControl {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntersWithAbilities {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectUntapStepSuppression {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "step", |path| self.step.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntersWithCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "count", |path| self.count.visit(path, walk));
+        at(path, "multiplier", |path| self.multiplier.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "bindings", |path| self.bindings.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntersWithCounterChoiceOptionsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "count", |path| self.count.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectEntersWithCounterChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "options", |path| self.options.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectAttachmentLimit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "to", |path| self.to.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectCant {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "action", |path| self.action.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectCombatRule {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "rule", |path| self.rule.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectPlayerCombatRule {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "rule", |path| self.rule.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectCrewContribution {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for StaticEffectMustAttack {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityStatic {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effect", |path| self.effect.visit(path, walk));
+    }
+}
+
+impl Visit for AbilitySpell {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effects", |path| self.effects.visit(path, walk));
+        at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
+        at(path, "cleaved", |path| self.cleaved.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityChapter {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityMaxSpeed {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "ability", |path| self.ability.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityInfinity {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "ability", |path| self.ability.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityVisit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effects", |path| self.effects.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityStickerStickerAbility {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "ability", |path| self.ability.visit(path, walk));
+    }
+}
+
+impl Visit for AbilitySticker {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "sticker", |path| self.sticker.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityExertOnAttack {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "reflexive", |path| self.reflexive.visit(path, walk));
+    }
+}
+
+impl Visit for StaticAbility {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effect", |path| self.effect.visit(path, walk));
+    }
+}
+
+impl Visit for TriggeredAbility {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "trigger", |path| self.trigger.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+        at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityLinkedTriggers {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "static", |path| self.r#static.visit(path, walk));
+        at(path, "triggers", |path| self.triggers.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityClassLevelBar {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "costs", |path| self.costs.visit(path, walk));
+        at(path, "abilities", |path| self.abilities.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityCaseSolve {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "condition", |path| self.condition.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityCaseSolvedAbilityActivated {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "costs", |path| self.costs.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+        at(path, "restriction", |path| self.restriction.visit(path, walk));
+        at(path, "costModifications", |path| self.cost_modifications.visit(path, walk));
+        at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
+        at(path, "variableDefinitions", |path| self.variable_definitions.visit(path, walk));
+        at(path, "paymentRestriction", |path| self.payment_restriction.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityCaseSolvedAbilityLoyalty {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effects", |path| self.effects.visit(path, walk));
+        at(path, "restriction", |path| self.restriction.visit(path, walk));
+        at(path, "costModifications", |path| self.cost_modifications.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityCaseSolvedAbilityTriggered {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "trigger", |path| self.trigger.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+        at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityCaseSolvedAbilityStatic {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effect", |path| self.effect.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityCaseSolvedAbilityKeywordsKeywordsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "cost", |path| self.cost.visit(path, walk));
+        at(path, "costModifications", |path| self.cost_modifications.visit(path, walk));
+        at(path, "restriction", |path| self.restriction.visit(path, walk));
+        at(path, "bindings", |path| self.bindings.visit(path, walk));
+        at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "materials", |path| self.materials.visit(path, walk));
+        at(path, "companion", |path| self.companion.visit(path, walk));
+        at(path, "prototype", |path| self.prototype.visit(path, walk));
+        at(path, "additionalCosts", |path| self.additional_costs.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityCaseSolvedAbilityKeywords {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "keywords", |path| self.keywords.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityCaseSolved {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "ability", |path| self.ability.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityAnchorWordsOptionsItemAbilityActivated {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "costs", |path| self.costs.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+        at(path, "restriction", |path| self.restriction.visit(path, walk));
+        at(path, "costModifications", |path| self.cost_modifications.visit(path, walk));
+        at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
+        at(path, "variableDefinitions", |path| self.variable_definitions.visit(path, walk));
+        at(path, "paymentRestriction", |path| self.payment_restriction.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityAnchorWordsOptionsItemAbilityTriggered {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "trigger", |path| self.trigger.visit(path, walk));
+        at(path, "condition", |path| self.condition.visit(path, walk));
+        at(path, "effects", |path| self.effects.visit(path, walk));
+        at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityAnchorWordsOptionsItemAbilityStatic {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "effect", |path| self.effect.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityAnchorWordsOptionsItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "ability", |path| self.ability.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityAnchorWords {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "options", |path| self.options.visit(path, walk));
+    }
+}
+
+impl Visit for AbilityAdditionalCost {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "costs", |path| self.costs.visit(path, walk));
+        at(path, "costModifications", |path| self.cost_modifications.visit(path, walk));
+        at(path, "variableConstraints", |path| self.variable_constraints.visit(path, walk));
+    }
+}
+
+impl Visit for CharacteristicOperand {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
         match self {
-            Self::Characteristics(member) => member.visit_steps(path, step),
-            Self::Abilities(member) => member.visit_steps(path, step),
+            Self::Object(member) => member.visit(path, walk),
+            Self::MatchingSet(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for CharacteristicRelation {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::SharedValue(member) => member.visit(path, walk),
+            Self::DifferentName(member) => member.visit(path, walk),
+            Self::Not(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for DamageHistoryPredicateSourceTo {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::ObjectRef(member) => member.visit(path, walk),
+            Self::PlayerRef(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for DamageHistoryPredicate {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Recipient(member) => member.visit(path, walk),
+            Self::Source(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for ObjectFilterZoneChangeHistoryFromZoneRefOwner {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        walk.node(path, AbilityNode::ZoneOwner(self));
+        if let Self::PlayerRef(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ObjectFilterZoneChangeHistoryFrom {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::ZoneRef(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for CombatDefender {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Player(member) => member.visit(path, walk),
+            Self::Object(member) => member.visit(path, walk),
+            Self::PlayerOtherThan(member) => member.visit(path, walk),
             _ => {}
         }
     }
 }
 
-impl VisitSteps for TokenSpec {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl Visit for ObjectFilterCombatHistory {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
         match self {
-            Self::SpecifiedTokenSpec(member) => member.visit_steps(path, step),
-            Self::CopyOf(member) => member.visit_steps(path, step),
+            Self::Blocked(member) => member.visit(path, walk),
+            Self::WasBlocked(member) => member.visit(path, walk),
             _ => {}
         }
     }
 }
 
-impl VisitSteps for ReplacementInstructionReplace {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl Visit for ObjectFilterOtherThan {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::ObjectRef(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ObjectRelation {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
         match self {
-            Self::AugmentTokens(member) => member.visit_steps(path, step),
-            Self::ReplaceTokenSpec(member) => member.visit_steps(path, step),
-            Self::Skip(member) => member.visit_steps(path, step),
-            Self::Effects(member) => member.visit_steps(path, step),
+            Self::EventResult(member) => member.visit(path, walk),
+            Self::ZoneChange(member) => member.visit(path, walk),
+            Self::LinkedExile(member) => member.visit(path, walk),
+            Self::LinkedEntry(member) => member.visit(path, walk),
+            Self::ReplacementExileResults(member) => member.visit(path, walk),
+            Self::ExileAndSearchResults(member) => member.visit(path, walk),
+            Self::GroupedSearchResults(member) => member.visit(path, walk),
+            Self::GroupedRevealResults(member) => member.visit(path, walk),
+            Self::CraftMaterial(member) => member.visit(path, walk),
+            Self::LinkedCreation(member) => member.visit(path, walk),
+            Self::CountersPut(member) => member.visit(path, walk),
+            Self::Devoured(member) => member.visit(path, walk),
+            Self::TappedForCost(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for ObjectRefVariant {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Choice(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for GroupConstraint {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::AttributeSum(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ObjectRefCardExtractionGroupSource {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Pool(member) => member.visit(path, walk),
+            Self::Zone(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for ObjectRefTargetedBySource {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::ObjectRef(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ObjectRef {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        walk.node(path, AbilityNode::Object(self));
+        match self {
+            Self::ChoiceResult(member) => member.visit(path, walk),
+            Self::LibraryCards(member) => member.visit(path, walk),
+            Self::GraveyardCards(member) => member.visit(path, walk),
+            Self::Variant(member) => member.visit(path, walk),
+            Self::That(member) => member.visit(path, walk),
+            Self::FromPool(member) => member.visit(path, walk),
+            Self::CardExtractionGroup(member) => member.visit(path, walk),
+            Self::Target(member) => member.visit(path, walk),
+            Self::AnyTarget(member) => member.visit(path, walk),
+            Self::TargetedBy(member) => member.visit(path, walk),
+            Self::Related(member) => member.visit(path, walk),
+            Self::SoulbondPair(member) => member.visit(path, walk),
+            Self::Rest(member) => member.visit(path, walk),
+            Self::ZoneCards(member) => member.visit(path, walk),
+            Self::Commander(member) => member.visit(path, walk),
+            Self::Each(member) => member.visit(path, walk),
+            Self::VoteLeaders(member) => member.visit(path, walk),
+            Self::All(member) => member.visit(path, walk),
+            Self::Filter(member) => member.visit(path, walk),
             _ => {}
         }
     }
 }
 
-impl VisitSteps for EffectSelfReplacementOriginal {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl Visit for PlayerRef {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        walk.node(path, AbilityNode::Player(self));
         match self {
-            Self::Effect(member) => member.visit_steps(path, step),
-            Self::InstructionSequence(member) => member.visit_steps(path, step),
-        }
-    }
-}
-
-impl VisitSteps for EffectSelfReplacementInstead {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        match self {
-            Self::Array(member) => member.visit_steps(path, step),
-            Self::InstructionSequence(member) => member.visit_steps(path, step),
-        }
-    }
-}
-
-impl VisitSteps for PermissionRider {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        match self {
-            Self::CastOffSorceryTiming(member) => member.visit_steps(path, step),
-            Self::GainAbilities(member) => member.visit_steps(path, step),
-            Self::UseTrigger(member) => member.visit_steps(path, step),
+            Self::PlayerOfChoice(member) => member.visit(path, walk),
+            Self::Filtered(member) => member.visit(path, walk),
+            Self::EachOpponentOf(member) => member.visit(path, walk),
+            Self::TargetPlayer(member) => member.visit(path, walk),
+            Self::TargetOpponent(member) => member.visit(path, walk),
+            Self::AnyOneOf(member) => member.visit(path, walk),
+            Self::ThatPlayerOrController(member) => member.visit(path, walk),
+            Self::Definite(member) => member.visit(path, walk),
+            Self::Group(member) => member.visit(path, walk),
+            Self::Controller(member) => member.visit(path, walk),
+            Self::Owner(member) => member.visit(path, walk),
             _ => {}
         }
     }
 }
 
-impl VisitSteps for AbilityRemoval {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        if let Self::Listed(member) = self {
-            member.visit_steps(path, step);
-        }
-    }
-}
-
-impl VisitSteps for ManaSpendingRider {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl Visit for AmountVariant {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
         match self {
-            Self::Effect(member) => member.visit_steps(path, step),
-            Self::DelayedTrigger(member) => member.visit_steps(path, step),
+            Self::LifeChange(member) => member.visit(path, walk),
+            Self::CoinFlip(member) => member.visit(path, walk),
+            Self::ManaPaid(member) => member.visit(path, walk),
+            Self::Damage(member) => member.visit(path, walk),
             _ => {}
         }
     }
 }
 
-impl VisitSteps for EffectModifySpellsCastModifiersItem {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
-        if let Self::Abilities(member) = self {
-            member.visit_steps(path, step);
+impl Visit for AmountTargetCountOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::ObjectRef(member) = self {
+            member.visit(path, walk);
         }
     }
 }
 
-impl VisitSteps for ResolvingCharacteristicModifier {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl Visit for AmountPlayerActionCountWho {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::PlayerRef(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for PlayerHistoryActionPutCountersOn {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
         match self {
-            Self::Abilities(member) => member.visit_steps(path, step),
-            Self::LoseAbilities(member) => member.visit_steps(path, step),
+            Self::Object(member) => member.visit(path, walk),
+            Self::Filter(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for PlayerHistoryAction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Variant0(member) => member.visit(path, walk),
+            Self::Activate(member) => member.visit(path, walk),
+            Self::PutCounters(member) => member.visit(path, walk),
             _ => {}
         }
     }
 }
 
-impl VisitSteps for Effect {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl Visit for AmountTimesCastWhat {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::ObjectRef(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for AmountAttackedPlayerCountWhich {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
         match self {
-            Self::ForEach(member) => member.visit_steps(path, step),
-            Self::RollDice(member) => member.visit_steps(path, step),
-            Self::FlipCoin(member) => member.visit_steps(path, step),
-            Self::GetEmblem(member) => member.visit_steps(path, step),
-            Self::CreateDelayedTrigger(member) => member.visit_steps(path, step),
-            Self::CreateReflexiveTrigger(member) => member.visit_steps(path, step),
-            Self::CreateReplacement(member) => member.visit_steps(path, step),
-            Self::SelfReplacement(member) => member.visit_steps(path, step),
-            Self::OptionalGroup(member) => member.visit_steps(path, step),
-            Self::Choice(member) => member.visit_steps(path, step),
-            Self::VillainousChoice(member) => member.visit_steps(path, step),
-            Self::Simultaneous(member) => member.visit_steps(path, step),
-            Self::PlayCard(member) => member.visit_steps(path, step),
-            Self::GrantPlayPermission(member) => member.visit_steps(path, step),
-            Self::CreateToken(member) => member.visit_steps(path, step),
-            Self::LoseAbilities(member) => member.visit_steps(path, step),
-            Self::GainAbilities(member) => member.visit_steps(path, step),
-            Self::PlayerGainAbilities(member) => member.visit_steps(path, step),
-            Self::AddMana(member) => member.visit_steps(path, step),
-            Self::Modal(member) => member.visit_steps(path, step),
-            Self::CopyStackObject(member) => member.visit_steps(path, step),
-            Self::PreventDamage(member) => member.visit_steps(path, step),
-            Self::ModifySpellsCast(member) => member.visit_steps(path, step),
-            Self::Become(member) => member.visit_steps(path, step),
-            Self::ModifyCharacteristics(member) => member.visit_steps(path, step),
+            Self::Status(member) => member.visit(path, walk),
+            Self::During(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for AmountCounterCountOn {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::ObjectRef(member) => member.visit(path, walk),
+            Self::PlayerRef(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for PerPlayerCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Controlled(member) => member.visit(path, walk),
+            Self::EventResult(member) => member.visit(path, walk),
             _ => {}
         }
     }
 }
 
-impl VisitSteps for StaticModifier {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl Visit for Amount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
         match self {
-            Self::LoseAbilities(member) => member.visit_steps(path, step),
-            Self::Abilities(member) => member.visit_steps(path, step),
+            Self::Speed(member) => member.visit(path, walk),
+            Self::Variant(member) => member.visit(path, walk),
+            Self::Chosen(member) => member.visit(path, walk),
+            Self::Count(member) => member.visit(path, walk),
+            Self::UnlockedDoorCount(member) => member.visit(path, walk),
+            Self::CommanderColorIdentityCount(member) => member.visit(path, walk),
+            Self::TargetCount(member) => member.visit(path, walk),
+            Self::PlayerActionCount(member) => member.visit(path, walk),
+            Self::CastCount(member) => member.visit(path, walk),
+            Self::CastManaValueSum(member) => member.visit(path, walk),
+            Self::EnergyPaidOrLost(member) => member.visit(path, walk),
+            Self::TimesCast(member) => member.visit(path, walk),
+            Self::PartySize(member) => member.visit(path, walk),
+            Self::OpponentCount(member) => member.visit(path, walk),
+            Self::AttackedPlayerCount(member) => member.visit(path, walk),
+            Self::PlayerCount(member) => member.visit(path, walk),
+            Self::CombatHistoryCount(member) => member.visit(path, walk),
+            Self::DistinctCount(member) => member.visit(path, walk),
+            Self::ManaSpent(member) => member.visit(path, walk),
+            Self::EntryPayment(member) => member.visit(path, walk),
+            Self::AttributeSum(member) => member.visit(path, walk),
+            Self::Product(member) => member.visit(path, walk),
+            Self::CounterCount(member) => member.visit(path, walk),
+            Self::KickerCount(member) => member.visit(path, walk),
+            Self::MutationCount(member) => member.visit(path, walk),
+            Self::AttributeExtremum(member) => member.visit(path, walk),
+            Self::Attribute(member) => member.visit(path, walk),
+            Self::Devotion(member) => member.visit(path, walk),
+            Self::ManaSymbols(member) => member.visit(path, walk),
+            Self::LifeTotal(member) => member.visit(path, walk),
+            Self::LifeTotalExtremum(member) => member.visit(path, walk),
+            Self::PerPlayerExtremum(member) => member.visit(path, walk),
+            Self::StartingLifeTotal(member) => member.visit(path, walk),
+            Self::LifeChange(member) => member.visit(path, walk),
+            Self::LifeLostOnEntry(member) => member.visit(path, walk),
+            Self::DamageHistoryTotal(member) => member.visit(path, walk),
+            Self::CounterCountBeforeZoneChange(member) => member.visit(path, walk),
+            Self::Twice(member) => member.visit(path, walk),
+            Self::Half(member) => member.visit(path, walk),
+            Self::Plus(member) => member.visit(path, walk),
+            Self::Minus(member) => member.visit(path, walk),
             _ => {}
         }
     }
 }
 
-impl VisitSteps for StaticEffect {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl Visit for CostDiscardWhat {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::ObjectRef(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for CostRemoveCountersCount {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Amount(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for Cost {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
         match self {
-            Self::Group(member) => member.visit_steps(path, step),
-            Self::EntryCopy(member) => member.visit_steps(path, step),
-            Self::LevelBand(member) => member.visit_steps(path, step),
-            Self::StationBand(member) => member.visit_steps(path, step),
-            Self::Replacement(member) => member.visit_steps(path, step),
-            Self::AsEnters(member) => member.visit_steps(path, step),
-            Self::AsTurnedFaceUp(member) => member.visit_steps(path, step),
-            Self::AsTransforms(member) => member.visit_steps(path, step),
-            Self::PreventDamage(member) => member.visit_steps(path, step),
-            Self::PlayPermission(member) => member.visit_steps(path, step),
-            Self::PlayPermissionChoice(member) => member.visit_steps(path, step),
-            Self::CommanderPregameChoice(member) => member.visit_steps(path, step),
-            Self::Reveal(member) => member.visit_steps(path, step),
-            Self::PregameDeckReveal(member) => member.visit_steps(path, step),
-            Self::CastSpellAbilities(member) => member.visit_steps(path, step),
-            Self::PlayerAbilities(member) => member.visit_steps(path, step),
-            Self::Modify(member) => member.visit_steps(path, step),
-            Self::Conditional(member) => member.visit_steps(path, step),
-            Self::EntersWithAbilities(member) => member.visit_steps(path, step),
+            Self::Mana(member) => member.visit(path, walk),
+            Self::ManaAmount(member) => member.visit(path, walk),
+            Self::ManaCostOf(member) => member.visit(path, walk),
+            Self::Energy(member) => member.visit(path, walk),
+            Self::PayLife(member) => member.visit(path, walk),
+            Self::HaveGainLife(member) => member.visit(path, walk),
+            Self::Sacrifice(member) => member.visit(path, walk),
+            Self::Discard(member) => member.visit(path, walk),
+            Self::Reveal(member) => member.visit(path, walk),
+            Self::Choice(member) => member.visit(path, walk),
+            Self::Exile(member) => member.visit(path, walk),
+            Self::TapObjects(member) => member.visit(path, walk),
+            Self::UntapObjects(member) => member.visit(path, walk),
+            Self::Unattach(member) => member.visit(path, walk),
+            Self::Exert(member) => member.visit(path, walk),
+            Self::Mill(member) => member.visit(path, walk),
+            Self::Return(member) => member.visit(path, walk),
+            Self::RemoveCounters(member) => member.visit(path, walk),
+            Self::PutCounters(member) => member.visit(path, walk),
+            Self::MoveZone(member) => member.visit(path, walk),
+            Self::CollectEvidence(member) => member.visit(path, walk),
+            Self::Behold(member) => member.visit(path, walk),
+            Self::Blight(member) => member.visit(path, walk),
+            Self::GetCounters(member) => member.visit(path, walk),
             _ => {}
         }
     }
 }
 
-impl VisitSteps for AbilityStickerSticker {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl Visit for PutActionSubject {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Object(member) => member.visit(path, walk),
+            Self::DefiniteDescription(member) => member.visit(path, walk),
+            Self::Filter(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for ConditionCombatActionHistoryDuring {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::LastTurnOf(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ConditionZoneChangeHistorySubject {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Filter(member) => member.visit(path, walk),
+            Self::Object(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for TriggerEventGate {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Condition(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for TriggerPutIntoGraveyardFrom {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::ZoneRef(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for TriggerCastWhat {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::ObjectRef(member) => member.visit(path, walk),
+            Self::ObjectFilter(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for CounterChangeSingleRecipient {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Object(member) => member.visit(path, walk),
+            Self::Player(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for CounterChangeRecipient {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::CounterChangeSingleRecipient(member) => member.visit(path, walk),
+            Self::AnyOf(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for TriggerTransformsInto {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Filter(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for TriggerVariant37Whose {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::PlayerRef(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for TurnRef {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Next(member) => member.visit(path, walk),
+            Self::First(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for TriggerDealsDamageTo {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::ObjectRef(member) => member.visit(path, walk),
+            Self::PlayerRef(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for Trigger {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::AnyOf(member) => member.visit(path, walk),
+            Self::EventGated(member) => member.visit(path, walk),
+            Self::State(member) => member.visit(path, walk),
+            Self::Enters(member) => member.visit(path, walk),
+            Self::Leaves(member) => member.visit(path, walk),
+            Self::LeavesZone(member) => member.visit(path, walk),
+            Self::Dies(member) => member.visit(path, walk),
+            Self::EntersOrLeaves(member) => member.visit(path, walk),
+            Self::EntersOrAttacks(member) => member.visit(path, walk),
+            Self::EntersOrDies(member) => member.visit(path, walk),
+            Self::PutIntoGraveyard(member) => member.visit(path, walk),
+            Self::PutIntoZone(member) => member.visit(path, walk),
+            Self::Cast(member) => member.visit(path, walk),
+            Self::Plays(member) => member.visit(path, walk),
+            Self::Attacks(member) => member.visit(path, walk),
+            Self::AttacksAndIsntBlocked(member) => member.visit(path, walk),
+            Self::YouAttack(member) => member.visit(path, walk),
+            Self::IsAttacked(member) => member.visit(path, walk),
+            Self::PlayerAttacks(member) => member.visit(path, walk),
+            Self::Blocks(member) => member.visit(path, walk),
+            Self::BecomesBlocked(member) => member.visit(path, walk),
+            Self::BecomesTarget(member) => member.visit(path, walk),
+            Self::PlayerBecomesTarget(member) => member.visit(path, walk),
+            Self::BecomesAttached(member) => member.visit(path, walk),
+            Self::BecomesUnattached(member) => member.visit(path, walk),
+            Self::Variant25(member) => member.visit(path, walk),
+            Self::BecomesStatus(member) => member.visit(path, walk),
+            Self::BecomesClassLevel(member) => member.visit(path, walk),
+            Self::Activate(member) => member.visit(path, walk),
+            Self::CounterChange(member) => member.visit(path, walk),
+            Self::RollDice(member) => member.visit(path, walk),
+            Self::Cycle(member) => member.visit(path, walk),
+            Self::Copy(member) => member.visit(path, walk),
+            Self::Variant33(member) => member.visit(path, walk),
+            Self::Variant34(member) => member.visit(path, walk),
+            Self::Recipient(member) => member.visit(path, walk),
+            Self::Transforms(member) => member.visit(path, walk),
+            Self::Variant37(member) => member.visit(path, walk),
+            Self::FirstEachTurn(member) => member.visit(path, walk),
+            Self::DayNightChanges(member) => member.visit(path, walk),
+            Self::PhaseInTurn(member) => member.visit(path, walk),
+            Self::PhaseInstance(member) => member.visit(path, walk),
+            Self::DealsDamage(member) => member.visit(path, walk),
+            Self::IsDealtDamage(member) => member.visit(path, walk),
+            Self::PlayerDealtDamage(member) => member.visit(path, walk),
+            Self::GainsLife(member) => member.visit(path, walk),
+            Self::LosesLife(member) => member.visit(path, walk),
+            Self::Draws(member) => member.visit(path, walk),
+            Self::Discards(member) => member.visit(path, walk),
+            Self::Sacrifices(member) => member.visit(path, walk),
+            Self::Variant50(member) => member.visit(path, walk),
+            Self::Variant51(member) => member.visit(path, walk),
+            Self::TurnsFaceUp(member) => member.visit(path, walk),
+            Self::RevealsLinked(member) => member.visit(path, walk),
+            Self::PutsSticker(member) => member.visit(path, walk),
+            Self::PaysLife(member) => member.visit(path, walk),
+            Self::FinalChapterAbility(member) => member.visit(path, walk),
+            Self::PaysUpkeepCost(member) => member.visit(path, walk),
+            Self::PlayersFinishVoting(member) => member.visit(path, walk),
+            Self::Variant59(member) => member.visit(path, walk),
+            Self::LosesControl(member) => member.visit(path, walk),
+            Self::GainsControl(member) => member.visit(path, walk),
+            Self::Taps(member) => member.visit(path, walk),
+            Self::Counters(member) => member.visit(path, walk),
+            Self::Clashes(member) => member.visit(path, walk),
+            Self::CoinFlip(member) => member.visit(path, walk),
+            Self::CreatesToken(member) => member.visit(path, walk),
+            Self::Mills(member) => member.visit(path, walk),
+            Self::PutsOntoBattlefield(member) => member.visit(path, walk),
+            Self::Exerts(member) => member.visit(path, walk),
+            Self::Exploits(member) => member.visit(path, walk),
+            Self::CommitsCrime(member) => member.visit(path, walk),
+            Self::Expends(member) => member.visit(path, walk),
+            Self::UnlocksDoor(member) => member.visit(path, walk),
+            Self::FullyUnlocks(member) => member.visit(path, walk),
+            Self::Cranks(member) => member.visit(path, walk),
+            Self::TapsForMana(member) => member.visit(path, walk),
+            Self::AddsManaFromAbility(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for PlayerQuantity {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::ControlledCount(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ConditionPlayerComparisonThan {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::PlayerRef(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ConditionGraveyardPositionAbove {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Directly(member) => member.visit(path, walk),
+            Self::Count(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for Condition {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::IsDefendingPlayer(member) => member.visit(path, walk),
+            Self::PutActionHistory(member) => member.visit(path, walk),
+            Self::CurrentPhase(member) => member.visit(path, walk),
+            Self::DamagePrevented(member) => member.visit(path, walk),
+            Self::DiceResult(member) => member.visit(path, walk),
+            Self::SearchedZone(member) => member.visit(path, walk),
+            Self::Attacked(member) => member.visit(path, walk),
+            Self::WasAttacked(member) => member.visit(path, walk),
+            Self::CombatActionHistory(member) => member.visit(path, walk),
+            Self::WasCast(member) => member.visit(path, walk),
+            Self::DamageHistory(member) => member.visit(path, walk),
+            Self::ManaSpentToCast(member) => member.visit(path, walk),
+            Self::HasKeyword(member) => member.visit(path, walk),
+            Self::Paired(member) => member.visit(path, walk),
+            Self::ZoneChangeHistory(member) => member.visit(path, walk),
+            Self::EnteredFrom(member) => member.visit(path, walk),
+            Self::Targets(member) => member.visit(path, walk),
+            Self::CharacteristicRelation(member) => member.visit(path, walk),
+            Self::Compare(member) => member.visit(path, walk),
+            Self::StrictAttributeExtremum(member) => member.visit(path, walk),
+            Self::PlayerCounters(member) => member.visit(path, walk),
+            Self::Conditions(member) => member.visit(path, walk),
+            Self::Not(member) => member.visit(path, walk),
+            Self::Kicked(member) => member.visit(path, walk),
+            Self::KeywordChoice(member) => member.visit(path, walk),
+            Self::AlternativeCostPaid(member) => member.visit(path, walk),
+            Self::Variant27(member) => member.visit(path, walk),
+            Self::Variant28(member) => member.visit(path, walk),
+            Self::FirstEvent(member) => member.visit(path, walk),
+            Self::AbilityActivationCount(member) => member.visit(path, walk),
+            Self::LifeChange(member) => member.visit(path, walk),
+            Self::PlayerActionHistory(member) => member.visit(path, walk),
+            Self::CastOrdinal(member) => member.visit(path, walk),
+            Self::CastCount(member) => member.visit(path, walk),
+            Self::Control(member) => member.visit(path, walk),
+            Self::ControlCount(member) => member.visit(path, walk),
+            Self::PlayerComparison(member) => member.visit(path, walk),
+            Self::OpponentCount(member) => member.visit(path, walk),
+            Self::ControlsSubset(member) => member.visit(path, walk),
+            Self::ClashResult(member) => member.visit(path, walk),
+            Self::Beheld(member) => member.visit(path, walk),
+            Self::MaxSpeed(member) => member.visit(path, walk),
+            Self::RingTempted(member) => member.visit(path, walk),
+            Self::RingBearerChoice(member) => member.visit(path, walk),
+            Self::NotCast(member) => member.visit(path, walk),
+            Self::PrecedingAction(member) => member.visit(path, walk),
+            Self::Pays(member) => member.visit(path, walk),
+            Self::HasDamageDealt(member) => member.visit(path, walk),
+            Self::Status(member) => member.visit(path, walk),
+            Self::IsFilter(member) => member.visit(path, walk),
+            Self::Count(member) => member.visit(path, walk),
+            Self::MostCommonColor(member) => member.visit(path, walk),
+            Self::LifeTotal(member) => member.visit(path, walk),
+            Self::TurnOf(member) => member.visit(path, walk),
+            Self::Designation(member) => member.visit(path, walk),
+            Self::CompletedDungeon(member) => member.visit(path, walk),
+            Self::FullParty(member) => member.visit(path, walk),
+            Self::Remains(member) => member.visit(path, walk),
+            Self::GraveyardPosition(member) => member.visit(path, walk),
+            Self::CardsInHand(member) => member.visit(path, walk),
+            Self::DeclarationAttacked(member) => member.visit(path, walk),
+            Self::RestatedActionUnable(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for ActivationRestriction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Condition(member) => member.visit(path, walk),
+            Self::AllOf(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for VariableConstraint {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Maximum(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ProtectionScope {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::FreshChoice(member) => member.visit(path, walk),
+            Self::ColorsOf(member) => member.visit(path, walk),
+            Self::ColorsOutsideCommanderIdentity(member) => member.visit(path, walk),
+            Self::Filter(member) => member.visit(path, walk),
+            Self::Player(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for CompanionCondition {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Each(member) => member.visit(path, walk),
+            Self::Group(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for Duration {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::AsLongAs(member) => member.visit(path, walk),
+            Self::UntilCast(member) => member.visit(path, walk),
+            Self::UntilNextLinkedExile(member) => member.visit(path, walk),
+            Self::DuringNextTurnOf(member) => member.visit(path, walk),
+            Self::DuringNextCombatOf(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for EffectSkipTimeOccurrences {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Next(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for EffectAddPhasesSequenceItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Variant0(member) => member.visit(path, walk),
+            Self::OnlyStep(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for ProtectionAttachmentException {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::SourceAura(member) => member.visit(path, walk),
+            Self::AlreadyAttached(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for GainedAbility {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        match self {
+            Self::Keyword(member) => member.visit(path, walk),
+            Self::KeywordChoice(member) => member.visit(path, walk),
+            Self::AbilitiesOf(member) => member.visit(path, walk),
+            Self::Quoted(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for EffectCreateReflexiveTriggerEvent {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::PrecedingAction(member) => member.visit(path, walk),
+            Self::RepeatedPayment(member) => member.visit(path, walk),
+            Self::EventResult(member) => member.visit(path, walk),
+            Self::Connived(member) => member.visit(path, walk),
+            Self::Regenerated(member) => member.visit(path, walk),
+            Self::DamagePrevented(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for ReplacementEvent {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::MoveZone(member) => member.visit(path, walk),
+            Self::Destroy(member) => member.visit(path, walk),
+            Self::Discard(member) => member.visit(path, walk),
+            Self::Damage(member) => member.visit(path, walk),
+            Self::Variant4(member) => member.visit(path, walk),
+            Self::CopySpell(member) => member.visit(path, walk),
+            Self::DamageLifeReduction(member) => member.visit(path, walk),
+            Self::LoseGame(member) => member.visit(path, walk),
+            Self::Draw(member) => member.visit(path, walk),
+            Self::Variant9(member) => member.visit(path, walk),
+            Self::Proliferate(member) => member.visit(path, walk),
+            Self::RollDice(member) => member.visit(path, walk),
+            Self::FlipCoin(member) => member.visit(path, walk),
+            Self::BeginTime(member) => member.visit(path, walk),
+            Self::TapForMana(member) => member.visit(path, walk),
+            Self::LoseUnspentMana(member) => member.visit(path, walk),
+            Self::CreateToken(member) => member.visit(path, walk),
+            Self::PutCounters(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceModifyQuantityChange {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Amount(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for TypeChangeSubtypesItemTypes {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Choice(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for CopyCharacteristicChange {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        match self {
+            Self::Types(member) => member.visit(path, walk),
+            Self::PowerToughness(member) => member.visit(path, walk),
+            Self::Abilities(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for CopyModification {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        match self {
+            Self::Characteristics(member) => member.visit(path, walk),
+            Self::Abilities(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for TokenSpec {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        match self {
+            Self::SpecifiedTokenSpec(member) => member.visit(path, walk),
+            Self::Predefined(member) => member.visit(path, walk),
+            Self::CopyOf(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceRollAndIgnoreIgnore {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Chosen(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ManaProduction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::TriggerEventColor(member) => member.visit(path, walk),
+            Self::Choice(member) => member.visit(path, walk),
+            Self::ChosenColor(member) => member.visit(path, walk),
+            Self::AnyColor(member) => member.visit(path, walk),
+            Self::DifferentColors(member) => member.visit(path, walk),
+            Self::ColorAmong(member) => member.visit(path, walk),
+            Self::EachColorAmong(member) => member.visit(path, walk),
+            Self::AnyType(member) => member.visit(path, walk),
+            Self::AnyOneColor(member) => member.visit(path, walk),
+            Self::CommanderColor(member) => member.visit(path, walk),
+            Self::Combination(member) => member.visit(path, walk),
+            Self::ScaledSymbol(member) => member.visit(path, walk),
+            Self::What(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for ReplacementInstructionReplaceManaTypeType {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Choice(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for BattlefieldEntryModifiersAttacking {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Defender(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ReplacementInstructionReplace {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        match self {
+            Self::ModifyQuantity(member) => member.visit(path, walk),
+            Self::AugmentTokens(member) => member.visit(path, walk),
+            Self::ReplaceTokenSpec(member) => member.visit(path, walk),
+            Self::ReduceLifeTo(member) => member.visit(path, walk),
+            Self::RollAndIgnore(member) => member.visit(path, walk),
+            Self::Mana(member) => member.visit(path, walk),
+            Self::ManaType(member) => member.visit(path, walk),
+            Self::Skip(member) => member.visit(path, walk),
+            Self::EntryModifiers(member) => member.visit(path, walk),
+            Self::Effects(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for EffectSelfReplacementOriginal {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        match self {
+            Self::Effect(member) => member.visit(path, walk),
+            Self::InstructionSequence(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for EffectSelfReplacementInstead {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        match self {
+            Self::Array(member) => member.visit(path, walk),
+            Self::InstructionSequence(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for EffectRepeatProcessTimes {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Amount(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for EffectPayCostTimes {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::UpTo(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for CardPlayInstructionFrom {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::ZoneRef(member) => member.visit(path, walk),
+            Self::AnyOf(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for CardPlayInstructionAlternativeCost {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Pay(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for CardPlayInstructionUseLimit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Variant1(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for PermissionRider {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        match self {
+            Self::Entry(member) => member.visit(path, walk),
+            Self::CastOffSorceryTiming(member) => member.visit(path, walk),
+            Self::CostChange(member) => member.visit(path, walk),
+            Self::GainAbilities(member) => member.visit(path, walk),
+            Self::UseTrigger(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for EffectGrantPlayPermissionDuration {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::AsLongAs(member) => member.visit(path, walk),
+            Self::UntilCast(member) => member.visit(path, walk),
+            Self::UntilNextLinkedExile(member) => member.visit(path, walk),
+            Self::DuringNextTurnOf(member) => member.visit(path, walk),
+            Self::DuringNextCombatOf(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for LandPlayAllowanceAdditional {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Amount(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for VoteChoices {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Objects(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for DamageTarget {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        walk.node(path, AbilityNode::DamageTarget(self));
+        match self {
+            Self::Object(member) => member.visit(path, walk),
+            Self::Player(member) => member.visit(path, walk),
+            Self::Attacked(member) => member.visit(path, walk),
+            Self::Each(member) => member.visit(path, walk),
+            Self::Divided(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for EffectExileUntilUntil {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::LeavesBattlefield(member) => member.visit(path, walk),
+            Self::BecomesMonarch(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for AbilityRemoval {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        match self {
+            Self::Listed(member) => member.visit(path, walk),
+            Self::Choice(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for EffectGainAbilitiesWhat {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::ObjectRef(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for UntapStepWindowOwner {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::PlayerRef(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for EffectPutCountersOfCounters {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Variant0(member) => member.visit(path, walk),
+            Self::Select(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for ManaSpendingUse {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Cast(member) => member.visit(path, walk),
+            Self::CastCommander(member) => member.visit(path, walk),
+            Self::Activate(member) => member.visit(path, walk),
+            Self::TurnFaceUp(member) => member.visit(path, walk),
+            Self::ActivateAbilitiesOf(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for ManaSpendingRider {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        match self {
+            Self::Effect(member) => member.visit(path, walk),
+            Self::DelayedTrigger(member) => member.visit(path, walk),
+            Self::Entry(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for EffectExchangeLifeTotalsBetween {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Array(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ExchangeValue {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::LifeTotal(member) => member.visit(path, walk),
+            Self::Variant1(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for EffectLookAtWhat {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::ObjectRef(member) => member.visit(path, walk),
+            Self::LookTop(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for EffectChangeTargetsNewTarget {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Object(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for PreventionQuantity {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Amount(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for DamagePreventionShield {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::DamageBudget(member) => member.visit(path, walk),
+            Self::Events(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for DamagePreventionBy {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::ObjectRef(member) => member.visit(path, walk),
+            Self::DamageSourceChoice(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for DamageRedirectionShield {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::DamageBudget(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ProhibitionWindow {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Turn(member) => member.visit(path, walk),
+            Self::NextTurn(member) => member.visit(path, walk),
+            Self::FirstTurns(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for ProhibitionSourceZonesItemOwner {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::PlayerRef(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for GameProhibition {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Variant0(member) => member.visit(path, walk),
+            Self::Activate(member) => member.visit(path, walk),
+            Self::CausedAction(member) => member.visit(path, walk),
+            Self::EnterBattlefield(member) => member.visit(path, walk),
+            Self::PreventDamage(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for PlayerRuleMaximumHandSizeChange {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Set(member) => member.visit(path, walk),
+            Self::Amount(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for PlayerRule {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::MaximumHandSize(member) => member.visit(path, walk),
+            Self::Variant1(member) => member.visit(path, walk),
+            Self::Variant2(member) => member.visit(path, walk),
+            Self::Variant3(member) => member.visit(path, walk),
+            Self::NoLossAtZeroLife(member) => member.visit(path, walk),
+            Self::KeepUnspentMana(member) => member.visit(path, walk),
+            Self::AdditionalVotes(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for CostModificationScopeCastFrom {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::ZoneRef(member) => member.visit(path, walk),
+            Self::AnyOf(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for CostModificationScope {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Cast(member) => member.visit(path, walk),
+            Self::Activate(member) => member.visit(path, walk),
+            Self::Variant2(member) => member.visit(path, walk),
+            Self::Plot(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for CantAction {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Action(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for EffectModifySpellsCastModifiersItem {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        match self {
+            Self::Cant(member) => member.visit(path, walk),
+            Self::Abilities(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for ResolvingCharacteristicModifierColorsColors {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::FreshChoice(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ResolvingCharacteristicModifierVariant {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Modifier(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for ResolvingCharacteristicModifier {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        match self {
+            Self::Types(member) => member.visit(path, walk),
+            Self::Colors(member) => member.visit(path, walk),
+            Self::Variant(member) => member.visit(path, walk),
+            Self::Abilities(member) => member.visit(path, walk),
+            Self::LoseAbilities(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for CombatRuleBlockCapacityCapacity {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Additional(member) => member.visit(path, walk),
+            Self::Maximum(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for CombatPretense {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Keyword(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for CombatRule {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::ReselectAttackDefender(member) => member.visit(path, walk),
+            Self::BlockerFilter(member) => member.visit(path, walk),
+            Self::BlockerCount(member) => member.visit(path, walk),
+            Self::BlockingFilter(member) => member.visit(path, walk),
+            Self::BlockCapacity(member) => member.visit(path, walk),
+            Self::AttackRequirement(member) => member.visit(path, walk),
+            Self::BlockRequirement(member) => member.visit(path, walk),
+            Self::BlockedRequirement(member) => member.visit(path, walk),
+            Self::AttackRestriction(member) => member.visit(path, walk),
+            Self::DeclaredWith(member) => member.visit(path, walk),
+            Self::AloneRestriction(member) => member.visit(path, walk),
+            Self::AsThough(member) => member.visit(path, walk),
+            Self::DamageAssignmentValue(member) => member.visit(path, walk),
+            Self::AssignAsUnblocked(member) => member.visit(path, walk),
+            Self::AssignsNoCombatDamage(member) => member.visit(path, walk),
+            Self::DeclarationCost(member) => member.visit(path, walk),
+            Self::AllOf(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for PlayerCombatRule {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::AttackRestriction(member) => member.visit(path, walk),
+            Self::AttackRequirement(member) => member.visit(path, walk),
+            Self::BlockLimit(member) => member.visit(path, walk),
+            Self::AttackLimit(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for Effect {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        walk.node(path, AbilityNode::Effect(self));
+        match self {
+            Self::SkipTime(member) => member.visit(path, walk),
+            Self::AddTurns(member) => member.visit(path, walk),
+            Self::AddSteps(member) => member.visit(path, walk),
+            Self::AddPhases(member) => member.visit(path, walk),
+            Self::Variant4(member) => member.visit(path, walk),
+            Self::ForEach(member) => member.visit(path, walk),
+            Self::RollDice(member) => member.visit(path, walk),
+            Self::RollAgain(member) => member.visit(path, walk),
+            Self::FlipCoin(member) => member.visit(path, walk),
+            Self::ChooseRandom(member) => member.visit(path, walk),
+            Self::Draw(member) => member.visit(path, walk),
+            Self::GetCounters(member) => member.visit(path, walk),
+            Self::LoseCounters(member) => member.visit(path, walk),
+            Self::GetEmblem(member) => member.visit(path, walk),
+            Self::DeclareTarget(member) => member.visit(path, walk),
+            Self::ChooseObject(member) => member.visit(path, walk),
+            Self::ChooseFriendOrFoe(member) => member.visit(path, walk),
+            Self::Color(member) => member.visit(path, walk),
+            Self::CardType(member) => member.visit(path, walk),
+            Self::CreatureType(member) => member.visit(path, walk),
+            Self::Variant20(member) => member.visit(path, walk),
+            Self::Number(member) => member.visit(path, walk),
+            Self::Parity(member) => member.visit(path, walk),
+            Self::CardName(member) => member.visit(path, walk),
+            Self::Type(member) => member.visit(path, walk),
+            Self::Variant25(member) => member.visit(path, walk),
+            Self::Flip(member) => member.visit(path, walk),
+            Self::Variant27(member) => member.visit(path, walk),
+            Self::ManifestDread(member) => member.visit(path, walk),
+            Self::TurnFace(member) => member.visit(path, walk),
+            Self::Detain(member) => member.visit(path, walk),
+            Self::Variant31(member) => member.visit(path, walk),
+            Self::Variant32(member) => member.visit(path, walk),
+            Self::BecomeStatus(member) => member.visit(path, walk),
+            Self::SetDayNight(member) => member.visit(path, walk),
+            Self::Attach(member) => member.visit(path, walk),
+            Self::Unattach(member) => member.visit(path, walk),
+            Self::Variant37(member) => member.visit(path, walk),
+            Self::CreateDelayedTrigger(member) => member.visit(path, walk),
+            Self::CreateReflexiveTrigger(member) => member.visit(path, walk),
+            Self::CreateReplacement(member) => member.visit(path, walk),
+            Self::SelfReplacement(member) => member.visit(path, walk),
+            Self::OptionalGroup(member) => member.visit(path, walk),
+            Self::RepeatProcess(member) => member.visit(path, walk),
+            Self::Choice(member) => member.visit(path, walk),
+            Self::VillainousChoice(member) => member.visit(path, walk),
+            Self::Simultaneous(member) => member.visit(path, walk),
+            Self::PayCost(member) => member.visit(path, walk),
+            Self::PlayCard(member) => member.visit(path, walk),
+            Self::GrantPlayPermission(member) => member.visit(path, walk),
+            Self::GrantLookPermission(member) => member.visit(path, walk),
+            Self::AdditionalLandPlays(member) => member.visit(path, walk),
+            Self::Variant52(member) => member.visit(path, walk),
+            Self::Variant53(member) => member.visit(path, walk),
+            Self::TimeTravel(member) => member.visit(path, walk),
+            Self::AssembleContraption(member) => member.visit(path, walk),
+            Self::ChaosEnsues(member) => member.visit(path, walk),
+            Self::Behold(member) => member.visit(path, walk),
+            Self::CollectEvidence(member) => member.visit(path, walk),
+            Self::Venture(member) => member.visit(path, walk),
+            Self::Incubate(member) => member.visit(path, walk),
+            Self::Earthbend(member) => member.visit(path, walk),
+            Self::Airbend(member) => member.visit(path, walk),
+            Self::Goad(member) => member.visit(path, walk),
+            Self::UnlockDoor(member) => member.visit(path, walk),
+            Self::LockOrUnlockDoor(member) => member.visit(path, walk),
+            Self::Endure(member) => member.visit(path, walk),
+            Self::EmpowerJace(member) => member.visit(path, walk),
+            Self::Clash(member) => member.visit(path, walk),
+            Self::Vote(member) => member.visit(path, walk),
+            Self::SecretChoiceDamage(member) => member.visit(path, walk),
+            Self::CreateRole(member) => member.visit(path, walk),
+            Self::Recruit(member) => member.visit(path, walk),
+            Self::Blight(member) => member.visit(path, walk),
+            Self::Discover(member) => member.visit(path, walk),
+            Self::Amass(member) => member.visit(path, walk),
+            Self::Variant76(member) => member.visit(path, walk),
+            Self::Explore(member) => member.visit(path, walk),
+            Self::Connive(member) => member.visit(path, walk),
+            Self::Damage(member) => member.visit(path, walk),
+            Self::Destroy(member) => member.visit(path, walk),
+            Self::Exile(member) => member.visit(path, walk),
+            Self::ShufflePile(member) => member.visit(path, walk),
+            Self::SeparatePiles(member) => member.visit(path, walk),
+            Self::ChoosePile(member) => member.visit(path, walk),
+            Self::ExileUntil(member) => member.visit(path, walk),
+            Self::Counter(member) => member.visit(path, walk),
+            Self::MoveZone(member) => member.visit(path, walk),
+            Self::ReturnToHand(member) => member.visit(path, walk),
+            Self::CreateToken(member) => member.visit(path, walk),
+            Self::Pump(member) => member.visit(path, walk),
+            Self::MultiplyPt(member) => member.visit(path, walk),
+            Self::SwitchPt(member) => member.visit(path, walk),
+            Self::SetPt(member) => member.visit(path, walk),
+            Self::LoseAbilities(member) => member.visit(path, walk),
+            Self::CantHaveAbilities(member) => member.visit(path, walk),
+            Self::GainAbilities(member) => member.visit(path, walk),
+            Self::GrantCastKeyword(member) => member.visit(path, walk),
+            Self::PlayerGainAbilities(member) => member.visit(path, walk),
+            Self::Variant99(member) => member.visit(path, walk),
+            Self::LoseUnspentMana(member) => member.visit(path, walk),
+            Self::SetLifeTotal(member) => member.visit(path, walk),
+            Self::DoubleLifeTotal(member) => member.visit(path, walk),
+            Self::DoubleManaPool(member) => member.visit(path, walk),
+            Self::Variant104(member) => member.visit(path, walk),
+            Self::Variant105(member) => member.visit(path, walk),
+            Self::RemoveFromCombat(member) => member.visit(path, walk),
+            Self::UntapStepSuppression(member) => member.visit(path, walk),
+            Self::Sacrifice(member) => member.visit(path, walk),
+            Self::Discard(member) => member.visit(path, walk),
+            Self::Mill(member) => member.visit(path, walk),
+            Self::Variant111(member) => member.visit(path, walk),
+            Self::Fateseal(member) => member.visit(path, walk),
+            Self::PutCounters(member) => member.visit(path, walk),
+            Self::PutSticker(member) => member.visit(path, walk),
+            Self::RemoveCounters(member) => member.visit(path, walk),
+            Self::DoubleCounters(member) => member.visit(path, walk),
+            Self::PutCountersOf(member) => member.visit(path, walk),
+            Self::MoveCounters(member) => member.visit(path, walk),
+            Self::DistributeCounters(member) => member.visit(path, walk),
+            Self::AddMana(member) => member.visit(path, walk),
+            Self::Search(member) => member.visit(path, walk),
+            Self::Shuffle(member) => member.visit(path, walk),
+            Self::ShuffleIntoLibrary(member) => member.visit(path, walk),
+            Self::GainControl(member) => member.visit(path, walk),
+            Self::ExchangeControl(member) => member.visit(path, walk),
+            Self::ExchangeLifeTotals(member) => member.visit(path, walk),
+            Self::ExchangeValues(member) => member.visit(path, walk),
+            Self::ExchangeZones(member) => member.visit(path, walk),
+            Self::Reveal(member) => member.visit(path, walk),
+            Self::ScanLibrary(member) => member.visit(path, walk),
+            Self::LookAt(member) => member.visit(path, walk),
+            Self::LookTopMayRevealForMana(member) => member.visit(path, walk),
+            Self::Fight(member) => member.visit(path, walk),
+            Self::FightEachOther(member) => member.visit(path, walk),
+            Self::Modal(member) => member.visit(path, walk),
+            Self::CopyStackObject(member) => member.visit(path, walk),
+            Self::CopyCard(member) => member.visit(path, walk),
+            Self::ChooseNewTargets(member) => member.visit(path, walk),
+            Self::ChangeTargets(member) => member.visit(path, walk),
+            Self::ChangeText(member) => member.visit(path, walk),
+            Self::Regenerate(member) => member.visit(path, walk),
+            Self::PreventDamage(member) => member.visit(path, walk),
+            Self::RedirectDamage(member) => member.visit(path, walk),
+            Self::Prohibit(member) => member.visit(path, walk),
+            Self::CastLimit(member) => member.visit(path, walk),
+            Self::TargetingAsThough(member) => member.visit(path, walk),
+            Self::LoyaltyActivationLimit(member) => member.visit(path, walk),
+            Self::EndEffectAction(member) => member.visit(path, walk),
+            Self::PlayerRule(member) => member.visit(path, walk),
+            Self::ControlPlayer(member) => member.visit(path, walk),
+            Self::LegendRuleExemption(member) => member.visit(path, walk),
+            Self::CostModification(member) => member.visit(path, walk),
+            Self::ModifySpellsCast(member) => member.visit(path, walk),
+            Self::Become(member) => member.visit(path, walk),
+            Self::ModifyCharacteristics(member) => member.visit(path, walk),
+            Self::Cant(member) => member.visit(path, walk),
+            Self::BecomeBlocked(member) => member.visit(path, walk),
+            Self::CombatRule(member) => member.visit(path, walk),
+            Self::PlayerCombatRule(member) => member.visit(path, walk),
+            Self::ChooseOption(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for PaymentRestrictionMana {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::ProducedBy(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for StaticEffectEntryCopyModel {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Choose(member) => member.visit(path, walk),
+            Self::Reference(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for StaticEffectPlayPermissionChoiceUseLimitVariant {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Variant1(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for StaticEffectPlayPermissionChoiceUseLimit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::Variant(member) = self {
+            member.visit(path, walk);
+        }
+    }
+}
+
+impl Visit for ValueChoice {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        match self {
+            Self::Color(member) => member.visit(path, walk),
+            Self::CardName(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for StaticModifier {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        match self {
+            Self::CombatRule(member) => member.visit(path, walk),
+            Self::Cant(member) => member.visit(path, walk),
+            Self::Goaded(member) => member.visit(path, walk),
+            Self::Pt(member) => member.visit(path, walk),
+            Self::BasePt(member) => member.visit(path, walk),
+            Self::Colors(member) => member.visit(path, walk),
+            Self::Types(member) => member.visit(path, walk),
+            Self::LoseAbilities(member) => member.visit(path, walk),
+            Self::CantHaveAbilities(member) => member.visit(path, walk),
+            Self::CantHaveCounters(member) => member.visit(path, walk),
+            Self::Abilities(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for StaticEffect {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        match self {
+            Self::LandwalkForBasicLandTypes(member) => member.visit(path, walk),
+            Self::KeywordActivationLimit(member) => member.visit(path, walk),
+            Self::Group(member) => member.visit(path, walk),
+            Self::EntryCopy(member) => member.visit(path, walk),
+            Self::SkipTime(member) => member.visit(path, walk),
+            Self::LevelBand(member) => member.visit(path, walk),
+            Self::StationBand(member) => member.visit(path, walk),
+            Self::Replacement(member) => member.visit(path, walk),
+            Self::CostModification(member) => member.visit(path, walk),
+            Self::SpellAdditionalCost(member) => member.visit(path, walk),
+            Self::AsEnters(member) => member.visit(path, walk),
+            Self::AsTurnedFaceUp(member) => member.visit(path, walk),
+            Self::AsTransforms(member) => member.visit(path, walk),
+            Self::EntryChoice(member) => member.visit(path, walk),
+            Self::PreventDamage(member) => member.visit(path, walk),
+            Self::RedirectDamage(member) => member.visit(path, walk),
+            Self::Prohibit(member) => member.visit(path, walk),
+            Self::CastLimit(member) => member.visit(path, walk),
+            Self::PlayerRule(member) => member.visit(path, walk),
+            Self::LegendRuleExemption(member) => member.visit(path, walk),
+            Self::AdditionalTriggers(member) => member.visit(path, walk),
+            Self::TriggerSuppression(member) => member.visit(path, walk),
+            Self::RetainDamageDuringCleanup(member) => member.visit(path, walk),
+            Self::PlayPermission(member) => member.visit(path, walk),
+            Self::PlayPermissionChoice(member) => member.visit(path, walk),
+            Self::LookPermission(member) => member.visit(path, walk),
+            Self::CastRestriction(member) => member.visit(path, walk),
+            Self::TargetChoiceRequirement(member) => member.visit(path, walk),
+            Self::AdditionalLandPlays(member) => member.visit(path, walk),
+            Self::ActivationAsThoughHaste(member) => member.visit(path, walk),
+            Self::LoyaltyActivationLimit(member) => member.visit(path, walk),
+            Self::ActivationTiming(member) => member.visit(path, walk),
+            Self::TargetingAsThough(member) => member.visit(path, walk),
+            Self::ManaSpending(member) => member.visit(path, walk),
+            Self::PlayRevealed(member) => member.visit(path, walk),
+            Self::RevealFirstDraw(member) => member.visit(path, walk),
+            Self::CommanderPregameChoice(member) => member.visit(path, walk),
+            Self::BeginOnBattlefield(member) => member.visit(path, walk),
+            Self::Reveal(member) => member.visit(path, walk),
+            Self::PregameDeckReveal(member) => member.visit(path, walk),
+            Self::OptionalUntap(member) => member.visit(path, walk),
+            Self::UntapDuringStep(member) => member.visit(path, walk),
+            Self::UntapStepLimit(member) => member.visit(path, walk),
+            Self::CastSpellAbilities(member) => member.visit(path, walk),
+            Self::CastTiming(member) => member.visit(path, walk),
+            Self::AlternativeCost(member) => member.visit(path, walk),
+            Self::DamageAsThough(member) => member.visit(path, walk),
+            Self::AlternativeActivationCost(member) => member.visit(path, walk),
+            Self::PaymentRestriction(member) => member.visit(path, walk),
+            Self::VariableConstraints(member) => member.visit(path, walk),
+            Self::PlayerAbilities(member) => member.visit(path, walk),
+            Self::Control(member) => member.visit(path, walk),
+            Self::Modify(member) => member.visit(path, walk),
+            Self::LinkedCreatureCharacteristics(member) => member.visit(path, walk),
+            Self::CdaPt(member) => member.visit(path, walk),
+            Self::Conditional(member) => member.visit(path, walk),
+            Self::CdaColors(member) => member.visit(path, walk),
+            Self::CdaTypes(member) => member.visit(path, walk),
+            Self::EntersTapped(member) => member.visit(path, walk),
+            Self::EntersUntapped(member) => member.visit(path, walk),
+            Self::EntersPrepared(member) => member.visit(path, walk),
+            Self::EntersUnderControl(member) => member.visit(path, walk),
+            Self::EntersWithAbilities(member) => member.visit(path, walk),
+            Self::UntapStepSuppression(member) => member.visit(path, walk),
+            Self::EntersWithCounters(member) => member.visit(path, walk),
+            Self::EntersWithCounterChoice(member) => member.visit(path, walk),
+            Self::AttachmentLimit(member) => member.visit(path, walk),
+            Self::Cant(member) => member.visit(path, walk),
+            Self::CombatRule(member) => member.visit(path, walk),
+            Self::PlayerCombatRule(member) => member.visit(path, walk),
+            Self::CrewContribution(member) => member.visit(path, walk),
+            Self::MustAttack(member) => member.visit(path, walk),
+            _ => {}
+        }
+    }
+}
+
+impl Visit for AbilityStickerSticker {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if let Self::Ability(member) = self {
-            member.visit_steps(path, step);
+            member.visit(path, walk);
         }
     }
 }
 
-impl VisitSteps for AbilityCaseSolvedAbility {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl Visit for AbilityCaseSolvedAbility {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         match self {
-            Self::Activated(member) => member.visit_steps(path, step),
-            Self::Loyalty(member) => member.visit_steps(path, step),
-            Self::Triggered(member) => member.visit_steps(path, step),
-            Self::Static(member) => member.visit_steps(path, step),
-            _ => {}
+            Self::Activated(member) => member.visit(path, walk),
+            Self::Loyalty(member) => member.visit(path, walk),
+            Self::Triggered(member) => member.visit(path, walk),
+            Self::Static(member) => member.visit(path, walk),
+            Self::Keywords(member) => member.visit(path, walk),
         }
     }
 }
 
-impl VisitSteps for AbilityAnchorWordsOptionsItemAbility {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl Visit for AbilityAnchorWordsOptionsItemAbility {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         match self {
-            Self::Activated(member) => member.visit_steps(path, step),
-            Self::Triggered(member) => member.visit_steps(path, step),
-            Self::Static(member) => member.visit_steps(path, step),
+            Self::Activated(member) => member.visit(path, walk),
+            Self::Triggered(member) => member.visit(path, walk),
+            Self::Static(member) => member.visit(path, walk),
         }
     }
 }
 
-impl VisitSteps for Ability {
-    fn visit_steps<'a>(&'a self, path: &mut String, step: &mut dyn FnMut(&str, &'a Effect)) {
+impl Visit for Ability {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         match self {
-            Self::Activated(member) => member.visit_steps(path, step),
-            Self::Loyalty(member) => member.visit_steps(path, step),
-            Self::Triggered(member) => member.visit_steps(path, step),
-            Self::Static(member) => member.visit_steps(path, step),
-            Self::Spell(member) => member.visit_steps(path, step),
-            Self::Chapter(member) => member.visit_steps(path, step),
-            Self::MaxSpeed(member) => member.visit_steps(path, step),
-            Self::Infinity(member) => member.visit_steps(path, step),
-            Self::Visit(member) => member.visit_steps(path, step),
-            Self::Sticker(member) => member.visit_steps(path, step),
-            Self::ExertOnAttack(member) => member.visit_steps(path, step),
-            Self::LinkedTriggers(member) => member.visit_steps(path, step),
-            Self::ClassLevelBar(member) => member.visit_steps(path, step),
-            Self::CaseSolved(member) => member.visit_steps(path, step),
-            Self::AnchorWords(member) => member.visit_steps(path, step),
-            _ => {}
+            Self::Keywords(member) => member.visit(path, walk),
+            Self::Activated(member) => member.visit(path, walk),
+            Self::Loyalty(member) => member.visit(path, walk),
+            Self::Triggered(member) => member.visit(path, walk),
+            Self::Static(member) => member.visit(path, walk),
+            Self::Spell(member) => member.visit(path, walk),
+            Self::Chapter(member) => member.visit(path, walk),
+            Self::MaxSpeed(member) => member.visit(path, walk),
+            Self::Infinity(member) => member.visit(path, walk),
+            Self::Visit(member) => member.visit(path, walk),
+            Self::Sticker(member) => member.visit(path, walk),
+            Self::ExertOnAttack(member) => member.visit(path, walk),
+            Self::LinkedTriggers(member) => member.visit(path, walk),
+            Self::ClassLevelBar(member) => member.visit(path, walk),
+            Self::CaseSolve(member) => member.visit(path, walk),
+            Self::CaseSolved(member) => member.visit(path, walk),
+            Self::AnchorWords(member) => member.visit(path, walk),
+            Self::AdditionalCost(member) => member.visit(path, walk),
         }
     }
 }

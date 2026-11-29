@@ -2760,6 +2760,7 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
         resolution: &resolution,
         index: 0,
         printed: &serde_json::Value::Null,
+        typed: &ast::Ability::deserialize(&raw["faces"][0]["result"]["abilities"][0]).unwrap(),
         context: Context::Spell,
     };
     let failure = control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
@@ -2831,6 +2832,7 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
             resolution: &resolution,
             index: 0,
             printed,
+            typed: &ast::Ability::deserialize(printed).unwrap(),
             context: Context::Triggered,
         };
         let Some(Part::Reflexive(payment, body)) = reflexive_part(effects, &site, text).unwrap()

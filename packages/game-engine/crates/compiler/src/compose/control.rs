@@ -446,6 +446,8 @@ pub(super) struct Site<'a> {
     pub index: usize,
     /// The printed (pre-canonical) block AST.
     pub printed: &'a Value,
+    /// The same block's typed operands and instruction paths.
+    pub typed: &'a ast::Ability,
     pub context: Context,
 }
 

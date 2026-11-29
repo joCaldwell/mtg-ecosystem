@@ -207,7 +207,7 @@ fn declaration(
         }
     }
     site.resolution
-        .target_slots(site.index, site.printed, &archive_targets)?;
+        .target_slots(site.index, site.typed, &archive_targets)?;
     let mut selections = BTreeMap::new();
     for (mask, indexes) in
         ModalSpell::choices(modes.len(), declared.min, declared.max, declared.repeat)
