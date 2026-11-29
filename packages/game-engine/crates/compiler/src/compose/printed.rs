@@ -31,7 +31,8 @@
 //! Pinned Comprehensive Rules 2026-09-25:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use serde_json::Value;
+use ast::{PrintedCarrier, PrintedClause};
+use resolution::AbilityPaths;
 
 fn disagrees() -> Failure {
     unsupported(
@@ -57,44 +58,95 @@ fn rules_text(line: &str) -> String {
     out
 }
 
+/// CR 107.1, 207.2c: decimal quantities need an integer operand in the
+/// block. Mana symbols, reminder text, quoted abilities, and a separately
+/// certified ability word are outside this decimal check.
+pub(super) fn numbers_printed(
+    line: &str,
+    ability: &ast::Ability,
+    segments: &[(Vec<String>, usize, usize)],
+) -> Result<(), Failure> {
+    let line = match segments.first() {
+        Some((fields, 0, end)) if fields == &["/abilityWord"] => &line[*end..],
+        _ => line,
+    };
+    let (mut reminder, mut braces, mut quoted) = (0usize, 0usize, false);
+    let digits: String = line
+        .chars()
+        .map(|c| {
+            let outside = reminder == 0 && braces == 0 && !quoted;
+            match c {
+                '(' if !quoted => reminder += 1,
+                ')' if !quoted => reminder = reminder.saturating_sub(1),
+                '"' if reminder == 0 => quoted = !quoted,
+                '{' => braces += 1,
+                '}' => braces = braces.saturating_sub(1),
+                _ if outside && c.is_ascii_digit() => return c,
+                _ => {}
+            }
+            ' '
+        })
+        .collect();
+    let mut printed = digits.split_whitespace().peekable();
+    if printed.peek().is_none() {
+        return Ok(());
+    }
+    let mut available = BTreeSet::new();
+    ability.visit_printed(|_, fact| {
+        if let PrintedCarrier::Number(n) = fact {
+            available.insert(n.unsigned_abs().to_string());
+        }
+    });
+    if printed.all(|n| available.contains(n)) {
+        Ok(())
+    } else {
+        Err(unsupported(
+            "compose.effects",
+            "a printed number is absent from the AST",
+        ))
+    }
+}
+
 /// CR 109.5, 608.2d: R5 drops the chooser from "you may have [player]
 /// [draw/gain/lose/mill]." Recover it for a single evaluated step from its
 /// certified sentence. The original archived AST remains intact.
 pub(super) fn bind_evaluated_choosers(
-    canonical: &str,
+    effects: &mut [ast::Sentence],
     line: &str,
     segments: &[(Vec<String>, usize, usize)],
-) -> Result<Option<String>, Failure> {
-    let mut ability: Value = decode(canonical, "abilities")?;
-    let mut bound = false;
+) {
     for (fields, start, end) in segments {
         let [field] = fields.as_slice() else { continue };
-        if !field.strip_prefix("/effects/").is_some_and(|index| {
-            !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
-        }) || !rules_text(&line[*start..*end])
+        let Some(index) = field
+            .strip_prefix("/effects/")
+            .and_then(|index| index.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        if !rules_text(&line[*start..*end])
             .trim_start()
             .starts_with("you may have ")
         {
             continue;
         }
-        let Some([step]) = ability
-            .pointer_mut(field)
-            .and_then(|sentence| sentence.get_mut("steps")?.as_array_mut())
-            .map(Vec::as_mut_slice)
+        let Some([step]) = effects
+            .get_mut(index)
+            .map(|sentence| sentence.steps.as_mut_slice())
         else {
             continue;
         };
-        if matches!(
-            step["effect"].as_str(),
-            Some("draw" | "gain-life" | "lose-life" | "mill")
-        ) && step["optional"] == true
-            && step.get("decidedBy").is_none()
-        {
-            step["decidedBy"] = serde_json::json!({"player":"you"});
-            bound = true;
+        let (optional, chooser) = match step {
+            ast::Effect::Draw(draw) => (draw.optional, &mut draw.decided_by),
+            ast::Effect::Variant99(life) => (life.optional, &mut life.decided_by),
+            ast::Effect::Mill(mill) => (mill.optional, &mut mill.decided_by),
+            _ => continue,
+        };
+        if optional.is_some() && chooser.is_none() {
+            *chooser = Some(Box::new(ast::PlayerRef::You(Box::new(
+                ast::PlayerRefYou {},
+            ))));
         }
     }
-    Ok(bound.then(|| ability.to_string()))
 }
 
 #[derive(Default, PartialEq, Debug)]
@@ -161,130 +213,97 @@ fn printed(text: &str, statics: bool) -> Counts {
     }
 }
 
-/// The carrier one AST member is: `key` holding `child` in an object whose
-/// `conditionKind` is `kind`. Then every carrier inside `child`.
-fn member(parent: &Value, key: &str, child: &Value, kind: Option<&str>, found: &mut Counts) {
-    match (key, child) {
-        ("optional", Value::Bool(true)) => found.may += 1,
-        ("effect" | "static", Value::String(tag)) => match tag.as_str() {
-            "optional-group"
-            | "grant-play-permission"
-            | "additional-land-plays"
-            | "entry-choice" => {
-                found.may += 1;
-            }
-            "must-attack" | "must-block" => found.condition += 1,
-            // CR 614.1, 614.1a: "If [an event] would happen, [another]
-            // instead", resolved or static.
-            "create-replacement" => found.would += 1,
-            "replacement" if key == "static" => found.would += 1,
-            _ => {}
-        },
-        // CR 615.10: "If a source would deal damage to [a recipient],
-        // prevent [some] of that damage" is archived per source and recipient.
-        ("eventScope", Value::Object(scope))
-            if scope.get("sources").and_then(Value::as_str) == Some("each")
-                && scope.get("recipients").and_then(Value::as_str) == Some("each") =>
-        {
-            found.would += 1;
-        }
-        ("allowRepeat" | "permission", _) => found.may += 1,
-        ("conditionalCount", _) => {
-            found.may += 1;
-            found.condition += 1;
-        }
-        ("conditionKind", Value::String(k)) => match k.as_str() {
-            "if" => found.condition += 1,
-            "unless" => found.unless += 1,
-            _ => {}
-        },
-        ("condition", Value::Object(_)) if kind == Some("duration:as-long-as") => {}
-        ("condition", Value::Object(_)) if kind.is_none() => found.condition += 1,
-        ("duration", Value::String(duration)) if duration == "as-long-as" => found.duration += 1,
-        ("declined", Value::Object(fields)) if fields.get("tapped") == Some(&Value::Bool(true)) => {
-            found.condition += 1;
-        }
-        // CR 106.6: the conditional rider is scoped to the spend, not the activation.
-        ("riders", Value::Array(_)) if conditional_mana_rider(parent) => found.condition += 1,
-        ("countered", _) => found.condition += 1,
-        ("rule", Value::String(rule)) if rule.ends_with("-requirement") => found.condition += 1,
-        ("upTo", Value::Bool(true)) => found.limit += 1,
-        ("minimum" | "min", Value::Number(n)) if n.as_u64() == Some(0) => found.limit += 1,
-        _ => {}
-    }
-    carriers(child, found);
-}
-
-fn conditional_mana_rider(step: &Value) -> bool {
-    let Ok(ast::Effect::AddMana(mana)) = ast::Effect::deserialize(step) else {
+fn conditional_mana_rider(step: &ast::Effect) -> bool {
+    let ast::Effect::AddMana(mana) = step else {
         return false;
     };
     crate::rules::lower_spend_rule(mana.restriction.as_deref(), mana.riders.as_deref())
         .is_ok_and(|rule| rule.is_some_and(|rule| rule.permits_resolution_payment()))
 }
 
-// CR 601.2c: "any number of target" has no printed bound. Preserve
-// the distinction from an explicit "up to" with the same minimum.
-fn selection_member(
-    parent: &Value,
-    key: &str,
-    child: &Value,
-    kind: Option<&str>,
-    found: &mut Counts,
-) {
-    if parent["ref"] == "target"
-        && key == "count"
-        && child["amount"] == "chosen"
-        && child["minimum"] == 0
-        && child.get("maximum").is_none()
-    {
-        found.unbounded_targets += 1;
-    } else {
-        member(parent, key, child, kind, found);
-    }
+fn contains_path(field: &str, path: &str) -> bool {
+    path == field
+        || path
+            .strip_prefix(field)
+            .is_some_and(|tail| tail.starts_with('/'))
 }
 
-/// The AST carriers of every printed word under `value`.
-fn carriers(value: &Value, found: &mut Counts) {
-    match value {
-        Value::Object(fields) => {
-            let kind = condition_kind(value);
-            for (key, child) in fields {
-                selection_member(value, key, child, kind, found);
+struct Carriers {
+    clauses: Vec<(String, PrintedClause)>,
+    unbounded: BTreeSet<String>,
+}
+
+impl Carriers {
+    fn new(ability: &ast::Ability, paths: &AbilityPaths<'_>) -> Self {
+        let mut clauses = Vec::new();
+        ability.visit_printed(|path, fact| match fact {
+            PrintedCarrier::Clause(clause) => clauses.push((path.to_owned(), clause)),
+            PrintedCarrier::Number(0) if path.ends_with("/minimum") || path.ends_with("/min") => {
+                clauses.push((path.to_owned(), PrintedClause::Limit));
+            }
+            _ => {}
+        });
+        let mut unbounded = BTreeSet::new();
+        for (path, node) in paths.nodes() {
+            match node {
+                ast::AbilityNode::Object(ast::ObjectRef::Target(target)) => {
+                    // CR 601.2c: no maximum distinguishes "any number of
+                    // target" from an explicit zero-minimum "up to".
+                    if matches!(&*target.count, ast::Amount::Chosen(count)
+                        if count.minimum == 0 && count.maximum.is_none())
+                    {
+                        unbounded.insert(format!("{path}/count"));
+                    }
+                }
+                ast::AbilityNode::Effect(effect) if conditional_mana_rider(effect) => {
+                    // CR 106.6: the rider's if belongs to the spend.
+                    clauses.push((format!("{path}/riders"), PrintedClause::Condition));
+                }
+                _ => {}
             }
         }
-        Value::Array(items) => items.iter().for_each(|item| carriers(item, found)),
-        _ => {}
+        Self { clauses, unbounded }
     }
-}
 
-fn condition_kind(value: &Value) -> Option<&str> {
-    if value["duration"] == "as-long-as" {
-        Some("duration:as-long-as")
-    } else {
-        value["conditionKind"].as_str()
+    fn add(&self, field: &str, separate_rider: Option<&str>, found: &mut Counts) {
+        found.unbounded_targets += self
+            .unbounded
+            .iter()
+            .filter(|p| contains_path(field, p))
+            .count();
+        for (path, clause) in &self.clauses {
+            if !contains_path(field, path) || separate_rider == Some(path) {
+                continue;
+            }
+            match clause {
+                PrintedClause::May => found.may += 1,
+                PrintedClause::Condition => found.condition += 1,
+                PrintedClause::Unless => found.unless += 1,
+                PrintedClause::Limit => {
+                    // The count itself is unbounded. A field certifying
+                    // only the minimum still identifies the numeric leaf.
+                    if path == field
+                        || !path
+                            .strip_suffix("/minimum")
+                            .is_some_and(|count| self.unbounded.contains(count))
+                    {
+                        found.limit += 1;
+                    }
+                }
+                PrintedClause::Duration => found.duration += 1,
+                PrintedClause::Would => found.would += 1,
+            }
+        }
     }
-}
-
-/// The carriers of the block field at JSON pointer `field`, the field's own
-/// member included (a certified `/condition` is itself an "if").
-fn field_carriers(ability: &Value, field: &str, found: &mut Counts) -> Result<(), Failure> {
-    let missing = || invalid("resolution.spans", "segment names a missing field");
-    let node = ability.pointer(field).ok_or_else(missing)?;
-    let (parent, key) = field.rsplit_once('/').ok_or_else(missing)?;
-    let key = key.replace("~1", "/").replace("~0", "~");
-    let parent = ability.pointer(parent).ok_or_else(missing)?;
-    selection_member(parent, &key, node, condition_kind(parent), found);
-    Ok(())
 }
 
 /// CR 118.12: an "if you do / don't" sentence prints the outcome its AST
 /// condition reads: "If [a player] do/does," or "... don't/doesn't/do not/
 /// does not,".
-fn outcome_printed(text: &str, sentence: &Value) -> Result<(), Failure> {
-    let wanted = match sentence["condition"]["condition"].as_str() {
-        Some("you-do") => false,
-        Some("you-dont") => true,
+fn outcome_printed(text: &str, condition: Option<&ast::Condition>) -> Result<(), Failure> {
+    let wanted = match condition {
+        Some(ast::Condition::YouDo(_)) => false,
+        Some(ast::Condition::YouDont(_)) => true,
         _ => return Ok(()),
     };
     let clause = text
@@ -306,8 +325,10 @@ fn outcome_printed(text: &str, sentence: &Value) -> Result<(), Failure> {
 }
 
 /// CR 614.1c: the tapped entrant is the outcome of declining the entry choice.
-fn entry_decline_printed(text: &str, ability: &Value) -> Result<(), Failure> {
-    if ability["effect"]["static"] != "entry-choice" {
+fn entry_decline_printed(text: &str, ability: &ast::Ability) -> Result<(), Failure> {
+    if !matches!(ability, ast::Ability::Static(block)
+        if matches!(&*block.effect, ast::StaticEffect::EntryChoice(_)))
+    {
         return Ok(());
     }
     let mut sentences = text.split_terminator('.').map(str::trim);
@@ -329,12 +350,14 @@ fn entry_decline_printed(text: &str, ability: &Value) -> Result<(), Failure> {
 /// (fields, byte range) over `line`.
 pub(super) fn choices_printed(
     line: &str,
-    ability: &Value,
+    ability: &ast::Ability,
     segments: &[(Vec<String>, usize, usize)],
 ) -> Result<(), Failure> {
-    let statics = ability["kind"] == "static";
+    let statics = matches!(ability, ast::Ability::Static(_));
+    let paths = AbilityPaths::new(ability);
+    let carriers = Carriers::new(ability, &paths);
     let mut found = Counts::default();
-    carriers(ability, &mut found);
+    carriers.add("", None, &mut found);
     let text = rules_text(line);
     entry_decline_printed(&text, ability)?;
     if printed(&text, statics) != found {
@@ -362,41 +385,45 @@ pub(super) fn choices_printed(
         }
         let mut found = Counts::default();
         for field in fields {
-            let node = ability
-                .pointer(field)
-                .ok_or_else(|| invalid("resolution.spans", "segment names a missing field"))?;
             // CR 614.15: the parser certifies the original sentence at the
             // sentence path and the later "instead" clause at its step path.
             let replacement_path = format!("{field}/steps/0");
-            if let Some([step]) = node["steps"].as_array().map(Vec::as_slice)
-                && node.as_object().map(serde_json::Map::len) == Some(1)
-                && step["effect"] == "self-replacement"
-                && segments
+            let folded = paths.sentence(field).is_some_and(|sentence| {
+                let ast::Sentence {
+                    condition: None,
+                    condition_kind: None,
+                    condition_position: None,
+                    steps,
+                    otherwise: None,
+                    bindings: None,
+                    after_conditional: None,
+                } = sentence
+                else {
+                    return false;
+                };
+                matches!(steps.as_slice(), [ast::Effect::SelfReplacement(_)])
+            });
+            let names = |path: &str| {
+                segments
                     .iter()
-                    .any(|(fields, ..)| fields.contains(&replacement_path))
-            {
-                carriers(&step["original"], &mut found);
+                    .any(|(fields, ..)| fields.iter().any(|field| field == path))
+            };
+            if folded && names(&replacement_path) {
+                carriers.add(&format!("{replacement_path}/original"), None, &mut found);
             } else {
-                field_carriers(ability, field, &mut found)?;
                 // R5 assigns the production sentence and its CR 106.6
                 // conditional rider to independent certified ranges.
-                let rider_path = format!("{field}/steps/0/riders");
-                if segments
-                    .iter()
-                    .any(|(fields, ..)| fields.contains(&rider_path))
-                    && node["steps"].get(0).is_some_and(conditional_mana_rider)
-                {
-                    found.condition -= 1;
-                }
+                let rider = format!("{replacement_path}/riders");
+                carriers.add(field, names(&rider).then_some(rider.as_str()), &mut found);
             }
-            if node["effect"] == "self-replacement"
+            if matches!(paths.effect(field), Some(ast::Effect::SelfReplacement(_)))
                 && !text
                     .split(|c: char| !c.is_alphabetic())
                     .any(|word| word == "instead")
             {
                 return Err(disagrees());
             }
-            outcome_printed(&text, node)?;
+            outcome_printed(&text, paths.condition(&format!("{field}/condition")))?;
         }
         if printed(&text, statics) != found {
             return Err(disagrees());
@@ -416,15 +443,17 @@ pub(super) fn choices_printed(
 /// as the trigger's own condition.
 pub(super) fn intervening_if(
     line: &str,
-    ability: &Value,
+    ability: &ast::Ability,
     segments: &[(Vec<String>, usize, usize)],
 ) -> Result<(), Failure> {
+    let has_condition =
+        matches!(ability, ast::Ability::Triggered(trigger) if trigger.condition.is_some());
     let (fields, _, end) = segments
         .iter()
         .find(|(fields, ..)| fields.iter().any(|f| f == "/trigger"))
         .ok_or_else(|| unsupported("resolution.spans", "no certified trigger event span"))?;
     if fields.iter().any(|f| f == "/condition") {
-        return if ability.get("condition").is_some() {
+        return if has_condition {
             Ok(())
         } else {
             Err(invalid("resolution.spans", "segment names a missing field"))
@@ -434,7 +463,7 @@ pub(super) fn intervening_if(
         .get(*end..)
         .ok_or_else(|| invalid("resolution.spans", "segment outside the block"))?;
     let after = after.trim_start().trim_start_matches(',').trim_start();
-    if after.to_lowercase().starts_with("if ") && ability.get("condition").is_none() {
+    if after.to_lowercase().starts_with("if ") && !has_condition {
         return Err(unsupported(
             "abilities.condition",
             "printed intervening if outside the trigger condition",
@@ -446,7 +475,11 @@ pub(super) fn intervening_if(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
+
+    fn ability(value: Value) -> ast::Ability {
+        serde_json::from_value(value).unwrap()
+    }
 
     fn span(line: &str, field: &str, text: &str) -> (Vec<String>, usize, usize) {
         let start = line.find(text).unwrap();
@@ -454,13 +487,48 @@ mod tests {
     }
 
     #[test]
+    fn only_semantic_numbers_support_printed_decimals() {
+        let ability = ability(json!({
+            "kind":"spell",
+            "abilityWord":"Choice 9",
+            "effects":[{"steps":[{"effect":"optional-group","who":{"player":"you"},
+                "steps":[{"effect":"draw","who":{"player":"you"},
+                    "amount":{"amount":"fixed","value":2}}]}]}]
+        }));
+        assert!(numbers_printed("You may draw 2 cards.", &ability, &[]).is_ok());
+        assert!(numbers_printed("You may draw 9 cards.", &ability, &[]).is_err());
+        assert!(numbers_printed("You may draw 02 cards.", &ability, &[]).is_err());
+        assert!(numbers_printed("({9}) \"Draw 9 cards.\" {9}", &ability, &[]).is_ok());
+        let line = "Choice 9 — You may draw 2 cards.";
+        let segments = [span(line, "/abilityWord", "Choice 9 —")];
+        assert!(numbers_printed(line, &ability, &segments).is_ok());
+    }
+
+    #[test]
+    fn a_signed_counter_name_supplies_its_printed_components() {
+        let block = |kind| {
+            ability(json!({
+                "kind":"spell",
+                "effects":[{"steps":[{"effect":"put-counters",
+                    "on":{"ref":"each","filter":{"types":["creature"]}},
+                    "count":{"amount":"fixed","value":1},"counter":{"type":kind}}]}]
+            }))
+        };
+        let line = "Put a +0/+1 counter on each creature.";
+        assert!(numbers_printed(line, &block("+0/+1"), &[]).is_ok());
+        assert!(numbers_printed(line, &block("counter0"), &[]).is_err());
+    }
+
+    #[test]
     fn evaluated_causative_choice_uses_its_own_certified_sentence() {
-        let ability = json!({"kind":"spell","effects":[
+        let ast::Ability::Spell(mut spell) = ability(json!({"kind":"spell","effects":[
             {"steps":[{"effect":"lose-life","who":{"player":"target-player"},
                 "amount":{"amount":"fixed","value":1},"optional":true}]},
             {"steps":[{"effect":"gain-life","who":{"player":"target-player"},
                 "amount":{"amount":"fixed","value":1},"optional":true}]}
-        ]});
+        ]})) else {
+            panic!("spell fixture");
+        };
         let controller = "You may have target player lose 1 life.";
         let other = "Target player may gain 1 life.";
         let line = format!("{controller} {other}");
@@ -468,46 +536,56 @@ mod tests {
             span(&line, "/effects/0", controller),
             span(&line, "/effects/1", other),
         ];
-        let bound = bind_evaluated_choosers(&ability.to_string(), &line, &segments)
-            .unwrap()
-            .unwrap();
-        let bound: Value = serde_json::from_str(&bound).unwrap();
-        assert_eq!(
-            bound["effects"][0]["steps"][0]["decidedBy"],
-            json!({"player":"you"})
-        );
-        assert!(bound["effects"][1]["steps"][0].get("decidedBy").is_none());
+        bind_evaluated_choosers(&mut spell.effects, &line, &segments);
+        let ast::Effect::Variant99(lose) = &spell.effects[0].steps[0] else {
+            panic!("life fixture");
+        };
+        assert!(matches!(
+            lose.decided_by.as_deref(),
+            Some(ast::PlayerRef::You(_))
+        ));
+        let ast::Effect::Variant99(gain) = &spell.effects[1].steps[0] else {
+            panic!("life fixture");
+        };
+        assert!(gain.decided_by.is_none());
     }
 
     /// CR 615.10, 611.3a: a per-event prevention's "if ... would" is its
     /// event, never a stand-in for a dropped "during" or "as long as".
     #[test]
     fn per_event_prevention_credits_only_its_if_would_clause() {
-        let prevention = json!({"kind": "static", "effect": {"static": "prevent-damage",
-            "prevention": {"eventScope": {"sources": "each", "recipients": "each"}}}});
-        let guarded = json!({"kind": "static", "effect": {"static": "conditional",
-            "condition": {"condition": "turn"},
-            "effect": {"static": "prevent-damage",
-                "prevention": {"eventScope": {"sources": "each", "recipients": "each"}}}}});
+        let prevention = json!({
+            "static": "prevent-damage",
+            "prevention": {
+                "eventScope": {"sources": "each", "recipients": "each"},
+                "kind": "all",
+                "shield": {"shield": "damage-budget", "amount": {"amount": "fixed", "value": 1}}
+            }
+        });
+        let unguarded = ability(json!({"kind": "static", "effect": prevention}));
+        let guarded = ability(json!({"kind": "static", "effect": {"static": "conditional",
+            "condition": {"condition": "your-turn"}, "effect": prevention}}));
         let whole = |line: &str| [(vec![String::new()], 0, line.len())];
         let plain = "If a source would deal damage to you, prevent 1 of that damage.";
         let during =
             "During your turn, if a source would deal damage to you, prevent 1 of that damage.";
         let dropped = "During your turn, prevent 1 of the damage a source would deal to you.";
-        assert!(choices_printed(plain, &prevention, &whole(plain)).is_ok());
+        assert!(choices_printed(plain, &unguarded, &whole(plain)).is_ok());
         assert!(choices_printed(during, &guarded, &whole(during)).is_ok());
         // The turn condition is printed but missing from the AST.
-        assert!(choices_printed(during, &prevention, &whole(during)).is_err());
+        assert!(choices_printed(during, &unguarded, &whole(during)).is_err());
         // No "if ... would" clause carries the per-event scope.
-        assert!(choices_printed(dropped, &prevention, &whole(dropped)).is_err());
+        assert!(choices_printed(dropped, &unguarded, &whole(dropped)).is_err());
     }
 
     #[test]
     fn entry_choice_requires_its_printed_decline_clause() {
-        let ability = json!({
-            "kind": "static",
-            "effect": {"static": "entry-choice", "declined": {"tapped": true}}
-        });
+        let ability = ability(json!({
+            "kind": "static", "effect": {"static": "entry-choice",
+                "what":{"ref":"this","noun":"land"}, "who":{"player":"you"},
+                "costs":[{"cost":"pay-life","amount":{"amount":"fixed","value":2}}],
+                "declined": {"tapped": true}}
+        }));
         let prefix = "As this land enters, you may pay 2 life.";
         for (end, valid) in [
             (" If you don't, it enters tapped.", true),
@@ -536,13 +614,16 @@ mod tests {
                 "if you control an artifact, draw a card.",
             ),
         ];
-        let sentence = json!({"kind": "triggered", "trigger": {"trigger": "cast"},
-            "effects": [{"steps": [], "condition": {"condition": "control"},
+        let source = json!({"kind": "triggered", "trigger": {"trigger": "cast",
+            "who":{"player":"a-player"},"what":{"cls":"spell"}},
+            "effects": [{"steps": [], "condition": {"condition": "your-turn"},
                          "conditionKind": "if"}]});
+        let sentence = ability(source.clone());
         let failure = intervening_if(line, &sentence, &segments).unwrap_err();
         assert_eq!(failure.path, "abilities.condition");
-        let mut trigger = sentence.clone();
-        trigger["condition"] = json!({"condition": "control"});
+        let mut trigger = source;
+        trigger["condition"] = json!({"condition": "your-turn"});
+        let trigger = ability(trigger);
         let segments = [
             span(
                 line,
@@ -569,7 +650,7 @@ mod tests {
     #[test]
     fn a_keyword_block_is_checked_like_any_other() {
         let line = "Flying if you control an artifact";
-        let ability = json!({"kind": "keywords", "keywords": [{"keyword": "flying"}]});
+        let ability = ability(json!({"kind": "keywords", "keywords": [{"keyword": "flying"}]}));
         let segments = [(vec!["/keywords".to_owned()], 0, line.len())];
         assert!(choices_printed(line, &ability, &segments).is_err());
         assert!(
@@ -589,19 +670,20 @@ mod tests {
             ),
             span(line, "/effects/0", "draw a card."),
         ];
-        let ability = json!({"kind": "triggered", "trigger": {"trigger": "enters"},
-            "condition": {"condition": "control"}, "effects": [{"steps": []}]});
-        assert!(intervening_if(line, &ability, &segments).is_ok());
-        assert!(choices_printed(line, &ability, &segments).is_ok());
-        let mut missing = ability.clone();
-        missing.as_object_mut().unwrap().remove("condition");
-        assert!(intervening_if(line, &missing, &segments).is_err());
+        let mut source = json!({"kind": "triggered", "trigger": {"trigger": "enters",
+            "what":{"ref":"this","noun":"creature"}},
+            "condition": {"condition": "your-turn"}, "effects": [{"steps": []}]});
+        let block = ability(source.clone());
+        assert!(intervening_if(line, &block, &segments).is_ok());
+        assert!(choices_printed(line, &block, &segments).is_ok());
+        source.as_object_mut().unwrap().remove("condition");
+        assert!(intervening_if(line, &ability(source), &segments).is_err());
     }
 
     #[test]
     fn a_paid_outcome_prints_its_polarity() {
-        let you_do = json!({"condition": {"condition": "you-do"}, "conditionKind": "if"});
-        let you_dont = json!({"condition": {"condition": "you-dont"}, "conditionKind": "if"});
+        let you_do = ast::Condition::YouDo(Box::new(ast::ConditionYouDo {}));
+        let you_dont = ast::Condition::YouDont(Box::new(ast::ConditionYouDont {}));
         for (text, sentence, ok) in [
             ("if you do, you gain 1 life.", &you_do, true),
             ("if the player does, draw a card.", &you_do, true),
@@ -614,7 +696,7 @@ mod tests {
             ("if that player doesn't, draw.", &you_do, false),
             ("if the player does not, draw.", &you_dont, true),
         ] {
-            assert_eq!(outcome_printed(text, sentence).is_ok(), ok, "{text}");
+            assert_eq!(outcome_printed(text, Some(sentence)).is_ok(), ok, "{text}");
         }
     }
 
@@ -628,16 +710,16 @@ mod tests {
             span(line, "/effects/0", first),
             span(line, "/effects/1", second),
         ];
-        let condition = json!({"condition": "control"});
-        let ability = |at: usize| {
+        let condition = json!({"condition":"your-turn"});
+        let block = |at: usize| {
             let mut effects = vec![json!({"steps": []}), json!({"steps": []})];
             effects[at]["condition"] = condition.clone();
             effects[at]["conditionKind"] = json!("if");
-            json!({"kind": "spell", "effects": effects})
+            ability(json!({"kind": "spell", "effects": effects}))
         };
-        assert!(choices_printed(line, &ability(1), &segments).is_ok());
+        assert!(choices_printed(line, &block(1), &segments).is_ok());
         // The same block totals, but the condition moved to the sentence
         // that does not print it.
-        assert!(choices_printed(line, &ability(0), &segments).is_err());
+        assert!(choices_printed(line, &block(0), &segments).is_err());
     }
 }
