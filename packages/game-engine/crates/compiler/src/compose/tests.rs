@@ -3142,3 +3142,162 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
         unsupported
     );
 }
+
+/// The block account proves every printed symbol against the AST field its
+/// clause owns (CR 107.4, 107.5, 107.14, 614.6): mana costs with hybrid,
+/// Phyrexian and announced `{X}`, `{T}`, a mana ability's output and a
+/// counted "six {G}", `{E}`, quoted abilities, a "where X is" cost
+/// reduction and an "… instead" replacement, on whole frozen cards on both
+/// cuts; R5 neighbours one symbol away reject at the account.
+#[test]
+fn printed_symbols_prove_against_their_clause_fields_on_both_cuts() {
+    let (r5, r6) = (
+        accepted_manifest(R5).unwrap(),
+        accepted_manifest(R6).unwrap(),
+    );
+    let fetid = both_cuts!("42bf259d-4bb9-49c3-b4ec-223dca62f4d6");
+    let castle = both_cuts!("de75e5dd-8a52-406c-b55c-96d686885500");
+    let tune = both_cuts!("4262a726-d1da-4bdc-ab14-73212aa83f9c");
+    let leafkin = both_cuts!("55eb9310-f24b-410b-850b-a7d0d5117946");
+    let lantern = both_cuts!("539f5396-d99a-417d-a84c-dff7930b5900");
+    let dragon = both_cuts!("dc2d67bb-29b3-43d7-8ebf-2100c5287bbf");
+    let wolf_run = both_cuts!("c6911265-54ef-4c16-bcf2-1ffb24b7d426");
+    for (old, new) in [
+        fetid,
+        // Flooded Grove: a second hybrid filter land.
+        both_cuts!("dc974eb4-72b9-4213-887b-8ee684b93420"),
+        castle,
+        tune,
+        // Live Fast: "… and get {E}{E}."
+        both_cuts!("04d02394-e17f-43cd-932f-f58e8cc56629"),
+        leafkin,
+        // River of Tears: "Add {U}. If …, add {B} instead."
+        both_cuts!("8a83d284-75a0-4901-b7d9-c4b7586ee327"),
+        lantern,
+        // Gemhide Sliver: All Slivers have "{T}: Add one mana of any color."
+        both_cuts!("2c09ca09-8e62-4fe3-9b3d-61573dd2ffbc"),
+        dragon,
+        // Insatiable Souleater: {G/P}.
+        both_cuts!("f81c0ddc-cd3c-42c0-a7d9-0057b69a5df1"),
+        wolf_run,
+        // Silklash Spider: {X}{G}{G}.
+        both_cuts!("2d0c73da-ed8c-44fc-abd9-7c344b1f890d"),
+        // Ghalta and The Great Henge: "costs {X} less …, where X is".
+        both_cuts!("b0b6be0c-41cf-4757-9f0e-87227b6ba6b3"),
+        both_cuts!("78427103-9543-41fb-b6d4-72963fe87275"),
+    ] {
+        lower(r5, old).unwrap();
+        lower(r6, new).unwrap();
+    }
+    let rejects = |raw: &str, block: usize, change: fn(&mut serde_json::Value), reason: &str| {
+        let raw = changed(raw, |row| {
+            change(&mut row["faces"][0]["result"]["abilities"][block])
+        });
+        let failure = lower(r5, &raw).unwrap_err();
+        assert_eq!(
+            (failure.path.as_str(), failure.reason.as_str()),
+            ("account", reason)
+        );
+    };
+    let unread = "account:symbols:unread";
+    let unprinted = "account:symbols:unprinted";
+    // A hybrid, Phyrexian or colored cost symbol the text does not print.
+    rejects(
+        fetid.0,
+        1,
+        |a| a["costs"][0]["symbols"] = json!(["W/U"]),
+        unread,
+    );
+    rejects(
+        dragon.0,
+        1,
+        |a| a["costs"][0]["symbols"] = json!(["R"]),
+        unread,
+    );
+    rejects(
+        wolf_run.0,
+        1,
+        |a| a["costs"][0]["symbols"] = json!(["X", "R", "R"]),
+        unread,
+    );
+    // A printed {T} with no tap cost, and an X the text prints once.
+    rejects(
+        wolf_run.0,
+        1,
+        |a| {
+            a["costs"].as_array_mut().unwrap().pop();
+        },
+        unread,
+    );
+    rejects(
+        wolf_run.0,
+        1,
+        |a| a["costs"][0]["symbols"] = json!(["X", "X", "R", "G"]),
+        unprinted,
+    );
+    // A mana ability's output: one option, and the count a word prints.
+    rejects(
+        fetid.0,
+        1,
+        |a| a["effects"][0]["steps"][0]["mana"]["options"][1]["symbols"] = json!(["W", "U"]),
+        unread,
+    );
+    rejects(
+        castle.0,
+        2,
+        |a| a["effects"][0]["steps"][0]["mana"]["symbols"] = json!(["G", "G", "G", "G", "G"]),
+        unread,
+    );
+    // Clause by clause: the same block total with one {G} moved into the cost.
+    rejects(
+        castle.0,
+        2,
+        |a| {
+            a["costs"][0]["symbols"] = json!(["2", "G", "G", "G"]);
+            a["effects"][0]["steps"][0]["mana"]["symbols"] = json!(["G", "G", "G", "G", "G"]);
+        },
+        unprinted,
+    );
+    // Energy: a count the text does not print, and an unfixed count.
+    rejects(
+        tune.0,
+        0,
+        |a| a["effects"][1]["steps"][0]["count"]["value"] = json!(3),
+        unprinted,
+    );
+    rejects(
+        tune.0,
+        0,
+        |a| {
+            a["effects"][1]["steps"][0]["count"] = json!({
+                "amount": "attribute-extremum", "extremum": "maximum", "attribute": "power",
+                "among": {"types": ["creature"], "control": "you"},
+            })
+        },
+        "account:symbols:energy-count",
+    );
+    // The "… instead" sentence prints the replacement, not the original.
+    rejects(
+        leafkin.0,
+        0,
+        |a| a["effects"][0]["steps"][0]["instead"][0]["mana"]["symbols"] = json!(["G"]),
+        unread,
+    );
+    rejects(
+        leafkin.0,
+        0,
+        |a| {
+            let steps = &mut a["effects"][0]["steps"][0];
+            steps["original"]["mana"]["symbols"] = json!(["G", "G"]);
+            steps["instead"][0]["mana"]["symbols"] = json!(["G"]);
+        },
+        unprinted,
+    );
+    // A quoted ability's {T} is read inside the granted ability.
+    rejects(
+        lantern.0,
+        0,
+        |a| a["effect"]["modifiers"][0]["abilities"][0]["ability"]["costs"] = json!([]),
+        unread,
+    );
+}

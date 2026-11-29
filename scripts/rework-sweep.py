@@ -405,7 +405,7 @@ def compare(baseline, candidate):
                 'runtime_bridge_references', 'library_continuation_block_copies', 'closed_group_node_references',
                 'dead_effect_carriers', 'redundant_loss_trace_records', 'compiler_wording_duplication',
                 'compiler_step_table_sites', 'compiler_trigger_dispatch_sites',
-                'compiler_declared_clause_sites',
+                'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
                 'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts', 'closed_mana_restrictions',
                 'binder_fields', 'retired_cut_references'):
         old = before['guardrails'][key]['count']
@@ -531,6 +531,7 @@ def markdown(report):
                               ('Compiler raw step-table sites', metrics['compiler_step_table_sites']['count']),
                               ('Compiler trigger dispatch sites', metrics['compiler_trigger_dispatch_sites']['count']),
                               ('Compiler declaration shortcut sites', metrics['compiler_declared_clause_sites']['count']),
+                              ('Compiler unproved printed-symbol readings', metrics['compiler_unproved_symbol_readings']['count']),
                               ('Closed mana restriction variants', metrics['closed_mana_restrictions']['count']),
                               ('Binder fields', metrics['binder_fields']['count']),
                               ('Retired R4 cut references', metrics['retired_cut_references']['count']),
