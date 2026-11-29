@@ -233,7 +233,6 @@ pub struct AnalyticsSink<'a> {
     pub(crate) facts: [SeatFacts; 4],
     probes: [BTreeMap<u64, ManaProbe>; 4],
     casting: BTreeMap<StackId, (PlayerId, CardId)>,
-    copied_spells: BTreeMap<StackId, CardId>,
     opening_complete: bool,
     turn: u64,
     remaining: usize,
@@ -247,7 +246,6 @@ impl<'a> AnalyticsSink<'a> {
             facts: Default::default(),
             probes: Default::default(),
             casting: Default::default(),
-            copied_spells: Default::default(),
             opening_complete: false,
             turn: first_turn,
             remaining: 4,
@@ -378,19 +376,13 @@ impl EventSink for AnalyticsSink<'_> {
                                         {
                                             DrawKind::Draw
                                         }
-                                        BatchCause::Instruction {
-                                            stack_id, source, ..
-                                        } if matches!(
-                                            batch.group,
-                                            EventGroup::Occurrence { .. }
-                                        ) =>
+                                        BatchCause::Instruction { source, .. }
+                                            if matches!(
+                                                batch.group,
+                                                EventGroup::Occurrence { .. }
+                                            ) =>
                                         {
-                                            let id = self
-                                                .copied_spells
-                                                .get(&stack_id)
-                                                .copied()
-                                                .unwrap_or(source.card);
-                                            match self.cards.get(&id).and_then(|card| {
+                                            match self.cards.get(&source.card).and_then(|card| {
                                                 self.catalog
                                                     .definition_by_oracle_id(&card.oracle_id)
                                             }) {
@@ -425,8 +417,8 @@ impl EventSink for AnalyticsSink<'_> {
                     facts[seat(player)].placement = Some(self.remaining + 1);
                 }
             }
-            EvidenceRecord::Event { event } => match event.as_ref() {
-                Event::SpellCast { stack_id } => {
+            EvidenceRecord::Event { event } => {
+                if let Event::SpellCast { stack_id } = event.as_ref() {
                     let &(player, card) = self
                         .casting
                         .get(stack_id)
@@ -448,18 +440,7 @@ impl EventSink for AnalyticsSink<'_> {
                         }
                     }
                 }
-                Event::SpellCopied { target, copy, .. } => {
-                    if let Some(card) = self
-                        .copied_spells
-                        .get(target)
-                        .copied()
-                        .or_else(|| self.casting.get(target).map(|&(_, card)| card))
-                    {
-                        self.copied_spells.insert(*copy, card);
-                    }
-                }
-                _ => {}
-            },
+            }
         }
         Ok(())
     }

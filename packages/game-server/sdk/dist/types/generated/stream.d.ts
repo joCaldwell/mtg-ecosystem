@@ -1824,30 +1824,9 @@ export type Verb =
       verb: "move_captured_permanent";
     }
   | {
-      event: DelayedEvent;
-      node: Node;
-      verb: "create_delayed_trigger";
-    }
-  | {
-      verb: "copy_stack_object";
-      what: Ref;
-    }
-  | {
-      permission: Permission;
-      player: PlayerExpr;
-      until: Until;
-      verb: "play_permission";
-      what: SetExpr;
-    }
-  | {
       change: FaceChange;
       verb: "change_face";
       what: Ref;
-    }
-  | {
-      designation: Designation;
-      player: PlayerExpr;
-      verb: "set_designation";
     }
   | {
       amount: Amount;
@@ -2084,6 +2063,84 @@ export type PreventionShield =
  */
 export type CapturedPermanentDestination = "exile" | "owners_hand";
 /**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "FaceChange".
+ */
+export type FaceChange = "other_printed_face" | "reveal_front";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Domain".
+ */
+export type Domain =
+  | {
+      over: "players";
+      players: PlayerExpr;
+    }
+  | {
+      over: "objects";
+      set: SetExpr;
+    };
+/**
+ * The instruction performed on the selected subjects.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "SubjectChoiceAction".
+ */
+export type SubjectChoiceAction =
+  | {
+      action: "return_to_owner_hand";
+    }
+  | {
+      action: "copy_token";
+    }
+  | {
+      action: "add_existing_counters";
+      amount: number;
+    };
+/**
+ * A public domain for a resolution choice.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ChoiceSubjects".
+ */
+export type ChoiceSubjects =
+  | {
+      domain: "objects";
+      set: SetExpr;
+    }
+  | {
+      domain: "counter_holders";
+    };
+/**
+ * CR 118: what a player may pay during resolution.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "Payment".
+ */
+export type Payment =
+  | {
+      amount: Amount;
+      cost: "generic";
+    }
+  | {
+      amount: Amount;
+      cost: "life";
+    }
+  | {
+      cost: "mana";
+      mana: ManaCost;
+    }
+  | {
+      cost: "sacrifice";
+      count: number;
+      filter: Pred;
+    }
+  | {
+      cost: "discard";
+      count: number;
+      filter: Pred;
+    };
+/**
  * CR 603.7: when a delayed triggered ability triggers.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -2293,98 +2350,6 @@ export type TargetingKind = "spell" | "ability" | "spell_or_ability";
  */
 export type BeginningStep =
   "precombat_main" | "upkeep" | "draw" | "end" | "beginning_of_combat" | "end_of_combat" | "postcombat_main";
-/**
- * What a play permission allows (CR 601.3, 305.1).
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "Permission".
- */
-export type Permission = "play" | "cast" | "cast_without_paying_mana_cost";
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "FaceChange".
- */
-export type FaceChange = "other_printed_face" | "reveal_front";
-/**
- * A designation a player or object carries (CR 700.6, 725, 726).
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "Designation".
- */
-export type Designation = "monarch" | "initiative" | "city_blessing" | "monstrous" | "renowned";
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "Domain".
- */
-export type Domain =
-  | {
-      over: "players";
-      players: PlayerExpr;
-    }
-  | {
-      over: "objects";
-      set: SetExpr;
-    };
-/**
- * The instruction performed on the selected subjects.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "SubjectChoiceAction".
- */
-export type SubjectChoiceAction =
-  | {
-      action: "return_to_owner_hand";
-    }
-  | {
-      action: "copy_token";
-    }
-  | {
-      action: "add_existing_counters";
-      amount: number;
-    };
-/**
- * A public domain for a resolution choice.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "ChoiceSubjects".
- */
-export type ChoiceSubjects =
-  | {
-      domain: "objects";
-      set: SetExpr;
-    }
-  | {
-      domain: "counter_holders";
-    };
-/**
- * CR 118: what a player may pay during resolution.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "Payment".
- */
-export type Payment =
-  | {
-      amount: Amount;
-      cost: "generic";
-    }
-  | {
-      amount: Amount;
-      cost: "life";
-    }
-  | {
-      cost: "mana";
-      mana: ManaCost;
-    }
-  | {
-      cost: "sacrifice";
-      count: number;
-      filter: Pred;
-    }
-  | {
-      cost: "discard";
-      count: number;
-      filter: Pred;
-    };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "FunctioningZone".
@@ -3054,20 +3019,6 @@ export interface ResolvedPrevention {
   to?: Ref | null;
 }
 /**
- * CR 603.2: "your/their Nth [filtered] spell/card each turn", or with
- * `any_player` "the Nth [filtered] spell of a turn": the event triggers only
- * when it is the `nth` matching event of the current turn, counted from the
- * turn's start whether or not the source was on the battlefield then.
- * Events of the event's player count, or of every player with `any_player`.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "TurnOrdinal".
- */
-export interface TurnOrdinal {
-  any_player?: boolean;
-  nth: number;
-}
-/**
  * A bounded selection from a privately inspected library prefix (CR 608.2d,
  * 701.20e). The complement goes to the bottom of that library (CR 401.4).
  *
@@ -3080,6 +3031,20 @@ export interface LookSelection {
   optional: boolean;
   random_bottom: boolean;
   reveal: boolean;
+}
+/**
+ * CR 603.2: "your/their Nth [filtered] spell/card each turn", or with
+ * `any_player` "the Nth [filtered] spell of a turn": the event triggers only
+ * when it is the `nth` matching event of the current turn, counted from the
+ * turn's start whether or not the source was on the battlefield then.
+ * Events of the event's player count, or of every player with `any_player`.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "TurnOrdinal".
+ */
+export interface TurnOrdinal {
+  any_player?: boolean;
+  nth: number;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
