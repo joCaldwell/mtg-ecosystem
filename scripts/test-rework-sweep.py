@@ -246,6 +246,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_account_resolution_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
+                                            'compiler_step_mirror_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
                                             'split_destruction_route', 'compiler_source_action_sites', 'compiler_source_search_sites',
                                             'dead_status_proposal_sites', 'split_token_creation_route', 'split_tap_status_route',
@@ -681,6 +682,25 @@ class SweepTests(unittest.TestCase):
         triggers.write_text('fn c(w: &ast::ObjectFilter) {}\n')
         (src / 'operands.rs').write_text('fn d(w: &ast::ObjectRef) {}\n')
         self.assertEqual(guardrails(self.out)['compiler_trigger_mirror_sites'], {'count': 0, 'sites': []})
+
+    def test_step_mirror_guardrail_counts_narrow_mirror_types_and_duration_reencodings(self):
+        self.write_guardrail_sources(self.out)
+        src = self.out / 'compiler/src'
+        (src / 'rules/verbs').mkdir(parents=True, exist_ok=True)
+        (src / 'ingest').mkdir(parents=True, exist_ok=True)
+        verbs = src / 'rules/verbs/mod.rs'
+        verbs.write_text('fn narrow<T>() {}\nfn t() -> SourceDuration { narrow(d) }\n'
+                         '#[cfg(test)]\nmod tests { fn f(c: &SourceCounter) {} }\n')
+        (src / 'ingest/mirror.rs').write_text('enum SourceMana {} fn narrow() {}\n')
+        (src / 'operands.rs').write_text('fn d(c: &CounterTarget) { typed::<ast::Duration>(c) }\nfn narrowed() {}\n')
+        self.assertEqual(guardrails(self.out)['compiler_step_mirror_sites'], {
+            'count': 5,
+            'sites': ['compiler/src/operands.rs:1'] * 2 + ['compiler/src/rules/verbs/mod.rs:1']
+                     + ['compiler/src/rules/verbs/mod.rs:2'] * 2,
+        })
+        verbs.write_text('fn t(d: &ast::Duration) {}\n')
+        (src / 'operands.rs').write_text('fn d(c: &ast::ObjectRef) {}\n')
+        self.assertEqual(guardrails(self.out)['compiler_step_mirror_sites'], {'count': 0, 'sites': []})
 
     def test_raw_reveal_prefix_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
         self.write_guardrail_sources(self.out)
