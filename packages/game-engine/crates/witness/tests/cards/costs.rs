@@ -26,6 +26,7 @@ mod alternative_costs;
 mod announced_activations;
 mod chosen_objects;
 mod monocolored_hybrid;
+mod typed_restrictions;
 mod vehicles;
 
 const BLAZE: &str = record!("0596920f-9946-42f4-a03b-24aab67f9f1b");
