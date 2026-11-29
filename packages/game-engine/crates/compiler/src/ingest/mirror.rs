@@ -145,28 +145,6 @@ impl<'de> Deserialize<'de> for SourceKeyword {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[serde(tag = "condition", rename_all = "kebab-case")]
-pub(crate) enum SourceCondition {
-    WasCast {
-        what: serde_json::Value,
-        by: PlayerSelector,
-    },
-    Control {
-        who: SourceControlPlayer,
-        what: TriggerObject,
-    },
-    CardsInHand {
-        who: PlayerSelector,
-        comparison: SourceComparison,
-    },
-    Status {
-        what: TriggerObject,
-        status: TapStatus,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct SourceComparison {
     pub(crate) op: String,
     pub(crate) value: Count,
@@ -778,12 +756,6 @@ pub(crate) struct SourceDuration {
 
 // Unlike diagnostic binding.references, these are executable typed operands.
 // No selector, qualifier, sentence binding or duration may be discarded.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SourceControlPlayer {
-    pub(crate) player: String,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "mana", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum SourceMana {
