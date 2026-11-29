@@ -3486,3 +3486,138 @@ fn printed_symbols_prove_against_their_clause_fields_on_both_cuts() {
         unread,
     );
 }
+
+const GLINT_NEST_CRANE: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/1983478a-cedb-4053-adab-ac5f1a163296.json");
+const STOCK_UP: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/2251e34e-4ce8-4452-9dc6-d8cce8583996.json");
+
+/// The block's private look, as the single instruction it lowers to.
+fn looked_selection(definition: &Definition) -> (Quantity, kir::LookSelection) {
+    let mut found = vec![];
+    for program in definition
+        .spell_programs()
+        .chain(definition.triggered.iter().map(|trigger| &trigger.program))
+    {
+        for Instruction::Kernel { node, .. } in &program.instructions {
+            kir::visit_verbs(node, &mut |verb| {
+                if let Verb::LookChooseHand {
+                    amount: kir::Amount::Fixed { value },
+                    selection,
+                    ..
+                } = verb
+                {
+                    found.push((value.clone(), selection.clone()));
+                }
+            });
+        }
+    }
+    let [only] = found.as_slice() else {
+        panic!("{} lowers {} private looks", definition.name, found.len());
+    };
+    only.clone()
+}
+
+/// CR 401.2, 608.2d, 701.20e: both private-look rows lower from typed steps
+/// in the shared step lowering, and the optional group stays the selection's
+/// lower bound instead of a control wrap.
+#[test]
+fn private_looks_lower_from_typed_steps_and_reject_their_neighbours() {
+    for (raw, amount, maximum, optional) in
+        [(GLINT_NEST_CRANE, 4, 1, true), (STOCK_UP, 5, 2, false)]
+    {
+        let CompileResult::Lowered { definition } = compile(R5, raw) else {
+            panic!("private look must lower: {:?}", compile(R5, raw));
+        };
+        let (looked, selection) = looked_selection(&definition);
+        assert_eq!(
+            (looked, selection.maximum),
+            (Quantity::from(amount), maximum)
+        );
+        assert_eq!((selection.optional, selection.reveal), (optional, optional));
+        assert!(!selection.random_bottom);
+    }
+    fn effects(row: &mut serde_json::Value) -> &mut Vec<serde_json::Value> {
+        row["faces"][0]["result"]["abilities"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|a| a["effects"][0]["steps"][0]["effect"] == "look-at")
+            .unwrap()["effects"]
+            .as_array_mut()
+            .unwrap()
+    }
+    // Each neighbour rejects whole (often first at the printed account), and
+    // the typed row itself rejects it at the named boundary.
+    let rejects = |raw: &str, change: &dyn Fn(&mut Vec<serde_json::Value>), detail: &str| {
+        let result = compile(R5, &changed(raw, |row| change(effects(row))));
+        assert!(
+            matches!(&result, CompileResult::Unsupported { .. }),
+            "{detail}: {result:?}"
+        );
+        let mut row: serde_json::Value = serde_json::from_str(raw).unwrap();
+        change(effects(&mut row));
+        let sentences: Vec<Sentence> = effects(&mut row)
+            .iter()
+            .map(|s| decode_sentence(s).unwrap())
+            .collect();
+        let reason = match crate::rules::look::optional_block(&sentences) {
+            Some(lowered) => lowered.unwrap_err().reason,
+            None => {
+                crate::rules::look::mandatory_pair(&sentences[0], &sentences[1], Context::Spell)
+                    .unwrap_err()
+                    .reason
+            }
+        };
+        assert_eq!(reason, format!("verb:look-at:{detail}"));
+    };
+    // A fourth sentence is outside the whole-block row.
+    rejects(
+        GLINT_NEST_CRANE,
+        &|e| e.push(e[2].clone()),
+        "selection_sequence",
+    );
+    // Another chooser for the optional group.
+    rejects(
+        GLINT_NEST_CRANE,
+        &|e| e[1]["steps"][0]["who"] = json!({"player": "target-player"}),
+        "selection_group",
+    );
+    // "Them" names more than the one revealed card.
+    rejects(
+        GLINT_NEST_CRANE,
+        &|e| e[1]["steps"][0]["steps"][1]["what"] = json!({"ref": "them"}),
+        "selected_object",
+    );
+    // An optional selection needs a printed bottom order.
+    rejects(
+        GLINT_NEST_CRANE,
+        &|e| {
+            e[2]["steps"][0].as_object_mut().unwrap().remove("order");
+        },
+        "remainder",
+    );
+    // A random pool member is not the chooser's selection.
+    rejects(
+        STOCK_UP,
+        &|e| e[1]["steps"][0]["steps"][0]["what"]["random"] = json!(true),
+        "selection_pool",
+    );
+    // Three unordered cards on the bottom need their order.
+    rejects(
+        STOCK_UP,
+        &|e| {
+            e[1]["steps"][0]["steps"][1]
+                .as_object_mut()
+                .unwrap()
+                .remove("order");
+        },
+        "remainder",
+    );
+    // Someone else's library is not the controller's private prefix.
+    rejects(
+        STOCK_UP,
+        &|e| e[0]["steps"][0]["what"]["of"]["owner"] = json!("their"),
+        "look_prefix",
+    );
+}

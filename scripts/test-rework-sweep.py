@@ -242,7 +242,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_wording_duplication',
                                             'compiler_step_table_sites', 'compiler_trigger_dispatch_sites',
                                             'compiler_declared_clause_sites', 'compiler_unproved_symbol_readings',
-                                            'compiler_raw_resolution_readers',
+                                            'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
                                             'split_destruction_route',
                                             'dead_status_proposal_sites',
@@ -529,6 +529,31 @@ class SweepTests(unittest.TestCase):
         report = guardrails(self.out)
         self.assertEqual(report['compiler_raw_resolution_readers'], {'count': 0, 'sites': []})
         self.assertEqual(report['closed_delayed_event_variants'], {'count': 0, 'names': []})
+
+    def test_raw_library_look_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
+        self.write_guardrail_sources(self.out)
+        compose = self.out / 'compiler/src/compose'
+        verbs = self.out / 'compiler/src/rules/verbs'
+        ingest = self.out / 'compiler/src/ingest'
+        for directory in (compose, verbs, ingest):
+            directory.mkdir(parents=True, exist_ok=True)
+        composer = compose.with_suffix('.rs')
+        library = verbs / 'library.rs'
+        composer.write_text('mod private_look;\nfn route() { private_look::lower(); }\n'
+                            '// private_look::lower()\n')
+        (compose / 'old.rs').write_text('fn candidate(e: &[Value]) -> bool { e[0] == "look-at" }\n'
+                                        'fn other(e: &Value) -> bool { e == "draw" }\n')
+        library.write_text('fn pair(s: &[ast::Effect]) { if let [ast::Effect::LookAt(l)] = s {\n'
+                           '    archived(&l.who); } }\nfn search() { archived(&x); }\n')
+        (compose / 'block_account.rs').write_text('fn account(v: &Value) { "look-at"; }\n')
+        (ingest / 'mirror.rs').write_text('fn mirror(v: &Value) { "look-at"; private_look(); }\n')
+        found = guardrails(self.out)['compiler_raw_library_look_sites']
+        self.assertEqual(found['sites'], ['compiler/src/compose.rs:1', 'compiler/src/compose.rs:2',
+                                          'compiler/src/compose/old.rs:1', 'compiler/src/rules/verbs/library.rs:2'])
+        composer.write_text('fn route() { look::optional(); }\n')
+        (compose / 'old.rs').unlink()
+        library.write_text('fn pair(s: &[ast::Effect]) { if let [ast::Effect::LookAt(l)] = s { own(&l.who); } }\n')
+        self.assertEqual(guardrails(self.out)['compiler_raw_library_look_sites'], {'count': 0, 'sites': []})
 
     def test_closed_object_sets_count_variants_and_reader_paths(self):
         self.write_guardrail_sources(self.out)
