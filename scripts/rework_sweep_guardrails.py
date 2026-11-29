@@ -248,6 +248,14 @@ def library_continuation_block_copies(sources):
     return {'count': len(names), 'names': sorted(names)}
 
 
+def retired_carriers(sources, file, declaration, owner, retired):
+    code = sources.get(file, '')
+    start = code.find(declaration)
+    names = [] if start < 0 else sorted(
+        f'{owner}::{name}' for name, _, _ in variants(body(code, start)) if name in retired)
+    return {'count': len(names), 'names': names}
+
+
 def guardrails(crates):
     crates = Path(crates)
     sources = {}
@@ -356,6 +364,11 @@ def guardrails(crates):
 
     names = {group: sorted(variant for variant in members if mechanic_pattern.search(words(variant.rsplit('::', 1)[-1])))
              for group, members in groups.items()}
+    dead_effects = {'ProtectControllerUntilNextTurn', 'RemoveIndestructibleSet', 'ExileDamaged'}
+    effect_carriers = retired_carriers(sources, 'core/src/engine/effects.rs',
+                                      'enum ResolvedEffectKind', 'ResolvedEffectKind', dead_effects)
+    visible_carriers = retired_carriers(sources, 'view/src/effects.rs',
+                                       'visible_effects! {', 'VisibleEffect', dead_effects)
     return {
         'source_sha256': fingerprint.hexdigest(),
         'kernel_cells': {'count': len(cells), 'names': cells, 'declared_total': len(declared_cells),
@@ -366,6 +379,12 @@ def guardrails(crates):
         },
         'runtime_bridge_references': runtime_bridge_sites(crates, sources),
         'library_continuation_block_copies': library_continuation_block_copies(sources),
+        'dead_effect_carriers': {
+            'count': effect_carriers['count'] + visible_carriers['count'],
+            'names': effect_carriers['names'] + visible_carriers['names'],
+        },
+        'redundant_loss_trace_records': retired_carriers(
+            sources, 'core/src/engine/api/event_vocabulary.rs', 'enum Event {', 'Event', {'PlayersLost'}),
         'sampled_world_shortcuts': sampled_world_shortcuts(sources),
         'closed_mana_restrictions': {'count': len(mana_restrictions), 'names': sorted(mana_restrictions)},
         'closed_group_node_references': closed_group_sites(sources),

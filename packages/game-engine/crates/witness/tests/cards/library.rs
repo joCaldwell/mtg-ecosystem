@@ -744,7 +744,43 @@ fn opt_scries_one_then_draws() {
             vec![CardId(3), CardId(4)]
         };
         assert_eq!(library(&g, 0), expected);
+        assert!(
+            g.trace()
+                .batches()
+                .all(|batch| batch.player_losses().next().is_none())
+        );
     }
+}
+
+/// Opt skips an empty scry. The failed draw is committed as a state-based
+/// loss after resolution (CR 704.4, 704.5b).
+#[test]
+fn opt_with_an_empty_library_commits_one_failed_draw_loss() {
+    let prepared = board(&[OPT])
+        .seats(3)
+        .permanent_or_hand("Opt", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .library_card("Forest", 1)
+        .library_card("Forest", 2)
+        .prepare();
+    let mut game = Game::with_trace(prepared, TraceMode::Detailed);
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1]);
+    settle(&mut game);
+
+    let mut waves = game
+        .trace()
+        .batches()
+        .filter(|batch| batch.player_losses().next().is_some());
+    let batch = waves.next().unwrap();
+    assert!(waves.next().is_none());
+    assert_eq!(batch.cause, BatchCause::StateBased);
+    assert!(
+        batch
+            .player_losses()
+            .eq([(PlayerId(0), PlayerLossReason::FailedDraw)])
+    );
+    assert_eq!(game.live_players(), [PlayerId(1), PlayerId(2)]);
 }
 
 /// Preordain: "Scry 2, then draw a card." Each partition asks only for the

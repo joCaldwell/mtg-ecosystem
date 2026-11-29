@@ -355,6 +355,39 @@ fn verb_operands_each_player_draws_in_apnap_order() {
     assert_eq!(drawn, [0, 0, 1, 1, 2, 2, 3, 3]);
 }
 
+/// Vision Skeins empties two libraries and overruns two already empty ones.
+/// The two failed draws produce one simultaneous state-based loss wave
+/// after the spell has resolved (CR 704.3, 704.4, 704.5b).
+#[test]
+fn vision_skeins_commits_simultaneous_failed_draw_losses() {
+    let prepared = board(&[record!("6d42dff5-97ec-4768-b112-84a3584d0b87")])
+        .permanent_or_hand("Vision Skeins", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .library_card("Forest", 0)
+        .library_card("Forest", 0)
+        .library_card("Forest", 1)
+        .library_card("Forest", 1)
+        .prepare();
+    let mut game = Game::with_trace(prepared, TraceMode::Detailed);
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1, 2]);
+    resolve(&mut game);
+
+    let mut waves = game
+        .trace()
+        .batches()
+        .filter(|batch| batch.player_losses().next().is_some());
+    let batch = waves.next().unwrap();
+    assert!(waves.next().is_none());
+    assert_eq!(batch.cause, BatchCause::StateBased);
+    assert!(batch.player_losses().eq([
+        (PlayerId(2), PlayerLossReason::FailedDraw),
+        (PlayerId(3), PlayerLossReason::FailedDraw),
+    ]));
+    assert_eq!(game.live_players(), [PlayerId(0), PlayerId(1)]);
+}
+
 #[test]
 fn verb_operands_swords_treats_negative_power_as_zero() {
     let ox = FixtureCatalog::Match

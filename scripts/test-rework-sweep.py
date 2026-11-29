@@ -241,6 +241,7 @@ class SweepTests(unittest.TestCase):
             **{key: {'count': 1} for key in ('kernel_cells', 'undeclared_or_decomposable_builtins',
                                             'mirrored_shape_guards', 'routing_ladder_pairs',
                                             'runtime_bridge_references', 'library_continuation_block_copies',
+                                            'dead_effect_carriers', 'redundant_loss_trace_records',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions',
@@ -399,6 +400,24 @@ class SweepTests(unittest.TestCase):
         })
         sample.write_text('struct SearchSample { player: PlayerId }\n')
         self.assertEqual(guardrails(self.out)['library_continuation_block_copies']['count'], 2)
+
+    def test_dead_carrier_guardrails_cover_native_and_visible_declarations(self):
+        self.write_guardrail_sources(self.out)
+        engine = self.out / 'core/src/engine'
+        (engine / 'effects.rs').write_text(
+            'enum ResolvedEffectKind { ExileDamaged { targets: Vec<ObjectId> }, PumpSet }\n')
+        (self.out / 'view/src/effects.rs').write_text(
+            'visible_effects! { ExileDamaged(handle) { origin: Origin }, PumpSet(handle) {} }\n')
+        events = engine / 'api/event_vocabulary.rs'
+        events.parent.mkdir()
+        events.write_text('enum Event { PlayersLost { losses: Vec<PlayerId> }, PlayerDeparted }\n')
+        report = guardrails(self.out)
+        self.assertEqual(report['dead_effect_carriers'], {
+            'count': 2, 'names': ['ResolvedEffectKind::ExileDamaged', 'VisibleEffect::ExileDamaged'],
+        })
+        self.assertEqual(report['redundant_loss_trace_records'], {
+            'count': 1, 'names': ['Event::PlayersLost'],
+        })
 
     def test_closed_group_reference_guardrail_counts_source_lines(self):
         self.write_guardrail_sources(self.out)

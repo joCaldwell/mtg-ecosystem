@@ -62,7 +62,7 @@ Stage 0 fixes the comparisons. Stage 1 and the event sequence E1 → E2 → E3 c
 
 **Runtime retirement.** Removed all four rejected builtin IDs under the approved game SDK compatibility cut, the fabricated profile config for dynamic matches, and the env's carryover of rejected actions from a finished episode.
 
-**Runtime trace retirement.** Committed batches are the only native occurrence evidence, and Detailed and Stream share the record format. The sweep counts references to the remaining runtime bridges.
+**Runtime trace retirement.** Committed batches are the only native occurrence evidence, and Detailed and Stream share the record format. The sweep counts references to the remaining runtime bridges. Loss waves use committed batches in the engine, replay and analytics. Josh approved the redundant `PlayersLost` trace record cut on 2026-11-28, and three unproduced effect tags and their view mirrors were removed under the dead-vocabulary rule.
 
 **Runtime bridge retirement.** Actual movement members and event bindings own trigger evidence, sampling resumes from its captured pool, and every scenario supplies its opening library order. Nested native verbs evaluate at the original checked step and suspend with a link to that step.
 

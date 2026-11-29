@@ -398,6 +398,13 @@ pub struct CommittedBatch {
     pub occurrences: Vec<OccurrenceResult>,
 }
 impl CommittedBatch {
+    /// The players and reasons in one simultaneous loss wave (CR 704.3, 704.5).
+    pub fn player_losses(&self) -> impl Iterator<Item = (PlayerId, PlayerLossReason)> + Clone + '_ {
+        self.occurrences
+            .iter()
+            .filter_map(|row| Some((row.actual.player?, row.actual.loss?)))
+    }
+
     pub fn result(&self, path: &[u32]) -> Option<&EventFacts> {
         self.occurrences
             .iter()
@@ -1183,13 +1190,13 @@ impl RulesTxn {
                         stack.insert(effect.origin.stack_id);
                     }
                     match &effect.kind {
-                        ResolvedEffectKind::RemoveIndestructibleSet { targets, .. }
-                        | ResolvedEffectKind::PumpSet { targets, .. }
+                        ResolvedEffectKind::PumpSet { targets, .. }
                         | ResolvedEffectKind::GrantKeywordsSet { targets, .. }
                         | ResolvedEffectKind::GainControl { targets, .. }
                         | ResolvedEffectKind::SetCharacteristics { targets, .. }
-                        | ResolvedEffectKind::PumpAnnouncedX { targets, .. }
-                        | ResolvedEffectKind::ExileDamaged { targets } => objects.extend(targets),
+                        | ResolvedEffectKind::PumpAnnouncedX { targets, .. } => {
+                            objects.extend(targets)
+                        }
                         ResolvedEffectKind::RegenerationShield { target }
                         | ResolvedEffectKind::GrantKeywords { target, .. }
                         | ResolvedEffectKind::ModifyPowerToughness { target, .. }
@@ -3388,7 +3395,6 @@ impl RulesTxn {
                 let previous_owner = std::mem::replace(&mut self.rules_mut().turn_owner, *owner);
                 self.rules_mut().active = self.is_live(*owner).then_some(*owner);
                 if next.number != previous.number {
-                    self.expire_player_protection(*owner);
                     self.expire_characteristics_at_turn_start(previous_owner, *owner);
                     self.rules_mut().players[owner.0 as usize].life_frozen_until_next_turn = false;
                     self.rules_mut().mana_ability_uses.clear();

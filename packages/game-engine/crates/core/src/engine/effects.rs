@@ -76,28 +76,20 @@ pub struct ResolvedEffect {
     pub kind: ResolvedEffectKind,
 }
 impl ResolvedEffect {
-    fn lasts_until_controller_turn(&self) -> bool {
+    fn extends_beyond_creation_turn(&self) -> bool {
         matches!(
             self.kind,
-            ResolvedEffectKind::ProtectControllerUntilNextTurn
+            ResolvedEffectKind::SetCharacteristics {
+                until: Until::ControllerNextTurn | Until::SourceLeaves,
+                ..
+            }
+        ) || matches!(
+            self.kind,
+            ResolvedEffectKind::GainControl {
+                until: Until::Indefinite | Until::SourceLeaves,
+                ..
+            }
         )
-    }
-    fn extends_beyond_creation_turn(&self) -> bool {
-        self.lasts_until_controller_turn()
-            || matches!(
-                self.kind,
-                ResolvedEffectKind::SetCharacteristics {
-                    until: Until::ControllerNextTurn | Until::SourceLeaves,
-                    ..
-                }
-            )
-            || matches!(
-                self.kind,
-                ResolvedEffectKind::GainControl {
-                    until: Until::Indefinite | Until::SourceLeaves,
-                    ..
-                }
-            )
     }
 
     fn survives_cleanup(&self) -> bool {
@@ -121,10 +113,6 @@ pub enum ResolvedEffectKind {
     RegenerationShield {
         target: ObjectId,
     },
-    ProtectControllerUntilNextTurn,
-    RemoveIndestructibleSet {
-        targets: Vec<ObjectId>,
-    },
     GrantKeywordsSet {
         targets: Vec<ObjectId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -135,9 +123,6 @@ pub enum ResolvedEffectKind {
         targets: Vec<ObjectId>,
         power: Quantity,
         toughness: Quantity,
-    },
-    ExileDamaged {
-        targets: Vec<ObjectId>,
     },
     GrantKeywords {
         target: ObjectId,
@@ -1517,13 +1502,11 @@ impl RulesTxn {
             StackKind::Spell => self.entry(frame.stack_id)?.effect_source_handles.clone(),
         };
         let target_handles = match &kind {
-            ResolvedEffectKind::RemoveIndestructibleSet { targets, .. }
-            | ResolvedEffectKind::PumpSet { targets, .. }
+            ResolvedEffectKind::PumpSet { targets, .. }
             | ResolvedEffectKind::GrantKeywordsSet { targets, .. }
             | ResolvedEffectKind::GainControl { targets, .. }
             | ResolvedEffectKind::SetCharacteristics { targets, .. }
-            | ResolvedEffectKind::PumpAnnouncedX { targets, .. }
-            | ResolvedEffectKind::ExileDamaged { targets } => {
+            | ResolvedEffectKind::PumpAnnouncedX { targets, .. } => {
                 let capacity = self.event_group_limit();
                 if targets.len() > capacity {
                     return Err(self.capacity_error(RuleFault::EventGroupCapacityExceeded {
@@ -1723,21 +1706,6 @@ impl RulesTxn {
         }
         Ok(appearance)
     }
-    pub(crate) fn player_protected(&self, player: PlayerId) -> bool {
-        self.state
-            .rules
-            .effects
-            .iter()
-            .any(|e| e.lasts_until_controller_turn() && e.origin.controller == player)
-    }
-    pub(crate) fn targetable_player(&self, player: PlayerId) -> bool {
-        self.is_live(player) && !self.player_protected(player)
-    }
-    pub(super) fn expire_player_protection(&mut self, player: PlayerId) {
-        self.rules_mut()
-            .effects
-            .retain(|e| !e.lasts_until_controller_turn() || e.origin.controller != player);
-    }
     // CR 800.4m: if the controller left, the effect ends at the boundary
     // where their seat would have taken a turn.
     // Seat distance assumes turns pass only in seat order (`next_turn_state`
@@ -1862,14 +1830,6 @@ impl RulesTxn {
                     .find(|e| e.id == *id)
                     .ok_or("missing resolved effect")?;
                 match &effect.kind {
-                    ResolvedEffectKind::ProtectControllerUntilNextTurn
-                        if d.recipient
-                            == (DamageRecipient::Player {
-                                player: effect.origin.controller,
-                            }) =>
-                    {
-                        (Quantity::zero(), d.amount.clone())
-                    }
                     ResolvedEffectKind::GrantKeywordsSet {
                         targets, keywords, ..
                     } if Self::grant_prevents_damage(targets, keywords, d) => {
@@ -2172,13 +2132,11 @@ impl RulesTxn {
                     }
                 };
                 let valid_target_handles = match &effect.kind {
-                    ResolvedEffectKind::RemoveIndestructibleSet { targets, .. }
-                    | ResolvedEffectKind::PumpSet { targets, .. }
+                    ResolvedEffectKind::PumpSet { targets, .. }
                     | ResolvedEffectKind::GrantKeywordsSet { targets, .. }
                     | ResolvedEffectKind::GainControl { targets, .. }
                     | ResolvedEffectKind::SetCharacteristics { targets, .. }
-                    | ResolvedEffectKind::PumpAnnouncedX { targets, .. }
-                    | ResolvedEffectKind::ExileDamaged { targets } => {
+                    | ResolvedEffectKind::PumpAnnouncedX { targets, .. } => {
                         targets.len() <= self.event_group_limit()
                             && effect.target_handles.len() == targets.len() * 4
                             && targets.iter().enumerate().all(|(i, o)| {
@@ -3109,14 +3067,6 @@ impl RulesTxn {
                 }
             }
 
-            ResolvedEffectKind::RemoveIndestructibleSet { targets, .. } => {
-                VisibleEffect::RemoveIndestructibleSet {
-                    handle,
-                    origin,
-                    targets: set_views(targets)?,
-                    expires_in_cleanup_of_turn: e.expires_in_cleanup_of_turn,
-                }
-            }
             ResolvedEffectKind::PumpSet {
                 targets,
                 power,
@@ -3140,12 +3090,6 @@ impl RulesTxn {
                 targets: set_views(targets)?,
                 modifier: modifier.clone(),
                 keywords: keywords.clone(),
-                expires_in_cleanup_of_turn: e.expires_in_cleanup_of_turn,
-            },
-            ResolvedEffectKind::ExileDamaged { targets } => VisibleEffect::ExileDamaged {
-                handle,
-                origin,
-                targets: set_views(targets)?,
                 expires_in_cleanup_of_turn: e.expires_in_cleanup_of_turn,
             },
             ResolvedEffectKind::GrantKeywords {
@@ -3173,9 +3117,6 @@ impl RulesTxn {
                 toughness: toughness.clone(),
                 expires_in_cleanup_of_turn: e.expires_in_cleanup_of_turn,
             },
-            ResolvedEffectKind::ProtectControllerUntilNextTurn => {
-                VisibleEffect::ProtectControllerUntilNextTurn { handle, origin }
-            }
             ResolvedEffectKind::PreventDamage {
                 kind,
                 to,
@@ -3273,9 +3214,6 @@ impl RulesTxn {
             {
                 ResolvedEffectKind::GrantKeywordsSet { .. } => {
                     DamageEffectKind::ProtectionFromEachColor
-                }
-                ResolvedEffectKind::ProtectControllerUntilNextTurn => {
-                    DamageEffectKind::ProtectionFromEverything
                 }
                 ResolvedEffectKind::PreventDamage { .. } => DamageEffectKind::PreventDamage,
 
@@ -3972,14 +3910,6 @@ impl RulesTxn {
                         ResolvedEffectKind::GrantKeywordsSet {
                             targets, keywords, ..
                         } if Self::grant_prevents_damage(targets, keywords, d) => {
-                            (Quantity::zero(), a.before.clone())
-                        }
-                        ResolvedEffectKind::ProtectControllerUntilNextTurn
-                            if d.recipient
-                                == (DamageRecipient::Player {
-                                    player: e.origin.controller,
-                                }) =>
-                        {
                             (Quantity::zero(), a.before.clone())
                         }
                         ResolvedEffectKind::PreventDamage { remaining, .. } => {

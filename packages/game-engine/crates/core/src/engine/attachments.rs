@@ -206,7 +206,6 @@ impl RulesTxn {
             Remove(&'a [KeywordAbility]),
             RemoveAll,
         }
-        const INDESTRUCTIBLE: &[KeywordAbility] = &[KeywordAbility::Indestructible];
         // (timestamp, static before resolved, then a static removal before
         // a static grant and resolved effects in creation order).
         let mut rows: Vec<((u64, u8, u64), Row<'_>)> = vec![];
@@ -267,11 +266,6 @@ impl RulesTxn {
         for effect in &self.state.rules.effects {
             let order = (effect.timestamp, 1, 0);
             match &effect.kind {
-                ResolvedEffectKind::RemoveIndestructibleSet { targets }
-                    if targets.contains(&object) =>
-                {
-                    rows.push((order, Row::Remove(INDESTRUCTIBLE)));
-                }
                 ResolvedEffectKind::GrantKeywords {
                     target, keywords, ..
                 } if *target == object && battlefield_creature => {

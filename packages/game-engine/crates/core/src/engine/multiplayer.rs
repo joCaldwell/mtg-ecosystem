@@ -313,7 +313,6 @@ impl RulesTxn {
         last: PlayerLastKnown,
     ) -> Result<Vec<ObjectId>, String> {
         self.rules_mut().players[player.0 as usize].last_known = Some(last);
-        self.expire_player_protection(player);
         self.rules_mut().players[player.0 as usize].life_frozen_until_next_turn = false;
         self.rules_mut().players[player.0 as usize].status = PlayerStatus::Left;
         self.record_event(Event::PlayerDeparted { player })?;
@@ -624,26 +623,13 @@ impl RulesTxn {
         &mut self,
         batch: &CommittedBatch,
     ) -> Result<bool, String> {
-        let losses: Vec<_> = batch
-            .occurrences
-            .iter()
-            .filter_map(|occurrence| match &occurrence.actual {
-                EventFacts {
-                    player: Some(player),
-                    loss: Some(reason),
-                    ..
-                } => Some((*player, *reason)),
-                _ => None,
-            })
-            .collect();
-        let players: Vec<_> = losses.iter().map(|(player, _)| *player).collect();
+        let players: Vec<_> = batch.player_losses().map(|(player, _)| player).collect();
         if players != self.state.rules.losing_players {
             return Err("committed losses disagree with pending departures".into());
         }
         if players.is_empty() {
             return Ok(false);
         }
-        self.record_event(Event::PlayersLost { losses })?;
         self.apply_simultaneous_losses(&players)?;
         self.finish_if_ended()
     }
