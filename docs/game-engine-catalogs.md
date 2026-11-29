@@ -10,15 +10,14 @@ Default consumers use Archive R5. The full archives stay outside Git;
 `tests/fixtures/phase1-r5/` holds only the extracted records a manifest, witness
 or compiler test uses. `accepted-archives.json` pins the whole file, header,
 parser and corpus, and each `provenance.json` row pins its exact card line.
-R4 (same corpus, older parser) stays registered without record pins so its
-bulk IR can be rebuilt for comparison. Exact registered headers choose the
-reader: R4/R5 use schema 4 and check the header's parser revision; R6 and R7
+R4 is retired and unregistered; no reader accepts it. Exact registered headers
+choose the reader: R5 uses schema 4 and checks the header's parser revision; R6 and R7
 use schema 5, records only parser source identity in the header, and takes its
 parser revision (the reviewed producer commit) for bulk v2 from the external
 registry. A pending registration cannot authorize intake or provenance. A
 `candidate` registration authorizes intake and comparison but no record pins,
 so no tracked fixture or default consumer can select it; a consumer explicitly
-pointed at a candidate file can load it. Oracle parser tests own their pre-R4
+pointed at a candidate file can load it. Oracle parser tests own their frozen
 records under `packages/oracle-parser/test/fixtures/ramos/`.
 
 The promoted R6 cut carries printed evidence, retains the R5 row bytes projected

@@ -932,14 +932,14 @@ mod guard_tests {
         ] {
             // Two pinned Archive R5 rows that composition lowers.
             let manifest = serde_json::json!({"schema_version":CURRENT_IR_VERSION,"output_order":"canonical","provenance":"../provenance.json","records":["../phase1-r5/compose-strip-mine.json","../phase1-r5/compose-hire-a-crew.json"],"expected_ir":"unused.json","expected_digest":"unused.sha256"}).to_string();
-            let result = build_with(Path::new("catalogs/r4.json"), |p| {
-                let raw = if p == Path::new("catalogs/r4.json") {
+            let result = build_with(Path::new("catalogs/compose.json"), |p| {
+                let raw = if p == Path::new("catalogs/compose.json") {
                     manifest.clone()
                 } else {
                     embedded_file(p)?
                 };
                 let mut v: serde_json::Value = strict_read(&raw)?;
-                if p == Path::new("catalogs/r4.json") {
+                if p == Path::new("catalogs/compose.json") {
                     if change == "duplicate" {
                         let first = v["records"][0].clone();
                         v["records"].as_array_mut().unwrap().push(first);
@@ -972,7 +972,7 @@ mod guard_tests {
                     v["schemaVersion"] = 3.into();
                 }
                 // Preserve source/header bytes except where deliberately changed.
-                if p == Path::new("catalogs/r4.json")
+                if p == Path::new("catalogs/compose.json")
                     || p == Path::new("provenance.json")
                     || (p == Path::new("archive-manifest-phase1-r5.json") && change == "header")
                 {

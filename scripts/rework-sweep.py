@@ -406,7 +406,7 @@ def compare(baseline, candidate):
                 'dead_effect_carriers', 'redundant_loss_trace_records', 'compiler_wording_duplication',
                 'compiler_step_table_sites',
                 'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts', 'closed_mana_restrictions',
-                'binder_fields'):
+                'binder_fields', 'retired_cut_references'):
         old = before['guardrails'][key]['count']
         new = after['guardrails'][key]['count']
         if old is not None and new is not None:
@@ -530,6 +530,7 @@ def markdown(report):
                               ('Compiler raw step-table sites', metrics['compiler_step_table_sites']['count']),
                               ('Closed mana restriction variants', metrics['closed_mana_restrictions']['count']),
                               ('Binder fields', metrics['binder_fields']['count']),
+                              ('Retired R4 cut references', metrics['retired_cut_references']['count']),
                               *((f'Mechanic-named {group}', data['count'])
                                 for group, data in metrics['mechanic_named_variants'].items())]), ''])
     return '\n'.join(lines)

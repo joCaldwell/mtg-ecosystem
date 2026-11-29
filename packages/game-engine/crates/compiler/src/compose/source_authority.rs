@@ -49,15 +49,9 @@ pub(super) struct Claim {
 }
 
 /// The single family that claims the card, if any.
-pub(super) fn select(
-    archive: &AcceptedArchive,
-    card: &CardSource,
-) -> Result<Option<Claim>, Failure> {
+pub(super) fn select(card: &CardSource) -> Result<Option<Claim>, Failure> {
     // The registered families each cover a single-face, single-line instant
-    // or sorcery, read from an archive cut whose evidence contract they know.
-    let (ArchiveCut::R5 | ArchiveCut::R6 | ArchiveCut::R7) = archive.cut else {
-        return Ok(None);
-    };
+    // or sorcery.
     let [(source, face)] = card.faces.as_slice() else {
         return Ok(None);
     };
@@ -77,11 +71,8 @@ pub(super) fn select(
 }
 
 /// The whole-card account Rust proves; a card it declines is rejected.
-pub(super) fn account(
-    archive: &AcceptedArchive,
-    card: &CardSource,
-) -> Result<resolution::Resolution, Failure> {
-    block_account::account(archive, card)
+pub(super) fn account(card: &CardSource) -> Result<resolution::Resolution, Failure> {
+    block_account::account(card)
 }
 
 fn claim(

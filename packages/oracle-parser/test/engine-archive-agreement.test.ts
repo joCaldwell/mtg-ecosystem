@@ -54,7 +54,7 @@ test('retained archive hashes agree with JavaScript and source parser', () => {
           entry.manifest_sha256 === header.baseline.manifestSha256 && entry.file_sha256 === header.baseline.fileSha256));
       }
     } else {
-      assert.ok(['r4', 'r5'].includes(archive.cut));
+      assert.equal(archive.cut, 'r5');
       assert.equal(header.schemaVersion, 4);
       assert.equal(header.parser.revision, archive.parser_revision);
     }

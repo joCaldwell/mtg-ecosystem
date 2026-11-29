@@ -26,7 +26,7 @@ describe('sequential library scans', () => {
   it('parses frozen Creative Technique\'s scan, exile and cast instructions', () => {
     const fixture = new URL('./fixtures/ramos/c336b735-3e6b-471e-be7a-84d7402ae2f5.json', import.meta.url);
     const row = readFileSync(fixture, 'utf8').trim();
-    assert.equal(createHash('sha256').update(row).digest('hex'), 'a7440993de664d72cc9c3a85a5628363e48272a4fc5b1a7208b4c394e3dba55d');
+    assert.equal(createHash('sha256').update(row).digest('hex'), '2e4c46e1c91e48f841d70660fe63a8eff53368560ae51d67123b6509538e909c');
     const { source, status } = JSON.parse(row);
     assert.equal(status, 'unsupported');
     const text: string = source.oracle_text;

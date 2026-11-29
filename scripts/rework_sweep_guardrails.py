@@ -20,6 +20,30 @@ def binder_guardrails(archive):
     return {'binder_fields': {'count': len(fields), 'names': sorted(fields)}}
 
 
+def retired_cut_references(crates, sources):
+    """Count live references to the retired R4 archive cut.
+
+    Rust code (comments and literals masked) naming `ArchiveCut::R4` or
+    declaring the variant, registry rows with cut `r4`, and tracked R4
+    fixture files.
+    """
+    names = []
+    for name, code in sorted(sources.items()):
+        names.extend(f'{name}:ArchiveCut::R4' for _ in re.finditer(r'\bArchiveCut::R4\b', code))
+        for match in re.finditer(r'\benum\s+ArchiveCut\b', code):
+            names.extend(f'{name}:enum ArchiveCut::{member}'
+                         for member, _, _ in variants(body(code, match.end())) if member == 'R4')
+    fixtures = Path(crates).parent / 'tests/fixtures'
+    registry = fixtures / 'accepted-archives.json'
+    if registry.exists():
+        names.extend(f'accepted-archives.json:{row["manifest_file"]}'
+                     for row in json.loads(registry.read_text()) if row.get('cut') == 'r4')
+    if fixtures.exists():
+        names.extend(sorted(path.relative_to(fixtures).as_posix() for path in fixtures.rglob('*')
+                            if re.search(r'(^|-)r4(-|\.|$)', path.name)))
+    return {'count': len(names), 'names': names}
+
+
 # Ignore comments and literal contents when looking for Rust declarations and braces.
 LEXICAL_NOISE = re.compile(
     r'(?P<comment>//[^\n]*|/\*)|(?P<raw>(?:br|cr|r)(?P<hashes>\#*)".*?"(?P=hashes))'
@@ -392,6 +416,7 @@ def guardrails(crates):
             sources, 'core/src/engine/api/event_vocabulary.rs', 'enum Event {', 'Event', {'PlayersLost'}),
         'sampled_world_shortcuts': sampled_world_shortcuts(sources),
         'closed_mana_restrictions': {'count': len(mana_restrictions), 'names': sorted(mana_restrictions)},
+        'retired_cut_references': retired_cut_references(crates, sources),
         'closed_group_node_references': closed_group_sites(sources),
         'closed_kir_vocabulary': closed_kir_vocabulary(enums),
         'direct_kernel_routes': direct_kernel_routes(dispatch_body),
