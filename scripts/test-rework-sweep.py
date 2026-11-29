@@ -238,7 +238,7 @@ class SweepTests(unittest.TestCase):
             **{key: {'count': 1} for key in ('kernel_cells', 'undeclared_or_decomposable_builtins',
                                             'mirrored_shape_guards', 'routing_ladder_pairs',
                                             'runtime_bridge_references', 'library_continuation_block_copies',
-                                            'dead_effect_carriers', 'redundant_loss_trace_records',
+                                            'dead_instruction_contracts', 'dead_effect_carriers', 'redundant_loss_trace_records',
                                             'compiler_wording_duplication',
                                             'compiler_step_table_sites', 'compiler_trigger_dispatch_sites',
                                             'compiler_declared_clause_sites', 'compiler_raw_resolution_readers',
@@ -502,6 +502,20 @@ class SweepTests(unittest.TestCase):
         report = guardrails(self.out)
         self.assertEqual(report['compiler_raw_resolution_readers'], {'count': 0, 'sites': []})
         self.assertEqual(report['closed_delayed_event_variants'], {'count': 0, 'names': []})
+
+    def test_dead_instruction_contracts_count_operands_and_known_recognizers(self):
+        self.write_guardrail_sources(self.out)
+        contracts = self.out / 'contracts/src'
+        operands = contracts / 'operands.rs'
+        operands.write_text('pub enum TargetAmount {}\n// enum TargetAttribute {}\n'
+                            'pub enum SetExpr {}\nfn candidate() {}\n')
+        impulse = contracts / 'impulse_play.rs'
+        impulse.write_text('pub enum PlayWindow {}\npub fn candidate() {}\n')
+        report = guardrails(self.out)['dead_instruction_contracts']
+        self.assertEqual(report, {'count': 3, 'names': ['PlayWindow', 'TargetAmount', 'impulse_play::candidate']})
+        operands.write_text('pub enum SetExpr {}\nfn candidate() {}\n')
+        impulse.unlink()
+        self.assertEqual(guardrails(self.out)['dead_instruction_contracts'], {'count': 0, 'names': []})
 
     def test_dead_carrier_guardrails_cover_native_and_visible_declarations(self):
         self.write_guardrail_sources(self.out)
