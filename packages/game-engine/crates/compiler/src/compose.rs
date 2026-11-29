@@ -5,9 +5,10 @@
 //! `keywords`) plus the shared step lowerer, and the resulting definition is
 //! admitted only by `mtg_contracts::composition`.
 //!
-//! Invariants: the exact archived source, AST, binding and resolution hashes; the normalized line/aggregate mirror; complete typed
-//! decoding with unknown fields rejected; and an explicit rejection whenever a
-//! clause, operand or reference is not consumed. Nothing here reads a card
+//! Invariants: the exact archived source and AST hashes; the normalized
+//! line/aggregate mirror; complete typed decoding with unknown fields
+//! rejected; and an explicit rejection whenever a clause, operand or
+//! reference is not consumed. Nothing here reads a card
 //! name, an Oracle identity or a profile.
 //!
 //! CR 113.1-113.3, 602.1, 603.1, 608.2 (pinned 2026-09-25).
