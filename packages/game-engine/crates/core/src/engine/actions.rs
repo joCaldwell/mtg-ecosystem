@@ -66,22 +66,6 @@ pub enum ResolutionChoice {
         player: PlayerId,
         found: [ObjectId; 2],
     },
-    /// CR 701.20e: `player` privately looks at and orders this prefix.
-    ReorderLibraryTop {
-        player: PlayerId,
-        looked: Vec<ObjectId>,
-    },
-    /// CR 701.20e: choose the inspected cards to put into hand.
-    LookChooseHand {
-        player: PlayerId,
-        looked: Vec<ObjectId>,
-    },
-    /// CR 401.4: order the rest of the private prefix on the bottom.
-    LookOrderBottom {
-        player: PlayerId,
-        looked: Vec<ObjectId>,
-        selected: Vec<ObjectId>,
-    },
     /// CR 701.22a, 701.25a: choose the departing cards, then order the
     /// retained cards and, for the library bottom, the departing cards.
     PartitionLibraryTop {
@@ -401,9 +385,6 @@ impl RulesTxn {
             ResolutionChoice::Subjects {} => self.subject_choice_request(frame)?,
             ResolutionChoice::Search { .. }
             | ResolutionChoice::SearchSplit { .. }
-            | ResolutionChoice::ReorderLibraryTop { .. }
-            | ResolutionChoice::LookChooseHand { .. }
-            | ResolutionChoice::LookOrderBottom { .. }
             | ResolutionChoice::PartitionLibraryTop { .. }
             | ResolutionChoice::SearchEntry { .. } => self.library_request(frame, choice)?,
         })
@@ -597,15 +578,16 @@ impl RulesTxn {
         Ok(())
     }
     pub(super) fn revalidate_actions_departure(&mut self) -> Result<(), String> {
-        if matches!(
+        if (matches!(
             self.state.rules.frame,
             Frame::ResolutionChoice { .. } | Frame::SacrificeCost { .. }
-        ) && self
-            .state
-            .rules
-            .pending
-            .as_ref()
-            .is_some_and(|input| self.validate_pending(input).is_err())
+        ) || matches!(&self.state.rules.frame, Frame::Kernel { task } if task.captured_selection().is_some()))
+            && self
+                .state
+                .rules
+                .pending
+                .as_ref()
+                .is_some_and(|input| self.validate_pending(input).is_err())
         {
             self.rules_mut().pending = None;
         }
@@ -666,9 +648,6 @@ impl RulesTxn {
                 ResolutionChoice::Subjects {} => self.subject_choice_spec(frame).is_ok(),
                 ResolutionChoice::Search { .. }
                 | ResolutionChoice::SearchSplit { .. }
-                | ResolutionChoice::ReorderLibraryTop { .. }
-                | ResolutionChoice::LookChooseHand { .. }
-                | ResolutionChoice::LookOrderBottom { .. }
                 | ResolutionChoice::PartitionLibraryTop { .. }
                 | ResolutionChoice::SearchEntry { .. } => {
                     self.valid_library_choice(frame, choice)?

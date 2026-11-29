@@ -23,6 +23,7 @@ pub enum EvaluatedVerb {
     Search,
     Shuffle,
     PartitionLibrary,
+    CapturedPrefix,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -511,6 +512,11 @@ const PARTITION_LIBRARY: VerbSignature = VerbSignature {
     slots: SEARCH.slots,
     ..SEARCH
 };
+const CAPTURED_PREFIX: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::CapturedPrefix,
+    slots: &[LIBRARY_ACTOR, quantity(QuantityDomain::Positive)],
+    ..SHUFFLE
+};
 const LAND_PLAYS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::AdditionalLandPlays,
     slots: &[
@@ -625,6 +631,11 @@ pub enum Evaluated<'a> {
         amount: &'a Amount,
         destination: LibraryPartitionDestination,
     },
+    CapturedPrefix {
+        player: &'a PlayerExpr,
+        amount: &'a Amount,
+        selection: Option<&'a LookSelection>,
+    },
 }
 
 impl<'a> Evaluated<'a> {
@@ -636,7 +647,8 @@ impl<'a> Evaluated<'a> {
             | Self::Counters { amount, .. }
             | Self::Sacrifice { count: amount, .. }
             | Self::Tokens { count: amount, .. }
-            | Self::PartitionLibrary { amount, .. } => Some(amount),
+            | Self::PartitionLibrary { amount, .. }
+            | Self::CapturedPrefix { amount, .. } => Some(amount),
             Self::Discard { amount, .. } => amount,
             Self::Search { search, .. } => Some(&search.maximum),
             Self::Move { .. }
@@ -669,6 +681,7 @@ impl<'a> Evaluated<'a> {
         match *self {
             Self::PlayerAmount { player, amount }
             | Self::PartitionLibrary { player, amount, .. }
+            | Self::CapturedPrefix { player, amount, .. }
             | Self::Search {
                 player,
                 search: SearchSpec {
@@ -770,6 +783,26 @@ impl Verb {
             Self::Search { player, search } => {
                 Some((&SEARCH, Evaluated::Search { player, search }))
             }
+            Self::ReorderLibraryTop { player, amount } => Some((
+                &CAPTURED_PREFIX,
+                Evaluated::CapturedPrefix {
+                    player,
+                    amount,
+                    selection: None,
+                },
+            )),
+            Self::LookChooseHand {
+                player,
+                amount,
+                selection,
+            } => Some((
+                &CAPTURED_PREFIX,
+                Evaluated::CapturedPrefix {
+                    player,
+                    amount,
+                    selection: Some(selection),
+                },
+            )),
             Self::PartitionLibraryTop {
                 player,
                 amount,

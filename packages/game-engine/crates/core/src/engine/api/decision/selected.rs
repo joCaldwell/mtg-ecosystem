@@ -209,23 +209,20 @@ impl RulesTxn {
         // waits, so its complete saved table, unselected rows included, must
         // be the current offer; no remapping applies.
         if !unchanged
-            && matches!(
-                &self.state.rules.frame,
-                Frame::ResolutionChoice {
-                    choice: ResolutionChoice::Search { .. }
-                        | ResolutionChoice::SearchSplit { .. }
-                        | ResolutionChoice::ReorderLibraryTop { .. }
-                        | ResolutionChoice::LookChooseHand { .. }
-                        | ResolutionChoice::LookOrderBottom { .. }
-                        | ResolutionChoice::PartitionLibraryTop { .. }
-                        | ResolutionChoice::SearchEntry { .. },
-                    ..
-                } | Frame::CommanderReturn {
-                    continuation: CommanderContinuation::Search { .. }
-                        | CommanderContinuation::LookHand { .. },
-                    ..
-                }
-            )
+            && (matches!(&self.state.rules.frame, Frame::Kernel { task } if task.captured_selection().is_some())
+                || matches!(
+                    &self.state.rules.frame,
+                    Frame::ResolutionChoice {
+                        choice: ResolutionChoice::Search { .. }
+                            | ResolutionChoice::SearchSplit { .. }
+                            | ResolutionChoice::PartitionLibraryTop { .. }
+                            | ResolutionChoice::SearchEntry { .. },
+                        ..
+                    } | Frame::CommanderReturn {
+                        continuation: CommanderContinuation::Search { .. },
+                        ..
+                    }
+                ))
         {
             return Err("library choice offer changed".into());
         }

@@ -550,15 +550,13 @@ fn index_looks_privately_orders_a_short_prefix_and_rejects_forged_state() {
         3
     );
     assert_hidden(&g, 1, library);
+    assert_recoverable((&g).into());
     let old = g.state.rules.frame.clone();
-    let Frame::ResolutionChoice {
-        choice: ResolutionChoice::ReorderLibraryTop { looked, .. },
-        ..
-    } = &mut g.state.rules.frame
-    else {
-        panic!("expected private reorder")
-    };
-    looked.swap(0, 1);
+    let mut forged = serde_json::to_value(&old).unwrap();
+    let stage = &mut forged["task"]["stage"];
+    assert_eq!(stage["progress"], "select_captured");
+    stage["captured"]["pool"].as_array_mut().unwrap().swap(0, 1);
+    g.state.rules.frame = serde_json::from_value(forged).unwrap();
     assert!(g.validate_state().is_err(), "forged prefix order");
     g.state.rules.frame = old;
     let before = g.state_digest().unwrap();
@@ -580,6 +578,7 @@ fn index_looks_privately_orders_a_short_prefix_and_rejects_forged_state() {
         [CardId(4), CardId(2), CardId(3)]
     );
     assert!(view(&g, 1).view.known_library_positions.is_empty());
+    assert_recoverable((&g).into());
 }
 
 #[test]
@@ -697,6 +696,8 @@ fn ponder_rejects_invalid_completed_reorders_while_waiting_to_shuffle() {
     Driver::pay(&mut g, &[1]);
     let decision = next_choice(&mut g);
     assert_eq!(decision.reason, Reason::OrderLibraryTop);
+    assert_hidden(&g, 1, Zone::Library { owner: PlayerId(0) });
+    assert_recoverable((&g).into());
     order(&mut g, &decision, vec![2, 0, 1]);
     let shuffle = next_choice(&mut g);
     assert_eq!(shuffle.reason, Reason::OptionalEffect);

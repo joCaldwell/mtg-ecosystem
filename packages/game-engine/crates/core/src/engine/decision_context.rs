@@ -332,9 +332,17 @@ impl RulesTxn {
 
     fn frame_context(&self, viewer: PlayerId, reason: &Reason<Viewer>) -> Option<DecisionContext> {
         if let Frame::Kernel { task } = &self.state.rules.frame {
+            if task.captured_selection().is_some()
+                && matches!(reason, Reason::CommanderReturn { .. })
+            {
+                return None;
+            }
             let entry = self.entry(self.kernel_root().ok()?.stack_id).ok()?;
             let (source_block, candidate) = self.kernel_choice_context(task).ok()?;
             let labels = self.stack_definition(entry).ok()?.source_labels.as_ref();
+            if task.captured_selection().is_some() && labels.is_none() {
+                return None;
+            }
             let instruction = if let Some(object) = candidate {
                 let name = if task.publicly_reveals(object) {
                     self.definition(object.card).ok()?.name.clone()

@@ -1122,6 +1122,55 @@ fn private_top_selection_of_a_commander_from_a_short_library() {
     assert_eq!(library(&g, 0), vec![CardId(4)]);
 }
 
+/// CR 800.4a: the captured library leaves with its chooser. Even a
+/// commander answer already accepted at the boundary cannot move its card.
+#[test]
+fn private_top_selection_discards_pending_redirect_on_departure() {
+    let prepared = board(&[ANTICIPATE])
+        .seats(3)
+        .permanent_or_hand("Anticipate", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .library_card("Isamaru, Hound of Konda", 0)
+        .library_card("Forest", 0)
+        .library_card("Forest", 1)
+        .library_card("Forest", 2)
+        .commander(CardId(3))
+        .prepare();
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2]);
+    let commander = Driver::object(&g, 3);
+    answer(&mut g, 0, Reason::LookChooseHand, &[commander]);
+    let d = next_choice(&mut g);
+    assert!(matches!(d.reason, Reason::CommanderReturn { .. }));
+    let response = d
+        .pick_one(&Candidate::Flag {
+            flag: Flag::CommandZone,
+        })
+        .unwrap();
+    g.respond(d.player, d.id, response).unwrap();
+    g.concede(PlayerId(0)).unwrap();
+    assert_recoverable((&g).into());
+    for _ in 0..64 {
+        if !g.is_live(PlayerId(0)) {
+            break;
+        }
+        let _ = g.advance(Budget::new(1));
+    }
+    assert!(!g.is_live(PlayerId(0)));
+    assert_recoverable((&g).into());
+    settle(&mut g);
+    assert!(g.current(commander).is_err());
+    assert!(
+        !g.trace()
+            .occurrences()
+            .any(|record| matches!(record.proposed,
+                ProposedEvent::Move { object, .. } if object == commander
+            ))
+    );
+}
+
 /// The chooser's library objects in their observation, in published order.
 fn library_view(g: &Game, seat: u8) -> Vec<String> {
     observation(g, seat)

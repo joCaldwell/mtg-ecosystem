@@ -105,6 +105,12 @@ where
 }
 
 impl Task {
+    pub(in crate::engine) fn captured_selection(&self) -> Option<&evaluated::CapturedSelection> {
+        match &self.stage {
+            Stage::Step(StepProgress::SelectCaptured { captured }) => Some(captured),
+            _ => None,
+        }
+    }
     pub(in crate::engine) fn publicly_reveals(&self, object: ObjectId) -> bool {
         self.bindings
             .values()
@@ -153,6 +159,7 @@ impl Task {
 
     fn chooser(&self) -> Option<PlayerId> {
         match self.stage {
+            Stage::Step(StepProgress::SelectCaptured { ref captured }) => Some(captured.chooser),
             Stage::Step(StepProgress::Collect { ref remaining, .. }) => remaining.first().copied(),
             Stage::Step(StepProgress::Moves {
                 ref remaining,
@@ -597,6 +604,9 @@ impl RulesTxn {
         if matches!(task.stage, Stage::Step(StepProgress::Collect { .. })) {
             return self.collect_request(task);
         }
+        if let Some(captured) = task.captured_selection() {
+            return self.captured_request(task, captured).map(Some);
+        }
         if matches!(task.stage, Stage::Step(StepProgress::Moves { .. })) {
             return self.move_request(task);
         }
@@ -759,6 +769,11 @@ impl RulesTxn {
         }
         self.validate_step_address(task)?;
         match (&task.stage, node) {
+            (Stage::Step(StepProgress::SelectCaptured { captured }), Node::Do(_))
+                if depth == self.state.rules.frames.len() =>
+            {
+                self.validate_captured_selection(task, captured)
+            }
             (Stage::Step(progress), Node::Do(verb @ Verb::Draw { .. }))
                 if depth == self.state.rules.frames.len()
                     || matches!(self.state.rules.frame, Frame::CommanderReturn {
@@ -936,6 +951,10 @@ impl RulesTxn {
         let (node, block) = self.node_at(&task)?;
         let node = node.clone();
         match &task.stage {
+            Stage::Step(StepProgress::SelectCaptured { captured }) => {
+                let captured = captured.clone();
+                return self.step_captured_selection(task, captured, block);
+            }
             Stage::Step(StepProgress::Sequence { .. }) => return self.step_sequence(task),
             Stage::Step(StepProgress::Collect { .. }) => return self.step_collect(task),
             Stage::Step(StepProgress::Sample { .. }) => return self.step_sample(task),

@@ -7,6 +7,8 @@ use mtg_contracts::kir::{
 mod hidden;
 mod movement;
 mod perform;
+mod selection;
+pub(in crate::engine) use selection::CapturedSelection;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct StepInstance {
@@ -66,6 +68,9 @@ impl TryFrom<Vec<(StepKey, StepResult)>> for StepResults {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "progress", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum StepProgress {
+    SelectCaptured {
+        captured: CapturedSelection,
+    },
     Sequence {
         players: Vec<PlayerDrawAttempts>,
         at: usize,
@@ -102,7 +107,9 @@ pub(super) enum StepProgress {
         sampling: Option<crate::engine::seat_sample::SeatSampleProgress>,
     },
     /// The chosen objects move in one simultaneous event.
-    CommitMoves { chosen: Vec<(PlayerId, ObjectId)> },
+    CommitMoves {
+        chosen: Vec<(PlayerId, ObjectId)>,
+    },
     /// CR 400.3, 608.2h: the members a zone change read once, waiting for
     /// each commander owner's choice in APNAP order (CR 903.9b) or for the
     /// entering cards' entry questions (CR 303.4f, 614.12).
@@ -825,7 +832,8 @@ impl RulesTxn {
             Evaluated::Counter { .. }
             | Evaluated::Search { .. }
             | Evaluated::Shuffle { .. }
-            | Evaluated::PartitionLibrary { .. } => true,
+            | Evaluated::PartitionLibrary { .. }
+            | Evaluated::CapturedPrefix { .. } => true,
             Evaluated::Sacrifice { player, .. } => {
                 let Resolved::Present(players) = self.evaluated_players(task, player)? else {
                     return Ok(false);
@@ -848,6 +856,14 @@ impl RulesTxn {
         block: u32,
     ) -> Result<(), String> {
         let (signature, operands) = verb.evaluated().ok_or("missing verb signature")?;
+        if let Evaluated::CapturedPrefix {
+            player,
+            amount,
+            selection,
+        } = operands
+        {
+            return self.begin_captured_selection(task, player, amount, selection);
+        }
         if let Evaluated::Move { what, to } = operands {
             return self.begin_move(task, what, to, block);
         }

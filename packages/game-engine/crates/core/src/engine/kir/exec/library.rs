@@ -21,7 +21,6 @@ use mtg_contracts::kir::{
     Destination, LibraryPartitionDestination, Node, PlayerExpr, SearchGroup, SearchSpec,
     SelectionZone,
 };
-mod look_selection;
 mod search_group;
 
 /// The bounds of a search: the cards that may be found, in object order, and
@@ -195,8 +194,6 @@ impl RulesTxn {
         let player = match &verb {
             Verb::Search { player, .. }
             | Verb::Shuffle { player }
-            | Verb::ReorderLibraryTop { player, .. }
-            | Verb::LookChooseHand { player, .. }
             | Verb::PartitionLibraryTop { player, .. } => player.clone(),
             _ => return Err("not a library verb".into()),
         };
@@ -252,38 +249,6 @@ impl RulesTxn {
                     choice: ResolutionChoice::Search {
                         player: actor,
                         found: vec![],
-                    },
-                };
-                Ok(())
-            }
-            Verb::ReorderLibraryTop { ref amount, .. } => {
-                let looked = self.library_prefix(actor, &self.kernel_amount(&frame, amount)?)?;
-                if looked.is_empty() {
-                    return self
-                        .finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-                }
-                // Even a one-card prefix has a mandatory private look.
-                self.rules_mut().frame = Frame::ResolutionChoice {
-                    frame,
-                    choice: ResolutionChoice::ReorderLibraryTop {
-                        player: actor,
-                        looked,
-                    },
-                };
-                Ok(())
-            }
-            Verb::LookChooseHand { ref amount, .. } => {
-                let looked =
-                    self.library_cards_prefix(actor, &self.kernel_amount(&frame, amount)?)?;
-                if looked.is_empty() {
-                    return self
-                        .finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-                }
-                self.rules_mut().frame = Frame::ResolutionChoice {
-                    frame,
-                    choice: ResolutionChoice::LookChooseHand {
-                        player: actor,
-                        looked,
                     },
                 };
                 Ok(())
@@ -1267,19 +1232,6 @@ impl RulesTxn {
             } if self.is_live(*player) => self
                 .card_entry_question(frame, *player, found, hosts, paid, revealed)?
                 .map(|question| self.entry_question_decision(*player, question)),
-            ResolutionChoice::ReorderLibraryTop { player, looked, .. } if self.is_live(*player) => {
-                Some(self.order(*player, Reason::OrderLibraryTop, objects(looked), looked.len() as u32))
-            }
-            ResolutionChoice::LookChooseHand { player, looked, .. } if self.is_live(*player) => {
-                let (_, spec) = self.look_selection(frame)?;
-                let bounds = self.look_selection_bounds(*player, looked, &spec);
-                Some(self.pick(*player, Reason::LookChooseHand, objects(&bounds.candidates),
-                    bounds.minimum as u32, bounds.maximum as u32))
-            }
-            ResolutionChoice::LookOrderBottom { player, looked, selected, .. } if self.is_live(*player) => {
-                let rest = Self::rest(looked, selected);
-                Some(self.order(*player, Reason::OrderLibraryBottom, objects(&rest), rest.len() as u32))
-            }
             ResolutionChoice::PartitionLibraryTop {
                 player, looked, selected, top, ..
             } if self.is_live(*player) => Some(match (selected, top) {
@@ -1306,7 +1258,7 @@ impl RulesTxn {
     }
 
     /// The looked-at cards outside `chosen`, top first.
-    fn rest(looked: &[ObjectId], chosen: &[ObjectId]) -> Vec<ObjectId> {
+    pub(in crate::engine) fn rest(looked: &[ObjectId], chosen: &[ObjectId]) -> Vec<ObjectId> {
         looked
             .iter()
             .filter(|o| !chosen.contains(o))
@@ -1325,9 +1277,6 @@ impl RulesTxn {
             ResolutionChoice::Search { player, .. }
             | ResolutionChoice::SearchSplit { player, .. }
             | ResolutionChoice::SearchEntry { player, .. }
-            | ResolutionChoice::ReorderLibraryTop { player, .. }
-            | ResolutionChoice::LookChooseHand { player, .. }
-            | ResolutionChoice::LookOrderBottom { player, .. }
             | ResolutionChoice::PartitionLibraryTop { player, .. } => *player,
             _ => return Err("not a library choice".into()),
         };
@@ -1396,14 +1345,6 @@ impl RulesTxn {
         }
         let chosen = input.objects()?;
         match choice {
-            ResolutionChoice::ReorderLibraryTop { looked, .. } => self.commit_look(
-                frame,
-                ProposedEvent::ReorderLibraryTop {
-                    player,
-                    looked,
-                    top: chosen,
-                },
-            ),
             ResolutionChoice::Search { found, .. } => {
                 let Verb::Search { search, .. } = self.library_verb(&frame)? else {
                     return Err("search answer lost its instruction".into());
@@ -1422,21 +1363,6 @@ impl RulesTxn {
                 }
                 self.route_found_cards(frame, player, found.to_vec())
             }
-            ResolutionChoice::LookChooseHand { looked, .. } => {
-                self.advance_look_selection(frame, player, looked, chosen)
-            }
-            ResolutionChoice::LookOrderBottom {
-                looked, selected, ..
-            } => self.route_look_selection(
-                frame,
-                player,
-                LookPartition {
-                    looked,
-                    selected,
-                    bottom: chosen,
-                },
-                vec![],
-            ),
             ResolutionChoice::PartitionLibraryTop {
                 looked,
                 selected,
@@ -1547,28 +1473,14 @@ impl RulesTxn {
     pub(in crate::engine) fn revealed_library_cards(
         &self,
     ) -> Result<Vec<(PlayerId, String)>, String> {
-        let (frame, player, found, look): (_, _, &[_], _) = match &self.state.rules.frame {
-            Frame::ResolutionChoice {
-                frame,
-                choice:
-                    ResolutionChoice::LookOrderBottom {
-                        player, selected, ..
-                    },
-            }
-            | Frame::CommanderReturn {
-                continuation:
-                    CommanderContinuation::LookHand {
-                        frame,
-                        player,
-                        partition: LookPartition { selected, .. },
-                        ..
-                    },
-                ..
-            } => (frame, player, selected, true),
+        if let Some((player, found)) = self.captured_reveals()? {
+            return self.revealed_library_identities(player, found);
+        }
+        let (frame, player, found): (_, _, &[_]) = match &self.state.rules.frame {
             Frame::ResolutionChoice {
                 frame,
                 choice: ResolutionChoice::SearchSplit { player, found, .. },
-            } => (frame, player, found, false),
+            } => (frame, player, found),
             Frame::ResolutionChoice {
                 frame,
                 choice: ResolutionChoice::SearchEntry { player, found, .. },
@@ -1582,24 +1494,28 @@ impl RulesTxn {
                         ..
                     },
                 ..
-            } => (frame, player, found, false),
+            } => (frame, player, found),
             _ => return Ok(vec![]),
         };
         if !self.is_live(*player) {
             return Ok(vec![]);
         }
-        let revealed = if look {
-            self.look_selection(frame)?.1.reveal
-        } else {
-            matches!(self.library_verb(frame)?, Verb::Search { search, .. }
-                if search.to == Destination::OneTappedRestOwnerHand)
-        };
-        if !revealed {
+        if !matches!(self.library_verb(frame)?, Verb::Search { search, .. }
+            if search.to == Destination::OneTappedRestOwnerHand)
+        {
             return Ok(vec![]);
         }
+        self.revealed_library_identities(*player, found)
+    }
+
+    fn revealed_library_identities(
+        &self,
+        player: PlayerId,
+        found: &[ObjectId],
+    ) -> Result<Vec<(PlayerId, String)>, String> {
         let mut revealed = found
             .iter()
-            .map(|object| Ok((*player, self.definition(object.card)?.oracle_id.clone())))
+            .map(|object| Ok((player, self.definition(object.card)?.oracle_id.clone())))
             .collect::<Result<Vec<_>, String>>()?;
         revealed.sort();
         Ok(revealed)
@@ -1611,22 +1527,15 @@ impl RulesTxn {
         viewer: PlayerId,
         object: ObjectId,
     ) -> bool {
+        if let Some((_, captured)) = self.active_captured_selection() {
+            return captured.chooser == viewer && captured.pool.contains(&object);
+        }
         let choice = match &self.state.rules.frame {
             Frame::ResolutionChoice { choice, .. } => choice,
-            Frame::CommanderReturn {
-                continuation:
-                    CommanderContinuation::LookHand {
-                        player, partition, ..
-                    },
-                ..
-            } => return *player == viewer && partition.looked.contains(&object),
             _ => return false,
         };
         match choice {
-            ResolutionChoice::ReorderLibraryTop { player, looked, .. }
-            | ResolutionChoice::LookChooseHand { player, looked, .. }
-            | ResolutionChoice::LookOrderBottom { player, looked, .. }
-            | ResolutionChoice::PartitionLibraryTop { player, looked, .. } => {
+            ResolutionChoice::PartitionLibraryTop { player, looked, .. } => {
                 *player == viewer && looked.contains(&object)
             }
             // The searcher still sees the found cards whose entry it decides.
@@ -1658,18 +1567,12 @@ impl RulesTxn {
         let player = match choice {
             ResolutionChoice::Search { player, .. }
             | ResolutionChoice::SearchSplit { player, .. }
-            | ResolutionChoice::ReorderLibraryTop { player, .. }
-            | ResolutionChoice::LookChooseHand { player, .. }
-            | ResolutionChoice::LookOrderBottom { player, .. }
             | ResolutionChoice::PartitionLibraryTop { player, .. }
             | ResolutionChoice::SearchEntry { player, .. } => *player,
             _ => return Ok(false),
         };
         let expected = match &verb {
-            Verb::Search { player, .. }
-            | Verb::ReorderLibraryTop { player, .. }
-            | Verb::LookChooseHand { player, .. }
-            | Verb::PartitionLibraryTop { player, .. } => {
+            Verb::PartitionLibraryTop { player, .. } => {
                 match self.kernel_players(frame, player)? {
                     Players::One(player) => player,
                     _ => return Ok(false),
@@ -1689,31 +1592,6 @@ impl RulesTxn {
                 search.to == Destination::OneTappedRestOwnerHand
                     && found[0].card < found[1].card
                     && self.valid_looked(frame, player, found, &search.maximum)?
-            }
-            (
-                ResolutionChoice::ReorderLibraryTop { looked, .. },
-                Verb::ReorderLibraryTop { amount, .. },
-            ) => self.valid_looked(frame, player, looked, amount)?,
-            (
-                ResolutionChoice::LookChooseHand { looked, .. },
-                Verb::LookChooseHand { amount, .. },
-            ) => self.valid_looked(frame, player, looked, amount)?,
-            (
-                ResolutionChoice::LookOrderBottom {
-                    looked, selected, ..
-                },
-                Verb::LookChooseHand {
-                    amount, selection, ..
-                },
-            ) => {
-                !selection.random_bottom
-                    && selected.len() <= selection.maximum as usize
-                    && Self::subset(looked, selected)
-                    && Self::rest(looked, &Self::rest(looked, selected)) == *selected
-                    && looked.len() - selected.len() > 1
-                    && self.valid_looked(frame, player, looked, amount)?
-                    && (!self.is_live(player)
-                        || self.valid_look_answer(player, looked, selected, selection))
             }
             // A battlefield search's saved answers, checked before the
             // departure fast path accepts them.
@@ -1818,21 +1696,6 @@ impl RulesTxn {
                         .is_ok_and(|next| next.is_some())
             }
             (
-                ResolutionChoice::LookChooseHand { looked, .. },
-                Verb::LookChooseHand { amount, .. },
-            )
-            | (
-                ResolutionChoice::LookOrderBottom { looked, .. },
-                Verb::LookChooseHand { amount, .. },
-            ) => {
-                let amount = self.kernel_amount(frame, amount)?;
-                self.library_cards_prefix(player, &amount)? == *looked
-            }
-            (
-                ResolutionChoice::ReorderLibraryTop { looked, .. },
-                Verb::ReorderLibraryTop { amount, .. },
-            )
-            | (
                 ResolutionChoice::PartitionLibraryTop { looked, .. },
                 Verb::PartitionLibraryTop { amount, .. },
             ) => {
@@ -1843,101 +1706,10 @@ impl RulesTxn {
         })
     }
 
-    /// CR 401.2, 701.20e: the completed reorder retains the exact private
-    /// prefix so that state validation can check the permutation after
-    /// later instructions change that library.
-    pub(in crate::engine) fn validate_library_reorder_outcome(
-        &self,
-        frame: &Resolving,
-        instruction: Option<&Instruction>,
-        outcome: &InstructionOutcome,
-    ) -> Result<(), String> {
-        let invalid = || "snapshot completed library reorder invariant".to_owned();
-        let result = match outcome {
-            InstructionOutcome::Effect {
-                actual:
-                    Some(EventFacts {
-                        player: Some(player),
-                        library:
-                            Some(LibraryChange {
-                                prefix: Some(LibraryPrefixChange::Top { looked, top }),
-                                ..
-                            }),
-                        ..
-                    }),
-            } => Some((player, looked, top)),
-            InstructionOutcome::Damage {
-                actual:
-                    Some(EventFacts {
-                        library:
-                            Some(LibraryChange {
-                                prefix: Some(LibraryPrefixChange::Top { .. }),
-                                ..
-                            }),
-                        ..
-                    }),
-            }
-            | InstructionOutcome::Life {
-                actual:
-                    Some(EventFacts {
-                        library:
-                            Some(LibraryChange {
-                                prefix: Some(LibraryPrefixChange::Top { .. }),
-                                ..
-                            }),
-                        ..
-                    }),
-            } => return Err(invalid()),
-            InstructionOutcome::Kernel { outcomes } => {
-                for child in outcomes {
-                    self.validate_library_reorder_outcome(frame, None, child)?;
-                }
-                None
-            }
-            _ => None,
-        };
-        if let Some(Verb::ReorderLibraryTop { amount, .. }) =
-            instruction.and_then(Instruction::verb)
-        {
-            let controller = self.entry(frame.stack_id)?.controller;
-            if let Some((player, looked, top)) = result {
-                if *player == controller
-                    && self.valid_looked(frame, *player, looked, amount)?
-                    && Self::same_cards(looked, top)
-                    && looked.iter().all(|id| {
-                        self.state.rules.objects.get(&id.card).map_or_else(
-                            || !self.is_live(*player),
-                            |current| {
-                                // A later move can create a successor. If the
-                                // same incarnation lives, it still belongs to
-                                // this library (CR 400.7).
-                                current.id.incarnation > id.incarnation
-                                    || (current.id == *id
-                                        && current.zone == (Zone::Library { owner: *player }))
-                            },
-                        )
-                    })
-                {
-                    return Ok(());
-                }
-            } else if matches!(outcome, InstructionOutcome::Effect { actual: None })
-                || matches!(outcome, InstructionOutcome::PlayerActionSkipped { player }
-                    if *player == controller && !self.is_live(*player))
-            {
-                return Ok(());
-            }
-            return Err(invalid());
-        }
-        if result.is_some() {
-            return Err(invalid());
-        }
-        Ok(())
-    }
-
     /// CR 701.22a, 701.25a: the looked-at cards are distinct cards of the
     /// chooser's own library, at least one and at most the printed amount;
     /// this holds even after the chooser left with that library.
-    fn valid_looked(
+    pub(in crate::engine) fn valid_looked(
         &self,
         frame: &Resolving,
         player: PlayerId,
@@ -1960,12 +1732,12 @@ impl RulesTxn {
     }
 
     /// Distinct members of `looked`.
-    fn subset(looked: &[ObjectId], chosen: &[ObjectId]) -> bool {
+    pub(in crate::engine) fn subset(looked: &[ObjectId], chosen: &[ObjectId]) -> bool {
         chosen.iter().collect::<BTreeSet<_>>().len() == chosen.len()
             && chosen.iter().all(|o| looked.contains(o))
     }
 
-    fn same_cards(left: &[ObjectId], right: &[ObjectId]) -> bool {
+    pub(in crate::engine) fn same_cards(left: &[ObjectId], right: &[ObjectId]) -> bool {
         left.len() == right.len()
             && left.iter().collect::<BTreeSet<_>>() == right.iter().collect::<BTreeSet<_>>()
     }
