@@ -535,6 +535,39 @@ fn as_enters_reads_exactly_one_unqualified_controller_choice() {
     );
 }
 
+/// CR 402.3: a static condition can read hand size, but the cards are hidden.
+#[test]
+fn static_hand_count_requires_unfiltered_cards() {
+    let site = StaticSite {
+        quoted: &|_| unreachable!("no quoted ability"),
+    };
+    let mut raw = json!({
+        "static":"conditional",
+        "condition":{
+            "condition":"count",
+            "of":{"cls":"card","zone":{"zone":"hand","owner":"your"}},
+            "comparison":{"op":"ge","value":{"amount":"fixed","value":1}}
+        },
+        "effect":{"static":"cant","what":{"ref":"self"},"action":"attack"}
+    });
+    assert!(matches!(
+        lower_static_fixture(&raw, &site).unwrap().as_slice(),
+        [StaticAbility {
+            effect: StaticEffect::Rule {
+                condition: Some(kir::Cond::Compare { .. }),
+                ..
+            },
+            ..
+        }]
+    ));
+
+    raw["condition"]["of"]["types"] = json!(["creature"]);
+    assert_eq!(
+        lower_static_fixture(&raw, &site).unwrap_err().reason,
+        "static:conditional:hand"
+    );
+}
+
 #[test]
 fn entry_reveal_lowers_one_filtered_hand_card_or_rejects() {
     let reveal = |what: serde_json::Value| {
