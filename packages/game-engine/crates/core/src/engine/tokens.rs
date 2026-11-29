@@ -306,9 +306,9 @@ impl RulesTxn {
             Some(timestamp),
             &modifiers,
         );
-        for placed in
-            prior.apply_entry_replacements(id, &mut entrant, &modifiers, Some(&identity))?
-        {
+        let replacements =
+            prior.apply_entry_replacements(id, &mut entrant, &modifiers, Some(&identity));
+        for placed in self.defer_replacement(replacements)? {
             self.record_quantity(placed);
         }
         self.insert_token_definition(card, controller, identity);
@@ -404,7 +404,8 @@ impl RulesTxn {
             replacement::QuantityMember::Tokens { controller },
             &Quantity::from(i64::from(count)),
             true,
-        )?;
+        );
+        let placed = self.defer_replacement(placed)?;
         let total = placed.amount.to_u32().unwrap_or(u32::MAX);
         self.check_token_capacity(total)?;
         self.record_quantity(placed);

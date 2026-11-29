@@ -379,6 +379,21 @@ class SweepTests(unittest.TestCase):
         witness.unlink()
         self.assertEqual(guardrails(self.out)['runtime_bridge_references']['count'], 0)
 
+    def test_runtime_bridge_guardrail_counts_replacement_order_error_text(self):
+        self.write_guardrail_sources(self.out)
+        path = self.out / 'core/src/engine/replacement.rs'
+        path.write_text(
+            '// ORDER_MARK and "replacement order required: " are old names\n'
+            'const PREFIX: &str = "replacement order required: ";\n'
+            'fn step() { replacement::requested_order(&message); }\n'
+            'fn suspend() { format!("{ORDER_MARK}{}", serialized); }\n'
+        )
+        metric = guardrails(self.out)['runtime_bridge_references']
+        self.assertEqual(metric['families']['replacement_order_error_text'], {
+            'count': 3,
+            'sites': [f'core/src/engine/replacement.rs:{line}' for line in (2, 3, 4)],
+        })
+
     def test_closed_mana_guardrail_counts_variants(self):
         self.write_guardrail_sources(self.out)
         path = self.out / 'contracts/src/mana_spend.rs'

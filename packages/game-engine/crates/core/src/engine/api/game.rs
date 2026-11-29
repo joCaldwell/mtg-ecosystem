@@ -37,6 +37,8 @@ testkit_fields! {
         // CR 616.1 answers given while a suspended step replays; empty
         // otherwise. Every fork of the replaying step reads them.
         pub(in crate::engine) replacement_answers: Arc<[replacement::OrderAnswer]>,
+        // Unanswered request on a failed stage. A fork starts with no request.
+        pub(in crate::engine) replacement_request: Option<Box<replacement::OrderRequest>>,
         // The lineage of the leaf being applied, taken by its occurrence.
         pub(in crate::engine) quantity_log: Vec<replacement::QuantityApplication>,
     }
@@ -261,6 +263,7 @@ impl RulesTxn {
             actual_journal: None,
             prospective_entry: None,
             replacement_answers: Arc::new([]),
+            replacement_request: None,
             quantity_log: vec![],
             published: None,
         };
@@ -294,6 +297,7 @@ impl RulesTxn {
             actual_journal: self.actual_journal.clone(),
             prospective_entry: self.prospective_entry.clone(),
             replacement_answers: self.replacement_answers.clone(),
+            replacement_request: None,
             quantity_log: vec![],
         }
     }

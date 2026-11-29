@@ -288,7 +288,8 @@ impl RulesTxn {
         }
         let mut results = vec![];
         for ((source, player), amount) in gains {
-            let application = gain_prior.replace_life_gain(player, Some(source), &amount)?;
+            let application = gain_prior.replace_life_gain(player, Some(source), &amount);
+            let application = self.defer_replacement(application)?;
             let change = self.apply_life_gain(application)?;
             results.push(LifelinkGain {
                 source,

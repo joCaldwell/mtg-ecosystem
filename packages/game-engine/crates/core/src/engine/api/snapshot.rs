@@ -78,6 +78,7 @@ impl Game {
             actual_journal: None,
             prospective_entry: None,
             replacement_answers: Arc::new([]),
+            replacement_request: None,
             quantity_log: vec![],
         };
         game.validate_stack_links()?;

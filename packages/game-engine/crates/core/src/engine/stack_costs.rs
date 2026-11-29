@@ -603,7 +603,7 @@ impl RulesTxn {
         // effect; only any-origin quantity replacements see it.
         let placed = if *change > zero {
             let creature = self.is_battlefield_creature(object)?;
-            Some(self.replace_quantity(
+            let application = self.replace_quantity(
                 replacement::QuantityMember::Counters {
                     holder: object,
                     controller,
@@ -613,7 +613,8 @@ impl RulesTxn {
                 },
                 change,
                 false,
-            )?)
+            );
+            Some(self.defer_replacement(application)?)
         } else {
             None
         };

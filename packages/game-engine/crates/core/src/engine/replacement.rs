@@ -142,16 +142,6 @@ struct LiveRule<'a> {
     change: &'a QuantityModification,
 }
 
-/// The rule step that reached an unanswered choice carries it out in its
-/// error, through any forks, to `Game::commit_rule_step`.
-const ORDER_MARK: &str = "replacement order required: ";
-
-pub(super) fn requested_order(error: &str) -> Option<OrderRequest> {
-    let start = error.find(ORDER_MARK)? + ORDER_MARK.len();
-    let mut stream = serde_json::Deserializer::from_str(&error[start..]).into_iter();
-    stream.next()?.ok()
-}
-
 fn applies(rule: &LiveRule<'_>, member: &QuantityMember<'_>, produced_by_effect: bool) -> bool {
     // CR 614.16: an effect-only clause matches what a resolving effect or
     // another replacement produces.
@@ -251,7 +241,7 @@ impl RulesTxn {
         member: QuantityMember<'_>,
         original: &Quantity,
         produced_by_effect: bool,
-    ) -> Result<QuantityApplication, String> {
+    ) -> Result<QuantityApplication, RuleError> {
         let mut amount = original.clone();
         let mut applied: Vec<ReplacementKey> = vec![];
         if *original > Quantity::zero() {
@@ -293,8 +283,7 @@ impl RulesTxn {
                             offered,
                         },
                     };
-                    let ReplacementAnswer::Order { key } = self.replacement_answer(&request)?
-                    else {
+                    let ReplacementAnswer::Order { key } = self.replacement_answer(request)? else {
                         return Err("expected a replacement order answer".into());
                     };
                     eligible
@@ -335,7 +324,7 @@ impl RulesTxn {
         player: PlayerId,
         source: Option<ObjectId>,
         amount: &Quantity,
-    ) -> Result<QuantityApplication, String> {
+    ) -> Result<QuantityApplication, RuleError> {
         self.replace_quantity(QuantityMember::GainLife { player, source }, amount, false)
     }
 
@@ -357,23 +346,35 @@ impl RulesTxn {
         Ok(change)
     }
 
-    /// The recorded answer to `request`, or the error that suspends the
-    /// rule step for it.
-    fn replacement_answer(&self, request: &OrderRequest) -> Result<ReplacementAnswer, String> {
+    /// The recorded answer or a request to suspend the unwritten step.
+    fn replacement_answer(&self, request: OrderRequest) -> Result<ReplacementAnswer, RuleError> {
         if let Some(answer) = self
             .replacement_answers
             .iter()
-            .find(|answer| answer.request == *request)
+            .find(|answer| answer.request == request)
         {
             return Ok(answer.chosen.clone());
         }
-        if !self.is_live(request.chooser) || self.replacement_candidates(request)?.is_empty() {
+        if !self.is_live(request.chooser) || self.replacement_candidates(&request)?.is_empty() {
             return Err("unanswerable replacement order".into());
         }
-        Err(format!(
-            "{ORDER_MARK}{}",
-            serde_json::to_string(request).map_err(|e| e.to_string())?
-        ))
+        Err(RuleError::ReplacementOrder(Box::new(request)))
+    }
+
+    /// Some rule routines still return text on failure. Carry the request on
+    /// their private stage while the error unwinds; it is never game state.
+    /// Callers propagate this error out of the stage immediately.
+    pub(super) fn defer_replacement<T>(
+        &mut self,
+        result: Result<T, RuleError>,
+    ) -> Result<T, String> {
+        match result {
+            Err(RuleError::ReplacementOrder(request)) => {
+                self.replacement_request = Some(request);
+                Err("rule step awaits a replacement choice".into())
+            }
+            result => result.map_err(String::from),
+        }
     }
 
     pub(super) fn entry_value(
@@ -382,14 +383,14 @@ impl RulesTxn {
         chooser: PlayerId,
         shown: Option<ObjectId>,
         spec: EntryChoiceSpec,
-    ) -> Result<EntrySelection, String> {
+    ) -> Result<EntrySelection, RuleError> {
         let request = OrderRequest {
             chooser,
             holder,
             shown,
             choice: ReplacementChoice::Entry { spec },
         };
-        let ReplacementAnswer::Entry { selection } = self.replacement_answer(&request)? else {
+        let ReplacementAnswer::Entry { selection } = self.replacement_answer(request)? else {
             return Err("expected a replacement entry answer".into());
         };
         Ok(selection)
