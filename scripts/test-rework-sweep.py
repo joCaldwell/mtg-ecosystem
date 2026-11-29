@@ -249,6 +249,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_block_header_sites',
                                             'compiler_raw_static_carrier_sites',
                                             'compiler_serialized_field_admission_sites',
+                                            'compiler_r5_ingest_bridge_sites',
                                             'compiler_raw_account_resolution_sites', 'compiler_raw_printed_clause_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
@@ -726,6 +727,24 @@ class SweepTests(unittest.TestCase):
             'count': 5,
             'sites': ['compiler/src/compose.rs:1', 'compiler/src/ingest/mirror.rs:1']
                      + ['compiler/src/ingest/mirror.rs:2'] * 3,
+        })
+
+    def test_r5_ingest_bridge_guardrail_counts_conversion_and_synthesized_fields(self):
+        self.write_guardrail_sources(self.out)
+        ingest = self.out / 'compiler/src/ingest'
+        ingest.mkdir(parents=True, exist_ok=True)
+        (ingest / 'mod.rs').write_text('fn read() { row.into_legacy(); }\n')
+        (ingest / 'r5.rs').write_text('struct Record { _binding: serde::de::IgnoredAny }\n')
+        (ingest / 'r6.rs').write_text(
+            'fn into_legacy() {\n'
+            '    let _ = Record { _binding: serde::de::IgnoredAny };\n'
+            '    invalid("record", "unknown field `name`");\n'
+            '}\n'
+            '#[cfg(test)]\nmod tests { fn into_legacy() {} }\n')
+        self.assertEqual(guardrails(self.out)['compiler_r5_ingest_bridge_sites'], {
+            'count': 4,
+            'sites': ['compiler/src/ingest/mod.rs:1', 'compiler/src/ingest/r6.rs:1',
+                      'compiler/src/ingest/r6.rs:2', 'compiler/src/ingest/r6.rs:3'],
         })
 
     def test_raw_control_peel_guardrail_counts_field_accesses_and_counted_hooks(self):
