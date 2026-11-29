@@ -16,27 +16,51 @@
 //! | every cost's payer; `{T}`'s source; a milled or discarded-hand cost's zone owner | the controller; the source | CR 118.1, 601.2h, 602.2b |
 //! | an unprinted creator or recipient of tokens, counters or a zone move; your (next) turn | the controller | CR 109.5, 111.2 |
 //! | "other"/"another" | the source | CR 109.2, 201.5 |
-//! | "it"/"that" | the one target or source named before it | CR 608.2c |
+//! | `{Q}`'s source; a "you attack" trigger's attacker | the source; the controller | CR 107.6, 508.1 |
+//! | an announced `{X}` of an activation cost; another `{X}` or X of a sentence that says "where X is" | the announced X; the bound value | CR 107.3a, 107.3m |
+//! | a ward cost's payer | the player whose spell or ability targets the source | CR 702.21a |
+//! | an entry static's filter; what happens as the permanent enters | the static's controller; the entering controller | CR 109.5, 614.12 |
+//! | "under its owner's control", "its owner's library" | the moved object's owner | CR 110.2a |
+//! | defending player | the attacker's defending player | CR 506.2, 508.1b |
+//! | an ability a static grants in quotes | its own block's account, scoped to it | CR 113.10 |
+//! | "it"/"that"/"them" | the one antecedent below | CR 608.2c |
+//!
+//! A pronoun's antecedent is the direct object of an earlier instruction,
+//! the trigger's object, a blocker a "becomes blocked by" trigger names,
+//! the cast spell a trigger describes when the noun restates its class, or
+//! the source (CR 603.2, 608.2c). It is read within its mode (CR 700.2);
+//! a condition's objects (CR 603.4), the step's own selection under its
+//! chooser (CR 701.21a) and a cost's objects (CR 601.2h, 602.2b) yield to
+//! the instructions' objects; a noun restating card types prefers the
+//! antecedent described with them; an instant or sorcery spell is never
+//! "them" or a permanent's noun; "that card" is the card a permanent was
+//! (CR 109.2, 608.2h); "it" after "from among them" is the selected card.
+//! "It's still a land." completes the sentence that added the type
+//! (CR 205.1b), and a token's restated characteristics fold into its
+//! creation (CR 111.4).
 //!
 //! The controller role is the block's: a spell's controller, a static
 //! ability's controller, or (activated, triggered, chapter, loyalty and
 //! activated or triggered keyword abilities, CR 702) the ability's.
 //!
-//! **Rejected shapes keep the binder.** Another pronoun or player word; a
-//! nested ability; bindings; an announced X; a keyword cost of a static
-//! keyword; a payer chosen at resolution ("unless any player pays");
-//! intrinsic payment choices; an entry, alternative-cost or permission
-//! static that names its player; a granted ability's references (their own
-//! scope, CR 113.10). "Other" excludes the source only in a permanent's
-//! ability (CR 110.4), before any instruction or other named object, while
-//! the source has not left (CR 400.7); in a cost, only as a sacrifice
-//! cost's own exclusion. A pronoun's antecedent is the direct object of an
-//! earlier instruction, never a trigger's event object (CR 603.7c) or one
-//! named in an amount, and the account names none once an instruction has
-//! moved an object (CR 400.7) or introduced objects no reference names (a
-//! token, milled or looked-at cards). After a cost moved the source, "it"
-//! names the source only as a damage source, by its last known information
-//! (CR 608.2h).
+//! **Rejected shapes reject the card**, located at `account` with their
+//! reason: an AST field or value outside the vocabulary
+//! (`vocabulary:<field>[=<value>]`); another pronoun or player word; a
+//! nested ability other than a quoted grant, or a delayed or reflexive
+//! trigger whose instructions take its own targets, relations or bound
+//! values (CR 603.7, 603.12); a pronoun inside a delayed trigger whose event
+//! has an object (CR 603.7c); more than one binding or an unannounced X; a
+//! keyword cost of a static keyword; a payer chosen at resolution ("unless
+//! any player pays"); intrinsic payment choices; an entry, alternative-cost
+//! or permission static that names its player. "Other" excludes the source
+//! only in a permanent's ability (CR 110.4), before any instruction or other
+//! named object, while the source has not left (CR 400.7); in a cost, only
+//! as a sacrifice cost's own exclusion. A pronoun with no antecedent above,
+//! or more than one, rejects, as does one named in its own instruction's
+//! amount; the account names none once an instruction has moved an object
+//! (CR 400.7) or introduced objects no reference names (a token, milled or
+//! looked-at cards). After a cost moved the source, "it" names the source
+//! only as a damage source, by its last known information (CR 608.2h).
 //! "If you do"/"If you don't" follows exactly one optional instruction of
 //! the preceding sentence (CR 608.2c-d).
 //!
@@ -54,12 +78,12 @@
 //! Keyword lines must spell their keywords
 //! ([`printed_keywords`](super::printed_keywords)). The words of a clause
 //! are the pinned grammar's reading of it; the proof checks the clause
-//! structure the account certifies. A text or count that
-//! disagrees with the AST keeps the binder; a keyword line that does not
-//! spell its keywords rejects.
+//! structure the account certifies. A text, count or keyword line that
+//! disagrees with the AST rejects.
 //!
-//! **Use.** Composition takes this account in place of the archive's
-//! resolution and never reads the binder for a claimed card.
+//! **Use.** Composition takes this account for every card in place of the
+//! archive's resolution; no binder verdict is read, and a declined card
+//! rejects with no fallback.
 use super::*;
 use regex::Regex;
 use serde::de::{MapAccess, SeqAccess, Visitor};
@@ -816,6 +840,8 @@ struct Walker<'a> {
     /// The class of the event's object a trigger describes without a
     /// reference ("whenever you cast a spell").
     event_class: Option<String>,
+    /// The selections the block's sacrifices choose (CR 701.21a).
+    sacrificed: Vec<String>,
     /// The instructions of delayed triggers whose events have objects.
     delayed_events: Vec<String>,
     /// The trigger names the creature blocking the source.
@@ -1049,6 +1075,7 @@ fn refs(ability: &Node, permanent: bool, x_cost: bool, linked: &[Choice]) -> Pro
         named: vec![],
         event_class: None,
         delayed_events: vec![],
+        sacrificed: vec![],
         blocked_by: trigger.is_some_and(|t| t.has("by")),
         described: vec![],
         moved_before: false,
@@ -1386,6 +1413,14 @@ impl Walker<'_> {
         if let Some(types) = described_types(node) {
             self.described.push((path.to_owned(), types));
         }
+        if (node.str("cost") == Some("sacrifice") || node.str("effect") == Some("sacrifice"))
+            && node
+                .get("what")
+                .and_then(|w| w.str("ref"))
+                .is_some_and(|r| EVALUATED_OBJECTS.contains(&r))
+        {
+            self.sacrificed.push(format!("{path}/what"));
+        }
         // CR 113.10: an ability a static grants in quotes is accounted as
         // its own block, scoped to it.
         if field == Some("ability") && QUOTED.is_match(path) && node.str("kind").is_some() {
@@ -1554,6 +1589,15 @@ impl Walker<'_> {
         let reference = node.str("ref");
         // CR 603.2: "whenever you cast a Spirit spell" describes the event's
         // object without a reference.
+        // "They gain haste": a recipient pronoun is "them".
+        if let [(key, Node::Str(word))] = fields
+            && key == "recipient"
+            && word == "they"
+        {
+            let named = self.antecedent(path, false, false, false, None, &[])?;
+            self.push(path.to_owned(), json!({ "ref": named }));
+            return Ok(());
+        }
         if path == "/trigger/what" && reference.is_none() {
             self.event_class = node.str("cls").map(str::to_owned);
         }
@@ -1638,14 +1682,17 @@ impl Walker<'_> {
                     names_source = true;
                 }
                 "it" | "that" | "them"
-                    if fields
-                        .iter()
-                        .all(|(k, _)| matches!(k.as_str(), "ref" | "noun" | "filter")) =>
+                    if fields.iter().all(|(k, v)| {
+                        matches!(k.as_str(), "ref" | "noun" | "filter")
+                            || (k == "plural" && r == "that" && *v == Node::Bool(true))
+                    }) =>
                 {
                     let card = node.get("filter").and_then(|f| f.str("cls")) == Some("card");
                     let types = described_types(node).unwrap_or_default();
                     let cls = node.get("filter").and_then(|f| f.str("cls"));
-                    let named = self.antecedent(path, r == "it", card, r != "them", cls, &types)?;
+                    // "Those cards" is "them" with a noun.
+                    let one = r != "them" && !node.has("plural");
+                    let named = self.antecedent(path, r == "it", card, one, cls, &types)?;
                     // CR 608.2c: "reveal a card from among them" ("put one
                     // of them") selects one of the instruction's objects.
                     if (path.ends_with("/fromAmong") || path.ends_with("/pool"))
@@ -1673,6 +1720,35 @@ impl Walker<'_> {
                     self.push(
                         path.to_owned(),
                         json!({"ref": {"ref": "step-result", "step": step, "role": "remainder"}}),
+                    );
+                }
+                // CR 701.21a: "the sacrificed creature" is the one object
+                // the block's sacrifice selected.
+                "related"
+                    if node.str("number") == Some("singular")
+                        && node.get("relation").is_some_and(|relation| {
+                            relation.str("relation") == Some("event-result")
+                                && relation.str("event") == Some("sacrifice")
+                                && relation.str("scope") == Some("contextual")
+                                && matches!(relation, Node::Obj(f) if f.len() == 3)
+                        })
+                        && fields.iter().all(|(k, _)| {
+                            matches!(k.as_str(), "ref" | "number" | "filter" | "relation")
+                        }) =>
+                {
+                    let [step] = self.sacrificed.as_slice() else {
+                        return Err(no("related:sacrificed"));
+                    };
+                    if !step.starts_with("/costs/")
+                        && !step_of(step).is_some_and(|s| {
+                            s != step_of(path).unwrap_or_default() && after(s, path)
+                        })
+                    {
+                        return Err(no("related:sacrificed"));
+                    }
+                    self.push(
+                        path.to_owned(),
+                        json!({"ref": {"ref": "step-result", "step": step, "role": "selection"}}),
                     );
                 }
                 r => return Err(Decline(format!("ref:{r}"))),
@@ -1788,7 +1864,15 @@ impl Walker<'_> {
             self.push(format!("{path}/who"), json!({"ref": you}));
         }
         let your_turn = matches!(node.str("condition"), Some("your-turn" | "not-your-turn"))
-            || node.str("duration") == Some("your-next-turn");
+            || matches!(
+                node.str("duration"),
+                Some(
+                    "your-next-turn"
+                        | "end-of-your-next-turn"
+                        | "your-next-end-step"
+                        | "your-next-upkeep"
+                )
+            );
         if your_turn && !node.has("whose") {
             let you = controller(you)?;
             self.push(format!("{path}/whose"), json!({"ref": you}));
@@ -1914,7 +1998,7 @@ impl Walker<'_> {
         // An instruction's own operand, also of an instruction a delayed
         // trigger of this block makes.
         static OPERAND: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"^(/effects/\d+/steps/\d+(/steps/\d+)*)+/[A-Za-z]+$").unwrap()
+            Regex::new(r"^(/effects/\d+/steps/\d+(/steps/\d+)*)+/(permission/)?[A-Za-z]+$").unwrap()
         });
         // CR 603.7c: a delayed trigger's instructions may name its own
         // event's object, which the account does not model.
@@ -2148,12 +2232,22 @@ impl Walker<'_> {
             return Err(no("pronoun:ambiguous"));
         };
         // "This creature deals damage equal to its power": an amount may
-        // read the object its own instruction names.
+        // read the object its own instruction names; "it deals damage equal
+        // to its power" reads the damage source both pronouns name.
+        let step = step_of(path);
+        let subject = step.and_then(|step| {
+            let source = format!("{step}/source");
+            self.out
+                .iter()
+                .find(|(at, _)| *at == source)
+                .map(|(_, value)| &value["ref"])
+        });
         if path.contains("/amount")
+            && subject != Some(entry)
             && self
                 .named
                 .iter()
-                .any(|(_, at)| step_of(at).is_some() && step_of(at) == step_of(path))
+                .any(|(_, at)| step_of(at).is_some() && step_of(at) == step)
         {
             return Err(no("pronoun:amount"));
         }
@@ -2646,6 +2740,7 @@ const FIELDS: &[&str] = &[
     "nonSupertypes",
     "nonToken",
     "nonTypes",
+    "number",
     "occurrence",
     "of",
     "on",
@@ -2667,6 +2762,7 @@ const FIELDS: &[&str] = &[
     "permission",
     "phase",
     "player",
+    "plural",
     "pool",
     "position",
     "power",
@@ -2927,6 +3023,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "life-change",
             "mill",
             "put-counters",
+            "sacrifice",
         ],
     ),
     ("extremum", &["maximum"]),
@@ -3050,6 +3147,7 @@ const VALUES: &[(&str, &[&str])] = &[
     ("multicolored", &["true"]),
     ("nextOnly", &["true"]),
     ("nonToken", &["true"]),
+    ("number", &["singular"]),
     ("occurrence", &["each", "next"]),
     ("of", &["affected-creature"]),
     ("op", &["eq", "ge", "gt", "le", "lt"]),
@@ -3109,6 +3207,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "you",
         ],
     ),
+    ("plural", &["true"]),
     ("position", &["bottom", "top"]),
     ("predefined", &["Clue", "Food", "Gold", "Treasure"]),
     ("pretend", &["lacks-keyword"]),
@@ -3129,6 +3228,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "filter",
             "from-pool",
             "it",
+            "related",
             "rest",
             "self",
             "target",
@@ -3169,7 +3269,7 @@ const VALUES: &[(&str, &[&str])] = &[
             "maximum-hand-size",
         ],
     ),
-    ("scope", &["all-colors", "color", "this-way"]),
+    ("scope", &["all-colors", "color", "contextual", "this-way"]),
     ("selection", &["all"]),
     ("shield", &["damage-budget", "events"]),
     ("snapshot", &["effect-created"]),

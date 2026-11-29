@@ -38,8 +38,8 @@ use super::*;
 use serde_json::json;
 
 /// Whether `block`'s printed `text` spells its keywords: `Ok(false)` for a
-/// keyword with no form above, which keeps the binder, and a rejection for
-/// a line that differs.
+/// keyword with no form above, which the account declines as unspelled,
+/// and a rejection for a line that differs.
 pub(super) fn proved(block: &ast::AbilityKeywords, text: &str) -> Result<bool, Failure> {
     let ast::AbilityKeywords {
         ability_word: None,

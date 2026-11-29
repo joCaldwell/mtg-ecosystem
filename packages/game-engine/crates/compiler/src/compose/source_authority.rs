@@ -1,7 +1,7 @@
 //! Ordered registry of whole-card Rust source authorities.
 //!
-//! Composition asks the registry before it decodes any binder verdict,
-//! projection or segment. Each family claims a card only from its complete
+//! Composition asks the registry before it decodes any projection or
+//! segment. Each family claims a card only from its complete
 //! typed AST, with every field destructured, so a cross-family or
 //! extra-field card stays entirely on its existing authority. Two families
 //! claiming one card is a registration fault, never a precedence rule.
@@ -11,8 +11,9 @@
 //! Families and their supported and rejected shapes:
 //! [`source_action`](super::source_action).
 //!
-//! Account families prove the whole card's reference account instead, which
-//! the general lowering reads in place of the binder's resolution:
+//! Every other card takes the whole-card reference account Rust proves,
+//! which the general lowering reads in place of the archive's resolution;
+//! a card it declines rejects:
 //! [`block_account`](super::block_account) (AST-local references, with
 //! keyword lines proved by [`printed_keywords`](super::printed_keywords)).
 use super::*;

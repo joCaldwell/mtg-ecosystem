@@ -931,7 +931,7 @@ fn compose(
         return source_authority::compose(archive, &mut card, claim, evidence);
     }
     let mut searches = source_search::discover(archive, &card, evidence)?;
-    // A sole claimed spell has no untouched block that requires the binder.
+    // A sole claimed spell has no untouched block that requires the account.
     if searches
         .get(&0)
         .is_some_and(source_search::CheckedSearch::spell)

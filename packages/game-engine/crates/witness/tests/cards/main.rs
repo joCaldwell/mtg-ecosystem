@@ -63,3 +63,15 @@ fn has_verb(
             found
         })
 }
+
+/// A frozen R5 card the block account declines rejects whole, located at
+/// `account` with the declined shape, and never lowers through another path.
+#[track_caller]
+fn account_rejects(raw: &str, reason: &str) {
+    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+    assert!(
+        matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason: actual }
+            if path == "account" && actual == reason),
+        "expected account rejection {reason}, got {result:?}"
+    );
+}
