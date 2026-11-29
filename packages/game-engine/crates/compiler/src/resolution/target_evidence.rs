@@ -17,6 +17,23 @@ impl<'a> Paths<'a> {
         Self(nodes)
     }
 
+    pub(crate) fn omit_subtree(&mut self, path: &str) {
+        self.0.retain(|at, _| {
+            at != path
+                && !at
+                    .strip_prefix(path)
+                    .is_some_and(|tail| tail.starts_with('/'))
+        });
+    }
+
+    pub(crate) fn nodes(&self) -> impl Iterator<Item = (&str, ast::AbilityNode<'a>)> + '_ {
+        self.0.iter().map(|(path, node)| (path.as_str(), *node))
+    }
+
+    pub(crate) fn node(&self, path: &str) -> Option<ast::AbilityNode<'a>> {
+        self.0.get(path).copied()
+    }
+
     pub(crate) fn ability(&self, path: &str) -> Option<&'a ast::Ability> {
         match self.0.get(path)? {
             ast::AbilityNode::Ability(ability) => Some(ability),
@@ -64,6 +81,35 @@ impl<'a> Paths<'a> {
     pub(crate) fn effect(&self, path: &str) -> Option<&'a ast::Effect> {
         match self.0.get(path)? {
             ast::AbilityNode::Effect(effect) => Some(effect),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn cost(&self, path: &str) -> Option<&'a ast::Cost> {
+        match self.0.get(path)? {
+            ast::AbilityNode::Cost(cost) => Some(cost),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn trigger(&self, path: &str) -> Option<&'a ast::Trigger> {
+        match self.0.get(path)? {
+            ast::AbilityNode::Trigger(trigger) => Some(trigger),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn filter(&self, path: &str) -> Option<&'a ast::ObjectFilter> {
+        match self.0.get(path)? {
+            ast::AbilityNode::Filter(filter) => Some(filter),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn filter_class(&self, path: &str) -> Option<ast::ObjectFilterCls> {
+        match self.0.get(path)? {
+            ast::AbilityNode::Filter(filter) => filter.cls,
+            ast::AbilityNode::CastFilter(filter) => filter.cls,
             _ => None,
         }
     }
