@@ -842,6 +842,12 @@ fn unsupported_named_mana_riders_and_restrictions_reject() {
     }
     for (name, raw, path, reason) in [
         (
+            "Castle Garenbrig",
+            record!("de75e5dd-8a52-406c-b55c-96d686885500"),
+            "faces[0].result.lines[2].ability",
+            "mana:spend:unproved_source_account",
+        ),
+        (
             "Hall of the Bandit Lord",
             record!("32fe7ac4-86f5-44af-9f73-ee8f6a9ce2ba"),
             "resolution",

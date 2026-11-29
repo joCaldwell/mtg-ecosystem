@@ -387,6 +387,28 @@ fn lower_spend_rule(
     Ok(Some(rule))
 }
 
+pub(crate) fn uses_standalone_spend_permission(ability: &ast::Ability) -> bool {
+    let ast::Ability::Activated(ability) = ability else {
+        return false;
+    };
+    ability
+        .effects
+        .iter()
+        .flat_map(|sentence| &sentence.steps)
+        .any(|step| {
+            let ast::Effect::AddMana(added) = step else {
+                return false;
+            };
+            lower_spend_rule(added.restriction.as_deref(), added.riders.as_deref()).is_ok_and(
+                |rule| {
+                    rule.is_some_and(|rule| {
+                        rule.on_spend.is_none() && !rule.reads_creature_type_choice()
+                    })
+                },
+            )
+        })
+}
+
 fn spend_purchase(purchase: &ast::ManaSpendingUse) -> Result<ManaSpendPermit, Failure> {
     use ast::{ManaSpendingUse, ObjectFilterCls};
     match purchase {

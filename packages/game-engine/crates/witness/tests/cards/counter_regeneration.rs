@@ -788,7 +788,6 @@ fn ranked_frozen_spend_restrictions_compile() {
     let artifact = Pred(vec![Atom::Type {
         kind: CardKind::Artifact,
     }]);
-    let creature = Pred::creatures();
     let colorless = Pred(
         [Color::W, Color::U, Color::B, Color::R, Color::G]
             .map(|color| Atom::NotColor { color })
@@ -811,10 +810,6 @@ fn ranked_frozen_spend_restrictions_compile() {
         (
             record!("b36accb4-cde6-4b1d-b549-8c975cfa999d"),
             ManaUnitRule::new(vec![spell(artifact.clone()), ability(artifact)], None),
-        ),
-        (
-            record!("de75e5dd-8a52-406c-b55c-96d686885500"),
-            ManaUnitRule::new(vec![spell(creature.clone()), ability(creature)], None),
         ),
         (
             record!("f9d3b046-0b95-4103-a630-4b3fb88bb60b"),
