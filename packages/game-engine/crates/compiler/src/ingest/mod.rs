@@ -4,38 +4,27 @@ use super::*;
 
 mod printed;
 pub(crate) use printed::evidence;
+mod r5;
 mod r6;
 pub(crate) use r6::ArchiveEvidence;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Record {
-    pub(crate) record_type: String,
+/// The card input shared by all cuts after decoding their wire envelopes.
+/// Source and parse bytes still come directly from the pinned record.
+pub(crate) struct CardRecord {
+    record_type: String,
     pub(crate) source_index: u32,
     pub(crate) oracle_identity: String,
     pub(crate) source_sha256: String,
     pub(crate) source: Box<RawValue>,
-    pub(crate) status: String,
-    pub(crate) faces: Vec<Face>,
-    pub(crate) ast_sha256: Option<String>,
-    /// The retired binder's fields on R5 and R6 rows. Rust proves its own
-    /// account from the printed card and never reads or checks them.
-    #[serde(default, rename = "binding")]
-    _binding: serde::de::IgnoredAny,
-    #[serde(default, rename = "bindingSha256")]
-    _binding_sha256: serde::de::IgnoredAny,
-    #[serde(default, rename = "resolution")]
-    _resolution: serde::de::IgnoredAny,
-    #[serde(default, rename = "resolutionSha256")]
-    _resolution_sha256: serde::de::IgnoredAny,
+    parsed: bool,
+    faces: Vec<FaceRecord>,
+    ast_sha256: Option<String>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Face {
-    pub(crate) source_face_index: u32,
-    pub(crate) status: String,
-    pub(crate) result: Box<RawValue>,
+struct FaceRecord {
+    source_face_index: u32,
+    attempted: bool,
+    result: Box<RawValue>,
 }
 
 #[derive(Deserialize)]
@@ -163,7 +152,7 @@ pub(crate) fn activation_mana(symbols: &[String], field: &str) -> Result<Activat
 
 pub(crate) struct CardSource {
     pub(crate) layout: FaceLayout,
-    pub(crate) record: Record,
+    pub(crate) record: CardRecord,
     pub(crate) shape: serde_json::Value,
     pub(crate) source: Source,
     pub(crate) faces: Vec<(SourceFace, ParseResult)>,
@@ -177,15 +166,19 @@ impl CardSource {
     }
 }
 
+fn incomplete_parse() -> Failure {
+    unsupported("status", "complete-card parsing is required")
+}
+
 /// CR 712.3, 712.8, 715.2: each face of a double-faced card, and each part
 /// of an adventurer, is an independent printed set of characteristics.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(crate) fn read_card(archive: &AcceptedArchive, record: &str) -> Result<CardSource, Failure> {
     // Keep this match exhaustive: it is what makes a new cut choose its reader.
-    let r: Record = match archive.cut {
-        ArchiveCut::R5 => decode(record, "record")?,
+    let r = match archive.cut {
+        ArchiveCut::R5 => r5::read(record)?,
         ArchiveCut::R6 | ArchiveCut::R7 => {
-            r6::RecordR6::read(record, archive.cut)?.into_legacy()?
+            r6::RecordR6::read(record, archive.cut)?.into_card_record()?
         }
     };
     if r.record_type != "card" {
@@ -288,8 +281,8 @@ pub(crate) fn read_card(archive: &AcceptedArchive, record: &str) -> Result<CardS
             return Err(unsupported("source.keywords", "keyword:read_ahead"));
         }
     }
-    if r.status != "parsed" {
-        return Err(unsupported("status", "complete-card parsing is required"));
+    if !r.parsed {
+        return Err(incomplete_parse());
     }
     if printed.len() != r.faces.len() {
         return Err(invalid("faces", "missing or duplicated source face"));
@@ -303,7 +296,7 @@ pub(crate) fn read_card(archive: &AcceptedArchive, record: &str) -> Result<CardS
         .zip(&r.faces)
         .enumerate()
         .map(|(index, (source, face))| {
-            if face.source_face_index as usize != index || face.status != "attempted" {
+            if face.source_face_index as usize != index || !face.attempted {
                 return Err(invalid("faces", "missing or duplicated source face"));
             }
             if (layout != FaceLayout::Single && source.loyalty.is_some())
