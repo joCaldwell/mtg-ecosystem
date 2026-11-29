@@ -627,11 +627,9 @@ impl PlayerBinding {
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 // ---------------------------------------------------------------------------
 
-/// Decode one printed operand as its generated AST type. The block already
-/// decoded as the complete AST, so a failure here is an archive defect. The
-/// generated `Option` fields read an explicit `null` as absent; a printed
-/// operand never spells a term as `null`, so one anywhere in the operand
-/// rejects it rather than silently dropping that term.
+/// Decode a JSON fixture as its generated AST operand type. Reject explicit
+/// nulls before decoding, as the compiler does at the whole-ability boundary.
+#[cfg(test)]
 pub(crate) fn typed<T: serde::de::DeserializeOwned>(
     value: &impl serde::Serialize,
     kind: &str,

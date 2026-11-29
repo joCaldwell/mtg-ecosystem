@@ -245,6 +245,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_resolution_readers', 'compiler_raw_library_look_sites',
                                             'compiler_raw_library_shape_sites',
                                             'compiler_raw_operand_retirement_sites',
+                                            'compiler_json_lowering_sites',
                                             'compiler_sentence_carrier_sites',
                                             'compiler_block_header_sites',
                                             'compiler_raw_static_carrier_sites',
@@ -745,6 +746,23 @@ class SweepTests(unittest.TestCase):
             'count': 4,
             'sites': ['compiler/src/ingest/mod.rs:1', 'compiler/src/ingest/r6.rs:1',
                       'compiler/src/ingest/r6.rs:2', 'compiler/src/ingest/r6.rs:3'],
+        })
+
+    def test_json_lowering_guardrail_counts_reads_and_shapes_outside_tests(self):
+        self.write_guardrail_sources(self.out)
+        verbs = self.out / 'compiler/src/rules/verbs'
+        verbs.mkdir(parents=True, exist_ok=True)
+        (verbs / 'antecedent.rs').write_text(
+            'fn names() { serde_json::to_value(instruction); }\n'
+            '// serde_json::to_value(instruction);\n')
+        (verbs / 'discard.rs').write_text('fn lower() { serde_json::json!({"cls": "card"}); }\n')
+        (verbs / 'destroy.rs').write_text(
+            'fn lower() { json!({"damageHistory": {}}); }\n'
+            '#[cfg(test)]\nmod tests { fn example() { json!(null); } }\n')
+        self.assertEqual(guardrails(self.out)['compiler_json_lowering_sites'], {
+            'count': 3,
+            'sites': [f'compiler/src/rules/verbs/{file}.rs:1'
+                      for file in ('antecedent', 'destroy', 'discard')],
         })
 
     def test_raw_control_peel_guardrail_counts_field_accesses_and_counted_hooks(self):

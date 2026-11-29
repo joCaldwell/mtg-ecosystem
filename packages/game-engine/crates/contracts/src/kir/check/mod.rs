@@ -15,6 +15,7 @@ mod life;
 mod mana;
 mod modify;
 mod move_zone;
+mod movement;
 mod sacrifice;
 mod tap;
 mod tokens;
@@ -256,6 +257,18 @@ pub fn reads_event_subject(program: &SpellProgram) -> bool {
     let env = scan_env();
     let mut walk = Walk::scan(&env, Some(false));
     walk.program(program).is_err() || walk.event_subject == Some(true)
+}
+
+/// Whether a zone-changing verb explicitly names this reference (CR 400.7).
+/// Delayed and reflexive bodies also count for compiler antecedent admission.
+pub fn references_moved_object(instructions: &[Instruction], named: Ref) -> bool {
+    instructions.iter().any(|Instruction::Kernel { node, .. }| {
+        let mut found = false;
+        visit_verbs_in(node, true, &mut |verb| {
+            found = found || movement::names(verb, named)
+        });
+        found
+    })
 }
 
 fn scan_env() -> Env<'static> {
@@ -2188,29 +2201,40 @@ fn subject_choice_capability(action: SubjectChoiceAction) -> Capability {
 
 /// Calls `visit` for every verb of a node, in written order.
 pub fn visit_verbs<'a>(node: &'a Node, visit: &mut impl FnMut(&'a Verb)) {
+    visit_verbs_in(node, false, visit);
+}
+
+fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnMut(&'a Verb)) {
     match node {
         Node::Do(verb) => {
             visit(verb);
             if let Verb::CreateDelayedTrigger { node, .. } = verb {
-                visit_verbs(node, visit);
+                visit_verbs_in(node, enter_triggers, visit);
             }
         }
-        Node::Seq(nodes) => nodes.iter().for_each(|node| visit_verbs(node, visit)),
+        Node::Seq(nodes) => nodes
+            .iter()
+            .for_each(|node| visit_verbs_in(node, enter_triggers, visit)),
         Node::If {
             then, otherwise, ..
         } => {
-            visit_verbs(then, visit);
+            visit_verbs_in(then, enter_triggers, visit);
             if let Some(otherwise) = otherwise {
-                visit_verbs(otherwise, visit);
+                visit_verbs_in(otherwise, enter_triggers, visit);
             }
         }
         Node::Optional { node, .. } | Node::UnlessPays { node, .. } | Node::IfPays { node, .. } => {
-            visit_verbs(node, visit)
+            visit_verbs_in(node, enter_triggers, visit)
         }
         Node::ForEach { body, .. }
         | Node::Choose { body, .. }
         | Node::ChooseCreatureType { body, .. }
-        | Node::RevealTop { body, .. } => visit_verbs(body, visit),
+        | Node::RevealTop { body, .. } => visit_verbs_in(body, enter_triggers, visit),
+        Node::Delayed { program, .. } | Node::Reflexive { program, .. } if enter_triggers => {
+            for Instruction::Kernel { node, .. } in &program.instructions {
+                visit_verbs_in(node, enter_triggers, visit);
+            }
+        }
         Node::Delayed { .. } | Node::Reflexive { .. } | Node::ChooseSubjects { .. } => {}
     }
 }

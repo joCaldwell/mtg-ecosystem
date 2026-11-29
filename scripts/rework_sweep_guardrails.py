@@ -487,6 +487,24 @@ def compiler_raw_library_look_sites(sources, strings):
     return {'count': len(sites), 'sites': sites}
 
 
+def compiler_json_lowering_sites(sources):
+    """Count JSON reads of earlier instructions and JSON operand literals."""
+    base = 'compiler/src/rules/verbs'
+    patterns = {
+        f'{base}/antecedent.rs': r'\bserde_json::to_value\s*\(',
+        f'{base}/discard.rs': r'\bjson!\s*\(',
+        f'{base}/destroy.rs': r'\bjson!\s*\(',
+    }
+    sites = []
+    for path, pattern in patterns.items():
+        code = sources.get(path, '')
+        tests = re.search(r'#\[cfg\(test\)\]', code)
+        production = code[:tests.start()] if tests else code
+        sites.extend(f'{path}:{production.count(chr(10), 0, match.start()) + 1}'
+                     for match in re.finditer(pattern, production))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_raw_library_shape_sites(sources):
     """Inventory raw AST shapes in the library and adjacent movement lowerers."""
     raw = re.compile(r'\barchived\b|\bast_is\s*\(|\bjson\s*!\s*[(\[{]')
@@ -1145,6 +1163,7 @@ def guardrails(crates):
         'compiler_raw_printed_clause_sites': compiler_raw_printed_clause_sites(sources, literals),
         'compiler_raw_library_look_sites': compiler_raw_library_look_sites(sources, literals),
         'compiler_raw_library_shape_sites': compiler_raw_library_shape_sites(sources),
+        'compiler_json_lowering_sites': compiler_json_lowering_sites(sources),
         'compiler_raw_operand_retirement_sites': compiler_raw_operand_retirement_sites(sources),
         'compiler_sentence_carrier_sites': compiler_sentence_carrier_sites(sources),
         'compiler_block_header_sites': compiler_block_header_sites(sources, literals),
