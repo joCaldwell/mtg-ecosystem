@@ -2,19 +2,19 @@
 //!
 //! A printed sentence may wrap ordinary steps in control: "you may"
 //! (an `optional` step or an `optional-group`), "unless [a player] pays"
-//! and an "if"/"unless" condition. Control is peeled off the AST sentence;
-//! the remaining core steps lower through the unchanged verb lowerers; the
-//! instructions each wrapped step range produced are then nested under one
-//! Kernel IR control node, in printed order:
+//! and an "if"/"unless" condition. The typed core sentences lower through the
+//! shared verb lowerers. Each control wraps the range of instructions its
+//! steps produced, with chooser and condition paths in the printed AST:
 //!
-//! * CR 608.2d: "may" is [`Node::Optional`]. Its chooser must be the
+//! * CR 603.5, 608.2d: "may" is [`Node::Optional`]. Its chooser must be the
 //!   ability's controller: a departed non-controlling chooser would need the
 //!   CR 800.4g reassignment the continuation does not perform. A target's
 //!   controller may choose to search and shuffle their own library: that
 //!   library leaves with them (CR 800.4a), so no reassigned choice acts.
 //!   Its body is made of verbs whose feasibility the continuation decides
 //!   before offering the choice (CR 701.26a: tapping a tapped permanent is
-//!   impossible).
+//!   impossible). Hidden hand and graveyard selection expresses the choice
+//!   in the selection's own bounds, as do private looks and public reveals.
 //! * CR 118.12a: a typed "unless [player] pays" sentence is
 //!   [`Node::UnlessPays`] for fixed mana, life or a single artifact discard.
 //! * CR 118.12, 608.2c: the typed "[player] may pay [cost]. If they
@@ -28,8 +28,8 @@
 //!   controls (CR 109.5), exact turn history for graveyard casts and
 //!   activations (CR 601.2i, 602.2b), and Boolean combinations.
 //!
-//! A wrapped step whose instruction range is empty, a wrap that overlaps
-//! another, a chooser or payer the resolution does not bind to a kernel
+//! A wrapped step whose instruction range is empty, partially overlapping
+//! ranges, a chooser or payer the resolution does not bind to a kernel
 //! player, and any condition outside these rows reject under
 //! `compose.control:<detail>`. Dependent clauses outside the admitted
 //! resolution costs reject under `compose.control:you_do`. A destroy step
@@ -39,7 +39,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use kir::{Cmp, Cond, Node, Payment, Ref};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
@@ -86,7 +86,7 @@ enum PaymentStep {
 /// A block's sentences with their control peeled off.
 pub(super) struct Peeled {
     /// The core sentences: printed steps, groups flattened, without control.
-    pub sentences: Vec<Value>,
+    pub sentences: Vec<Sentence>,
     wraps: Vec<Wrap>,
 }
 
@@ -100,16 +100,34 @@ impl Peeled {
 pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
     if shows_prefix(effects) || private_selection(effects) {
         return Ok(Peeled {
-            sentences: effects.to_vec(),
+            sentences: effects
+                .iter()
+                .map(decode_sentence)
+                .collect::<Result<_, _>>()?,
             wraps: vec![],
         });
     }
-    let mut sentences = Vec::with_capacity(effects.len());
+    let printed = effects
+        .iter()
+        .map(|sentence| {
+            if let Some(field) = null_field(sentence, "effects") {
+                return Err(unsupported(
+                    "compose.step",
+                    format!("explicit null in a step: {field}"),
+                ));
+            }
+            ast::Sentence::deserialize(sentence)
+                .map_err(|error| unsupported("compose.step", error.to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut sentences = Vec::with_capacity(printed.len());
     let mut wraps = Vec::new();
+    let mut printed = printed.into_iter().enumerate().peekable();
     // The printed optional payment an "if you do/don't" sentence reads.
     let mut payment = None;
-    for (index, sentence) in effects.iter().enumerate() {
-        if let Some((step, unless)) = paid_sentence(sentence, effects.get(index + 1)) {
+    while let Some((index, sentence)) = printed.next() {
+        if let Some((step, unless)) = paid_sentence(&sentence, printed.peek().map(|(_, next)| next))
+        {
             payment = Some(Kind::Pays {
                 path: format!("/effects/{index}/steps/0"),
                 step,
@@ -118,33 +136,30 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
             continue;
         }
         let core_index = sentences.len();
-        let Some(fields) = sentence.as_object() else {
-            return Ok(Peeled {
-                sentences: effects.to_vec(),
-                wraps: vec![],
-            });
+        let ast::Sentence {
+            condition,
+            condition_kind,
+            condition_position,
+            steps: printed_steps,
+            otherwise: None,
+            bindings,
+            after_conditional: None,
+        } = sentence
+        else {
+            return reject("sentence_shape");
         };
-        let mut core: Map<String, Value> = fields.clone();
-        let mut steps = Vec::new();
-        if let Some(printed) = fields.get("steps").and_then(Value::as_array) {
-            for (j, step) in printed.iter().enumerate() {
-                peel_step(
-                    step,
-                    &format!("/effects/{index}/steps/{j}"),
-                    core_index,
-                    &mut steps,
-                    &mut wraps,
-                )?;
-            }
-            core.insert("steps".into(), Value::Array(steps.clone()));
+        let mut steps = Vec::with_capacity(printed_steps.len());
+        for (j, step) in printed_steps.into_iter().enumerate() {
+            peel_step(
+                step,
+                &format!("/effects/{index}/steps/{j}"),
+                core_index,
+                &mut steps,
+                &mut wraps,
+            )?;
         }
-        let typed = ast::Sentence::deserialize(sentence)
-            .map_err(|error| unsupported("compose.step", error.to_string()))?;
         // CR 608.2c: where the condition is printed does not change it.
         if let Some(kind) = payment.take() {
-            for key in ["condition", "conditionKind"] {
-                core.remove(key);
-            }
             wraps.push(Wrap {
                 sentence: core_index,
                 start: 0,
@@ -152,10 +167,9 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
                 depth: 0,
                 kind,
             });
-        } else if let Some(condition) = typed.condition {
-            let condition_kind = typed
-                .condition_kind
-                .ok_or_else(|| unsupported("compose.control", "condition_kind"))?;
+        } else if let Some(condition) = condition {
+            let condition_kind =
+                condition_kind.ok_or_else(|| unsupported("compose.control", "condition_kind"))?;
             let unless = condition_kind == ast::SentenceConditionKind::Unless;
             let path = format!("/effects/{index}/condition");
             let kind = match *condition {
@@ -170,9 +184,6 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
                 }
                 _ => Kind::Condition { path, unless },
             };
-            for key in ["condition", "conditionKind", "conditionPosition"] {
-                core.remove(key);
-            }
             if steps.is_empty() {
                 return reject("empty_condition");
             }
@@ -183,10 +194,10 @@ pub(super) fn peel(effects: &[Value]) -> Result<Peeled, Failure> {
                 depth: 0,
                 kind,
             });
-        } else if typed.condition_kind.is_some() || typed.condition_position.is_some() {
+        } else if condition_kind.is_some() || condition_position.is_some() {
             return reject("condition_kind");
         }
-        sentences.push(Value::Object(core));
+        sentences.push(core_sentence(steps, bindings)?);
     }
     Ok(Peeled { sentences, wraps })
 }
@@ -215,8 +226,11 @@ fn private_selection(effects: &[Value]) -> bool {
 /// followed by an "If [they] do" or "If [they] don't" sentence, is the
 /// payment that sentence performs on. An intervening action cannot supply
 /// this dependency, and the clause reads the choice to pay.
-fn paid_sentence(sentence: &Value, next: Option<&Value>) -> Option<(PaymentStep, bool)> {
-    let next = ast::Sentence::deserialize(next?).ok()?;
+fn paid_sentence(
+    sentence: &ast::Sentence,
+    next: Option<&ast::Sentence>,
+) -> Option<(PaymentStep, bool)> {
+    let next = next?;
     let unless = match next.condition.as_deref()? {
         ast::Condition::YouDo(_) => false,
         ast::Condition::YouDont(_) => true,
@@ -235,11 +249,13 @@ fn paid_sentence(sentence: &Value, next: Option<&Value>) -> Option<(PaymentStep,
         bindings: None,
         after_conditional: None,
         steps,
-    } = ast::Sentence::deserialize(sentence).ok()?
+    } = sentence
     else {
         return None;
     };
-    let [step] = <[ast::Effect; 1]>::try_from(steps).ok()?;
+    let [step] = steps.as_slice() else {
+        return None;
+    };
     let step = match step {
         ast::Effect::PayCost(pay)
             if pay.optional.is_some()
@@ -247,7 +263,7 @@ fn paid_sentence(sentence: &Value, next: Option<&Value>) -> Option<(PaymentStep,
                     .unread(&["who", "optional", "decidedBy", "costs"])
                     .is_none() =>
         {
-            PaymentStep::Pay(pay)
+            PaymentStep::Pay(pay.clone())
         }
         ast::Effect::Sacrifice(sacrifice)
             if sacrifice.optional.is_some()
@@ -255,30 +271,40 @@ fn paid_sentence(sentence: &Value, next: Option<&Value>) -> Option<(PaymentStep,
                     .unread(&["who", "optional", "decidedBy", "what"])
                     .is_none() =>
         {
-            PaymentStep::Sacrifice(sacrifice)
+            PaymentStep::Sacrifice(sacrifice.clone())
         }
         _ => return None,
     };
     Some((step, unless))
 }
 
-/// Append one printed step's core steps, recording its choice.
+/// Append one typed printed step's core steps, recording its choice.
 fn peel_step(
-    step: &Value,
+    mut step: ast::Effect,
     path: &str,
     sentence: usize,
-    steps: &mut Vec<Value>,
+    steps: &mut Vec<ast::Effect>,
     wraps: &mut Vec<Wrap>,
 ) -> Result<(), Failure> {
     let start = steps.len();
-    match step["effect"].as_str() {
+    match step {
         // CR 608.2d: "[player] may [steps]" as one choice.
-        Some("optional-group") => {
-            let fields = step.as_object().map(Map::len);
-            let (Some(inner), true) = (step["steps"].as_array(), fields == Some(3)) else {
+        ast::Effect::OptionalGroup(group) => {
+            let ast::EffectOptionalGroup {
+                optional: None,
+                decided_by: None,
+                starting_with: None,
+                for_each: None,
+                for_each_beyond: None,
+                for_each_vote: None,
+                duration: None,
+                who: _,
+                steps: inner,
+            } = *group
+            else {
                 return reject("optional_group_shape");
             };
-            if step.get("who").is_none() || inner.is_empty() {
+            if inner.is_empty() {
                 return reject("optional_group_shape");
             }
             // Pushed before its children: among wraps over the same steps
@@ -293,20 +319,15 @@ fn peel_step(
                     who: Some(format!("{path}/who")),
                 },
             });
-            for (k, child) in inner.iter().enumerate() {
+            for (k, child) in inner.into_iter().enumerate() {
                 peel_step(child, &format!("{path}/steps/{k}"), sentence, steps, wraps)?;
             }
             wraps[at].end = steps.len();
         }
         // CR 614.15: select the event before applying either alternative.
-        Some("self-replacement") => {
-            let ast::Effect::SelfReplacement(replacement) = ast::Effect::deserialize(step)
-                .map_err(|_| unsupported("compose.control", "self_replacement_shape"))?
-            else {
-                return reject("self_replacement_shape");
-            };
+        ast::Effect::SelfReplacement(replacement) => {
             let (original, replacement) = instead(*replacement)?;
-            steps.extend([archived(&original), archived(&replacement)]);
+            steps.extend([original, replacement]);
             wraps.push(Wrap {
                 sentence,
                 start,
@@ -317,31 +338,52 @@ fn peel_step(
                 },
             });
         }
-        // Destroy and the evaluated verbs check their own optional rows.
-        Some(effect)
-            if !matches!(
-                effect,
-                "destroy" | "draw" | "gain-life" | "lose-life" | "discard" | "mill"
-            ) && step.get("optional") == Some(&Value::Bool(true)) =>
-        {
-            let mut core = step.clone();
-            let fields = core.as_object_mut().expect("step object");
-            fields.remove("optional");
-            let who = fields
-                .remove("decidedBy")
-                .map(|_| format!("{path}/decidedBy"));
-            steps.push(core);
-            wraps.push(Wrap {
-                sentence,
-                start,
-                end: steps.len(),
-                depth: 2,
-                kind: Kind::Optional { who },
-            });
+        _ => {
+            if let Some(who) = peel_may(&mut step, path) {
+                wraps.push(Wrap {
+                    sentence,
+                    start,
+                    end: start + 1,
+                    depth: 2,
+                    kind: Kind::Optional { who },
+                });
+            }
+            steps.push(step);
         }
-        _ => steps.push(step.clone()),
     }
     Ok(())
+}
+
+/// CR 608.2d: peel the generic may from the typed actions that reach the
+/// shared resolution-control check. Destroy, draw, life changes, discard
+/// and mill keep their own typed optional rows.
+fn peel_may(step: &mut ast::Effect, path: &str) -> Option<Option<String>> {
+    macro_rules! fields {
+        ($effect:expr) => {
+            (&mut $effect.optional, &mut $effect.decided_by)
+        };
+    }
+    use ast::Effect as E;
+    let (optional, chooser) = match step {
+        E::CreateToken(effect) => fields!(effect),
+        E::Damage(effect) => fields!(effect),
+        E::DeclareTarget(effect) => fields!(effect),
+        E::Exile(effect) => fields!(effect),
+        E::MoveZone(effect) => fields!(effect),
+        E::PutCounters(effect) => fields!(effect),
+        E::ReturnToHand(effect) => fields!(effect),
+        E::Sacrifice(effect) => fields!(effect),
+        E::Search(effect) => fields!(effect),
+        E::Shuffle(effect) => fields!(effect),
+        E::ShuffleIntoLibrary(effect) => fields!(effect),
+        E::Variant25(effect) => fields!(effect), // transform
+        E::Variant52(effect) => fields!(effect), // keyword action
+        E::Variant105(effect) => fields!(effect), // tap / untap
+        E::Variant111(effect) => fields!(effect), // scry / surveil
+        _ => return None,
+    };
+    optional.take()?;
+    Some(chooser.take().map(|_| format!("{path}/decidedBy")))
 }
 
 /// CR 614.15: amount-only alternatives retain the same announcement and
@@ -456,6 +498,12 @@ impl Site<'_> {
                     Some(path) => self.player(path)?,
                     None => PlayerExpr::you(self.context),
                 };
+                // CR 800.4a, 800.4g: a departed chooser who would search
+                // or shuffle only their own library has none left, so any
+                // reassigned choice performs nothing.
+                if !chooser.is_you() && !own_library(&node, &chooser) {
+                    return reject("optional_chooser");
+                }
                 // CR 608.2d, 402.3: "you may put/return [cards] from your
                 // hand or graveyard" is the one choice of those cards, where
                 // choosing none declines. A separate yes/no question would
@@ -471,12 +519,6 @@ impl Site<'_> {
                         player: player.clone(),
                         search,
                     }));
-                }
-                // CR 800.4a, 800.4g: a departed chooser who would search
-                // or shuffle only their own library has none left, so any
-                // reassigned choice performs nothing.
-                if !chooser.is_you() && !own_library(&node, &chooser) {
-                    return reject("optional_chooser");
                 }
                 if !decided(&node) {
                     return reject("optional_feasibility");
@@ -830,9 +872,8 @@ fn decided(node: &Node) -> bool {
         ) => true,
         // CR 701.23g, 701.24a, 701.22a, 701.25a: a live player can always
         // search, shuffle, scry or surveil, even an empty library.
-        Node::Do(Verb::Search { .. } | Verb::Shuffle { .. } | Verb::PartitionLibraryTop { .. }) => {
-            true
-        }
+        Node::Do(Verb::Search { search, .. }) => search.from == kir::SelectionZone::Library,
+        Node::Do(Verb::Shuffle { .. } | Verb::PartitionLibraryTop { .. }) => true,
         Node::Do(Verb::Tap { what } | Verb::Untap { what } | Verb::Move { what, .. }) => matches!(
             what,
             SetExpr::One {
@@ -865,7 +906,10 @@ fn own_library(node: &Node, player: &PlayerExpr) -> bool {
     use kir::Verb;
     match node {
         Node::Seq(nodes) => nodes.iter().all(|node| own_library(node, player)),
-        Node::Do(Verb::Search { player: p, .. } | Verb::Shuffle { player: p }) => p == player,
+        Node::Do(Verb::Search { player: p, search }) => {
+            p == player && search.from == kir::SelectionZone::Library
+        }
+        Node::Do(Verb::Shuffle { player: p }) => p == player,
         _ => false,
     }
 }
@@ -999,13 +1043,13 @@ pub(super) fn admitted(
 }
 
 /// The core sentences before step `step` of sentence `sentence`.
-fn prefix(sentences: &[Value], sentence: usize, step: usize) -> Vec<Value> {
+fn prefix(sentences: &[Sentence], sentence: usize, step: usize) -> Vec<Sentence> {
     let mut out = sentences[..sentence].to_vec();
     if step > 0 {
         let mut partial = sentences[sentence].clone();
-        if let Some(steps) = partial.get_mut("steps").and_then(Value::as_array_mut) {
-            steps.truncate(step);
-        }
+        partial.steps.truncate(step);
+        partial.reads_x.truncate(step);
+        partial.introduces.truncate(step);
         out.push(partial);
     }
     out
@@ -1020,7 +1064,7 @@ pub(super) fn apply(
     site: &Site<'_>,
     instructions: &mut Vec<Instruction>,
     base: usize,
-    count: impl Fn(&[Value]) -> Result<usize, Failure>,
+    count: impl Fn(&[Sentence]) -> Result<usize, Failure>,
 ) -> Result<(), Failure> {
     if peeled.is_plain() {
         return Ok(());
@@ -1029,9 +1073,10 @@ pub(super) fn apply(
     let mut positions = BTreeMap::new();
     let mut position = |sentence: usize, step: usize| -> Result<usize, Failure> {
         // A boundary after a sentence's last step is the next sentence's start.
-        let (sentence, step) = match peeled.sentences[sentence]["steps"].as_array() {
-            Some(steps) if step == steps.len() => (sentence + 1, 0),
-            _ => (sentence, step),
+        let (sentence, step) = if step == peeled.sentences[sentence].steps.len() {
+            (sentence + 1, 0)
+        } else {
+            (sentence, step)
         };
         if let Some(found) = positions.get(&(sentence, step)) {
             return Ok(*found);
@@ -1180,7 +1225,8 @@ mod tests {
         let mut declined = paid.clone();
         declined["condition"] = json!({"condition": "you-dont"});
         let peeled = peel(&[pay.clone(), paid.clone(), pay.clone(), declined]).unwrap();
-        assert_eq!(peeled.sentences, [draw.clone(), draw.clone()]);
+        let typed_draw = decode_sentence(&draw).unwrap();
+        assert_eq!(peeled.sentences, [typed_draw.clone(), typed_draw]);
         assert!(matches!(peeled.wraps.as_slice(), [first, second]
             if first.sentence == 0 && second.sentence == 1
             && matches!(&first.kind, Kind::Pays { path, unless: false, .. }
@@ -1196,6 +1242,8 @@ mod tests {
         );
         let mut repeated = pay;
         repeated["steps"][0]["forEach"] = json!({"types": ["creature"]});
+        let repeated = ast::Sentence::deserialize(&repeated).unwrap();
+        let paid = ast::Sentence::deserialize(&paid).unwrap();
         assert!(paid_sentence(&repeated, Some(&paid)).is_none());
     }
 
@@ -1289,6 +1337,59 @@ mod tests {
     }
 
     #[test]
+    fn prefixes_keep_bindings_and_clip_per_step_evidence() {
+        let peeled = peel(&[json!({
+            "steps": [{
+                "effect": "optional-group", "who": {"player": "you"}, "steps": [{
+                    "effect": "tap", "optional": true, "decidedBy": {"player": "you"},
+                    "what": {"ref": "target", "filter": {"types": ["creature"]},
+                             "count": {"amount": "fixed", "value": 1}, "selectionId": "line:0:8"}
+                }, {
+                    "effect": "draw", "who": {"player": "you"}, "amount": {"amount": "x"}
+                }]
+            }],
+            "bindings": [{"variable": "x", "value": {"amount": "fixed", "value": 1}}]
+        })])
+        .unwrap();
+        let short = prefix(&peeled.sentences, 0, 1);
+        let [short] = short.as_slice() else {
+            panic!("expected one partial sentence");
+        };
+        let whole = &peeled.sentences[0];
+        assert_eq!(short.steps, whole.steps[..1]);
+        assert_eq!(short.reads_x, [false]);
+        assert_eq!(whole.reads_x, [false, true]);
+        assert_eq!(short.introduces, whole.introduces[..1]);
+        assert!(short.introduces[0].object_target);
+        assert_eq!(short.bindings, whole.bindings);
+        assert!(
+            matches!(&peeled.wraps[1].kind, Kind::Optional { who: Some(path) }
+            if path == "/effects/0/steps/0/steps/0/decidedBy")
+        );
+    }
+
+    #[test]
+    fn empty_and_qualified_optional_groups_reject_at_control() {
+        let mut group = json!({
+            "effect": "optional-group", "who": {"player": "you"}, "steps": []
+        });
+        for qualified in [false, true] {
+            if qualified {
+                group["steps"] = json!([{
+                    "effect": "draw", "who": {"player": "you"},
+                    "amount": {"amount": "fixed", "value": 1}
+                }]);
+                group["optional"] = json!(true);
+            }
+            let Err(failure) = peel(&[json!({"steps": [group]})]) else {
+                panic!("an empty or qualified group was admitted");
+            };
+            assert_eq!(failure.path, "compose.control");
+            assert_eq!(failure.reason, "optional_group_shape");
+        }
+    }
+
+    #[test]
     fn optional_bodies_are_verbs_whose_feasibility_is_decided() {
         use kir::Verb;
         let you = PlayerExpr::you(Context::Triggered);
@@ -1303,6 +1404,36 @@ mod tests {
         });
         assert!(decided(&draw) && decided(&tap));
         assert!(decided(&Node::Seq(vec![draw.clone(), tap])));
+        // A group cannot wrap a private selection in a yes/no prompt.
+        let mut search = kir::SearchSpec {
+            group: None,
+            filter: kir::Pred(vec![]),
+            maximum: kir::Amount::fixed(1),
+            to: kir::Destination::OwnerHand,
+            reveal: false,
+            from: kir::SelectionZone::Library,
+            optional: false,
+            random: false,
+        };
+        let choice_body = |search| {
+            Node::Seq(vec![
+                Node::Do(Verb::Search {
+                    player: you.clone(),
+                    search,
+                }),
+                draw.clone(),
+            ])
+        };
+        assert!(decided(&choice_body(search.clone())));
+        for zone in [kir::SelectionZone::Hand, kir::SelectionZone::Graveyard] {
+            search.from = zone;
+            assert!(!decided(&choice_body(search.clone())));
+            let choice = Node::Do(Verb::Search {
+                player: you.clone(),
+                search: search.clone(),
+            });
+            assert!(!own_library(&choice, &you));
+        }
         // A sacrifice can be impossible in ways the continuation does not
         // check, and nested control is not a verb.
         let sacrifice = Node::Do(Verb::Sacrifice {

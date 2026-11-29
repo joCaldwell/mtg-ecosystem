@@ -465,8 +465,9 @@ def compiler_raw_control_peel_sites(sources, strings):
     """Inventory control's raw field reads and the raw counted-step hooks.
 
     A field access is one site, even when several fields are read on the
-    same line. Typed fields, printed account checks, and tests are outside
-    the control lowerer's raw route.
+    same line. Also count removal by a loop key from a literal list of
+    fields. Typed fields, printed account checks, and tests are outside the
+    control lowerer's raw route.
     """
     path = 'compiler/src/compose/control.rs'
     code = sources.get(path, '')
@@ -476,6 +477,10 @@ def compiler_raw_control_peel_sites(sources, strings):
     sites = [f'{path}:{code.count(chr(10), 0, offset) + 1}'
              for offset, _ in strings.get(path, ())
              if offset < len(production) and access.search(code[max(0, offset - 60):offset])]
+    loop_remove = re.compile(r'\bfor\s+([a-zA-Z_]\w*)\s+in\s+\[[^\]]*\]\s*\{'
+                             r'[^{}]*?(\.remove\(\s*\1\s*\))')
+    sites.extend(f'{path}:{code.count(chr(10), 0, match.start(2)) + 1}'
+                 for match in loop_remove.finditer(production))
     for name, source in sources.items():
         if not name.startswith('compiler/src/') or re.search(r'(?:^|[/_])tests(?:\.rs$|/)', name):
             continue
