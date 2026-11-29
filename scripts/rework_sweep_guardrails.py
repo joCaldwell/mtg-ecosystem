@@ -342,7 +342,7 @@ def compiler_unproved_symbol_readings(sources, strings):
 
     The account admits three AST readings of a printed `{…}` symbol: a
     `symbols` array, a `tap-self` cost and a `get-counters` energy count. A
-    reading is proved when `face_account` calls `printed_symbols` and the
+    reading is proved when `face_account` acts on `printed_symbols` and the
     reading's literal appears in `read_symbols`, the one comparison against
     the printed tokens.
     """
@@ -358,7 +358,11 @@ def compiler_unproved_symbol_readings(sources, strings):
         return opening, opening + 1 + len(body(code, match.end()))
 
     face, reader = function('face_account'), function('read_symbols')
-    compared = face is not None and re.search(r'\bprinted_symbols\s*\(', code[face[0]:face[1]])
+    # The comparison's result must decide the block: an `if let Err(..)` or a
+    # `?` on the call, not a discarded value.
+    compared = face is not None and re.search(
+        r'\bif\s+let\s+Err\s*\(\s*\w+\s*\)\s*=\s*printed_symbols\s*\(|\bprinted_symbols\s*\([^;{}]*\)\s*\?',
+        code[face[0]:face[1]])
     sites = []
     for reading in ('"symbols"', '"tap-self"', '"get-counters"'):
         offsets = [offset for offset, literal in literals if literal == reading]

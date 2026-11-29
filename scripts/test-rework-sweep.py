@@ -490,7 +490,11 @@ class SweepTests(unittest.TestCase):
         found = guardrails(self.out)['compiler_unproved_symbol_readings']
         self.assertEqual([site.split()[-1] for site in found['sites']], ['symbols', 'tap-self', 'get-counters'])
         account.write_text('const FIELDS: &[&str] = &["symbols"];\n'
-                           'fn face_account() { printed_symbols(); }\n'
+                           'fn face_account() { let _ = printed_symbols(v); }\n'
+                           'fn read_symbols() { ("tap-self", "get-counters", "symbols"); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_unproved_symbol_readings']['count'], 3)
+        account.write_text('const FIELDS: &[&str] = &["symbols"];\n'
+                           'fn face_account() { if let Err(decline) = printed_symbols(v) { return; } }\n'
                            'fn read_symbols() { ("tap-self", "get-counters", "symbols"); }\n')
         self.assertEqual(guardrails(self.out)['compiler_unproved_symbol_readings'], {'count': 0, 'sites': []})
         account.write_text('fn face_account() { spans(); }\n'
