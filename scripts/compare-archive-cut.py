@@ -240,10 +240,10 @@ def fixtures(sim, source, out, archives, replacement=None):
             'verified': {cut: report['verified_records'] for cut, report in verified.items()}}
 
 
-def verify_promotion_d0(root, r5, candidate, grammar):
+def verify_promotion_d0(root, baseline, candidate, grammar):
     done = subprocess.run(
         ['sh', root / 'scripts/engine-env.sh', 'node', root / 'scripts/archive-parser.ts',
-         '--legacy-baseline', r5.resolve(), '--verify-candidate', candidate.resolve(),
+         '--legacy-baseline', baseline.resolve(), '--verify-candidate', candidate.resolve(),
          *(['--legacy-rows', 'changed'] if grammar else [])],
         cwd=root, capture_output=True, check=False,
     )
@@ -251,7 +251,7 @@ def verify_promotion_d0(root, r5, candidate, grammar):
     return json.loads(done.stdout)
 
 
-def promotion_inputs(root, r5, candidate, receipt, revision, grammar=False):
+def promotion_inputs(root, baseline, candidate, receipt, revision, grammar=False):
     d0 = receipt['d0']
     expected = 'passed-with-listed-legacy-changes' if grammar else 'passed'
     require(receipt['status'] == 'candidate' and d0['status'] == expected,
@@ -260,7 +260,7 @@ def promotion_inputs(root, r5, candidate, receipt, revision, grammar=False):
     entry = receipt['registryEntry']
     require(re.fullmatch(r'[0-9a-f]{40}', revision) and entry['parser_revision'] in ('', revision),
             'reviewed producer revision is missing or differs from the receipt')
-    verified = verify_promotion_d0(root, r5, candidate, grammar)
+    verified = verify_promotion_d0(root, baseline, candidate, grammar)
     # Elapsed time varies across runs. The producer commit is supplied by review.
     supplied = {**receipt, 'd0': {**d0, 'elapsedMs': verified['d0']['elapsedMs']},
                 'registryEntry': {**entry, 'parser_revision': ''}}
@@ -346,25 +346,44 @@ def install_promotion(source, registry_tests, out, previous_r6, r6):
         old_header_path.unlink()
 
 
+def candidate_cut(candidate):
+    with candidate.open('rb') as archive:
+        cut = json.loads(archive.readline(1024 * 1024 + 1))['cut']
+    require(cut in ('r6', 'r7'), 'additive promotion takes an R6 or R7 candidate')
+    return cut
+
+
 def promote_grammar(args, root, source, registry):
-    """Keep prior origins; pin only the new cut's reviewed witness rows."""
-    require(args.previous_r6 and args.fixture, 'grammar promotion requires the previous R6 archive and witness IDs')
+    """Keep prior origins; pin only the new cut's reviewed witness rows.
+
+    An R6 grammar cut extends R5 with listed row changes. R7 drops the binder
+    fields from a registered R6 cut: its D0 baseline is that R6 archive, the
+    first R7 registration is exact and later R7 cuts list their changes."""
+    require(args.previous_r6 and args.fixture, 'additive promotion requires the previous R6 archive and witness IDs')
     require(re.fullmatch(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*', args.grammar_cut), 'invalid grammar cut name')
     require(len(set(args.fixture)) == len(args.fixture)
             and all(re.fullmatch(r'[0-9a-f-]{36}', oid) for oid in args.fixture), 'invalid witness IDs')
-    r6, raw, header = promotion_inputs(root, args.r5, args.candidate,
+    cut = candidate_cut(args.candidate)
+    listed = cut == 'r6' or any(a['cut'] == 'r7' for a in registry)
+    require(cut == 'r7' or args.r5, 'an R6 grammar cut requires the R5 control archive')
+    baseline = args.previous_r6 if cut == 'r7' else args.r5
+    r6, raw, header = promotion_inputs(root, baseline, args.candidate,
                                        json.loads(args.receipt.read_bytes()), args.producer_revision,
-                                       grammar=True)
+                                       grammar=listed)
     require(not any(a['manifest_sha256'] == r6['manifest_sha256'] for a in registry), 'cut is already registered')
     inputs_name = f'compile-inputs-{args.grammar_cut}.json'
     require(not (source / inputs_name).exists() and not (source / r6['manifest_file']).exists(),
             'new grammar cut already has local inputs')
-    require(all(not (source / 'phase1-r6' / r6['manifest_sha256'] / f'{oid}.json').exists()
-                for oid in args.fixture), 'new grammar cut already has local fixtures')
-    # Re-extract the prior registered fixture cohort independently. Its row
-    # pins and original files stay in place for cached readers.
+    directory = f'phase1-{cut}'
+    first = not any(a['cut'] == cut for a in registry)
+    fixture_dir = source / directory if first else source / directory / r6['manifest_sha256']
+    require(all(not (fixture_dir / f'{oid}.json').exists() for oid in args.fixture),
+            'new grammar cut already has local fixtures')
     args.out.mkdir(parents=True)
-    prior = fixtures(args.sim, source, args.out / 'prior', (args.r5, args.previous_r6))
+    # Re-extract the prior registered R6 fixture cohort independently. Its row
+    # pins and original files stay in place for cached readers. An R7 cut
+    # reads its R6 baseline whole in D0 instead.
+    prior = fixtures(args.sim, source, args.out / 'prior', (args.r5, args.previous_r6)) if cut == 'r6' else None
     staged = args.out / 'grammar'
     staged.mkdir()
     provenance = json.loads((source / 'provenance.json').read_bytes())
@@ -394,9 +413,22 @@ def promote_grammar(args, root, source, registry):
     pins = json.loads((staged / 'accepted-archives.json').read_bytes())
     require(pins[:-1] == registry and pins[-1]['record_sha256'] == sorted(r['record_sha256'] for r in new_rows),
             'grammar promotion altered old pins or failed to pin exact new rows')
-    inputs = json.loads((source / 'compile-inputs-phase1-r6.json').read_bytes())
+    if cut == 'r6':
+        inputs = json.loads((source / 'compile-inputs-phase1-r6.json').read_bytes())
+    else:
+        # The R7 inputs start from the baseline cut's inputs; the fresh reader
+        # passes that R6 archive to the writer as its D0 baseline.
+        pin = header['baseline']['manifestSha256']
+        templates = [json.loads(path.read_bytes()) for path in sorted(source.glob('compile-inputs-*.json'))]
+        templates = [value for value in templates if value.get('archive', {}).get('headerSha256') == pin]
+        require(len(templates) == 1, 'R7 baseline has no unique registered compile inputs')
+        inputs = templates[0]
+        inputs['r6']['legacyArchive'] = (Path(inputs['r6']['legacyArchive']).parent / args.previous_r6.name).as_posix()
     pin_frozen_inputs(inputs, args.candidate, r6, header)
-    inputs['r6']['legacyRows'] = 'changed'
+    if listed:
+        inputs['r6']['legacyRows'] = 'changed'
+    else:
+        inputs['r6'].pop('legacyRows', None)
     pretty(staged / inputs_name, inputs)
     files = [r6['manifest_file'], inputs_name, *(r['file'] for r in new_rows),
              'accepted-archives.json', 'provenance.json']
@@ -421,6 +453,7 @@ def promote(args):
     registry = json.loads((source / 'accepted-archives.json').read_bytes())
     if args.grammar_cut:
         return promote_grammar(args, root, source, registry)
+    require(args.r5, 'R6 promotion requires the R5 control archive')
     previous_r6 = next(a for a in registry if a['cut'] == 'r6')
     r6, raw, header = promotion_inputs(root, args.r5, args.candidate,
                                        json.loads(args.receipt.read_bytes()), args.producer_revision)
@@ -440,7 +473,7 @@ def main():
         parser.add_argument('mode', choices=('promote',))
         parser.add_argument('candidate', type=Path)
         parser.add_argument('receipt', type=Path, help='passing D0 JSON receipt')
-        parser.add_argument('--r5', type=Path, required=True, help='pinned R5 control archive')
+        parser.add_argument('--r5', type=Path, help='pinned R5 control archive (R6 promotions)')
         parser.add_argument('--sim', type=Path, required=True, help='mtg-sim built from this checkout')
         parser.add_argument('--out', type=Path, required=True, help='new scratch directory for the verified fixtures')
         parser.add_argument('--producer-revision', required=True, help='reviewed candidate producer commit')

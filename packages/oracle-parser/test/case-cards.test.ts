@@ -5,7 +5,6 @@ import { parseOracleText } from '../src/parser/index.ts';
 import { parseCaseAbility } from '../src/parser/case-cards.ts';
 import { Cursor } from '../src/parser/cursor.ts';
 import { lex } from '../src/lexer.ts';
-import { analyzeCardBindings } from '../src/semantic/bindings.ts';
 
 // Actual fixtures are pinned Scryfall Oracle text. The three distinct Solved
 // gates and the intervening-if solve trigger are defined by CR719.3/702.169:
@@ -105,13 +104,5 @@ describe('Case keywords preserve designation and gate timing', () => {
     const c = new Cursor(lex('To solve — You control a creature and chant.'));
     assert.equal(parseCaseAbility(c, () => null), null);
     assert.equal(c.pos, 0);
-  });
-  it('does not certify new designation scopes or targets in the gated child', () => {
-    const text = 'To solve — You control a creature.\nSolved — {T}: Tap target creature.';
-    const parsed = parse(text, true);
-    const analysis = analyzeCardBindings({ identity: 'case-fixture', source: { name: 'Case fixture', layout: 'normal', type_line: 'Enchantment — Case' }, faces: [{ sourceFaceIndex: 0, result: parsed }] });
-    assert.equal(analysis.fullyBound, false);
-    assert.ok(analysis.diagnostics.some(d => d.code === 'unsupported-scope' && /Case designation/.test(d.message)));
-    assert.ok(analysis.references.some(reference => reference.binding === 'unresolved'));
   });
 });

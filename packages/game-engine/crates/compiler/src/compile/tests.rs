@@ -4,6 +4,7 @@ const R5: &str = include_str!("../../../../tests/fixtures/compile-inputs-phase1-
 const R6: &str = include_str!("../../../../tests/fixtures/compile-inputs-phase1-r6.json");
 const GRAMMAR_BATCH_TWO: &str =
     include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch2.json");
+const R7: &str = include_str!("../../../../tests/fixtures/compile-inputs-phase1-r7.json");
 const PRODUCER: &str = "0000000000000000000000000000000000000000000000000000000000000001";
 
 fn r5() -> Value {
@@ -146,6 +147,31 @@ fn changed_legacy_rows_are_required_only_for_the_grammar_cut() {
     base["r6"]["legacyRows"] = "changed".into();
     assert!(matches!(
         check_registration(&read(&base).unwrap()),
+        Err(CompileError::Registration(_))
+    ));
+}
+
+/// R7 is the first registration of its cut, so it is an exact D0 against
+/// its R6 baseline: listed row changes are rejected, and its fresh writer
+/// reads the R6 grammar batch 2 archive as that baseline.
+#[test]
+fn r7_is_an_exact_cut_over_its_r6_baseline() {
+    let mut r7: Value = strict_read(R7).unwrap();
+    let inputs = read(&r7).unwrap();
+    let registration = check_registration(&inputs).unwrap();
+    assert_eq!(registration.cut, ArchiveCut::R7);
+    assert!(inputs.logical()["r6"].get("legacyRows").is_none());
+    assert!(
+        inputs
+            .r6
+            .as_ref()
+            .unwrap()
+            .legacy_archive
+            .ends_with("oracle-ast-grammar-batch2-candidate.v3.jsonl")
+    );
+    r7["r6"]["legacyRows"] = "changed".into();
+    assert!(matches!(
+        check_registration(&read(&r7).unwrap()),
         Err(CompileError::Registration(_))
     ));
 }

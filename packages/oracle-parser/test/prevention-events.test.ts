@@ -5,7 +5,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseSentences } from "../src/parser/effects.ts";
 import { parsePreventionSentence } from "../src/parser/prevention.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Oracle wording checked against the pinned Scryfall corpus. CR609.7,
 // 615.5/7/8/10/11/12 and 700.1 control scope, timing, and event grouping:
@@ -187,15 +186,5 @@ describe("prospective damage prevention", () => {
         to: [{ ref: "this", noun: "creature" }], after: [{ steps: [{ effect: "create-reflexive-trigger", event: { event: "damage-prevented" }, effects: [{ steps: [{
           effect: "damage", source: { ref: "this", noun: "creature" }, amount: { amount: "prevention-event-quantity", quantity: "prevented" },
           to: { to: "object", ref: { ref: "any-target", other: true } } }] }] }] }] }));
-  });
-  it("does not certify future event references or source choice scopes as bound", () => {
-    const name = "Prevention fixture";
-    const result = parseOracleText("The next time a source of your choice would deal damage to any target this turn, prevent that damage.", name, { includeSourceProvenance: true });
-    assert.equal(result.ok, true);
-    const analysis = analyzeCardBindings({ identity: "prevention-fixture", source: { name, layout: "normal" }, faces: [{ sourceFaceIndex: 0, result }] });
-    // The chooser and target bind; the shield over future damage is the engine's.
-    assert.equal(analysis.fullyBound, false);
-    assert.equal(analysis.referencesBound, true, JSON.stringify(analysis.diagnostics));
-    assert.ok(analysis.engineFeatures.some(need => need.feature === "damage-prevention"));
   });
 });

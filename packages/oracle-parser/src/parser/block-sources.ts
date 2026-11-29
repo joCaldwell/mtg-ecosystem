@@ -1,6 +1,5 @@
-// The exact token lines one parsed ability block was built from, recorded
-// only when the parse carries source provenance. The span certificate
-// (semantic/spans.ts) attributes every one of these tokens to an AST field.
+// The exact token lines used to parse an ability block, recorded when source
+// provenance is available.
 import type { Ability, ParsedLine } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 

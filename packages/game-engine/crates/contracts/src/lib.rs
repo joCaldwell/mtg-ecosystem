@@ -1738,7 +1738,6 @@ pub struct SourceProvenance {
     pub source_index: u32,
     pub source_sha256: String,
     pub ast_sha256: String,
-    pub binding_sha256: String,
     /// Verified printed evidence hash when it governed semantic resolution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub printed_sha256: Option<String>,
@@ -2269,7 +2268,7 @@ impl Definition {
         if let Some(hash) = &self.provenance.printed_sha256
             && (!bulk_catalog::is_sha256(hash)
                 || !archives::accepted_archives()?.iter().any(|archive| {
-                    archive.cut == archives::ArchiveCut::R6
+                    archive.cut.is_schema5()
                         && archive.manifest_sha256 == self.provenance.archive_manifest_sha256
                 }))
         {

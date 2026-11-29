@@ -59,7 +59,6 @@ class RunInputs(NamedTuple):
     admission: Path | None
     source: Path
     qualification: Path | None
-    reference_trace: Path | None = None
 
 
 class Measurement(NamedTuple):
@@ -324,7 +323,7 @@ def qualification_report(path, artifact, active, admitted):
 
 def measure_run(options, archive, pools, cohorts, out):
     out.mkdir()
-    sim, receipts, bulk, admission, source, qualification, reference_trace = options
+    sim, receipts, bulk, admission, source, qualification = options
     native_decks = rankable_decks(pools)
     slots = Counter()
     for _, deck in native_decks:
@@ -334,25 +333,6 @@ def measure_run(options, archive, pools, cohorts, out):
         invoke([sim, 'catalog', 'coverage', archive, '--out', receipts], out / 'coverage.json')
     measured, records = measure_coverage(archive, receipts, slots)
     report, legal, supported = measured.report, measured.legal, measured.supported
-    if reference_trace is None and sim:
-        reference_trace = out / 'reference-trace.jsonl'
-        summary = invoke([sim, 'catalog', 'reference-trace', archive, '--out', reference_trace],
-                         out / 'reference-trace.json')
-        require(summary['archive_sha256'] == report['archive_sha256'], 'reference trace archive mismatch')
-    trace = None
-    if reference_trace:
-        with reference_trace.open('rb') as stream:
-            trace = {}
-            for line in stream:
-                row = json.loads(line)
-                oid = row['oracle_id']
-                require(oid not in trace, f'duplicate reference trace identity: {oid}')
-                require(type(row.get('binder_dependent', False)) is bool, 'invalid binder dependency marker')
-                trace[oid] = row
-        # The trace also lists proved accounts of cards that did not lower.
-        trace = {oid: row for oid, row in trace.items() if row.get('lowered', True)}
-        require(trace.keys() == supported, 'reference trace identities differ from lowered coverage')
-        report['reference_trace_sha256'] = sha256(reference_trace)
     if sim and not bulk:
         bulk = out / 'bulk'
         invoke([sim, 'catalog', 'build-ir', archive, '--out', bulk], out / 'bulk-build.json')
@@ -400,7 +380,7 @@ def measure_run(options, archive, pools, cohorts, out):
         admission_sha256=sha256(admission) if admission else None,
         qualification=qualification_report(qualification, artifact, active, active_admitted) if qualification else None,
         guardrails={**guardrails(source / 'packages/game-engine/crates'),
-                    **binder_guardrails(archive, trace, supported)},
+                    **binder_guardrails(archive)},
     )
     return measured
 
@@ -425,7 +405,7 @@ def compare(baseline, candidate):
                 'runtime_bridge_references', 'library_continuation_block_copies', 'closed_group_node_references',
                 'dead_effect_carriers', 'redundant_loss_trace_records', 'compiler_wording_duplication',
                 'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts', 'closed_mana_restrictions',
-                'binder_dependent_definitions', 'binder_fields'):
+                'binder_fields'):
         old = before['guardrails'][key]['count']
         new = after['guardrails'][key]['count']
         if old is not None and new is not None:
@@ -547,7 +527,6 @@ def markdown(report):
                               ('Redundant loss trace records', metrics['redundant_loss_trace_records']['count']),
                               ('Compiler wording duplication sites', metrics['compiler_wording_duplication']['count']),
                               ('Closed mana restriction variants', metrics['closed_mana_restrictions']['count']),
-                              ('Binder-dependent definitions', display(metrics['binder_dependent_definitions']['count'])),
                               ('Binder fields', metrics['binder_fields']['count']),
                               *((f'Mechanic-named {group}', data['count'])
                                 for group, data in metrics['mechanic_named_variants'].items())]), ''])
@@ -567,7 +546,6 @@ def parse_args(argv):
         parser.add_argument(f'--{prefix}-admission', type=Path, help='admission.json bound to the bulk artifact')
         parser.add_argument(f'--{prefix}-source', type=Path, help='checkout root for the simulator Rust source')
         parser.add_argument(f'--{prefix}-qualification', type=Path, help='optional complete-game receipt')
-        parser.add_argument(f'--{prefix}-reference-trace', type=Path, help='existing reference-trace JSONL')
     args = parser.parse_args(argv)
     for key, value in vars(args).items():
         if isinstance(value, Path):
@@ -577,8 +555,8 @@ def parse_args(argv):
 
 def run_options(args, name):
     options = RunInputs(*(getattr(args, f'{name}_{key}') for key in (
-        'sim', 'coverage', 'bulk', 'admission', 'source', 'qualification', 'reference_trace')))
-    sim, coverage, bulk, admission, source, qualification, _ = options
+        'sim', 'coverage', 'bulk', 'admission', 'source', 'qualification')))
+    sim, coverage, bulk, admission, source, qualification = options
     if name == 'candidate' and not any(options) and not args.candidate_archive:
         return None
     require((sim or coverage) and source, f'{name} requires a simulator or coverage receipts, and its source checkout')

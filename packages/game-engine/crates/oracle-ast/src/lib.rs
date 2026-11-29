@@ -1,5 +1,5 @@
-//! The parser's archived AST and R4 resolution as typed Rust, generated from
-//! `packages/oracle-parser/src/{ast.ts,semantic/resolution.ts}` by
+//! The parser's archived AST as typed Rust, generated from
+//! `packages/oracle-parser/src/ast.ts` by
 //! `scripts/generate-rust-ast.ts` (never edited by hand; the engine checks
 //! fail when it is stale). Every union decodes by an explicit discriminant and
 //! every struct rejects unknown fields, so an archive row either decodes

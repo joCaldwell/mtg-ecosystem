@@ -4,8 +4,6 @@ import { writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { parseOracleText, parseOracleTextWithPrintedEvidence } from "../src/index.ts";
 import type { PrintedBlock, PrintedFace, TokenRun } from "../src/printed/schema.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
-import { resolveCard } from "../src/semantic/resolution.ts";
 import { frozenR5, readRows } from "./support/frozen-r5.ts";
 import { nodesAtPaths, quoteChecks } from "./support/printed-quotes.ts";
 
@@ -145,10 +143,10 @@ function auditBlock(face: Extract<PrintedFace, { status: "read" }>,
   });
 }
 
-test("printed evidence preserves frozen R5 results, bindings and resolution", { skip: !archivePath && "set MTG_R5_ARCHIVE" }, async t => {
+test("printed evidence preserves frozen R5 parse results", { skip: !archivePath && "set MTG_R5_ARCHIVE" }, async t => {
   assert.ok(archivePath);
   const { catalog, observedArchiveSha256 } = await frozenR5(archivePath);
-  const counts = { attempted: 0, legacyDiffs: 0, captureDiffs: 0, bindingDiffs: 0, resolutionDiffs: 0,
+  const counts = { attempted: 0, legacyDiffs: 0, captureDiffs: 0,
     failedBlocks: 0, failedLexLines: 0, unmappable: 0, targetIntroductions: 0, targetMentions: 0, targetMentionsInReadBlocks: 0 };
   const bases = { recorded: 0, hull: 0, implicit: 0, alias: 0, unlocated: 0 };
   const candidates = { nesting: 0, overlap: 0, conflict: 0, unlocatedSelections: 0, mutationGuardDemotions: 0 };
@@ -158,7 +156,7 @@ test("printed evidence preserves frozen R5 results, bindings and resolution", { 
   const emitted = { nesting: 0, overlap: 0, conflict: 0, hull: 0, quotes: 0 };
   const failures: string[] = [];
   const digest = createHash("sha256");
-  const check = (pass: boolean, key: "legacyDiffs" | "captureDiffs" | "bindingDiffs" | "resolutionDiffs", site: string) => {
+  const check = (pass: boolean, key: "legacyDiffs" | "captureDiffs", site: string) => {
     if (pass) return;
     counts[key]++;
     if (failures.length < 12) failures.push(`${key} at ${site}`);
@@ -167,9 +165,9 @@ test("printed evidence preserves frozen R5 results, bindings and resolution", { 
   for await (const row of readRows(archivePath)) {
     if (row.status === "excluded") continue;
     const sources = row.source.card_faces ?? [row.source];
-    const faces = row.faces.map(face => {
+    for (const face of row.faces) {
       const { sourceFaceIndex } = face;
-      if (face.status !== "attempted") return { sourceFaceIndex };
+      if (face.status !== "attempted") continue;
       const source = sources[sourceFaceIndex];
       assert.equal(typeof source.oracle_text, "string");
       const context = { cardNames: catalog, layout: row.source.layout, typeLine: source.type_line ?? row.source.type_line ?? undefined };
@@ -177,7 +175,7 @@ test("printed evidence preserves frozen R5 results, bindings and resolution", { 
       const read = parseOracleTextWithPrintedEvidence(source.oracle_text!, source.name, context, sourceFaceIndex);
       const actual = JSON.stringify(read.result);
       const expected = JSON.stringify(face.result);
-      const site = `${row.sourceIndex}/${sourceFaceIndex} ${source.name}`;
+      const site: string = `${row.sourceIndex}/${sourceFaceIndex} ${source.name}`;
       counts.attempted++;
       check(JSON.stringify(legacy) === expected, "legacyDiffs", site);
       check(actual === expected, "captureDiffs", site);
@@ -241,13 +239,7 @@ test("printed evidence preserves frozen R5 results, bindings and resolution", { 
           for (const key of Object.keys(defects) as (keyof typeof defects)[]) emitted[key] += defects[key];
         }
       }
-      return { sourceFaceIndex, result: read.result };
-    });
-    const input = { identity: row.oracleIdentity, source: row.source, faces };
-    const binding = analyzeCardBindings(input);
-    const resolution = resolveCard(input, binding);
-    check(JSON.stringify(binding) === JSON.stringify(row.binding), "bindingDiffs", row.source.name);
-    check(JSON.stringify(resolution) === JSON.stringify(row.resolution), "resolutionDiffs", row.source.name);
+    }
   }
 
   const nodeCount = Object.values(bases).reduce((sum, count) => sum + count, 0);

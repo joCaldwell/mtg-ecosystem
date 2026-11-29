@@ -52,7 +52,7 @@ fn verified_rows(
         let number = index + 2;
         let raw = match line.strip_suffix('\n') {
             Some(raw) => raw,
-            None if archive.cut != ArchiveCut::R6 => line,
+            None if !archive.cut.is_schema5() => line,
             None => return Err(invalid(number, "R6 row is missing LF".into())),
         };
         let card = evidence
@@ -707,73 +707,6 @@ fn publish_receipts(
         fs::remove_dir_all(stage)?;
     }
     result
-}
-
-/// Transition differential input (see [`crate::reference_trace`]): one JSON
-/// line per lowered definition with the pronoun antecedents the Rust binder
-/// chose. It reads the same pinned archive as coverage and lowers nothing
-/// differently.
-pub fn reference_trace(archive: &Path, out: &Path) -> Result<Value, CoverageError> {
-    let bytes = fs::read(archive).map_err(io)?;
-    let text = std::str::from_utf8(&bytes).map_err(|e| CoverageError::InvalidRecord {
-        line: 1,
-        reason: e.to_string(),
-    })?;
-    let header = text
-        .lines()
-        .next()
-        .ok_or_else(|| CoverageError::UnknownArchive {
-            reason: "empty archive".into(),
-        })?;
-    let accepted =
-        accepted_manifest(header).map_err(|reason| CoverageError::UnknownArchive { reason })?;
-    let hash = sha256(&bytes);
-    if accepted.file_sha256.as_deref() != Some(hash.as_str()) {
-        return Err(CoverageError::ArchiveHashMismatch);
-    }
-    let mut lines = String::new();
-    let (mut lowered, mut bound) = (0usize, 0usize);
-    verified_rows(accepted, text, |line, raw, evidence| {
-        let row: Value =
-            strict_read(raw).map_err(|reason| CoverageError::InvalidRecord { line, reason })?;
-        let (result, trace) = crate::reference_trace::traced_with_source(|| {
-            assess_record(accepted, raw, &row, evidence)
-        });
-        // Every card with a proved account is listed, lowered or not, so the
-        // sweep compares each account with the frozen binder answer.
-        let is_lowered = matches!(result, RecordAssessment::Definition(_));
-        if !is_lowered && trace.proved_account.is_none() {
-            return Ok(());
-        }
-        if is_lowered {
-            lowered += 1;
-            bound += trace.bound.len();
-        }
-        let mut line = serde_json::json!({
-            "oracle_id": row["oracleIdentity"],
-            "lowered": is_lowered,
-            "bound": trace.bound,
-        });
-        if !trace.source.is_empty() {
-            line["source_choices"] = serde_json::json!(trace.source);
-        }
-        if let Some(account) = trace.proved_account {
-            line["proved_account"] = account;
-        }
-        lines.push_str(
-            &serde_json::to_string(&line).map_err(|e| CoverageError::Io {
-                reason: e.to_string(),
-            })?,
-        );
-        lines.push('\n');
-        Ok(())
-    })?;
-    fs::write(out, lines).map_err(io)?;
-    Ok(serde_json::json!({
-        "archive_sha256": hash,
-        "lowered": lowered,
-        "bound_pronouns": bound,
-    }))
 }
 
 #[cfg(test)]

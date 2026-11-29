@@ -546,13 +546,15 @@ fn check_registration(inputs: &FrozenInputs) -> Result<&'static AcceptedArchive,
             .r6
             .as_ref()
             .filter(|_| !registered.pending && !registered.candidate)
-            .ok_or_else(|| fail("schema 2 requires a promoted R6 registration".into()))?;
-        let base_r6 = accepted_archives()
+            .ok_or_else(|| fail("schema 2 requires a promoted schema-5 registration".into()))?;
+        // The first registration of a cut is its exact D0; later ones of the
+        // same cut are grammar cuts with listed row changes.
+        let base = accepted_archives()
             .map_err(fail)?
             .iter()
-            .find(|row| row.cut == ArchiveCut::R6)
-            .ok_or_else(|| fail("R6 registration has no base origin".into()))?;
-        let grammar = registered.manifest_sha256 != base_r6.manifest_sha256;
+            .find(|row| row.cut == registered.cut)
+            .ok_or_else(|| fail("schema-5 registration has no base origin".into()))?;
+        let grammar = registered.manifest_sha256 != base.manifest_sha256;
         if archive.bytes != pins.file_bytes
             || r6.legacy_rows.is_some() != grammar
             || inputs.oracle.canonical_records_sha256 != pins.canonical_records_sha256
@@ -567,8 +569,8 @@ fn check_registration(inputs: &FrozenInputs) -> Result<&'static AcceptedArchive,
                 "pinned R6 inputs differ from the registered archive".into(),
             ));
         }
-    } else if registered.cut == ArchiveCut::R6 {
-        return Err(fail("R6 registration requires input schema 2".into()));
+    } else if registered.cut.is_schema5() {
+        return Err(fail("schema-5 registration requires input schema 2".into()));
     }
     Ok(registered)
 }

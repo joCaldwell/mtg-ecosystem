@@ -5,7 +5,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseKeyword } from "../src/parser/keywords.ts";
 import { parseOracleText } from "../src/parser/index.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Oracle: Mother of Runes, Pale Wayfarer, Wishmonger, Pippin Guard of the
 // Citadel, Seht's Tiger, Samite Elder, Empty-Shrine Kannushi, Pledge of Loyalty.
@@ -99,20 +98,5 @@ describe("protection choices when granting effects apply", () => {
     assert.deepEqual(parse("{T}: Creatures you control gain protection from the colors of target permanent you control until end of turn."), [{ kind: "activated", costs: [{ cost: "tap-self" }], effects: [{ steps: [{
       effect: "gain-abilities", what: { ref: "each", filter: { types: ["creature"], control: "you" } }, abilities: [ability({ scope: "colors-of", what: { ref: "target", filter: { cls: "permanent", control: "you" }, count: n(1) } })], duration: eot,
     }] }] }]);
-  });
-  it("binds a granted protection's choice and derived colors in the granting scope", () => {
-    for (const text of ["Target creature gains protection from the color of your choice until end of turn.",
-      "This creature has protection from the colors of permanents you control."]) {
-      const result = parseOracleText(text, "Protection fixture", { includeSourceProvenance: true });
-      assert.ok(result.ok);
-      const binding = analyzeCardBindings({ identity: "protection-fixture", source: { name: "Protection fixture", layout: "normal" }, faces: [{ sourceFaceIndex: 0, result }] });
-      assert.equal(binding.fullyBound, true, JSON.stringify(binding.diagnostics));
-      // The choice and the colors are fixed by the granting effect (CR 608.2d, 608.2h), so
-      // their "you" is the granting ability's player, not the recipient's ability's.
-      const line = binding.nodes.find(node => node.node === "ability" && node.path === "/faces/0/abilities/0");
-      assert.ok(line && line.node === "ability");
-      const player = binding.references.find(ref => /\/from\/0\/(who|what\/filter\/control)$/.test(ref.path));
-      assert.ok(player && player.binding === "bound" && player.target === line.you, JSON.stringify(player));
-    }
   });
 });

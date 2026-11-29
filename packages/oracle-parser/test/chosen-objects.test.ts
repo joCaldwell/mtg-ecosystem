@@ -5,7 +5,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseObjectRef } from "../src/parser/refs.ts";
 import { parseOracleText } from "../src/parser/index.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Oracle clauses from Victimize, Gifts Ungiven, Ecological Appreciation,
 // Dauntless Bodyguard, Tyrannical Pitlord and Forgotten Lore.
@@ -78,11 +77,5 @@ describe("printed chosen-object references", () => {
       { steps: [{ effect: "declare-target", what: { ref: "target", filter: { types: ["creature"] }, count: n(1), selectionId: "line:0:1" } }] },
       { steps: [{ effect: "tap", what: chosen("singular", { types: ["creature"] }) }] },
     ] }]);
-    const graph = analyzeCardBindings({ identity: "choice-fixture", source: { name: "Choice Fixture", layout: "normal" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(graph.fullyBound, true, JSON.stringify(graph.diagnostics));
-    const targets = graph.nodes.filter(node => node.node === "selection" && node.selection === "target");
-    assert.equal(targets.length, 1);
-    assert.ok(graph.references.some(binding => "ref" in binding.expression && binding.expression.ref === "choice-result" &&
-      binding.binding === "bound" && binding.target === targets[0].id));
   });
 });

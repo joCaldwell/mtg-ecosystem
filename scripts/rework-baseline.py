@@ -11,7 +11,7 @@ paths to rework-sweep.py as --baseline-sim, --baseline-coverage,
 
 Both commands default to the release profile used by the sweep receipts. On
 0de55a398 the dev profile produced identical coverage, catalog, tier, verify
-and reference-trace output (only producer_build_id differs), but its sweep ran
+output (only producer_build_id differs), but its sweep ran
 142 s against 54 s, more than its cheaper build saves.
 
 Baselines live in the main checkout's generated/sweep-baselines/, one

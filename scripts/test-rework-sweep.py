@@ -36,8 +36,7 @@ class SweepTests(unittest.TestCase):
         receipts = receipts or self.out / 'coverage'
         receipts.mkdir()
         archive_rows = [{'oracleIdentity': oid, 'status': flags.get('status', 'parsed'),
-                         'source': {'legalities': {'commander': legality}},
-                         'resolution': flags.get('resolution', {'complete': True})}
+                         'source': {'legalities': {'commander': legality}}}
                         for oid, legality, _, _, flags in cases]
         archive.write_text(''.join(json.dumps(row) + '\n' for row in [header, *archive_rows]))
         legal = Counter(status for _, legality, status, _, _ in cases if legality == 'legal')
@@ -63,10 +62,8 @@ class SweepTests(unittest.TestCase):
     def test_whole_archive_phases_and_other_with_physical_quantities(self):
         cases = [
             ('yes', 'legal', sweep.SUPPORTED, '', {}),
-            ('read', 'legal', 'unsupported', 'keyword:fuse',
-             {'status': 'unsupported', 'resolution': {'complete': False, 'residuals': ['diagnostic:unparsed-face']}}),
-            ('resolve', 'legal', 'unsupported', 'source.layout:layout_class',
-             {'resolution': {'complete': False, 'residuals': ['spans:block has no recorded source tokens']}}),
+            ('read', 'legal', 'unsupported', 'keyword:fuse', {'status': 'unsupported'}),
+            ('resolve', 'legal', 'unsupported', 'resolve:unbound', {}),
             ('other', 'legal', 'unsupported', 'compose.step.set-pt', {}),
             ('check', 'legal', 'unsupported', 'check:typed-diagnostic', {}),
             ('admission', 'legal', 'unsupported', 'admission:tagged', {}),
@@ -83,7 +80,8 @@ class SweepTests(unittest.TestCase):
         other = measured.report['other']
         self.assertEqual(other['subclasses']['Continuous effects created at resolution'],
                          {'legal_cards': 1, 'rankable_slots': 3})
-        self.assertEqual(other['legal_cards'], 2)
+        # A Rust-tagged resolve rejection has no archive residual to explain it.
+        self.assertEqual(other['legal_cards'], 3)
         archive.write_text(archive.read_text() + '\n')
         with self.assertRaisesRegex(ValueError, 'SHA-256 mismatch'):
             sweep.measure_coverage(archive, receipts, Counter())
@@ -94,7 +92,6 @@ class SweepTests(unittest.TestCase):
             ('source.face:loyalty_defense_or_inconsistent_color_indicator', {'status:unparsed'}, 'read'),
             ('keyword:fuse', {'archive_excluded:no-eligible-paper-printing'}, 'read'),
             ('source.layout:layout_class', {'spans:block has no recorded source tokens'}, 'resolve'),
-            ('cell:unsupported', {'resolution:incomplete-without-enumerated-residual'}, 'resolve'),
             ('composition:kernel_cell_is_not_audited_test', set(), 'check'),
             ('composition:unsupported_kernel_operation_test', set(), 'check'),
             ('compose.control:kir_unsupported_kernel_operation_test', set(), 'check'),
@@ -245,8 +242,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_wording_duplication',
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
-                                            'closed_mana_restrictions',
-                                            'binder_dependent_definitions', 'binder_fields')},
+                                            'closed_mana_restrictions', 'binder_fields')},
             'mechanic_named_variants': {'Verb': {'count': 1, 'names': ['Dash']}},
         }}
         old = sweep.Measurement(report, {'a', 'b'}, {'a'}, ('corpus',), {'a': sweep.SUPPORTED, 'b': 'resolve'})
@@ -495,24 +491,13 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(guardrails(self.out)['undeclared_or_decomposable_builtins'],
                          {'count': 3, 'names': ['Cascade', 'Hideaway', 'Proliferate']})
 
-    def test_binder_guardrails_distinguish_a_whole_card_from_a_claimed_block(self):
+    def test_binder_guardrails_count_retired_fields_on_the_measured_archive(self):
         archive = self.out / 'archive.jsonl'
-        faces = [{'result': {'lines': [None], 'abilities': [{'kind': 'spell'}]}}]
-        rows = [
-            {'oracleIdentity': 'sole', 'faces': faces, 'binding': {}, 'resolutionSha256': 'hash'},
-            {'oracleIdentity': 'mixed', 'faces': [*faces, *faces]},
-            {'oracleIdentity': 'explicit', 'faces': faces},
-            {'oracleIdentity': 'proved', 'faces': faces},
-        ]
+        rows = [{'oracleIdentity': 'old', 'binding': {}, 'resolutionSha256': 'hash'}, {'oracleIdentity': 'r7'}]
         archive.write_text(''.join(json.dumps(row) + '\n' for row in [{}, *rows]))
-        search = {'source_choices': [{'family': 'grouped-search', 'block': 0}]}
-        trace = {'sole': search, 'mixed': search, 'explicit': {**search, 'binder_dependent': True},
-                 'proved': {'proved_account': {}}}
-        result = binder_guardrails(archive, trace, set(trace))
-        self.assertEqual(result['binder_fields'], {'count': 2, 'names': ['binding', 'resolutionSha256']})
-        self.assertEqual(result['binder_dependent_definitions'],
-                         {'count': 2, 'binder_independent': ['proved', 'sole']})
-        self.assertIsNone(binder_guardrails(archive, None, set(trace))['binder_dependent_definitions']['count'])
+        self.assertEqual(binder_guardrails(archive), {'binder_fields': {'count': 2, 'names': ['binding', 'resolutionSha256']}})
+        archive.write_text(''.join(json.dumps(row) + '\n' for row in [{}, rows[1]]))
+        self.assertEqual(binder_guardrails(archive), {'binder_fields': {'count': 0, 'names': []}})
 
     def test_guardrails_rejects_missing_kernel_source(self):
         self.write_guardrail_sources(self.out)

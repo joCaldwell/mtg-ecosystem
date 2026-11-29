@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseOracleText } from "../src/parser/index.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Actual Oracle wording from cached Scryfall data: Skyscribing, Steeling
 // Stance, Pride of the Clouds, Paladin of Prahv, Proclamation of Rebirth.
@@ -65,17 +64,5 @@ describe("Forecast preserves its intrinsic zone, timing and reveal rules", () =>
       companion: { deck: "each", of: { cls: "card" }, matches: { parity: { property: "mana-value", parity: "even" } } } }] }]);
     assert.deepEqual(parse("Doctor's companion"), [{ kind: "keywords", keywords: [{ keyword: "doctor's companion" }] }]);
     assert.deepEqual(parse("Study — {U}: Draw a card."), [{ kind: "activated", abilityWord: "Study", restriction: undefined, costs: [{ cost: "mana", symbols: ["U"] }], effects: [{ steps: [{ effect: "draw", who: you, amount: one }] }] }]);
-  });
-  it("does not certify Forecast's source-zone, upkeep, reveal and activation history bindings", () => {
-    const result = parseOracleText("Forecast — {U}, Reveal this card from your hand: Draw a card.\nForecast — {U}, Reveal this card from your hand: Draw a card.", "Forecast fixture", { typeLine: "Creature" });
-    assert.ok(result.ok);
-    const graph = analyzeCardBindings({ identity: "forecast", source: { name: "Forecast fixture", layout: "normal", type_line: "Creature" }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(graph.fullyBound, false);
-    const diagnostics = graph.diagnostics.filter(d => d.path.endsWith("/keyword"));
-    assert.equal(diagnostics.length, 2);
-    assert.ok(diagnostics.every(d => d.code === "unsupported-scope" && d.message.includes("reveal lifetime")));
-    const abilities = graph.nodes.filter(n => n.node === "ability");
-    assert.equal(abilities.length, 2);
-    assert.notEqual(abilities[0].id, abilities[1].id);
   });
 });

@@ -5,9 +5,10 @@
 //! `keywords`) plus the shared step lowerer, and the resulting definition is
 //! admitted only by `mtg_contracts::composition`.
 //!
-//! Invariants: the exact archived source, AST, binding and resolution hashes; the normalized line/aggregate mirror; complete typed
-//! decoding with unknown fields rejected; and an explicit rejection whenever a
-//! clause, operand or reference is not consumed. Nothing here reads a card
+//! Invariants: the exact archived source and AST hashes; the normalized
+//! line/aggregate mirror; complete typed decoding with unknown fields
+//! rejected; and an explicit rejection whenever a clause, operand or
+//! reference is not consumed. Nothing here reads a card
 //! name, an Oracle identity or a profile.
 //!
 //! CR 113.1-113.3, 602.1, 603.1, 608.2 (pinned 2026-09-25).
@@ -981,8 +982,7 @@ fn compose(
     if resolution.face_count() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));
     }
-    for (index, (_, face)) in card.faces.iter().enumerate() {
-        resolution.cover_control(index, face.abilities.get())?;
+    for (_, face) in &card.faces {
         if face.abilities.get().contains("\"final-chapter-ability\"") {
             let abilities: Vec<serde_json::Value> = decode(face.abilities.get(), "abilities")?;
             if abilities
@@ -996,7 +996,6 @@ fn compose(
             }
         }
     }
-    binding_gate(resolution.complete(), &mut deferred)?;
     let mut lowered = Vec::new();
     for (index, face) in std::mem::take(&mut card.faces).into_iter().enumerate() {
         resolution.select_face(index)?;

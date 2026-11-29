@@ -12,8 +12,8 @@ or compiler test uses. `accepted-archives.json` pins the whole file, header,
 parser and corpus, and each `provenance.json` row pins its exact card line.
 R4 (same corpus, older parser) stays registered without record pins so its
 bulk IR can be rebuilt for comparison. Exact registered headers choose the
-reader: R4/R5 use schema 4 and check the header's parser revision; R6 uses
-schema 5, records only parser source identity in the header, and takes its
+reader: R4/R5 use schema 4 and check the header's parser revision; R6 and R7
+use schema 5, records only parser source identity in the header, and takes its
 parser revision (the reviewed producer commit) for bulk v2 from the external
 registry. A pending registration cannot authorize intake or provenance. A
 `candidate` registration authorizes intake and comparison but no record pins,
@@ -27,6 +27,11 @@ by the [D0 archive check](oracle_parser.md#ast-archive), and has its origin unde
 `printed` and `printedSha256` to the R5 row; both archives verify for all
 R5-origin fixture identities, and the R5 origin and fixture manifests supply the
 default controls.
+
+R7 retires the binder: each row is the R6 row without `binding`, `resolution`
+and their digests, and its header pins the registered R6 grammar batch 2 as
+`baseline` in place of `legacy` and the binder summaries. Its witnesses live
+under `phase1-r7/`. No compiler read of any cut consults binder fields.
 
 From repository root (`engine:dev` builds `mtg-sim` under the target lock):
 
@@ -104,6 +109,9 @@ listed-change mode, re-extracts and verifies the earlier fixture cohort in
 scratch, and adds the new exact header, registry row, frozen input manifest
 and witness rows. The new witnesses live under `phase1-r6/HEADER_SHA256/`.
 The registered v4 origin remains available from its retained cache.
+The same flags promote an R7 candidate over its R6 baseline: the first R7 cut is
+an exact D0 (no listed changes, witnesses under `phase1-r7/`) and later R7
+cuts are listed, like R6 grammar cuts.
 
 `scripts/compare-archive-cut.py d1 BEFORE AFTER` compares bulk payload bytes,
 coverage, blockers, four tier decisions from the compiler's
@@ -116,7 +124,7 @@ payload hashes; producer, payload lengths and all decisions must agree.
 
 ### Rust printed evidence
 
-Intake accepts a registered R6 cut only when its printed schema, vocabulary and
+Intake accepts a registered R6 or R7 cut only when its printed schema, vocabulary and
 generator pins name the compiled decoder; the accepted generators are listed
 explicitly (the current one and R6 v4, whose decoder a compiler test proves
 identical except its generator line). The intake verifier (`compiler/src/ingest/r6.rs`,
@@ -160,14 +168,10 @@ families claiming one card is a registration fault. Each family's module
 rustdoc owns its supported and rejected shapes. See
 [player actions](../packages/game-engine/crates/compiler/src/compose/source_action.rs)
 and [grouped library searches](../packages/game-engine/crates/compiler/src/compose/source_search.rs).
-An isolated search block can select its own source authority before the
-legacy verdict while sibling blocks keep their own proofs.
-R6 derives every covered run from the recorded node and fact citations and
-records the consumed `printed_sha256` in definition provenance; the exact R5
-sentence remains only as the R5 proof. The trace lists each selection by
-family, block-relative path and kind, and the occurrence differential
-(`scripts/rework-reference-diff.py`) joins it to every frozen binder reference
-and projection in the claimed block.
+An isolated search block selects its own source authority while sibling
+blocks keep their own proofs. Schema-5 cuts derive every covered run from the
+recorded node and fact citations and record the consumed `printed_sha256` in
+definition provenance; the exact R5 sentence remains only as the R5 proof.
 
 Run the frozen witness and mutation harness against the pinned candidate with
 `MTG_R6_VERIFIER_ROWS` set to its path. Verifier-only mutations rehash their
@@ -352,8 +356,6 @@ after the spell leaves (CR 202.3e).
 
 The Rust [pronoun resolver](../packages/game-engine/crates/compiler/src/rules/verbs/antecedent.rs)
 owns player and object candidates, their scope and their located rejections.
-`scripts/rework-reference-diff.py` compares bound object references against
-the frozen archive at sweep time.
 
 [Modal announcement and repeated occurrences](../packages/game-engine/crates/core/src/engine/modal.rs)
 own the selection and public projection contract.
@@ -617,22 +619,23 @@ failure; exit 2 is usage.
 The strict input manifest
 ([R5](../packages/game-engine/tests/fixtures/compile-inputs-phase1-r5.json),
 [R6](../packages/game-engine/tests/fixtures/compile-inputs-phase1-r6.json),
-[grammar batch 2](../packages/game-engine/tests/fixtures/compile-inputs-grammar-batch2.json))
+[grammar batch 2](../packages/game-engine/tests/fixtures/compile-inputs-grammar-batch2.json),
+[R7](../packages/game-engine/tests/fixtures/compile-inputs-phase1-r7.json))
 pins Oracle and paper-evidence bytes, canonical records, scope, rules, reader,
 archive length/full-file/header hashes and IR/bulk versions. Every pin is mandatory
-except `compiler.buildId`, which must equal the binary when present. Grammar cuts
-require `r6.legacyRows: "changed"` as a logical input to select listed-change generation.
-The base R6 cut rejects that field. Unknown keys reject as unpinned inputs.
+except `compiler.buildId`, which must equal the binary when present. Later cuts
+of a format require `r6.legacyRows: "changed"` as a logical input to select listed-change generation;
+the first R6 and first R7 cut reject that field. Unknown keys reject as unpinned inputs.
 Source paths resolve relative to the manifest and must
 be regular files or hard links. Input schema 1 uses the retained schema-4 archive.
 Input schema 2 requires a promoted schema-5 archive, its exact registered header
 file, the printed schema, vocabulary, generator and record digests, and the
 pre-scope name catalog digest and count; the R6 header also binds the R5 control
-archive hashes for fresh generation. For R6, `--reader auto` (the default)
+archive hashes, and R7 its R6 baseline, for fresh generation. For schema 5, `--reader auto` (the default)
 generates only when the cache entry (named by the archive basename) is absent;
 a present entry must match its pins. `--reader cached` requires that entry, and
 `--reader fresh` generates from the manifest's exact Oracle, paper evidence,
-rules and R5 archive paths with the pinned TypeScript producer in a private
+rules and control (R5 or R6 baseline) archive paths with the pinned TypeScript producer in a private
 temporary directory. Both paths use the same Rust intake and full-file
 verification. Fresh generation passes the pinned reader source and printed
 generator digests to the writer, which exits before parsing when the checkout

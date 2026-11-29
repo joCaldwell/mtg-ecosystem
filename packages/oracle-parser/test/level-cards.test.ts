@@ -3,7 +3,6 @@ import { describe, it } from 'node:test';
 import type { Ability, Effect, StaticEffect } from '../src/ast.ts';
 import { parseOracleText } from '../src/parser/index.ts';
 import { parseLevelCard } from '../src/parser/level-cards.ts';
-import { analyzeCardBindings } from '../src/semantic/bindings.ts';
 
 // Oracle examples checked against the pinned Scryfall snapshot. Level
 // symbols and their striations are static abilities, CR 711.2 and 711.4-6:
@@ -120,12 +119,5 @@ describe('level symbols retain complete gated striations', () => {
     assert.equal(result.lines.length, 3);
     const failed = result.lines[1];
     assert.ok(!failed.ok && failed.error.includes('level striation:') && failed.text.includes('Invent a mechanic.'));
-  });
-  it('does not certify continuous range evaluation or nested ability references as bound', () => {
-    const result = parse('Level up {1}\nLEVEL 1-2\n2/2\n{T}: Tap target creature.\nLEVEL 3+\n3/3\n{T}: Untap target creature.', 'Creature', true);
-    const graph = analyzeCardBindings({ identity: 'level-fixture', source: { name: 'Level fixture', layout: 'normal', type_line: 'Creature' }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(graph.fullyBound, false);
-    assert.equal(graph.diagnostics.filter(diagnostic => diagnostic.message.startsWith('A level symbol') && diagnostic.path.endsWith('/effect')).length, 2);
-    assert.equal(graph.references.filter(reference => reference.expression && 'ref' in reference.expression && reference.expression.ref === 'target' && reference.binding === 'unresolved').length, 2);
   });
 });

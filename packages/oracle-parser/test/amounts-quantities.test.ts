@@ -5,7 +5,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseAmount, parseCondition, parsePlayerRef } from "../src/parser/refs.ts";
 import { parseOracleText } from "../src/parser/index.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Oracle clauses checked in the frozen corpus: Gray Merchant of Asphodel,
 // Athreos, Children of Korlis, Wound Reflection, Tainted Sigil, Exsanguinate,
@@ -168,16 +167,5 @@ describe("coordinated 'each' nouns with one trailing qualifier are not split", (
       effect: "damage", source: { ref: "self" }, amount: n(2),
       to: { to: "each", refs: [{ ref: "each", filter: { types: ["creature"] } }, { player: "each-player" }] } }] }] }]);
     assert.equal(parseOracleText("Destroy all artifacts and creatures your opponents control.").ok, true);
-  });
-});
-
-describe("new quantities stay visible to reference analysis", () => {
-  it("does not report event or devotion quantities as fully bound", () => {
-    for (const text of ["You gain life equal to the life you've lost this turn.", "Draw cards equal to your devotion to blue."]) {
-      const result = parseOracleText(text, "Test", { typeLine: "Sorcery", includeSourceProvenance: true });
-      const analysis = analyzeCardBindings({ identity: "test", source: { name: "Test", layout: "normal", type_line: "Sorcery" },
-        faces: [{ sourceFaceIndex: 0, result }] });
-      assert.equal(analysis.fullyBound, false, text);
-    }
   });
 });

@@ -1,9 +1,9 @@
 //! Compiler unit tests: exact frozen rows and targeted shape/rejection cases.
 use super::*;
 
+mod account_reference_tests;
 mod board_filter_tests;
 mod operand_tests;
-mod r4_binding_tests;
 
 #[test]
 fn bounded_token_types_preserve_single_type_bytes() {
@@ -34,10 +34,6 @@ pub(super) fn changed_source(raw: &str, change: impl FnOnce(&mut serde_json::Val
     let mut r: serde_json::Value = serde_json::from_str(raw).unwrap();
     change(&mut r);
     r["sourceSha256"] = sha256(canonical(&r["source"]).unwrap().as_bytes()).into();
-    r["bindingSha256"] = sha256(canonical(&r["binding"]).unwrap().as_bytes()).into();
-    if r.get("resolution").is_some() {
-        r["resolutionSha256"] = sha256(canonical(&r["resolution"]).unwrap().as_bytes()).into();
-    }
     let abilities = serde_json::json!([r["faces"][0]["result"]["abilities"]]);
     r["astSha256"] = sha256(canonical(&abilities).unwrap().as_bytes()).into();
     canonical(&r).unwrap()

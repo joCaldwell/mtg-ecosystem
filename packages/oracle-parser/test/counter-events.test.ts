@@ -6,7 +6,6 @@ import { parseTrigger } from '../src/parser/triggers.ts';
 import { parseCounterChangeTrigger } from '../src/parser/counter-events.ts';
 import { Cursor } from '../src/parser/cursor.ts';
 import { lex } from '../src/lexer.ts';
-import { analyzeCardBindings } from '../src/semantic/bindings.ts';
 
 // Actual text pinned to Scryfall. CR122.2/6/7 and603.2c define removal,
 // entry with counters, threshold crossings, and occurrence grouping:
@@ -126,18 +125,5 @@ describe('counter-change triggers preserve occurrence, actor, and recipient scop
         { effect: 'cant', what: { ref: 'each', filter: { types: ['creature'] } }, action: 'be-blocked', duration: { duration: 'this-turn' } },
       ]),
     ]);
-  });
-  it('captures the removed-counter quantity and the matched recipient separately from the source', () => {
-    const result = parse('Whenever one or more counters are removed from a creature, draw that many cards.');
-    const bound = analyzeCardBindings({ identity: 'counter-test', source: { name: 'Counter fixture', layout: 'normal', type_line: 'Artifact' }, faces: [{ sourceFaceIndex: 0, result }] });
-    assert.equal(bound.fullyBound, false);
-    assert.equal(bound.referencesBound, true, JSON.stringify(bound.diagnostics));
-    const match = bound.nodes.find(node => node.node === 'counter-change-match');
-    assert.ok(match);
-    assert.notDeepEqual(match.recipients, [bound.nodes.find(node => node.node === 'source')?.id]);
-    const reference = bound.references.find(r => 'amount' in r.expression && r.expression.amount === 'that-much');
-    assert.ok(reference?.binding === 'bound');
-    const amount = bound.nodes.find(node => node.id === reference.target);
-    assert.ok(amount?.node === 'event-result' && amount.event === match.event && amount.identity === 'measured-quantity');
   });
 });

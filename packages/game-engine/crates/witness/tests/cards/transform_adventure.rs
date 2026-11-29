@@ -862,24 +862,12 @@ fn delayed_transform_record() -> String {
     let mut back_parse = captive["faces"][1].clone();
     back_parse["sourceFaceIndex"] = json!(1);
     card["faces"].as_array_mut().unwrap().push(back_parse);
-    let mut back_resolution = captive["resolution"]["faces"][1].clone();
-    back_resolution["sourceFaceIndex"] = json!(1);
-    card["resolution"]["faces"]
-        .as_array_mut()
-        .unwrap()
-        .push(back_resolution);
     let abilities = json!([
         card["faces"][0]["result"]["abilities"],
         card["faces"][1]["result"]["abilities"],
     ]);
     card["astSha256"] = json!(sha256(abilities.to_string().as_bytes()));
-    for (key, hash) in [
-        ("source", "sourceSha256"),
-        ("resolution", "resolutionSha256"),
-        ("binding", "bindingSha256"),
-    ] {
-        card[hash] = json!(sha256(card[key].to_string().as_bytes()));
-    }
+    card["sourceSha256"] = json!(sha256(card["source"].to_string().as_bytes()));
     card.to_string()
 }
 

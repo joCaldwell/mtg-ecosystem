@@ -1,9 +1,9 @@
 # Oracle parser
 
 Read the root manual and [parser guide](../../docs/oracle_parser.md), which owns
-AST, binding, archive and ingestion contracts. This package owns the TypeScript
-syntax AST and diagnostic reference analysis; root scripts own ingestion/archive
-tooling; Rust owns semantic lowering and executable IR
+AST, printed evidence, archive and ingestion contracts. This package owns the TypeScript
+syntax AST and printed evidence. Root scripts own ingestion/archive
+tooling. Rust owns semantic analysis, lowering and executable IR
 ([system ownership](../../README.md#system-architecture),
 [current engine scope](../../docs/game-engine-current.md)). Broad grammar
 expansion is paused; Stage 4 deck-ranked batches pair each production with its
@@ -21,14 +21,13 @@ Rust consumer or located rejection and write their own cut
   source and explicit diagnostics.
 - `src/ast.ts` owns shapes; `parser/keywords.ts` owns accepted keyword vocabulary.
   Do not write parallel module/type inventories.
-- Parsed/reference-bound/fully-bound remain separate from compiler/runtime
-  support. Use exact data and cited rules; preserve unresolved scopes and target
-  provenance.
-- The archive's `resolution` is the compiler's contract for unmigrated references;
-  map a new binder node to its vocabulary or leave a named residual. Changing
-  `ast.ts` or `semantic/resolution.ts` requires `node scripts/generate-rust-ast.ts`.
+- Parsing establishes grammar acceptance. Use exact source data and cited rules,
+  preserve symbolic references and target provenance, and let Rust resolve them.
+  Changing `ast.ts` requires `node scripts/generate-rust-ast.ts`.
 - Downloaded corpora, raw snapshots and generated archives/reports stay ignored
   and protected. Never refresh a frozen corpus to improve a comparison percentage.
+  The [R7 writer](../../docs/oracle_parser.md#ast-archive) verifies against the
+  pinned R6 baseline and publishes to a fresh path.
 
 ## Focused workflow
 

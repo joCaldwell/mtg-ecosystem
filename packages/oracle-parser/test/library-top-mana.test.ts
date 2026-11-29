@@ -2,15 +2,14 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { it } from "node:test";
-import { analyzeCardBindings, parseOracleText, type BindingSourceCard, type ParseCardResult } from "../src/index.ts";
+import { parseOracleText, type ParseCardResult } from "../src/index.ts";
 
-it("reparses the frozen Omnath trigger and binds both outcomes to one looked-at card", () => {
+it("parses the frozen Omnath trigger with its mana and hand outcomes", () => {
   const fixture = new URL("./fixtures/ramos/26445dc7-8363-4205-aee8-1cafeb4ba4c0.json", import.meta.url);
-  const { source, status, sourceSha256, oracleIdentity: identity, faces } = JSON.parse(readFileSync(fixture, "utf8")) as {
-    source: BindingSourceCard & { oracle_text: string };
+  const { source, status, sourceSha256, faces } = JSON.parse(readFileSync(fixture, "utf8")) as {
+    source: { name: string; layout: string; type_line?: string | null; oracle_text: string };
     status: string;
     sourceSha256: string;
-    oracleIdentity: string;
     faces: { result: ParseCardResult }[];
   };
   assert.equal(status, "unsupported");
@@ -34,37 +33,6 @@ it("reparses the frozen Omnath trigger and binds both outcomes to one looked-at 
   assert.equal(result.abilities.length, 2);
   assert.equal(JSON.stringify(result.abilities[0]), JSON.stringify(replacement.ability));
   assert.deepEqual(result.abilities[1], expectedTrigger);
-
-  const graph = analyzeCardBindings({ identity, source, faces: [{ sourceFaceIndex: 0, result }] });
-  const ability = "/faces/0/abilities/1";
-  const path = `${ability}/effects/0/steps/0`;
-  const id = (path: string, role: string) => `card:${identity}${path}#${role}`;
-  const controller = id(ability, "you");
-  const node = (suffix: string, role: string) => graph.nodes.find(n => n.id === id(`${path}/${suffix}`, role));
-  const looked = node("library", "objects");
-  const reveal = node("reveal", "event");
-  const revealed = node("reveal", "objects");
-  const eligibility = node("revealIf", "eligibility");
-  const mana = node("mana", "event");
-  const move = node("to", "event");
-  assert.ok(looked?.node === "event-result" && looked.cardinality === "one" && looked.availability === "if-produced");
-  assert.ok(reveal?.node === "event" && reveal.optional && reveal.decider === controller && reveal.requiresResult === looked.id);
-  assert.ok(revealed?.node === "event-result" && revealed.event === reveal.id && revealed.subsetOf === looked.id);
-  assert.ok(eligibility?.node === "colored-mana-symbol-count" && eligibility.card === looked.id && eligibility.guardedEvent === reveal.id);
-  assert.deepEqual(eligibility.comparison, step.revealIf);
-  assert.ok(mana?.node === "event" && mana.operation === "add-mana" && mana.requiresResult === revealed.id);
-  assert.deepEqual(mana.inputs, [controller, revealed.id]);
-  assert.ok(move?.node === "event" && move.operation === "move-zone" && !move.conditional && move.requiresResult === looked.id);
-  assert.deepEqual(move.inputs, [looked.id, controller]);
-  assert.deepEqual(graph.references.filter(r => r.path.startsWith(ability)).map(r => [r.path, r.binding === "bound" && r.target]), [
-    [`${ability}/trigger/whose`, controller], [`${path}/who`, controller],
-    [`${path}/library/owner`, controller], [`${path}/to/owner`, controller],
-  ]);
-  assert.deepEqual(graph.diagnostics.filter(d => d.path.startsWith(ability)), []);
-  assert.deepEqual(graph.engineFeatures.map(need => [need.feature, need.path]),
-    [["keep-unspent-mana", "/faces/0/abilities/0/effect/replacement"], [step.effect, path]]);
-  assert.equal(graph.executable, false);
-
   const variant = parse(source.oracle_text.replace("first main phase", "precombat main phase")
     .replace("add three mana", "add two mana"), "Another Card");
   assert.ok(variant.ok);

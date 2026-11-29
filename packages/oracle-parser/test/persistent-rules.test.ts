@@ -4,7 +4,6 @@ import { lex } from "../src/lexer.ts";
 import { Cursor } from "../src/parser/cursor.ts";
 import { parseOracleText } from "../src/parser/index.ts";
 import { parseLookPermissionEffect, parsePersistentRule } from "../src/parser/persistent-rules.ts";
-import { analyzeCardBindings } from "../src/semantic/bindings.ts";
 
 // Oracle wording: Lens of Clarity, Keeper of the Lens, Found Footage, Radha,
 // Heart of Keld, Glowcap Lantern, Lumbering Laundry, The Belligerent, Giant
@@ -155,21 +154,5 @@ describe("persistent information, deck, and untap rules", () => {
     const c = new Cursor(lex("You may look at the top card of your library any time."));
     assert.equal(parseLookPermissionEffect(c), null);
     assert.equal(c.pos, 0);
-  });
-
-  it("keeps new rule scopes explicitly unbound", () => {
-    for (const text of [
-      "You may look at the top card of your library any time.",
-      "Until end of turn, you may look at the top card of your library any time.",
-      "This card can be your commander.",
-      "You may choose not to untap this creature during your untap step.",
-    ]) {
-      const name = "Persistent fixture";
-      const result = parseOracleText(text, name, { includeSourceProvenance: true });
-      assert.equal(result.ok, true);
-      const analysis = analyzeCardBindings({ identity: name, source: { name, layout: "normal" }, faces: [{ sourceFaceIndex: 0, result }] });
-      assert.equal(analysis.fullyBound, false);
-      assert.ok(analysis.diagnostics.some(diagnostic => diagnostic.code === "unsupported-scope"));
-    }
   });
 });

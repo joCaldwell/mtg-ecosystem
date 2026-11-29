@@ -27,9 +27,11 @@ const HALL_OF_ECHOES: usize = 33217;
 const HALFLING: usize = 37759;
 
 fn verified(raw: &str) -> Result<CardEvidence, Failure> {
-    Ok(verify_row(raw, &mut printed::NameClaims::default())?
-        .evidence
-        .unwrap())
+    Ok(
+        verify_row(raw, ArchiveCut::R6, &mut printed::NameClaims::default())?
+            .evidence
+            .unwrap(),
+    )
 }
 
 fn block(row: &Value, index: usize) -> &Value {
@@ -78,12 +80,7 @@ fn rehash(row: &mut Value) -> String {
         result["abilities"] = json!(ast);
         row["astSha256"] = sha256(json!([ast]).to_string().as_bytes()).into();
     }
-    for (value, hash) in [
-        ("source", "sourceSha256"),
-        ("printed", "printedSha256"),
-        ("binding", "bindingSha256"),
-        ("resolution", "resolutionSha256"),
-    ] {
+    for (value, hash) in [("source", "sourceSha256"), ("printed", "printedSha256")] {
         row[hash] = sha256(row[value].to_string().as_bytes()).into();
     }
     row.to_string()
@@ -102,8 +99,9 @@ fn source_action_requires_its_quantity_citation_with_legacy_projection_erased() 
         "../../../../../tests/fixtures/phase1-r6/a3d287ec-1a39-4f91-acf1-7c1d2c00ed89.json"
     ))
     .unwrap();
-    row["resolution"] = json!({});
-    row["binding"] = json!({"referencesBound":false,"fullyBound":false});
+    for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
+        row.as_object_mut().unwrap().remove(key).unwrap();
+    }
     let raw = rehash(&mut row);
     assert!(crate::compose::lower(archive, &raw, Some(&verified(&raw).unwrap())).is_ok());
 
@@ -130,8 +128,9 @@ fn source_authority_life_and_discard_need_their_citations_with_the_binder_erased
     };
     let erase = |raw: &str| {
         let mut row: Value = serde_json::from_str(raw).unwrap();
-        row["resolution"] = json!({});
-        row["binding"] = json!({"referencesBound":false,"fullyBound":false});
+        for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
+            row.as_object_mut().unwrap().remove(key).unwrap();
+        }
         row
     };
     let nectar = include_str!(
@@ -183,8 +182,9 @@ fn linked_count_needs_its_recipient_and_result_citations_with_the_binder_erased(
     };
     let erase = |raw: &str| {
         let mut row: Value = serde_json::from_str(raw).unwrap();
-        row["resolution"] = json!({});
-        row["binding"] = json!({"referencesBound":false,"fullyBound":false});
+        for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
+            row.as_object_mut().unwrap().remove(key).unwrap();
+        }
         row
     };
     let syphon = include_str!(

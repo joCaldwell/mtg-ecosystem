@@ -10,46 +10,14 @@ from pathlib import Path
 import re
 
 
-def binder_guardrails(archive, trace, supported):
-    """Measure the legacy archive fields and compile routes on the same cut."""
+def binder_guardrails(archive):
+    """Count the retired binder's fields on the measured archive's rows."""
     fields = set()
-    independent = set()
     with archive.open('rb') as stream:
         next(stream)  # Verified archive header.
         for line in stream:
-            row = json.loads(line)
-            fields.update(row.keys() & {'binding', 'bindingSha256', 'resolution', 'resolutionSha256'})
-            if trace is None or row['oracleIdentity'] not in trace:
-                continue
-            record = trace[row['oracleIdentity']]
-            # A card composed from Rust's proved account reads no binder
-            # verdict.
-            if 'proved_account' in record:
-                independent.add(row['oracleIdentity'])
-                continue
-            if 'binder_dependent' in record:
-                if record['binder_dependent'] is False:
-                    independent.add(row['oracleIdentity'])
-                continue
-            choices = record.get('source_choices', ())
-            if not choices:
-                continue
-            # The whole-card registry emits a source choice only after it
-            # takes over composition. Grouped search can also claim just
-            # one block and bypasses the old route only as a sole spell.
-            faces = row.get('faces', ())
-            if (any(choice['family'] != 'grouped-search' for choice in choices)
-                    or (len(faces) == 1 and len(faces[0]['result']['lines']) == 1
-                        and faces[0]['result']['abilities'][0]['kind'] == 'spell'
-                        and choices[0]['block'] == 0)):
-                independent.add(row['oracleIdentity'])
-    return {
-        'binder_fields': {'count': len(fields), 'names': sorted(fields)},
-        'binder_dependent_definitions': {
-            'count': len(supported - independent) if trace is not None else None,
-            'binder_independent': sorted(independent),
-        },
-    }
+            fields.update(json.loads(line).keys() & {'binding', 'bindingSha256', 'resolution', 'resolutionSha256'})
+    return {'binder_fields': {'count': len(fields), 'names': sorted(fields)}}
 
 
 # Ignore comments and literal contents when looking for Rust declarations and braces.
