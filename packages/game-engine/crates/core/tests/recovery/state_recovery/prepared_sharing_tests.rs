@@ -41,6 +41,7 @@ fn old_deep_owned_fork(game: &Game) -> Game {
             actual_journal: None,
             prospective_entry: None,
             replacement_answers: Arc::new([]),
+            replacement_request: None,
             quantity_log: vec![],
         },
     }

@@ -190,6 +190,7 @@ pub use events::*;
 pub use trace::*;
 mod battlefield_entry;
 pub mod replacement;
+#[cfg(feature = "testkit")]
 pub use replacement::{OrderAnswer, OrderRequest, PendingOrder, QuantityApplication};
 pub mod control;
 pub mod multiplayer;

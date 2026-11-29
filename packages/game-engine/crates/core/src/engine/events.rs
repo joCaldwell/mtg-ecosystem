@@ -1860,6 +1860,7 @@ impl RulesTxn {
             }
             Err(error) => {
                 self.rules_mut().typed_fault = staged.state.rules.typed_fault.clone();
+                self.replacement_request = staged.replacement_request.take();
                 Err(error)
             }
         }
@@ -1950,10 +1951,10 @@ impl RulesTxn {
                     if let Err(error) =
                         validation.apply_prepared_occurrence(event, Some(&before), authority)
                     {
-                        if let Some(request) = replacement::requested_order(&error) {
+                        if let Some(request) = validation.replacement_request.take() {
                             // CR 616.1, 101.4: pick the next chooser in APNAP
                             // order, keeping the first member for each player.
-                            orders.entry(request.chooser).or_insert(error);
+                            orders.entry(request.chooser).or_insert(request);
                             continue;
                         }
                         // The validation branch is discarded, but its typed
@@ -1965,10 +1966,11 @@ impl RulesTxn {
                     facts.push(before);
                 }
                 if !orders.is_empty() {
-                    return Err(common
+                    let request = common
                         .apnap_seats()
                         .find_map(|player| orders.remove(&player))
-                        .ok_or("replacement order chooser outside turn order")?);
+                        .ok_or("replacement order chooser outside turn order")?;
+                    return self.defer_replacement(Err(RuleError::ReplacementOrder(request)));
                 }
                 for (i, (event, before)) in occurrences.iter().zip(facts).enumerate() {
                     path.push(u32::try_from(i).map_err(|_| "event path resource limit")?);
@@ -2269,9 +2271,9 @@ impl RulesTxn {
                     .paid_permanent_completion(prior.entry(spell)?)?
                     .is_some_and(|completion| completion.grant_haste);
             }
-            for placed in
-                prior.apply_entry_replacements(*object, &mut entering, &modifiers, None)?
-            {
+            let replacements =
+                prior.apply_entry_replacements(*object, &mut entering, &modifiers, None);
+            for placed in self.defer_replacement(replacements)? {
                 self.record_quantity(placed);
             }
         }
@@ -2552,21 +2554,22 @@ impl RulesTxn {
                 // produced by an effect, precombat-main lore is not.
                 let prior = entry_state.unwrap_or(self);
                 let effect = matches!(authority, BatchAuthority::PlaceCounters);
-                let recipient = prior.current(*object)?;
+                let controller = prior.current(*object)?.controller;
                 let creature = prior.is_battlefield_creature(*object)?;
                 let mut placed = vec![];
                 for c in counters {
-                    placed.push(prior.replace_quantity(
+                    let application = entry_state.unwrap_or(self).replace_quantity(
                         replacement::QuantityMember::Counters {
                             holder: *object,
-                            controller: recipient.controller,
+                            controller,
                             creature,
                             counter: &c.counter,
                             shown: Some(*object),
                         },
                         &c.amount,
                         effect,
-                    )?);
+                    );
+                    placed.push(self.defer_replacement(application)?);
                 }
                 // CR 613.7c: existing counters of the same kind share the
                 // timestamp of the new placement.
@@ -2651,7 +2654,8 @@ impl RulesTxn {
                 let change = if matches!(proposed, ProposedEvent::GainLife { .. }) {
                     let application = entry_state
                         .unwrap_or(self)
-                        .replace_life_gain(*player, None, amount)?;
+                        .replace_life_gain(*player, None, amount);
+                    let application = self.defer_replacement(application)?;
                     self.apply_life_gain(application)?
                 } else {
                     let (previous, current) =
@@ -2989,7 +2993,8 @@ impl RulesTxn {
                     },
                     amount,
                     false,
-                )?;
+                );
+                let application = self.defer_replacement(application)?;
                 self.record_quantity(application);
                 EventFacts::default()
             }
@@ -3024,7 +3029,8 @@ impl RulesTxn {
                         replacement::QuantityMember::DrawFromEmptyLibrary { player: *player },
                         &Quantity::from(1),
                         false,
-                    )?;
+                    );
+                    let replacement = self.defer_replacement(replacement)?;
                     if replacement.applied.is_empty() {
                         self.rules_mut().players[player.0 as usize].failed_draw = true;
                     }
@@ -3279,6 +3285,7 @@ impl RulesTxn {
                 // CR 614.1e, 614.16, 702.37b: the megamorph counter is put
                 // as the permanent turns face up. The prospective face
                 // determines whether it is a creature.
+                let controller = prior.controller;
                 let application = if megamorph {
                     let mut face_up = self.fork();
                     face_up
@@ -3287,21 +3294,22 @@ impl RulesTxn {
                         .get_mut(&object.card)
                         .ok_or("missing face-down object")?
                         .face_down = false;
-                    Some(self.replace_quantity(
+                    let application = self.replace_quantity(
                         replacement::QuantityMember::Counters {
                             holder: *object,
-                            controller: prior.controller,
+                            controller,
                             creature: face_up.is_battlefield_creature(*object)?,
                             counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
                             shown: Some(*object),
                         },
                         &Quantity::from(1),
                         true,
-                    )?)
+                    );
+                    Some(self.defer_replacement(application)?)
                 } else {
                     None
                 };
-                let rank = self.apnap_rank(prior.controller);
+                let rank = self.apnap_rank(controller);
                 let timestamp = self.allocate_timestamp(entry_state)?;
                 let permanent = self
                     .rules_mut()

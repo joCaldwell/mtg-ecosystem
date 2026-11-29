@@ -125,12 +125,9 @@ impl Game {
         match self.transact(true, |tx| tx.execute_step(coalesce)) {
             // CR 616.1: the step reached an unanswered replacement order.
             // Nothing it did is kept; the order frame asks and replays it.
-            Err(error) => match replacement::requested_order(&String::from(error.clone())) {
-                Some(request) => {
-                    self.transact(true, |tx| tx.suspend_for_replacement_order(request))
-                }
-                None => Err(error),
-            },
+            Err(RuleError::ReplacementOrder(request)) => {
+                self.transact(true, |tx| tx.suspend_for_replacement_order(*request))
+            }
             ok => ok,
         }
     }
@@ -197,7 +194,12 @@ impl Game {
                 self.committed.priority_cache.take();
                 Ok(value)
             }
-            Err(error) => Err(error.with_fault(staged.state.rules.typed_fault.clone())),
+            Err(error) => {
+                if let Some(request) = staged.replacement_request.take() {
+                    return Err(RuleError::ReplacementOrder(request));
+                }
+                Err(error.with_fault(staged.state.rules.typed_fault.clone()))
+            }
         }
     }
 }
@@ -242,6 +244,7 @@ impl RulesTxn {
             actual_journal: None,
             prospective_entry: None,
             replacement_answers: Arc::new([]),
+            replacement_request: None,
             quantity_log: vec![],
         })
     }
