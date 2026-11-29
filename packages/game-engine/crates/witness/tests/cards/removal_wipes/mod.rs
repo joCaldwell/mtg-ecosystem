@@ -1,5 +1,5 @@
 use mtg_core::testkit::*;
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 mod kernel_set_pump_tests;
 
 mod permanent_owner_hand_tests;

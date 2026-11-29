@@ -3,9 +3,9 @@
 use super::*;
 use mtg_contracts::{
     ActivationCost, CardFace, Definition, FaceLayout, FunctioningZone, Instruction as I,
-    KeywordAbility, ObjectSet, SacrificeFilter, SpellProgram, SpellResolution, SpellTiming,
-    StaticEffect, TargetDomain, TargetSpec, TriggerCondition, announced_x, fixed, kernel,
-    kir::{self, Context, SetExpr},
+    KeywordAbility, SacrificeFilter, SpellProgram, SpellResolution, SpellTiming, StaticEffect,
+    TargetDomain, TargetSpec, TriggerCondition, announced_x, fixed, kernel,
+    kir::{self, SetExpr},
     source_object, target_object, target_player,
 };
 use mtg_core::query::{self, Tri};
@@ -14,9 +14,9 @@ use std::collections::BTreeSet;
 /// CR 613.4c: the kernel set and negative toughness of an end-of-turn set
 /// shrink.
 fn set_shrink(i: &I) -> Option<(&SetExpr, &Quantity)> {
-    let what = ObjectSet::pumped(i)?;
-    let (_, _, toughness, _) = i.pumped()?;
-    toughness.is_negative().then_some((what, toughness))
+    let (what, _, toughness, _) = i.pumped()?;
+    (matches!(what, SetExpr::Matching { .. }) && toughness.is_negative())
+        .then_some((what, toughness))
 }
 
 struct SetDamage<'a> {
@@ -163,23 +163,29 @@ fn blocking_pump_program(p: &SpellProgram) -> bool {
 fn scored_wipe(i: &I) -> Option<&SetExpr> {
     match i {
         kernel!(Destroy {
-            what: what @ SetExpr::Matching { .. },
+            what: what @ SetExpr::Matching { zone, filter },
             regeneration_forbidden: false,
-        }) if *what != ObjectSet::OpponentNonlandPermanents.kernel(Context::Spell) => Some(what),
+        }) if *zone != kir::ZoneExpr::Battlefield
+            || !matches!(
+                filter.0.as_slice(),
+                [
+                    kir::Atom::NotType {
+                        kind: CardKind::Land
+                    },
+                    kir::Atom::ControlledBy {
+                        player: kir::PlayerExpr::EachOpponent
+                    },
+                ]
+            ) =>
+        {
+            Some(what)
+        }
         kernel!(Move {
             what: what @ SetExpr::Matching { .. },
             ..
         }) => Some(what),
         _ => None,
     }
-}
-/// CR 701.8: "destroy all creatures", which the policy has always weighed
-/// as its own program, separately from the scored wipes.
-fn destroys_all_creatures(i: &I) -> bool {
-    matches!(i, kernel!(Destroy {
-        what: SetExpr::Matching { zone: kir::ZoneExpr::Battlefield, filter },
-        regeneration_forbidden: false,
-    }) if *filter == kir::Pred::creatures())
 }
 /// The slot of one announced target the instruction destroys or exiles.
 fn removal_target(i: &I) -> Option<u32> {
@@ -195,8 +201,12 @@ fn reactive_program(p: &SpellProgram) -> bool {
     blocking_pump_program(p)
         || p.additional_sacrifice.is_some()
         || p.instructions.iter().any(|i| {
-            scored_wipe(i)
-                .is_some_and(|what| *what == ObjectSet::AttackingCreatures.kernel(Context::Spell))
+            matches!(scored_wipe(i), Some(SetExpr::Matching {
+                zone: kir::ZoneExpr::Battlefield,
+                filter,
+            }) if matches!(filter.0.as_slice(), [
+                kir::Atom::Type { kind: CardKind::Creature }, kir::Atom::Attacking,
+            ]))
         })
 }
 // A sole ordinary destruction has no other mandatory benefit to preserve.
@@ -813,7 +823,6 @@ impl Strategy<'_> {
                         .targets
                         .get(target_slot as usize)
                         .is_some_and(|t| t.current.as_ref() == Some(&o.handle)),
-                    i if destroys_all_creatures(i) => self.in_set(v, o, &ObjectSet::Creatures),
                     i if scored_wipe(i).is_some() => {
                         scored_wipe(i).is_some_and(|what| self.in_kernel_set(v, o, what))
                     }
@@ -988,9 +997,6 @@ impl Strategy<'_> {
             .map(|player| PlayerTargetEntity::Player { player })
             .or_else(|| candidates.first().cloned())
     }
-    fn in_set(&self, v: &PermittedView, o: &VisibleObject, set: &ObjectSet) -> bool {
-        query::matches_object_set(&query::in_view(v, o), v.viewer, set).is_yes()
-    }
     /// CR 608.2h: membership of a kernel set, as far as the view shows it.
     fn in_kernel_set(&self, v: &PermittedView, o: &VisibleObject, what: &SetExpr) -> bool {
         match what {
@@ -1059,12 +1065,19 @@ impl Strategy<'_> {
                     ..
                 }) => {
                     found = true;
+                    let creatures = kir::Pred::creatures();
                     for player in &v.live_turn_order {
                         if let Some(o) = v
                             .objects
                             .iter()
                             .filter(|o| {
-                                o.controller == *player && self.in_set(v, o, &ObjectSet::Creatures)
+                                o.controller == *player
+                                    && query::matches_battlefield_pred(
+                                        &query::in_view(v, o),
+                                        v.viewer,
+                                        &creatures,
+                                    )
+                                    .is_yes()
                             })
                             .min_by_key(|o| self.value(o))
                         {

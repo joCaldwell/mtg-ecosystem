@@ -16,8 +16,8 @@
 use crate::{PermittedView, PlayerId, PlayerStatus, VisibleObject, Zone};
 use mtg_contracts::kir::{Amount, Atom, Cmp, CounterKind, PlayerExpr, Pred, Ref, ZoneExpr};
 use mtg_contracts::{
-    CardKind, Characteristics, CreaturePowerFilter, KeywordAbility, ObjectSet, PermanentFilter,
-    Quantity, SacrificeFilter, TargetDomain,
+    CardKind, Characteristics, CreaturePowerFilter, KeywordAbility, PermanentFilter, Quantity,
+    SacrificeFilter, TargetDomain,
 };
 use std::borrow::Cow;
 
@@ -209,42 +209,6 @@ pub(crate) fn matches_permanent_filter_with_source(
                 }
             })
     }))
-}
-
-/// CR 608.2c/h: whether an object belongs to a board-wide set, relative to
-/// `you`. Land exclusion uses every card type, so a creature land is a land.
-pub fn matches_object_set(object: &impl ObjectFacts, you: PlayerId, set: &ObjectSet) -> Tri {
-    if *set == ObjectSet::GraveyardCards {
-        return (matches!(object.zone(), Zone::Graveyard { .. }) && !object.is_token()).into();
-    }
-    if !present(object) {
-        return Tri::No;
-    }
-    let Some(current) = object.structural() else {
-        return Tri::Unknown;
-    };
-    let controlled = object.controller() == you;
-    match set {
-        ObjectSet::GraveyardCards => Tri::No,
-        ObjectSet::Artifacts => current.has_type(CardKind::Artifact).into(),
-        ObjectSet::Enchantments => current.has_type(CardKind::Enchantment).into(),
-        ObjectSet::Creatures => current.has_type(CardKind::Creature).into(),
-        ObjectSet::NonlandPermanents => (!current.has_type(CardKind::Land)).into(),
-        // CR 109.5/806.1: current control, and a player who has left has no permanents.
-        ObjectSet::OpponentNonlandPermanents => Tri::from(!controlled)
-            .and(object.controller_is_live())
-            .and((!current.has_type(CardKind::Land)).into()),
-        ObjectSet::AttackingCreatures => creature(object).and(object.attacking()),
-        ObjectSet::ControllerCreatures => creature(object).and(controlled.into()),
-        ObjectSet::ControllerPermanents => controlled.into(),
-        ObjectSet::OpponentCreatures => creature(object).and((!controlled).into()),
-        ObjectSet::FlyingCreatures => {
-            creature(object).and(object.has_keyword(KeywordAbility::Flying))
-        }
-        ObjectSet::NonflyingCreatures => {
-            creature(object).and(object.has_keyword(KeywordAbility::Flying).negate())
-        }
-    }
 }
 
 /// The players a kernel predicate may name without reading an invocation.

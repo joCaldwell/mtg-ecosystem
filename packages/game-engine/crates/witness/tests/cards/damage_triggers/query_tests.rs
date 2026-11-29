@@ -1,7 +1,8 @@
 //! Query predictions from the named fixture board, checked against derived and permitted facts.
 use super::damage_controller_discard_tests::{answer, settle, to_step};
 use super::*;
-use mtg_contracts::{CreaturePowerFilter, ObjectSet, PermanentFilter, SacrificeFilter};
+use mtg_contracts::kir::{Atom, Pred, ZoneExpr};
+use mtg_contracts::{CreaturePowerFilter, PermanentFilter, SacrificeFilter};
 use mtg_core::testkit::query::{self, ObjectFacts, Tri};
 
 const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
@@ -282,23 +283,54 @@ fn filters() -> Vec<(PermanentFilter, [Slots; 4])> {
     filters
 }
 
-fn sets(own: Slots) -> [(ObjectSet, Slots); 12] {
+fn sets(own: Slots) -> [(ZoneExpr, Pred, Slots); 12] {
+    let board = |filter, slots| (ZoneExpr::Battlefield, filter, slots);
+    let controlled = Atom::ControlledBy {
+        player: PlayerExpr::you(Context::Spell),
+    };
+    let opposing = Atom::ControlledBy {
+        player: PlayerExpr::EachOpponent,
+    };
+    let creatures_with = |atom| {
+        let mut filter = Pred::creatures();
+        filter.0.push(atom);
+        filter
+    };
+    let mut opposing_nonland = Pred::nonland_permanents();
+    opposing_nonland.0.push(opposing.clone());
     [
-        (ObjectSet::ControllerCreatures, CREATURES & own),
-        (ObjectSet::ControllerPermanents, own),
-        (ObjectSet::Creatures, CREATURES),
-        (ObjectSet::NonlandPermanents, PERMANENTS & !LANDS),
-        (
-            ObjectSet::OpponentNonlandPermanents,
-            PERMANENTS & !LANDS & !own,
+        board(creatures_with(controlled.clone()), CREATURES & own),
+        board(Pred(vec![controlled]), own),
+        board(Pred::creatures(), CREATURES),
+        board(Pred::nonland_permanents(), PERMANENTS & !LANDS),
+        board(opposing_nonland, PERMANENTS & !LANDS & !own),
+        board(
+            Pred(vec![Atom::Type {
+                kind: CardKind::Enchantment,
+            }]),
+            ENCHANTMENTS,
         ),
-        (ObjectSet::Enchantments, ENCHANTMENTS),
-        (ObjectSet::Artifacts, ARTIFACTS),
-        (ObjectSet::GraveyardCards, GRAVEYARD),
-        (ObjectSet::AttackingCreatures, 1 << 2),
-        (ObjectSet::OpponentCreatures, CREATURES & !own),
-        (ObjectSet::FlyingCreatures, FLYING),
-        (ObjectSet::NonflyingCreatures, CREATURES & !FLYING),
+        board(
+            Pred(vec![Atom::Type {
+                kind: CardKind::Artifact,
+            }]),
+            ARTIFACTS,
+        ),
+        (ZoneExpr::Graveyards, Pred::default(), GRAVEYARD),
+        board(creatures_with(Atom::Attacking), 1 << 2),
+        board(creatures_with(opposing), CREATURES & !own),
+        board(
+            creatures_with(Atom::Keyword {
+                keyword: KeywordAbility::Flying,
+            }),
+            FLYING,
+        ),
+        board(
+            creatures_with(Atom::NotKeyword {
+                keyword: KeywordAbility::Flying,
+            }),
+            CREATURES & !FLYING,
+        ),
     ]
 }
 const DOMAINS: [TargetDomain; 15] = [
@@ -455,25 +487,26 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
                     &|| format!("filter {f:?} for {you:?}"),
                 );
             }
-            for (set, expected) in &sets(CONTROLLED[seat]) {
+            for (zone, filter, expected) in &sets(CONTROLLED[seat]) {
                 counted[1] += 1;
-                assert_eq!(
-                    g.objects_in_set(set, you).contains(&o.id),
-                    expected & bit != 0
-                );
                 check(
                     expected & bit != 0,
-                    query::matches_object_set(&derived, you, set),
+                    query::matches_zone_pred(&derived, you, zone, filter),
                     seen.iter()
                         .map(|(view, object)| {
                             (
-                                query::matches_object_set(&query::in_view(view, object), you, set),
-                                query::matches_object_set(*object, you, set),
+                                query::matches_zone_pred(
+                                    &query::in_view(view, object),
+                                    you,
+                                    zone,
+                                    filter,
+                                ),
+                                query::matches_zone_pred(*object, you, zone, filter),
                             )
                         })
                         .collect(),
                     true,
-                    &|| format!("set {set:?} for {you:?}"),
+                    &|| format!("set {zone:?} {filter:?} for {you:?}"),
                 );
             }
             for (filter, expected) in
@@ -547,18 +580,23 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
     };
     let you = PlayerId(0);
     // A creature land is a land: it is no nonland permanent (CR 205.2b).
-    for set in [
-        ObjectSet::NonlandPermanents,
-        ObjectSet::OpponentNonlandPermanents,
-    ] {
-        assert!(!g.objects_in_set(&set, you).contains(&creature_land));
+    let nonland = Pred::nonland_permanents();
+    let mut opposing_nonland = nonland.clone();
+    opposing_nonland.0.push(Atom::ControlledBy {
+        player: PlayerExpr::EachOpponent,
+    });
+    for filter in [nonland, opposing_nonland] {
         assert_eq!(
-            query::matches_object_set(&seen(creature_land), you, &set),
+            query::matches_battlefield_pred(&g.object_facts(object(creature_land)), you, &filter),
+            Tri::No
+        );
+        assert_eq!(
+            query::matches_battlefield_pred(&seen(creature_land), you, &filter),
             Tri::No
         );
     }
     assert_eq!(
-        query::matches_object_set(&seen(creature_land), you, &ObjectSet::Creatures),
+        query::matches_battlefield_pred(&seen(creature_land), you, &Pred::creatures()),
         Tri::Yes
     );
     // A power bound reads derived power: three counters make a 2/2 a 5/5.
@@ -592,7 +630,7 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
         Tri::No
     );
     assert_eq!(
-        query::matches_object_set(&seen(phased), you, &ObjectSet::Creatures),
+        query::matches_battlefield_pred(&seen(phased), you, &Pred::creatures()),
         Tri::No
     );
     // Combat membership: the attacker is public, and so is its linked blocker.
@@ -620,7 +658,7 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
         Tri::Unknown
     );
     assert_eq!(
-        query::matches_object_set(&hidden, you, &ObjectSet::Creatures),
+        query::matches_battlefield_pred(&hidden, you, &Pred::creatures()),
         Tri::Unknown
     );
     assert_eq!(hidden.has_keyword(KeywordAbility::Flying), Tri::Unknown);
@@ -651,67 +689,10 @@ fn query_matches_expected_board_sets_on_derived_and_permitted_facts() {
     );
 }
 
-/// Every closed legacy set and its kernel predicate set name the same
-/// objects, to every reader: the core's derived facts and each seat's view.
-#[test]
-fn kernel_sets_answer_exactly_as_the_closed_sets_they_replace() {
-    let Board { game: g, .. } = board();
-    let views = views(&g);
-    let sets = [
-        ObjectSet::ControllerCreatures,
-        ObjectSet::ControllerPermanents,
-        ObjectSet::Creatures,
-        ObjectSet::NonlandPermanents,
-        ObjectSet::OpponentNonlandPermanents,
-        ObjectSet::Enchantments,
-        ObjectSet::Artifacts,
-        ObjectSet::GraveyardCards,
-        ObjectSet::AttackingCreatures,
-        ObjectSet::OpponentCreatures,
-        ObjectSet::FlyingCreatures,
-        ObjectSet::NonflyingCreatures,
-    ];
-    let mut members = 0usize;
-    for o in g.state.rules.objects.values() {
-        let derived = g.object_facts(o);
-        for you in (0..4).map(PlayerId) {
-            for set in &sets {
-                for context in [Context::Spell, Context::Activated, Context::Triggered] {
-                    let SetExpr::Matching { zone, filter } = set.kernel(context) else {
-                        panic!("closed sets are zone sets");
-                    };
-                    let legacy = query::matches_object_set(&derived, you, set);
-                    let kernel = query::matches_zone_pred(&derived, you, &zone, &filter);
-                    assert_eq!(kernel, legacy, "{set:?} for {:?} as {you:?}", o.id);
-                    assert_ne!(kernel, Tri::Unknown, "the core knows every fact");
-                    members += usize::from(kernel.is_yes());
-                    for view in &views {
-                        let Ok(handle) = g.handle_for(view.viewer, o.id) else {
-                            continue;
-                        };
-                        let Some(visible) = view.objects.iter().find(|v| v.handle == handle) else {
-                            continue;
-                        };
-                        let seen = query::in_view(view, visible);
-                        assert_eq!(
-                            query::matches_zone_pred(&seen, you, &zone, &filter),
-                            query::matches_object_set(&seen, you, set),
-                            "{set:?} in {:?}'s view of {:?}",
-                            view.viewer,
-                            o.id
-                        );
-                    }
-                }
-            }
-        }
-    }
-    assert!(members > 100, "the board inhabits the sets: {members}");
-}
-
 /// General filter atoms read the same derived facts the rules read.
 #[test]
 fn kernel_filter_atoms_follow_derived_characteristics() {
-    use mtg_contracts::kir::{Amount, Atom, Cmp, Pred, ZoneExpr};
+    use mtg_contracts::kir::{Amount, Cmp};
     let Board { game: g, .. } = board();
     let you = PlayerId(0);
     let battlefield = ZoneExpr::Battlefield;

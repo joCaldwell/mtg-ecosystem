@@ -2619,7 +2619,9 @@ impl RulesTxn {
                         p == power
                             && t == toughness
                             && *source_block == e.origin.source_block
-                            && self.valid_set_effect_targets(e, targets, None)
+                            && self.valid_set_effect_targets(e, targets, |printed| {
+                                self.historical_creature_possible(printed)
+                            })
                     }
 
                     (
@@ -2688,11 +2690,7 @@ impl RulesTxn {
                             && !targets.is_empty()
                             // This structural check uses only the permanent
                             // kinds, while replay proves the captured filter.
-                            && self.valid_set_effect_targets(
-                                e,
-                                targets,
-                                Some(&mtg_contracts::ObjectSet::ControllerPermanents),
-                            )
+                            && self.valid_permanent_capture(e, targets)
                     }
 
                     (
@@ -2738,6 +2736,34 @@ impl RulesTxn {
         Ok(())
     }
 
+    /// Structural validation for a captured set. Replay authenticates the
+    /// exact membership at resolution (CR 611.2c).
+    fn valid_set_effect_targets(
+        &self,
+        effect: &ResolvedEffect,
+        targets: &[ObjectId],
+        admissible: impl Fn(&Characteristics) -> bool,
+    ) -> bool {
+        effect.target_handles.len() == targets.len() * 4
+            && targets.len() <= self.event_group_limit()
+            && targets.iter().collect::<BTreeSet<_>>().len() == targets.len()
+            && targets.iter().all(|object| {
+                self.state.rules.cards.contains_key(&object.card)
+                    && self
+                        .copiable_definition(object)
+                        .is_ok_and(|definition| admissible(&definition.characteristics))
+            })
+    }
+
+    fn valid_permanent_capture(&self, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
+        self.valid_set_effect_targets(effect, targets, |printed| {
+            matches!(
+                printed.kind,
+                CardKind::Creature | CardKind::Artifact | CardKind::Enchantment | CardKind::Land
+            )
+        })
+    }
+
     fn valid_continuous_capture(
         &self,
         effect: &ResolvedEffect,
@@ -2745,11 +2771,7 @@ impl RulesTxn {
         targets: &[ObjectId],
     ) -> bool {
         !targets.is_empty()
-            && self.valid_set_effect_targets(
-                effect,
-                targets,
-                Some(&mtg_contracts::ObjectSet::ControllerPermanents),
-            )
+            && self.valid_permanent_capture(effect, targets)
             && targets.iter().all(|id| {
                 self.state.rules.objects.get(&id.card).map_or_else(
                     || {

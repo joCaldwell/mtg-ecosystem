@@ -29,12 +29,25 @@ pub(super) fn lower(
         ast::ObjectRef::Target(_) => target(bind_creature_target(cx.program, cx.slots, what)?),
         ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) => {
             let set = lower_board_set(what, cx.context)?;
-            if set == ObjectSet::Creatures.kernel(cx.context) {
-                CombatProhibitionScope::Creatures {}
-            } else if set == ObjectSet::NonflyingCreatures.kernel(cx.context) {
-                CombatProhibitionScope::CreaturesWithoutFlying {}
-            } else {
-                return Err(operand("cant_recipient", "battlefield_filter"));
+            match set.filter().map(|filter| filter.0.as_slice()) {
+                Some(
+                    [
+                        Atom::Type {
+                            kind: CardKind::Creature,
+                        },
+                    ],
+                ) => CombatProhibitionScope::Creatures {},
+                Some(
+                    [
+                        Atom::Type {
+                            kind: CardKind::Creature,
+                        },
+                        Atom::NotKeyword {
+                            keyword: KeywordAbility::Flying,
+                        },
+                    ],
+                ) => CombatProhibitionScope::CreaturesWithoutFlying {},
+                _ => return Err(operand("cant_recipient", "battlefield_filter")),
             }
         }
         other => return Err(operand("cant_recipient", variant(other))),

@@ -310,7 +310,6 @@ pub trait GameTestkit {
     fn object_before(&self, object: ObjectId) -> Result<ObjectBefore, String>;
     fn object_facts<'a>(&'a self, object: &'a Object) -> DerivedObject<'a>;
     fn object_target_legal(&self, entry: &StackInstance, slot: usize, object: ObjectId) -> bool;
-    fn objects_in_set(&self, set: &ObjectSet, controller: PlayerId) -> Vec<ObjectId>;
     fn observation_work_units(&self, viewer: PlayerId) -> Result<u64, String>;
     fn offer_commander_sba(&mut self, resume: Frame) -> Result<bool, String>;
     fn pay_announcement_costs(&mut self, cast: &Casting) -> Result<AnnouncementPayment, String>;
@@ -423,12 +422,6 @@ pub trait GameTestkit {
         ability: EffectiveTriggerAbility,
     ) -> Option<&str>;
     fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventFacts);
-    fn valid_set_effect_targets(
-        &self,
-        e: &ResolvedEffect,
-        targets: &[ObjectId],
-        set: Option<&ObjectSet>,
-    ) -> bool;
     fn validate_actions_state(&self) -> Result<(), String>;
     fn validate_activation(
         &self,
@@ -919,18 +912,6 @@ impl GameTestkit for Game {
     fn object_target_legal(&self, entry: &StackInstance, slot: usize, object: ObjectId) -> bool {
         RulesTxn::object_target_legal(self, entry, slot, object).unwrap()
     }
-    // CR 109.5, 205.2b, 608.2h, 806.1: current control, and every card type.
-    fn objects_in_set(&self, set: &ObjectSet, controller: PlayerId) -> Vec<ObjectId> {
-        self.state
-            .rules
-            .objects
-            .values()
-            .filter(|o| {
-                crate::query::matches_object_set(&self.object_facts(o), controller, set).is_yes()
-            })
-            .map(|o| o.id)
-            .collect()
-    }
     fn observation_work_units(&self, viewer: PlayerId) -> Result<u64, String> {
         RulesTxn::observation_work_units(self, viewer)
     }
@@ -1136,14 +1117,6 @@ impl GameTestkit for Game {
     }
     fn update_library_position_memory(&mut self, event: &ProposedEvent, actual: &EventFacts) {
         RulesTxn::update_library_position_memory(self, event, actual)
-    }
-    fn valid_set_effect_targets(
-        &self,
-        e: &ResolvedEffect,
-        targets: &[ObjectId],
-        set: Option<&ObjectSet>,
-    ) -> bool {
-        RulesTxn::valid_set_effect_targets(self, e, targets, set)
     }
     fn validate_actions_state(&self) -> Result<(), String> {
         RulesTxn::validate_actions_state(self)
