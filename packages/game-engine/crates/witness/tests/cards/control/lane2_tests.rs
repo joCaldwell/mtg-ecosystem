@@ -310,7 +310,7 @@ fn lane2_distant_melody_binds_the_type_at_resolution() {
 fn lane2_kwain_rejects_its_unproved_filtered_players() {
     rejects(
         frozen!("ce6a85b5-e249-4582-a6be-ce200da5fd53"),
-        "account:vocabulary:player=filtered",
+        "account:player:filtered",
     );
 }
 
@@ -321,7 +321,7 @@ fn lane2_kwain_rejects_its_unproved_filtered_players() {
 fn lane2_seeded_sim_policy_resolves_distant_melody() {
     rejects(
         frozen!("ce6a85b5-e249-4582-a6be-ce200da5fd53"),
-        "account:vocabulary:player=filtered",
+        "account:player:filtered",
     );
     let catalog = catalog(&[frozen!("ac6c5852-71c7-4f19-8c87-ccb345052862")]);
     let mut game = Game::with_trace(
@@ -394,12 +394,12 @@ fn lane2_seeded_sim_policy_resolves_distant_melody() {
 }
 
 /// Fiery Confluence's "you may choose the same mode more than once" is a
-/// repeat allowance the block account declines, so it rejects whole.
+/// sentence the block account cannot span, so it rejects whole.
 #[test]
 fn lane2_fiery_confluence_rejects_its_repeatable_modes() {
     rejects(
         frozen!("3c22e031-4804-4c31-bd3c-c3f29d456b34"),
-        "account:vocabulary:allowRepeat",
+        "account:spans:sentences",
     );
 }
 

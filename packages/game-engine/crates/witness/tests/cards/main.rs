@@ -83,3 +83,15 @@ fn account_rejects_in(manifest: &str, raw: &str, reason: &str) {
         "expected account rejection {reason}, got {result:?}"
     );
 }
+
+/// A whole-card rejection located at `path` with exactly `reason`, for a
+/// shape the block account admits and its lowerer declines.
+#[track_caller]
+fn rejects_at(manifest: &str, raw: &str, path: &str, reason: &str) {
+    let result = mtg_witness::compile(manifest, raw);
+    assert!(
+        matches!(&result, mtg_compiler::CompileResult::Unsupported { path: actual_path, reason: actual }
+            if actual_path == path && actual == reason),
+        "expected {path} rejection {reason}, got {result:?}"
+    );
+}

@@ -223,8 +223,8 @@ fn printed_activation_cost_changes_lower_with_their_counts_and_conditions() {
 /// "This spell costs {X} less to cast, where X is [amount]" is {1} less for
 /// each of that amount, read as the total is determined (CR 107.3,
 /// 601.2f): Ghalta, Primal Hunger totals the power of creatures its caster
-/// controls and The Great Henge reads the greatest. The block account
-/// declines Valiant Changeling's creature-type characteristic, and Nyxborn
+/// controls and The Great Henge reads the greatest. The block account finds
+/// Valiant Changeling's printed creature-type count unread, and Nyxborn
 /// Behemoth's total mana value is outside the cost reader; both reject.
 #[test]
 fn spell_cost_bindings_lower_to_counted_generic_reductions() {
@@ -260,10 +260,7 @@ fn spell_cost_bindings_lower_to_counted_generic_reductions() {
             ..
         }
     ));
-    crate::account_rejects(
-        VALIANT_CHANGELING,
-        "account:vocabulary:characteristic=creature-type",
-    );
+    crate::account_rejects(VALIANT_CHANGELING, "account:symbols:unread");
     let behemoth = rejected(NYXBORN_BEHEMOTH);
     assert!(
         behemoth.contains("static:cost-modification:amount:mana-value"),

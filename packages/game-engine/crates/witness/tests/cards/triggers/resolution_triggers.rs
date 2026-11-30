@@ -146,9 +146,9 @@ fn resolution_created_reflexive_trigger_rejects_at_the_account() {
     );
 }
 
-/// Lucius the Eternal's "exile it ... return this card from exile" reads an
-/// exile zone reference the block account declines, so it rejects whole.
+/// Lucius the Eternal's "exile it ... return this card from exile" leaves
+/// "it" ambiguous for the block account, so it rejects whole.
 #[test]
 fn resolution_created_departure_rejects_its_exile_zone_reference() {
-    crate::account_rejects(LUCIUS, "account:vocabulary:zone=exile");
+    crate::account_rejects(LUCIUS, "account:pronoun:ambiguous");
 }
