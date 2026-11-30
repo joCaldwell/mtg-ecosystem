@@ -89,10 +89,24 @@ pub(crate) struct Source {
     layout: String,
     pub(crate) color_identity: Vec<Color>,
     colors: Option<Vec<Color>>,
-    #[serde(default)]
-    keywords: Vec<String>,
+    /// Absent and empty stay distinct; a present list must be strings.
+    #[serde(default, deserialize_with = "present_keywords")]
+    keywords: Option<Vec<String>>,
     loyalty: Option<serde_json::Value>,
     defense: Option<serde_json::Value>,
+}
+
+fn present_keywords<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    Vec::<String>::deserialize(deserializer).map(Some)
+}
+
+impl Source {
+    /// Scryfall's `keywords` list, or `None` when the source omits it.
+    pub(crate) fn keywords(&self) -> Option<&[String]> {
+        self.keywords.as_deref()
+    }
 }
 
 #[derive(Deserialize)]
@@ -186,7 +200,6 @@ pub(crate) fn activation_mana(symbols: &[String], field: &str) -> Result<Activat
 pub(crate) struct CardSource {
     pub(crate) layout: FaceLayout,
     pub(crate) record: RecordSource,
-    pub(crate) shape: serde_json::Value,
     pub(crate) source: Source,
     pub(crate) faces: Vec<(SourceFace, ParseResult)>,
     pub(crate) ast_sha256: String,
@@ -302,7 +315,12 @@ pub(crate) fn read_card(input: CardInput<'_>) -> Result<CardSource, Failure> {
                 for (printed, reason) in
                     [("Fuse", "keyword:fuse"), ("Aftermath", "keyword:aftermath")]
                 {
-                    if source.keywords.iter().any(|k| k == printed) {
+                    if source
+                        .keywords()
+                        .into_iter()
+                        .flatten()
+                        .any(|k| k == printed)
+                    {
                         return Err(unsupported("source.keywords", reason));
                     }
                 }
@@ -412,7 +430,6 @@ pub(crate) fn read_card(input: CardInput<'_>) -> Result<CardSource, Failure> {
     Ok(CardSource {
         layout,
         record: record.clone(),
-        shape,
         source,
         faces,
         ast_sha256,

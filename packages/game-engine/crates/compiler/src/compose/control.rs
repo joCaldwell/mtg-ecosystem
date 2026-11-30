@@ -39,7 +39,6 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use kir::{Cmp, Cond, Node, Payment, Ref};
-use serde_json::Value;
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
@@ -428,9 +427,7 @@ fn instead(replacement: ast::EffectSelfReplacement) -> Result<(ast::Effect, ast:
 pub(super) struct Site<'a> {
     pub resolution: &'a resolution::Resolution,
     pub index: usize,
-    /// The printed (pre-canonical) block AST.
-    pub printed: &'a Value,
-    /// The same block's typed operands and instruction paths.
+    /// The printed (pre-canonical) typed block: operands and instruction paths.
     pub typed: &'a ast::Ability,
     pub context: Context,
 }
@@ -445,12 +442,20 @@ impl Site<'_> {
     /// Read the original operand at its certified reference path. The core
     /// steps may have canonicalized source references before peeling.
     fn printed_condition(&self, path: &str) -> Result<ast::Condition, Failure> {
-        let printed = self
-            .printed
-            .pointer(path)
-            .ok_or_else(|| invalid("compose.control", "missing condition"))?;
-        ast::Condition::deserialize(printed)
-            .map_err(|_| unsupported("compose.control", "condition_shape"))
+        let (mut seen, mut found) = (false, None);
+        self.typed.visit_nodes(|at, node| {
+            if at == path {
+                seen = true;
+                if let (None, ast::AbilityNode::Condition(condition)) = (&found, node) {
+                    found = Some(condition);
+                }
+            }
+        });
+        match found {
+            Some(condition) => Ok(condition.clone()),
+            None if seen => Err(unsupported("compose.control", "condition_shape")),
+            None => Err(invalid("compose.control", "missing condition")),
+        }
     }
 
     fn node(
@@ -1177,7 +1182,7 @@ pub(super) fn apply(
 mod tests {
     use super::*;
     use crate::step_shape::step_facts;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn peel_printed(effects: &[Value]) -> Result<Peeled, Failure> {
         let typed: Vec<ast::Sentence> = effects

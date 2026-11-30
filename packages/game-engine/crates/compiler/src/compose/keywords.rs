@@ -509,14 +509,14 @@ fn fixed_color_protection(
 /// while its AST has no flash block, or the reverse, is rejected rather than
 /// given the wrong timing or combat abilities (CR 702.8, 702.9, 702.19).
 pub(super) fn printed(
-    source: &serde_json::Value,
+    source: &crate::ingest::Source,
     lowered: &[KeywordAbility],
 ) -> Result<(), Failure> {
     check_printed(source, lowered, |_| false)
 }
 
 pub(super) fn printed_with_grants(
-    source: &serde_json::Value,
+    source: &crate::ingest::Source,
     definition: &Definition,
 ) -> Result<(), Failure> {
     check_printed(source, &definition.keywords, |ability| {
@@ -534,17 +534,18 @@ pub(super) fn printed_with_grants(
 }
 
 fn check_printed(
-    source: &serde_json::Value,
+    source: &crate::ingest::Source,
     lowered: &[KeywordAbility],
     also_granted: impl Fn(&KeywordAbility) -> bool,
 ) -> Result<(), Failure> {
     let mismatch = || unsupported("source.keywords", "keyword list differs from the AST");
-    let listed: BTreeSet<String> = source["keywords"]
-        .as_array()
+    // An absent list cannot witness the AST's keywords; an empty one can.
+    let listed: BTreeSet<String> = source
+        .keywords()
         .ok_or_else(mismatch)?
         .iter()
-        .map(|k| k.as_str().map(str::to_lowercase).ok_or_else(mismatch))
-        .collect::<Result<_, _>>()?;
+        .map(|k| k.to_lowercase())
+        .collect();
     for (name, ability) in TABLE {
         let observed = listed.contains(*name);
         if observed == lowered.contains(ability) {
@@ -1314,21 +1315,21 @@ fn consume_keyword<'a>(
 /// The keyword line prints each listed keyword left-to-right under the parser
 /// token grammar (`lexer.ts` + `parseKeywordLine`) with at most one terminal
 /// period, and every triggered instance matches its rule spelling and
-/// `source["keywords"]` entry (CR 702.1).
+/// source `keywords` entry (CR 702.1); an absent list lists none.
 pub(super) fn triggered_printed(
     keywords: &[ast::KeywordInstance],
     text: &str,
-    source: &serde_json::Value,
+    source: &crate::ingest::Source,
 ) -> Result<(), Failure> {
     let tokens = lex_line(text);
     let body = tokens
         .strip_suffix(&[LineToken::Punct('.')])
         .unwrap_or(tokens.as_slice());
-    let listed: BTreeSet<String> = source["keywords"]
-        .as_array()
+    let listed: BTreeSet<String> = source
+        .keywords()
         .into_iter()
         .flatten()
-        .filter_map(|k| k.as_str().map(str::to_lowercase))
+        .map(|k| k.to_lowercase())
         .collect();
     let mut rest = body;
     for (index, keyword) in keywords.iter().enumerate() {

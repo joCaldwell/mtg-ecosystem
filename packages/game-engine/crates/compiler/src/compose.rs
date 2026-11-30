@@ -564,32 +564,29 @@ fn compose(
     }
     // Rust accounts for every reference; a card it cannot account for is
     // rejected at the shape it declined.
-    let mut resolution = block_account::account(&card)?;
-    if resolution.face_count() != card.faces.len() {
+    let (mut resolution, typed_faces) = block_account::account(&card)?;
+    if resolution.face_count() != card.faces.len() || typed_faces.len() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));
     }
-    for (_, face) in &card.faces {
-        if face.abilities.get().contains("\"final-chapter-ability\"") {
-            let abilities: Vec<serde_json::Value> = decode(face.abilities.get(), "abilities")?;
-            if abilities
-                .iter()
-                .any(|a| a["trigger"]["trigger"] == "final-chapter-ability")
-            {
-                return Err(unsupported(
-                    "compose.block",
-                    "trigger:final-chapter-ability",
-                ));
-            }
-        }
+    if typed_faces.iter().flatten().any(|ability| {
+        matches!(ability, ast::Ability::Triggered(triggered)
+            if matches!(*triggered.trigger, ast::Trigger::FinalChapterAbility(_)))
+    }) {
+        return Err(unsupported(
+            "compose.block",
+            "trigger:final-chapter-ability",
+        ));
     }
     let mut lowered = Vec::new();
-    for (index, face) in std::mem::take(&mut card.faces).into_iter().enumerate() {
+    let faces = std::mem::take(&mut card.faces).into_iter().zip(typed_faces);
+    for (index, (face, typed_blocks)) in faces.enumerate() {
         resolution.select_face(index)?;
         let result = compose_face(
             archive,
             &card,
             index,
             face,
+            typed_blocks,
             &resolution,
             deferred.as_deref_mut(),
         );
@@ -623,7 +620,7 @@ fn compose(
             .chain(&back.keywords)
             .copied()
             .collect();
-        keywords::printed(&card.shape, &keywords)?;
+        keywords::printed(&card.source, &keywords)?;
         match card.layout {
             // CR 202.3b, 712.8e: the back face's mana value uses the front
             // face's mana cost.
@@ -661,7 +658,7 @@ fn compose(
         front.back_face = Some(Box::new(back));
         front.capabilities = front.requirements();
     } else {
-        keywords::printed_with_grants(&card.shape, &front)?;
+        keywords::printed_with_grants(&card.source, &front)?;
     }
     front
         .validate()
@@ -720,13 +717,11 @@ fn compose_face(
     card_source: &CardSource,
     part: usize,
     (source, result): (SourceFace, ParseResult),
+    // The face's complete typed AST, decoded once by the block account.
+    typed_blocks: Vec<ast::Ability>,
     resolution: &resolution::Resolution,
     mut deferred: Option<&mut Blockers>,
 ) -> Result<Definition, Failure> {
-    let printed: serde_json::Value = decode(result.abilities.get(), "abilities")?;
-    // The complete typed AST: an unknown shape is named, never an opaque
-    // untagged-enum failure further down.
-    let typed_blocks: Vec<ast::Ability> = decode(result.abilities.get(), "abilities")?;
     {
         binding_gate(
             resolution.references_with_types(&typed_blocks),
@@ -1091,7 +1086,7 @@ fn compose_face(
                                     .keywords
                                     .extend(keywords::lower_triggered_companion(card.kind, &rest)?);
                             }
-                            keywords::triggered_printed(&keywords, text, &card_source.shape)?;
+                            keywords::triggered_printed(&keywords, text, &card_source.source)?;
                             for keyword in &triggers {
                                 definition
                                     .triggered
@@ -1151,7 +1146,6 @@ fn compose_face(
                     let site = control::Site {
                         resolution,
                         index: block,
-                        printed: &printed[block],
                         typed: &typed_blocks[block],
                         context: Context::Spell,
                     };
@@ -1331,7 +1325,6 @@ fn compose_face(
                         let site = control::Site {
                             resolution,
                             index: block,
-                            printed: &printed[block],
                             typed: &typed_blocks[block],
                             context: Context::Activated,
                         };
@@ -1441,7 +1434,6 @@ fn compose_face(
                         let site = control::Site {
                             resolution,
                             index: block,
-                            printed: &printed[block],
                             typed: &typed_blocks[block],
                             context: Context::Activated,
                         };
@@ -1497,7 +1489,6 @@ fn compose_face(
                     let site = control::Site {
                         resolution,
                         index: block,
-                        printed: &printed[block],
                         typed: &typed_blocks[block],
                         context: Context::Triggered,
                     };
@@ -1543,7 +1534,6 @@ fn compose_face(
                         let site = control::Site {
                             resolution,
                             index: block,
-                            printed: &printed[block],
                             typed: &typed_blocks[block],
                             context: Context::Triggered,
                         };
@@ -1574,7 +1564,6 @@ fn compose_face(
                     let site = control::Site {
                         resolution,
                         index: block,
-                        printed: &printed[block],
                         typed: &typed_blocks[block],
                         context: Context::Triggered,
                     };

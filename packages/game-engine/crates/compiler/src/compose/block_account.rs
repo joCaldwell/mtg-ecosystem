@@ -101,13 +101,19 @@ use serde_json::Value;
 
 mod object_evidence;
 
-/// The account Rust proves for `card`, or the located shape it declines,
-/// which rejects the card.
-pub(super) fn account(card: &CardSource) -> Result<resolution::Resolution, Failure> {
+/// The account Rust proves for `card` with each face's typed abilities,
+/// decoded once, or the located shape it declines, which rejects the card.
+pub(super) fn account(
+    card: &CardSource,
+) -> Result<(resolution::Resolution, Vec<Vec<ast::Ability>>), Failure> {
     let mut faces = Vec::with_capacity(card.faces.len());
+    let mut abilities = Vec::with_capacity(card.faces.len());
     for (index, (source, face)) in card.faces.iter().enumerate() {
         let blocks = match face_account(source, face)? {
-            Ok(blocks) => blocks,
+            Ok((blocks, typed)) => {
+                abilities.push(typed);
+                blocks
+            }
             Err(Decline(reason)) => {
                 return Err(unsupported("account", format!("account:{reason}")));
             }
@@ -125,13 +131,12 @@ pub(super) fn account(card: &CardSource) -> Result<resolution::Resolution, Failu
     crate::reference_trace::record_proved_account(|| {
         serde_json::to_value(&account).expect("account is serializable")
     });
-    Ok(resolution::Resolution::proved(account))
+    Ok((resolution::Resolution::proved(account), abilities))
 }
 
-fn face_account(
-    source: &SourceFace,
-    face: &ParseResult,
-) -> Result<Proof<Vec<resolution::BlockResolution>>, Failure> {
+type FaceAccount = (Vec<resolution::BlockResolution>, Vec<ast::Ability>);
+
+fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAccount>, Failure> {
     if !face.ok || face.lines.iter().any(|line| !line.ok) {
         return Ok(Err(no("face:unparsed")));
     }
@@ -197,7 +202,7 @@ fn face_account(
             spans: Box::new(spans),
         });
     }
-    Ok(Ok(blocks))
+    Ok(Ok((blocks, typed)))
 }
 
 /// A choice an instruction makes: its block, step and category.
