@@ -1105,7 +1105,7 @@ spelling! { ObjectRefReplacementEventObjectRole: Self::Source => Some("source"),
 spelling! { ObjectRefTriggerEventObjectEvent: Self::Cast => Some("cast"), Self::Activate => Some("activate"), Self::Enter => Some("enter") }
 spelling! { ObjectRefVariant29Ref: Self::Equipped => Some("equipped"), Self::Enchanted => Some("enchanted") }
 spelling! { ObjectRefZoneCardsZone: Self::Hand => Some("hand"), Self::Graveyard => Some("graveyard"), Self::Library => Some("library") }
-spelling! { ObjectRelationEventResultEvent: Self::Cast => Some("cast"), Self::Reveal => Some("reveal"), Self::Sacrifice => Some("sacrifice"), Self::Discard => Some("discard"), Self::Exile => Some("exile"), Self::Mill => Some("mill"), Self::Return => Some("return"), Self::Draw => Some("draw"), Self::Destroy => Some("destroy"), Self::Tap => Some("tap"), Self::Counter => Some("counter"), Self::Die => Some("die"), Self::Choose => Some("choose"), Self::Create => Some("create") }
+spelling! { ObjectRelationEventResultEvent: Self::Cast => Some("cast"), Self::Reveal => Some("reveal"), Self::Sacrifice => Some("sacrifice"), Self::Discard => Some("discard"), Self::Exile => Some("exile"), Self::Mill => Some("mill"), Self::Return => Some("return"), Self::Draw => Some("draw"), Self::Destroy => Some("destroy"), Self::Tap => Some("tap"), Self::Counter => Some("counter"), Self::Die => Some("die"), Self::Choose => Some("choose"), Self::Create => Some("create"), Self::Goad => Some("goad") }
 spelling! { ObjectRelationEventResultScope: Self::Contextual => Some("contextual"), Self::ThisWay => Some("this-way") }
 spelling! { ObjectRelationTappedForCostAction: Self::Crew => Some("crew"), Self::Saddle => Some("saddle"), Self::Convoke => Some("convoke") }
 spelling! { PaymentRestrictionPart: Self::X => Some("x"), Self::Total => Some("total") }
@@ -1122,7 +1122,7 @@ spelling! { PlayerRefReplacementEventPlayerRole: Self::Recipient => Some("recipi
 spelling! { PlayerRuleKeepUnspentManaMana: Self::Any => Some("any"), Self::White => Some("white"), Self::Blue => Some("blue"), Self::Black => Some("black"), Self::Red => Some("red"), Self::Green => Some("green") }
 spelling! { PlayerRuleVariant1Rule: Self::CantGainLife => Some("cant-gain-life"), Self::CantLoseLife => Some("cant-lose-life") }
 spelling! { PlayerRuleVariant2Rule: Self::CantDrawCards => Some("cant-draw-cards"), Self::CantSearchLibraries => Some("cant-search-libraries"), Self::CantCycleCards => Some("cant-cycle-cards") }
-spelling! { PlayerRuleVariant3Rule: Self::CantWinGame => Some("cant-win-game"), Self::CantLoseGame => Some("cant-lose-game") }
+spelling! { PlayerRuleVariant4Rule: Self::CantWinGame => Some("cant-win-game"), Self::CantLoseGame => Some("cant-lose-game") }
 spelling! { PredefinedTokenName: Self::Treasure => Some("Treasure"), Self::Food => Some("Food"), Self::Gold => Some("Gold"), Self::Walker => Some("Walker"), Self::Shard => Some("Shard"), Self::Clue => Some("Clue"), Self::Blood => Some("Blood"), Self::Powerstone => Some("Powerstone"), Self::Incubator => Some("Incubator"), Self::Map => Some("Map"), Self::Junk => Some("Junk"), Self::Lander => Some("Lander"), Self::Mutagen => Some("Mutagen"), Self::Vibranium => Some("Vibranium"), Self::Heartwood => Some("Heartwood") }
 spelling! { PreventionQuantityAmountPrevent: Self::UpTo => Some("up-to"), Self::AllBut => Some("all-but") }
 spelling! { ProhibitionSourceRelation: Self::In => Some("in"), Self::Outside => Some("outside") }
@@ -1329,6 +1329,7 @@ rewrite! { AmountManaSpent, |this, path, f| { at(path, "what", |path| this.what.
 rewrite! { AmountEntryPayment, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
 rewrite! { AmountAttributeSum, |this, path, f| { at(path, "among", |path| this.among.rewrite(path, f))?; Ok(()) } }
 rewrite! { AmountProduct, |this, path, f| { at(path, "factors", |path| this.factors.rewrite(path, f))?; Ok(()) } }
+rewrite! { AmountGreaterOf, |this, path, f| { at(path, "of", |path| { at(path, 0, |path| this.of.0.rewrite(path, f))?; at(path, 1, |path| this.of.1.rewrite(path, f))?; Ok(()) })?; Ok(()) } }
 rewrite! { AmountCounterCount, |this, path, f| { at(path, "on", |path| this.on.rewrite(path, f))?; Ok(()) } }
 rewrite! { AmountKickerCount, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
 rewrite! { AmountMutationCount, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
@@ -1888,7 +1889,8 @@ rewrite! { PlayerRuleMaximumHandSizeChangeAmount, |this, path, f| { at(path, "am
 rewrite! { PlayerRuleMaximumHandSize, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "change", |path| this.change.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRuleVariant1, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRuleVariant2, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { PlayerRuleVariant3, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayerRuleDrawLimit, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "maximum", |path| this.maximum.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayerRuleVariant4, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRuleNoLossAtZeroLife, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRuleKeepUnspentMana, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRuleAdditionalVotes, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
@@ -2108,7 +2110,7 @@ rewrite! { AmountTimesCastWhat, |this, path, f| match this { AmountTimesCastWhat
 rewrite! { AmountAttackedPlayerCountWhich, |this, path, f| match this { AmountAttackedPlayerCountWhich::Status(member) => member.rewrite(path, f), AmountAttackedPlayerCountWhich::During(member) => member.rewrite(path, f), } }
 rewrite! { AmountCounterCountOn, |this, path, f| match this { AmountCounterCountOn::ObjectRef(member) => member.rewrite(path, f), AmountCounterCountOn::PlayerRef(member) => member.rewrite(path, f), } }
 rewrite! { PerPlayerCount, |this, path, f| match this { PerPlayerCount::Controlled(member) => member.rewrite(path, f), PerPlayerCount::EventResult(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { Amount, |this, path, f| match this { Amount::Speed(member) => member.rewrite(path, f), Amount::Variant(member) => member.rewrite(path, f), Amount::Chosen(member) => member.rewrite(path, f), Amount::Count(member) => member.rewrite(path, f), Amount::UnlockedDoorCount(member) => member.rewrite(path, f), Amount::CommanderColorIdentityCount(member) => member.rewrite(path, f), Amount::TargetCount(member) => member.rewrite(path, f), Amount::PlayerActionCount(member) => member.rewrite(path, f), Amount::CastCount(member) => member.rewrite(path, f), Amount::CastManaValueSum(member) => member.rewrite(path, f), Amount::EnergyPaidOrLost(member) => member.rewrite(path, f), Amount::TimesCast(member) => member.rewrite(path, f), Amount::PartySize(member) => member.rewrite(path, f), Amount::OpponentCount(member) => member.rewrite(path, f), Amount::AttackedPlayerCount(member) => member.rewrite(path, f), Amount::PlayerCount(member) => member.rewrite(path, f), Amount::CombatHistoryCount(member) => member.rewrite(path, f), Amount::DistinctCount(member) => member.rewrite(path, f), Amount::ManaSpent(member) => member.rewrite(path, f), Amount::EntryPayment(member) => member.rewrite(path, f), Amount::AttributeSum(member) => member.rewrite(path, f), Amount::Product(member) => member.rewrite(path, f), Amount::CounterCount(member) => member.rewrite(path, f), Amount::KickerCount(member) => member.rewrite(path, f), Amount::MutationCount(member) => member.rewrite(path, f), Amount::AttributeExtremum(member) => member.rewrite(path, f), Amount::Attribute(member) => member.rewrite(path, f), Amount::Devotion(member) => member.rewrite(path, f), Amount::ManaSymbols(member) => member.rewrite(path, f), Amount::LifeTotal(member) => member.rewrite(path, f), Amount::LifeTotalExtremum(member) => member.rewrite(path, f), Amount::PerPlayerExtremum(member) => member.rewrite(path, f), Amount::StartingLifeTotal(member) => member.rewrite(path, f), Amount::LifeChange(member) => member.rewrite(path, f), Amount::LifeLostOnEntry(member) => member.rewrite(path, f), Amount::DamageHistoryTotal(member) => member.rewrite(path, f), Amount::CounterCountBeforeZoneChange(member) => member.rewrite(path, f), Amount::Twice(member) => member.rewrite(path, f), Amount::Half(member) => member.rewrite(path, f), Amount::Plus(member) => member.rewrite(path, f), Amount::Minus(member) => member.rewrite(path, f), Amount::Third(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { Amount, |this, path, f| match this { Amount::Speed(member) => member.rewrite(path, f), Amount::Variant(member) => member.rewrite(path, f), Amount::Chosen(member) => member.rewrite(path, f), Amount::Count(member) => member.rewrite(path, f), Amount::UnlockedDoorCount(member) => member.rewrite(path, f), Amount::CommanderColorIdentityCount(member) => member.rewrite(path, f), Amount::TargetCount(member) => member.rewrite(path, f), Amount::PlayerActionCount(member) => member.rewrite(path, f), Amount::CastCount(member) => member.rewrite(path, f), Amount::CastManaValueSum(member) => member.rewrite(path, f), Amount::EnergyPaidOrLost(member) => member.rewrite(path, f), Amount::TimesCast(member) => member.rewrite(path, f), Amount::PartySize(member) => member.rewrite(path, f), Amount::OpponentCount(member) => member.rewrite(path, f), Amount::AttackedPlayerCount(member) => member.rewrite(path, f), Amount::PlayerCount(member) => member.rewrite(path, f), Amount::CombatHistoryCount(member) => member.rewrite(path, f), Amount::DistinctCount(member) => member.rewrite(path, f), Amount::ManaSpent(member) => member.rewrite(path, f), Amount::EntryPayment(member) => member.rewrite(path, f), Amount::AttributeSum(member) => member.rewrite(path, f), Amount::Product(member) => member.rewrite(path, f), Amount::GreaterOf(member) => member.rewrite(path, f), Amount::CounterCount(member) => member.rewrite(path, f), Amount::KickerCount(member) => member.rewrite(path, f), Amount::MutationCount(member) => member.rewrite(path, f), Amount::AttributeExtremum(member) => member.rewrite(path, f), Amount::Attribute(member) => member.rewrite(path, f), Amount::Devotion(member) => member.rewrite(path, f), Amount::ManaSymbols(member) => member.rewrite(path, f), Amount::LifeTotal(member) => member.rewrite(path, f), Amount::LifeTotalExtremum(member) => member.rewrite(path, f), Amount::PerPlayerExtremum(member) => member.rewrite(path, f), Amount::StartingLifeTotal(member) => member.rewrite(path, f), Amount::LifeChange(member) => member.rewrite(path, f), Amount::LifeLostOnEntry(member) => member.rewrite(path, f), Amount::DamageHistoryTotal(member) => member.rewrite(path, f), Amount::CounterCountBeforeZoneChange(member) => member.rewrite(path, f), Amount::Twice(member) => member.rewrite(path, f), Amount::Half(member) => member.rewrite(path, f), Amount::Plus(member) => member.rewrite(path, f), Amount::Minus(member) => member.rewrite(path, f), Amount::Third(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { CostDiscardWhat, |this, path, f| match this { CostDiscardWhat::ObjectRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { CostRemoveCountersCount, |this, path, f| match this { CostRemoveCountersCount::Amount(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { Cost, |this, path, f| match this { Cost::Mana(member) => member.rewrite(path, f), Cost::ManaAmount(member) => member.rewrite(path, f), Cost::ManaCostOf(member) => member.rewrite(path, f), Cost::Energy(member) => member.rewrite(path, f), Cost::PayLife(member) => member.rewrite(path, f), Cost::HaveGainLife(member) => member.rewrite(path, f), Cost::Sacrifice(member) => member.rewrite(path, f), Cost::Discard(member) => member.rewrite(path, f), Cost::Reveal(member) => member.rewrite(path, f), Cost::Choice(member) => member.rewrite(path, f), Cost::Exile(member) => member.rewrite(path, f), Cost::TapObjects(member) => member.rewrite(path, f), Cost::UntapObjects(member) => member.rewrite(path, f), Cost::Unattach(member) => member.rewrite(path, f), Cost::Exert(member) => member.rewrite(path, f), Cost::Mill(member) => member.rewrite(path, f), Cost::Return(member) => member.rewrite(path, f), Cost::RemoveCounters(member) => member.rewrite(path, f), Cost::PutCounters(member) => member.rewrite(path, f), Cost::MoveZone(member) => member.rewrite(path, f), Cost::CollectEvidence(member) => member.rewrite(path, f), Cost::Behold(member) => member.rewrite(path, f), Cost::Blight(member) => member.rewrite(path, f), Cost::GetCounters(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -2181,7 +2183,7 @@ rewrite! { ProhibitionWindow, |this, path, f| match this { ProhibitionWindow::Tu
 rewrite! { ProhibitionSourceZonesItemOwner, |this, path, f| match this { ProhibitionSourceZonesItemOwner::PlayerRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { GameProhibition, |this, path, f| match this { GameProhibition::Variant0(member) => member.rewrite(path, f), GameProhibition::Activate(member) => member.rewrite(path, f), GameProhibition::CausedAction(member) => member.rewrite(path, f), GameProhibition::EnterBattlefield(member) => member.rewrite(path, f), GameProhibition::PreventDamage(member) => member.rewrite(path, f), } }
 rewrite! { PlayerRuleMaximumHandSizeChange, |this, path, f| match this { PlayerRuleMaximumHandSizeChange::Set(member) => member.rewrite(path, f), PlayerRuleMaximumHandSizeChange::Amount(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { PlayerRule, |this, path, f| match this { PlayerRule::MaximumHandSize(member) => member.rewrite(path, f), PlayerRule::Variant1(member) => member.rewrite(path, f), PlayerRule::Variant2(member) => member.rewrite(path, f), PlayerRule::Variant3(member) => member.rewrite(path, f), PlayerRule::NoLossAtZeroLife(member) => member.rewrite(path, f), PlayerRule::KeepUnspentMana(member) => member.rewrite(path, f), PlayerRule::AdditionalVotes(member) => member.rewrite(path, f), } }
+rewrite! { PlayerRule, |this, path, f| match this { PlayerRule::MaximumHandSize(member) => member.rewrite(path, f), PlayerRule::Variant1(member) => member.rewrite(path, f), PlayerRule::Variant2(member) => member.rewrite(path, f), PlayerRule::DrawLimit(member) => member.rewrite(path, f), PlayerRule::Variant4(member) => member.rewrite(path, f), PlayerRule::NoLossAtZeroLife(member) => member.rewrite(path, f), PlayerRule::KeepUnspentMana(member) => member.rewrite(path, f), PlayerRule::AdditionalVotes(member) => member.rewrite(path, f), } }
 rewrite! { CostModificationScopeCastFrom, |this, path, f| match this { CostModificationScopeCastFrom::ZoneRef(member) => member.rewrite(path, f), CostModificationScopeCastFrom::AnyOf(member) => member.rewrite(path, f), } }
 rewrite! { CostModificationScope, |this, path, f| match this { CostModificationScope::Cast(member) => member.rewrite(path, f), CostModificationScope::Activate(member) => member.rewrite(path, f), CostModificationScope::Variant2(member) => member.rewrite(path, f), CostModificationScope::Plot(member) => member.rewrite(path, f), } }
 rewrite! { CantAction, |this, path, f| match this { CantAction::Action(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -3641,6 +3643,13 @@ impl Visit for AmountProduct {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "factors", |path| self.factors.visit(path, walk));
+    }
+}
+
+impl Visit for AmountGreaterOf {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "of", |path| self.of.visit(path, walk));
     }
 }
 
@@ -10893,7 +10902,16 @@ impl Visit for PlayerRuleVariant2 {
     }
 }
 
-impl Visit for PlayerRuleVariant3 {
+impl Visit for PlayerRuleDrawLimit {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "maximum", |path| self.maximum.visit(path, walk));
+        if let Some(value) = self.period.spelling() { at(path, "period", |path| walk.scalar(path, value)); }
+    }
+}
+
+impl Visit for PlayerRuleVariant4 {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "who", |path| self.who.visit(path, walk));
@@ -13640,6 +13658,7 @@ impl Visit for Amount {
             Self::EntryPayment(_) => { at(path, "amount", |path| walk.scalar(path, "entry-payment")); }
             Self::AttributeSum(_) => { at(path, "amount", |path| walk.scalar(path, "attribute-sum")); }
             Self::Product(_) => { at(path, "amount", |path| walk.scalar(path, "product")); }
+            Self::GreaterOf(_) => { at(path, "amount", |path| walk.scalar(path, "greater-of")); }
             Self::CounterCount(_) => { at(path, "amount", |path| walk.scalar(path, "counter-count")); }
             Self::KickerCount(_) => { at(path, "amount", |path| walk.scalar(path, "kicker-count")); }
             Self::MutationCount(_) => { at(path, "amount", |path| walk.scalar(path, "mutation-count")); }
@@ -13693,6 +13712,7 @@ impl Visit for Amount {
             Self::EntryPayment(member) => member.visit(path, walk),
             Self::AttributeSum(member) => member.visit(path, walk),
             Self::Product(member) => member.visit(path, walk),
+            Self::GreaterOf(member) => member.visit(path, walk),
             Self::CounterCount(member) => member.visit(path, walk),
             Self::KickerCount(member) => member.visit(path, walk),
             Self::MutationCount(member) => member.visit(path, walk),
@@ -15303,6 +15323,7 @@ impl Visit for PlayerRule {
         if walk.steps_only { return; }
         match self {
             Self::MaximumHandSize(_) => { at(path, "rule", |path| walk.scalar(path, "maximum-hand-size")); }
+            Self::DrawLimit(_) => { at(path, "rule", |path| walk.scalar(path, "draw-limit")); }
             Self::NoLossAtZeroLife(_) => { at(path, "rule", |path| walk.scalar(path, "no-loss-at-zero-life")); }
             Self::KeepUnspentMana(_) => { at(path, "rule", |path| walk.scalar(path, "keep-unspent-mana")); }
             Self::AdditionalVotes(_) => { at(path, "rule", |path| walk.scalar(path, "additional-votes")); }
@@ -15312,7 +15333,8 @@ impl Visit for PlayerRule {
             Self::MaximumHandSize(member) => member.visit(path, walk),
             Self::Variant1(member) => member.visit(path, walk),
             Self::Variant2(member) => member.visit(path, walk),
-            Self::Variant3(member) => member.visit(path, walk),
+            Self::DrawLimit(member) => member.visit(path, walk),
+            Self::Variant4(member) => member.visit(path, walk),
             Self::NoLossAtZeroLife(member) => member.visit(path, walk),
             Self::KeepUnspentMana(member) => member.visit(path, walk),
             Self::AdditionalVotes(member) => member.visit(path, walk),

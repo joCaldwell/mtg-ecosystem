@@ -1615,6 +1615,10 @@ export type PlayerRule = { who: PlayerRef } & (
    * can't be chosen); CR 701.23: can't search any library; CR 702.29a:
    * can't cycle cards, i.e. can't activate cycling abilities. */
   | { rule: "cant-draw-cards" | "cant-search-libraries" | "cant-cycle-cards" }
+  /** "can't draw more than one card each turn": once the player has drawn
+   * `maximum` cards this turn, counting draws before the rule began, each
+   * further draw is not performed (CR 101.2, 121.1). */
+  | { rule: "draw-limit"; maximum: Amount; period: "turn" }
   /** CR 101.2, 104.2b, 104.3: overrides every rule or effect by which the
    * player would win / lose, except 104.2a and conceding (104.3a). In a team
    * game it applies to the player's whole team (810.8a). */
@@ -3390,7 +3394,7 @@ export type ObjectRelation = {
    * (resolution choices, CR 608.2d, or "choose target …" declarations,
    * 601.2c), by whichever players chose; never a fresh choice. */
   | { relation: "event-result"; event: "exile" | "sacrifice" | "discard" | "reveal" | "destroy"
-      | "tap" | "return" | "counter" | "mill" | "draw" | "die" | "cast" | "choose" | "create"; scope: "contextual" | "this-way" }
+      | "tap" | "return" | "counter" | "mill" | "draw" | "die" | "cast" | "choose" | "create" | "goad"; scope: "contextual" | "this-way" }
   /** A completed move into the stated zone ("put into your graveyard from
    * the battlefield this turn", "returned to your hand this way", "exiled
    * from their hand this way": to exile, with that origin). Each move
@@ -3824,6 +3828,9 @@ export type Amount =
   /** Multiplies a quantity inside one instruction/event; this is not a loop
    * that performs the instruction as separate events. */
   | { amount: "product"; factors: Amount[] }
+  /** "equal to 2 or the greatest power among …, whichever is greater": the
+   * larger of the stated values, each determined as the effect applies. */
+  | { amount: "greater-of"; of: [Amount, Amount] }
   /** `total`: one sum over every player `on` denotes ("poison counters your
    * opponents have" is collective possession, CR 122.1), never a per-player
    * value. */

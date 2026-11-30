@@ -279,6 +279,23 @@ function parseEntryWith(c: Cursor, what: ObjectRef, parseAbilities?: AbilityList
     if (!count) return null;
     const repeated = c.word("for") !== null ? multiplier(c, what) : undefined;
     if (repeated === null) return null;
+    // "a +1/+1 counter on it for each other red creature you control and a
+    // +1/+1 counter on it for each other green creature you control": each
+    // part carries its own multiplier, so no multiplier is shared.
+    const multiplied: StaticEffect[] = [];
+    while (repeated && !more.length) {
+      const next = c.attempt((c): StaticEffect | null => {
+        if (c.word("and") === null) return null;
+        const count = parseCount(c);
+        const counter = count && parseCounterSpec(c);
+        if (!count || !counter || c.word("counter", "counters") === null || c.word("on") === null
+          || c.word("it", "him", "her", "them") === null || c.word("for") === null) return null;
+        const each = multiplier(c, what);
+        return each ? { static: "enters-with-counters", what, counter, count, multiplier: each } : null;
+      });
+      if (!next) break;
+      multiplied.push(next);
+    }
     // Only a printed X count can be defined; a definition is never dangling.
     const binding = count.amount !== "x" ? null : c.attempt(c => {
       if (!c.punct(",") || !c.words("where", "x", "is")) return null;
@@ -294,6 +311,7 @@ function parseEntryWith(c: Cursor, what: ObjectRef, parseAbilities?: AbilityList
       ...(additional ? { additional: true } : {}), ...(repeated ? { multiplier: repeated } : {}),
       ...(condition && conditionKind ? { condition, conditionKind } : {}),
       ...(binding ? { bindings: [{ variable: "x" as const, value: binding }] } : {}) };
+    if (multiplied.length) return binding || condition || abilities ? null : { static: "group", effects: [first, ...multiplied] };
     if (!more.length && !abilities) return first;
     // A shared multiplier, definition or condition over several parts has no
     // single owner in the group; keep those combinations unsupported.

@@ -1293,7 +1293,8 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
       // "Sacrifice a permanent for each 1 life you lost": a unit of life
       // scales the one instruction's quantity, as counters do below.
       const unit = c.attempt(c => {
-        const life = c.words("for", "each") ? parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef }) : null;
+        const life = c.words("for", "each") ? parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef })
+          ?? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef }) : null;
         return life && scaleByUnit(e, life) ? life : null;
       });
       if (unit) {
@@ -1306,7 +1307,9 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
       // CR 122.1: counters are not objects; they scale the quantity instead.
       const counted = c.attempt(c => {
         const unit = c.words("for", "each") ? parseCounterUnit(c, { parseCounterSpec, parseObjectRef, parsePlayerRef, isPluralPlayerRef })
-          ?? parseKickCount(c, parseObjectRef) ?? parseManaSpentUnit(c) : null;
+          ?? parseKickCount(c, parseObjectRef) ?? parseManaSpentUnit(c)
+          // "Add {C} for each card you've drawn this turn": a completed-action count.
+          ?? (effects.length === 1 && e.effect === "add-mana" ? parseHistoryUnit(c) : null) : null;
         if (!unit) return null;
         if (effects.every(canScaleQuantity)) { effects.forEach(effect => scaleQuantity(effect, unit)); return true; }
         return effects.length === 1 && scaleByUnit(e, unit) ? true : null;

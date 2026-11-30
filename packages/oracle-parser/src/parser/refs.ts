@@ -366,7 +366,13 @@ function parseAttributeAmount(c: Cursor): Amount | null {
 export function parseEqualTo(c: Cursor): Amount | null {
   return c.attempt((c): Amount | null => {
     if (!c.words("equal", "to")) return null;
-    return parseAmount(c);
+    const first = parseAmount(c);
+    const second = first && c.attempt(c => {
+      if (c.word("or") === null) return null;
+      const second = parseAmount(c);
+      return second && c.punct(",") && c.words("whichever", "is", "greater") ? second : null;
+    });
+    return second ? { amount: "greater-of", of: [first, second] } : first;
   });
 }
 
@@ -995,7 +1001,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
       if (sawNominal && v === "other" && following?.kind === "word" && following.value === "than") break;
       // "creatures tapped this way" names what an instruction tapped, not
       // creatures that are currently tapped.
-      if (sawNominal && v === "tapped" && following?.kind === "word" && following.value === "this") {
+      if (sawNominal && (v === "tapped" || v === "goaded") && following?.kind === "word" && following.value === "this") {
         const way = c.peek(2);
         if (way?.kind === "word" && way.value === "way") break;
       }
@@ -1435,7 +1441,7 @@ const PERSONAL_ZONE_WORDS = new Set(["hand", "graveyard", "library", "hands", "g
  * to it": some Aura matching the description is attached (CR 303.4). */
 function parseHasAttachedQualifier(c: Cursor): ObjectFilter | null {
   return c.attempt(c => {
-    if (c.words("that's", "enchanted", "by") || c.words("that", "is", "enchanted", "by")) {
+    if (c.words("that's", "enchanted", "by") || c.words("that", "is", "enchanted", "by") || c.words("that", "are", "enchanted", "by")) {
       if (c.word("a", "an") === null) return null;
       const aura = parseFilter(c);
       return aura?.subtypes?.length === 1 && aura.subtypes[0] === "Aura" ? { hasAttached: aura } : null;
@@ -2691,7 +2697,7 @@ const RESULT_EVENTS = {
  * link: tapped is otherwise a status and returned/drawn have no bare
  * definite form ("the tapped creature" is a current-state description). */
 const LINKED_RESULT_EVENTS = {
-  tapped: "tap", returned: "return", countered: "counter", milled: "mill", drawn: "draw", chosen: "choose", created: "create",
+  tapped: "tap", returned: "return", countered: "counter", milled: "mill", drawn: "draw", chosen: "choose", created: "create", goaded: "goad",
 } as const;
 /** "The milled card(s)" does have a bare definite form: milled is never a
  * status, so it can only name the cards a mill just moved (CR 701.17a). */
@@ -2716,7 +2722,7 @@ function parseObjectRelation(c: Cursor): ObjectRelation | null {
       return source && { relation: "linked-creation", source };
     }
     if (!event) {
-      const linked = c.word("tapped", "returned", "countered", "milled", "drawn", "chosen", "created") as keyof typeof LINKED_RESULT_EVENTS | null;
+      const linked = c.word("tapped", "returned", "countered", "milled", "drawn", "chosen", "created", "goaded") as keyof typeof LINKED_RESULT_EVENTS | null;
       if (!linked || !c.words("this", "way")) return null;
       return { relation: "event-result", event: LINKED_RESULT_EVENTS[linked], scope: "this-way", ...(who ? { who } : {}) };
     }
