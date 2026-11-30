@@ -239,6 +239,7 @@ class SweepTests(unittest.TestCase):
                                             'mirrored_shape_guards', 'routing_ladder_pairs',
                                             'runtime_private_library_continuation_sites',
                                             'runtime_specialist_replacement_sites',
+                                            'worker_resume_ipc_sites',
                                             'runtime_bridge_references', 'library_continuation_block_copies',
                                             'dead_instruction_contracts', 'dead_effect_carriers', 'redundant_loss_trace_records',
                                             'compiler_wording_duplication',
@@ -412,6 +413,35 @@ class SweepTests(unittest.TestCase):
                 'frame/model.rs:2', 'kir/control/evaluated/perform.rs:1',
                 'regeneration.rs:1', 'zone_change.rs:1')],
         })
+
+    def test_worker_resume_ipc_guard_excludes_http_clock_and_test_oracles(self):
+        crates = self.out / 'packages/game-engine/crates'
+        self.write_guardrail_sources(crates)
+        server = self.out / 'packages/game-server/src'
+        server.mkdir(parents=True)
+        ipc = server / 'ipc.rs'
+        ipc.write_text(
+            'enum WorkerCommand {\n    Resume { seat: u8 },\n    Clock { control: ClockControl },\n}\n'
+            'enum WorkerReply { Resume { resume: Box<SeatResume> } }\n'
+            'impl WorkerCommand { fn seat(self) { match self { Self::Resume { seat } => seat } } }\n'
+            'fn dispatch() { (WorkerCommand::Resume { seat: 0 }, WorkerReply::Resume { resume }); }\n'
+        )
+        (server / 'http.rs').write_text(
+            'fn resume(seat: u8) -> SeatResume { broker.resume(seat).await }\n'
+            'fn endpoint() { router.route("/v1/matches/{id}/resume", get(resume)); }\n'
+        )
+        (server / 'worker.rs').write_text(
+            'enum ClockControl { Resume }\n'
+            'fn resume_clock() { let _ = ClockControl::Resume; }\n'
+            '// WorkerCommand::Resume is retired\n'
+            '#[cfg(test)] mod tests { fn oracle() { let _ = WorkerReply::Resume { resume }; } }\n'
+        )
+        self.assertEqual(guardrails(crates)['worker_resume_ipc_sites'], {
+            'count': 4,
+            'sites': [f'game-server/src/ipc.rs:{line}' for line in (2, 5, 6, 7)],
+        })
+        ipc.unlink()
+        self.assertEqual(guardrails(crates)['worker_resume_ipc_sites'], {'count': 0, 'sites': []})
 
     def test_rust_guardrails_accept_zero_cells_after_table_removal(self):
         self.write_guardrail_sources(self.out)

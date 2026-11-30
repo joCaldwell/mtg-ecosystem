@@ -402,14 +402,12 @@ async fn resume(State(host): State<Host>, Path(id): Path<String>, request: Reque
         Ok(body) if body.is_empty() => {}
         _ => return failure(StatusCode::BAD_REQUEST),
     }
-    match item.broker.call(WorkerCommand::Resume { seat }).await {
-        Ok(WorkerReply::Resume { resume }) => match protocol::checked_resume(&resume) {
+    match item.broker.resume(seat).await {
+        Ok(resume) => match protocol::checked_resume(&resume) {
             Ok(body) => response(StatusCode::OK, body),
             Err(_) => failure(StatusCode::SERVICE_UNAVAILABLE),
         },
-        Ok(WorkerReply::Error { code }) => worker_failure(code),
         Err(error) => broker_failure(error),
-        _ => failure(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
 

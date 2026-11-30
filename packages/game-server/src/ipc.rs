@@ -1,11 +1,8 @@
 //! Host-private, length-prefixed stdio protocol. Never route these DTOs to HTTP.
 pub use crate::worker::WorkerIdentity;
 use crate::{
-    protocol::{
-        CommandEnvelope, CommandExecution, ExecutionStatus, SeatResume, StreamPage,
-        SubmissionResult,
-    },
-    worker::{ClockControl, Worker, WorkerPhase},
+    protocol::{CommandEnvelope, CommandExecution, ExecutionStatus, StreamPage, SubmissionResult},
+    worker::{ClockControl, Worker},
 };
 use mtg_contracts::{Catalog, strict_read};
 use mtg_core::MatchConfig;
@@ -27,7 +24,6 @@ pub const TASKS_MAX: u64 = 32;
 pub enum WorkerCommand {
     Submit { seat: u8, request: CommandEnvelope },
     CancelQueued { seat: u8, request: CommandEnvelope },
-    Resume { seat: u8 },
     Advance,
     Page { seat: u8, after: u64, limit: u32 },
     Execution { seat: u8, command_id: String },
@@ -39,7 +35,6 @@ impl WorkerCommand {
         let seat = match self {
             Self::Submit { seat, .. }
             | Self::CancelQueued { seat, .. }
-            | Self::Resume { seat }
             | Self::Page { seat, .. }
             | Self::Execution { seat, .. } => Some(*seat),
             _ => None,
@@ -99,9 +94,6 @@ pub enum WorkerReply {
     },
     Execution {
         execution: Option<CommandExecution>,
-    },
-    Resume {
-        resume: Box<SeatResume>,
     },
     Stopped,
     Error {
@@ -290,15 +282,6 @@ fn own_limits() -> Result<KernelLimits, String> {
     }
     limits_at(group)
 }
-fn status(worker: &Worker) -> ExecutionStatus {
-    match worker.host_state().phase {
-        WorkerPhase::Running => ExecutionStatus::Running,
-        WorkerPhase::Waiting => ExecutionStatus::Waiting,
-        WorkerPhase::Paused { .. } => ExecutionStatus::ResourcePaused,
-        WorkerPhase::Faulted => ExecutionStatus::Faulted,
-        WorkerPhase::Finished { .. } => ExecutionStatus::Finished,
-    }
-}
 fn failure(reason: &str) -> WorkerReply {
     WorkerReply::Error {
         code: if reason.contains("idempotency key reused with different command") {
@@ -314,7 +297,7 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
             match worker.submit(seat, request, Instant::now()) {
                 Ok(result) => WorkerReply::Submission {
                     result,
-                    status: status(worker),
+                    status: worker.host_state().phase.execution_status(),
                 },
                 Err(reason) => failure(&reason),
             }
@@ -323,7 +306,7 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
             match worker.cancel_queued(seat, request, Instant::now()) {
                 Ok(result) => WorkerReply::Submission {
                     result,
-                    status: status(worker),
+                    status: worker.host_state().phase.execution_status(),
                 },
                 Err(reason) => failure(&reason),
             }
@@ -350,14 +333,6 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                 },
             }
         }
-        WorkerCommand::Resume { seat } => match worker.resume(seat) {
-            Ok(resume) => WorkerReply::Resume {
-                resume: Box::new(resume),
-            },
-            Err(_) => WorkerReply::Error {
-                code: WorkerErrorCode::Unavailable,
-            },
-        },
         WorkerCommand::Execution { seat, command_id } => {
             match worker.command_execution(seat, &command_id) {
                 Ok(execution) => WorkerReply::Execution { execution },
@@ -429,7 +404,7 @@ pub fn run_child(
                     identity: worker.identity().clone(),
                     pid: std::process::id(),
                     limits,
-                    status: status(&worker),
+                    status: worker.host_state().phase.execution_status(),
                     read: worker.read_descriptor()?,
                 },
             },
@@ -519,6 +494,26 @@ mod tests {
             assert!(decode::<RequestFrame>(body).is_err());
         }
         assert!(encode(&"x".repeat(MAX_FRAME_BYTES)).is_err());
+    }
+    #[test]
+    fn retired_resume_ipc_tags_are_rejected() {
+        assert!(decode::<WorkerCommand>(br#"{"command":"resume","seat":0}"#).is_err());
+        let fixture = crate::resume_reader::tests::Fixture::new();
+        let old_reply = serde_json::to_vec(&serde_json::json!({
+            "reply": "resume",
+            "resume": fixture.worker.resume(0).unwrap(),
+        }))
+        .unwrap();
+        assert!(matches!(
+            decode::<WorkerReply>(&old_reply),
+            Err(FrameError::Invalid)
+        ));
+        assert_eq!(
+            decode::<WorkerCommand>(br#"{"command":"clock","control":"resume"}"#).unwrap(),
+            WorkerCommand::Clock {
+                control: ClockControl::Resume,
+            }
+        );
     }
     #[test]
     fn invalid_seats_pages_ids_and_cgroup_paths_reject() {

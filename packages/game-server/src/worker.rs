@@ -38,6 +38,17 @@ pub enum WorkerPhase {
     Faulted,
     Finished { result: RulesResult },
 }
+impl WorkerPhase {
+    pub(crate) fn execution_status(&self) -> ExecutionStatus {
+        match self {
+            Self::Running => ExecutionStatus::Running,
+            Self::Waiting => ExecutionStatus::Waiting,
+            Self::Paused { .. } => ExecutionStatus::ResourcePaused,
+            Self::Faulted => ExecutionStatus::Faulted,
+            Self::Finished { .. } => ExecutionStatus::Finished,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PauseReason {
@@ -329,15 +340,6 @@ fn debit(host: &mut HostState, elapsed: u64) {
         };
     }
 }
-fn execution(host: &HostState) -> ExecutionStatus {
-    match host.phase {
-        WorkerPhase::Running => ExecutionStatus::Running,
-        WorkerPhase::Waiting => ExecutionStatus::Waiting,
-        WorkerPhase::Paused { .. } => ExecutionStatus::ResourcePaused,
-        WorkerPhase::Faulted => ExecutionStatus::Faulted,
-        WorkerPhase::Finished { .. } => ExecutionStatus::Finished,
-    }
-}
 fn publications(
     game: &Game,
     before: &HostState,
@@ -373,11 +375,11 @@ fn publications(
         after.phase,
         WorkerPhase::Paused { .. } | WorkerPhase::Faulted
     ) || matches!(before.phase, WorkerPhase::Paused { .. }))
-        && execution(before) != execution(after)
+        && before.phase.execution_status() != after.phase.execution_status()
     {
         for row in &mut output {
             row.push(Publication::Lifecycle {
-                status: execution(after),
+                status: after.phase.execution_status(),
             });
         }
     }
@@ -673,9 +675,13 @@ impl Worker {
     pub fn stream_page(&self, seat: u8, after: u64, limit: u32) -> Result<StreamPage, String> {
         self.store.stream_page(seat, after, limit)
     }
-    /// Host authenticates `seat`; no caller-supplied viewer may cross seats.
+    /// Committed writer-side snapshot for offline fixtures and parity tests.
     pub fn resume(&self, seat: u8) -> Result<crate::protocol::SeatResume, String> {
-        assemble_resume(&self.identity, seat, self.store.resume_publications(seat)?)
+        crate::resume_reader::assemble_resume(
+            &self.identity,
+            seat,
+            self.store.resume_publications(seat)?,
+        )
     }
     pub(crate) fn read_descriptor(&self) -> Result<crate::store::ReadDescriptor, String> {
         self.store.read_descriptor()
@@ -994,7 +1000,7 @@ impl Worker {
             return Err("worker is halted".into());
         }
         if !matches!(self.host.phase, WorkerPhase::Running) {
-            return Ok(execution(&self.host));
+            return Ok(self.host.phase.execution_status());
         }
         let elapsed = self.elapsed(now)?;
         let mut host = self.host.clone();
@@ -1071,7 +1077,7 @@ impl Worker {
             None,
             now,
         )?;
-        Ok(execution(&self.host))
+        Ok(self.host.phase.execution_status())
     }
     pub fn clock(
         &mut self,
@@ -1115,7 +1121,7 @@ impl Worker {
             None,
             now,
         )?;
-        Ok(execution(&self.host))
+        Ok(self.host.phase.execution_status())
     }
 }
 fn bind_pending(
@@ -1539,34 +1545,6 @@ impl ReplayCursor {
         self.expected_head = durable.head;
         Ok((job, command_key))
     }
-}
-
-/// Shared pure assembler: Worker::resume remains the committed-store oracle.
-pub(crate) fn assemble_resume(
-    identity: &WorkerIdentity,
-    seat: u8,
-    publications: crate::store::CommittedPublications,
-) -> Result<crate::protocol::SeatResume, String> {
-    let crate::store::CommittedPublications {
-        next,
-        state,
-        lifecycle,
-        outcome,
-    } = publications;
-    let resume = crate::protocol::SeatResume {
-        protocol_version: crate::protocol::PROTOCOL_VERSION,
-        match_id: identity.match_id.clone(),
-        viewer: PlayerId(seat),
-        engine_build_id: identity.engine_build_id.clone(),
-        server_build_id: identity.server_build_id.clone(),
-        catalog_sha256: identity.catalog_sha256.clone(),
-        next,
-        state,
-        lifecycle,
-        outcome,
-    };
-    crate::protocol::checked_resume(&resume)?;
-    Ok(resume)
 }
 
 #[cfg(test)]
@@ -2351,7 +2329,10 @@ mod tests {
     fn execution_stays_pending_until_exact_consumption_and_survives_recovery() {
         let (temp, mut worker) = create();
         settle(&mut worker);
-        assert_eq!(execution(&worker.host), ExecutionStatus::Waiting);
+        assert_eq!(
+            worker.host.phase.execution_status(),
+            ExecutionStatus::Waiting
+        );
         let (seat, input) = keep(&worker, 60);
         worker.submit(seat, input.clone(), now(&worker)).unwrap();
         assert_eq!(
