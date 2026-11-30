@@ -19,9 +19,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[1]
-INPUTS = ROOT / "packages/game-engine/tests/fixtures/compile-inputs-grammar-batch-r7-2.json"
+from inputs import CURRENT_COMPILE_INPUTS as INPUTS, TARGET_DECKS, current_archive, input_path
 
 
 def read(path):
@@ -30,16 +28,6 @@ def read(path):
 
 def write(path, data):
     path.write_text(json.dumps(data, indent=2) + "\n")
-
-
-def shared_generated(name):
-    """This checkout's generated/ input, else the primary checkout's."""
-    local = ROOT / "generated" / name
-    if local.exists():
-        return local
-    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT,
-                            capture_output=True, text=True).stdout.strip()
-    return Path(common).parent / "generated" / name if common else local
 
 
 def slug(name):
@@ -97,10 +85,8 @@ def frozen_inputs(scratch, archive):
     # Relocate only the files read by the native cached compile. The manifest's
     # logical pins remain identical. No archive records enter Python.
     for role in ("oracle", "paperEvidence"):
-        source = INPUTS.parent / pins[role]["path"]
-        if not source.is_file():
-            source = shared_generated(source.name)
-        pins[role]["path"] = os.path.relpath(source.resolve(), scratch)
+        source = input_path(Path(pins[role]["path"]).name)
+        pins[role]["path"] = os.path.relpath(source, scratch)
     header = INPUTS.parent / pins["r6"]["archiveManifest"]
     pins["r6"]["archiveManifest"] = os.path.relpath(header.resolve(), scratch)
     inputs = scratch / INPUTS.name
@@ -155,12 +141,12 @@ def main(argv=None):
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument("--deck", help="deck name, slug or id in --decks")
     choice.add_argument("--decklist", type=Path, help="decklist JSON in the target-deck shape")
-    parser.add_argument("--decks", type=Path, default=shared_generated("phase1-target-decks.json"))
-    parser.add_argument("--archive", type=Path, default=shared_generated(read(INPUTS)["archive"]["file"]))
+    parser.add_argument("--decks", type=Path, default=TARGET_DECKS)
+    parser.add_argument("--archive", type=Path)
     args = parser.parse_args(argv)
     try:
         seed_domain = stage(args.binary.resolve(strict=True), args.output, select_deck(args),
-                            args.archive.resolve(strict=True))
+                            args.archive.resolve(strict=True) if args.archive else current_archive())
     except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"stage-deck: {error}")
     print(seed_domain)

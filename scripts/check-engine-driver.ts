@@ -146,6 +146,7 @@ export interface CheckPhase {
 const harnessSelfTests: CheckPhase[] = [
   { label: "tooling-tests", command: "node", args: ["--test", "scripts/check-engine-driver.test.ts", "scripts/engine-environment.test.ts"] },
   { label: "storage-safety", command: "python3", args: ["-B", "scripts/test-engine-storage.py"] },
+  { label: "frozen-input-store", command: "python3", args: ["-B", "scripts/test-inputs.py"] },
   { label: "worktree-safety", command: "python3", args: ["-B", "scripts/test-engine-worktrees.py"] },
   { label: "structure-tests", command: "python3", args: ["-B", "scripts/test-engine-structure.py"] },
   { label: "cache-tests", command: "python3", args: ["-B", "scripts/test-engine-cache.py"] },

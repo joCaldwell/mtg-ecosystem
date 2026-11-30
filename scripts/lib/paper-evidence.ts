@@ -5,11 +5,10 @@
 // https://api.scryfall.com/bulk-data
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { readCards, type ScryfallCard } from "./scryfall.ts";
+import { frozenSource } from "./inputs.ts";
 
 export const PAPER_SCOPE = "paper-printing-evidence-non-silver-non-acorn-v2";
-export const DEFAULT_PAPER_EVIDENCE = fileURLToPath(new URL("../../.scryfall-cache/paper-printing-evidence.json", import.meta.url));
 export const SKIP_LAYOUTS = new Set(["token", "double_faced_token", "emblem", "art_series", "planar", "vanguard", "scheme"]);
 const hash = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 export function oracleIdentity(card: ScryfallCard): string {
@@ -57,7 +56,7 @@ export function readPaperEvidence(bytes: Buffer): PaperEvidence {
   const sha256 = hash(bytes);
   return { document: value, bytes, byIdentity, fingerprint: { sha256, bytes: bytes.length, snapshotFile: `paper-printing-evidence-${sha256}.json` } };
 }
-export function loadPaperEvidence(file = DEFAULT_PAPER_EVIDENCE): PaperEvidence {
+export function loadPaperEvidence(file = frozenSource("paperEvidence")): PaperEvidence {
   return readPaperEvidence(fs.readFileSync(file));
 }
 export function paperExclusion(card: ScryfallCard, evidence: PaperEvidence): string | undefined {

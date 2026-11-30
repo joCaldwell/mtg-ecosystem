@@ -149,16 +149,15 @@ Write an R7 candidate with the pinned local snapshots and a fresh output path:
 
 ```sh
 sh scripts/engine-env.sh node scripts/archive-parser.ts \
-  --legacy-baseline generated/oracle-ast-grammar-batch2-candidate.v3.jsonl \
-  --output generated/oracle-ast-r7-NEW-candidate.jsonl
+  --legacy-baseline "$(python3 scripts/inputs.py path oracle-ast-grammar-batch2-candidate.v3.jsonl)" \
+  --output NEW-candidate.jsonl
 ```
 
 A later R7 cut adds `--legacy-rows changed`; its D0 lists every changed row.
 
-`--input PATH`, `--paper-evidence PATH` and `--rules PATH` select the frozen
-local inputs. The rules path defaults to
-`.scryfall-cache/ComprehensiveRules-20260925.txt`. Cached R5 and R6 archives
-remain read-only. The writer verifies existing content-addressed snapshots
+`--input PATH`, `--paper-evidence PATH` and `--rules PATH` override the
+[locked](game-engine-development.md#storage-and-cleanup) Oracle snapshot, paper
+evidence and 2026-09-25 rules. The writer verifies existing content-addressed snapshots
 and publishes the candidate exclusively after the header and original source
 and evidence snapshots are visible. A parser or printed generator identity
 change during generation prevents publication.
@@ -210,8 +209,8 @@ The reader supports gzip JSONL manifests and historical JSON arrays without
 reserializing fields or numeric spellings; invalid UTF-8, truncated gzip or
 multiple records per line reject.
 
-Validation and archive require `.scryfall-cache/paper-printing-evidence.json`,
-which ingestion does not create. Scope
+Validation and archive default to the frozen paper evidence in the input store.
+Scope
 `paper-printing-evidence-non-silver-non-acorn-v2` requires an eligible nonsilver,
 nonacorn paper printing of each Oracle identity; a representative's `digital`
 flag alone does not exclude it, and no Un-set is classified wholesale. Token,
@@ -219,11 +218,11 @@ double-faced token, emblem, art-series, planar, vanguard and scheme layouts are
 excluded and counted separately; all other unsupported cards are failures. Empty
 text is valid; missing/null face text fails.
 
-Build paper evidence only from an explicitly downloaded, frozen `default_cards`
-JSONL file and bulk manifest:
+Rebuild the locked paper evidence, or supply a newly locked `default_cards`
+JSONL file and its bulk manifest as explicit positional inputs:
 
 ```sh
-sh scripts/engine-env.sh node scripts/build-paper-evidence.ts default-cards.jsonl bulk-manifest.json .scryfall-cache/paper-printing-evidence.json
+sh scripts/engine-env.sh node scripts/build-paper-evidence.ts --locked NEW-evidence.json
 ```
 
 The builder refuses an existing output, records one eligible printing per
