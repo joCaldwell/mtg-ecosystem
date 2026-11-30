@@ -790,6 +790,7 @@ export type Node =
   | {
       do: Verb;
     }
+  | "copy_source_for_earlier_casts"
   | {
       seq: Node[];
     }
@@ -1594,6 +1595,14 @@ export type Payment =
       mana: ManaCost;
     }
   | {
+      /**
+       * @minItems 2
+       * @maxItems 2
+       */
+      colors: [Color, Color];
+      cost: "hybrid_mana";
+    }
+  | {
       cost: "sacrifice";
       count: number;
       filter: Pred;
@@ -2263,6 +2272,9 @@ export type StaticRule =
     }
   | {
       rule: "restrict_stack_actions";
+    }
+  | {
+      rule: "exile_source_instead_of_graveyard";
     }
   | {
       affects: Scope;

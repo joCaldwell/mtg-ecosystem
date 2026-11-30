@@ -88,16 +88,16 @@ impl RulesTxn {
             .values()
             .filter(|o| o.id.face == CardFace::Back)
         {
-            let layout = self.definition(object.id.card)?.layout;
+            let root = self.definition(object.id.card)?;
+            let layout = root.layout;
             let card = self.copiable_definition(object.id)?;
-            // CR 712.11-712.14, 715.3: only a modal face or an Adventure is
-            // chosen as the card moves; a transforming card is never cast or
-            // put onto the battlefield transformed here.
+            // CR 702.146, 712.11-712.14, 715.3: a back face is chosen as
+            // the card moves, including a permitted transformed cast.
             if object.hideaway.is_some()
                 || !matches!(
                     layout,
                     FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-                )
+                ) && root.transformed_cast_cost().is_none()
                 || match object.zone {
                     Zone::Stack => card.spell.is_none(),
                     Zone::Battlefield => matches!(
@@ -116,8 +116,9 @@ impl RulesTxn {
             let definition = self.definition(object.id.card)?;
             if object.zone != Zone::Battlefield
                 || object.hideaway.is_some()
-                || object.id.face != CardFace::Front
-                || !definition.transforms()
+                || (object.id.face != CardFace::Front
+                    && definition.transformed_cast_cost().is_none())
+                || !definition.supports_permanent_face_change()
                 || definition.face(object.face()).is_none_or(|face| {
                     matches!(
                         face.characteristics.kind,

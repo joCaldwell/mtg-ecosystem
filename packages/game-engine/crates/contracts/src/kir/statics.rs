@@ -120,6 +120,8 @@ pub enum StaticRule {
         affects: Scope,
     },
     RestrictStackActions,
+    /// CR 614.1a: replace a move of this exact source to a graveyard with exile.
+    ExileSourceInsteadOfGraveyard,
     SpellCost {
         affects: Scope,
         caster: PlayerExpr,
@@ -1460,6 +1462,9 @@ impl crate::StaticAbility {
                             }
                     }
                     StaticRule::RestrictStackActions => on_stack && condition.is_none(),
+                    StaticRule::ExileSourceInsteadOfGraveyard => {
+                        self.functioning_zone == crate::FunctioningZone::Any && condition.is_none()
+                    }
                     StaticRule::SpellCost {
                         affects,
                         caster,

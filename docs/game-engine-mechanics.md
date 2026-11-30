@@ -183,14 +183,18 @@ A modal card offers each legal face as its own cast or land play, with that
 face's timing, targets, costs and entry rules; the cast face stays up
 (CR 712.11b–c, 712.12–13, 202.3).
 
-A transforming card is cast and enters front face up. Its own activated or
+A transforming card normally casts and enters front face up. Fixed-mana
+disturb permits casting its creature or Aura back face from its owner's graveyard
+at that face's timing. The permanent enters with its back face up, and the
+back face's printed replacement redirects moves to a graveyard to exile
+(CR 614.1a, 702.146). Its own activated or
 triggered ability, plain, optional or conditional, turns the same object
 over, keeping effects, counters, damage and status (CR 701.27a, 712.18), and
 only if it has not transformed since the ability was stacked or the delayed
 trigger created (CR 701.27f). Abilities, delayed triggers and activation limits
 keep the face they came from (CR 113.7a). The back face's mana value uses the
-front cost (CR 202.3b). Both faces must be permanents, both creatures or
-neither, with no transform-event trigger. Transforming gives a fresh rules
+front cost (CR 202.3b). Both faces must be permanents. In-place transformation
+requires the faces to agree on creature status. Transforming gives a fresh rules
 timestamp (CR 613.7g).
 
 An adventurer may be cast as its Adventure, which has only the inset spell's
@@ -204,8 +208,8 @@ the chosen part after restore. Snapshots reject a face, transform count,
 permission, ability face or baseline the card or zone cannot have.
 
 Support is provisional at `Executes`. Flip, meld, prototype and Omen layouts,
-battle faces and two-part planeswalker cards, daybound, disturb, craft,
-casting or entering transformed and two-part flashback stay rejected.
+battle faces and two-part planeswalker cards, daybound, craft, transform-event
+triggers and two-part flashback stay rejected.
 
 ## Face-down casting
 
@@ -484,6 +488,10 @@ Cost keywords with dedicated announcement or payment cells are `Executes`-only.
   successful resolution the paid spell goes to its owner’s hand. A copy ceases
   to exist and flashback still exiles the original on departure (CR 702.27a,
   702.34a, 707.10a).
+- **Spectacle** offers a fixed alternative mana cost after any opponent
+  has actually lost life that turn, including an opponent who has since
+  left. The cast and simulator quote read the same turn ledger
+  (CR 118.9, 601.2f, 702.137).
 - **Evoke** (permanent without X or hybrid) is a fixed alternative mana cost
   announced with the optional costs on hand or command-zone casts; it replaces
   the mana cost, not the mana value, and a copy keeps it (CR 118.9, 702.74a,

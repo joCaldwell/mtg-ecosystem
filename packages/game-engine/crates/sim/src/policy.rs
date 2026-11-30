@@ -362,6 +362,30 @@ impl Strategy<'_> {
                     .ok_or("missing optional object")?;
                 d.pick_one(d.candidate(index)?)?
             }
+            (Reason::OptionalEffect, _)
+                if d.candidates
+                    .iter()
+                    .any(|c| matches!(c, Candidate::HybridPayment { .. })) =>
+            {
+                let payable = game.and_then(|game| {
+                    d.candidates.iter().find_map(|candidate| {
+                        let Candidate::HybridPayment { payment } = candidate else {
+                            return None;
+                        };
+                        let cost = game
+                            .quote_resolution_hybrid_payment(v.viewer, *payment)
+                            .ok()?;
+                        mana_policy::plan_for(self.catalog, v, &cost, None)
+                            .map(|plan| (candidate, plan))
+                    })
+                });
+                if let Some((candidate, plan)) = payable {
+                    self.memory.mana_plan = plan;
+                    d.pick_one(candidate)?
+                } else {
+                    flag(d, Flag::Decline)?
+                }
+            }
             // A reveal with no matching hand card offers Decline alone.
             (Reason::OptionalEffect, _)
                 if d.index(&Candidate::Flag { flag: Flag::Accept }).is_none() =>

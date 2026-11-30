@@ -119,22 +119,37 @@ impl RulesTxn {
         Ok(settled)
     }
 
-    /// CR 614.6, 702.84a: unearth's replacement applies to a move out of the
-    /// battlefield other than exile. Commander choices have already settled
-    /// the possibly replaced destination of the proposed move (CR 903.9b).
+    /// CR 614.6, 702.84a, 702.146b: settle the object's own zone redirects.
+    /// Commander choices have already settled the destination of the
+    /// proposed move (CR 903.9b).
     pub(super) fn settle_move(
         &self,
         object: ObjectId,
         destination: Zone,
     ) -> Result<Option<ZoneRedirect>, String> {
         let prior = self.current(object)?;
-        if prior.zone != Zone::Battlefield
-            || !prior.exile_on_leave
-            || matches!(
+        let exile_on_leave = prior.zone == Zone::Battlefield
+            && prior.exile_on_leave
+            && !matches!(
                 destination,
                 Zone::Battlefield | Zone::Exile | Zone::Command { .. }
-            )
-        {
+            );
+        let exile_instead_of_graveyard = matches!(destination, Zone::Graveyard { .. })
+            && self
+                .copiable_definition(object)?
+                .static_abilities
+                .iter()
+                .any(|ability| {
+                    matches!(
+                        ability.effect,
+                        StaticEffect::Rule {
+                            rule: StaticRule::ExileSourceInsteadOfGraveyard,
+                            condition: None,
+                        }
+                    )
+                })
+            && !self.printed_abilities_lost(object)?;
+        if !exile_on_leave && !exile_instead_of_graveyard {
             return Ok(None);
         }
         Ok(next_replacement(

@@ -135,6 +135,8 @@ pub struct TurnCastHistory {
     pub combat_damage_sources: BTreeSet<ObjectId>,
     #[serde(default, skip_serializing_if = "TurnCastHistory::quantity_is_zero")]
     pub life_gained: Quantity,
+    #[serde(default, skip_serializing_if = "TurnCastHistory::quantity_is_zero")]
+    pub life_lost: Quantity,
     /// CR 603.6a: each entry counts by its controller and resulting types.
     #[serde(default, skip_serializing_if = "TurnCastHistory::quantity_is_zero")]
     pub artifacts_entered: Quantity,
@@ -260,6 +262,13 @@ testkit_fields! {
         /// observer's turn ordinal, recorded only for such an observer.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub nth: Option<u32>,
+        /// CR 702.40a: number of spells already cast when this spell was cast.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub(super) earlier_casts: Option<u32>,
+        /// CR 707.10c: the exact target and its handles survive removal
+        /// of the original spell, and even removal of the target.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub(super) copy_target: Option<spell_copy::CopyTarget>,
         /// CR 601.2c: the permanents the spell targets as it becomes cast.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub targets: Vec<ObjectId>,
@@ -1519,6 +1528,8 @@ impl RulesTxn {
                 priority_paid_exile: entry.cast_from == Zone::Exile,
                 spell: self.object_before(entry.source)?,
                 nth: None,
+                earlier_casts: None,
+                copy_target: None,
                 targets: Self::targeted_permanents(entry).into_iter().collect(),
                 target_facts: vec![],
                 commander_types: None,
@@ -1661,6 +1672,13 @@ impl RulesTxn {
         event: TriggerOccurrenceId,
         witness: TriggerEventWitness,
     ) -> Result<(), String> {
+        let earlier_casts = self
+            .state
+            .rules
+            .cast_history
+            .iter()
+            .map(|history| history.spells.len())
+            .sum::<usize>();
         // Inside the full collector transaction, including the zero-match case.
         // Never consume on proposal, failed payment or a failed sibling batch.
         if let TriggerEventWitness::SpellCast { cast } = &witness {
@@ -1736,12 +1754,18 @@ impl RulesTxn {
             }
             _ => None,
         };
+        let cast_source = match &witness {
+            TriggerEventWitness::SpellCast { cast } => Some(cast.spell.object),
+            _ => None,
+        };
         for object in observers
             .state
             .rules
             .objects
             .values()
-            .filter(|o| o.present_on_battlefield() || Some(o.id) == discarded)
+            .filter(|o| {
+                o.present_on_battlefield() || Some(o.id) == discarded || Some(o.id) == cast_source
+            })
             .filter(|o| {
                 !matches!(
                     &witness,
@@ -1772,6 +1796,9 @@ impl RulesTxn {
                 let Some(pattern) = witness.branch(definition.condition.pattern()) else {
                     continue;
                 };
+                if pattern.casts_source() != (object.zone == Zone::Stack) {
+                    continue;
+                }
                 let matches = match pattern {
                     // CR 106.6, 603.7a: only spending the unit raises it.
                     EventPattern::ManaSpent { .. } => false,
@@ -2123,7 +2150,17 @@ impl RulesTxn {
                         TriggerEventWitness::CardDrawn { nth: slot, .. }
                         | TriggerEventWitness::LifeGained { nth: slot, .. }
                         | TriggerEventWitness::Discarded { nth: slot, .. } => *slot = nth,
-                        TriggerEventWitness::SpellCast { cast } => cast.nth = nth,
+                        TriggerEventWitness::SpellCast { cast } => {
+                            cast.nth = nth;
+                            if pattern.casts_source() {
+                                cast.earlier_casts = Some(
+                                    u32::try_from(earlier_casts)
+                                        .map_err(|_| "turn history count limit")?,
+                                );
+                                cast.copy_target =
+                                    observers.copy_target_from_entry(observers.top()?)?;
+                            }
+                        }
                         _ => {}
                     }
                     if let TriggerEventWitness::SpellCast { cast } = &mut matched_witness
@@ -2320,6 +2357,7 @@ impl RulesTxn {
                 || row.artifacts_entered.is_negative()
                 || row.creatures_entered.is_negative()
                 || row.nonlands_entered.is_negative()
+                || row.life_lost.is_negative()
                 || row.life_gained < Quantity::from(i64::from(row.life_gains))
                 || (row.life_gained == Quantity::zero()) != (row.life_gains == 0)
             {
@@ -2913,17 +2951,20 @@ impl RulesTxn {
                 // CR 702.29c: a discard of this card triggers from the
                 // graveyard it was put into, under its owner's control.
                 let graveyard = definition.condition.pattern().discards_source();
-                let expected = if graveyard {
-                    FunctioningZone::Graveyard
+                let (expected, actual) = if graveyard {
+                    (
+                        FunctioningZone::Graveyard,
+                        Zone::Graveyard { owner: fact.owner },
+                    )
+                } else if definition.condition.pattern().casts_source() {
+                    (FunctioningZone::Stack, Zone::Stack)
                 } else {
-                    FunctioningZone::Battlefield
+                    (FunctioningZone::Battlefield, Zone::Battlefield)
                 };
                 definition.functioning_zone != expected
-                    || (graveyard
-                        && (fact.zone != (Zone::Graveyard { owner: fact.owner })
-                            || fact.controller != fact.owner
-                            || controller != fact.owner))
-                    || (!graveyard && fact.zone != Zone::Battlefield)
+                    || fact.zone != actual
+                    || ((graveyard || expected == FunctioningZone::Stack)
+                        && (fact.controller != fact.owner || controller != fact.owner))
                     || (*definition.condition.pattern() == EventPattern::self_enters()
                         && !captures_event_object_handles(&definition)
                         && fact.controller != controller)
@@ -3523,6 +3564,19 @@ impl RulesTxn {
                 let mut announced = cast.targets.iter();
                 self.valid_cast_facts(cast)?
                     && ordinal_evidence(pattern, cast.nth)
+                    && cast.earlier_casts.is_some() == pattern.casts_source()
+                    && self.validate_cast_copy_target(cast)?
+                    && cast.earlier_casts.is_none_or(|count| {
+                        cast.history.turn_number == self.state.rules.turn.number
+                            && (count as usize)
+                                < self
+                                    .state
+                                    .rules
+                                    .cast_history
+                                    .iter()
+                                    .map(|history| history.spells.len())
+                                    .sum()
+                    })
                     && (reads_targets || cast.target_facts.is_empty())
                     && cast
                         .target_facts
