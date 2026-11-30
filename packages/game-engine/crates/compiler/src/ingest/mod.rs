@@ -5,7 +5,10 @@ use super::*;
 mod frozen;
 mod printed;
 mod r6;
-pub(crate) use r6::{ArchiveEvidence, VerifiedRow, verify_current_fixture};
+pub(crate) use r6::{
+    ArchiveEvidence, CurrentEvidence, VerifiedRow, current_cut, current_manifest,
+    verify_current_fixture,
+};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

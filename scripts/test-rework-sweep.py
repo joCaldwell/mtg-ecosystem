@@ -269,7 +269,7 @@ class SweepTests(unittest.TestCase):
                                             'closed_group_node_references',
                                             'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts',
                                             'closed_mana_restrictions', 'binder_fields',
-                                            'retired_cut_references')},
+                                            'retired_cut_references', 'old_cut_whole_archive_sites')},
             'mechanic_named_variants': {'Verb': {'count': 1, 'names': ['Dash']}},
         }}
         old = sweep.Measurement(report, {'a', 'b'}, {'a'}, ('corpus',), {'a': sweep.SUPPORTED, 'b': 'resolve'})
@@ -1500,6 +1500,41 @@ class SweepTests(unittest.TestCase):
                       'sim/src/main.rs:embedded_catalog',
                       'compiler/src/ingest/r6.rs:Schema5Record::binding',
                       'contracts/src/archives.rs:validate_header:bindingSummary'],
+        })
+
+    def test_old_cut_guardrail_counts_whole_archive_bypasses_fence_routes_and_r5_defaults(self):
+        crates = self.out / 'repo/packages/game-engine/crates'
+        self.write_guardrail_sources(crates)
+        files = {
+            'compiler/src/bulk.rs':
+                'fn intake() { let a = accepted_manifest(h); ArchiveEvidence::new(a, 0); }\n'
+                '#[cfg(test)]\nmod tests { fn t() { accepted_manifest(h); ArchiveCut::R5; } }\n',
+            'compiler/src/coverage.rs':
+                'fn rows() { if archive.is_schema5 { CardInput::R5 { raw } } }\n',
+            'compiler/src/compile.rs': 'fn read() { let a = current_manifest(h); }\n',
+            'compiler/src/ingest/r6.rs':
+                'fn current_manifest(h: &str) { accepted_manifest(h) }\n'
+                'impl<\'a> CurrentEvidence<\'a> { fn new() { frozen_schema5_reader(cut) } }\n'
+                'impl ArchiveEvidence<\'_> { fn new() { frozen_schema5_reader(cut) } }\n',
+            'compiler/examples/composition_gaps.rs': 'fn main() { frozen::read_r6(row); }\n',
+        }
+        for path, code in files.items():
+            file = crates / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(code)
+        scripts = self.out / 'repo/scripts'
+        scripts.mkdir()
+        (scripts / 'stage.py').write_text('p.add_argument("--archive", default=shared("oracle-ast-phase1-r5.jsonl"))\n'
+                                          'reserved = ["oracle-ast-phase1-r5.jsonl"]\n')
+        (scripts / 'play.sh').write_text('archive=$(shared oracle-ast-phase1-r5.jsonl)\n')
+        (scripts / 'test-stage.py').write_text('DEFAULT = "oracle-ast-phase1-r5.jsonl"\n')
+        self.assertEqual(guardrails(crates)['old_cut_whole_archive_sites'], {
+            'count': 8,
+            'names': ['compiler/src/bulk.rs:accepted_manifest', 'compiler/src/bulk.rs:ArchiveEvidence',
+                      'compiler/src/coverage.rs:is_schema5', 'compiler/src/coverage.rs:CardInput::R5',
+                      'compiler/examples/composition_gaps.rs:frozen::read_r6',
+                      'compiler/src/ingest/r6.rs:CurrentEvidence:frozen_schema5_reader',
+                      'scripts/play.sh:1', 'scripts/stage.py:1'],
         })
 
 

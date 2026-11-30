@@ -3,7 +3,7 @@ use crate::{
     CompileResult,
     bulk::OutcomePhase,
     compile_result, compose,
-    ingest::{ArchiveEvidence, CardInput, VerifiedRow},
+    ingest::{CurrentEvidence, VerifiedRow},
 };
 use mtg_contracts::bulk_catalog::BulkStatus;
 use mtg_contracts::*;
@@ -42,23 +42,21 @@ fn io(e: std::io::Error) -> CoverageError {
 fn verified_rows(
     archive: &AcceptedArchive,
     text: &str,
-    mut visit: impl FnMut(usize, &str, Option<&VerifiedRow>) -> Result<(), CoverageError>,
+    mut visit: impl FnMut(usize, &VerifiedRow) -> Result<(), CoverageError>,
 ) -> Result<(), CoverageError> {
     let mut lines = text.split_inclusive('\n');
     let invalid = |line, reason| CoverageError::InvalidRecord { line, reason };
-    let mut evidence = ArchiveEvidence::new(archive, lines.next().map_or(0, str::len))
+    let mut evidence = CurrentEvidence::new(archive, lines.next().map_or(0, str::len))
         .map_err(|reason| invalid(1, reason))?;
     for (index, line) in lines.enumerate() {
         let number = index + 2;
-        let raw = match line.strip_suffix('\n') {
-            Some(raw) => raw,
-            None if !archive.cut.is_schema5() => line,
-            None => return Err(invalid(number, "R6 row is missing LF".into())),
-        };
+        let raw = line
+            .strip_suffix('\n')
+            .ok_or_else(|| invalid(number, "schema-5 row is missing LF".into()))?;
         let verified = evidence
             .record(raw, line.len(), number)
             .map_err(|reason| invalid(number, reason))?;
-        visit(number, raw, verified.as_ref())?;
+        visit(number, &verified)?;
     }
     evidence.finish().map_err(|reason| invalid(1, reason))
 }
@@ -109,7 +107,7 @@ impl CoverageSelection {
 /// Machine codes do not contain serde line/column numbers or expected-variant
 /// lists. Unknown discriminants retain their AST tag; other boundaries retain
 /// their compiler field path and a stable, punctuation-free detail.
-pub(crate) fn reason_code(path: &str, reason: &str, abilities: &Value) -> String {
+pub(crate) fn reason_code(path: &str, reason: &str, abilities: Option<&Value>) -> String {
     let reason = reason.split(" at line ").next().unwrap_or(reason);
     for prefix in ["unknown variant `", "unknown field `"] {
         if let Some(rest) = reason.strip_prefix(prefix)
@@ -117,7 +115,7 @@ pub(crate) fn reason_code(path: &str, reason: &str, abilities: &Value) -> String
         {
             // `abilities` here is the failed typed node, not a whole-card
             // search domain. Buffered enum locations are recovered by diagnostics.
-            let tag = abilities.as_object().and_then(|o| {
+            let tag = abilities.and_then(Value::as_object).and_then(|o| {
                 [
                     "kind",
                     "trigger",
@@ -209,92 +207,11 @@ fn escape_tsv(s: &str) -> String {
         .replace('\n', "\\n")
 }
 
-fn archive_exclusion(row: &Value) -> Option<String> {
-    // Excluded archive records have no faces, binding or AST. They are valid
-    // archive rows but were never parsed, including one Commander-legal row.
-    (row["status"] == "excluded").then(|| {
-        format!(
-            "archive_excluded:{}",
-            row["reason"].as_str().unwrap_or("missing_reason")
-        )
-    })
-}
-
-pub(crate) enum AssessmentRow<'a> {
-    R5 {
-        raw: &'a str,
-        shape: &'a Value,
-        source_hash_checked: bool,
-    },
-    Schema5(&'a VerifiedRow),
-}
-
-impl AssessmentRow<'_> {
-    fn input(&self) -> CardInput<'_> {
-        match self {
-            Self::R5 {
-                raw,
-                shape,
-                source_hash_checked,
-            } => CardInput::R5 {
-                raw,
-                checked_source: source_hash_checked.then_some(&shape["source"]),
-            },
-            Self::Schema5(row) => row.card_input(),
-        }
-    }
-
-    pub(crate) fn id(&self) -> Option<&str> {
-        match self {
-            Self::R5 { shape, .. } => shape["oracleIdentity"].as_str(),
-            Self::Schema5(row) => Some(&row.origin.oracle_identity),
-        }
-    }
-
-    pub(crate) fn source(&self) -> &Value {
-        match self {
-            Self::R5 { shape, .. } => &shape["source"],
-            Self::Schema5(row) => &row.source,
-        }
-    }
-
-    fn exclusion(&self) -> Option<String> {
-        match self {
-            Self::R5 { shape, .. } => archive_exclusion(shape),
-            Self::Schema5(row) => row
-                .exclusion
-                .as_ref()
-                .map(|reason| format!("archive_excluded:{reason}")),
-        }
-    }
-
-    fn first_face_ast(&self) -> &Value {
-        match self {
-            Self::R5 { shape, .. } => &shape["faces"][0]["result"]["abilities"],
-            // A verified aggregate is always an array. reason_code can
-            // only obtain a node tag from an object at this boundary.
-            Self::Schema5(_) => &Value::Null,
-        }
-    }
-
-    fn blocks(&self) -> Vec<&Value> {
-        match self {
-            Self::R5 { shape, .. } => shape["faces"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .flat_map(|face| face["result"]["abilities"].as_array().into_iter().flatten())
-                .collect(),
-            Self::Schema5(row) => row.blocks().collect(),
-        }
-    }
-
-    fn failed_face_location(&self) -> Option<String> {
-        match self {
-            Self::R5 { shape, .. } => failed_face_line(shape),
-            Self::Schema5(row) => row.failed_face_location(),
-        }
-    }
+/// The archive scope exclusion of a verified row, as a reason code.
+fn exclusion(row: &VerifiedRow) -> Option<String> {
+    row.exclusion
+        .as_ref()
+        .map(|reason| format!("archive_excluded:{reason}"))
 }
 
 pub(crate) enum RecordAssessment {
@@ -309,37 +226,19 @@ pub(crate) enum RecordAssessment {
     },
 }
 
-/// First failed face line of an unparsed record, as a JSON pointer.
-fn failed_face_line(row: &Value) -> Option<String> {
-    let faces = row["faces"].as_array()?;
-    faces.iter().enumerate().find_map(|(i, face)| {
-        let Some(lines) = face["result"]["lines"].as_array() else {
-            return (face["status"] != "attempted" || face["result"]["ok"] != true)
-                .then(|| format!("/faces/{i}"));
-        };
-        lines
-            .iter()
-            .position(|line| line["ok"] != true)
-            .map(|j| format!("/faces/{i}/result/lines/{j}"))
-            .or_else(|| (face["result"]["ok"] == false).then(|| format!("/faces/{i}/result")))
-    })
-}
-
-pub(crate) fn assess_record(
-    accepted: &AcceptedArchive,
-    row: &AssessmentRow<'_>,
-) -> RecordAssessment {
+pub(crate) fn assess_record(accepted: &AcceptedArchive, row: &VerifiedRow) -> RecordAssessment {
     let gap = |status, reason, phase, location| RecordAssessment::Gap {
         status,
         reason,
         phase,
         location,
     };
-    if let Some(reason) = row.exclusion() {
+    if let Some(reason) = exclusion(row) {
         return gap(BulkStatus::Unparsed, reason, OutcomePhase::Scope, None);
     }
-    let ast = row.first_face_ast();
-    match compile_result(compose::lower(accepted, row.input())) {
+    // A verified aggregate is always an array, so a card-wide reason code
+    // carries no node tag; block blockers read their own printed block.
+    match compile_result(compose::lower(accepted, row.card_input())) {
         // Lowering validates the definition before returning it. A catalog
         // with this one definition and the current pins adds no checks.
         CompileResult::Lowered { definition } => RecordAssessment::Definition(*definition),
@@ -351,13 +250,13 @@ pub(crate) fn assess_record(
         ),
         CompileResult::Unsupported { path, reason } => gap(
             BulkStatus::Unsupported,
-            reason_code(&path, &reason, ast),
+            reason_code(&path, &reason, None),
             OutcomePhase::Lower,
             Some(path),
         ),
         CompileResult::Invalid { path, reason } => gap(
             BulkStatus::Invalid,
-            reason_code(&path, &reason, ast),
+            reason_code(&path, &reason, None),
             OutcomePhase::Lower,
             Some(path),
         ),
@@ -400,32 +299,27 @@ pub struct Blocker {
 /// failure outside the blocks. Lowering still rejects at the first; this
 /// report defers the binding checks and goes on past a failed block, so no
 /// blocker is hidden behind another.
-fn record_blockers(accepted: &AcceptedArchive, row: &AssessmentRow<'_>) -> Vec<Blocker> {
-    let found = crate::compose::blockers(accepted, row.input());
-    let blocks = row.blocks();
-    let abilities = row.first_face_ast();
+fn record_blockers(accepted: &AcceptedArchive, row: &VerifiedRow) -> Vec<Blocker> {
+    let found = crate::compose::blockers(accepted, row.card_input());
+    let blocks: Vec<_> = row.blocks().collect();
     let mut out: Vec<Blocker> = found
         .bindings
         .iter()
         .map(|f| Blocker {
             kind: BlockerKind::Binding,
             block: None,
-            code: reason_code(&f.path, &f.reason, abilities),
+            code: reason_code(&f.path, &f.reason, None),
         })
         .collect();
     out.extend(found.blocks.iter().map(|(block, f)| Blocker {
         kind: BlockerKind::Block,
         block: Some(*block),
-        code: reason_code(
-            &f.path,
-            &f.reason,
-            blocks.get(*block).copied().unwrap_or(&Value::Null),
-        ),
+        code: reason_code(&f.path, &f.reason, blocks.get(*block).copied()),
     }));
     out.extend(found.card.iter().map(|f| Blocker {
         kind: BlockerKind::Card,
         block: None,
-        code: reason_code(&f.path, &f.reason, abilities),
+        code: reason_code(&f.path, &f.reason, None),
     }));
     out
 }
@@ -454,36 +348,24 @@ pub fn composition_gaps(archive: &Path) -> Result<Vec<CompositionGap>, CoverageE
         .ok_or_else(|| CoverageError::UnknownArchive {
             reason: "empty archive".into(),
         })?;
-    let accepted =
-        accepted_manifest(header).map_err(|reason| CoverageError::UnknownArchive { reason })?;
+    let accepted = crate::ingest::current_manifest(header)
+        .map_err(|reason| CoverageError::UnknownArchive { reason })?;
     if accepted.file_sha256.as_deref() != Some(sha256(&bytes).as_str()) {
         return Err(CoverageError::ArchiveHashMismatch);
     }
     let mut gaps = vec![];
-    verified_rows(accepted, text, |line, raw, verified| {
-        let shape;
-        let row = if let Some(row) = verified {
-            AssessmentRow::Schema5(row)
-        } else {
-            shape =
-                strict_read(raw).map_err(|reason| CoverageError::InvalidRecord { line, reason })?;
-            AssessmentRow::R5 {
-                raw,
-                shape: &shape,
-                source_hash_checked: false,
-            }
-        };
-        if row.exclusion().is_some() || compose::lower(accepted, row.input()).is_ok() {
+    verified_rows(accepted, text, |_, row| {
+        if exclusion(row).is_some() || compose::lower(accepted, row.card_input()).is_ok() {
             return Ok(());
         }
-        let blockers = record_blockers(accepted, &row);
+        let blockers = record_blockers(accepted, row);
         if blockers.is_empty() {
             return Ok(());
         }
         gaps.push(CompositionGap {
-            oracle_id: row.id().unwrap_or_default().to_owned(),
-            name: row.source()["name"].as_str().unwrap_or_default().to_owned(),
-            commander_legal: row.source()["legalities"]["commander"] == "legal",
+            oracle_id: row.origin.oracle_identity.clone(),
+            name: row.source["name"].as_str().unwrap_or_default().to_owned(),
+            commander_legal: row.source["legalities"]["commander"] == "legal",
             blockers,
         });
         Ok(())
@@ -495,34 +377,9 @@ pub fn coverage(archive: &Path, out: &Path) -> Result<CoverageSummary, CoverageE
     coverage_selected(archive, out, None)
 }
 
-/// First `oracleIdentity` value in a row without parsing it. JSON escapes
-/// quotes inside strings, so the pattern only matches an object key; escaped
-/// values fall back to a full parse. Selected rows are re-checked strictly.
-fn row_identity(raw: &str) -> Option<std::borrow::Cow<'_, str>> {
-    const KEY: &str = "\"oracleIdentity\"";
-    let quick = raw.find(KEY).and_then(|at| {
-        let rest = raw[at + KEY.len()..].trim_start().strip_prefix(':')?;
-        let rest = rest.trim_start().strip_prefix('"')?;
-        let id = &rest[..rest.find('"')?];
-        (!id.contains('\\')).then_some(id)
-    });
-    if quick.is_some() {
-        return quick.map(Into::into);
-    }
-    #[derive(Deserialize)]
-    struct RowIdentity {
-        #[serde(rename = "oracleIdentity")]
-        oracle_identity: Option<String>,
-    }
-    serde_json::from_str::<RowIdentity>(raw)
-        .ok()?
-        .oracle_identity
-        .map(Into::into)
-}
-
 /// Assess only rows whose `oracleIdentity` is selected. The whole archive is
-/// still hashed against its accepted manifest, so accepted bytes are pinned;
-/// unselected rows are neither lowered nor strictly re-read.
+/// still hashed and every row verified against its accepted manifest, so
+/// accepted bytes are pinned; unselected rows are not lowered.
 pub fn coverage_selected(
     archive: &Path,
     out: &Path,
@@ -539,8 +396,8 @@ pub fn coverage_selected(
         .ok_or_else(|| CoverageError::UnknownArchive {
             reason: "empty archive".into(),
         })?;
-    let accepted =
-        accepted_manifest(header).map_err(|reason| CoverageError::UnknownArchive { reason })?;
+    let accepted = crate::ingest::current_manifest(header)
+        .map_err(|reason| CoverageError::UnknownArchive { reason })?;
     let hash = sha256(&bytes);
     if accepted.file_sha256.as_deref() != Some(hash.as_str()) {
         return Err(CoverageError::ArchiveHashMismatch);
@@ -566,61 +423,31 @@ pub fn coverage_selected(
     let mut reasons: BTreeMap<(String, String), (usize, Vec<String>)> = BTreeMap::new();
     let mut tsv = String::from("oracle_id\tname\tstatus\treason\n");
     let mut blockers = String::from("oracle_id\tcommander_legal\tkind\tblock\tcode\n");
-    verified_rows(accepted, text, |line, raw, verified| {
-        let selected = match only {
-            None => None,
-            Some(only) => match verified
-                .map(|row| row.origin.oracle_identity.as_str().into())
-                .or_else(|| row_identity(raw))
-            {
-                Some(id) if only.contains(id.as_ref()) => Some(id),
-                _ => return Ok(()),
-            },
-        };
-        let shape;
-        let row = if let Some(row) = verified {
-            AssessmentRow::Schema5(row)
-        } else {
-            shape = strict_read::<Value>(raw)
-                .map_err(|reason| CoverageError::InvalidRecord { line, reason })?;
-            if shape["recordType"] != "card" {
-                return Err(CoverageError::InvalidRecord {
-                    line,
-                    reason: "expected card record".into(),
-                });
-            }
-            AssessmentRow::R5 {
-                raw,
-                shape: &shape,
-                source_hash_checked: false,
-            }
-        };
-        let id = row.id().ok_or_else(|| CoverageError::InvalidRecord {
-            line,
-            reason: "missing oracleIdentity".into(),
-        })?;
-        if let Some(selected) = selected
-            && (selected != id || !matched.insert(id.to_owned()))
-        {
+    verified_rows(accepted, text, |line, row| {
+        let id = row.origin.oracle_identity.as_str();
+        if only.is_some_and(|only| !only.contains(id)) {
+            return Ok(());
+        }
+        if only.is_some() && !matched.insert(id.to_owned()) {
             return Err(CoverageError::InvalidRecord {
                 line,
-                reason: "selected oracleIdentity is not the unique top-level key".into(),
+                reason: "selected oracleIdentity is not unique".into(),
             });
         }
-        let name = row.source()["name"]
+        let name = row.source["name"]
             .as_str()
             .ok_or_else(|| CoverageError::InvalidRecord {
                 line,
                 reason: "missing source.name".into(),
             })?;
-        let legal = row.source()["legalities"]["commander"]
+        let legal = row.source["legalities"]["commander"]
             .as_str()
             .ok_or_else(|| CoverageError::InvalidRecord {
                 line,
                 reason: "missing source.legalities.commander".into(),
             })?
             == "legal";
-        let result = assess_record(accepted, &row);
+        let result = assess_record(accepted, row);
         if matches!(
             result,
             RecordAssessment::Gap {
@@ -628,7 +455,7 @@ pub fn coverage_selected(
                 ..
             }
         ) {
-            for blocker in record_blockers(accepted, &row) {
+            for blocker in record_blockers(accepted, row) {
                 blockers.push_str(&format!(
                     "{}\t{legal}\t{}\t{}\t{}\n",
                     escape_tsv(id),
@@ -809,29 +636,11 @@ mod tests {
     }
 
     #[test]
-    fn row_identity_matches_keys_not_escaped_text() {
-        let row =
-            r#"{"recordType":"card","text":"\"oracleIdentity\":\"x\"","oracleIdentity" : "a-1"}"#;
-        assert_eq!(row_identity(row).as_deref(), Some("a-1"));
-        let escaped = r#"{"oracleIdentity":"a\u002d1"}"#;
-        assert_eq!(row_identity(escaped).as_deref(), Some("a-1"));
-        assert_eq!(row_identity(r#"{"recordType":"card"}"#), None);
+    fn selection_digest_hashes_sorted_ids() {
         let ids: BTreeSet<String> = ["b".into(), "a".into()].into();
         assert_eq!(CoverageSelection::ids_sha256(&ids), sha256(b"a\nb\n"));
     }
 
-    #[test]
-    fn excluded_archive_rows_are_unparsed_not_malformed_compiler_records() {
-        let row = serde_json::json!({"status":"excluded", "reason":"no-eligible-paper-printing"});
-        assert_eq!(
-            archive_exclusion(&row),
-            Some("archive_excluded:no-eligible-paper-printing".into())
-        );
-        assert_eq!(
-            archive_exclusion(&serde_json::json!({"status":"parsed"})),
-            None
-        );
-    }
     #[test]
     fn archive_acceptance_and_raw_bytes_are_required_before_outputs() {
         let dir = std::env::temp_dir().join(format!("mtg-coverage-{}", std::process::id()));
@@ -844,10 +653,19 @@ mod tests {
             Err(CoverageError::UnknownArchive { .. })
         ));
         assert!(!out.exists());
+        // A registered frozen cut is rejected before its bytes are hashed.
         fs::write(
             &archive,
             include_str!("../../../tests/fixtures/archive-manifest-phase1-r5.json"),
         )
+        .unwrap();
+        assert!(matches!(
+            coverage(&archive, &out),
+            Err(CoverageError::UnknownArchive { reason }) if reason.contains("R5 is frozen")
+        ));
+        fs::write(&archive, include_str!(
+            "../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
+        ))
         .unwrap();
         assert!(matches!(
             coverage(&archive, &out),
@@ -863,7 +681,7 @@ mod tests {
             reason_code(
                 "abilities[2]",
                 "unknown variant `phase`, expected `enters` at line 1 column 19",
-                &ast
+                Some(&ast)
             ),
             "trigger:phase"
         );
@@ -871,12 +689,16 @@ mod tests {
             reason_code(
                 "abilities[12]",
                 "unknown field `condition` at line 1 column 99",
-                &ast
+                Some(&ast)
             ),
             "abilities[*].condition"
         );
         assert_eq!(
-            reason_code("abilities[1]", "keyword:ward at line 1 column 123", &ast),
+            reason_code(
+                "abilities[1]",
+                "keyword:ward at line 1 column 123",
+                Some(&ast)
+            ),
             "keyword:ward"
         );
         assert_eq!(escape_tsv("A\tB\nC\\D"), "A\\tB\\nC\\\\D");

@@ -7,8 +7,8 @@ const GRAMMAR_BATCH_TWO: &str =
 const R7: &str = include_str!("../../../../tests/fixtures/compile-inputs-phase1-r7.json");
 const PRODUCER: &str = "0000000000000000000000000000000000000000000000000000000000000001";
 
-fn r5() -> Value {
-    strict_read(R5).unwrap()
+fn r7() -> Value {
+    strict_read(R7).unwrap()
 }
 
 fn read(manifest: &Value) -> Result<FrozenInputs, CompileError> {
@@ -34,7 +34,7 @@ fn scratch(label: &str) -> PathBuf {
 /// A manifest in `dir` whose Oracle and paper-evidence pins name small local
 /// files with their real lengths and digests.
 fn local_manifest(dir: &Path, edit: impl FnOnce(&mut Value)) -> PathBuf {
-    let mut manifest = r5();
+    let mut manifest = r7();
     for (key, body) in [("oracle", "oracle bytes"), ("paperEvidence", "paper bytes")] {
         fs::write(dir.join(key), body).unwrap();
         manifest[key]["path"] = key.into();
@@ -48,52 +48,80 @@ fn local_manifest(dir: &Path, edit: impl FnOnce(&mut Value)) -> PathBuf {
 }
 
 #[test]
-fn r5_manifest_pins_everything_and_logical_identity_drops_locations() {
-    let inputs = read(&r5()).unwrap();
-    assert_eq!(inputs.archive.sha256, ARCHIVE_R5_SHA256);
+fn r7_manifest_pins_everything_and_logical_identity_drops_locations() {
+    let r7 = r7();
+    let inputs = read(&r7).unwrap();
+    assert_eq!(inputs.archive.sha256, ARCHIVE_R7_SHA256);
     assert_eq!(inputs.compiler.build_id, None);
     let logical = inputs.logical();
     for pointer in [
         "/oracle/path",
         "/paperEvidence/path",
         "/archive/file",
+        "/r6/archiveManifest",
+        "/r6/legacyArchive",
+        "/r6/rulesPath",
         "/compiler/buildId",
     ] {
         assert_eq!(logical.pointer(pointer), None, "{pointer}");
     }
+    assert_eq!(logical["r6"]["printed"], r7["r6"]["printed"]);
+    assert_eq!(logical["r6"]["nameCatalog"], r7["r6"]["nameCatalog"]);
     // Relocating every file leaves the logical identity unchanged.
-    let mut moved = r5();
+    let mut moved = r7.clone();
     moved["oracle"]["path"] = "elsewhere/oracle.json".into();
     moved["archive"]["file"] = "renamed.jsonl".into();
+    moved["r6"]["rulesPath"] = "elsewhere/rules.txt".into();
     moved["compiler"]["buildId"] = PRODUCER.into();
     assert_eq!(read(&moved).unwrap().logical(), logical);
-    // The tracked manifest is registered under this compiler.
+    // The tracked manifest is the promoted current-cut registration.
     check_compiler(&inputs, PRODUCER).unwrap();
-    assert_eq!(
-        check_registration(&inputs).unwrap().manifest_file,
-        "archive-manifest-phase1-r5.json"
-    );
+    let registration = check_registration(&inputs).unwrap();
+    assert_eq!(registration.cut, ArchiveCut::R7);
+    assert!(!registration.candidate && !registration.pending);
+}
+const ARCHIVE_R7_SHA256: &str = "b820bbb5c99e60c3db2e6d256ed4cce69ae467c078376a3135a8623bc4f8c6f9";
+
+/// R5 and R6 are frozen: their tracked inputs stay as pins, but the
+/// whole-archive compile rejects them before reading any file.
+#[test]
+fn frozen_cut_inputs_reject_before_any_file_is_read() {
+    let r5: Value = strict_read(R5).unwrap();
+    assert_eq!(r5["archive"]["sha256"], ARCHIVE_R5_SHA256);
+    assert!(matches!(
+        read(&r5),
+        Err(CompileError::Input(e)) if e.contains("schema 1 named the frozen R5 cut")
+    ));
+    for frozen in [R6, GRAMMAR_BATCH_TWO] {
+        let inputs = read(&strict_read(frozen).unwrap()).unwrap();
+        assert!(matches!(
+            check_registration(&inputs),
+            Err(CompileError::Registration(e)) if e.contains("R6 is frozen")
+        ));
+    }
+    // A current-cut manifest naming a frozen header fails at that header.
+    let mut r7 = r7();
+    r7["archive"]["headerSha256"] =
+        strict_read::<Value>(R6).unwrap()["archive"]["headerSha256"].clone();
+    assert!(matches!(
+        check_registration(&read(&r7).unwrap()),
+        Err(CompileError::Registration(e)) if e.contains("R6 is frozen")
+    ));
 }
 const ARCHIVE_R5_SHA256: &str = "7400edf1925081db984d619c56ce17f3f004153f99a57160b5f2f08fd52c5303";
 
 #[test]
-fn r6_requires_its_versioned_pins_and_the_promoted_registration() {
-    let r6: Value = strict_read(R6).unwrap();
-    let inputs = read(&r6).unwrap();
-    let registration = check_registration(&inputs).unwrap();
-    assert_eq!(registration.cut, ArchiveCut::R6);
-    assert!(!registration.candidate);
-    let logical = inputs.logical();
-    assert_eq!(logical["r6"]["printed"], r6["r6"]["printed"]);
-    assert_eq!(logical["r6"]["nameCatalog"], r6["r6"]["nameCatalog"]);
-    for key in ["archiveManifest", "legacyArchive", "rulesPath"] {
-        assert!(logical["r6"].get(key).is_none(), "{key}");
-    }
-
-    let mut downgraded = r6.clone();
+fn r7_requires_its_versioned_pins() {
+    let r7 = r7();
+    let mut downgraded = r7.clone();
     downgraded["schemaVersion"] = 1.into();
-    assert!(matches!(read(&downgraded), Err(CompileError::Input(e)) if e.contains("/r6")));
-    let mut missing = r6.clone();
+    assert!(
+        matches!(read(&downgraded), Err(CompileError::Input(e)) if e.contains("schemaVersion"))
+    );
+    let mut unpinned = r7.clone();
+    unpinned.as_object_mut().unwrap().remove("r6");
+    assert!(matches!(read(&unpinned), Err(CompileError::Input(e)) if e.contains("`/r6`")));
+    let mut missing = r7.clone();
     missing["r6"]["printed"]
         .as_object_mut()
         .unwrap()
@@ -101,7 +129,7 @@ fn r6_requires_its_versioned_pins_and_the_promoted_registration() {
     assert!(
         matches!(read(&missing), Err(CompileError::Input(e)) if e.contains("/r6/printed/recordsSha256"))
     );
-    let mut extra = r6.clone();
+    let mut extra = r7.clone();
     extra["r6"]["nameCatalog"]["path"] = "unpinned.json".into();
     assert!(
         matches!(read(&extra), Err(CompileError::Input(e)) if e.contains("/r6/nameCatalog/path"))
@@ -113,42 +141,13 @@ fn r6_requires_its_versioned_pins_and_the_promoted_registration() {
         "/r6/printed/recordsSha256",
         "/r6/nameCatalog/sha256",
     ] {
-        let mut changed = r6.clone();
+        let mut changed = r7.clone();
         *changed.pointer_mut(pointer).unwrap() = PRODUCER.into();
         assert!(matches!(
             check_registration(&read(&changed).unwrap()),
             Err(CompileError::Registration(_))
         ));
     }
-}
-
-#[test]
-fn changed_legacy_rows_are_required_only_for_the_grammar_cut() {
-    let mut grammar: Value = strict_read(GRAMMAR_BATCH_TWO).unwrap();
-    let inputs = read(&grammar).unwrap();
-    let promoted = check_registration(&inputs).unwrap();
-    let second_r6 = accepted_archives()
-        .unwrap()
-        .iter()
-        .filter(|row| row.cut == ArchiveCut::R6)
-        .nth(1)
-        .unwrap();
-    assert_eq!(promoted.manifest_sha256, second_r6.manifest_sha256);
-    assert!(!promoted.pending && !promoted.candidate);
-    assert_eq!(inputs.logical()["r6"]["legacyRows"], "changed");
-
-    grammar["r6"].as_object_mut().unwrap().remove("legacyRows");
-    assert!(matches!(
-        check_registration(&read(&grammar).unwrap()),
-        Err(CompileError::Registration(_))
-    ));
-
-    let mut base: Value = strict_read(R6).unwrap();
-    base["r6"]["legacyRows"] = "changed".into();
-    assert!(matches!(
-        check_registration(&read(&base).unwrap()),
-        Err(CompileError::Registration(_))
-    ));
 }
 
 /// R7 is the first registration of its cut, so it is an exact D0 against
@@ -164,8 +163,6 @@ fn r7_is_an_exact_cut_over_its_r6_baseline() {
     assert!(
         inputs
             .r6
-            .as_ref()
-            .unwrap()
             .legacy_archive
             .ends_with("oracle-ast-grammar-batch2-candidate.v3.jsonl")
     );
@@ -177,22 +174,23 @@ fn r7_is_an_exact_cut_over_its_r6_baseline() {
 }
 
 #[test]
-fn r6_fresh_writer_fails_closed_on_a_different_reader() {
+fn fresh_writer_fails_closed_on_a_different_reader() {
     let dir = scratch("fresh-reader");
-    let mut inputs = read(&strict_read(R6).unwrap()).unwrap();
+    let mut inputs = read(&r7()).unwrap();
     inputs.rules.sha256 = sha256(b"rules");
-    let r6 = inputs.r6.as_mut().unwrap();
+    let r6 = &mut inputs.r6;
     r6.rules_path = "rules".into();
     r6.legacy_archive = "legacy".into();
     fs::write(dir.join("rules"), b"rules").unwrap();
     fs::write(dir.join("legacy"), b"legacy").unwrap();
     fs::create_dir(dir.join("scripts")).unwrap();
-    // The stand-in writer exits 3 unless it is handed the pinned reader.
+    // The stand-in writer exits 3 when it is handed the pinned reader.
     fs::write(
         dir.join("scripts/engine-env.sh"),
-        r#"case "$*" in *"--expect-source 9fa9dd672858102bf79c3a8ddbd78d9fd672f80ac253d1d2fb60b0e6e7043f5a --expect-generator 436b1b172a982c79711de3e6479451431e5645a9ee897fbe45af0f216f2dfa9e"*) exit 3 ;; esac
-exit 1
-"#,
+        format!(
+            "case \"$*\" in *\"--expect-source {} --expect-generator {}\"*) exit 3 ;; esac\nexit 1\n",
+            inputs.reader.source_sha256, inputs.r6.printed.generator_sha256
+        ),
     )
     .unwrap();
     let Err(CompileError::Reader(reason)) = generate_archive(&inputs, &dir, &dir) else {
@@ -204,15 +202,15 @@ exit 1
 }
 
 #[test]
-fn r6_fresh_writer_ignores_the_reserved_r5_cache_basename() {
+fn fresh_writer_ignores_the_reserved_r5_cache_basename() {
     let dir = scratch("fresh-basename");
-    let mut manifest: Value = strict_read(R6).unwrap();
+    let mut manifest = r7();
     manifest["archive"]["file"] = "oracle-ast-phase1-r5.jsonl".into();
     let mut inputs = read(&manifest).unwrap();
     check_registration(&inputs).unwrap();
     // Substitute a small writer with the same reserved basename as the real one.
     inputs.rules.sha256 = sha256(b"rules");
-    let r6 = inputs.r6.as_mut().unwrap();
+    let r6 = &mut inputs.r6;
     r6.rules_path = "rules".into();
     r6.legacy_archive = "legacy".into();
     fs::write(dir.join("rules"), b"rules").unwrap();
@@ -235,7 +233,7 @@ printf 'generated archive' > "$2"
 fn oversized_manifest_rejects_before_decoding() {
     let dir = scratch("input-limit");
     let manifest = dir.join("inputs.json");
-    let mut bytes = R5.as_bytes().to_vec();
+    let mut bytes = R7.as_bytes().to_vec();
     bytes.resize(INPUTS_MAX_BYTES as usize + 1, b' ');
     fs::write(&manifest, bytes).unwrap();
     assert_eq!(
@@ -265,7 +263,7 @@ fn staged_writer_io_errors_are_destination_failures() {
 }
 
 #[test]
-fn every_r5_pin_except_build_id_is_mandatory() {
+fn every_pin_except_build_id_is_mandatory() {
     for pointer in [
         "/oracle/sha256",
         "/paperEvidence/path",
@@ -275,8 +273,10 @@ fn every_r5_pin_except_build_id_is_mandatory() {
         "/archive/sha256",
         "/archive/headerSha256",
         "/compiler/irVersion",
+        "/r6/rulesPath",
+        "/r6/nameCatalog/names",
     ] {
-        let mut manifest = r5();
+        let mut manifest = r7();
         let (parent, key) = pointer.rsplit_once('/').unwrap();
         manifest
             .pointer_mut(parent)
@@ -289,14 +289,14 @@ fn every_r5_pin_except_build_id_is_mandatory() {
             CompileError::Input(format!("missing pin `{pointer}`"))
         );
     }
-    let mut manifest = r5();
+    let mut manifest = r7();
     manifest["archive"]["bytes"] = Value::Null;
     assert_eq!(
         read(&manifest).unwrap_err(),
         CompileError::Input("missing pin `/archive/bytes`".into())
     );
     // The optional producer pin may be absent but never null.
-    manifest = r5();
+    manifest = r7();
     manifest["compiler"]["buildId"] = Value::Null;
     assert_eq!(
         read(&manifest).unwrap_err(),
@@ -306,13 +306,13 @@ fn every_r5_pin_except_build_id_is_mandatory() {
 
 #[test]
 fn extra_unpinned_inputs_reject_by_pointer() {
-    let mut manifest = r5();
+    let mut manifest = r7();
     manifest["decks"] = serde_json::json!({"path": "decks.json"});
     assert_eq!(
         read(&manifest).unwrap_err(),
         CompileError::Input("unpinned input `/decks`".into())
     );
-    manifest = r5();
+    manifest = r7();
     manifest["archive"]["mirror"] = "other.jsonl".into();
     assert_eq!(
         read(&manifest).unwrap_err(),
@@ -326,18 +326,18 @@ fn malformed_pins_reject_before_any_file_is_read() {
         ("/archive/sha256", "ABC".into()),
         ("/oracle/path", "/abs/oracle.json".into()),
         ("/archive/file", "../escape.jsonl".into()),
-        ("/schemaVersion", 2.into()),
+        ("/schemaVersion", 1.into()),
         ("/archive/bytes", 0.into()),
     ];
     for (pointer, value) in cases {
-        let mut manifest = r5();
+        let mut manifest = r7();
         *manifest.pointer_mut(pointer).unwrap() = value;
         assert!(
             matches!(read(&manifest), Err(CompileError::Input(_))),
             "{pointer}"
         );
     }
-    let duplicate = R5.replacen("\"scope\":", "\"scope\": \"x\", \"scope\":", 1);
+    let duplicate = R7.replacen("\"scope\":", "\"scope\": \"x\", \"scope\":", 1);
     assert!(matches!(
         FrozenInputs::read(&duplicate),
         Err(CompileError::Input(e)) if e.contains("duplicate")
@@ -379,7 +379,7 @@ fn source_digest_mismatch_and_symlinks_reject_as_inputs() {
 fn verified_sources_still_need_the_registered_archive_and_this_compiler() {
     let dir = scratch("registration");
     let cache = dir.join("cache");
-    // Small local sources verify, but the R5 registration binds the real corpus.
+    // Small local sources verify, but the R7 registration binds the real corpus.
     let manifest = local_manifest(&dir, |_| {});
     assert_eq!(
         identity(&manifest, &cache, PRODUCER).unwrap_err(),

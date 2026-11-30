@@ -1461,7 +1461,7 @@ fn rider_blocks_reject_without_claiming_unaccounted_text() {
 fn explicit_nulls_reject_under_their_field_before_any_decoder() {
     let code = |raw: &str| match compile(R5, raw) {
         CompileResult::Unsupported { path, reason } => {
-            crate::coverage::reason_code(&path, &reason, &serde_json::Value::Null)
+            crate::coverage::reason_code(&path, &reason, None)
         }
         other => panic!("{other:?}"),
     };
@@ -1618,7 +1618,7 @@ fn printed_may_unless_and_if_lower_to_kernel_control_nodes() {
 fn control_without_its_printed_clause_or_with_an_unread_condition_rejects() {
     let code = |raw: &str| match compile(R5, raw) {
         CompileResult::Unsupported { path, reason } => {
-            crate::coverage::reason_code(&path, &reason, &serde_json::Value::Null)
+            crate::coverage::reason_code(&path, &reason, None)
         }
         other => panic!("expected a rejection, got {other:?}"),
     };
@@ -1668,7 +1668,7 @@ fn control_without_its_printed_clause_or_with_an_unread_condition_rejects() {
 fn rejection(raw: &str) -> String {
     match compile(R5, raw) {
         CompileResult::Unsupported { path, reason } => {
-            crate::coverage::reason_code(&path, &reason, &serde_json::Value::Null)
+            crate::coverage::reason_code(&path, &reason, None)
         }
         other => panic!("expected a rejection, got {other:?}"),
     }
@@ -2441,7 +2441,7 @@ macro_rules! both_cuts {
 fn unlowered_mirror_shapes_reject_at_their_owner_on_both_cuts() {
     let code = |archive, raw: &str| {
         let failure = lower(archive, raw).unwrap_err();
-        crate::coverage::reason_code(&failure.path, &failure.reason, &serde_json::Value::Null)
+        crate::coverage::reason_code(&failure.path, &failure.reason, None)
     };
     let (r5, r6) = (
         accepted_manifest(R5).unwrap(),

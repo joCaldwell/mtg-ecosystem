@@ -101,7 +101,7 @@ fn reference_block(path: &str, resolved: Value) -> resolution::Resolution {
 fn reference_table_rows_name_the_role_and_block_they_reject() {
     let code = |r: Result<(), Failure>| {
         r.err()
-            .map(|f| crate::coverage::reason_code(&f.path, &f.reason, &Value::Null))
+            .map(|f| crate::coverage::reason_code(&f.path, &f.reason, None))
     };
     let pump = |what: Value| json!([{"kind":"static","effect":{"static":"modify","what":what,"modifiers":[]}}]);
     // CR 109.5: "you" is the block's own controller and no other role.
