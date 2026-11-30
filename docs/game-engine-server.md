@@ -112,9 +112,10 @@ durable Cancelled/Rejected command.
 
 One worker owns one private match directory, exclusive OS lock and SQLite writer
 (WAL, synchronous FULL, foreign keys, bounded size, generation fencing). After
-verified Ready, broker Resume reads use a separate read-only connection and fresh
-committed snapshot, fenced by generation/bootstrap, private-file identity and
-process liveness; fatal replies, stop and recovery revoke them until a new Ready.
+verified Ready, the broker serves Resume outside worker IPC through a read-only
+connection and fresh committed snapshot, fenced by generation/bootstrap,
+private-file identity and process liveness. Fatal replies, stop and recovery
+revoke access until a new Ready.
 Directories are 0700 and private files 0600; private parents must pre-exist
 durably and creation syncs the parent. The trust model is the owning OS user,
 excluding concurrent same-UID filesystem tampering.

@@ -385,6 +385,35 @@ def runtime_specialist_replacement_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def worker_resume_ipc_sites(crates):
+    """Count private Resume command/reply declarations and production uses."""
+    server = crates.parent.parent / 'game-server'
+    sites = set()
+    for path in sorted((server / 'src').rglob('*.rs')):
+        name = 'game-server/' + path.relative_to(server).as_posix()
+        code, _, _ = rust_source(path.read_text())
+        for tests in reversed(list(re.finditer(r'#\[cfg\(test\)\]\s*mod\s+\w+\s*\{', code))):
+            opening = tests.end() - 1
+            end = opening + len(body(code, opening)) + 2
+            code = code[:tests.start()] + re.sub(r'[^\n]', ' ', code[tests.start():end]) + code[end:]
+
+        def record(offset):
+            sites.add(f'{name}:{code.count(chr(10), 0, offset) + 1}')
+
+        for match in re.finditer(r'\b(?:WorkerCommand|WorkerReply)\s*::\s*Resume\b', code):
+            record(match.start())
+        for definition in re.finditer(r'\benum\s+(?:WorkerCommand|WorkerReply)\s*\{', code):
+            opening = definition.end() - 1
+            for member, _, offset in variants(body(code, opening)):
+                if member == 'Resume':
+                    record(opening + 1 + offset)
+        for impl in re.finditer(r'\bimpl\s+(?:WorkerCommand|WorkerReply)\s*\{', code):
+            opening = impl.end() - 1
+            for match in re.finditer(r'\bSelf\s*::\s*Resume\b', body(code, opening)):
+                record(opening + 1 + match.start())
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_wording_duplication(sources):
     root = 'compiler/src/compose/'
     patterns = {
@@ -1502,6 +1531,7 @@ def guardrails(crates):
         'library_continuation_block_copies': library_continuation_block_copies(sources),
         'runtime_private_library_continuation_sites': runtime_private_library_continuation_sites(sources),
         'runtime_specialist_replacement_sites': runtime_specialist_replacement_sites(sources),
+        'worker_resume_ipc_sites': worker_resume_ipc_sites(crates),
         'compiler_wording_duplication': compiler_wording_duplication(sources),
         'compiler_step_table_sites': compiler_step_table_sites(sources),
         'compiler_trigger_dispatch_sites': compiler_trigger_dispatch_sites(sources, literals),
