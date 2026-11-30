@@ -93,6 +93,7 @@ code	C21	cost|energy|alternative|x_symbol|x_unannounced|binding_x|x_is_not_annou
 code	C19	player_filtered|each_player|player_that_player|event_group|refined_group|enchanted_player|vote|^static:player|player_relation|players|owner_their|relation_owner
 code	C20	simultaneous|compound
 code	C01	pronoun|that_player|ref_related|related_|amount_that_much|other_context|another|antecedent|after_move|moved_object|source_moved|replacement_event_object|unbound|relation_|that_much
+code	C01	ref_moved|ref_ambiguous|ref_evaluated|ref_unrepresented
 code	C03	operand:target:ref_|operand:object|cant_recipient|operand:destination|mover|object_or_owner|operand:result|recipient|verb:damage:source|damage\.source
 code	C17	target|divided|declare-target|selection
 code	C18	filter|relation|name|controlled_by|properties|qualified|qualifier|status
