@@ -1053,6 +1053,12 @@ fn printed_text_and_ast_must_agree_on_choices_words_and_numbers() {
         "Create a Food token.",
         "Create 4 Food tokens."
     )));
+    // The reflexive payment must match the cost in its own printed sentence.
+    assert!(rejected(&reworded(
+        SPARKTONGUE_DRAGON,
+        "you may pay {2}{R}.",
+        "you may pay {3}{R}."
+    )));
     // An evergreen keyword in the printed keyword list but not the AST, and
     // an ability word the block does not print.
     assert!(rejected(&changed(PIE, |row| {
@@ -1066,12 +1072,6 @@ fn printed_text_and_ast_must_agree_on_choices_words_and_numbers() {
 #[test]
 fn changed_sources_reject_instead_of_dropping_or_guessing() {
     let rejected = |raw: &str| !matches!(compile(R5, raw), CompileResult::Lowered { .. });
-    // The reflexive payment must match the cost in its own printed sentence.
-    assert!(rejected(&reworded(
-        SPARKTONGUE_DRAGON,
-        "you may pay {2}{R}.",
-        "you may pay {3}{R}."
-    )));
     // An unconsumed step field.
     assert!(rejected(&changed(STRIP, |row| {
         row["faces"][0]["result"]["abilities"][1]["effects"][0]["steps"][0]["unless"] = json!(true);
