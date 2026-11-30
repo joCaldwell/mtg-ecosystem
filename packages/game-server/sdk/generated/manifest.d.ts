@@ -2440,10 +2440,6 @@ export interface Definition {
   back_face?: Definition | null;
   capabilities: Capability[];
   characteristics: Characteristics;
-  /**
-   * True only when `composition` admitted every ability of this definition.
-   */
-  composed?: boolean;
   convoke?: boolean;
   delve?: boolean;
   /**

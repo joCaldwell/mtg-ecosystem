@@ -33,7 +33,7 @@ const KEYWORD_SOURCES: &[&str] = &[
 ];
 
 pub(super) fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+    let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("frozen evasion witness must lower: {result:?}");
     };
@@ -42,7 +42,7 @@ pub(super) fn lowered(raw: &str) -> Definition {
 }
 
 pub(super) fn rejected(raw: &str) -> String {
-    match mtg_witness::compile(mtg_witness::R5_MANIFEST, raw) {
+    match mtg_witness::compile_pinned(raw) {
         mtg_compiler::CompileResult::Unsupported { reason, .. } => reason,
         other => panic!("expected an explicit rejection: {other:?}"),
     }

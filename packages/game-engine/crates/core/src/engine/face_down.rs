@@ -63,7 +63,6 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
         source_json: String::new(),
         abilities_json: String::new(),
     },
-    composed: false,
 });
 
 /// The copiable values of every face-down object this engine creates.

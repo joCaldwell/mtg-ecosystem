@@ -62,6 +62,13 @@ test('retained archive hashes agree with JavaScript and source parser', () => {
     assert.equal(header.corpus.sha256, archive.corpus_sha256);
   }
   assert.ok(provenance.records.length > 0);
+  // A card's witness from a later registered cut supersedes its earlier ones:
+  // those stay byte-verified frozen evidence, and only the newest must agree
+  // with the current parser (a grammar cut may change a witness's reading).
+  const cutOrder = (witness: any) => archives.findIndex((a: any) => a.manifest_file === witness.archive);
+  const card = (witness: any) => witness.file.split('/').at(-1);
+  const newest = new Map<string, number>();
+  for (const witness of provenance.records) newest.set(card(witness), Math.max(newest.get(card(witness)) ?? -1, cutOrder(witness)));
   for (const witness of provenance.records) {
     const archive = archives.find((a: any) => a.manifest_file === witness.archive);
     assert.ok(archive && !archive.pending, witness.file);
@@ -90,7 +97,7 @@ test('retained archive hashes agree with JavaScript and source parser', () => {
       assert.equal(sha(JSON.stringify(record.faces.map((face: any) => face.result.abilities))), record.astSha256);
     }
     // Extraction also preserves unparsed records for rejection witnesses.
-    if (record.status !== 'parsed') continue;
+    if (record.status !== 'parsed' || cutOrder(witness) < newest.get(card(witness))!) continue;
     const faces = record.source.card_faces ?? [record.source];
     assert.equal(record.faces.length, faces.length, record.source.name);
     for (const [index, face] of faces.entries()) {

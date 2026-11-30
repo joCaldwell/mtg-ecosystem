@@ -156,19 +156,31 @@ export interface StaticSubjectListGrammar {
 export function parseStaticSubjectList(c: Cursor, g: StaticSubjectListGrammar): StaticEffect | null {
   return c.attempt((c): StaticEffect | null => {
     const subjects: (ObjectRef | PlayerRef)[] = [];
+    // "A and B", or the serial "A, B, and C".
+    let commas = false;
+    let last = false;
     for (;;) {
       const start = c.peek();
       const subject = c.attempt(c => {
         const player = g.parsePlayerRef(c);
-        return player && c.isWord("and", "each", "have") ? player : null;
+        const next = c.peek();
+        return player && (c.isWord("and", "each", "have") || (next?.kind === "punct" && next.value === ",")) ? player : null;
       }) ?? g.parseStaticSubject(c);
       if (!subject || ("ref" in subject && subject.ref === "target")) return null;
       const previous = subjects.at(-1);
       if (previous && splitsSharedScope(previous, subject, start))
         return c.fail("represented shared qualifier of coordinated subjects");
       subjects.push(subject);
+      if (last) break;
+      if (c.punct(",")) {
+        commas = true;
+        last = c.word("and") !== null;
+        continue;
+      }
       if (c.word("and") === null) break;
+      if (commas) return null;
     }
+    if (commas && !last) return null;
     const printed = subjects.filter((subject): subject is ObjectRef => "ref" in subject);
     if (subjects.length < 2 || !printed.length) return null;
     const objects = unionSubjects(c, printed);

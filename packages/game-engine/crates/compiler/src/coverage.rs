@@ -690,6 +690,14 @@ mod tests {
         .unwrap();
         assert!(matches!(
             coverage(&archive, &out),
+            Err(CoverageError::UnknownArchive { reason }) if reason.contains("is superseded by")
+        ));
+        fs::write(&archive, include_str!(
+            "../../../tests/fixtures/archive-manifest-r7-candidate-33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453.json"
+        ))
+        .unwrap();
+        assert!(matches!(
+            coverage(&archive, &out),
             Err(CoverageError::ArchiveHashMismatch)
         ));
         assert!(!out.exists());

@@ -607,15 +607,17 @@ The strict input manifest
 ([R5](../packages/game-engine/tests/fixtures/compile-inputs-phase1-r5.json),
 [R6](../packages/game-engine/tests/fixtures/compile-inputs-phase1-r6.json),
 [grammar batch 2](../packages/game-engine/tests/fixtures/compile-inputs-grammar-batch2.json),
-[R7](../packages/game-engine/tests/fixtures/compile-inputs-phase1-r7.json))
+[R7](../packages/game-engine/tests/fixtures/compile-inputs-phase1-r7.json),
+[R7 grammar batch 1](../packages/game-engine/tests/fixtures/compile-inputs-grammar-batch-r7-1.json))
 pins Oracle and paper-evidence bytes, canonical records, scope, rules, reader,
 archive length/full-file/header hashes and IR/bulk versions. Every pin is mandatory
 except `compiler.buildId`, which must equal the binary when present. Later cuts
 of a format require `r6.legacyRows: "changed"` as a logical input to select listed-change generation;
 the first R6 and first R7 cut reject that field. Unknown keys reject as unpinned inputs.
 Source paths resolve relative to the manifest and must
-be regular files or hard links. The R5 (input schema 1), R6 and grammar batch 2
-manifests stay as frozen pins and reject: whole-archive intake reads only the current cut.
+be regular files or hard links. The R5 (input schema 1), R6, grammar batch 2 and
+first R7 manifests stay as frozen pins and reject: whole-archive intake reads only
+the newest registered header of the current cut.
 Input schema 2 requires a promoted current-cut archive, its exact registered header
 file, the printed schema, vocabulary, generator and record digests, and the
 pre-scope name catalog digest and count; the R7 header binds its R6 baseline

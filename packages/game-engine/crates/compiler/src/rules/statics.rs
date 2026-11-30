@@ -406,14 +406,6 @@ pub(crate) fn lower_static(
                 )
             }
         }
-        S::MustAttack(x) => rule(
-            Battlefield,
-            StaticRule::Combat {
-                affects: scope(&x.what, false)?,
-                requirement: CombatRequirement::AttackEachCombat,
-            },
-            None,
-        ),
         S::CombatRule(x) => combat_rule(&x.what, &x.rule)?,
         S::AdditionalLandPlays(x) => {
             let allowance = match &*x.allowance.additional {

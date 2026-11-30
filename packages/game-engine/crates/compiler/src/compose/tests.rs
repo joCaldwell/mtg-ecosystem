@@ -823,7 +823,6 @@ fn composed(raw: &str) -> Definition {
     let CompileResult::Lowered { definition } = compile(R5, raw) else {
         panic!("composed frozen source must lower: {:?}", compile(R5, raw));
     };
-    assert!(definition.composed);
     assert!(
         definition
             .capabilities
@@ -849,7 +848,7 @@ fn frozen_witnesses_lower_block_by_block_and_round_trip_executable_ir() {
     for raw in WITNESSES {
         let definition = composed(raw);
         definition.validate().unwrap();
-        // Executable IR v1 round trip: the marker and capability survive, and
+        // Executable IR v1 round trip: the marker capability survives, and
         // the strict reader accepts exactly what the compiler emitted.
         let catalog = Catalog {
             schema_version: CURRENT_IR_VERSION,
@@ -858,7 +857,6 @@ fn frozen_witnesses_lower_block_by_block_and_round_trip_executable_ir() {
             definitions: vec![definition.clone()],
         };
         let json = serde_json::to_string(&catalog).unwrap();
-        assert!(json.contains("\"composed\":true"));
         assert_eq!(Catalog::read(&json).unwrap().definitions, [definition]);
     }
 }
@@ -1192,7 +1190,6 @@ fn timing_table_lowers_printed_sorcery_speed() {
     let CompileResult::Lowered { definition } = compile(R5, &sorcery) else {
         panic!("timing row must lower")
     };
-    assert!(definition.composed);
     assert_eq!(
         definition.activated[0].program.timing,
         SpellTiming::MainPhase
