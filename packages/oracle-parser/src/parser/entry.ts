@@ -97,6 +97,11 @@ export function parseBattlefieldEntryDetails(c: Cursor, died?: ObjectRef): Entry
         details.tapped = true;
       } else if (c.word("under") !== null) {
         if (details.controller) return null;
+        // "under the control of that card's owner": each card's own owner (CR 108.3).
+        if (c.attempt(c => c.words("the", "control", "of", "that") && c.possessive("card") !== null && c.word("owner") !== null ? true : null)) {
+          details.controller = "owner";
+          continue;
+        }
         if (c.word("your") !== null) details.controller = "you";
         else if (c.word("its", "their") !== null && c.possessive("owner", "owners") !== null) details.controller = "owner";
         else return null;

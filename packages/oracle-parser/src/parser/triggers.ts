@@ -128,6 +128,9 @@ function parsePhaseTrigger(c: Cursor): Trigger | null {
       whose = "each-player";
     else if (c.attempt((c) => (c.word("each") !== null && c.possessive("opponent") !== null ? true : null)))
       whose = "each-opponent";
+    // "each other player's draw step": every turn but yours (CR 102.1).
+    else if (c.attempt((c) => (c.words("each", "other") && c.possessive("player") !== null ? true : null)))
+      whose = { player: "filtered", base: { player: "each-player" }, filter: { other: true } };
     else if (c.attempt((c) => (c.word("that") !== null && c.possessive("player") !== null ? true : null)))
       whose = "that-player";
     else if (c.attempt((c) => (c.word("an") !== null && c.possessive("opponent") !== null ? true : null)))

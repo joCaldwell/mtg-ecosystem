@@ -1430,6 +1430,11 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
     if (costTapper) return head.relation ? null : costTapper;
     const parity = parseParityQualifier(c);
     if (parity) return head.parity ? null : parity;
+    // "permanents you own that your opponents control": a relative control
+    // clause after an ownership qualifier (CR 108.3, 110.2).
+    if (head.own === "you" && !head.control && !head.controlledBy
+      && (c.words("that", "your", "opponents", "control") || c.words("that", "an", "opponent", "controls")))
+      return { control: "opponent" };
     const predicate = c.attempt(c => {
       if (c.word("that's") === null && !c.words("that", "is") && !c.words("that", "are")) return null;
       if (c.word("both") !== null) {
@@ -1542,6 +1547,9 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
       });
       return some ?? c.attempt(parsePlayerRef) ?? parseObjectRef(c);
     });
+    // "that targets you or a creature you control": either target suffices.
+    const alternative = targets && "player" in targets ? c.attempt(c => c.word("or") !== null ? parseObjectRef(c) : null) : null;
+    if (targets && alternative) return { anyOf: [{ targets }, { targets: alternative }] };
     if (targets) return { targets };
     const cast = c.attempt(c => {
       const by = parsePlayerRef(c);
@@ -2782,6 +2790,8 @@ export function parseDuration(c: Cursor): Duration | null {
           ? { duration: "until-next-linked-exile", who: { player: "you" }, source } : null;
       }
       const what = parseObjectRef(c);
+      if ((what?.ref === "self" || what?.ref === "this") && c.words("leaves", "the", "battlefield"))
+        return { duration: "until-leaves-battlefield", what };
       if (!what || (what.ref !== "self" && what.ref !== "this") || !c.words("is", "cast", "from")) return null;
       const from = parseZoneRef(c);
       return from && { duration: "until-cast", what, from };
@@ -3094,6 +3104,13 @@ function parseAtomicCondition(c: Cursor): Condition | null {
         if (negate && connector === "and") return c.fail("negated status conjunction");
         return { condition: connector === "or" ? "any-of" : "all-of", conditions: parts };
       };
+      if (!time && c.words("being", "declared", "as", "an", "attacker"))
+        return wrap({ condition: "being-declared-attacker", what });
+      // "it was attacking or blocking alone": the trailing "alone" qualifies
+      // both statuses (CR 506.5), one of which held as it last existed.
+      if (status === "attacking" && time && c.words("or", "blocking", "alone"))
+        return wrap({ condition: "any-of", conditions: (["attacking-alone", "blocking-alone"] as const).map(status =>
+          ({ condition: "status" as const, what, status, time })) });
       if (status) {
         const chained = moreStatuses({ condition: "status", what, status, ...(time ? { time } : {}) });
         return chained && wrap(chained);

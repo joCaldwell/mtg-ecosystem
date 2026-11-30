@@ -2972,7 +2972,10 @@ export type Condition =
    * attacker attacking the player `defending` itself, not a planeswalker or
    * battle (CR 506.3, 508.1b), during `who`'s own most recent turn (CR 800.4i
    * uses "their last turn" this way). */
-  | { condition: "attacked-player"; who: PlayerRef; defending: PlayerRef; during: "own-last-turn" };
+  | { condition: "attacked-player"; who: PlayerRef; defending: PlayerRef; during: "own-last-turn" }
+  /** "if it isn't being declared as an attacker": `what` became tapped as
+   * part of the attack declaration in progress (CR 508.1f), not otherwise. */
+  | { condition: "being-declared-attacker"; what: ObjectRef };
 
 export type PlayerDesignation = "monarch" | "initiative" | "city's-blessing"
   /** CR 702.195b: kept for the rest of the game; any number of players. */
@@ -3027,7 +3030,10 @@ export type Duration =
   | { duration: "during-next-turn-of"; who: PlayerRef }
   /** Likewise limited to that player's next combat phase ("attacks during
    * its controller's next combat phase if able"), not the whole turn. */
-  | { duration: "during-next-combat-of"; who: PlayerRef };
+  | { duration: "during-next-combat-of"; who: PlayerRef }
+  /** "until ~ leaves the battlefield": ends when that object leaves the
+   * battlefield (CR 611.2b, 610.3), not at any turn boundary. */
+  | { duration: "until-leaves-battlefield"; what: ObjectRef };
 
 /** CR 502.3 and 611.2: an untap-step restriction is not a prohibition on
  * untapping at other times. Controller ownership is evaluated separately

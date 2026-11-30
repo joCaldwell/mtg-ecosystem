@@ -496,14 +496,19 @@ function parseHistoryOwner(c: Cursor, g: ConditionGrammar): PlayerRef | null {
 function parseHasKeyword(c: Cursor, g: ConditionGrammar): Condition | null {
   return c.attempt(c => {
     const offset = c.tokens.slice(c.pos).findIndex(token => token.kind === "word" && !token.possessive &&
-      ["has", "have", "doesn't", "don't"].includes(token.value));
+      ["has", "have", "doesn't", "don't", "had", "didn't"].includes(token.value));
     if (offset <= 0) return null;
     const subject = new Cursor(c.tokens.slice(c.pos, c.pos + offset));
     const what = g.parseObjectRef(subject);
     if (!what || !subject.done()) return null;
     c.pos += offset;
-    const negate = c.word("doesn't", "don't") !== null;
-    if (negate ? c.word("have") === null : c.word("has", "have") === null) return null;
+    // "if it didn't have decayed" in a leaves-the-battlefield trigger: the
+    // past tense asks about the object as it last existed (CR 603.10a), the
+    // same object that "it" already denotes there.
+    const past = c.isWord("had", "didn't");
+    if (past && what.ref !== "it") return null;
+    const negate = c.word("doesn't", "don't", "didn't") !== null;
+    if (negate ? c.word("have") === null : c.word("has", "have", "had") === null) return null;
     const keyword = parseKeywordName(c);
     if (!keyword) return null;
     return negated({ condition: "has-keyword", what, keyword }, negate);

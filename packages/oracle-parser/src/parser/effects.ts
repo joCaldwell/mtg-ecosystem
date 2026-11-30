@@ -1369,6 +1369,9 @@ function setDuration(effect: Effect, duration: Duration): boolean {
     effect.options = options;
     return true;
   }
+  // "phases out until ~ leaves the battlefield": it stays phased out, skipping
+  // its phasing in (CR 702.26b), until that object leaves (CR 611.2b).
+  if (effect.effect === "phase-out") return duration.duration === "until-leaves-battlefield";
   // One member per line: parallel edits to this list merge cleanly.
   const continuous = new Set([
     "pump",

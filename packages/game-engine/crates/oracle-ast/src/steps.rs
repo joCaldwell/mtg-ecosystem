@@ -1538,6 +1538,7 @@ rewrite! { ConditionDeclarationAttacked, |this, path, f| { at(path, "who", |path
 rewrite! { ConditionRestatedActionUnableAction, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionRestatedActionUnable, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "action", |path| this.action.rewrite(path, f))?; Ok(()) } }
 rewrite! { ConditionAttackedPlayer, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "defending", |path| this.defending.rewrite(path, f))?; Ok(()) } }
+rewrite! { ConditionBeingDeclaredAttacker, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { CostModification, |this, path, f| { at(path, "multiplier", |path| this.multiplier.rewrite(path, f))?; at(path, "bindings", |path| this.bindings.rewrite(path, f))?; at(path, "minimumTotalMana", |path| this.minimum_total_mana.rewrite(path, f))?; at(path, "maximumReduction", |path| this.maximum_reduction.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; Ok(()) } }
 rewrite! { ActivationRestrictionCondition, |this, path, f| { at(path, "condition", |path| this.condition.rewrite(path, f))?; Ok(()) } }
 rewrite! { ActivationRestrictionAllOf, |this, path, f| { at(path, "restrictions", |path| this.restrictions.rewrite(path, f))?; Ok(()) } }
@@ -1559,6 +1560,7 @@ rewrite! { DurationUntilCast, |this, path, f| { at(path, "what", |path| this.wha
 rewrite! { DurationUntilNextLinkedExile, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "source", |path| this.source.rewrite(path, f))?; Ok(()) } }
 rewrite! { DurationDuringNextTurnOf, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { DurationDuringNextCombatOf, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
+rewrite! { DurationUntilLeavesBattlefield, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectSkipTimeOccurrencesNext, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectSkipTimeDuring, |this, path, f| { at(path, "whose", |path| this.whose.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectSkipTime, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "occurrences", |path| this.occurrences.rewrite(path, f))?; at(path, "during", |path| this.during.rewrite(path, f))?; Ok(()) } }
@@ -1713,6 +1715,7 @@ rewrite! { EffectGrantPlayPermissionDurationUntilCast, |this, path, f| { at(path
 rewrite! { EffectGrantPlayPermissionDurationUntilNextLinkedExile, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "source", |path| this.source.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectGrantPlayPermissionDurationDuringNextTurnOf, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectGrantPlayPermissionDurationDuringNextCombatOf, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
+rewrite! { EffectGrantPlayPermissionDurationUntilLeavesBattlefield, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectGrantPlayPermission, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "permission", |path| this.permission.rewrite(path, f))?; Ok(()) } }
 rewrite! { LookPermission, |this, path, f| { at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectGrantLookPermission, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "permission", |path| this.permission.rewrite(path, f))?; Ok(()) } }
@@ -2124,12 +2127,12 @@ rewrite! { Trigger, |this, path, f| match this { Trigger::AnyOf(member) => membe
 rewrite! { PlayerQuantity, |this, path, f| match this { PlayerQuantity::ControlledCount(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ConditionPlayerComparisonThan, |this, path, f| match this { ConditionPlayerComparisonThan::PlayerRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ConditionGraveyardPositionAbove, |this, path, f| match this { ConditionGraveyardPositionAbove::Directly(member) => member.rewrite(path, f), ConditionGraveyardPositionAbove::Count(member) => member.rewrite(path, f), } }
-rewrite! { Condition, |this, path, f| match this { Condition::IsDefendingPlayer(member) => member.rewrite(path, f), Condition::PutActionHistory(member) => member.rewrite(path, f), Condition::CurrentPhase(member) => member.rewrite(path, f), Condition::DamagePrevented(member) => member.rewrite(path, f), Condition::DiceResult(member) => member.rewrite(path, f), Condition::SearchedZone(member) => member.rewrite(path, f), Condition::Attacked(member) => member.rewrite(path, f), Condition::WasAttacked(member) => member.rewrite(path, f), Condition::CombatActionHistory(member) => member.rewrite(path, f), Condition::WasCast(member) => member.rewrite(path, f), Condition::DamageHistory(member) => member.rewrite(path, f), Condition::ManaSpentToCast(member) => member.rewrite(path, f), Condition::HasKeyword(member) => member.rewrite(path, f), Condition::Paired(member) => member.rewrite(path, f), Condition::ZoneChangeHistory(member) => member.rewrite(path, f), Condition::EnteredFrom(member) => member.rewrite(path, f), Condition::Targets(member) => member.rewrite(path, f), Condition::CharacteristicRelation(member) => member.rewrite(path, f), Condition::Compare(member) => member.rewrite(path, f), Condition::StrictAttributeExtremum(member) => member.rewrite(path, f), Condition::PlayerCounters(member) => member.rewrite(path, f), Condition::Conditions(member) => member.rewrite(path, f), Condition::Not(member) => member.rewrite(path, f), Condition::Kicked(member) => member.rewrite(path, f), Condition::KeywordChoice(member) => member.rewrite(path, f), Condition::AlternativeCostPaid(member) => member.rewrite(path, f), Condition::Variant27(member) => member.rewrite(path, f), Condition::Variant28(member) => member.rewrite(path, f), Condition::FirstEvent(member) => member.rewrite(path, f), Condition::AbilityActivationCount(member) => member.rewrite(path, f), Condition::LifeChange(member) => member.rewrite(path, f), Condition::PlayerActionHistory(member) => member.rewrite(path, f), Condition::CastOrdinal(member) => member.rewrite(path, f), Condition::CastCount(member) => member.rewrite(path, f), Condition::Control(member) => member.rewrite(path, f), Condition::ControlCount(member) => member.rewrite(path, f), Condition::PlayerComparison(member) => member.rewrite(path, f), Condition::OpponentCount(member) => member.rewrite(path, f), Condition::ControlsSubset(member) => member.rewrite(path, f), Condition::ClashResult(member) => member.rewrite(path, f), Condition::Beheld(member) => member.rewrite(path, f), Condition::MaxSpeed(member) => member.rewrite(path, f), Condition::RingTempted(member) => member.rewrite(path, f), Condition::RingBearerChoice(member) => member.rewrite(path, f), Condition::NotCast(member) => member.rewrite(path, f), Condition::PrecedingAction(member) => member.rewrite(path, f), Condition::Pays(member) => member.rewrite(path, f), Condition::HasDamageDealt(member) => member.rewrite(path, f), Condition::Status(member) => member.rewrite(path, f), Condition::IsFilter(member) => member.rewrite(path, f), Condition::Count(member) => member.rewrite(path, f), Condition::MostCommonColor(member) => member.rewrite(path, f), Condition::LifeTotal(member) => member.rewrite(path, f), Condition::TurnOf(member) => member.rewrite(path, f), Condition::Designation(member) => member.rewrite(path, f), Condition::CompletedDungeon(member) => member.rewrite(path, f), Condition::FullParty(member) => member.rewrite(path, f), Condition::Remains(member) => member.rewrite(path, f), Condition::GraveyardPosition(member) => member.rewrite(path, f), Condition::CardsInHand(member) => member.rewrite(path, f), Condition::DeclarationAttacked(member) => member.rewrite(path, f), Condition::RestatedActionUnable(member) => member.rewrite(path, f), Condition::AttackedPlayer(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { Condition, |this, path, f| match this { Condition::IsDefendingPlayer(member) => member.rewrite(path, f), Condition::PutActionHistory(member) => member.rewrite(path, f), Condition::CurrentPhase(member) => member.rewrite(path, f), Condition::DamagePrevented(member) => member.rewrite(path, f), Condition::DiceResult(member) => member.rewrite(path, f), Condition::SearchedZone(member) => member.rewrite(path, f), Condition::Attacked(member) => member.rewrite(path, f), Condition::WasAttacked(member) => member.rewrite(path, f), Condition::CombatActionHistory(member) => member.rewrite(path, f), Condition::WasCast(member) => member.rewrite(path, f), Condition::DamageHistory(member) => member.rewrite(path, f), Condition::ManaSpentToCast(member) => member.rewrite(path, f), Condition::HasKeyword(member) => member.rewrite(path, f), Condition::Paired(member) => member.rewrite(path, f), Condition::ZoneChangeHistory(member) => member.rewrite(path, f), Condition::EnteredFrom(member) => member.rewrite(path, f), Condition::Targets(member) => member.rewrite(path, f), Condition::CharacteristicRelation(member) => member.rewrite(path, f), Condition::Compare(member) => member.rewrite(path, f), Condition::StrictAttributeExtremum(member) => member.rewrite(path, f), Condition::PlayerCounters(member) => member.rewrite(path, f), Condition::Conditions(member) => member.rewrite(path, f), Condition::Not(member) => member.rewrite(path, f), Condition::Kicked(member) => member.rewrite(path, f), Condition::KeywordChoice(member) => member.rewrite(path, f), Condition::AlternativeCostPaid(member) => member.rewrite(path, f), Condition::Variant27(member) => member.rewrite(path, f), Condition::Variant28(member) => member.rewrite(path, f), Condition::FirstEvent(member) => member.rewrite(path, f), Condition::AbilityActivationCount(member) => member.rewrite(path, f), Condition::LifeChange(member) => member.rewrite(path, f), Condition::PlayerActionHistory(member) => member.rewrite(path, f), Condition::CastOrdinal(member) => member.rewrite(path, f), Condition::CastCount(member) => member.rewrite(path, f), Condition::Control(member) => member.rewrite(path, f), Condition::ControlCount(member) => member.rewrite(path, f), Condition::PlayerComparison(member) => member.rewrite(path, f), Condition::OpponentCount(member) => member.rewrite(path, f), Condition::ControlsSubset(member) => member.rewrite(path, f), Condition::ClashResult(member) => member.rewrite(path, f), Condition::Beheld(member) => member.rewrite(path, f), Condition::MaxSpeed(member) => member.rewrite(path, f), Condition::RingTempted(member) => member.rewrite(path, f), Condition::RingBearerChoice(member) => member.rewrite(path, f), Condition::NotCast(member) => member.rewrite(path, f), Condition::PrecedingAction(member) => member.rewrite(path, f), Condition::Pays(member) => member.rewrite(path, f), Condition::HasDamageDealt(member) => member.rewrite(path, f), Condition::Status(member) => member.rewrite(path, f), Condition::IsFilter(member) => member.rewrite(path, f), Condition::Count(member) => member.rewrite(path, f), Condition::MostCommonColor(member) => member.rewrite(path, f), Condition::LifeTotal(member) => member.rewrite(path, f), Condition::TurnOf(member) => member.rewrite(path, f), Condition::Designation(member) => member.rewrite(path, f), Condition::CompletedDungeon(member) => member.rewrite(path, f), Condition::FullParty(member) => member.rewrite(path, f), Condition::Remains(member) => member.rewrite(path, f), Condition::GraveyardPosition(member) => member.rewrite(path, f), Condition::CardsInHand(member) => member.rewrite(path, f), Condition::DeclarationAttacked(member) => member.rewrite(path, f), Condition::RestatedActionUnable(member) => member.rewrite(path, f), Condition::AttackedPlayer(member) => member.rewrite(path, f), Condition::BeingDeclaredAttacker(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ActivationRestriction, |this, path, f| match this { ActivationRestriction::Condition(member) => member.rewrite(path, f), ActivationRestriction::AllOf(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { VariableConstraint, |this, path, f| match this { VariableConstraint::Maximum(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ProtectionScope, |this, path, f| match this { ProtectionScope::FreshChoice(member) => member.rewrite(path, f), ProtectionScope::ColorsOf(member) => member.rewrite(path, f), ProtectionScope::ColorsOutsideCommanderIdentity(member) => member.rewrite(path, f), ProtectionScope::Filter(member) => member.rewrite(path, f), ProtectionScope::Player(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { CompanionCondition, |this, path, f| match this { CompanionCondition::Each(member) => member.rewrite(path, f), CompanionCondition::Group(member) => member.rewrite(path, f), } }
-rewrite! { Duration, |this, path, f| match this { Duration::AsLongAs(member) => member.rewrite(path, f), Duration::UntilCast(member) => member.rewrite(path, f), Duration::UntilNextLinkedExile(member) => member.rewrite(path, f), Duration::DuringNextTurnOf(member) => member.rewrite(path, f), Duration::DuringNextCombatOf(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { Duration, |this, path, f| match this { Duration::AsLongAs(member) => member.rewrite(path, f), Duration::UntilCast(member) => member.rewrite(path, f), Duration::UntilNextLinkedExile(member) => member.rewrite(path, f), Duration::DuringNextTurnOf(member) => member.rewrite(path, f), Duration::DuringNextCombatOf(member) => member.rewrite(path, f), Duration::UntilLeavesBattlefield(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { EffectSkipTimeOccurrences, |this, path, f| match this { EffectSkipTimeOccurrences::Next(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { EffectAddPhasesSequenceItem, |this, path, f| match this { EffectAddPhasesSequenceItem::Variant0(member) => member.rewrite(path, f), EffectAddPhasesSequenceItem::OnlyStep(member) => member.rewrite(path, f), } }
 rewrite! { ProtectionAttachmentException, |this, path, f| match this { ProtectionAttachmentException::SourceAura(member) => member.rewrite(path, f), ProtectionAttachmentException::AlreadyAttached(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -2154,7 +2157,7 @@ rewrite! { CardPlayInstructionFrom, |this, path, f| match this { CardPlayInstruc
 rewrite! { CardPlayInstructionAlternativeCost, |this, path, f| match this { CardPlayInstructionAlternativeCost::Pay(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { CardPlayInstructionUseLimit, |this, path, f| match this { CardPlayInstructionUseLimit::Variant1(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { PermissionRider, |this, path, f| match this { PermissionRider::Entry(member) => member.rewrite(path, f), PermissionRider::CastOffSorceryTiming(member) => member.rewrite(path, f), PermissionRider::CostChange(member) => member.rewrite(path, f), PermissionRider::GainAbilities(member) => member.rewrite(path, f), PermissionRider::UseTrigger(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { EffectGrantPlayPermissionDuration, |this, path, f| match this { EffectGrantPlayPermissionDuration::AsLongAs(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilCast(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilNextLinkedExile(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::DuringNextTurnOf(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::DuringNextCombatOf(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { EffectGrantPlayPermissionDuration, |this, path, f| match this { EffectGrantPlayPermissionDuration::AsLongAs(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilCast(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilNextLinkedExile(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::DuringNextTurnOf(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::DuringNextCombatOf(member) => member.rewrite(path, f), EffectGrantPlayPermissionDuration::UntilLeavesBattlefield(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { LandPlayAllowanceAdditional, |this, path, f| match this { LandPlayAllowanceAdditional::Amount(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { VoteChoices, |this, path, f| match this { VoteChoices::Objects(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { DamageTarget, |this, path, f| match this { DamageTarget::Object(member) => member.rewrite(path, f), DamageTarget::Player(member) => member.rewrite(path, f), DamageTarget::Attacked(member) => member.rewrite(path, f), DamageTarget::Each(member) => member.rewrite(path, f), DamageTarget::Divided(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -6318,6 +6321,13 @@ impl Visit for ConditionAttackedPlayer {
     }
 }
 
+impl Visit for ConditionBeingDeclaredAttacker {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
 impl Visit for CostModification {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -6556,6 +6566,13 @@ impl Visit for DurationDuringNextCombatOf {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for DurationUntilLeavesBattlefield {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
     }
 }
 
@@ -8410,6 +8427,13 @@ impl Visit for EffectGrantPlayPermissionDurationDuringNextCombatOf {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectGrantPlayPermissionDurationUntilLeavesBattlefield {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "what", |path| self.what.visit(path, walk));
     }
 }
 
@@ -14240,6 +14264,7 @@ impl Visit for Condition {
             Self::DeclarationAttacked(_) => { at(path, "condition", |path| walk.scalar(path, "declaration-attacked")); }
             Self::RestatedActionUnable(_) => { at(path, "condition", |path| walk.scalar(path, "restated-action-unable")); }
             Self::AttackedPlayer(_) => { at(path, "condition", |path| walk.scalar(path, "attacked-player")); }
+            Self::BeingDeclaredAttacker(_) => { at(path, "condition", |path| walk.scalar(path, "being-declared-attacker")); }
             _ => {}
         }
         match self {
@@ -14310,6 +14335,7 @@ impl Visit for Condition {
             Self::DeclarationAttacked(member) => member.visit(path, walk),
             Self::RestatedActionUnable(member) => member.visit(path, walk),
             Self::AttackedPlayer(member) => member.visit(path, walk),
+            Self::BeingDeclaredAttacker(member) => member.visit(path, walk),
             _ => {}
         }
     }
@@ -14421,6 +14447,7 @@ impl Visit for Duration {
             Self::YourNextTurn(_) => { at(path, "duration", |path| walk.scalar(path, "your-next-turn")); }
             Self::DuringNextTurnOf(_) => { at(path, "duration", |path| walk.scalar(path, "during-next-turn-of")); }
             Self::DuringNextCombatOf(_) => { at(path, "duration", |path| walk.scalar(path, "during-next-combat-of")); }
+            Self::UntilLeavesBattlefield(_) => { at(path, "duration", |path| walk.scalar(path, "until-leaves-battlefield")); }
         }
         match self {
             Self::AsLongAs(member) => member.visit(path, walk),
@@ -14428,6 +14455,7 @@ impl Visit for Duration {
             Self::UntilNextLinkedExile(member) => member.visit(path, walk),
             Self::DuringNextTurnOf(member) => member.visit(path, walk),
             Self::DuringNextCombatOf(member) => member.visit(path, walk),
+            Self::UntilLeavesBattlefield(member) => member.visit(path, walk),
             _ => {}
         }
     }
@@ -14904,6 +14932,7 @@ impl Visit for EffectGrantPlayPermissionDuration {
             Self::YourNextTurn(_) => { at(path, "duration", |path| walk.scalar(path, "your-next-turn")); }
             Self::DuringNextTurnOf(_) => { at(path, "duration", |path| walk.scalar(path, "during-next-turn-of")); }
             Self::DuringNextCombatOf(_) => { at(path, "duration", |path| walk.scalar(path, "during-next-combat-of")); }
+            Self::UntilLeavesBattlefield(_) => { at(path, "duration", |path| walk.scalar(path, "until-leaves-battlefield")); }
         }
         match self {
             Self::AsLongAs(member) => member.visit(path, walk),
@@ -14911,6 +14940,7 @@ impl Visit for EffectGrantPlayPermissionDuration {
             Self::UntilNextLinkedExile(member) => member.visit(path, walk),
             Self::DuringNextTurnOf(member) => member.visit(path, walk),
             Self::DuringNextCombatOf(member) => member.visit(path, walk),
+            Self::UntilLeavesBattlefield(member) => member.visit(path, walk),
             _ => {}
         }
     }
