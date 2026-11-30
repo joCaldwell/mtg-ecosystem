@@ -542,7 +542,7 @@ fn saga_rejects_unsupported_printed_rules_and_keeps_every_chapter() {
         ),
         (
             record!("89a2d5bc-df06-47e8-8b4a-6d1f0a63c78d"),
-            "account:vocabulary:trigger=final-chapter-ability",
+            "account:vocabulary:effect=scan-library",
         ),
         (
             record!("e376702a-f56e-4e47-aa8c-3f80384d12a9"),

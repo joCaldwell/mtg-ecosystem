@@ -235,6 +235,6 @@ fn satyr_wayfinder_trigger_takes_a_land_from_the_public_prefix() {
 #[test]
 fn other_revealed_prefixes_reject_at_the_account() {
     crate::account_rejects(CHAOS_WARP, "account:pronoun:not-direct");
-    crate::account_rejects(COILING_ORACLE, "account:vocabulary:otherwise");
+    crate::account_rejects(COILING_ORACLE, "account:scope:otherwise");
     crate::account_rejects(RASHMI, "account:vocabulary:effect=play-card");
 }

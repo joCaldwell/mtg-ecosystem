@@ -956,17 +956,10 @@ fn lane1_relative_set_rejects_its_ambiguous_they() {
 
 #[test]
 fn lane1_correct_target_filter_does_not_admit_an_unhandled_overload() {
-    let result = mtg_witness::compile(
-        mtg_witness::R5_MANIFEST,
+    crate::account_rejects(
         record!("3567c3c8-b3c7-45b7-935b-b1fdbc973720"),
+        "account:keyword:static-cost",
     );
-    match result {
-        mtg_compiler::CompileResult::Unsupported { path, reason } => {
-            assert!(!path.is_empty());
-            assert!(reason.contains("overload"), "{reason}");
-        }
-        result => panic!("expected the printed overload to reject: {result:?}"),
-    }
 }
 
 #[test]

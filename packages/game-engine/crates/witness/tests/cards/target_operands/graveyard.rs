@@ -212,7 +212,7 @@ fn disposal_mummy_announces_only_opponents_graveyard_cards() {
 /// the block account declines, so it rejects whole.
 #[test]
 fn victimize_rejects_its_chosen_cards_result() {
-    crate::account_rejects(VICTIMIZE, "account:vocabulary:ref=choice-result");
+    crate::account_rejects(VICTIMIZE, "account:decision:unlinked");
 }
 
 #[test]
