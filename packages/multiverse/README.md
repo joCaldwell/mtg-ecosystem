@@ -1,5 +1,7 @@
 # Multiverse application
 
+Kind: Agent rules.
+
 The account-backed product combines Home, the deck library/editor and Play setup;
 [AGENTS](AGENTS.md) holds its constraints. Backend identity/data stay in
 deck-builder behind its public host/contracts exports.
@@ -49,5 +51,5 @@ Run product `check` (server/browser types and tests), `build:web`, then
 110,000 gzip bytes). Capability/identity changes also use the
 [backend gate](../deck-builder/AGENTS.md#focused-test-gate); shared display and
 session changes use their own package checks. [Browser regressions](../deck-builder/browser-checks/README.md)
-cover disposable cross-app behavior; [client evidence](../../docs/game-client.md#reproducibility-and-current-acceptance)
+cover disposable cross-app behavior; [client qualification](../../docs/game-client.md#qualification)
 binds source-qualified acceptance.

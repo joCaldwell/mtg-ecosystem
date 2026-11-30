@@ -1,12 +1,14 @@
 # Deck-builder operations
 
+Kind: Runbook.
+
 Run from `packages/deck-builder` unless marked repository root, using pinned Node
 through `scripts/engine-env.sh`. Connections use WAL, foreign keys and a five-second
 busy timeout. Launch commands delegate to the Multiverse process manager (data,
 dotenv and `.dev` PID/log paths preserved); the direct entrypoint is
 `node ../multiverse/src/server.ts`. The [spec](../../docs/deck-builder-spec.md) owns
 behavior, authorization, OAuth, rate limits and health/logging; this guide owns
-operator commands. Historical rollout receipts are at Git `33dcbe9df5c0cc7fef5f8d67f97adb85a3af4cdb`.
+operator commands.
 
 Standing rules: test refresh, migrations and restores only on disposable copies,
 never live data. Never copy only `deck-builder.db` from a running server (committed

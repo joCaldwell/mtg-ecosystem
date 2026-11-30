@@ -1,5 +1,7 @@
 # Moxfield export fixtures
 
+Kind: Contract.
+
 Real text exports of six public Commander decks, retrieved 2026-10-25 from each
 Moxfield deck page's Export dialog ("Copy Plain Text"; Najeela also "Copy for
 Moxfield") and saved byte for byte (LF, no trailing newline). They pin the format
