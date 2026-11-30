@@ -116,9 +116,10 @@ struct Schema5Evidence<'a> {
 
 /// The one archive cut whole-archive compile, bulk and coverage accept, and
 /// within it only the newest registered header. Older cuts and superseded
-/// headers are frozen: `catalog verify` checks their registered pins and
-/// single fixture rows still lower from them, but no whole-archive path
-/// reads them, so a removed AST variant never needs a reader for old rows.
+/// headers are frozen: `catalog verify` byte-checks their registered pins
+/// without decoding, and no whole-archive path reads them, so a removed AST
+/// variant never needs a reader for old rows. Their fixture rows lower only
+/// while their AST still decodes.
 pub(crate) const CURRENT_CUT: ArchiveCut = ArchiveCut::R7;
 
 /// Reject a registered archive of a frozen cut, or a superseded header of the
