@@ -418,11 +418,6 @@ fn unproved_result_and_player_shapes_are_located() {
             "account",
             "account:vocabulary:effect=double-counters",
         ),
-        (
-            frozen!("c4d36522-3ace-4bfb-bf2d-1a366f458698"),
-            "account",
-            "account:player:that-player:ambiguous",
-        ),
     ] {
         rejects(card, path, reason);
     }

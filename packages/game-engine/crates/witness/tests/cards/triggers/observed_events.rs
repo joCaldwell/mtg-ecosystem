@@ -555,12 +555,17 @@ fn observed_events_keeper_compares_only_the_opponent_whose_step_began() {
     }
 }
 
-/// Archaeomancer's Map: "if that player controls more lands than you" has
-/// an ambiguous "that player", which the block account declines.
+/// Archaeomancer's Map: "that player" in "if that player controls more
+/// lands than you" is the player whose land entered (CR 603.10a), so the
+/// card lowers.
 #[test]
-fn observed_events_map_rejects_its_ambiguous_that_player() {
+fn observed_events_map_reads_the_entering_lands_controller() {
     const MAP: &str = record!("ef833546-f755-4ac5-867a-3926984e68a0");
-    crate::account_rejects(MAP, "account:player:that-player:ambiguous");
+    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, MAP);
+    assert!(
+        !matches!(result, mtg_compiler::CompileResult::Unsupported { .. }),
+        "{result:?}"
+    );
 }
 
 #[test]

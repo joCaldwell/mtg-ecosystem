@@ -14,17 +14,19 @@ pub(super) fn proves_link(
     consumer: &str,
     result: &ResolvedRefStepResult,
 ) -> bool {
-    // The longest enclosing step is the member that owns the operand.
+    // The longest enclosing step is the member that owns the operand; a
+    // sentence's condition ("If it's a permanent card, put it ...") is
+    // read as its first step begins (CR 608.2c).
+    let owner = match consumer.split_once("/condition/") {
+        Some((sentence, _)) if !sentence.contains("/steps/") => format!("{sentence}/steps/0/"),
+        _ => consumer.to_owned(),
+    };
     let Some((own, (own_path, _))) = block
         .steps
         .iter()
         .map(step_entry)
         .enumerate()
-        .filter(|(_, (path, _))| {
-            consumer
-                .strip_prefix(path)
-                .is_some_and(|p| p.starts_with('/'))
-        })
+        .filter(|(_, (path, _))| owner.strip_prefix(path).is_some_and(|p| p.starts_with('/')))
         .max_by_key(|(_, (path, _))| path.len())
     else {
         return false;

@@ -6,6 +6,7 @@
 //! 701.25a-d, 800.4a, 903.9b:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 mod grouped_search;
+mod player_antecedents;
 mod pronoun_antecedents;
 mod revealed_prefix;
 

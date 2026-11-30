@@ -97,7 +97,10 @@ impl Peeled {
 
 /// Peel every control construct off a block's printed sentences.
 pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled, Failure> {
-    if shows_prefix(effects) || private_selection(effects) {
+    if shows_prefix(effects)
+        || private_selection(effects)
+        || crate::rules::reveal::top_card_pair(effects)
+    {
         direct_sentences(effects)?;
         return Ok(Peeled {
             sentences: effects.to_vec(),

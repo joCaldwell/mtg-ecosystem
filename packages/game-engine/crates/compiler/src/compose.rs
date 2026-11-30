@@ -226,12 +226,16 @@ fn core_sentence(
 
 /// Sentence conditions have no block table row; the shared step lowerer
 /// would reject them later, but reject here with a stable reason. X
-/// bindings ("where X is ...") lower in the shared step lowerer.
+/// bindings ("where X is ...") lower in the shared step lowerer, as does
+/// the conditional put of a card the previous sentence revealed
+/// ([`crate::rules::reveal::tests_revealed`]).
 fn plain_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
-    if effects
-        .iter()
-        .any(|s| s.condition.is_some() || s.condition_kind.is_some())
-    {
+    if effects.iter().enumerate().any(|(index, s)| {
+        (s.condition.is_some() || s.condition_kind.is_some())
+            && !index
+                .checked_sub(1)
+                .is_some_and(|previous| crate::rules::reveal::tests_revealed(&effects[previous], s))
+    }) {
         return Err(unsupported(
             "compose.effects",
             "conditional sentence outside the block tables",

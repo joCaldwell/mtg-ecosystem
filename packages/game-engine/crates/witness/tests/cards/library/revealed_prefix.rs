@@ -25,10 +25,6 @@ const GRISLY_SALVAGE: &str = record!("a89ebf63-63c9-42cd-98b4-ec852cd9b0a8");
 /// You may put a land card from among them into your hand. Put the rest
 /// into your graveyard."
 const SATYR_WAYFINDER: &str = record!("ead4c01a-e2ae-49c9-95d9-651d81005907");
-/// "Shuffle target permanent into its owner's library. ... reveals the top
-/// card of their library. If it's a permanent card, they put it onto the
-/// battlefield."
-const CHAOS_WARP: &str = record!("07a0cba9-8768-4fd9-a3d5-b0f83b4bf8e8");
 /// "Reveal the top card of your library. If it's a land card, put it onto
 /// the battlefield. Otherwise, put that card into your hand."
 const COILING_ORACLE: &str = record!("69fd4ddf-9ed8-4c56-bef3-9944daf05e4f");
@@ -229,12 +225,12 @@ fn satyr_wayfinder_trigger_takes_a_land_from_the_public_prefix() {
     assert_eq!(library(&g, 0), original[4..]);
 }
 
-/// A reveal after an owner shuffle and a single revealed card tested by a
-/// printed "otherwise" are outside the public prefix row; both cards reject
-/// whole at the block account.
+/// A single revealed card tested by a printed "otherwise" and a cast from
+/// the revealed cards are outside the public prefix row; both cards reject
+/// whole at the block account. Chaos Warp's reveal after an owner shuffle
+/// lowers; `player_antecedents` witnesses it.
 #[test]
 fn other_revealed_prefixes_reject_at_the_account() {
-    crate::account_rejects(CHAOS_WARP, "account:pronoun:not-direct");
     crate::account_rejects(COILING_ORACLE, "account:scope:otherwise");
     crate::account_rejects(RASHMI, "account:vocabulary:effect=play-card");
 }
