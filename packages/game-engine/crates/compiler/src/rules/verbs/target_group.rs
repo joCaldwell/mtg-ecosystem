@@ -78,6 +78,46 @@ fn group(field: &ast::ObjectRef) -> Option<Group> {
     })
 }
 
+/// CR 115.1d: a declared occurrence of a fixed number of objects.
+pub(super) fn counted(object: &ast::ObjectRef) -> bool {
+    group(object).is_some_and(|group| !group.up_to)
+}
+
+/// "The chosen cards": the contextual result of the block's declaration,
+/// with no description beyond "cards".
+fn chosen(object: &ast::ObjectRef) -> bool {
+    matches!(object, ast::ObjectRef::ChoiceResult(choice)
+        if choice.which == ast::ObjectFilterChosenColorWhich::Chosen
+            && super::card_result::bare_card_filter(&choice.filter))
+}
+
+/// One step of `sentence` acts on "the chosen cards".
+pub(super) fn names_chosen(sentence: &ast::Sentence) -> bool {
+    sentence
+        .steps
+        .iter()
+        .filter(|step| field(&mut (*step).clone()).is_some_and(|what| chosen(what)))
+        .count()
+        == 1
+}
+
+/// CR 601.2c, 608.2b: the step acting on "the chosen cards" acts on the
+/// declared occurrence, which it announces.
+pub(super) fn announce_chosen(
+    sentence: &ast::Sentence,
+    declared: &ast::ObjectRef,
+) -> ast::Sentence {
+    let mut sentence = sentence.clone();
+    for step in &mut sentence.steps {
+        if let Some(what) = field(step)
+            && chosen(what)
+        {
+            *what = declared.clone();
+        }
+    }
+    sentence
+}
+
 /// Rewrite the operand as the occurrence's `index`th single target.
 fn member(field: &mut ast::ObjectRef, group: &Group, index: u32) -> Result<(), Failure> {
     let ast::ObjectRef::Target(target) = field else {
@@ -257,19 +297,37 @@ fn placement(cx: &StepCx<'_>, members: &[Instruction]) -> Result<Instruction, Fa
 
 /// CR 603.6a, 603.10a, 608.2b: one checked effect over the entire
 /// occurrence acts simultaneously on its legal members.
+/// Cards in graveyards are put onto the battlefield as one event (CR
+/// 603.6a, 603.10a); their moves to hand or exile stay per-member leaves.
 fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
-    if !matches!(
+    let graveyard = matches!(
         cx.program.targets[0].domain,
-        TargetDomain::BattlefieldCreature
-            | TargetDomain::BattlefieldPermanent
-            | TargetDomain::ControlledBattlefieldPermanent
-    ) {
+        TargetDomain::GraveyardCard { .. }
+            | TargetDomain::OwnGraveyardCard
+            | TargetDomain::OwnGraveyardCreatureCard
+    );
+    if !graveyard
+        && !matches!(
+            cx.program.targets[0].domain,
+            TargetDomain::BattlefieldCreature
+                | TargetDomain::BattlefieldPermanent
+                | TargetDomain::ControlledBattlefieldPermanent
+        )
+    {
         return None;
     }
     let what = || SetExpr::Targets {
         slots: (0..leaves.len() as u32).collect(),
     };
     let effect = |leaf: &Instruction| match leaf.verb()? {
+        Verb::Move {
+            to: to @ Destination::Battlefield { .. },
+            ..
+        } if graveyard => Some(Verb::Move {
+            what: what(),
+            to: to.clone(),
+        }),
+        _ if graveyard => None,
         Verb::Tap { .. } => Some(Verb::Tap { what: what() }),
         Verb::Untap { .. } => Some(Verb::Untap { what: what() }),
         Verb::Destroy {
