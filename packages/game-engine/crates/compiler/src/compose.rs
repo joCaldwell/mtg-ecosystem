@@ -110,6 +110,7 @@ fn check_block_fields(fields: &[(&str, bool)]) -> Result<(), Failure> {
 enum TriggerBody<'a> {
     Effects(&'a [ast::Sentence]),
     Reflexive(ManaCost, &'a ast::Sentence),
+    ReflexiveExileAfterDeath(&'a ast::Sentence),
 }
 
 /// CR 113.10a, 605.1a: a quoted ability a static grants. The admitted form
@@ -425,6 +426,15 @@ fn trigger_event(
                 .instructions
                 .push(resolution_triggers::lower_reflexive(
                     payment,
+                    sentence,
+                    &condition,
+                    source_block(block)?,
+                )?);
+        }
+        TriggerBody::ReflexiveExileAfterDeath(sentence) => {
+            program
+                .instructions
+                .push(resolution_triggers::lower_exile_reflexive(
                     sentence,
                     &condition,
                     source_block(block)?,
@@ -819,6 +829,7 @@ fn compose_face(
                 }
             }
             printed::numbers_printed(line, &typed_blocks[block], &segments)?;
+            printed::amass_printed(line, &typed_blocks[block], &segments)?;
             let (activated, triggered) = (definition.activated.len(), definition.triggered.len());
             // A spell's printed blocks share one program; each announces its own
             // targets after the earlier blocks' (CR 601.2c).
@@ -1755,7 +1766,9 @@ fn compose_face(
                     .and_then(|p| p.instructions.last())
                     .and_then(|i| match i {
                         Instruction::Kernel {
-                            node: kir::Node::Reflexive { program, .. },
+                            node:
+                                kir::Node::Reflexive { program, .. }
+                                | kir::Node::ReflexiveExileAfterDeath { program },
                             source_block,
                         } if *source_block == label => Some(program.targets.as_slice()),
                         _ => None,

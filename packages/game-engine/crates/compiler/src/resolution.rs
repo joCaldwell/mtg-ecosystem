@@ -1417,6 +1417,20 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
         if word == Some(Word::It) && reflexive_source {
             return true;
         }
+        // CR 400.7j, 603.6c, 603.12: the source's death trigger may
+        // perform this optional move on its own graveyard successor.
+        if word == Some(Word::It)
+            && reflexive
+            && own_event
+            && self_event
+            && event.role == "dies"
+            && at.scope.is_none()
+            && at.path == "/effects/0/steps/0/what"
+            && matches!(first_step(at.ability, 0), Some(ast::Effect::Exile(step))
+                if step.optional.is_some())
+        {
+            return true;
+        }
     }
     if word.is_some_and(Word::pronoun)
         && !matches!(

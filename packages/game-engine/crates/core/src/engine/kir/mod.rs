@@ -482,6 +482,11 @@ impl RulesTxn {
             Amount::OtherCastsManaValue { caster } if caster.is_you() => {
                 self.other_casts_mana_value(self.entry(frame.stack_id)?)
             }
+            Amount::TurnCasts { player } if player.is_you() => triggers::TurnCastHistory::measure(
+                &self.state.rules.cast_history,
+                self.entry(frame.stack_id)?.controller,
+                mtg_contracts::kir::TurnFact::SpellsCast,
+            ),
             // CR 509.1g, 506.4, 702.23a-b: the creatures still blocking the
             // exact source now, read once; a blocker removed from combat or
             // phased out no longer blocks it (CR 702.26b).

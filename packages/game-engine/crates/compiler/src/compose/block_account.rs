@@ -51,8 +51,9 @@
 //! or an unread keyword printing (`keyword:<field>`); another pronoun, or a
 //! relation field's player word (`relation:<field>=<word>`); a
 //! nested ability other than a quoted grant, or a delayed or reflexive
-//! trigger whose instructions take its own targets, relations or bound
-//! values (CR 603.7, 603.12); a pronoun inside a delayed trigger whose event
+//! trigger whose instructions take unproved relations or bound values;
+//! only a reflexive body after fixed mana payment or the source's death-event
+//! exile may name its own targets (CR 603.7, 603.12). A pronoun inside a delayed trigger whose event
 //! has an object (CR 603.7c); more than one binding or an unannounced X; a
 //! keyword cost of a static keyword; a payer chosen at resolution ("unless
 //! any player pays"); intrinsic payment choices; an entry, alternative-cost
@@ -687,6 +688,29 @@ fn unadmitted(tree: &Tree<'_>) -> Proof<()> {
                 N::Ability(ability) if !admitted_ability(ability) => return Err(tag("kind")),
                 N::Effect(effect) => {
                     instruction_position(tree, path)?;
+                    match effect {
+                        ast::Effect::Variant53(status)
+                            if status.effect == ast::EffectVariant53Effect::BecomeMonarch =>
+                        {
+                            return Err(Decline(
+                                "vocabulary:effect=become-monarch:designation-and-source-independent-triggers".into(),
+                            ));
+                        }
+                        ast::Effect::ExileUntil(exile) => {
+                            let missing = match exile.until.as_ref() {
+                                ast::EffectExileUntilUntil::LeavesBattlefield(_) => {
+                                    "immediate-linked-return-on-departure"
+                                }
+                                ast::EffectExileUntilUntil::BecomesMonarch(_) => {
+                                    "immediate-linked-return-on-designation"
+                                }
+                            };
+                            return Err(Decline(format!(
+                                "vocabulary:effect=exile-until:{missing}"
+                            )));
+                        }
+                        _ => {}
+                    }
                     if !admitted_effect(effect) {
                         return Err(tag("effect"));
                     }
@@ -777,12 +801,14 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
             effect,
             E::AddMana(_)
                 | E::AdditionalLandPlays(_)
+                | E::Amass(_)
                 | E::Become(_)
                 | E::Cant(_)
                 | E::Color(_)
                 | E::CombatRule(_)
                 | E::Counter(_)
                 | E::CreateDelayedTrigger(_)
+                | E::CreateReflexiveTrigger(_)
                 | E::CreateToken(_)
                 | E::CreatureType(_)
                 | E::Damage(_)
@@ -879,6 +905,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::IsDealtDamage(_)
                 | T::Leaves(_)
                 | T::PhaseInTurn(_)
+                | T::PlayerAttacks(_)
                 | T::PutIntoGraveyard(_)
                 | T::Sacrifices(_)
                 | T::Variant37(_)
@@ -940,6 +967,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
         A::Attribute(_)
             | A::AttributeExtremum(_)
             | A::AttributeSum(_)
+            | A::CastCount(_)
             | A::Chosen(_)
             | A::Count(_)
             | A::CounterCount(_)
@@ -1095,7 +1123,7 @@ fn relation(field: &str, word: &str) -> Relation {
         ("control" | "owner", "that-player") => Relation::ThatPlayer,
         // Words of these fields that name no player of the block: this
         // turn, the next turn, any or every player's, a damage recipient.
-        ("during", "this-turn")
+        ("during", "this-turn" | "this-game")
         | ("owner", "all-opponents" | "all-players" | "any")
         | ("to", "any" | "any-target" | "each" | "object" | "player" | "your")
         | ("turn", "next")
@@ -1249,6 +1277,7 @@ enum Candidate {
     Related(PlayerRelation, ResolvedRef),
 }
 
+#[derive(Clone)]
 struct Walker<'a> {
     paths: &'a AbilityPaths<'a>,
     tree: &'a Tree<'a>,
@@ -1854,13 +1883,40 @@ impl<'a> Walker<'a> {
         if self.repeats_subject(path, field) {
             return Ok(());
         }
-        // CR 603.7, 603.12: a delayed or reflexive trigger is an ability
-        // of its own; the targets it chooses, its relations and bound
-        // values take its scope, which the account does not model. The
-        // enclosing ability's objects it names keep theirs.
-        if let Some(ast::Effect::CreateDelayedTrigger(_) | ast::Effect::CreateReflexiveTrigger(_)) =
-            effect
-        {
+        // CR 603.12: a reflexive body chooses targets on its own stack
+        // entry. Keep its slots and antecedents local to that ability.
+        if matches!(effect, Some(ast::Effect::CreateReflexiveTrigger(_))) {
+            if self.kind != "triggered" || path != "/effects/1/steps/0" {
+                return Err(no("scope:nested-ability"));
+            }
+            let mut body = self.clone();
+            body.slots.clear();
+            body.players.clear();
+            body.permanent_targets.clear();
+            body.named
+                .retain(|(named, _)| matches!(named, Named::EventObject { .. }));
+            let before = body.out.len();
+            body.object(index, you)?;
+            let inner = format!("{path}/effects/");
+            for mut entry in body.out.drain(before..) {
+                if entry_path(&entry).starts_with(&inner) {
+                    let RefEntry::Ref(row) = &entry else {
+                        return Err(no("scope:nested-ability"));
+                    };
+                    match row.r#ref.as_ref() {
+                        ResolvedRef::Controller(_) | ResolvedRef::EventObject(_) => {}
+                        ResolvedRef::Target(_) if self.paths.selection_id(&row.path).is_some() => {}
+                        _ => return Err(no("scope:nested-ability")),
+                    }
+                    *path_and_scope(&mut entry).1 = Some(path.to_owned());
+                }
+                self.out.push(entry);
+            }
+            return Ok(());
+        }
+        // CR 603.7: a delayed ability may name objects from the enclosing
+        // ability, with independent targets and bindings still unproved.
+        if matches!(effect, Some(ast::Effect::CreateDelayedTrigger(_))) {
             let (before, slots) = (self.out.len(), self.slots.len());
             if tree.filled(&format!("{path}/trigger/what")) {
                 self.delayed_events.push(format!("{path}/effects/"));

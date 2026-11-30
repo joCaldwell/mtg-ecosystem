@@ -497,6 +497,21 @@ fn pilot_amount_relative(
             crate::operands::fixed_product(factors)
         }
         ast::Amount::Devotion(devotion) => lower_devotion(devotion, cx.context),
+        ast::Amount::CastCount(count) => {
+            if count.during != ast::AmountCastCountDuring::ThisTurn
+                || count.from.is_some()
+                || count.not_from.is_some()
+                || !matches!(count.who.as_ref(), ast::AmountPlayerActionCountWho::PlayerRef(who)
+                    if matches!(who.as_ref(), ast::PlayerRef::You(_)))
+                || count.what.cls != Some(ast::ObjectFilterCls::Spell)
+                || present_fields(&count.what).as_slice() != ["cls"]
+            {
+                return Err(operand("amount", "cast_count:controller_spells_this_turn"));
+            }
+            Ok(Amount::TurnCasts {
+                player: PlayerExpr::you(cx.context),
+            })
+        }
         ast::Amount::CastManaValueSum(sum) => lower_other_casts_mana_value(sum, cx.context),
         ast::Amount::CounterCount(count) => {
             crate::operands::lower_counter_amount(count, |on| pilot_object(cx, on))
@@ -844,6 +859,69 @@ pub(crate) fn append_spell_effects(
                 }
                 program.instructions.extend(instructions);
                 at += consumed;
+                continue;
+            }
+            if let ast::Effect::Amass(amass) = s {
+                reads_only(s, &["subtype", "amount"])?;
+                let amount = fixed_positive_amount(&amass.amount)?
+                    .to_u32()
+                    .ok_or_else(|| step("amass", "fixed-count-range"))?;
+                let subtype = kir::CreatureType::from_name(&amass.subtype)
+                    .ok_or_else(|| step("amass", "creature-subtype"))?;
+                let player = PlayerExpr::you(context);
+                let armies = kir::SetExpr::Matching {
+                    zone: kir::ZoneExpr::Battlefield,
+                    filter: kir::Pred(vec![
+                        kir::Atom::Type {
+                            kind: CardKind::Creature,
+                        },
+                        kir::Atom::Subtype {
+                            subtype: "Army".into(),
+                        },
+                        kir::Atom::ControlledBy {
+                            player: player.clone(),
+                        },
+                    ]),
+                };
+                // CR 701.47a: creation, choice, counters and the additive
+                // type change occur during one resolution.
+                program.instructions.extend([
+                    Instruction::Kernel {
+                        source_block,
+                        node: kir::Node::If {
+                            condition: kir::Cond::Not {
+                                condition: Box::new(kir::Cond::Exists {
+                                    set: armies.clone(),
+                                }),
+                            },
+                            then: Box::new(kir::Node::Do(Verb::CreateTokens {
+                                controller: player,
+                                count: Amount::fixed(1),
+                                token: kir::TokenSpec::Creature {
+                                    spec: mtg_contracts::CreatureToken {
+                                        additional_types: vec![],
+                                        colors: vec![Color::B],
+                                        subtypes: vec![subtype.name().into(), "Army".into()],
+                                        all_creature_types: false,
+                                        power: 0.into(),
+                                        toughness: 0.into(),
+                                        keywords: vec![],
+                                    },
+                                },
+                                tapped: false,
+                            })),
+                            otherwise: None,
+                        },
+                    },
+                    Instruction::Kernel {
+                        source_block,
+                        node: kir::Node::ChooseSubjects {
+                            from: kir::ChoiceSubjects::Objects { set: armies },
+                            action: kir::SubjectChoiceAction::GrowAndAddType { amount, subtype },
+                        },
+                    },
+                ]);
+                at += 1;
                 continue;
             }
             if matches!(s, ast::Effect::LookAt(_)) {

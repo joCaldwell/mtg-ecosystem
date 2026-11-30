@@ -99,8 +99,16 @@ pub enum ChoiceSubjects {
 pub enum SubjectChoiceAction {
     ReturnToOwnerHand,
     CopyToken,
-    AddExistingCounters { amount: u32 },
+    AddExistingCounters {
+        amount: u32,
+    },
     AttachSource,
+    /// Put +1/+1 counters on a chosen creature, then add a creature type
+    /// it doesn't already have. The type change has no stated duration.
+    GrowAndAddType {
+        amount: u32,
+        subtype: CreatureType,
+    },
 }
 
 /// Control over verbs. A node is performed in written order (CR 608.2c).
@@ -186,6 +194,11 @@ pub enum Node {
         payment: ManaCost,
         program: Box<SpellProgram>,
     },
+    /// CR 400.7j, 603.12: optionally exile the exact graveyard successor
+    /// named by the source's death event, then trigger if it reached exile.
+    ReflexiveExileAfterDeath {
+        program: Box<SpellProgram>,
+    },
 }
 
 impl Node {
@@ -244,7 +257,7 @@ impl Node {
             | Self::RevealTop { .. }
             | Self::UnlessPays { .. }
             | Self::IfPays { .. } => true,
-            Self::Reflexive { .. } => true,
+            Self::Reflexive { .. } | Self::ReflexiveExileAfterDeath { .. } => true,
             Self::Do(_)
             | Self::Delayed { .. }
             | Self::ChooseSubjects { .. }

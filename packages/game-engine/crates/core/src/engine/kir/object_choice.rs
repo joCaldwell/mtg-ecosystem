@@ -188,6 +188,10 @@ impl RulesTxn {
                     cause,
                 )
             }
+            SubjectChoiceAction::GrowAndAddType { amount, .. } => {
+                self.validate_pending(&pending)?;
+                self.begin_creature_growth(frame, pending.object()?, amount, cause)
+            }
         }
     }
 }
