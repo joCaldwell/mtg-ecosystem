@@ -713,6 +713,37 @@ def compiler_r5_ingest_bridge_sites(sources, strings):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_duplicate_archive_reader_sites(sources):
+    """Count the old schema-5 re-decodes and overlapping integrity checks."""
+    patterns = {
+        'compiler/src/ingest/mod.rs': (
+            r'\bSchema5Record::read\s*\(|\binto_card_record\s*\('
+            r'|\bdecode\s*\(\s*(?:r\.source|face\.result)\.get\s*\('
+            r'|\bsha256\s*\(\s*r\.source\.get\s*\('
+        ),
+        'compiler/src/ingest/r6.rs': (
+            r'\binto_card_record\s*\(|\bdecode\s*\(\s*(?:r|row)\.source\.get\s*\('
+            r'|\bdecode\s*\(\s*source\.get\s*\('
+            r'|\bsha256\s*\(\s*(?:r\.)?source\.get\s*\('
+        ),
+        'compiler/src/ingest/printed/mod.rs': (
+            r'\bstruct\s+Legacy(?:Result|Line)\b|\bdecode\s*\(\s*result\.get\s*\('
+        ),
+        'compiler/src/bulk.rs': (
+            r'\bstruct\s+SourceBytes\b|\bsha256\s*\(\s*source_bytes\.source\.get\s*\('
+        ),
+    }
+    sites = []
+    for path, pattern in patterns.items():
+        code = sources.get(path, '')
+        test_module = re.search(r'#\[\s*cfg\(test\)\]', code)
+        if test_module:
+            code = code[:test_module.start()]
+        sites.extend(f'{path}:{code.count(chr(10), 0, match.start()) + 1}'
+                     for match in re.finditer(pattern, code))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_raw_reveal_prefix_sites(sources, strings):
     """Inventory raw-JSON lowering of public library-prefix reveals.
 
@@ -1229,6 +1260,7 @@ def guardrails(crates):
         'compiler_raw_static_carrier_sites': compiler_raw_static_carrier_sites(sources),
         'compiler_serialized_field_admission_sites': compiler_serialized_field_admission_sites(sources),
         'compiler_r5_ingest_bridge_sites': compiler_r5_ingest_bridge_sites(sources, literals),
+        'compiler_duplicate_archive_reader_sites': compiler_duplicate_archive_reader_sites(sources),
         'compiler_raw_reveal_prefix_sites': compiler_raw_reveal_prefix_sites(sources, literals),
         'compiler_raw_control_peel_sites': compiler_raw_control_peel_sites(sources, literals),
         'compiler_raw_restriction_sites': compiler_raw_restriction_sites(sources, literals),

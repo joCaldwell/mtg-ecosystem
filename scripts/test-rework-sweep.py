@@ -252,6 +252,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_static_carrier_sites',
                                             'compiler_serialized_field_admission_sites',
                                             'compiler_r5_ingest_bridge_sites',
+                                            'compiler_duplicate_archive_reader_sites',
                                             'compiler_raw_account_resolution_sites', 'compiler_raw_printed_clause_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
@@ -826,6 +827,27 @@ class SweepTests(unittest.TestCase):
             'count': 4,
             'sites': ['compiler/src/ingest/mod.rs:1', 'compiler/src/ingest/r6.rs:1',
                       'compiler/src/ingest/r6.rs:2', 'compiler/src/ingest/r6.rs:3'],
+        })
+
+    def test_duplicate_archive_readers_count_production_rechecks(self):
+        self.write_guardrail_sources(self.out)
+        root = self.out / 'compiler/src'
+        (root / 'ingest/printed').mkdir(parents=True, exist_ok=True)
+        (root / 'ingest/mod.rs').write_text(
+            'fn read() { Schema5Record::read(raw, cut)?.into_card_record(); }\n'
+            'fn source() { decode(r.source.get(), "source"); }\n')
+        (root / 'ingest/r6.rs').write_text(
+            'fn integrity() { sha256(source.get().as_bytes()); }\n'
+            '#[cfg(test)]\nmod tests { fn helper() { decode(row.source.get(), "source"); } }\n')
+        (root / 'ingest/printed/mod.rs').write_text(
+            'struct LegacyResult {}\n'
+            'fn verify() { decode(result.get(), "P2"); }\n')
+        (root / 'bulk.rs').write_text('struct SourceBytes {}\n')
+        self.assertEqual(guardrails(self.out)['compiler_duplicate_archive_reader_sites'], {
+            'count': 7,
+            'sites': ['compiler/src/bulk.rs:1'] + ['compiler/src/ingest/mod.rs:1'] * 2
+                     + ['compiler/src/ingest/mod.rs:2', 'compiler/src/ingest/printed/mod.rs:1',
+                        'compiler/src/ingest/printed/mod.rs:2', 'compiler/src/ingest/r6.rs:1'],
         })
 
     def test_json_lowering_guardrail_counts_reads_and_shapes_outside_tests(self):
