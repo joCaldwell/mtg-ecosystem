@@ -1589,6 +1589,7 @@ export type ManaProduction =
       amount: ExactQuantity;
       colors: Color[];
       mana: "choose";
+      source_chosen?: boolean;
     }
   | {
       mana: "choose_devotion";
@@ -1851,7 +1852,7 @@ export type Verb =
       verb: "discard";
     }
   | {
-      count: Amount;
+      count?: Amount | null;
       filter: Pred;
       /**
        * CR 608.2h: only the highest-power members of each chooser's

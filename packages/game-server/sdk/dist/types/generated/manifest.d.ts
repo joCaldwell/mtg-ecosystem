@@ -1034,7 +1034,7 @@ export type Verb =
       verb: "discard";
     }
   | {
-      count: Amount;
+      count?: Amount | null;
       filter: Pred;
       /**
        * CR 608.2h: only the highest-power members of each chooser's
@@ -1412,6 +1412,7 @@ export type ManaProduction =
       amount: ExactQuantity;
       colors: Color[];
       mana: "choose";
+      source_chosen?: boolean;
     }
   | {
       mana: "choose_devotion";
@@ -2347,6 +2348,7 @@ export type StaticEffect =
 export type EntryChoiceSpec =
   | {
       choose: "color";
+      excluding?: Color[];
     }
   | {
       choose: "creature_type";
@@ -2435,6 +2437,14 @@ export type StaticRule =
       defender: PlayerExpr;
       planeswalkers?: boolean;
       rule: "attack_restriction";
+    }
+  | {
+      affects: Scope;
+      defender: PlayerExpr;
+      mana: ManaCost;
+      multiplier?: Amount | null;
+      planeswalkers?: boolean;
+      rule: "attack_cost";
     }
   | {
       event: DamageEvent;
