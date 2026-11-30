@@ -312,7 +312,8 @@ The compiler's single-record entry and the whole-archive compile, bulk and
 coverage tools accept only the registered R7 cut. R5 and R6 are frozen: `catalog
 verify` and `extract` check their pins, witnesses lower their extracted rows,
 and the retained profiles use IR compiled from R5. Full archives stay outside
-Git; `accepted-archives.json` and `provenance.json` pin exact bytes, and exact
+Git in the [input store](game-engine-development.md#storage-and-cleanup).
+`accepted-archives.json` and `provenance.json` pin exact bytes, and exact
 registered headers choose the reader. The target state is one pinned source
 parsed by the current parser ([foundation plan](game-engine-rework.md#archive-cuts-and-certification)).
 
@@ -355,7 +356,8 @@ sh scripts/engine-env.sh npm run engine:dev -- test -p mtg-compiler --lib frozen
 `sh scripts/compile-oracle.sh --inputs FROZEN_MANIFEST --out NEW_DIR` is the
 whole-archive compile; `identity --inputs FROZEN_MANIFEST` verifies cached
 inputs. Only the manifest's pinned content (`tests/fixtures/compile-inputs-*.json`;
-the newest R7 manifest is current) affects output bytes; fresh generation fails
+the newest R7 manifest is current) affects output bytes. The wrapper materializes
+the required pins for registered fixture manifests. Fresh generation fails
 when the checkout's parser differs from the pin. Output is the bulk files
 byte-identical to `build-ir`, plus `outcomes.jsonl` and `compile-manifest.json`,
 published by one atomic no-replace rename.

@@ -184,7 +184,7 @@ unavailable catalog from no tokens; missing images stay absent.
 Real card art only (spec §11.4). `DeckArt`/`DeckThumbnail` consume stored facts
 without fetching and admit at most two partner crops with nonblank artists and
 HTTPS `cards.scryfall.io/art_crop/` URLs; backend `src/art.ts` admits and
-`domain/art.ts` repeats the check. No generated/stock/bundled art, constructed API
+`domain/art.ts` repeats the check. No generated, stock or bundled art, constructed API
 URLs or uncredited crops. Full inspection pictures keep printed artist/copyright.
 Decorative images have empty alt; reserve space and hide credits if the image fails.
 

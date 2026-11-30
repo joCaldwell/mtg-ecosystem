@@ -48,13 +48,12 @@ cannot be inferred) and read its manual before editing code.
 - Follow the [agent workflow](docs/game-engine-development.md#enter-a-task). Configure
   `git config --local commit.gpgsign false` for autonomous engine checkpoints;
   commit and push coherent checkpoints. Never force-push shared branches or merge incidentally.
-- Preserve unrelated changes and meaningful failures. Downloaded/generated
-  outputs (`generated/`, `.scryfall-cache/`, `target/`, `dist/`, backend
-  `data/`/`.dev/`) stay ignored. After a PR merges, only frozen card data, the
-  pinned archives still in use and the toolchains are protected; other
-  `generated/` receipts and finished worktrees are disposable once no running
-  process or open PR uses them ([storage policy](docs/game-engine-development.md#storage-and-cleanup)).
-  Backend `data/` holds user data and is never cleanup material.
+- Top-level `generated/` is a deletable cache. Producers rebuild from tracked
+  code and pinned inputs in `inputs.lock.json`; lock each new external download
+  used as a build input. Cite reproduction commands in docs, briefs and code.
+  Track handwritten scripts and curated data. Put local agent handoffs in
+  `~/.local/share/mtg-ecosystem/agent-state/`. Preserve unrelated work, unique
+  failures and backend user data ([storage policy](docs/game-engine-development.md#storage-and-cleanup)).
 
 [README](README.md) is the documentation map. Engine/server work starts at the
 [foundation plan](docs/game-engine-rework.md), then [architecture](docs/game-engine-architecture.md)

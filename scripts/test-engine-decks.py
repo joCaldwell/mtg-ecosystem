@@ -186,10 +186,11 @@ esac
         result = __import__('subprocess').run(
             ['bash', str(root / 'scripts/play-deck.sh'), '--decklist', str(self.dir / 'deck.json'), '--archive', str(self.dir / 'archive.jsonl')],
             cwd=root, capture_output=True, text=True,
-            env={**os.environ, 'PATH': f"{stubs}:{os.environ['PATH']}", 'CARGO_TARGET_DIR': str(self.dir / 'caller-target')})
+            env={**os.environ, 'PATH': f"{stubs}:{os.environ['PATH']}", 'CARGO_TARGET_DIR': str(self.dir / 'caller-target'),
+                 'MTG_ENGINE_EVIDENCE_DIR': str(self.dir / 'evidence')})
         self.assertNotEqual(0, result.returncode)
         calls = [line.split('|', 2) for line in trace.read_text().splitlines()]
-        run = next((root / 'generated').glob('deck-play.*'))
+        run = next((self.dir / 'evidence').glob('deck-play.*'))
         self.assertEqual(['lock', 'check', 'build'], [c[2].split()[-1] if 'engine-cache' in c[2] else 'build' for c in calls])
         self.assertTrue(all(c[0] == str(run / 'source/target/engine') for c in calls), calls)
         self.assertEqual('9', calls[1][1])
