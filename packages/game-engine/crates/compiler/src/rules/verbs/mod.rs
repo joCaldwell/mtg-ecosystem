@@ -473,6 +473,7 @@ fn pilot_amount_relative(
         ast::Amount::ThatMuch(_) if cx.player_binding.supplies_amount() => Ok(Amount::Var {
             of: Ref::EventAmount,
         }),
+        ast::Amount::ThatMuch(_) => card_result::counted(cx),
         ast::Amount::Plus(sum) => Ok(Amount::Sum {
             terms: vec![
                 pilot_amount_relative(cx, &sum.a, subject)?,
@@ -668,6 +669,10 @@ pub(crate) fn append_spell_effects(
     }
     let source_block = source_block(block)?;
     let mut sentences = effects.iter().peekable();
+    // CR 115.1d, 601.2c: a leading declaration of a counted group ("Choose
+    // two target creature cards in your graveyard") is announced by the one
+    // later instruction that acts on "the chosen cards".
+    let mut declared: Option<&ast::ObjectRef> = None;
     // CR 601.2c: a leading standalone declaration announces a target.
     // It contributes to the antecedent scope and emits no resolving instruction.
     if let Some(sentence) = sentences.peek()
@@ -686,7 +691,11 @@ pub(crate) fn append_spell_effects(
         let ast::AmountCounterCountOn::ObjectRef(object) = declaration.what.as_ref() else {
             return Err(reject());
         };
-        bind_permanent_target(program, slots, object)?;
+        if target_group::counted(object) {
+            declared = Some(object);
+        } else {
+            bind_permanent_target(program, slots, object)?;
+        }
         if program.optional_target {
             return Err(reject());
         }
@@ -695,13 +704,17 @@ pub(crate) fn append_spell_effects(
     }
     // CR 608.2d, 701.20e: an optional revealed selection from a private
     // look is the whole block.
-    if let Some(instruction) = look::optional(effects, context, source_block) {
+    if declared.is_none()
+        && let Some(instruction) = look::optional(effects, context, source_block)
+    {
         program.instructions.push(instruction?);
         return Ok(());
     }
     // CR 701.20a-b: a public reveal of the controller's library prefix and
     // the instructions that read it are the whole block.
-    if let Some(instruction) = reveal::block(effects, context, source_block) {
+    if declared.is_none()
+        && let Some(instruction) = reveal::block(effects, context, source_block)
+    {
         program.instructions.push(instruction?);
         return Ok(());
     }
@@ -750,6 +763,15 @@ pub(crate) fn append_spell_effects(
                     after_conditional: None,
                 };
                 &joined
+            }
+            _ => sentence,
+        };
+        let chosen;
+        let sentence = match declared {
+            Some(object) if target_group::names_chosen(sentence) => {
+                chosen = target_group::announce_chosen(sentence, object);
+                declared = None;
+                &chosen
             }
             _ => sentence,
         };
@@ -1018,6 +1040,8 @@ pub(crate) fn append_spell_effects(
         }
         prior = prior.join(pending);
     }
+    // A declaration no instruction announced (a measured prefix) leaves its
+    // slots unbound; the target proof then rejects the block (CR 601.2c).
     Ok(())
 }
 

@@ -251,8 +251,10 @@ fn paid_sentence(
         {
             PaymentStep::Pay(pay.clone())
         }
+        // CR 608.2c: "Sacrifice a creature. If you do": the sentence
+        // performs on whether the mandatory sacrifice was performed.
         ast::Effect::Sacrifice(sacrifice)
-            if sacrifice.optional.is_some()
+            if (sacrifice.optional.is_some() || !unless)
                 && step
                     .first_unread_field(&["who", "optional", "decidedBy", "what"])
                     .is_none() =>
@@ -555,10 +557,13 @@ impl Site<'_> {
                         node,
                     }
                 } else {
+                    // A player who can perform a mandatory sacrifice must.
+                    let required = matches!(step,
+                        PaymentStep::Sacrifice(sacrifice) if sacrifice.optional.is_none());
                     Node::IfPays {
                         payer,
                         payment,
-                        required: false,
+                        required,
                         node,
                     }
                 }

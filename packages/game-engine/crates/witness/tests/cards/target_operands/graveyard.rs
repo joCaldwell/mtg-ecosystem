@@ -5,7 +5,6 @@ use super::*;
 const TITAN: &str = record!("b2e950fb-cb7e-40a0-a311-5bbdd0477b29");
 const MUMMY: &str = record!("002a9cea-8cf7-48ba-83eb-e1c87a7024e5");
 const OOZE: &str = record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67");
-const VICTIMIZE: &str = record!("240e85d3-e495-4877-8609-4b4056c402f7");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const TEMPLE_GARDEN: &str = record!("f413a83d-a40d-434c-b20a-4c707c0527fa");
 const CREMATE: &str = record!("c6a2e410-b182-48d1-aeb2-bc8de27e9cd2");
@@ -209,13 +208,6 @@ fn disposal_mummy_announces_only_opponents_graveyard_cards() {
     answer_targets(&mut g, &d, &[target]);
     settle(&mut g);
     assert_eq!(zone(&g, 6), Zone::Exile);
-}
-
-/// Victimize's "if you do, return the chosen cards" reads a choice result
-/// the block account declines, so it rejects whole.
-#[test]
-fn victimize_rejects_its_chosen_cards_result() {
-    crate::account_rejects(VICTIMIZE, "account:decision:unlinked");
 }
 
 #[test]
