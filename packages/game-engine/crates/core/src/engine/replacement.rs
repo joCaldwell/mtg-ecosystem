@@ -28,7 +28,7 @@ use mtg_contracts::kir::{
 /// Choose one of the effects eligible for this member of the event (CR
 /// 614.5, 616.1e). The caller offers the applicable effects for the current
 /// state and invokes this again after applying the chosen effect (616.1f).
-fn next_replacement<C, K: PartialEq>(
+pub(super) fn next_replacement<C, K: PartialEq>(
     candidates: impl IntoIterator<Item = C>,
     applied: &[K],
     key: impl Fn(&C) -> K,

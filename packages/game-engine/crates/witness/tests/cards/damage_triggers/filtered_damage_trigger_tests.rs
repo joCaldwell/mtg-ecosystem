@@ -353,22 +353,15 @@ fn filtered_damage_two_member_commit_rolls_back_on_invalid_member_or_trigger_fau
         })
         .collect::<Vec<_>>();
     g.prepare_combat_damage(damage.clone()).unwrap();
-    let transaction = g.damage_transaction().unwrap();
-    g.validate_damage_transaction(transaction).unwrap();
-    let id = transaction.id;
-    let Frame::DamageEffects { transaction } = &mut g.state.rules.frame else {
+    let transaction = g.pending_damage().unwrap();
+    g.validate_damage_group(transaction).unwrap();
+    let Frame::SettleBatch { batch } = &mut g.state.rules.frame else {
         panic!("missing prepared combat damage");
     };
-    transaction.entries[1].controller = PlayerId(1);
+    batch.damage_mut().unwrap().entries[1].controller = PlayerId(1);
     let before = g.snapshot().unwrap();
     assert_eq!(
-        g.commit_batch(
-            BatchCause::Combat,
-            EventGroup::Occurrence {
-                proposed: ProposedEvent::CommitDamage { transaction: id },
-            },
-        )
-        .unwrap_err(),
+        g.commit_prepared_damage().unwrap_err(),
         "invalid assigned combat source"
     );
     assert_eq!(g.snapshot().unwrap(), before);
@@ -376,9 +369,8 @@ fn filtered_damage_two_member_commit_rolls_back_on_invalid_member_or_trigger_fau
     // Trigger collection runs after the damage writes and allocates one ID per hit.
     let mut g = Game::with_trace(fixture, TraceMode::Detailed);
     g.prepare_combat_damage(damage).unwrap();
-    let transaction = g.damage_transaction().unwrap();
-    g.validate_damage_transaction(transaction).unwrap();
-    let id = transaction.id;
+    let transaction = g.pending_damage().unwrap();
+    g.validate_damage_group(transaction).unwrap();
     g.state.rules.next_trigger_id = u64::MAX - 1;
     let mut expected_state_with_fault = g.state.clone();
     let trace = g.trace.clone();
@@ -387,13 +379,7 @@ fn filtered_damage_two_member_commit_rolls_back_on_invalid_member_or_trigger_fau
         additional: 1,
     };
     assert_eq!(
-        g.commit_batch(
-            BatchCause::Combat,
-            EventGroup::Occurrence {
-                proposed: ProposedEvent::CommitDamage { transaction: id },
-            },
-        )
-        .unwrap_err(),
+        g.commit_prepared_damage().unwrap_err(),
         "trigger ID resource limit"
     );
     assert_eq!(g.state.rules.typed_fault, Some(fault.clone()));

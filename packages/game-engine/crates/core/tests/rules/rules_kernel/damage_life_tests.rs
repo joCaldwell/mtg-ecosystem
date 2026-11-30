@@ -21,14 +21,9 @@ fn hit(g: &mut Game, source: u32, recipient: DamageRecipient) -> ProposedEvent {
     let source = Driver::object(g, source);
     let ability = (g.definition(source.card).unwrap().activated.len() - 1) as u32;
     Driver::prepare_damage_activation(g, source, ability, recipient);
-    ProposedEvent::CommitDamage {
-        transaction: g.damage_transaction().unwrap().id,
+    ProposedEvent::Damage {
+        group: Box::new(g.pending_damage().unwrap().clone()),
     }
-}
-
-fn commit_damage_group(g: &mut Game, group: EventGroup) -> Result<CommittedBatch, String> {
-    let cause = g.damage_transaction().unwrap().cause.clone();
-    g.commit_batch(cause, group)
 }
 
 fn leaf(proposed: ProposedEvent) -> EventGroup {
@@ -39,9 +34,9 @@ fn leaf(proposed: ProposedEvent) -> EventGroup {
 fn damage_event_captures_consumed_source_and_actual_creature_marks() {
     let mut g = game();
     let target = g.object_id(CardId(15)).unwrap();
-    let proposed = hit(&mut g, 0, DamageRecipient::Permanent { object: target });
-    let damage = g.damage_transaction().unwrap().entries[0].clone();
-    let receipt = commit_damage_group(&mut g, leaf(proposed)).unwrap();
+    hit(&mut g, 0, DamageRecipient::Permanent { object: target });
+    let damage = g.pending_damage().unwrap().entries[0].clone();
+    let receipt = g.commit_prepared_damage().unwrap();
     assert_eq!(
         receipt.before.damage_sources.as_slice(),
         std::slice::from_ref(&damage.source)
@@ -91,40 +86,41 @@ fn commander_noncombat_damage_and_life_changes_never_write_combat_history() {
     let mut g = game();
     let ledger = g.state.rules.commanders.clone();
     Driver::pass(&mut g);
-    let proposed = hit(
+    hit(
         &mut g,
         14,
         DamageRecipient::Player {
             player: PlayerId(0),
         },
     );
-    let receipt = commit_damage_group(
-        &mut g,
-        EventGroup::Ordered {
-            children: vec![
-                leaf(proposed),
-                leaf(ProposedEvent::LoseLife {
-                    player: PlayerId(0),
-                    amount: 4.into(),
-                }),
-                leaf(ProposedEvent::GainLife {
-                    player: PlayerId(0),
-                    amount: 4.into(),
-                }),
-            ],
-        },
-    )
-    .unwrap();
+    let receipt = g.commit_prepared_damage().unwrap();
     assert!(
-        matches!(receipt.result(&[0]), Some(EventFacts { damage: Some(DamageSettlement { results, commander_damage, .. }), .. })
+        matches!(receipt.result(&[]), Some(EventFacts { damage: Some(DamageSettlement { results, commander_damage, .. }), .. })
             if matches!(results.as_slice(), [DamageResult { previous, current, .. }]
                 if *previous == 40.into() && *current == 37.into()) && commander_damage.is_empty())
     );
+    let receipt = g
+        .commit_batch(
+            BatchCause::Fixture,
+            EventGroup::Ordered {
+                children: vec![
+                    leaf(ProposedEvent::LoseLife {
+                        player: PlayerId(0),
+                        amount: 4.into(),
+                    }),
+                    leaf(ProposedEvent::GainLife {
+                        player: PlayerId(0),
+                        amount: 4.into(),
+                    }),
+                ],
+            },
+        )
+        .unwrap();
     assert!(
-        matches!(receipt.result(&[1]),Some(EventFacts { life: Some(LifeChange { previous,current, .. }), .. }) if *previous==37.into() && *current==33.into())
+        matches!(receipt.result(&[0]),Some(EventFacts { life: Some(LifeChange { previous,current, .. }), .. }) if *previous==37.into() && *current==33.into())
     );
     assert!(
-        matches!(receipt.result(&[2]),Some(EventFacts { life: Some(LifeChange { previous,current, .. }), .. }) if *previous==33.into() && *current==37.into())
+        matches!(receipt.result(&[1]),Some(EventFacts { life: Some(LifeChange { previous,current, .. }), .. }) if *previous==33.into() && *current==37.into())
     );
     assert_eq!(g.state.rules.commanders, ledger);
 }
@@ -167,7 +163,7 @@ fn ordered_life_events_measure_zero_then_recover_before_state_based_actions() {
 }
 
 #[test]
-fn ordered_damage_and_life_compose_and_damage_rejects_simultaneous_groups() {
+fn retained_damage_rejects_composition_with_independent_simultaneous_leaves() {
     let mut initial = game();
     let creature = initial.object_id(CardId(15)).unwrap();
     let damage = hit(
@@ -180,14 +176,8 @@ fn ordered_damage_and_life_compose_and_damage_rejects_simultaneous_groups() {
         player: PlayerId(1),
         amount: 4.into(),
     };
-    let receipt = commit_damage_group(
-        &mut g,
-        EventGroup::Ordered {
-            children: vec![leaf(damage.clone()), leaf(gain_life.clone())],
-        },
-    )
-    .unwrap();
-    assert_eq!(receipt.occurrences.len(), 2);
+    g.commit_prepared_damage().unwrap();
+    g.commit(gain_life.clone(), BatchCause::Fixture).unwrap();
     assert_eq!(g.current(creature).unwrap().marked_damage, 1.into());
     assert_eq!(g.state.rules.players[1].life, 44.into());
 
@@ -231,7 +221,12 @@ fn ordered_damage_and_life_compose_and_damage_rejects_simultaneous_groups() {
     ] {
         let mut branch = pre_commit.fork();
         assert!(
-            commit_damage_group(&mut branch, EventGroup::Simultaneous { occurrences }).is_err()
+            branch
+                .commit_batch(
+                    BatchCause::Fixture,
+                    EventGroup::Simultaneous { occurrences }
+                )
+                .is_err()
         );
         assert_eq!(branch.state, pre_commit.state);
         assert_eq!(branch.trace, pre_commit.trace);
@@ -244,7 +239,7 @@ fn invalid_damage_life_quantities_recipients_and_source_metadata_are_atomic() {
     let recipient = DamageRecipient::Player {
         player: PlayerId(1),
     };
-    let proposed = hit(&mut g, 0, recipient);
+    hit(&mut g, 0, recipient);
     let bad_recipients = [
         DamageRecipient::Player {
             player: PlayerId(4),
@@ -275,12 +270,12 @@ fn invalid_damage_life_quantities_recipients_and_source_metadata_are_atomic() {
     for mutate in mutations {
         let mut branch = g.fork();
         mutate(prepared_member(&mut branch));
-        assert_damage_rejected(&mut branch, leaf(proposed.clone()));
+        assert_unchanged(&mut branch, |g| g.commit_prepared_damage());
     }
     for recipient in bad_recipients {
         let mut branch = g.fork();
         prepared_member(&mut branch).recipient = recipient;
-        assert_damage_rejected(&mut branch, leaf(proposed.clone()));
+        assert_unchanged(&mut branch, |g| g.commit_prepared_damage());
     }
 
     // Layered characteristics can legitimately change between preparation
@@ -324,10 +319,10 @@ fn invalid_damage_life_quantities_recipients_and_source_metadata_are_atomic() {
 }
 
 fn prepared_member(g: &mut Game) -> &mut PreparedDamage {
-    let Frame::DamageEffects { transaction } = &mut g.state.rules.frame else {
+    let Frame::SettleBatch { batch } = &mut g.state.rules.frame else {
         panic!("missing damage transaction")
     };
-    &mut transaction.entries[0]
+    &mut batch.damage_mut().unwrap().entries[0]
 }
 
 fn assert_unchanged(
@@ -343,12 +338,8 @@ fn assert_unchanged(
     assert!(Arc::ptr_eq(&token, &g.state_token));
 }
 
-fn assert_damage_rejected(g: &mut Game, group: EventGroup) {
-    assert_unchanged(g, |g| commit_damage_group(g, group));
-}
-
 #[test]
-fn ordered_event_failure_rolls_back_prior_life_move_source_and_trace_writes() {
+fn passed_source_uses_lki_and_unauthorized_damage_cannot_follow_an_ordered_write() {
     let mut initial = game();
     let source = initial.object_id(CardId(0)).unwrap();
     let damage = hit(
@@ -363,46 +354,29 @@ fn ordered_event_failure_rolls_back_prior_life_move_source_and_trace_writes() {
         destination: Zone::Hand { owner: PlayerId(0) },
     };
 
-    // A legitimate departure still leaves the activation's source bound by LKI.
     let mut g = initial.fork();
-    let receipt = commit_damage_group(
-        &mut g,
-        EventGroup::Ordered {
-            children: vec![leaf(movement.clone()), leaf(damage.clone())],
-        },
-    )
-    .unwrap();
+    g.commit(movement.clone(), BatchCause::Fixture).unwrap();
+    let receipt = g.commit_prepared_damage().unwrap();
     assert!(
-        matches!(receipt.result(&[1]), Some(EventFacts { damage: Some(DamageSettlement { hits: actual, .. }), .. })
+        matches!(receipt.result(&[]), Some(EventFacts { damage: Some(DamageSettlement { hits: actual, .. }), .. })
         if actual[0].source.object == source && actual[0].amount == 1.into())
     );
     assert_eq!(g.state.rules.players[1].life, 39.into());
 
-    let mut g = initial.fork();
-    prepared_member(&mut g).amount = 0.into();
-    assert_damage_rejected(
-        &mut g,
-        EventGroup::Ordered {
-            children: vec![
-                leaf(ProposedEvent::GainLife {
-                    player: PlayerId(0),
-                    amount: 4.into(),
-                }),
-                leaf(damage),
-            ],
+    for event in [
+        movement,
+        ProposedEvent::GainLife {
+            player: PlayerId(0),
+            amount: 4.into(),
         },
-    );
-
-    let wrong_transaction = DamageTransactionId(initial.damage_transaction().unwrap().id.0 + 1);
-    assert_damage_rejected(
-        &mut initial,
-        EventGroup::Ordered {
-            children: vec![
-                leaf(movement),
-                leaf(ProposedEvent::CommitDamage {
-                    transaction: wrong_transaction,
-                }),
-            ],
-        },
-    );
+    ] {
+        assert_unchanged(&mut initial, |g| {
+            g.commit_batch(
+                BatchCause::Fixture,
+                EventGroup::Ordered {
+                    children: vec![leaf(event), leaf(damage.clone())],
+                },
+            )
+        });
+    }
 }

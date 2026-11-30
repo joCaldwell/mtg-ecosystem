@@ -203,7 +203,7 @@ fn noncombat_game(mode: TraceMode) -> Game {
 fn prepare_hit(g: &mut Game, recipient: DamageRecipient) -> DamageTransactionId {
     let source = Driver::object(g, 0);
     Driver::prepare_damage_activation(g, source, 0, recipient);
-    g.damage_transaction().unwrap().id
+    g.pending_damage().unwrap().id
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn opponent_damage_private_noncombat_multiplicity_and_negative_recipients() {
     ] {
         let mut branch = g.fork();
         prepare_hit(&mut branch, recipient);
-        branch.damage_effect_step().unwrap();
+        branch.step().unwrap();
         assert!(branch.state.rules.pending_triggers.is_empty());
     }
     g.commit(
@@ -296,15 +296,15 @@ fn opponent_damage_private_noncombat_multiplicity_and_negative_recipients() {
             },
         );
         let mut invalid = g.fork();
-        let Frame::DamageEffects { transaction } = &mut invalid.state.rules.frame else {
+        let Frame::SettleBatch { batch } = &mut invalid.state.rules.frame else {
             panic!("missing transaction")
         };
-        transaction.entries[0].amount = 0.into();
+        batch.damage_mut().unwrap().entries[0].amount = 0.into();
         let before = invalid.state.clone();
-        assert!(invalid.damage_effect_step().is_err());
+        assert!(invalid.step().is_err());
         assert_eq!(invalid.state, before);
 
-        g.damage_effect_step().unwrap();
+        g.step().unwrap();
         assert_eq!(g.state.rules.pending_triggers.len(), 1);
         assert!(matches!(witness(&g), TriggerEventWitness::DamageDealt {
             kind: DamageKind::Noncombat, transaction, damage, ..
@@ -322,22 +322,14 @@ fn opponent_damage_private_noncombat_multiplicity_and_negative_recipients() {
 fn opponent_damage_private_collection_uses_observer_controller_and_frozen_restore_relation() {
     for player in [0, 2, 3] {
         let mut g = noncombat_game(TraceMode::Detailed);
-        let id = prepare_hit(
+        prepare_hit(
             &mut g,
             DamageRecipient::Player {
                 player: PlayerId(player),
             },
         );
-        let mut before = g.fork();
-        let cause = g.damage_transaction().unwrap().cause.clone();
-        let batch = g
-            .commit_batch(
-                cause,
-                EventGroup::Occurrence {
-                    proposed: ProposedEvent::CommitDamage { transaction: id },
-                },
-            )
-            .unwrap();
+        let before = g.fork();
+        let batch = g.commit_prepared_damage().unwrap();
         // Private collector-only control change. Keep the frozen transaction
         // and actual member in agreement while varying their invocation
         // controller independently of P0's assignment facts and P2's observer.
@@ -348,11 +340,11 @@ fn opponent_damage_private_collection_uses_observer_controller_and_frozen_restor
             .get_mut(&CardId(0))
             .unwrap()
             .controller = PlayerId(2);
-        let Frame::DamageEffects { transaction } = &mut before.state.rules.frame else {
-            panic!("missing transaction")
-        };
-        transaction.entries[0].controller = PlayerId(1);
         let mut occurrence = batch.occurrences[0].clone();
+        let ProposedEvent::Damage { group } = &mut occurrence.proposed else {
+            panic!("missing damage proposal");
+        };
+        group.entries[0].controller = PlayerId(1);
         let EventFacts {
             damage: Some(DamageSettlement { hits: actual, .. }),
             ..
@@ -411,24 +403,15 @@ fn opponent_damage_private_transaction_collection_checks_actual_member_proof() {
         amount: 2.into(),
     }])
     .unwrap();
-    let mut before = g.fork();
-    let id = g.damage_transaction().unwrap().id;
-    let batch = g
-        .commit_batch(
-            BatchCause::Fixture,
-            EventGroup::Occurrence {
-                proposed: ProposedEvent::CommitDamage { transaction: id },
-            },
-        )
-        .unwrap();
-    // Private collector boundary: change the frozen transaction kind only to
-    // prove noncombat collection uses the same actual-member checks. This is
-    // not a validated noncombat continuation or accepted-input replay witness.
-    if let Frame::DamageEffects { transaction } = &mut before.state.rules.frame {
-        transaction.kind = DamageKind::Noncombat;
-    } else {
-        panic!("missing transaction")
-    }
+    let before = g.fork();
+    let id = g.pending_damage().unwrap().id;
+    let mut batch = g.commit_prepared_damage().unwrap();
+    // Private collector boundary: vary the receipt's kind while keeping the
+    // same settled members so the test reaches the noncombat trigger.
+    let ProposedEvent::Damage { group } = &mut batch.occurrences[0].proposed else {
+        panic!("missing damage proposal");
+    };
+    group.kind = DamageKind::Noncombat;
     g.state.rules.pending_triggers.clear();
     g.collect_triggers(&batch.cause, &before, &batch.occurrences)
         .unwrap();

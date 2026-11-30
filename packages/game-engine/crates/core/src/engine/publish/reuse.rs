@@ -74,7 +74,6 @@ impl Frame {
                 | Frame::ManaAbility { activation: _ }
                 | Frame::Setup
                 | Frame::CounterPlacement { transaction: _ }
-                | Frame::DamageEffects { transaction: _ }
                 | Frame::TriggerOrder { placement: _ }
                 | Frame::TriggerTargets {
                     placement: _,

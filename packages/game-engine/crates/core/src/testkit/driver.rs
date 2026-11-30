@@ -118,7 +118,7 @@ impl Driver {
             Self::pass(game);
         }
         for _ in 0..64 {
-            if game.damage_transaction().is_ok() {
+            if game.pending_damage().is_ok() {
                 return;
             }
             assert_eq!(

@@ -451,7 +451,6 @@ impl RulesTxn {
             }
         }
         self.revalidate_trigger_departure()?;
-        self.revalidate_damage_departure()?;
         for stack_id in &lost_stack {
             self.record_event(Event::StackRemovedForDeparture {
                 stack_id: *stack_id,

@@ -42,7 +42,7 @@ impl RulesTxn {
         let decision = match &self.state.rules.frame {
             Frame::Kernel { task } => return self.kernel_request(task),
             Frame::Setup => return self.setup_request(),
-            Frame::DamageEffects { .. } => return self.damage_effect_request(),
+            Frame::SettleBatch { batch } => return self.settlement_decision(batch),
             Frame::TriggerOrder { .. } => return self.trigger_request(),
             Frame::ResolutionChoice { .. } => return self.actions_request(),
             Frame::Attackers
@@ -163,7 +163,6 @@ impl RulesTxn {
             } => self.commander_decision(*object, *destination, self.previous_commander_choices()),
             Frame::Damage
             | Frame::CleanupClear
-            | Frame::SettleBatch { .. }
             | Frame::Stabilize { .. }
             | Frame::Draw
             | Frame::TurnDraw { .. }
