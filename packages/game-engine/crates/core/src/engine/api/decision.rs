@@ -68,22 +68,57 @@ impl RulesTxn {
             | Frame::StackTargets { .. } => self.target_decision()?,
             Frame::ChooseModes { .. } => return self.mode_decision(),
             Frame::AdditionalCosts { .. } => {
-                let candidates: Vec<_> = self
-                    .optional_cost_declarations(self.top()?)?
-                    .into_iter()
+                let entry = self.top()?;
+                let declarations = self.optional_cost_declarations(entry)?;
+                let candidates: Vec<_> = declarations
+                    .iter()
                     .map(|c| Candidate::AdditionalCost {
                         id: c.identity.clone(),
                         mana: c.mana.clone(),
                     })
                     .collect();
                 let max = candidates.len() as u32;
-                self.pick(
-                    self.top()?.controller,
-                    Reason::AdditionalCosts,
-                    candidates,
-                    0,
-                    max,
-                )
+                if declarations.iter().any(|c| c.repeatable) {
+                    // CR 702.33c: allow any number of selections of the
+                    // repeatable cost. Other declarations stay single-use.
+                    let singles = declarations
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, c)| (!c.repeatable).then_some(i as u32))
+                        .collect::<Vec<_>>();
+                    let rules = if singles.is_empty() {
+                        vec![]
+                    } else {
+                        vec![JointRule::PickedAtMost {
+                            candidates: singles,
+                            count: 1,
+                        }]
+                    };
+                    self.decision(
+                        entry.controller,
+                        Reason::AdditionalCosts,
+                        candidates,
+                        Shape::Pick {
+                            slots: vec![Slot {
+                                role: SlotRole::Choice,
+                                subject: None,
+                                allowed: (0..max).collect(),
+                                min: 0,
+                                max: u32::MAX,
+                                repeat: true,
+                            }],
+                            rules,
+                        },
+                    )
+                } else {
+                    self.pick(
+                        entry.controller,
+                        Reason::AdditionalCosts,
+                        candidates,
+                        0,
+                        max,
+                    )
+                }
             }
             Frame::HybridCost { .. } => self.hybrid_decision()?,
             Frame::AnnounceX { .. } => self.decision(

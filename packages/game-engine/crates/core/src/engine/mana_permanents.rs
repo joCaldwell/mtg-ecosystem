@@ -528,6 +528,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         production: &ManaProduction,
+        source: Option<ObjectId>,
     ) -> Result<Vec<Color>, String> {
         Ok(match self.active_mana_production(player, production)? {
             ManaProduction::Fixed { symbols } => symbols.clone(),
@@ -543,6 +544,14 @@ impl RulesTxn {
                     vec![]
                 } else {
                     vec![*color]
+                }
+            }
+            ManaProduction::SourceCounters { color, counter } => {
+                let source = source.ok_or("source-counter mana requires its source")?;
+                if self.current(source)?.counter_count(counter) > Quantity::zero() {
+                    vec![*color]
+                } else {
+                    vec![]
                 }
             }
             ManaProduction::Bundles { options } => options.iter().flatten().copied().collect(),
@@ -645,13 +654,17 @@ impl RulesTxn {
                         colors_only,
                     } => reads.push((key, *controller, *colors_only)),
                     ManaProduction::ChooseDevotion {} => {
-                        for color in self.mana_colors(o.controller, &ability.production)? {
+                        for color in
+                            self.mana_colors(o.controller, &ability.production, Some(o.id))?
+                        {
                             if self.devotion(o.controller, &[color])? > Quantity::zero() {
                                 types.insert(color);
                             }
                         }
                     }
-                    production => types.extend(self.mana_colors(o.controller, production)?),
+                    production => {
+                        types.extend(self.mana_colors(o.controller, production, Some(o.id))?)
+                    }
                 }
             }
             table.insert(key, types);
@@ -1056,7 +1069,7 @@ impl RulesTxn {
                             .map(|symbols| Candidate::ManaBundle { symbols })
                             .collect(),
                         production => self
-                            .mana_colors(a.player, production)?
+                            .mana_colors(a.player, production, Some(a.source))?
                             .into_iter()
                             .map(|color| Candidate::Color { color })
                             .collect(),
@@ -1256,12 +1269,12 @@ impl RulesTxn {
         }
         a.paid = Some(Box::new(receipt));
         match self.active_mana_production(a.player, &a.ability.production)? {
-            ManaProduction::Fixed { .. } | ManaProduction::Counted { .. } => {
-                self.resolve_mana_ability(a, None)
-            }
+            ManaProduction::Fixed { .. }
+            | ManaProduction::Counted { .. }
+            | ManaProduction::SourceCounters { .. } => self.resolve_mana_ability(a, None),
             // CR 106.7: no type of mana is defined, so the ability adds none.
             _ if self
-                .mana_colors(a.player, &a.ability.production)?
+                .mana_colors(a.player, &a.ability.production, Some(a.source))?
                 .is_empty() =>
             {
                 self.resolve_mana_ability(a, None)
@@ -1383,6 +1396,14 @@ impl RulesTxn {
                     i64::try_from(count).map_err(|_| "mana count exceeds object limit")?,
                 );
                 amount.multiply(factor);
+                if amount == Quantity::zero() {
+                    vec![]
+                } else {
+                    vec![(*color, amount)]
+                }
+            }
+            ManaProduction::SourceCounters { color, counter } => {
+                let amount = self.current(a.source)?.counter_count(counter);
                 if amount == Quantity::zero() {
                     vec![]
                 } else {
@@ -1910,7 +1931,11 @@ impl RulesTxn {
             && activation.stage == ManaStage::Color
             && self.is_live(activation.player)
             && self
-                .mana_colors(activation.player, &activation.ability.production)?
+                .mana_colors(
+                    activation.player,
+                    &activation.ability.production,
+                    Some(activation.source),
+                )?
                 .is_empty()
         {
             let a = ManaActivation::clone(activation);

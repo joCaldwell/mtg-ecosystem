@@ -36,16 +36,21 @@ impl EntrySelection {
 }
 
 impl<H> VisibleObject<H> {
-    /// CR 122.1: the +1/+1 balance has a dedicated public field.
     pub fn can_remove_counters(&self, cost: &mtg_contracts::RemoveCounterCost) -> bool {
+        self.counter_count(&cost.kind) >= cost.amount
+    }
+
+    /// CR 122.1: +1/+1 and loyalty balances have dedicated public fields.
+    pub fn counter_count(&self, kind: &mtg_contracts::kir::CounterKind) -> Quantity {
         use mtg_contracts::kir::CounterKind;
-        match cost.kind {
-            CounterKind::PlusOnePlusOne => self.plus_one_counters >= cost.amount,
-            CounterKind::Loyalty => self.loyalty_counters >= cost.amount,
+        match kind {
+            CounterKind::PlusOnePlusOne => self.plus_one_counters.clone(),
+            CounterKind::Loyalty => self.loyalty_counters.clone(),
             _ => self
                 .counters
                 .iter()
-                .any(|c| c.kind == cost.kind && c.count >= cost.amount),
+                .find(|c| &c.kind == kind)
+                .map_or_else(Quantity::zero, |c| c.count.clone()),
         }
     }
 }

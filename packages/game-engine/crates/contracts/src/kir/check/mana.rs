@@ -69,6 +69,19 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
             }
             false
         }
+        ManaProduction::SourceCounters { .. } => {
+            if a.costs
+                != (crate::PermanentActivationCosts {
+                    tap: true,
+                    ..Default::default()
+                })
+                || a.chosen_cost.is_some()
+                || !a.hybrid_mana.is_empty()
+            {
+                return unaudited("source-counter mana requires a tap-only cost");
+            }
+            false
+        }
         ManaProduction::Instead { original, .. } => {
             if !mana_replacement(a) {
                 return unaudited("conditional mana production");

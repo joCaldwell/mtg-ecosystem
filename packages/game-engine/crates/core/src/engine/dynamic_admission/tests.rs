@@ -122,7 +122,7 @@ fn dynamic_pair_runtime_preserves_split_ledger_union_and_mixed_opening_replay() 
     let mut game = Game::with_trace(prepared.clone(), TraceMode::Off);
     assert_eq!(game.opening_library_sizes, [98, 99, 99, 99]);
     assert_eq!(
-        game.mana_colors(PlayerId(0), &ManaProduction::CommanderColor)
+        game.mana_colors(PlayerId(0), &ManaProduction::CommanderColor, None)
             .unwrap(),
         vec![Color::W, Color::B, Color::G]
     );

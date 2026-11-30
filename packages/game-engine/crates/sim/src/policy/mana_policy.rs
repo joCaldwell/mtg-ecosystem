@@ -235,18 +235,27 @@ impl Planner<'_> {
                     object.tapped |=
                         self.tapped[index] || (index == source.object_index && source.taps);
                 }
-                production_colors(self.catalog, &view, &source.production, view.viewer)
+                production_colors(
+                    self.catalog,
+                    &view,
+                    &source.production,
+                    view.viewer,
+                    Some(&view.objects[source.object_index]),
+                )
             } else {
                 source.colors.clone()
             };
             let color = match source.production {
-                ManaProduction::Fixed { .. } | ManaProduction::Counted { .. } => None,
+                ManaProduction::Fixed { .. }
+                | ManaProduction::Counted { .. }
+                | ManaProduction::SourceCounters { .. } => None,
                 _ => deficit
                     .filter(|color| colors.contains(color))
                     .or_else(|| colors.first().copied()),
             };
             let symbols = match &source.production {
-                ManaProduction::Counted { color, .. } => std::slice::from_ref(color),
+                ManaProduction::Counted { color, .. }
+                | ManaProduction::SourceCounters { color, .. } => std::slice::from_ref(color),
                 ManaProduction::Fixed { symbols } => symbols.as_slice(),
                 _ => color.as_slice(),
             };
@@ -466,12 +475,16 @@ fn production_colors(
     view: &PermittedView,
     mana: &ManaProduction,
     controller: PlayerId,
+    source: Option<&mtg_core::VisibleObject>,
 ) -> Vec<Color> {
     match active_production(view, controller, mana) {
         ManaProduction::Fixed { symbols } => symbols.clone(),
         ManaProduction::SourceChosenColor => vec![],
         ManaProduction::Instead { .. } => vec![],
         ManaProduction::Counted { color, .. } => vec![*color],
+        ManaProduction::SourceCounters { color, counter } => source
+            .filter(|o| o.counter_count(counter) > Quantity::zero())
+            .map_or_else(Vec::new, |_| vec![*color]),
         ManaProduction::Bundles { options } => options.iter().flatten().copied().collect(),
         ManaProduction::AnyColor => vec![Color::W, Color::U, Color::B, Color::R, Color::G],
         ManaProduction::ChooseDevotion {} => [Color::W, Color::U, Color::B, Color::R, Color::G]
@@ -603,7 +616,13 @@ fn could_produce_table(
                 production => {
                     let production =
                         production.bind_color(o.entry_selection.and_then(|choice| choice.color()));
-                    types.extend(production_colors(catalog, view, &production, o.controller))
+                    types.extend(production_colors(
+                        catalog,
+                        view,
+                        &production,
+                        o.controller,
+                        Some(o),
+                    ))
                 }
             }
         }
@@ -753,7 +772,7 @@ pub(super) fn plan_with_reservations(
                 )],
             };
             for (production, choose_bundle) in productions {
-                let colors = production_colors(catalog, view, &production, view.viewer);
+                let colors = production_colors(catalog, view, &production, view.viewer, Some(o));
                 if colors.is_empty() {
                     continue;
                 }
@@ -766,6 +785,9 @@ pub(super) fn plan_with_reservations(
                         handle: &o.handle,
                         amount: match &production {
                             ManaProduction::Choose { amount, .. } => amount.clone(),
+                            ManaProduction::SourceCounters { counter, .. } => {
+                                o.counter_count(counter)
+                            }
                             _ => 1.into(),
                         },
                         land,
@@ -1040,16 +1062,16 @@ mod tests {
             land(&c, "Exotic Orchard", 1),
         ];
         assert_eq!(
-            production_colors(&c, &v, &orchard, PlayerId(3)),
+            production_colors(&c, &v, &orchard, PlayerId(3), None),
             vec![Color::B]
         );
         v.objects.push(land(&c, "Forest", 3));
         assert_eq!(
-            production_colors(&c, &v, &orchard, PlayerId(3)),
+            production_colors(&c, &v, &orchard, PlayerId(3), None),
             vec![Color::B, Color::G]
         );
         assert_eq!(
-            production_colors(&c, &v, &ManaProduction::CommanderColor, PlayerId(0)),
+            production_colors(&c, &v, &ManaProduction::CommanderColor, PlayerId(0), None),
             vec![Color::B]
         );
     }

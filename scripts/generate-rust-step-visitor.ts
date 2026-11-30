@@ -132,6 +132,9 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     const result = tags ? [clause(tags[0], tags[1])] : [];
     if (name === "Sentence") result.push('walk.fact(path, PrintedCarrier::Sentence);');
     if (name === "CostTapSelf") result.push('walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Tap));');
+    if (name === "ManaProductionScaledSymbol") result.push(
+      'walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(&self.symbol)));'
+    );
     if (name === "EffectGetCounters") result.push(
       'if self.counter.r#type == "energy" { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Energy(&self.count))); }'
     );
@@ -552,6 +555,7 @@ pub enum PrintedCarrier<'a> {
 #[derive(Clone, Copy)]
 pub enum PrintedSymbol<'a> {
     Mana(&'a [String]),
+    OneMana(&'a str),
     Tap,
     Energy(&'a Amount),
 }

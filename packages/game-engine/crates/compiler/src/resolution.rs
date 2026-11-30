@@ -223,6 +223,14 @@ impl Resolution {
                 {
                     continue;
                 }
+                if path == "/effect/effect/what"
+                    && scope.is_none()
+                    && matches!(role, Role::Resolved(ResolvedRef::Source(_)))
+                    && matches!(ability, ast::Ability::Static(block)
+                        if crate::rules::kicked_entry_counters(&block.effect).is_some())
+                {
+                    continue;
+                }
                 let evaluated = evaluated_site(ability, path);
                 let admitted = match (evaluated, role) {
                     (Some(kind), Role::Resolved(reference)) => {

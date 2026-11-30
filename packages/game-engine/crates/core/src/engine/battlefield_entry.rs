@@ -178,6 +178,7 @@ impl RulesTxn {
                         | StaticEffect::RevealOrEnterTapped { .. }
                         | StaticEffect::EntersWithCounters { .. }
                         | StaticEffect::EntersWithAnnouncedXCounters { .. }
+                        | StaticEffect::EntersWithCostCounters { .. }
                         | StaticEffect::ChooseOnEntry { .. }
                 )
             })
@@ -254,6 +255,31 @@ impl RulesTxn {
                         .transpose()?
                         .and_then(|spell| spell.x.clone())
                         .unwrap_or_default();
+                    (kind, count)
+                }
+                StaticEffect::EntersWithCostCounters {
+                    kind,
+                    count,
+                    identity,
+                    per_payment,
+                } => {
+                    let selected = modifiers
+                        .resolving_spell
+                        .map(|id| self.entry(id))
+                        .transpose()?
+                        .filter(|spell| self.stack_entry_complete(spell))
+                        .and_then(|spell| spell.selected_additional_costs.as_ref());
+                    let times = selected
+                        .into_iter()
+                        .flatten()
+                        .filter(|cost| *cost == identity)
+                        .count();
+                    let times = if *per_payment { times } else { times.min(1) };
+                    let mut count = count.clone();
+                    count.multiply(&Quantity::from(
+                        i64::try_from(times)
+                            .map_err(|_| "entry cost count exceeds selection limit")?,
+                    ));
                     (kind, count)
                 }
                 _ => continue,
