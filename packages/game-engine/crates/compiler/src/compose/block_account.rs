@@ -96,8 +96,6 @@ use crate::resolution::{
     SpanSegmentFields, SpanSegmentTrivia, StepResultRole, entry_path,
 };
 use crate::rules::each_other_player;
-#[cfg(test)]
-use serde_json::Value;
 
 mod object_evidence;
 
@@ -128,6 +126,7 @@ pub(super) fn account(
         schema_version: ast::Int,
         faces,
     };
+    #[cfg(test)]
     crate::reference_trace::record_proved_account(|| {
         serde_json::to_value(&account).expect("account is serializable")
     });
@@ -3373,7 +3372,7 @@ fn symbol_factor(before_brace: &str) -> Proof<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     const SOULS_ATTENDANT: &str = include_str!(
         "../../../../tests/fixtures/phase1-r5/045a9d3d-c20d-427f-a77b-0bffc6f55526.json"

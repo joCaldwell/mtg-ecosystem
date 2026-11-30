@@ -257,6 +257,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_account_resolution_sites', 'compiler_raw_printed_clause_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_source_proof_sites',
+                                            'compiler_production_json_sites',
                                             'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
                                             'compiler_step_mirror_sites', 'compiler_cost_mirror_sites', 'compiler_keyword_mirror_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
@@ -1091,6 +1092,42 @@ class SweepTests(unittest.TestCase):
         keywords.write_text('fn l(source: &ingest::Source) { source.keywords(); }\n')
         control.write_text("struct Site<'a> { typed: &'a ast::Ability }\n")
         self.assertEqual(guardrails(self.out)['compiler_raw_source_proof_sites'], {'count': 0, 'sites': []})
+
+    def test_production_json_guardrail_counts_values_macros_and_conversions(self):
+        self.write_guardrail_sources(self.out)
+        src = self.out / 'compiler/src'
+        for directory in (src / 'compose', src / 'ingest', src / 'tests'):
+            directory.mkdir(parents=True, exist_ok=True)
+        lib = src / 'lib.rs'
+        operands = src / 'operands.rs'
+        lib.write_text((lib.read_text() if lib.exists() else '') + 'mod operands;\n#[cfg(test)]\nmod tests;\n#[cfg(test)]\n#[path = "x_tests.rs"]\nmod x;\n')
+        operands.write_text('use serde_json::Value;\n'
+                            'fn kind(k: &str) -> Option<K> { serde_json::from_value(json!(k)).ok() }\n'
+                            'struct S { v: Value }\n'
+                            'fn null_field(v: &serde_json::Value) {}\n'
+                            '#[cfg(test)]\nuse serde_json::Map;\n'
+                            '#[cfg(test)]\nmod t { fn f() -> serde_json::Value { json!(1) } }\n')
+        (src / 'tests/mod.rs').write_text('mod deep;\nfn f() { serde_json::json!(1); }\n')
+        (src / 'tests/deep.rs').write_text('fn f() -> serde_json::Value { todo!() }\n')
+        (src / 'x_tests.rs').write_text('fn f() -> serde_json::Value { todo!() }\n')
+        (src / 'ingest/mod.rs').write_text('fn read(r: &RawValue) -> serde_json::Value { todo!() }\n')
+        (src / 'compose.rs').write_text(
+            'fn compose(face: &F) {\n'
+            '    let printed: serde_json::Value = decode(face.abilities.get(), "a")?;\n'
+            '    null_field(&printed, "a");\n'
+            '    let other: serde_json::Value = decode(face.abilities.get(), "a")?;\n}\n'
+            'fn printed_lines(r: &R) { let o: Vec<serde_json::Value> = decode(r.abilities.get(), "a")?; }\n')
+        self.assertEqual(guardrails(self.out)['compiler_production_json_sites'], {
+            'count': 3,
+            'sites': ['compiler/src/compose.rs:4', 'compiler/src/operands.rs:2', 'compiler/src/operands.rs:3'],
+        })
+        operands.write_text('fn kind(k: &str) -> Option<K> { spelled(k) }\n'
+                            'fn null_field(v: &serde_json::Value) {}\n')
+        (src / 'compose.rs').write_text(
+            'fn compose(face: &F) {\n'
+            '    let printed: serde_json::Value = decode(face.abilities.get(), "a")?;\n'
+            '    null_field(&printed, "a");\n}\n')
+        self.assertEqual(guardrails(self.out)['compiler_production_json_sites'], {'count': 0, 'sites': []})
 
     def test_raw_reveal_prefix_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
         self.write_guardrail_sources(self.out)

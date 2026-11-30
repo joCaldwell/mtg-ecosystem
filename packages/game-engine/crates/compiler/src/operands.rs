@@ -729,8 +729,12 @@ pub(crate) fn board_filter(
 
 /// CR 205.2a: a printed card type, by its AST spelling.
 pub(crate) fn card_kind(kind: &str, name: &str) -> Result<CardKind, Failure> {
-    serde_json::from_value(serde_json::Value::String(kind.to_owned()))
-        .map_err(|_| operand(name, format!("type:{kind}")))
+    spelled(kind).ok_or_else(|| operand(name, format!("type:{kind}")))
+}
+
+/// The unit variant whose serde spelling is `name`.
+pub(crate) fn spelled<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
+    T::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name)).ok()
 }
 
 /// CR 105.1: the five colors.
@@ -1231,8 +1235,8 @@ pub(crate) fn lower_declaration_filter(filter: &ast::ObjectFilter) -> Result<Pre
                 "double-strike" => "double strike",
                 other => other,
             };
-            let keyword = serde_json::from_value::<KeywordAbility>(serde_json::json!(name))
-                .map_err(|_| operand("filter", format!("{field}:{ability}")))?;
+            let keyword = spelled::<KeywordAbility>(name)
+                .ok_or_else(|| operand("filter", format!("{field}:{ability}")))?;
             pred.0.push(if has {
                 Atom::Keyword { keyword }
             } else {
@@ -2029,8 +2033,7 @@ fn target_characteristic_atoms(
                 "double-strike" => "double strike",
                 other => other,
             };
-            let keyword = serde_json::from_value::<KeywordAbility>(serde_json::json!(name))
-                .ok()
+            let keyword = spelled::<KeywordAbility>(name)
                 .filter(|keyword| kir::target_filter_keyword(*keyword))
                 .ok_or_else(|| operand("target_filter", format!("{field}:{ability}")))?;
             atoms.push(if has {
@@ -2844,8 +2847,8 @@ pub(crate) fn object_counter_kind(name: &str) -> Result<kir::CounterKind, Failur
         name @ ("flying" | "first strike" | "double strike" | "deathtouch" | "haste"
         | "hexproof" | "indestructible" | "lifelink" | "menace" | "reach" | "trample"
         | "vigilance") => Ok(kir::CounterKind::Keyword {
-            keyword: serde_json::from_value(serde_json::Value::String(name.into()))
-                .map_err(|_| unsupported("effects.steps", "verb:put-counters:counter_kind"))?,
+            keyword: spelled(name)
+                .ok_or_else(|| unsupported("effects.steps", "verb:put-counters:counter_kind"))?,
         }),
         "stun" => Ok(kir::CounterKind::Stun),
         "lore" => Ok(kir::CounterKind::Lore),
