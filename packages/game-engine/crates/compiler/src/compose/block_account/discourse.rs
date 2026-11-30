@@ -17,7 +17,10 @@
 //!    with a described type.
 //! 3. **Referent.** Every mention maps to its referent. A mention whose
 //!    referent this account cannot name yet is a candidate like any other
-//!    and rejects only when it is the one chosen.
+//!    and rejects when it is the one chosen; a member of an evaluated or a
+//!    refined group rejects as soon as the anaphor sees it. A target of the
+//!    anaphor's own instruction ranks as named, below what an earlier
+//!    instruction acted on.
 //! 4. **Coreference.** An instruction's objects and the earlier mention it
 //!    acted on are one entity, named as the latest object (CR 400.7); a
 //!    permanent's noun after a move off the battlefield reads the
@@ -28,9 +31,10 @@
 //!    unproved (CR 400.7, 608.2h) rejects.
 //!
 //! Outcomes, the reason family of every reference rejection here:
-//! `ref:unbound` (no candidate), `ref:ambiguous` (a tie, or another
-//! object of the anaphor's own instruction), `ref:evaluated` (a member of
-//! a group a description evaluates, which needs a bound variable),
+//! `ref:unbound` (no candidate), `ref:ambiguous` (a tie, a refined group,
+//! or an amount whose instruction names another object), `ref:evaluated`
+//! (a member of a group a description evaluates, which needs a bound
+//! variable),
 //! `ref:unrepresented` (a referent with no accounted role yet: a trigger
 //! object besides its subject, a grouped event, a delayed trigger's event)
 //! and `ref:moved` (liveness). Players resolve through
