@@ -142,6 +142,7 @@ fn token_definition(source: &Definition, id: CardId, token: &CreatureToken) -> D
     d.characteristics = token.characteristics();
     d.intrinsic_zone = None;
     d.spell = None;
+    d.alternative_spell = None;
     d.modal_spell = None;
     d.activated.clear();
     d.mana_abilities.clear();

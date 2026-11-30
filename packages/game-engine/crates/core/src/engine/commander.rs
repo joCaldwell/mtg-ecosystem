@@ -90,7 +90,14 @@ impl RulesTxn {
         x: Option<&Quantity>,
     ) -> Result<ManaCost, String> {
         let lock = self.cost_lock_inputs(source, caster, from)?;
-        self.construct_spell_cost(source, from, x, &[], None, &lock)
+        self.construct_spell_cost(
+            source,
+            from,
+            x,
+            costs::SpellCostChoices::default(),
+            None,
+            &lock,
+        )
     }
 
     // CR 903.9a / 704.3: consume a fresh graveyard/exile incarnation's next

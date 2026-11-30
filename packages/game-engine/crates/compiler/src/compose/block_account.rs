@@ -193,7 +193,12 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         if let ast::Ability::Keywords(block) = typed
             && !printed_keywords::proved(block, &line.text)?
         {
-            return Ok(Err(no("keywords:unspelled")));
+            let reason = block
+                .keywords
+                .iter()
+                .find_map(keywords::unproved_form)
+                .unwrap_or("keywords:unspelled");
+            return Ok(Err(no(reason)));
         }
         blocks.push(resolution::BlockResolution {
             refs,
@@ -1088,7 +1093,8 @@ fn keyword_cost(keyword: &str) -> KeywordCost {
         | "transmute" | "typecycling" | "unearth" => KeywordCost::Ability,
         // CR 601.2b, 601.2f-h: the player casting the card pays an
         // alternative or additional cost a keyword prints.
-        "buyback" | "dash" | "escape" | "evoke" | "flashback" | "kicker" | "multikicker" => {
+        "buyback" | "dash" | "entwine" | "escalate" | "escape" | "evoke" | "flashback"
+        | "kicker" | "multikicker" | "overload" => {
             KeywordCost::Payer(You::Role(ControllerRole::ProspectiveCaster))
         }
         // CR 116.2c, 702.37c: turning a face-down permanent up is the
@@ -2050,7 +2056,9 @@ impl<'a> Walker<'a> {
                 return Err(no("keyword:cost-modification"));
             }
             if class == KeywordCost::Static && keyword.cost.is_some() {
-                return Err(no("keyword:static-cost"));
+                return Err(no(
+                    keywords::missing_machinery(&keyword.keyword).unwrap_or("keyword:static-cost")
+                ));
             }
             you = match class {
                 KeywordCost::Payer(You::Prospective) => {

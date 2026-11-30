@@ -3,6 +3,19 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
+pub(super) fn alternative_cost_in_zone(
+    definition: &Definition,
+    zone: Zone,
+) -> Option<&OptionalAdditionalManaCost> {
+    if matches!(zone, Zone::Hand { .. } | Zone::Command { .. })
+        || (zone == Zone::Exile && definition.alternative_spell.is_some())
+    {
+        definition.alternative_cost.as_ref()
+    } else {
+        None
+    }
+}
+
 /// CR 601.2b: each announcement must name a declaration offered by this
 /// invocation. Only a repeatable declaration may occur more than once.
 pub(super) fn validate_cost_selections<'a>(
@@ -25,20 +38,44 @@ pub(super) fn validate_cost_selections<'a>(
 
 impl RulesTxn {
     /// CR 118.9, 601.2b: the printed alternative cost an original cast may
-    /// announce. Only casts from hand or the command zone offer it; a
-    /// graveyard cast already pays its flashback cost (CR 118.9a). A copy
-    /// retains the original's announcement (CR 707.10).
+    /// announce under its zone permission. A graveyard cast already uses
+    /// its casting route (CR 118.9a). A copy retains the original's
+    /// announcement (CR 707.10).
     pub(super) fn offered_alternative_cost(
         &self,
         entry: &StackInstance,
     ) -> Result<Option<&OptionalAdditionalManaCost>, String> {
-        if !entry.kind.is_spell()
-            || !(self.is_spell_copy(entry)
-                || matches!(entry.cast_from, Zone::Hand { .. } | Zone::Command { .. }))
-        {
+        if !entry.kind.is_spell() {
             return Ok(None);
         }
-        Ok(self.stack_definition(entry)?.alternative_cost.as_ref())
+        let definition = self.stack_definition(entry)?;
+        Ok(if self.is_spell_copy(entry) {
+            definition.alternative_cost.as_ref()
+        } else {
+            alternative_cost_in_zone(definition, entry.cast_from)
+        })
+    }
+
+    /// CR 601.2b–c: a targetless alternative can be the only legal way to
+    /// announce this spell. Offer its cost in a required slot in that case.
+    pub(super) fn required_alternative_cost<'a>(
+        &'a self,
+        entry: &StackInstance,
+    ) -> Result<Option<&'a str>, String> {
+        let definition = self.stack_definition(entry)?;
+        if definition.alternative_spell.is_none() {
+            return Ok(None);
+        }
+        let base = definition.spell.as_ref().ok_or("missing spell program")?;
+        let alternative = self.offered_alternative_cost(entry)?;
+        if let Some(alternative) = alternative
+            && self
+                .spell_proposal_obstacle(base, entry.controller, &definition.characteristics)?
+                .is_some()
+        {
+            return Ok(Some(&alternative.identity));
+        }
+        Ok(None)
     }
     /// CR 601.2b: every optional cost this invocation announces at once:
     /// its additional costs, then any offered alternative cost.
@@ -67,6 +104,12 @@ impl RulesTxn {
             || top.selected_additional_costs.is_some()
         {
             return Err("stale optional cost selection".into());
+        }
+        if self
+            .required_alternative_cost(top)?
+            .is_some_and(|id| !selected.iter().any(|selected| selected == id))
+        {
+            return Err("a legal announcement requires the alternative cost".into());
         }
         validate_cost_selections(declarations, selected)
     }

@@ -75,7 +75,7 @@ impl RulesTxn {
             .modal_declaration(entry)?
             .ok_or("missing modal declaration")?;
         let source = self.targeting_characteristics(entry)?;
-        let choices = ModalSpell::choices(modal.labels.len(), modal.min, modal.max, modal.repeat);
+        let choices = modal.announced_choices();
         let mut legal = BTreeMap::new();
         for (mask, program) in &modal.selections {
             legal.insert(
@@ -124,8 +124,7 @@ impl RulesTxn {
         let modal = self
             .modal_declaration(entry)?
             .ok_or("missing modal declaration")?;
-        let mut choices =
-            ModalSpell::choices(modal.labels.len(), modal.min, modal.max, modal.repeat);
+        let mut choices = modal.announced_choices();
         let indices = choices
             .remove(&key)
             .ok_or("missing announced mode selection")?;
