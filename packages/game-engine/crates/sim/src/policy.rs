@@ -158,8 +158,8 @@ pub struct PolicyMemory {
     payment: PaymentAttempt,
     planned_x: Option<Quantity>,
     hybrid_choices: Vec<mtg_contracts::HybridPayment>,
-    /// CR 118.9: the alternative cost the planned cast announces.
-    alternative_cost: Option<String>,
+    /// CR 601.2b: the optional cost the planned cast announces.
+    selected_cast_cost: Option<String>,
     /// The activations the pending priority decision offers, when one is
     /// published; Develop never selects an activation outside them.
     offered_activations: Option<Vec<Action<Viewer>>>,
@@ -223,7 +223,7 @@ impl PolicyMemory {
         self.mana_ability = None;
         self.mana_tap_other = None;
         self.hybrid_choices.clear();
-        self.alternative_cost = None;
+        self.selected_cast_cost = None;
         self.planned_x = None;
     }
 
@@ -955,11 +955,10 @@ impl Strategy<'_> {
                     .map(|s| s.allowed.iter().take(s.max as usize).copied().collect())
                     .collect(),
             },
-            // CR 601.2b: the baseline policy conserves mana by declining
-            // optional kicker and buyback costs before target selection, and
-            // announces an alternative cost only when its cast planned one.
+            // CR 601.2b: announce only the optional cost the cast planned
+            // from an engine quote.
             (Reason::AdditionalCosts, Shape::Pick { slots, .. }) => {
-                let planned = self.memory.alternative_cost.take();
+                let planned = self.memory.selected_cast_cost.take();
                 Answer::Pick {
                     picks: slots
                         .iter()

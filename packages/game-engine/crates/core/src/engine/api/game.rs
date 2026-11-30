@@ -358,7 +358,7 @@ impl RulesTxn {
         let mixed = !colors.is_empty();
         if o.zone == Zone::Battlefield {
             for (_, ability) in self.current_mana_abilities(object)? {
-                for color in self.mana_colors(o.controller, &ability.production)? {
+                for color in self.mana_colors(o.controller, &ability.production, Some(o.id))? {
                     if !mixed || !colors.contains(&color) {
                         colors.push(color);
                     }

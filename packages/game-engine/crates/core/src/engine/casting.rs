@@ -241,6 +241,39 @@ impl RulesTxn {
         self.casting_cost(source, viewer, proposal.cast_from, x)
     }
 
+    /// CR 601.2b/f, 702.33c: quote a cast with its declared optional
+    /// additional costs, including repeated selections. Hybrid choices and
+    /// printed alternative costs use their respective quote methods.
+    pub fn quote_optional_cast_cost(
+        &self,
+        viewer: PlayerId,
+        card: &ObjectHandle,
+        face: CardFace,
+        x: Option<&Quantity>,
+        selected: &[String],
+    ) -> Result<ManaCost, String> {
+        let object = self.resolve_handle(viewer, card)?;
+        let proposal = self.priority_spell_announcement(viewer, object.card, face, false)?;
+        let source = ObjectId {
+            face: proposal.face,
+            ..proposal.original_object
+        };
+        let definition = self.copiable_definition(source)?;
+        let program = definition
+            .spell
+            .as_ref()
+            .ok_or("missing spell cost program")?;
+        if !definition.characteristics.hybrid_mana.is_empty()
+            || x.is_some() != definition.x_mana_cost
+            || x.is_some_and(Quantity::is_negative)
+        {
+            return Err("optional cost quote requires a complete nonhybrid announcement".into());
+        }
+        optional_costs::validate_cost_selections(&program.optional_additional_costs, selected)?;
+        let lock = self.cost_lock_inputs(source, viewer, proposal.cast_from)?;
+        self.construct_spell_cost(source, proposal.cast_from, x, selected, None, &lock)
+    }
+
     /// CR 107.4e-f, 601.2f: the same quote with one announced alternative
     /// per hybrid symbol, which the lock adds before increases and
     /// reductions apply.

@@ -1523,6 +1523,11 @@ export type ManaProduction =
       zone: ZoneExpr;
     }
   | {
+      color: Color;
+      counter: CounterKind;
+      mana: "source_counters";
+    }
+  | {
       mana: "bundles";
       options: Color[][];
     }
@@ -3092,6 +3097,10 @@ export interface OptionalAdditionalManaCost {
    * An effect of resolving a permanent spell whose alternative cost was paid.
    */
   permanent_completion?: PermanentCompletion | null;
+  /**
+   * CR 601.2b, 702.33c: the caster may announce this cost more than once.
+   */
+  repeatable?: boolean;
   source_block: number;
 }
 /**

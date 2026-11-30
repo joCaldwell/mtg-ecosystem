@@ -25,6 +25,7 @@ mod activation_history;
 mod alternative_costs;
 mod announced_activations;
 mod chosen_objects;
+mod linked_additional_costs;
 mod monocolored_hybrid;
 mod typed_restrictions;
 mod vehicles;
@@ -50,7 +51,10 @@ const BEAST_ATTACK: &str = record!("3f5acd90-199c-4ed3-9c8a-eeac4670d876");
 /// A two-seat main-phase board whose catalog adds `cards`, each compiled
 /// from frozen source and checked against its expected execution tiers, if given.
 fn board(cards: &[(&str, Option<Tiers>)]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
+    board_with_catalog(cards, FixtureCatalog::Witness.get().clone())
+}
+
+fn board_with_catalog(cards: &[(&str, Option<Tiers>)], mut catalog: Catalog) -> Board {
     for &(raw, expected_tiers) in cards {
         let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {

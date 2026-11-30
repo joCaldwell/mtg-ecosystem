@@ -918,18 +918,16 @@ fn compose_face(
                                 .push(keywords::typecycling(one, label, text)?);
                             labels.activated.push(label);
                         }
-                        // CR 702.33a: kicker is an optional additional cost
-                        // the caster declares while casting this spell.
-                        [one] if one.keyword == "kicker" => {
+                        // CR 702.33a/c: both forms announce the same linked
+                        // optional cost. Multikicker allows repeated payment.
+                        [one] if matches!(one.keyword.as_str(), "kicker" | "multikicker") => {
                             let spell = definition
                                 .spell
                                 .as_mut()
                                 .filter(|s| {
-                                    spell_kind
-                                        && !s
-                                            .optional_additional_costs
-                                            .iter()
-                                            .any(|c| c.identity == keywords::KICKER)
+                                    !s.optional_additional_costs
+                                        .iter()
+                                        .any(|c| c.identity == mtg_contracts::KICKER_COST)
                                 })
                                 .ok_or_else(|| unsupported("keyword", "keyword:kicker:source"))?;
                             spell

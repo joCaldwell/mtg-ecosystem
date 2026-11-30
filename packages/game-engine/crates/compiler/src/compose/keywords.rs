@@ -247,6 +247,7 @@ const NAMED: &[&str] = &[
     "enchant",
     "cascade",
     "kicker",
+    "multikicker",
     "buyback",
     "evoke",
     "echo",
@@ -355,8 +356,9 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
         return Err(gap(format!("keyword:{name}")));
     }
     let allowed: &[&str] = match name {
-        "bestow" | "equip" | "kicker" | "buyback" | "evoke" | "echo" | "unearth" | "encore"
-        | "dash" | "escape" | "cycling" | "flashback" | "morph" | "megamorph" => &["cost"],
+        "bestow" | "equip" | "kicker" | "multikicker" | "buyback" | "evoke" | "echo"
+        | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback" | "morph"
+        | "megamorph" => &["cost"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "typecycling" => &["cost", "filter"],
         "protection" => &["from"],
@@ -843,6 +845,7 @@ pub(super) fn evoke(
         identity: mtg_contracts::EVOKE_COST.into(),
         source_block: block,
         mana: keyword_mana(keyword, "Evoke", text)?,
+        repeatable: false,
         permanent_completion: None,
     })
 }
@@ -858,6 +861,7 @@ pub(super) fn dash(
         identity: mtg_contracts::DASH_COST.into(),
         source_block: block,
         mana: keyword_mana(keyword, "Dash", text)?,
+        repeatable: false,
         permanent_completion: Some(mtg_contracts::PermanentCompletion {
             grant_haste: true,
             delayed: mtg_contracts::kir::Node::delayed_permanent_move(
@@ -972,20 +976,24 @@ pub(super) fn face_down(
     })
 }
 
-/// The one kicker identity a spell declares; "if this spell was kicked"
-/// reads it (CR 702.33d).
-pub(super) const KICKER: &str = "kicker";
-
-/// CR 702.33a: "Kicker [cost]" is an optional additional cost of this spell.
+/// CR 702.33a/c: one printed fixed mana cost. Variable or nonmana costs
+/// need cost-specific announcements; multiple kicker declarations need a
+/// separate link for each printed cost (CR 702.33b/f).
 pub(super) fn kicker(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<OptionalAdditionalManaCost, Failure> {
+    let repeatable = keyword.keyword == "multikicker";
     Ok(OptionalAdditionalManaCost {
-        identity: KICKER.into(),
+        identity: mtg_contracts::KICKER_COST.into(),
         source_block: block,
-        mana: keyword_mana(keyword, "Kicker", text)?,
+        mana: keyword_mana(
+            keyword,
+            if repeatable { "Multikicker" } else { "Kicker" },
+            text,
+        )?,
+        repeatable,
         permanent_completion: None,
     })
 }
@@ -1000,6 +1008,7 @@ pub(super) fn buyback(
         identity: mtg_contracts::BUYBACK_COST.into(),
         source_block: block,
         mana: keyword_mana(keyword, "Buyback", text)?,
+        repeatable: false,
         permanent_completion: None,
     })
 }

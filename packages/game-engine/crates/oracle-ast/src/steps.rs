@@ -107,6 +107,7 @@ pub enum PrintedCarrier<'a> {
 #[derive(Clone, Copy)]
 pub enum PrintedSymbol<'a> {
     Mana(&'a [String]),
+    OneMana(&'a str),
     Tap,
     Energy(&'a Amount),
 }
@@ -7916,6 +7917,7 @@ impl Visit for ManaProductionCombination {
 impl Visit for ManaProductionScaledSymbol {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(&self.symbol)));
         at(path, "amount", |path| self.amount.visit(path, walk));
         if let Some(value) = self.symbol.spelling() { at(path, "symbol", |path| walk.scalar(path, value)); }
     }

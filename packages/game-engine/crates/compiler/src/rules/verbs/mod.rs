@@ -1068,6 +1068,26 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                         mana: kir::ManaSpec::Color { color, amount },
                     }))
                 }
+                (None, None, None)
+                    if cx.context == Context::Triggered
+                        && matches!(*e.who, ast::PlayerRef::You(_)) =>
+                {
+                    let ast::ManaProduction::ScaledSymbol(scaled) = &*e.mana else {
+                        return Err(step(name, "unlowered"));
+                    };
+                    uncounted(cx)?;
+                    let (color, counter) = super::activations::source_counter_mana(scaled)?;
+                    Ok(cx.act(Verb::AddMana {
+                        player: kir::PlayerExpr::you(cx.context),
+                        mana: kir::ManaSpec::Color {
+                            color,
+                            amount: kir::Amount::CountersOn {
+                                object: kir::Ref::Source,
+                                counter: Some(counter),
+                            },
+                        },
+                    }))
+                }
                 _ => Err(step(name, "unlowered")),
             }
         }

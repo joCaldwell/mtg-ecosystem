@@ -1923,6 +1923,22 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.audit_verb_amount(amount)?;
                 Ok(())
             }
+            Verb::AddMana {
+                player,
+                mana:
+                    ManaSpec::Color {
+                        amount:
+                            amount @ Amount::CountersOn {
+                                object: Ref::Source,
+                                counter: Some(_),
+                            },
+                        ..
+                    },
+            } if self.env.context == Context::Triggered
+                && *player == PlayerExpr::you(Context::Triggered) =>
+            {
+                self.audit_verb_amount(amount)
+            }
             Verb::AddMana { .. } | Verb::Attach { .. } | Verb::MoveCapturedPermanent { .. } => {
                 unaudited("verb")
             }
