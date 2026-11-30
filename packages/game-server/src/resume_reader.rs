@@ -1,9 +1,10 @@
 //! Private committed reads, independent of the rules IPC scheduling phase.
 use crate::{
-    ipc::WorkerIdentity,
-    protocol::SeatResume,
-    store::{self, ReadDescriptor},
+    protocol::{PROTOCOL_VERSION, SeatResume, checked_resume},
+    store::{self, CommittedPublications, ReadDescriptor},
+    worker::WorkerIdentity,
 };
+use mtg_core::PlayerId;
 use rusqlite::{Connection, OpenFlags};
 use std::{
     fs::{self, File},
@@ -267,10 +268,31 @@ impl ResumeReader {
             self.check()?;
             reader.read(seat)?
         };
-        let resume = crate::worker::assemble_resume(&self.identity, seat, publications)?;
+        let resume = assemble_resume(&self.identity, seat, publications)?;
         self.check()?;
         Ok(resume)
     }
+}
+
+pub(crate) fn assemble_resume(
+    identity: &WorkerIdentity,
+    seat: u8,
+    publications: CommittedPublications,
+) -> Result<SeatResume, String> {
+    let resume = SeatResume {
+        protocol_version: PROTOCOL_VERSION,
+        match_id: identity.match_id.clone(),
+        viewer: PlayerId(seat),
+        engine_build_id: identity.engine_build_id.clone(),
+        server_build_id: identity.server_build_id.clone(),
+        catalog_sha256: identity.catalog_sha256.clone(),
+        next: publications.next,
+        state: publications.state,
+        lifecycle: publications.lifecycle,
+        outcome: publications.outcome,
+    };
+    checked_resume(&resume)?;
+    Ok(resume)
 }
 
 #[cfg(test)]
@@ -521,7 +543,7 @@ pub(crate) mod tests {
             .read_snapshot(0, || tx.commit().unwrap())
             .unwrap();
         assert_eq!(
-            crate::worker::assemble_resume(f.worker.identity(), 0, pinned).unwrap(),
+            assemble_resume(f.worker.identity(), 0, pinned).unwrap(),
             prior
         );
         let new = reader.read(0).unwrap();
