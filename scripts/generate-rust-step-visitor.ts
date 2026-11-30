@@ -235,11 +235,14 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       const pairs = encoding && "pairs" in encoding ? encoding.pairs : [];
       const facts = pairs.filter(([, value]) => typeof value === "string")
         .map(([key, value]) => `at(path, ${member(key)}, |path| walk.scalar(path, ${JSON.stringify(value)}));`);
-      return facts.length ? [`            Self::${variant}(_) => { ${facts.join(" ")} }`] : [];
+      return facts.length ? [{ pattern: `Self::${variant}(_)`, facts: facts.join(" ") }] : [];
     });
-    if (arms.length) {
-      if (arms.length !== variants.length) arms.push("            _ => {}");
-      scalars.set(name, [`        match self {\n${arms.join("\n")}\n        }`]);
+    if (arms.length === 1 && variants.length > 1) {
+      scalars.set(name, [`        if let ${arms[0].pattern} = self { ${arms[0].facts} }`]);
+    } else if (arms.length) {
+      const lines = arms.map(({ pattern, facts }) => `            ${pattern} => { ${facts} }`);
+      if (arms.length !== variants.length) lines.push("            _ => {}");
+      scalars.set(name, [`        match self {\n${lines.join("\n")}\n        }`]);
     }
   }
   const closure = (seeds: Iterable<string>) => {

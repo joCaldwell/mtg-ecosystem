@@ -12863,10 +12863,7 @@ impl Visit for ObjectFilterOtherThan {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if walk.operands { walk.node(path, AbilityNode::OtherThan(self)); }
-        match self {
-            Self::AffectedObject(_) => { at(path, "ref", |path| walk.scalar(path, "affected-object")); }
-            _ => {}
-        }
+        if let Self::AffectedObject(_) = self { at(path, "ref", |path| walk.scalar(path, "affected-object")); }
         if let Self::ObjectRef(member) = self {
             member.visit(path, walk);
         }
@@ -12977,10 +12974,7 @@ impl Visit for ObjectRefTargetedBySource {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if walk.operands { walk.node(path, AbilityNode::TargetedBySource(self)); }
-        match self {
-            Self::AffectedObject(_) => { at(path, "ref", |path| walk.scalar(path, "affected-object")); }
-            _ => {}
-        }
+        if let Self::AffectedObject(_) = self { at(path, "ref", |path| walk.scalar(path, "affected-object")); }
         if let Self::ObjectRef(member) = self {
             member.visit(path, walk);
         }
@@ -13139,10 +13133,7 @@ impl Visit for AmountTargetCountOf {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if walk.operands { walk.node(path, AbilityNode::TargetCountOf(self)); }
-        match self {
-            Self::AffectedObject(_) => { at(path, "ref", |path| walk.scalar(path, "affected-object")); }
-            _ => {}
-        }
+        if let Self::AffectedObject(_) = self { at(path, "ref", |path| walk.scalar(path, "affected-object")); }
         if let Self::ObjectRef(member) = self {
             member.visit(path, walk);
         }
@@ -13193,10 +13184,7 @@ impl Visit for AmountTimesCastWhat {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if walk.operands { walk.node(path, AbilityNode::TimesCastWhat(self)); }
-        match self {
-            Self::AffectedObject(_) => { at(path, "ref", |path| walk.scalar(path, "affected-object")); }
-            _ => {}
-        }
+        if let Self::AffectedObject(_) = self { at(path, "ref", |path| walk.scalar(path, "affected-object")); }
         if let Self::ObjectRef(member) = self {
             member.visit(path, walk);
         }
@@ -13559,10 +13547,7 @@ impl Visit for CounterChangeSingleRecipient {
 impl Visit for CounterChangeRecipient {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        match self {
-            Self::AnyOf(_) => { at(path, "recipient", |path| walk.scalar(path, "any-of")); }
-            _ => {}
-        }
+        if let Self::AnyOf(_) = self { at(path, "recipient", |path| walk.scalar(path, "any-of")); }
         match self {
             Self::CounterChangeSingleRecipient(member) => member.visit(path, walk),
             Self::AnyOf(member) => member.visit(path, walk),
@@ -13812,10 +13797,7 @@ impl Visit for PlayerQuantity {
 impl Visit for ConditionPlayerComparisonThan {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        match self {
-            Self::EachOtherPlayer(_) => { at(path, "player", |path| walk.scalar(path, "each-other-player")); }
-            _ => {}
-        }
+        if let Self::EachOtherPlayer(_) = self { at(path, "player", |path| walk.scalar(path, "each-other-player")); }
         if let Self::PlayerRef(member) = self {
             member.visit(path, walk);
         }
@@ -14520,10 +14502,7 @@ impl Visit for CardPlayInstructionAlternativeCost {
 impl Visit for CardPlayInstructionUseLimit {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        match self {
-            Self::Turn(_) => { at(path, "period", |path| walk.scalar(path, "turn")); }
-            _ => {}
-        }
+        if let Self::Turn(_) = self { at(path, "period", |path| walk.scalar(path, "turn")); }
         match self {
             Self::Turn(member) => member.visit(path, walk),
             Self::Variant1(member) => member.visit(path, walk),
@@ -14770,10 +14749,7 @@ impl Visit for EffectExchangeLifeTotalsBetween {
 impl Visit for ExchangeValue {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        match self {
-            Self::LifeTotal(_) => { at(path, "value", |path| walk.scalar(path, "life-total")); }
-            _ => {}
-        }
+        if let Self::LifeTotal(_) = self { at(path, "value", |path| walk.scalar(path, "life-total")); }
         match self {
             Self::LifeTotal(member) => member.visit(path, walk),
             Self::Variant1(member) => member.visit(path, walk),
@@ -15072,10 +15048,7 @@ impl Visit for CombatRuleBlockCapacityCapacity {
 impl Visit for CombatPretense {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        match self {
-            Self::Untapped(_) => { at(path, "pretend", |path| walk.scalar(path, "untapped")); }
-            _ => {}
-        }
+        if let Self::Untapped(_) = self { at(path, "pretend", |path| walk.scalar(path, "untapped")); }
         match self {
             Self::Keyword(member) => member.visit(path, walk),
             Self::Untapped(member) => member.visit(path, walk),
@@ -15518,10 +15491,7 @@ impl Visit for StaticEffectEntryCopyModel {
 impl Visit for StaticEffectPlayPermissionChoiceUseLimitVariant {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        match self {
-            Self::Turn(_) => { at(path, "period", |path| walk.scalar(path, "turn")); }
-            _ => {}
-        }
+        if let Self::Turn(_) = self { at(path, "period", |path| walk.scalar(path, "turn")); }
         match self {
             Self::Turn(member) => member.visit(path, walk),
             Self::Variant1(member) => member.visit(path, walk),
@@ -15533,10 +15503,7 @@ impl Visit for StaticEffectPlayPermissionChoiceUseLimitVariant {
 impl Visit for StaticEffectPlayPermissionChoiceUseLimit {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
-        match self {
-            Self::ActivePlayer(_) => { at(path, "during", |path| walk.scalar(path, "active-player")); }
-            _ => {}
-        }
+        if let Self::ActivePlayer(_) = self { at(path, "during", |path| walk.scalar(path, "active-player")); }
         match self {
             Self::Variant(member) => member.visit(path, walk),
             Self::ActivePlayer(member) => member.visit(path, walk),
