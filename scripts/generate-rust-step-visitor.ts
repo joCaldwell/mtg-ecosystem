@@ -82,6 +82,21 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["StaticEffect", "StaticEffect"],
     ["ConditionProposedSpellMatchesTriggerManaValueTriggerSpell", "TriggerSpell"],
   ]);
+  // The block account's scoped walk reads these carriers' typed variants.
+  // Only the tree walk observes them, so the other walks keep their streams.
+  const treeNodes = new Map([
+    ["KeywordInstance", "Keyword"],
+    ["Duration", "Duration"],
+    ["EffectGrantPlayPermissionDuration", "PermissionDuration"],
+    ["CardPlayInstructionAlternativeCost", "PlayCost"],
+    ["CostModificationScope", "CostScope"],
+    ["ConditionPlayerComparisonThan", "ComparedPlayer"],
+    ["ManaSpendingRiderEntryEffect", "RiderEntry"],
+    ["AbilityCaseSolvedAbility", "SolvedAbility"],
+    ["AbilityAnchorWordsOptionsItemAbility", "AnchorAbility"],
+    ["StaticAbility", "StaticAbility"],
+    ["TriggeredAbility", "TriggeredAbility"],
+  ]);
   // Integer literals used by the printed clause proof. The mixed number/X
   // unions reach i64 through their Number variants.
   const numericEnums = new Map<string, readonly (readonly [string, number])[]>([
@@ -206,6 +221,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     (baseType(type) === "String" || spelled.has(baseType(type)));
   const listItem = (type: string) => type.match(/^(?:Option<)?Vec<(\w+)>>?$/)?.[1];
   const scalars = new Map<string, string[]>();
+  // A struct's spelled fields, emitted at their own place in field order.
+  const fieldScalars = new Map<string, Map<string, string>>();
   const spellingTypes = new Set<string>();
   const needSpelling = (type: string) => {
     const name = baseType(type);
@@ -216,19 +233,22 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   };
   const member = (key: string) => JSON.stringify(key.replaceAll("~", "~0").replaceAll("/", "~1"));
   for (const [name, fields] of structs) {
-    const facts = fields.flatMap(({ key, field, type }) => {
+    const facts = new Map(fields.flatMap(({ key, field, type }): [string, string][] => {
       if (spells(type)) {
         needSpelling(type);
-        return [`        if let Some(value) = self.${field}.spelling() { at(path, ${member(key)}, |path| walk.scalar(path, value)); }`];
+        return [[key, `        if let Some(value) = self.${field}.spelling() { at(path, ${member(key)}, |path| walk.scalar(path, value)); }`]];
       }
       const item = listItem(type);
       if (item && spells(item)) {
         needSpelling(item);
-        return [`        at(path, ${member(key)}, |path| walk.scalar_items(path, ${type.startsWith("Option<") ? `self.${field}.iter().flatten()` : `&self.${field}`}));`];
+        return [[key, `        at(path, ${member(key)}, |path| walk.scalar_items(path, ${type.startsWith("Option<") ? `self.${field}.iter().flatten()` : `&self.${field}`}));`]];
       }
       return [];
-    });
-    if (facts.length) scalars.set(name, facts);
+    }));
+    if (facts.size) {
+      scalars.set(name, [...facts.values()]);
+      fieldScalars.set(name, facts);
+    }
   }
   for (const [name, variants] of unions) {
     const arms = variants.flatMap(({ variant, encoding }) => {
@@ -261,6 +281,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   const stepTypes = closure([]);
   const abilityTypes = closure(nodes.keys());
   const operandTypes = closure([...nodes.keys(), ...operandNodes.keys(), ...scalars.keys()]);
+  if ([...closure([...operandTypes, ...treeNodes.keys()])].some(type => !operandTypes.has(type)))
+    throw new Error("tree walk nodes must lie inside the operand walk");
   const canVisit = closure([...operandTypes, "i64", "Int", ...counterSpecs, ...numericEnums.keys(), ...clauses.keys()]);
   const visits = (type: string | undefined) => dependencies(type).some(name => canVisit.has(name));
 
@@ -286,15 +308,17 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   const emit = (name: string, body: string) => {
     const kind = nodes.get(name);
     const operand = operandNodes.get(name);
+    const tree = treeNodes.get(name);
     const abilityType = abilityTypes.has(name);
     const prune = !operandTypes.has(name) ? "        if walk.printed.is_none() { return; }"
       : !abilityType ? "        if !walk.operands { return; }"
       : stepTypes.has(name) ? "" : "        if walk.steps_only { return; }";
-    const node = kind ?? operand;
+    const node = kind ?? operand ?? tree;
     const call = node ? `walk.node(path, AbilityNode::${node}(self));` : "";
-    const observe = operand && abilityType ? `        if walk.operands { ${call} }` : call && `        ${call}`;
+    const observe = tree ? `        if walk.tree { ${call} }`
+      : operand && abilityType ? `        if walk.operands { ${call} }` : call && `        ${call}`;
     const facts = clauses.get(name)?.map(fact => `        ${fact}`).join("\n");
-    const scalar = scalars.get(name)?.join("\n");
+    const scalar = fieldScalars.has(name) ? undefined : scalars.get(name)?.join("\n");
     const content = [prune, observe, facts, scalar, body].filter(Boolean).join("\n");
     return `impl Visit for ${name} {\n    ${visit} {\n${content}\n    }\n}`;
   };
@@ -311,7 +335,10 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     }
     const fields = structs.get(name);
     if (fields) {
-      return emit(name, fields.filter(field => isSteps(field) || visits(field.type)).map(field => {
+      const spelledFields = fieldScalars.get(name);
+      return emit(name, fields.filter(field => isSteps(field) || visits(field.type) || spelledFields?.has(field.key)).map(field => {
+        const scalar = spelledFields?.get(field.key);
+        if (!(isSteps(field) || visits(field.type))) return scalar!;
         visitType(field.type);
         if (field.key === "steps" && !isSteps(field))
           throw new Error(`${name}: unsupported instruction list ${field.type}`);
@@ -319,8 +346,9 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
         const child = `self.${field.field}`;
         const call = isSteps(field) ? `visit_list(&${child}, path, walk)` : `${child}.visit(path, walk)`;
         const visit = `at(path, ${key}, |path| ${call});`;
-        return dependencies(field.type).some(type => operandTypes.has(type)) || isSteps(field)
+        const line = dependencies(field.type).some(type => operandTypes.has(type)) || isSteps(field)
           ? `        ${visit}` : `        if walk.printed.is_some() { ${visit} }`;
+        return scalar ? `${scalar}\n${line}` : line;
       }).join("\n"));
     }
     const variants = unions.get(name)!;
@@ -473,9 +501,16 @@ pub enum AbilityNode<'a> {
     VotePlayers(&'a VoteChoicesPlayers),
     DamageTarget(&'a DamageTarget),
     ZoneOwner(&'a ObjectFilterZoneChangeHistoryFromZoneRefOwner),
-${[...operandNodes].map(([type, node]) => `    ${node}(&'a ${type}),`).join("\n")}
+${[...operandNodes, ...treeNodes].map(([type, node]) => `    ${node}(&'a ${type}),`).join("\n")}
 }
 
+/// One event of the ordered typed walk: a node, or an archived string at
+/// its own path.
+#[derive(Clone, Copy)]
+pub enum TreeEvent<'a> {
+    Node(AbilityNode<'a>),
+    Scalar(&'a str, ScalarPlace),
+}
 /// Where an archived string sits: an object member (a field or a union
 /// tag) or an item of a list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -541,7 +576,7 @@ ${headers.join("\n")}
 
     /// Visit typed instructions and operands at their block-relative paths.
     pub fn visit_nodes<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: false, node: &mut node, printed: None, scalars: None });
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: false, tree: false, node: &mut node, printed: None, scalars: None });
     }
 
     /// Visit every instruction in a typed step list at its block-relative path.
@@ -552,25 +587,34 @@ ${headers.join("\n")}
                 step(path, effect);
             }
         };
-        self.visit(&mut String::new(), &mut Walk { steps_only: true, operands: false, node: &mut visitor, printed: None, scalars: None });
+        self.visit(&mut String::new(), &mut Walk { steps_only: true, operands: false, tree: false, node: &mut visitor, printed: None, scalars: None });
     }
 
     /// Visit every typed node, operands included, at its block-relative path.
     pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut node, printed: None, scalars: None });
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
     }
 
     /// Visit typed printed-clause carriers and integers at their archive paths.
     pub fn visit_printed<'a>(&'a self, mut fact: impl FnMut(&str, PrintedCarrier<'a>)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut |_, _| {}, printed: Some(&mut fact), scalars: None });
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut |_, _| {}, printed: Some(&mut fact), scalars: None });
     }
 
     /// Visit every archived string (an object member or union tag, or a
     /// list item) at its own path, with the string it spells.
     pub fn visit_scalars<'a>(&'a self, mut scalar: impl FnMut(&str, &'a str, ScalarPlace)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut |_, _| {}, printed: None, scalars: Some(&mut scalar) });
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut |_, _| {}, printed: None, scalars: Some(&mut scalar) });
     }
 
+    /// Visit every typed node, operands included, and every archived string
+    /// in one stream, in visit order: a node, then its own strings, then its
+    /// fields' members.
+    pub fn visit_tree<'a>(&'a self, event: impl FnMut(&str, TreeEvent<'a>)) {
+        let event = std::cell::RefCell::new(event);
+        let mut node = |path: &str, node| (event.borrow_mut())(path, TreeEvent::Node(node));
+        let mut scalar = |path: &str, value, place| (event.borrow_mut())(path, TreeEvent::Scalar(value, place));
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: true, node: &mut node, printed: None, scalars: Some(&mut scalar) });
+    }
     /// Visit every printed \`{"ref":"self"}\` carrier mutably at its block-relative path.
     pub fn rewrite_self_references<E>(&mut self, mut f: impl FnMut(&str, SelfReference<'_>) -> Result<(), E>) -> Result<(), E> {
         self.rewrite(&mut String::new(), &mut f)
@@ -580,7 +624,7 @@ ${headers.join("\n")}
 impl Effect {
     /// Visit an instruction and its nested operands at their step-relative paths.
     pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut node, printed: None, scalars: None });
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
     }
 
     /// The archive spelling of this instruction's discriminant.
@@ -634,6 +678,7 @@ type ScalarVisitor<'f, 'a> = &'f mut dyn FnMut(&str, &'a str, ScalarPlace);
 struct Walk<'f, 'a> {
     steps_only: bool,
     operands: bool,
+    tree: bool,
     node: &'f mut dyn FnMut(&str, AbilityNode<'a>),
     printed: Option<PrintedVisitor<'f, 'a>>,
     scalars: Option<ScalarVisitor<'f, 'a>>,

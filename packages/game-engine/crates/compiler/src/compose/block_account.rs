@@ -94,11 +94,9 @@ use crate::resolution::{
     SpanSegmentFields, SpanSegmentTrivia, StepResultRole, entry_path,
 };
 use crate::rules::each_other_player;
-use regex::Regex;
 use serde::de::{MapAccess, SeqAccess, Visitor};
 #[cfg(test)]
 use serde_json::Value;
-use std::sync::LazyLock;
 
 mod object_evidence;
 
@@ -164,9 +162,11 @@ fn face_account(
             .filter(|c| c.block != block)
             .cloned()
             .collect();
+        let omit = pruned.is_some().then_some("/effects/0/steps/0/riders");
+        let tree = Tree::new(typed, omit);
         let refs = match refs(
-            ability,
             &paths,
+            &tree,
             permanent,
             source.mana_cost.contains("{X}"),
             &linked,
@@ -368,21 +368,6 @@ enum Node {
 }
 
 impl Node {
-    fn get(&self, key: &str) -> Option<&Node> {
-        match self {
-            Node::Obj(fields) => fields.iter().find(|(k, _)| k == key).map(|(_, v)| v),
-            _ => None,
-        }
-    }
-    fn has(&self, key: &str) -> bool {
-        self.get(key).is_some()
-    }
-    fn str(&self, key: &str) -> Option<&str> {
-        match self.get(key) {
-            Some(Node::Str(s)) => Some(s),
-            _ => None,
-        }
-    }
     fn is_scalar(&self) -> bool {
         !matches!(self, Node::Arr(_) | Node::Obj(_))
     }
@@ -530,56 +515,6 @@ fn no(reason: &str) -> Decline {
     Decline(reason.to_owned())
 }
 
-/// CR 702: keyword abilities that are activated or triggered abilities.
-const ACTIVATED_OR_TRIGGERED_KEYWORDS: &[&str] = &[
-    "aura swap",
-    "commander ninjutsu",
-    "craft",
-    "cumulative upkeep",
-    "cycling",
-    "echo",
-    "embalm",
-    "encore",
-    "equip",
-    "eternalize",
-    "fortify",
-    "level up",
-    "ninjutsu",
-    "outlast",
-    "reconfigure",
-    "recover",
-    "reinforce",
-    "scavenge",
-    "transfigure",
-    "transmute",
-    "typecycling",
-    "unearth",
-];
-/// CR 601.2b, 601.2f-h: the player casting the card pays an alternative or
-/// additional cost a keyword prints; CR 116.2c, 702.37c: turning a face-down
-/// permanent up is the special-action player's; CR 702.21a: ward's cost is
-/// paid by the player whose spell or ability targets the permanent.
-const KEYWORD_PAYERS: &[(&str, You)] = &[
-    ("buyback", You::Role(ControllerRole::ProspectiveCaster)),
-    ("dash", You::Role(ControllerRole::ProspectiveCaster)),
-    ("escape", You::Role(ControllerRole::ProspectiveCaster)),
-    ("evoke", You::Role(ControllerRole::ProspectiveCaster)),
-    ("flashback", You::Role(ControllerRole::ProspectiveCaster)),
-    ("kicker", You::Role(ControllerRole::ProspectiveCaster)),
-    ("megamorph", You::Role(ControllerRole::SpecialActionPlayer)),
-    ("morph", You::Role(ControllerRole::SpecialActionPlayer)),
-    ("ward", You::Prospective),
-];
-/// Statics whose player is a prospective controller or caster.
-const PROSPECTIVE_STATICS: &[&str] = &["alternative-cost", "entry-copy"];
-/// CR 614.1c, 614.12: replacement effects that modify how a permanent enters;
-/// "you" is the player under whose control it will enter.
-const ENTRY_STATICS: &[&str] = &[
-    "as-enters",
-    "enters-tapped",
-    "enters-with-counters",
-    "entry-choice",
-];
 /// "It's still a land.": the restated types of an animated object.
 fn restates_types(sentence: &str) -> bool {
     let Some(body) = sentence.strip_suffix('.') else {
@@ -716,78 +651,347 @@ fn reroot(reference: &mut ResolvedRef, at: &str) {
     path.insert_str(0, at);
 }
 
-/// A quoted ability a static grants.
-static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/abilities/\d+/ability$").unwrap());
-/// The kinds of an ability block.
-const ABILITY_KINDS: &[&str] = &[
-    "activated",
-    "additional-cost",
-    "chapter",
-    "keywords",
-    "loyalty",
-    "spell",
-    "static",
-    "triggered",
-];
-/// "You"/"your" in a relation field.
-const YOUR: &[(&str, &str)] = &[
-    ("control", "you"),
-    ("controller", "you"),
-    ("during", "your"),
-    ("own", "you"),
-    ("owner", "your"),
-    ("turn", "your"),
-    ("whose", "your"),
-];
-const RELATION_FIELDS: &[&str] = &[
-    "battlefieldController",
-    "control",
-    "controller",
-    "during",
-    "own",
-    "owner",
-    "to",
-    "turn",
-    "whose",
-];
-const OTHER_PLAYERS: &[&str] = &[
-    "active-player",
-    "activator",
-    "an-opponent",
-    "each-affected-objects-controller",
-    "each-opponent",
-    "its-owner",
-    "not-you",
-    "opponent",
-    "owner",
-    "that-player",
-    "their",
-];
-/// CR 102.2, 102.3: a relation word naming the block controller's
-/// opponents or the other players, by the field that prints it.
-const DERIVED_PLAYERS: &[(&str, &str, PlayerRelation)] = &[
-    ("control", "opponent", PlayerRelation::Opponents),
-    ("control", "not-you", PlayerRelation::OtherPlayers),
-    ("owner", "an-opponent", PlayerRelation::Opponents),
-    ("whose", "each-opponent", PlayerRelation::Opponents),
-];
+/// The block's typed walk in field order: each object's path, the field it
+/// fills and its members (its archived words and its member objects), and
+/// the typed nodes at each path.
+struct Tree<'a> {
+    objects: Vec<Object<'a>>,
+    at: BTreeMap<String, usize>,
+    nodes: BTreeMap<String, Vec<ast::AbilityNode<'a>>>,
+}
+
+struct Object<'a> {
+    path: String,
+    field: Option<String>,
+    members: Vec<Member<'a>>,
+}
+
+enum Member<'a> {
+    /// An archived string at its own path, and the field that prints it.
+    Word {
+        path: String,
+        field: String,
+        value: &'a str,
+    },
+    Object(usize),
+}
+
+/// The object that holds `path` and the field it fills; a list's items
+/// fill the list's field.
+fn holder(path: &str) -> Option<(&str, &str)> {
+    let mut list = path;
+    while let Some((head, last)) = list.rsplit_once('/')
+        && !last.is_empty()
+        && last.bytes().all(|b| b.is_ascii_digit())
+    {
+        list = head;
+    }
+    list.rsplit_once('/')
+}
+
+impl<'a> Tree<'a> {
+    /// The walk of `ability`, without the subtree at `omit`.
+    fn new(ability: &'a ast::Ability, omit: Option<&str>) -> Self {
+        let omitted = |path: &str| {
+            omit.is_some_and(|omit| {
+                path.strip_prefix(omit)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            })
+        };
+        let mut events = vec![];
+        ability.visit_tree(|path, event| {
+            if !omitted(path) && !matches!(event, ast::TreeEvent::Node(ast::AbilityNode::Step(_))) {
+                events.push((path.to_owned(), event));
+            }
+        });
+        // A node printed as a bare word ("x") is a word of its holder.
+        let words: BTreeSet<&str> = events
+            .iter()
+            .filter(|(_, event)| matches!(event, ast::TreeEvent::Scalar(..)))
+            .map(|(path, _)| path.as_str())
+            .collect();
+        let mut tree = Tree {
+            objects: vec![Object {
+                path: String::new(),
+                field: None,
+                members: vec![],
+            }],
+            at: BTreeMap::from([(String::new(), 0)]),
+            nodes: BTreeMap::new(),
+        };
+        for (path, event) in &events {
+            match *event {
+                ast::TreeEvent::Node(node) => {
+                    tree.nodes.entry(path.clone()).or_default().push(node);
+                    if !words.contains(path.as_str()) {
+                        tree.object(path);
+                    }
+                }
+                ast::TreeEvent::Scalar(value, _) => {
+                    let Some((parent, field)) = holder(path) else {
+                        continue;
+                    };
+                    let parent = tree.object(parent);
+                    tree.objects[parent].members.push(Member::Word {
+                        path: path.clone(),
+                        field: field.to_owned(),
+                        value,
+                    });
+                }
+            }
+        }
+        tree
+    }
+
+    fn object(&mut self, path: &str) -> usize {
+        if let Some(&index) = self.at.get(path) {
+            return index;
+        }
+        let (parent, field) = holder(path).unwrap_or(("", path));
+        let parent = self.object(parent);
+        let index = self.objects.len();
+        self.objects.push(Object {
+            path: path.to_owned(),
+            field: Some(field.to_owned()),
+            members: vec![],
+        });
+        self.at.insert(path.to_owned(), index);
+        self.objects[parent].members.push(Member::Object(index));
+        index
+    }
+
+    fn nodes(&self, path: &str) -> impl Iterator<Item = ast::AbilityNode<'a>> + '_ {
+        self.nodes.get(path).into_iter().flatten().copied()
+    }
+
+    /// Whether the walk reaches `path`.
+    fn filled(&self, path: &str) -> bool {
+        self.at.contains_key(path)
+    }
+
+    /// The word an object prints as its own `name` field.
+    fn word(&self, object: usize, name: &str) -> Option<&'a str> {
+        let object = &self.objects[object];
+        object.members.iter().find_map(|member| match member {
+            Member::Word { path, field, value }
+                if field == name
+                    && path
+                        .strip_prefix(object.path.as_str())
+                        .and_then(|rest| rest.strip_prefix('/'))
+                        == Some(name) =>
+            {
+                Some(*value)
+            }
+            _ => None,
+        })
+    }
+}
+
+/// CR 113.10: an ability a static grants in quotes.
+fn quoted_at(path: &str) -> bool {
+    path.strip_suffix("/ability")
+        .and_then(|grant| grant.rsplit_once('/'))
+        .is_some_and(|(list, index)| {
+            list.ends_with("/abilities")
+                && !index.is_empty()
+                && index.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
+/// Whether a node is an ability, and whether it is a block kind with a
+/// scope of its own (CR 113.10).
+fn ability_node(node: ast::AbilityNode<'_>) -> Option<bool> {
+    use ast::{Ability, AbilityNode};
+    match node {
+        AbilityNode::Ability(ability) => Some(matches!(
+            ability,
+            Ability::Activated(_)
+                | Ability::AdditionalCost(_)
+                | Ability::Chapter(_)
+                | Ability::Keywords(_)
+                | Ability::Loyalty(_)
+                | Ability::Spell(_)
+                | Ability::Static(_)
+                | Ability::Triggered(_)
+        )),
+        AbilityNode::SolvedAbility(_)
+        | AbilityNode::AnchorAbility(_)
+        | AbilityNode::StaticAbility(_)
+        | AbilityNode::TriggeredAbility(_) => Some(true),
+        _ => None,
+    }
+}
+
+/// CR 614.1c, 614.12: replacement effects that modify how a permanent
+/// enters; "you" is the player under whose control it will enter.
+fn enters_replacement(effect: &ast::StaticEffect) -> bool {
+    matches!(
+        effect,
+        ast::StaticEffect::AsEnters(_)
+            | ast::StaticEffect::EntersTapped(_)
+            | ast::StaticEffect::EntersWithCounters(_)
+            | ast::StaticEffect::EntryChoice(_)
+    )
+}
+
+/// What a relation word names, by the field that prints it.
+#[derive(Clone, Copy)]
+enum Relation {
+    /// "You"/"your": the block's controller.
+    Controller,
+    /// CR 102.2, 102.3: the block controller's opponents or the other
+    /// players.
+    Derived(PlayerRelation),
+    /// CR 109.5: a zone owner printed "their", named by its instruction's
+    /// subject.
+    Their,
+    /// "Its owner's" library or hand.
+    ZoneOwner,
+    /// The moved object's owner, accounted with its instruction.
+    MovedOwner,
+    /// Another player this account does not prove.
+    Other,
+    Unrelated,
+}
+
+fn relation(field: &str, word: &str) -> Relation {
+    match (field, word) {
+        ("control" | "controller" | "own", "you")
+        | ("during" | "owner" | "turn" | "whose", "your") => Relation::Controller,
+        ("owner", "its-owner") => Relation::ZoneOwner,
+        ("to" | "controller", "owner") => Relation::MovedOwner,
+        ("control", "opponent") | ("owner", "an-opponent") | ("whose", "each-opponent") => {
+            Relation::Derived(PlayerRelation::Opponents)
+        }
+        ("control", "not-you") => Relation::Derived(PlayerRelation::OtherPlayers),
+        ("owner", "their") => Relation::Their,
+        (
+            "battlefieldController"
+            | "control"
+            | "controller"
+            | "during"
+            | "own"
+            | "owner"
+            | "to"
+            | "turn"
+            | "whose",
+            "active-player"
+            | "activator"
+            | "an-opponent"
+            | "each-affected-objects-controller"
+            | "each-opponent"
+            | "its-owner"
+            | "not-you"
+            | "opponent"
+            | "owner"
+            | "that-player"
+            | "their",
+        ) => Relation::Other,
+        _ => Relation::Unrelated,
+    }
+}
+
+/// Who a keyword's printed cost belongs to.
+#[derive(Clone, Copy, PartialEq)]
+enum KeywordCost {
+    /// CR 702: a keyword that is an activated or triggered ability.
+    Ability,
+    /// A cost paid by a player other than the ability's controller.
+    Payer(You),
+    /// A static keyword.
+    Static,
+}
+
+fn keyword_cost(keyword: &str) -> KeywordCost {
+    match keyword {
+        "aura swap" | "commander ninjutsu" | "craft" | "cumulative upkeep" | "cycling" | "echo"
+        | "embalm" | "encore" | "equip" | "eternalize" | "fortify" | "level up" | "ninjutsu"
+        | "outlast" | "reconfigure" | "recover" | "reinforce" | "scavenge" | "transfigure"
+        | "transmute" | "typecycling" | "unearth" => KeywordCost::Ability,
+        // CR 601.2b, 601.2f-h: the player casting the card pays an
+        // alternative or additional cost a keyword prints.
+        "buyback" | "dash" | "escape" | "evoke" | "flashback" | "kicker" => {
+            KeywordCost::Payer(You::Role(ControllerRole::ProspectiveCaster))
+        }
+        // CR 116.2c, 702.37c: turning a face-down permanent up is the
+        // special-action player's.
+        "megamorph" | "morph" => KeywordCost::Payer(You::Role(ControllerRole::SpecialActionPlayer)),
+        // CR 702.21a: ward's cost is paid by the player whose spell or
+        // ability targets the permanent.
+        "ward" => KeywordCost::Payer(You::Prospective),
+        _ => KeywordCost::Static,
+    }
+}
+
 /// Triggers whose event measures a quantity: damage dealt or life changed.
-const MEASURED_TRIGGERS: &[&str] = &[
-    "deals-damage",
-    "gains-life",
-    "is-dealt-damage",
-    "loses-life",
-    "pays-life",
-    "player-dealt-damage",
-];
-/// Effects whose unprinted creator or recipient is the controller.
-const INTRINSIC_PAYMENTS: &[&str] = &[
-    "blight",
-    "choice",
-    "collect-evidence",
-    "forage",
-    "waterbend",
-];
+fn measured(trigger: &ast::Trigger) -> bool {
+    use ast::Trigger;
+    matches!(
+        trigger,
+        Trigger::DealsDamage(_)
+            | Trigger::GainsLife(_)
+            | Trigger::IsDealtDamage(_)
+            | Trigger::LosesLife(_)
+            | Trigger::PaysLife(_)
+            | Trigger::PlayerDealtDamage(_)
+    )
+}
+
+/// The block's first instruction, or the first member of it.
+fn first_instruction(step: &str) -> bool {
+    let Some(mut rest) = step.strip_prefix("/effects/0/steps/0") else {
+        return false;
+    };
+    while let Some(member) = rest.strip_prefix("/steps/0") {
+        rest = member;
+    }
+    rest.is_empty()
+}
+
+/// A field of an instruction itself, or the object its damage recipient
+/// names.
+fn direct(path: &str) -> bool {
+    let Some(step) = step_of(path) else {
+        return false;
+    };
+    let rest = &path[step.len()..];
+    rest == "/to/ref" || rest.strip_prefix('/').is_some_and(letters)
+}
+
+/// An instruction's own operand, also of an instruction a delayed trigger
+/// of this block makes.
+fn operand(path: &str) -> bool {
+    let mut rest = path;
+    let mut instruction = false;
+    while let Some(step) = step_of(rest) {
+        rest = &rest[step.len()..];
+        instruction = true;
+    }
+    let Some(key) = rest.strip_prefix('/') else {
+        return false;
+    };
+    instruction && letters(key.strip_prefix("permission/").unwrap_or(key))
+}
+
+fn letters(key: &str) -> bool {
+    !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphabetic())
+}
+
+/// CR 700.2: the mode a path lies in, and the path within it.
+fn mode_split(path: &str) -> (&str, &str) {
+    let (mut end, mut from) = (0, 0);
+    while let Some(at) = path[from..].find("/options/") {
+        let start = from + at + "/options/".len();
+        match index(&path[start..]) {
+            Some((_, rest)) => {
+                end = path.len() - rest.len();
+                from = end;
+            }
+            None => from = start,
+        }
+    }
+    path.split_at(end)
+}
 #[derive(Clone, Copy, PartialEq)]
 enum You {
     Role(ControllerRole),
@@ -820,9 +1024,10 @@ enum Named {
 
 struct Walker<'a> {
     paths: &'a AbilityPaths<'a>,
+    tree: &'a Tree<'a>,
     kind: &'a str,
-    /// The trigger's discriminant, the role of its event object.
-    trigger: Option<&'a str>,
+    /// The trigger, whose discriminant is the role of its event object.
+    trigger: Option<&'a ast::Trigger>,
     /// The trigger matches one or more objects at once.
     grouped: bool,
     /// The players "that player" may name: the trigger's, then each target
@@ -867,6 +1072,9 @@ struct Walker<'a> {
     source_event: bool,
     /// Instructions whose objects a later selection was drawn from.
     refined: Vec<String>,
+    /// Members walked ahead of a later-ranked sibling that holds an object
+    /// ([`Walker::ordered`]): the printed order between them is unproved.
+    unordered: usize,
     /// Zone owners printed "their", named by their instruction's subject.
     their: Vec<String>,
     /// The printed subjects of the steps that group the instructions being
@@ -971,8 +1179,8 @@ fn controller(you: You) -> Proof<ResolvedRef> {
 
 /// The block's reference account, sorted by path.
 fn refs(
-    ability: &Node,
     paths: &AbilityPaths<'_>,
+    tree: &Tree<'_>,
     permanent: bool,
     x_cost: bool,
     linked: &[Choice],
@@ -1013,7 +1221,7 @@ fn refs(
     // enters-the-battlefield trigger that refers to X uses the X of the spell
     // that became it.
     let entering = match kind {
-        "static" => static_effect.is_some_and(|effect| ENTRY_STATICS.contains(&effect.tag())),
+        "static" => static_effect.is_some_and(enters_replacement),
         "triggered" => {
             matches!(trigger, Some(ast::Trigger::Enters(_)))
                 && matches!(
@@ -1034,8 +1242,9 @@ fn refs(
     };
     let mut walker = Walker {
         paths,
+        tree,
         kind,
-        trigger: trigger.map(ast::Trigger::tag),
+        trigger,
         grouped: trigger.is_some_and(ast::Trigger::grouped),
         players: match typed {
             ast::Ability::Triggered(block) => event_player(&block.trigger).into_iter().collect(),
@@ -1062,6 +1271,7 @@ fn refs(
         mentioned: false,
         source_event: false,
         refined: vec![],
+        unordered: 0,
         their: vec![],
         subjects: vec![],
         permanent_targets: vec![],
@@ -1073,7 +1283,7 @@ fn refs(
     if !decisions_linked(paths) {
         return Err(no("decision:unlinked"));
     }
-    walker.walk(ability, "", None, You::Role(role))?;
+    walker.walk(0, You::Role(role))?;
     for path in std::mem::take(&mut walker.their) {
         let subject = their(paths, &path, &walker.out)?;
         walker.out.push(subject);
@@ -1207,7 +1417,7 @@ fn index(path: &str) -> Option<(usize, &str)> {
     Some((path[..end].parse().ok()?, &path[end..]))
 }
 
-impl Walker<'_> {
+impl<'a> Walker<'a> {
     fn refer(&mut self, path: String, reference: ResolvedRef) {
         self.out.push(reference_entry(path, reference));
     }
@@ -1274,13 +1484,14 @@ impl Walker<'_> {
     /// selections are scoped to the ability; "this" is the object the grant
     /// gives it to, scoped to the grant; evaluated selections, event objects
     /// and instruction results need no scope.
-    fn quoted(&mut self, ability: &Node, path: &str) -> Proof<()> {
+    fn quoted(&mut self, path: &str) -> Proof<()> {
         let grant = path.strip_suffix("/ability").unwrap_or(path);
         let typed = self
             .paths
             .ability(path)
             .ok_or_else(|| no("scope:granted-ability"))?;
-        for mut entry in refs(ability, &AbilityPaths::new(typed), true, false, &[])? {
+        let tree = Tree::new(typed, None);
+        for mut entry in refs(&AbilityPaths::new(typed), &tree, true, false, &[])? {
             // Its references and scopes are paths in the granting block.
             let implicit_scope = match &mut entry {
                 RefEntry::Ref(row) => {
@@ -1337,98 +1548,135 @@ impl Walker<'_> {
         i64::try_from(slot).map_err(|_| no("target:slot"))
     }
 
-    fn walk(&mut self, node: &Node, path: &str, field: Option<&str>, you: You) -> Proof<()> {
-        if let (Node::Obj(fields), Some(ast::Effect::OptionalGroup(group))) =
-            (node, self.paths.effect(path))
-        {
+    fn walk(&mut self, index: usize, you: You) -> Proof<()> {
+        let tree = self.tree;
+        let object = &tree.objects[index];
+        let (path, field) = (object.path.as_str(), object.field.as_deref());
+        let effect = self.paths.effect(path);
+        if let Some(ast::Effect::OptionalGroup(group)) = effect {
             self.subjects.push((format!("{path}/who"), &group.who));
-            let walked = self.object(node, fields, path, field, you);
+            let walked = self.object(index, you);
             self.subjects.pop();
             return walked;
         }
-        match node {
-            Node::Obj(_) if self.repeats_subject(path, field) => Ok(()),
-            // CR 603.7, 603.12: a delayed or reflexive trigger is an ability
-            // of its own; the targets it chooses, its relations and bound
-            // values take its scope, which the account does not model. The
-            // enclosing ability's objects it names keep theirs.
-            Node::Obj(fields)
-                if matches!(
-                    node.str("effect"),
-                    Some("create-delayed-trigger" | "create-reflexive-trigger")
-                ) =>
-            {
-                let (before, slots) = (self.out.len(), self.slots.len());
-                if node.get("trigger").is_some_and(|t| t.has("what")) {
-                    self.delayed_events.push(format!("{path}/effects/"));
-                }
-                self.object(node, fields, path, field, you)?;
-                let inner = format!("{path}/");
-                if self.slots.len() > slots
-                    || self.out[before..].iter().any(|entry| {
-                        entry_path(entry).starts_with(&inner)
-                            && match entry {
-                                RefEntry::Derived(_) => true,
-                                RefEntry::Ref(row) => {
-                                    matches!(&*row.r#ref, ResolvedRef::BoundVar(_))
-                                }
-                                RefEntry::Evaluated(_) => false,
-                            }
-                    })
-                {
-                    return Err(no("scope:nested-ability"));
-                }
-                Ok(())
-            }
-            Node::Obj(fields) => self.object(node, fields, path, field, you),
-            Node::Arr(items) => {
-                for (i, item) in items.iter().enumerate() {
-                    self.walk(item, &format!("{path}/{i}"), field, you)?;
-                }
-                Ok(())
-            }
-            Node::Str(word) => {
-                let field = field.unwrap_or_default();
-                if YOUR.contains(&(field, word.as_str())) {
-                    let you = controller(you)?;
-                    self.refer(path.to_owned(), you);
-                } else if field == "owner"
-                    && word == "its-owner"
-                    && (path.ends_with("/to/owner") || path.ends_with("/library/owner"))
-                {
-                    // The library or hand of the moved object's owner.
-                } else if matches!(field, "to" | "controller") && word == "owner" {
-                    // The moved object's owner, accounted with its step.
-                } else if let Some(relation) = DERIVED_PLAYERS
-                    .iter()
-                    .find(|(f, w, _)| *f == field && *w == word)
-                    .map(|(_, _, relation)| relation)
-                {
-                    let of = controller(you)?;
-                    self.derive(path.to_owned(), *relation, of);
-                } else if field == "owner" && word == "their" {
-                    self.their.push(path.to_owned());
-                } else if RELATION_FIELDS.contains(&field) && OTHER_PLAYERS.contains(&word.as_str())
-                {
-                    return Err(Decline(format!("relation:{field}={word}")));
-                }
-                Ok(())
-            }
-            _ => Ok(()),
+        if self.repeats_subject(path, field) {
+            return Ok(());
         }
+        // CR 603.7, 603.12: a delayed or reflexive trigger is an ability
+        // of its own; the targets it chooses, its relations and bound
+        // values take its scope, which the account does not model. The
+        // enclosing ability's objects it names keep theirs.
+        if let Some(ast::Effect::CreateDelayedTrigger(_) | ast::Effect::CreateReflexiveTrigger(_)) =
+            effect
+        {
+            let (before, slots) = (self.out.len(), self.slots.len());
+            if tree.filled(&format!("{path}/trigger/what")) {
+                self.delayed_events.push(format!("{path}/effects/"));
+            }
+            self.object(index, you)?;
+            let inner = format!("{path}/");
+            if self.slots.len() > slots
+                || self.out[before..].iter().any(|entry| {
+                    entry_path(entry).starts_with(&inner)
+                        && match entry {
+                            RefEntry::Derived(_) => true,
+                            RefEntry::Ref(row) => {
+                                matches!(&*row.r#ref, ResolvedRef::BoundVar(_))
+                            }
+                            RefEntry::Evaluated(_) => false,
+                        }
+                })
+            {
+                return Err(no("scope:nested-ability"));
+            }
+            return Ok(());
+        }
+        self.object(index, you)
     }
 
-    fn object(
-        &mut self,
-        node: &Node,
-        fields: &[(String, Node)],
-        path: &str,
-        field: Option<&str>,
-        mut you: You,
-    ) -> Proof<()> {
-        use ast::ObjectRef;
+    /// CR 608.2c: the order the walk reads an object's members in, so that
+    /// a reference follows the objects it may name: a sentence's
+    /// instructions before its condition ("unless its controller pays"),
+    /// an instruction's objects before its duration ("for as long as it
+    /// remains tapped"), the counters and objects it counts ("for each
+    /// artifact they control") and a prevented damage's source ("dealt to
+    /// it by creatures blocking it"). The count is the deferred members
+    /// that trail; their printed order against the rest is unproved, so an
+    /// "other" set walked ahead of one holding an object declines.
+    fn ordered(&self, index: usize) -> (Vec<&'a Member<'a>>, usize) {
+        let tree = self.tree;
+        let object = &tree.objects[index];
+        let sentence = self.paths.sentence(&object.path).is_some();
+        let counters = matches!(
+            self.paths.effect(&object.path),
+            Some(ast::Effect::PutCounters(_))
+        );
+        let rank = |member: &Member<'_>| match member {
+            Member::Object(child) => {
+                let child = &tree.objects[*child];
+                match child.field.as_deref() {
+                    Some("steps") if sentence => 0,
+                    Some("count") if counters => 2,
+                    Some("forEach" | "by") => 2,
+                    _ if tree
+                        .nodes(&child.path)
+                        .any(|node| matches!(node, ast::AbilityNode::Duration(_))) =>
+                    {
+                        2
+                    }
+                    _ => 1,
+                }
+            }
+            Member::Word { .. } => 1,
+        };
+        let mut members: Vec<_> = object.members.iter().collect();
+        members.sort_by_key(|member| rank(member));
+        let deferred = members.iter().filter(|member| rank(member) == 2).count();
+        (members, deferred)
+    }
+
+    /// Whether the subtree at `path` prints a reference to an object other
+    /// than the source, which would make it context for "other".
+    fn mentions(&self, path: &str) -> bool {
+        let below = format!("{path}/");
+        self.tree.objects.iter().any(|object| {
+            (object.path == path || object.path.starts_with(&below))
+                && object_evidence::reference(self.paths, &object.path).is_some_and(|reference| {
+                    !matches!(reference, object_evidence::Reference::Source)
+                })
+        })
+    }
+
+    /// A relation word at `path`, printed in `field`.
+    fn word(&mut self, path: &str, field: &str, word: &str, you: You) -> Proof<()> {
+        match relation(field, word) {
+            Relation::Controller => {
+                let you = controller(you)?;
+                self.refer(path.to_owned(), you);
+            }
+            Relation::Derived(relation) => {
+                let of = controller(you)?;
+                self.derive(path.to_owned(), relation, of);
+            }
+            Relation::Their => self.their.push(path.to_owned()),
+            // The library or hand of the moved object's owner.
+            Relation::ZoneOwner
+                if path.ends_with("/to/owner") || path.ends_with("/library/owner") => {}
+            Relation::MovedOwner | Relation::Unrelated => {}
+            Relation::ZoneOwner | Relation::Other => {
+                return Err(Decline(format!("relation:{field}={word}")));
+            }
+        }
+        Ok(())
+    }
+
+    fn object(&mut self, index: usize, mut you: You) -> Proof<()> {
+        use ast::{AbilityNode, ObjectRef};
         use object_evidence::{self as evidence, Reference};
 
+        let tree = self.tree;
+        let object = &tree.objects[index];
+        let (path, field) = (object.path.as_str(), object.field.as_deref());
         if matches!(self.paths.condition(path), Some(ast::Condition::Kicked(_))) {
             self.kicked = Some(format!("{path}/what"));
         }
@@ -1437,15 +1685,22 @@ impl Walker<'_> {
         if evidence::selects_sacrifice(cost, effect) {
             self.sacrificed.push(format!("{path}/what"));
         }
-        // CR 113.10: an ability a static grants in quotes is accounted as
-        // its own block, scoped to it.
-        if field == Some("ability") && QUOTED.is_match(path) && node.str("kind").is_some() {
-            return self.quoted(node, path);
-        }
-        // CR 113.10: a nested ability has its own scope; a prevention's
-        // `kind` is the damage it prevents (CR 615.1), not an ability.
-        if !path.is_empty() && node.str("kind").is_some_and(|k| ABILITY_KINDS.contains(&k)) {
-            return Err(no("scope:nested-ability"));
+        if !path.is_empty() {
+            // CR 113.10: an ability a static grants in quotes is accounted
+            // as its own block, scoped to it.
+            if field == Some("ability")
+                && quoted_at(path)
+                && tree.nodes(path).any(|node| ability_node(node).is_some())
+            {
+                return self.quoted(path);
+            }
+            // CR 113.10: a nested ability has its own scope.
+            if tree
+                .nodes(path)
+                .any(|node| ability_node(node) == Some(true))
+            {
+                return Err(no("scope:nested-ability"));
+            }
         }
         if let Some(category) = self.evidence.made.get(path) {
             self.choices.push(Choice {
@@ -1456,17 +1711,15 @@ impl Walker<'_> {
         }
         // CR 607.2d: "the chosen" value is the one choice of its kind this
         // block made, else the one its entry ability made.
-        if matches!(node.str("choice"), Some("chosen-type" | "chosen-value"))
-            && fields
-                .iter()
-                .all(|(k, _)| matches!(k.as_str(), "choice" | "category" | "which"))
-            && node.str("which").is_none_or(|w| w == "chosen")
+        if let Some(&chosen) = self.evidence.named.get(path)
+            && object.members.iter().all(|member| {
+                matches!(member, Member::Word { field, .. }
+                    if matches!(field.as_str(), "choice" | "category" | "which"))
+            })
+            && tree
+                .word(index, "which")
+                .is_none_or(|which| which == "chosen")
         {
-            let chosen = *self
-                .evidence
-                .named
-                .get(path)
-                .ok_or_else(|| no("choice:carrier"))?;
             let own: Vec<_> = self
                 .choices
                 .iter()
@@ -1494,49 +1747,75 @@ impl Walker<'_> {
             self.refer(path.to_owned(), entry);
             return Ok(());
         }
-        if node
-            .str("static")
-            .is_some_and(|s| PROSPECTIVE_STATICS.contains(&s))
-        {
+        let static_effect = tree.nodes(path).find_map(|node| match node {
+            AbilityNode::StaticEffect(effect) => Some(effect),
+            _ => None,
+        });
+        let rider_entry = tree
+            .nodes(path)
+            .any(|node| matches!(node, AbilityNode::RiderEntry(_)));
+        // Statics whose player is a prospective controller or caster.
+        if matches!(
+            static_effect,
+            Some(ast::StaticEffect::AlternativeCost(_) | ast::StaticEffect::EntryCopy(_))
+        ) {
             you = You::Prospective;
         }
         // CR 109.5, 614.12: the permanents a static's entry replacement
         // applies to are filtered from its controller's view; only what
         // happens as one enters is its entering controller's.
         let applies_to = you;
-        if node
-            .str("static")
-            .is_some_and(|s| ENTRY_STATICS.contains(&s))
-        {
+        if static_effect.is_some_and(enters_replacement) || rider_entry {
             you = You::Role(ControllerRole::EnteringController);
         }
-        if node.has("variableDefinitions") {
+        let holds_static = static_effect.is_some() || rider_entry;
+        if tree.nodes(path).any(|node| {
+            matches!(node, AbilityNode::Ability(ast::Ability::Activated(block))
+                if block.variable_definitions.is_some())
+        }) {
             return Err(no("binding:variables"));
         }
         let scope = (self.bound_x.clone(), self.payer.clone());
-        if let Some(bindings) = node.get("bindings") {
-            // CR 107.3: "where X is ..." defines X for its own sentence.
-            let Node::Arr(bindings) = bindings else {
-                return Err(no("binding:shape"));
-            };
+        // CR 107.3: "where X is ..." defines X for its own sentence.
+        let bindings: Vec<_> = object
+            .members
+            .iter()
+            .filter_map(|member| match member {
+                Member::Object(child) => Some(*child),
+                Member::Word { .. } => None,
+            })
+            .filter(|child| tree.objects[*child].field.as_deref() == Some("bindings"))
+            .collect();
+        let bound_words = object
+            .members
+            .iter()
+            .any(|member| matches!(member, Member::Word { field, .. } if field == "bindings"));
+        if bound_words {
+            return Err(no("binding:shape"));
+        }
+        if !bindings.is_empty() {
             match bindings.as_slice() {
-                [binding] if binding.str("variable") == Some("x") && self.bound_x.is_none() => {
+                [binding]
+                    if tree.word(*binding, "variable") == Some("x") && self.bound_x.is_none() =>
+                {
                     self.bound_x = Some(format!("{path}/bindings/0"));
                 }
                 _ => return Err(no("binding:shape")),
             }
         }
+        let amount = tree.nodes(path).find_map(|node| match node {
+            AbilityNode::Amount(amount) => Some(amount),
+            _ => None,
+        });
         // CR 603.2, 608.2c: "that much" in the ability's first instruction
         // is the quantity the triggering event measured; after another
         // instruction it may count that instruction's result ("discards
         // their hand, then draws that many cards").
-        if node.str("amount") == Some("that-much") {
-            static FIRST: LazyLock<Regex> =
-                LazyLock::new(|| Regex::new(r"^/effects/0/steps/0(/steps/0)*$").unwrap());
+        if matches!(amount, Some(ast::Amount::ThatMuch(_))) {
             if self.kind != "triggered"
                 || self.grouped
-                || !self.trigger.is_some_and(|t| MEASURED_TRIGGERS.contains(&t))
-                || !step_of(path).is_some_and(|step| FIRST.is_match(step))
+                || !self.trigger.is_some_and(measured)
+                || !step_of(path).is_some_and(first_instruction)
             {
                 return Err(no("amount:that-much"));
             }
@@ -1545,7 +1824,15 @@ impl Walker<'_> {
                 step_result("/trigger", StepResultRole::Quantity),
             );
         }
-        if node.str("amount") == Some("x") {
+        let amount_x = matches!(amount, Some(ast::Amount::X(_)))
+            || tree.nodes(&format!("{path}/amount")).any(|node| {
+                matches!(
+                    node,
+                    AbilityNode::KeywordAmount(ast::KeywordInstanceAmount::X)
+                        | AbilityNode::LoyaltyCostAmount(ast::AbilityLoyaltyCostAmount::X)
+                )
+            });
+        if amount_x {
             let entry = match (&self.bound_x, self.x_announced) {
                 (Some(id), false) => bound_var(id),
                 (None, true) => announced_x(),
@@ -1554,9 +1841,6 @@ impl Walker<'_> {
             self.refer(path.to_owned(), entry);
         }
         if self.evidence.x_symbols.contains(path) {
-            let Some(Node::Arr(symbols)) = node.get("symbols") else {
-                return Err(no("binding:x-symbol"));
-            };
             // CR 107.3a, 107.3m: an activation cost's X is announced with
             // it; another {X} is the value its sentence's "where X is"
             // defines.
@@ -1568,32 +1852,36 @@ impl Walker<'_> {
                 (Some(id), false) => bound_var(id),
                 _ => return Err(no("binding:x-symbol")),
             };
-            for (i, symbol) in symbols.iter().enumerate() {
-                if matches!(symbol, Node::Str(x) if x == "X") {
-                    self.refer(format!("{path}/symbols/{i}"), entry.clone());
+            for member in &object.members {
+                if let Member::Word { path, field, value } = member
+                    && field == "symbols"
+                    && *value == "X"
+                {
+                    self.refer(path.clone(), entry.clone());
                 }
             }
         }
         if field == Some("keywords")
-            && let Some(keyword) = node.str("keyword")
+            && let Some(keyword) = tree.nodes(path).find_map(|node| match node {
+                AbilityNode::Keyword(keyword) => Some(keyword),
+                _ => None,
+            })
         {
-            let activated = ACTIVATED_OR_TRIGGERED_KEYWORDS.contains(&keyword);
-            let paid = KEYWORD_PAYERS.iter().find(|(k, _)| *k == keyword);
-            if node.has("costModifications") || node.has("additionalCosts") {
+            let class = keyword_cost(&keyword.keyword);
+            if keyword.cost_modifications.is_some() {
                 return Err(no("keyword:cost-modification"));
             }
-            if !activated && paid.is_none() && node.has("cost") {
+            if class == KeywordCost::Static && keyword.cost.is_some() {
                 return Err(no("keyword:static-cost"));
             }
-            you = match paid {
-                // CR 702.21a: the player whose spell or ability targets it.
-                Some((_, You::Prospective)) => {
+            you = match class {
+                KeywordCost::Payer(You::Prospective) => {
                     self.payer = Some(event_player_ref("becomes-target"));
                     You::Prospective
                 }
-                Some((_, role)) => *role,
-                None if activated => You::Role(ControllerRole::AbilityController),
-                None => You::Role(ControllerRole::StaticController),
+                KeywordCost::Payer(role) => role,
+                KeywordCost::Ability => You::Role(ControllerRole::AbilityController),
+                KeywordCost::Static => You::Role(ControllerRole::StaticController),
             };
         }
         // CR 400.7: a moved object is a new object; a source a cost moved
@@ -1602,7 +1890,7 @@ impl Walker<'_> {
             self.source_moved = true;
         }
         let in_trigger = path.starts_with("/trigger");
-        let printed_ref = node.str("ref");
+        let printed_ref = tree.word(index, "ref");
         let reference = evidence::reference(self.paths, path);
         // CR 603.2: "whenever you cast a Spirit spell" describes the event's
         // object without a reference.
@@ -1674,7 +1962,8 @@ impl Walker<'_> {
                     // CR 509.1h: the creature a "becomes blocked by"
                     // trigger names is its event's object, the blocker.
                     let named = if path == "/trigger/what"
-                        || (path == "/trigger/by" && self.trigger == Some("becomes-blocked"))
+                        || (path == "/trigger/by"
+                            && matches!(self.trigger, Some(ast::Trigger::BecomesBlocked(_))))
                     {
                         Named::EventObject { alias: false }
                     } else if in_trigger {
@@ -1763,7 +2052,7 @@ impl Walker<'_> {
             }
         } else if let Some(printed) = printed_ref {
             return Err(Decline(format!("ref:{printed}")));
-        } else if let Some(printed) = node.str("player") {
+        } else if let Some(printed) = tree.word(index, "player") {
             use ast::PlayerRef;
             match self.paths.player(path) {
                 Some(PlayerRef::You(_)) => {
@@ -1815,8 +2104,12 @@ impl Walker<'_> {
                     let of = match (self.kind, self.trigger) {
                         (
                             "triggered",
-                            Some(t @ ("attacks" | "attacks-and-isnt-blocked" | "becomes-blocked")),
-                        ) if !self.grouped => event_object(t),
+                            Some(
+                                trigger @ (ast::Trigger::Attacks(_)
+                                | ast::Trigger::AttacksAndIsntBlocked(_)
+                                | ast::Trigger::BecomesBlocked(_)),
+                            ),
+                        ) if !self.grouped => event_object(trigger.tag()),
                         ("static", _) => source(),
                         _ => return Err(no("player:defending-player")),
                     };
@@ -1824,14 +2117,24 @@ impl Walker<'_> {
                 }
                 _ => return Err(Decline(format!("player:{printed}"))),
             }
-        } else if let (Some(to), Some("to")) = (node.str("to"), field) {
+        } else if field == Some("to")
+            && let Some(to) = tree.nodes(path).find_map(|node| match node {
+                AbilityNode::DamageTarget(to) => Some(to),
+                _ => None,
+            })
+        {
             match to {
-                "any-target" => {
+                ast::DamageTarget::AnyTarget(_) => {
                     let slot = self.target(path)?;
                     self.refer(path.to_owned(), target_ref(slot));
                 }
-                "object" | "player" | "each" => {}
-                to => return Err(Decline(format!("to:{to}"))),
+                ast::DamageTarget::Object(_)
+                | ast::DamageTarget::Player(_)
+                | ast::DamageTarget::Each(_) => {}
+                _ => {
+                    let to = tree.word(index, "to").unwrap_or_default();
+                    return Err(Decline(format!("to:{to}")));
+                }
             }
         }
         // CR 118.12a: a cost in a condition is paid by the condition's
@@ -1861,8 +2164,18 @@ impl Walker<'_> {
                 _ => {}
             }
         }
-        if let Some(cost) = node.str("cost") {
-            if INTRINSIC_PAYMENTS.contains(&cost) {
+        // Effects whose unprinted creator or recipient is the controller.
+        if tree.word(index, "cost").is_some() {
+            if matches!(
+                cost,
+                Some(
+                    ast::Cost::Blight(_)
+                        | ast::Cost::Choice(_)
+                        | ast::Cost::CollectEvidence(_)
+                        | ast::Cost::Forage(_)
+                        | ast::Cost::Waterbend(_)
+                )
+            ) {
                 return Err(no("payment:intrinsic"));
             }
             let payer = match &self.payer {
@@ -1870,31 +2183,50 @@ impl Walker<'_> {
                 None => controller(you)?,
             };
             self.refer(format!("{path}/payer"), payer.clone());
-            if cost == "mill" || (cost == "discard" && node.str("what") == Some("hand")) {
+            let zone = match cost {
+                Some(ast::Cost::Mill(_)) => true,
+                Some(ast::Cost::Discard(discard)) => {
+                    matches!(*discard.what, ast::CostDiscardWhat::Hand)
+                }
+                _ => false,
+            };
+            if zone {
                 self.refer(format!("{path}/zone-owner"), payer);
             }
             // CR 107.5, 107.6: {T} and {Q} are this object's own.
-            if matches!(cost, "tap-self" | "untap-self") {
+            if matches!(cost, Some(ast::Cost::TapSelf(_) | ast::Cost::UntapSelf(_))) {
                 self.refer(format!("{path}/source"), source());
             }
         }
         // CR 508.1: "whenever you attack" is its controller declaring
         // attackers.
-        if node.str("trigger") == Some("you-attack") && !node.has("who") {
+        if tree
+            .nodes(path)
+            .any(|node| matches!(node, AbilityNode::Trigger(ast::Trigger::YouAttack(_))))
+        {
             let you = controller(you)?;
             self.refer(format!("{path}/who"), you);
         }
-        let your_turn = matches!(node.str("condition"), Some("your-turn" | "not-your-turn"))
-            || matches!(
-                node.str("duration"),
-                Some(
-                    "your-next-turn"
-                        | "end-of-your-next-turn"
-                        | "your-next-end-step"
-                        | "your-next-upkeep"
-                )
-            );
-        if your_turn && !node.has("whose") {
+        let your_turn = tree.nodes(path).any(|node| {
+            use ast::{Condition, Duration, EffectGrantPlayPermissionDuration as Permission};
+            matches!(
+                node,
+                AbilityNode::Condition(Condition::YourTurn(_) | Condition::NotYourTurn(_))
+                    | AbilityNode::Duration(
+                        Duration::YourNextTurn(_)
+                            | Duration::EndOfYourNextTurn(_)
+                            | Duration::YourNextEndStep(_)
+                            | Duration::YourNextUpkeep(_)
+                    )
+                    | AbilityNode::PermissionDuration(
+                        Permission::YourNextTurn(_)
+                            | Permission::EndOfYourNextTurn(_)
+                            | Permission::YourNextEndStep(_)
+                            | Permission::YourNextUpkeep(_)
+                    )
+            )
+        });
+        if your_turn {
             let you = controller(you)?;
             self.refer(format!("{path}/whose"), you);
         }
@@ -1908,29 +2240,59 @@ impl Walker<'_> {
             let you = controller(you)?;
             self.refer(format!("{path}/who"), you);
         }
-        for (key, child) in fields {
-            let you = if key == "what" && node.has("static") {
-                applies_to
-            } else {
-                you
-            };
-            let child_path = format!("{path}/{}", esc(key));
-            if key == "other" {
-                match resolution::other_polarity(self.paths, path) {
-                    Some(true) => self.other(path, &child_path)?,
-                    Some(false) => {}
-                    None => return Err(no("other:unproved")),
-                }
-            } else {
-                self.walk(child, &child_path, Some(key), you)?;
+        let mut owners = vec![];
+        let (members, deferred) = self.ordered(index);
+        let (early, late) = members.split_at(members.len() - deferred);
+        let unordered = usize::from(
+            !early.is_empty()
+                && late.iter().any(|member| {
+                    matches!(member, Member::Object(child)
+                        if self.mentions(&tree.objects[*child].path))
+                }),
+        );
+        self.unordered += unordered;
+        for (at, member) in members.iter().enumerate() {
+            if at == early.len() {
+                self.unordered -= unordered;
             }
+            match member {
+                Member::Word {
+                    path: at,
+                    field: key,
+                    value,
+                } => {
+                    let you = if key == "what" && holds_static {
+                        applies_to
+                    } else {
+                        you
+                    };
+                    self.word(at.as_str(), key.as_str(), value, you)?;
+                    if matches!(relation(key, value), Relation::MovedOwner)
+                        && field != Some(key.as_str())
+                        && tree.word(index, key) == Some(value)
+                    {
+                        owners.push(key.as_str());
+                    }
+                }
+                Member::Object(child) => {
+                    let you =
+                        if tree.objects[*child].field.as_deref() == Some("what") && holds_static {
+                            applies_to
+                        } else {
+                            you
+                        };
+                    self.walk(*child, you)?;
+                }
+            }
+        }
+        // CR 201.5: "other"/"another", after the object's own members so
+        // that every reference it prints counts as context.
+        if resolution::other_polarity(self.paths, path) == Some(true) {
+            self.other(path, &format!("{path}/other"))?;
         }
         // CR 400.3: "its owner's hand" names the owner of the moved object;
         // CR 110.2a: so does "under its owner's control".
-        for key in ["to", "controller"] {
-            if field == Some(key) || node.str(key) != Some("owner") {
-                continue;
-            }
+        for key in owners {
             let what = format!("{path}/what");
             let of = match self
                 .out
@@ -2013,10 +2375,8 @@ impl Walker<'_> {
         let card = cls == Some(ast::ObjectFilterCls::Card);
         // CR 700.2: a mode's instructions are read within the mode.
         let local = |p: &'_ str| -> (String, String) {
-            match OPTION.find_iter(p).last() {
-                Some(m) => (p[..m.end()].to_owned(), p[m.end()..].to_owned()),
-                None => (String::new(), p.to_owned()),
-            }
+            let (option, rest) = mode_split(p);
+            (option.to_owned(), rest.to_owned())
         };
         let sentence_of = |p: &str| {
             let (option, rest) = local(p);
@@ -2025,16 +2385,7 @@ impl Walker<'_> {
         let mut found: Vec<ResolvedRef> = vec![];
         let mut near = false;
         let mut cost_objects = false;
-        static DIRECT: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"^/effects/\d+/steps/\d+(/steps/\d+)*/([A-Za-z]+|to/ref)$").unwrap()
-        });
-        static OPTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/options/\d+").unwrap());
         let (option, path_local) = local(path);
-        // An instruction's own operand, also of an instruction a delayed
-        // trigger of this block makes.
-        static OPERAND: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"^(/effects/\d+/steps/\d+(/steps/\d+)*)+/(permission/)?[A-Za-z]+$").unwrap()
-        });
         // CR 603.7c: a delayed trigger's instructions may name its own
         // event's object, which the account does not model.
         if self
@@ -2090,7 +2441,7 @@ impl Walker<'_> {
             // recipient is not a later instruction's damage source.
             let recipient_as_source = at.ends_with("/to/ref") && path.ends_with("/source");
             if matches!(named, Named::Target(_) | Named::Selection)
-                && (!DIRECT.is_match(&at_local)
+                && (!direct(&at_local)
                     || (if at_option.is_empty() {
                         step_of(at) == step_of(path)
                     } else {
@@ -2123,9 +2474,15 @@ impl Walker<'_> {
             // CR 109.2: nor the permanent a battlefield event's object is.
             if card
                 && matches!(named, Named::EventObject { .. })
-                && self.trigger.is_some_and(|t| {
-                    matches!(t, "enters" | "attacks" | "blocks" | "becomes-blocked")
-                })
+                && matches!(
+                    self.trigger,
+                    Some(
+                        ast::Trigger::Enters(_)
+                            | ast::Trigger::Attacks(_)
+                            | ast::Trigger::Blocks(_)
+                            | ast::Trigger::BecomesBlocked(_)
+                    )
+                )
             {
                 continue;
             }
@@ -2148,12 +2505,13 @@ impl Walker<'_> {
                 // CR 509.1h: with a blocker as the event's object, the
                 // blocked source is the source.
                 Named::EventObject { alias: true }
-                    if self.blocked_by && self.trigger == Some("becomes-blocked") =>
+                    if self.blocked_by
+                        && matches!(self.trigger, Some(ast::Trigger::BecomesBlocked(_))) =>
                 {
                     (source(), true)
                 }
                 Named::EventObject { alias } => {
-                    let role = self.trigger.ok_or_else(|| no("pronoun:event"))?;
+                    let role = self.trigger.ok_or_else(|| no("pronoun:event"))?.tag();
                     // CR 603.2c: "one or more" names a group, not one object.
                     if self.grouped {
                         return Err(no("pronoun:event-group"));
@@ -2168,7 +2526,7 @@ impl Walker<'_> {
                     // source makes it a pronoun's antecedent as much as the
                     // event's object.
                     // A damage source is not what its instruction acts on.
-                    let earlier = DIRECT.is_match(at)
+                    let earlier = direct(at)
                         && !at.ends_with("/source")
                         && sentence_of(at) != sentence_of(path)
                         && !path.starts_with(&format!("{}/", sentence_of(at)));
@@ -2190,12 +2548,10 @@ impl Walker<'_> {
                 Named::Produced {
                     moved,
                     onto_battlefield: false,
-                } if !OPERAND.is_match(&path_local) && !moved.is_empty() => {
-                    match moved.as_slice() {
-                        [(Named::Target(slot), _)] => (target_ref(*slot), false),
-                        _ => return Err(no("pronoun:moved-object")),
-                    }
-                }
+                } if !operand(&path_local) && !moved.is_empty() => match moved.as_slice() {
+                    [(Named::Target(slot), _)] => (target_ref(*slot), false),
+                    _ => return Err(no("pronoun:moved-object")),
+                },
                 Named::Produced { .. } => (step_result(at, StepResultRole::Objects), false),
                 Named::Player => continue,
                 _ => return Err(no("pronoun:ambiguous")),
@@ -2230,10 +2586,10 @@ impl Walker<'_> {
         // restating the described class names the event's object.
         if cls.is_some()
             && cls == self.event_class
-            && let Some(role) = self.trigger
+            && let Some(trigger) = self.trigger
             && !self.grouped
         {
-            let candidate = (event_object(role), false);
+            let candidate = (event_object(trigger.tag()), false);
             if !candidates.contains(&candidate) {
                 candidates.push(candidate);
             }
@@ -2307,6 +2663,7 @@ impl Walker<'_> {
         if self.kind == "spell"
             || !self.permanent
             || self.mentioned
+            || self.unordered > 0
             || ((self.moved || self.left) && !path.starts_with("/trigger"))
         {
             return Err(no("other:context"));
@@ -3611,52 +3968,26 @@ mod tests {
 
     fn test_refs(ability: Value, permanent: bool) -> Proof<Vec<Value>> {
         let typed = ast::Ability::deserialize(&ability).unwrap();
-        let raw = serde_json::from_value(ability).unwrap();
-        Ok(
-            refs(&raw, &AbilityPaths::new(&typed), permanent, false, &[])?
-                .into_iter()
-                .map(|entry| serde_json::to_value(entry).unwrap())
-                .collect(),
-        )
+        Ok(refs(
+            &AbilityPaths::new(&typed),
+            &Tree::new(&typed, None),
+            permanent,
+            false,
+            &[],
+        )?
+        .into_iter()
+        .map(|entry| serde_json::to_value(entry).unwrap())
+        .collect())
     }
 
     /// The record's first block, in archive order, and its printed line.
     fn block(raw: &str) -> (Node, String) {
-        let record: Node = serde_json::from_str(raw).unwrap();
-        let Some(Node::Arr(faces)) = record.get("faces") else {
-            panic!("faces")
-        };
-        let result = faces[0].get("result").unwrap();
-        let (Some(Node::Arr(abilities)), Some(Node::Arr(lines))) =
-            (result.get("abilities"), result.get("lines"))
-        else {
-            panic!("blocks")
-        };
-        let mut abilities = abilities.iter();
-        let ability = abilities.next().unwrap();
-        let text = lines[0].str("text").unwrap().to_owned();
-        (serde_json::from_str(&json_text(ability)).unwrap(), text)
-    }
-
-    fn json_text(node: &Node) -> String {
-        match node {
-            Node::Null => "null".into(),
-            Node::Bool(b) => b.to_string(),
-            Node::Number => "1".into(),
-            Node::Str(s) => Value::from(s.as_str()).to_string(),
-            Node::Arr(items) => format!(
-                "[{}]",
-                items.iter().map(json_text).collect::<Vec<_>>().join(",")
-            ),
-            Node::Obj(fields) => format!(
-                "{{{}}}",
-                fields
-                    .iter()
-                    .map(|(k, v)| format!("{}:{}", Value::from(k.as_str()), json_text(v)))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ),
-        }
+        let row: Value = serde_json::from_str(raw).unwrap();
+        let text = row["faces"][0]["result"]["lines"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (serde_json::from_value(first_ability(raw)).unwrap(), text)
     }
 
     /// The pinned account of the record's card (taken from the frozen R5
@@ -3675,10 +4006,10 @@ mod tests {
     }
 
     fn proved(raw: &str, permanent: bool) -> Proof<Value> {
-        let (ability, text) = block(raw);
+        let (_, text) = block(raw);
         let typed = ast::Ability::deserialize(&first_ability(raw)).unwrap();
         Ok(json!({
-            "refs": refs(&ability, &AbilityPaths::new(&typed), permanent, false, &[])?,
+            "refs": refs(&AbilityPaths::new(&typed), &Tree::new(&typed, None), permanent, false, &[])?,
             "steps": resolution::step_entries(&typed).unwrap(),
             "spans": spans(&typed, &SpanFields::new(&typed), &text)?,
         }))
@@ -4179,5 +4510,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// CR 201.5, 608.2c: "other" in a permanent's ability excludes the
+    /// source only when the block mentions no other object before it. The
+    /// walk reads an instruction's duration after its objects, whose printed
+    /// order against them is unproved: a duration that names the source
+    /// leaves "other" the source; one that names another object declines.
+    #[test]
+    fn other_declines_ahead_of_a_deferred_reference() {
+        let row: Value = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/phase1-r5/6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2.json"
+        ))
+        .unwrap(); // Kavu Mauler
+        let with_duration = |what: Value| {
+            let mut ability = row["faces"][0]["result"]["abilities"][1].clone();
+            let step = &mut ability["effects"][0]["steps"][0];
+            step["what"] = json!({"ref": "each", "filter": {
+                "other": true, "types": ["creature"], "control": "you"}});
+            step.as_object_mut().unwrap().remove("forEach");
+            step["duration"] = json!({"duration": "as-long-as", "condition": {
+                "condition": "remains", "what": what,
+                "zone": {"zone": "battlefield"}}});
+            test_refs(ability, true)
+        };
+        let source = with_duration(json!({"ref": "this", "noun": "creature"})).unwrap();
+        assert!(source.contains(&json!({
+            "path": "/effects/0/steps/0/what/filter/other",
+            "ref": {"ref": "source"},
+        })));
+        assert_eq!(
+            with_duration(json!({"ref": "it"})).unwrap_err().0,
+            "other:context"
+        );
     }
 }
