@@ -140,7 +140,7 @@ pub(super) fn reflexive<'a>(
         {
             return Err(reject("optional_exile"));
         }
-        return Ok(Some(TriggerBody::ReflexiveExileAfterDeath(sentence)));
+        return Ok(Some(TriggerBody::ReflexiveAfterOptionalMove(sentence)));
     }
     let ast::Effect::PayCost(pay) = action else {
         return Err(reject("preceding_action"));
@@ -197,9 +197,26 @@ pub(super) fn lower_exile_reflexive(
         Context::Triggered,
     )?;
     Ok(Instruction::Kernel {
-        node: Node::ReflexiveExileAfterDeath {
-            program: Box::new(program),
-        },
+        node: Node::Seq(vec![
+            Node::Optional {
+                chooser: PlayerExpr::you(Context::Triggered),
+                node: Box::new(Node::Do(kir::Verb::Move {
+                    what: kir::SetExpr::One {
+                        object: kir::Ref::EventObject {
+                            role: kir::EventObjectRole::ZoneChangeSuccessor,
+                        },
+                    },
+                    to: kir::Destination::Exile,
+                })),
+            },
+            Node::Reflexive {
+                when: kir::ReflexiveWhen::Moved {
+                    step: 0,
+                    to: kir::ResultZone::Exile,
+                },
+                program: Box::new(program),
+            },
+        ]),
         source_block,
     })
 }
@@ -257,7 +274,7 @@ pub(super) fn lower_reflexive(
     )?;
     Ok(Instruction::Kernel {
         node: Node::Reflexive {
-            payment,
+            when: kir::ReflexiveWhen::PaidMana { payment },
             program: Box::new(program),
         },
         source_block,

@@ -314,6 +314,7 @@ struct Walk<'a, 'e> {
 struct StepProducer {
     signature: &'static VerbSignature,
     result_zone: Option<ResultZone>,
+    singleton_move: bool,
 }
 
 impl StepProducer {
@@ -335,6 +336,13 @@ impl StepProducer {
         Some(Self {
             signature,
             result_zone,
+            singleton_move: matches!(
+                verb,
+                Verb::Move {
+                    what: SetExpr::One { .. },
+                    ..
+                }
+            ),
         })
     }
 }
@@ -514,12 +522,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if self.env.event.is_none() || self.env.context != Context::Triggered {
                     return scope("event object outside a triggered ability");
                 }
-                if self
-                    .env
-                    .event
-                    .and_then(|event| event.pattern().object_role())
-                    != Some(*role)
-                {
+                let event = self.env.event.unwrap().pattern();
+                let successor = *role == EventObjectRole::ZoneChangeSuccessor
+                    && matches!(
+                        event,
+                        EventPattern::Enters { .. } | EventPattern::Dies { .. }
+                    );
+                if !successor && event.object_role() != Some(*role) {
                     return scope(format!("event does not bind object {role:?}"));
                 }
                 RefKind::Object
@@ -569,6 +578,11 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    fn supplies_event_player(&self, player: &PlayerExpr) -> bool {
+        matches!(player, PlayerExpr::Is { who: Ref::EventPlayer { role } }
+            if self.env.event.is_some_and(|event| event_supplies(event, *role)))
+    }
+
     fn pred(&mut self, pred: &Pred) -> Result<(), KirError> {
         for atom in &pred.0 {
             match atom {
@@ -610,7 +624,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // CR 201.5: identity with a reference is an event pattern's
                 // comparison; a resolving set never names one object this way.
                 Atom::Is { .. } => return unaudited("identity atom outside an event pattern"),
-                Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWithCommander { .. } => {
+                Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWith { .. } => {
                     return unaudited("commander designation outside a trigger predicate");
                 }
                 Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
@@ -634,9 +648,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of } | ZoneExpr::Library { of } => {
                 self.player(of)
             }
-            ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Exile | ZoneExpr::Stack => {
-                Ok(())
-            }
+            ZoneExpr::Anywhere
+            | ZoneExpr::Battlefield
+            | ZoneExpr::Graveyards
+            | ZoneExpr::Exile
+            | ZoneExpr::Stack => Ok(()),
         }
     }
 
@@ -801,7 +817,21 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
             }
             Amount::CommandZoneCasts { .. } => kind("command-zone cast count outside its static"),
-            Amount::TurnCasts { player } => self.player(player),
+            Amount::TurnCasts {
+                player,
+                through_event,
+            } => {
+                if *through_event
+                    && !self.scan
+                    && !self
+                        .env
+                        .event
+                        .is_some_and(|event| matches!(event.pattern(), EventPattern::Cast { .. }))
+                {
+                    return scope("cast history through an event requires a cast event");
+                }
+                self.player(player)
+            }
             // CR 604.3: characteristic-defining values have no kernel reader.
             Amount::Distinct { .. } => kind("characteristic-defining amount outside its static"),
             Amount::Total { .. } => kind("total outside a cost change or trigger predicate"),
@@ -855,9 +885,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             PlayerExpr::Is {
                 who: Ref::Controller { .. } | Ref::BoundVar { .. },
             } => Ok(()),
-            PlayerExpr::Is {
-                who: Ref::EventPlayer { role },
-            } if Self::recipient_role(*role) => Ok(()),
+            player if self.supplies_event_player(player) => Ok(()),
             PlayerExpr::Is {
                 who: Ref::Target { slot },
             } if self.env.targets[..=*slot as usize].iter().all(|target| {
@@ -896,7 +924,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => Self::audited_filter(
+            } => self.bound_filter(
                 &ZoneExpr::Battlefield,
                 &self.without_source_exclusion(filter)?,
             ),
@@ -1042,6 +1070,14 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// Scope and type of every operand of a verb. Total over [`Verb`].
     fn operands(&mut self, verb: &Verb) -> Result<(), KirError> {
         match verb {
+            Verb::CopySpell { what, count, .. } => {
+                self.expect(
+                    what,
+                    &[RefKind::Object, RefKind::StackObject],
+                    "spell copy source",
+                )?;
+                self.amount(count)
+            }
             Verb::SetDesignation { holder, .. } => self.player(holder),
             Verb::ReturnFromLinkedExile => Ok(()),
             Verb::MoveCapturedPermanent { .. } => Ok(()),
@@ -1104,6 +1140,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 rule: ReplacementRule::Destruction { what },
                 ..
             } => self.set(what),
+            Verb::InstallReplacement {
+                rule: ReplacementRule::Move { .. },
+                ..
+            } => unaudited("resolving move replacement"),
             // CR 701.24c: this is the resolving spell itself, rather than a
             // reference to one of the ordinary object domains.
             Verb::Move {
@@ -1112,6 +1152,30 @@ impl<'a, 'e> Walk<'a, 'e> {
                 },
                 to: Destination::OwnerLibraryShuffled,
             } if self.env.context == Context::Spell => Ok(()),
+            Verb::Move {
+                what:
+                    SetExpr::One {
+                        object:
+                            object @ Ref::EventObject {
+                                role: EventObjectRole::ZoneChangeSuccessor,
+                            },
+                    },
+                to,
+            } => {
+                if self.scan {
+                    self.reference(object)?;
+                } else if self.env.context != Context::Triggered
+                    || !self.env.event.is_some_and(|event| {
+                        matches!(
+                            event.pattern(),
+                            EventPattern::Enters { .. } | EventPattern::Dies { .. }
+                        )
+                    })
+                {
+                    return scope("move has no zone-change event successor");
+                }
+                self.destination(to)
+            }
             Verb::Move { what, to } => {
                 self.set(what)?;
                 self.destination(to)
@@ -1153,7 +1217,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ..
             } => {
                 self.player(player)?;
-                self.amount(count)?;
+                match count {
+                    Some(count) => self.amount(count)?,
+                    // "Sacrifice all" names a set, never one permanent.
+                    None if matches!(filter.0.as_slice(), [Atom::Is { .. }]) => {
+                        return Err(KirError::Type("sacrifice all of one object".into()));
+                    }
+                    None => {}
+                }
                 // CR 701.21a: "sacrifice it" names one permanent, which a
                 // spell's own source never is.
                 if let [Atom::Is { object }] = filter.0.as_slice() {
@@ -1296,6 +1367,20 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     /// A child node with its own step numbering.
+    /// A direct per-player leaf: audited as the instruction's own verb.
+    fn member_leaf(&mut self, verb: &Verb) -> Result<(), KirError> {
+        let steps = std::mem::take(&mut self.steps);
+        let result = self.operands(verb).and_then(|()| {
+            if !self.scan {
+                self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
+                verb_capabilities(verb, &mut self.out.capabilities);
+            }
+            Ok(())
+        });
+        self.steps = steps;
+        result
+    }
+
     fn nested(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         let steps = std::mem::take(&mut self.steps);
         let result = self.node(node, in_control);
@@ -1305,18 +1390,6 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn node(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         match node {
-            Node::CopySourceForEarlierCasts => {
-                if in_control
-                    || self.env.context != Context::Triggered
-                    || !self
-                        .env
-                        .event
-                        .is_some_and(|event| event.pattern().casts_source())
-                {
-                    return unaudited("copy of the triggering cast outside its own trigger");
-                }
-                Ok(())
-            }
             Node::Do(verb) => {
                 self.operands(verb)?;
                 if !self.scan {
@@ -1331,9 +1404,19 @@ impl<'a, 'e> Walk<'a, 'e> {
             Node::Seq(nodes) => {
                 let steps = std::mem::take(&mut self.steps);
                 let direct = self.direct_sequence_member;
-                let result = nodes.iter().try_for_each(|node| {
-                    self.direct_sequence_member = matches!(node, Node::Do(_) | Node::If { .. });
-                    self.node(node, true)?;
+                let result = nodes.iter().enumerate().try_for_each(|(index, node)| {
+                    let final_followup = !in_control
+                        && index + 1 == nodes.len()
+                        && matches!(
+                            node,
+                            Node::Reflexive {
+                                when: ReflexiveWhen::Moved { .. },
+                                ..
+                            }
+                        );
+                    self.direct_sequence_member =
+                        final_followup || matches!(node, Node::Do(_) | Node::If { .. });
+                    self.node(node, !final_followup)?;
                     self.steps.push(StepProducer::of(node));
                     Ok(())
                 });
@@ -1420,7 +1503,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                 };
                 self.bound.push((*var, bound));
-                let result = self.nested(body, true);
+                let result = match member_control(*var, over, body) {
+                    // The engine validates each member's control effect
+                    // against this instruction (CR 608.2c, 611.2c).
+                    Some(verb) if !in_control => self.member_leaf(verb),
+                    _ => self.nested(body, true),
+                };
                 self.bound.pop();
                 result
             }
@@ -1506,7 +1594,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 result
             }
             Node::ChooseSubjects { from, action } => {
-                if let ChoiceSubjects::Objects { set } = from {
+                if let ChoiceSubjects::Objects { set } = from
+                    && !matches!(set, SetExpr::LiveResult { .. })
+                {
                     self.control_set(set)?;
                 }
                 if self.scan {
@@ -1548,28 +1638,16 @@ impl<'a, 'e> Walk<'a, 'e> {
                         ChoiceSubjects::CounterHolders,
                         SubjectChoiceAction::AddExistingCounters { amount: 1 },
                     ) => {}
-                    (ChoiceSubjects::PreviousTokenCreation, SubjectChoiceAction::AttachSource)
-                        if self.env.context == Context::Triggered => {}
                     (
                         ChoiceSubjects::Objects {
                             set:
-                                SetExpr::Matching {
-                                    zone: ZoneExpr::Battlefield,
-                                    filter,
+                                SetExpr::LiveResult {
+                                    zone: ResultZone::Battlefield,
+                                    ..
                                 },
                         },
-                        SubjectChoiceAction::GrowAndAddType { amount, .. },
-                    ) if *amount > 0
-                        && filter.0.contains(&controller)
-                        && filter.0.contains(&Atom::Type {
-                            kind: CardKind::Creature,
-                        }) =>
-                    {
-                        self.out.capabilities.extend([
-                            Capability::PlusOneCountersV1,
-                            Capability::ResolvedCharacteristicsV1,
-                        ]);
-                    }
+                        SubjectChoiceAction::AttachSource,
+                    ) if self.env.context != Context::Spell => {}
                     _ => return unaudited("resolution subject choice"),
                 };
                 self.out.tiers = Tiers::EXECUTES;
@@ -1699,78 +1777,44 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.resolution_trigger();
                 Ok(())
             }
-            Node::Reflexive { payment, program } => {
+            Node::Reflexive { when, program } => {
                 if self.scan {
                     if self.event_subject.is_some() {
                         self.program(program)?;
                     }
                     return Ok(());
                 }
-                if in_control
-                    || self.env.context != Context::Triggered
-                    || payment.generic.is_negative()
-                    || payment.generic.to_u32().is_none_or(|n| n > 32)
-                    || payment.colored.len() > 32
-                    || (payment.generic == Quantity::zero() && payment.colored.is_empty())
-                {
-                    return unaudited("reflexive trigger payment");
+                if in_control || self.env.context != Context::Triggered {
+                    return unaudited("reflexive trigger control scope");
                 }
-                let child = resolution_trigger_body(program)?;
-                if !matches!(
-                    child,
-                    Node::Do(
-                        Verb::Damage { .. }
-                            | Verb::PutCounters { .. }
-                            | Verb::Tap { .. }
-                            | Verb::Destroy { .. }
-                            | Verb::Draw { .. }
-                    )
-                ) || program.targets.len() != 1
-                    || !matches!(
-                        program.targets[0].domain,
-                        TargetDomain::AnyDamageTarget
-                            | TargetDomain::AnyPlayer
-                            | TargetDomain::BattlefieldCreature
-                            | TargetDomain::BattlefieldPermanent
-                    )
-                {
-                    return unaudited("reflexive trigger body");
-                }
-                self.resolution_trigger_child(program, child)?;
-                self.resolution_trigger();
-                Ok(())
-            }
-            Node::ReflexiveExileAfterDeath { program } => {
-                if self.scan {
-                    if self.event_subject.is_some() {
-                        self.program(program)?;
+                match when {
+                    ReflexiveWhen::PaidMana { payment }
+                        if payment.generic.is_negative()
+                            || payment.generic.to_u32().is_none_or(|n| n > 32)
+                            || payment.colored.len() > 32
+                            || (payment.generic == Quantity::zero()
+                                && payment.colored.is_empty()) =>
+                    {
+                        return unaudited("reflexive trigger payment");
                     }
-                    return Ok(());
-                }
-                if in_control
-                    || self.env.context != Context::Triggered
-                    || !self
-                        .env
-                        .event
-                        .is_some_and(|event| *event.pattern() == EventPattern::self_dies())
-                {
-                    return unaudited("reflexive exile requires its source's death event");
+                    ReflexiveWhen::Moved { step, to } => {
+                        self.set(&SetExpr::LiveResult {
+                            step: *step,
+                            zone: *to,
+                            filter: Pred::default(),
+                        })?;
+                        if !self
+                            .steps
+                            .get(*step as usize)
+                            .and_then(Option::as_ref)
+                            .is_some_and(|producer| producer.singleton_move)
+                        {
+                            return unaudited("reflexive movement requires one moved object");
+                        }
+                    }
+                    _ => {}
                 }
                 let child = resolution_trigger_body(program)?;
-                if !matches!(program.targets.as_slice(), [target]
-                    if target.domain == TargetDomain::OwnGraveyardCreatureCard)
-                    || !matches!(
-                        child,
-                        Node::Do(Verb::Move {
-                            what: SetExpr::One {
-                                object: Ref::Target { slot: 0 }
-                            },
-                            to: Destination::OwnerHand,
-                        })
-                    )
-                {
-                    return unaudited("reflexive exile follow-up body");
-                }
                 self.resolution_trigger_child(program, child)?;
                 self.resolution_trigger();
                 Ok(())
@@ -1829,6 +1873,18 @@ impl<'a, 'e> Walk<'a, 'e> {
         if !matches!(from, SetExpr::Matching { .. }) {
             return unaudited("choice needs a current public object set");
         }
+        // CR 608.2d: choose one member, or as many as remain if none do.
+        if matches!(
+            from,
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                ..
+            }
+        ) && minimum == maximum
+            && minimum.as_fixed() == Some(&Quantity::from(1))
+        {
+            return Ok(());
+        }
         // CR 800.4a/g: an interactive choice stores candidates and a chooser
         // across concessions. Core cannot replace a departed chooser or
         // refresh candidates. These bounds force the empty or entire set.
@@ -1851,6 +1907,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 to: Destination::BattlefieldWithEffects { .. },
                 ..
             } => unaudited("entry effects require a direct instruction"),
+            Verb::SetCharacteristics {
+                what:
+                    SetExpr::Pool {
+                        pool: Ref::BoundVar { .. },
+                    },
+                ..
+            } => Ok(()),
             // This work needs a checked top-level owner for its durable result.
             Verb::CreateTokens { .. }
             | Verb::ModifyUntil { .. }
@@ -1886,18 +1949,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             Some(_) => kind(format!("{what} below {minimum}")),
             None => unaudited(format!("computed {what}")),
         }
-    }
-
-    /// The event-player roles whose player the life and draw executors read:
-    /// a cast trigger's caster and a step trigger's active player.
-    fn recipient_role(role: EventPlayerRole) -> bool {
-        matches!(
-            role,
-            EventPlayerRole::Caster
-                | EventPlayerRole::ActivePlayer
-                | EventPlayerRole::DrawingPlayer
-                | EventPlayerRole::DefendingPlayer
-        )
     }
 
     /// The target domain of a player expression that names one target.
@@ -1967,7 +2018,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => Self::audited_filter(
+            } => self.bound_filter(
                 &ZoneExpr::Battlefield,
                 &self.without_source_exclusion(filter)?,
             ),
@@ -1995,6 +2046,18 @@ impl<'a, 'e> Walk<'a, 'e> {
             return self.check_signature(signature, operands);
         }
         match verb {
+            Verb::CopySpell {
+                what: Ref::Source,
+                count,
+                ..
+            } if self
+                .env
+                .event
+                .is_some_and(|event| event.pattern().casts_source()) =>
+            {
+                self.audit_copy_count(count)
+            }
+            Verb::CopySpell { .. } => unaudited("spell copy requires a bound spell occurrence"),
             Verb::ReturnFromLinkedExile
                 if self.env.context == Context::Triggered
                     && self.env.event.is_some_and(|event| {
@@ -2083,6 +2146,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ReplacementRule::Destruction { .. } => {
                     unaudited("destruction replacement duration")
                 }
+                ReplacementRule::Move { .. } => unaudited("resolving move replacement"),
             },
             Verb::Attach {
                 what: Ref::Source,
@@ -2125,9 +2189,36 @@ impl<'a, 'e> Walk<'a, 'e> {
         Ok(Tiers::EXECUTES)
     }
 
+    /// Copy counts read numeric values without requiring a running
+    /// instruction continuation.
+    fn audit_copy_count(&self, amount: &Amount) -> Result<(), KirError> {
+        match amount {
+            Amount::TurnCasts { player, .. }
+                if player.is_you() || matches!(player, PlayerExpr::EachPlayer) =>
+            {
+                Ok(())
+            }
+            Amount::Difference {
+                minuend,
+                subtrahend,
+            } => {
+                self.audit_copy_count(minuend)?;
+                self.audit_copy_count(subtrahend)
+            }
+            Amount::Fixed { .. } => Ok(()),
+            _ => unaudited("spell copy count"),
+        }
+    }
+
     /// The atoms the core can evaluate for a set in this zone (CR 608.2h).
     fn audited_filter(zone: &ZoneExpr, filter: &Pred) -> Result<(), KirError> {
-        Self::audit_set_filter(zone, filter, false)
+        Self::audit_set_filter(zone, filter, false, &[])
+    }
+
+    /// [`Self::audited_filter`], also reading the variables enclosing
+    /// `ForEach` nodes bind.
+    pub(super) fn bound_filter(&self, zone: &ZoneExpr, filter: &Pred) -> Result<(), KirError> {
+        Self::audit_set_filter(zone, filter, false, &self.bound)
     }
 
     /// CR 109.1, 201.5: a permanent's own ability may exclude its exact
@@ -2136,6 +2227,11 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// before reading the rest, which is audited as an ordinary set filter.
     /// A spell's source is never on the battlefield and its "other" names
     /// an antecedent, so a spell never carries the exclusion.
+    /// Whether `id` is a player variable an enclosing `ForEach` binds.
+    pub(super) fn bound_player(&self, id: u32) -> bool {
+        bound_player(&self.bound, id)
+    }
+
     pub(super) fn without_source_exclusion(&self, filter: &Pred) -> Result<Pred, KirError> {
         let other = Atom::IsNot {
             object: Ref::Source,
@@ -2149,7 +2245,12 @@ impl<'a, 'e> Walk<'a, 'e> {
         Ok(rest)
     }
 
-    fn audit_set_filter(zone: &ZoneExpr, filter: &Pred, read_x: bool) -> Result<(), KirError> {
+    fn audit_set_filter(
+        zone: &ZoneExpr,
+        filter: &Pred,
+        read_x: bool,
+        bound: &[(u32, RefKind)],
+    ) -> Result<(), KirError> {
         for atom in &filter.0 {
             match atom {
                 // CR 110.5d, 506.3–4, 109.4: graveyard cards have no
@@ -2184,6 +2285,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                 }
                 Atom::OwnedBy { player } if player.is_you() => {}
+                // CR 608.2c: the player an enclosing per-player step binds.
+                Atom::OwnedBy {
+                    player: PlayerExpr::Is { who: Ref::BoundVar { id } },
+                } if bound_player(bound, *id) => {}
                 Atom::Counters { .. } => battlefield_target_atom(atom, true)?,
                 atom if read_x && *zone == ZoneExpr::Battlefield && mana_value_compares_to_announced_x(atom) => {}
                 Atom::Power { value, .. }
@@ -2196,9 +2301,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Atom::AnyOf { alternatives } => {
                     alternatives
                         .iter()
-                        .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, read_x))?;
+                        .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, read_x, bound))?;
                 }
-                Atom::Blocking | Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWithCommander { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
+                Atom::Blocking | Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWith { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
                 | Atom::ControllerTookSourceCombatDamage {}
                 | Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
                     return unaudited("set filter atom");
@@ -2241,6 +2346,10 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         } => {
             out.insert(Capability::RegenerationShieldV1);
         }
+        Verb::InstallReplacement {
+            rule: ReplacementRule::Move { .. },
+            ..
+        } => {}
         Verb::Move { what, to } => move_zone::capabilities(what, to, out),
         Verb::Tap { what } => tap::tap_capabilities(what, out),
         Verb::ChangeFace { .. } => {
@@ -2350,6 +2459,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         | Verb::Search { .. }
         | Verb::Attach { .. }
         | Verb::MoveCapturedPermanent { .. }
+        | Verb::CopySpell { .. }
         | Verb::Shuffle { .. } => {}
     }
 }
@@ -2358,20 +2468,11 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
 pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
     let mut out = BTreeSet::new();
     visit_verbs(node, &mut |verb| verb_capabilities(verb, &mut out));
-    if matches!(
-        node,
-        Node::Delayed { .. } | Node::Reflexive { .. } | Node::ReflexiveExileAfterDeath { .. }
-    ) {
+    if node.resolution_followup().is_some() {
         out.insert(Capability::ResolutionTriggerV1);
     }
     if let Node::ChooseSubjects { action, .. } = node {
         out.insert(subject_choice_capability(*action));
-        if matches!(action, SubjectChoiceAction::GrowAndAddType { .. }) {
-            out.extend([
-                Capability::PlusOneCountersV1,
-                Capability::ResolvedCharacteristicsV1,
-            ]);
-        }
     }
     if node.uses_continuation() {
         out.insert(Capability::KernelControlV1);
@@ -2381,9 +2482,7 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
 
 fn subject_choice_capability(action: SubjectChoiceAction) -> Capability {
     match action {
-        SubjectChoiceAction::ReturnToOwnerHand | SubjectChoiceAction::GrowAndAddType { .. } => {
-            Capability::ResolutionObjectChoiceV1
-        }
+        SubjectChoiceAction::ReturnToOwnerHand => Capability::ResolutionObjectChoiceV1,
         SubjectChoiceAction::CopyToken => Capability::PopulateV1,
         SubjectChoiceAction::AddExistingCounters { .. } => Capability::ProliferateV1,
         SubjectChoiceAction::AttachSource => Capability::AttachmentsV1,
@@ -2416,20 +2515,12 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
         | Node::Choose { body, .. }
         | Node::ChooseCreatureType { body, .. }
         | Node::RevealTop { body, .. } => visit_verbs_in(body, enter_triggers, visit),
-        Node::Delayed { program, .. }
-        | Node::Reflexive { program, .. }
-        | Node::ReflexiveExileAfterDeath { program }
-            if enter_triggers =>
-        {
+        Node::Delayed { program, .. } | Node::Reflexive { program, .. } if enter_triggers => {
             for Instruction::Kernel { node, .. } in &program.instructions {
                 visit_verbs_in(node, enter_triggers, visit);
             }
         }
-        Node::Delayed { .. }
-        | Node::Reflexive { .. }
-        | Node::ReflexiveExileAfterDeath { .. }
-        | Node::ChooseSubjects { .. }
-        | Node::CopySourceForEarlierCasts => {}
+        Node::Delayed { .. } | Node::Reflexive { .. } | Node::ChooseSubjects { .. } => {}
     }
 }
 
@@ -2481,4 +2572,47 @@ pub fn event_supplies_amount(event: &TriggerCondition) -> bool {
 /// The event-player role an event supplies, for lowerers of "that player".
 pub fn event_player_role(event: &TriggerCondition) -> Option<EventPlayerRole> {
     event_player_roles(event).first().copied()
+}
+
+/// Whether `id` is a player variable in `bound`, innermost binding first.
+fn bound_player(bound: &[(u32, RefKind)], id: u32) -> bool {
+    bound
+        .iter()
+        .rev()
+        .find(|(var, _)| *var == id)
+        .is_some_and(|(_, kind)| *kind == RefKind::Player)
+}
+
+/// CR 108.3, 608.2c: "each player gains control of all [permanents] they
+/// own": a top-level `ForEach` over players whose body gives the bound
+/// player control of the board set that player owns. Each permanent has one
+/// owner, so the members' sets are disjoint and each member's effect is
+/// validated against this instruction.
+fn member_control<'a>(var: u32, over: &Domain, body: &'a Node) -> Option<&'a Verb> {
+    let bound = PlayerExpr::Is {
+        who: Ref::BoundVar { id: var },
+    };
+    match (over, body) {
+        (
+            Domain::Players { .. },
+            Node::Do(
+                verb @ Verb::GainControl {
+                    what:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                    controller,
+                    ..
+                },
+            ),
+        ) if *controller == bound
+            && filter.0.contains(&Atom::OwnedBy {
+                player: bound.clone(),
+            }) =>
+        {
+            Some(verb)
+        }
+        _ => None,
+    }
 }

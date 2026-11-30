@@ -336,24 +336,10 @@ impl RulesTxn {
             // CR 712.11b-c, 712.12: evaluate each candidate using its chosen
             // face, including when the front and back have different types.
             let graveyard = obj.zone == (Zone::Graveyard { owner: player });
-            // CR 715.3d, 611.2a-b: an exiled card its owner may play.
-            let adventure = self.exile_permitted(player, obj);
-            if priority && (hand || command || graveyard || adventure) {
+            let exile = obj.zone == Zone::Exile && self.state.rules.cards[&id.card].owner == player;
+            if priority && (hand || command || graveyard || exile) {
                 for face in self.definition(id.card)?.faces() {
-                    if land_play
-                        && (hand
-                            || adventure
-                            || self
-                                .resolved_play_grant(
-                                    player,
-                                    obj,
-                                    face,
-                                    mtg_contracts::kir::PlayZone::OwnGraveyard,
-                                    true,
-                                )
-                                .is_some())
-                        && self.playable_land_face(player, id.card, face)?
-                    {
+                    if land_play && self.playable_land_face(player, id.card, face)? {
                         actions.push(match face {
                             CardFace::Front => Action::PlayLand { object: id },
                             CardFace::Back => Action::PlayLandBackFace { object: id },

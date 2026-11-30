@@ -1,11 +1,13 @@
 # Game protocol TypeScript SDK
 
+Kind: Contract.
+
 Generated transport for the Rust protocol. Rust public DTOs and
 [`protocol::ROUTES`](../src/protocol.rs) own exact schemas, methods and paths;
 [`src/client.ts`](src/client.ts) owns exported types/methods. The package root and
 `/browser` export production ESM/declarations from `dist/`, never source/examples.
-Production App composition remains a separate
-[client gate](../../../docs/game-client.md#delivered-scope-and-remaining-gates).
+Production App composition is a separate
+[client gate](../../../docs/game-client.md#qualification).
 
 ## Build and verify
 
@@ -80,7 +82,7 @@ sh scripts/engine-env.sh node packages/game-server/sdk/scripts/test-browser-host
 It uses picker import and an allowlisted same-origin test proxy, sends no commands
 and prints no credentials or observations; scrubbed results go to
 `generated/browser-host-proof-*.json`. No completed-game or crash-recovery claim
-follows. [Client evidence](../../../docs/game-client.md#reproducibility-and-current-acceptance) owns source-qualified results.
+follows; [client qualification](../../../docs/game-client.md#qualification) governs acceptance.
 
 ## Finite completion consumers
 

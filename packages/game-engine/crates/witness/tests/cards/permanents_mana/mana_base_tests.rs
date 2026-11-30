@@ -169,7 +169,8 @@ fn w3_sources_lower_to_exact_productions_costs_and_riders() {
         talisman.mana_abilities[1].production,
         ManaProduction::Choose {
             colors: vec![Color::U, Color::R],
-            amount: 1.into()
+            amount: 1.into(),
+            source_chosen: false,
         }
     );
     assert!(matches!(
@@ -185,7 +186,8 @@ fn w3_sources_lower_to_exact_productions_costs_and_riders() {
         definition(&c, "Gilded Lotus").mana_abilities[0].production,
         ManaProduction::Choose {
             colors: vec![Color::W, Color::U, Color::B, Color::R, Color::G],
-            amount: 3.into()
+            amount: 3.into(),
+            source_chosen: false,
         }
     );
     assert_eq!(

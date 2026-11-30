@@ -1,10 +1,11 @@
 # MTG Commander Deck Builder — Build Spec (v3)
 
+Kind: Contract.
+
 Current deck/account behavior and public compatibility; section numbers stay
 stable for source comments. [Architecture](../packages/multiverse/web/ARCHITECTURE.md)
 and [design](../packages/multiverse/web/DESIGN.md) own browser implementation and
 visuals; [operations](../packages/deck-builder/OPERATIONS.md) owns commands.
-History and build receipts are at Git `33dcbe9df5c0cc7fef5f8d67f97adb85a3af4cdb`.
 
 ## 1. What this is
 
@@ -516,10 +517,8 @@ image URLs and the public allowlist (§18.3) prevent invented stored cards and
 independent agent arithmetic. Nothing certifies an external agent's chat, strategy
 or Oracle reading, broader connector interoperability, long-running agent/memory
 workflows or human usability; old single-model evaluation is not a success-rate
-measurement. The build is complete; current gates are in the
-[backend manual](../packages/deck-builder/AGENTS.md#focused-test-gate), and
-[build-time evidence](https://github.com/joCaldwell/mtg-ecosystem/blob/33dcbe9df5c0cc7fef5f8d67f97adb85a3af4cdb/docs/deck-builder-spec.md#15-verified-at-build-time)
-is not current acceptance.
+measurement. Gates are in the
+[backend manual](../packages/deck-builder/AGENTS.md#focused-test-gate).
 
 ## 17. Accounts, modes and roles
 

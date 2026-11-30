@@ -73,6 +73,9 @@ impl RulesTxn {
             Frame::TurnFaceUp { payment } => {
                 payment.stage == face_down::FaceUpStage::Mana && payment.player == player
             }
+            Frame::AttackPayment { payment } => {
+                payment.stage == attack_cost::AttackPaymentStage::Mana && payment.player == player
+            }
             Frame::Mana { .. } => self.top().is_ok_and(|s| s.controller == player),
             Frame::ManaAbility { activation } => {
                 activation.player == player

@@ -1,11 +1,13 @@
 # Oracle text parser
 
+Kind: Contract.
+
 The hand-written TypeScript parser at `packages/oracle-parser` owns normalization,
 syntax AST and printed evidence. This guide owns parser syntax, archive
 contracts and ingestion. The [package manual](../packages/oracle-parser/AGENTS.md)
 owns local development constraints and commands. Rust owns semantic analysis,
 lowering and executable Card IR.
-[System architecture](../README.md#system-architecture) · [Catalog admission](game-engine-catalogs.md)
+[System architecture](../README.md#system-architecture) · [Engine architecture](game-engine-architecture.md)
 
 ## Pipeline and public API
 
@@ -134,7 +136,7 @@ types used by Rust. The schema and vocabulary pins hash compact UTF-8 JSON
 descriptors with sorted declarations, fields, cases and vocabulary entries.
 The generator pin hashes the generator source bytes. Before lowering, Rust
 verifies edit replay, token spans, quote order, node locations, fact ownership
-and target scope. [Rust printed evidence](game-engine-catalogs.md#rust-printed-evidence)
+and target scope. [Rust printed evidence](game-engine-architecture.md#rust-printed-evidence)
 owns that intake contract and records the three accepted generator identities.
 
 `PrintedCard::decode` and `PrintedFace::decode` read original JSON and locate
@@ -161,7 +163,10 @@ and publishes the candidate exclusively after the header and original source
 and evidence snapshots are visible. A parser or printed generator identity
 change during generation prevents publication.
 
-D0 streams the candidate and the pinned R6 baseline. It checks the baseline
+D0 and per-cut registration are transitional: the
+[direction](game-engine-rework.md#archive-cuts-and-certification) is one pinned
+source parsed by the current parser with regression tests on what changed. Until
+that follow-up lands, cuts still pass D0. D0 streams the candidate and the pinned R6 baseline. It checks the baseline
 header hash, file hash and length, then requires exact row bytes after removing
 the four retired binder fields from each R6 row. Exclusions retain their full
 bytes. D0 independently checks source and AST hash preimages, the source record
@@ -175,7 +180,7 @@ rows with the same source and passing hash checks. The header's acceptance
 counts must agree with the candidate rows. The receipt lists each changed row
 in `changedRows`, including its before and after statuses. Exclusions still
 require byte equality. Rust acceptance and registration follow the
-[catalog contract](game-engine-catalogs.md#catalog-source-and-commands).
+[catalog contract](game-engine-architecture.md#archive-cuts).
 
 For cached R6 capture comparisons,
 `python3 scripts/check-printed-regressions.py BASELINE CANDIDATE PREVIOUS`
@@ -188,7 +193,7 @@ coverage follows the canonical occurrence.
 
 Rust owns Card IR schema 1 and its validation; archive schemas are independent.
 `mtg-sim catalog build-ir ARCHIVE --out DIR` publishes whole-archive bulk IR
-([bulk admission](game-engine-catalogs.md#bulk-headless-admission)); per-set output
+([bulk admission](game-engine-architecture.md#profiles-and-admission)); per-set output
 would need complete set membership. Generated `packages/card-data/sets/` is never
 hand-edited or committed; engine catalogs remain small reviewed source fixtures.
 
@@ -212,8 +217,7 @@ nonacorn paper printing of each Oracle identity; a representative's `digital`
 flag alone does not exclude it, and no Un-set is classified wholesale. Token,
 double-faced token, emblem, art-series, planar, vanguard and scheme layouts are
 excluded and counted separately; all other unsupported cards are failures. Empty
-text is valid; missing/null face text fails. Legacy v1 scope misused the digital
-flag and is not comparable.
+text is valid; missing/null face text fails.
 
 Build paper evidence only from an explicitly downloaded, frozen `default_cards`
 JSONL file and bulk manifest:
@@ -243,11 +247,3 @@ matching, unchanged corpus/scope and review changed ASTs; reduced coverage may
 correct false successes. Before reusing a report, compare its parser source hash to `sourceIdentity()`
 in `scripts/validate-parser.ts`. R7 generation includes the archive writer in
 its parser source hash.
-
-## Historical checkpoint
-
-The 2026-10-16 checkpoint's 92.27% acceptance is historical, not execution
-support. Its pins are in
-[the immutable baseline](https://github.com/joCaldwell/mtg-ecosystem/blob/33dcbe9df5c0cc7fef5f8d67f97adb85a3af4cdb/docs/oracle_parser.md#source-qualified-checkpoint-and-remaining-work)
-and its audits remain under `.scryfall-cache/{checkpoint11-review.json,checkpoint11-grammar-gain-audit-coverage.json,archive-checkpoint11-independent-audit.json}`;
-reused archives identify their checkpoint by manifest hashes, not path.

@@ -303,6 +303,11 @@ impl Carriers {
             }
             _ => {}
         });
+        // CR 508.1d: "can't attack you unless their controller pays" is
+        // an attack cost, read whole by its lowerer.
+        if resolution::closed_attack_cost(ability).is_some() {
+            clauses.push(("/effect/rule/who".to_owned(), PrintedClause::Unless));
+        }
         if own_turn_cast_limit(ability) {
             clauses.push((
                 "/effect/permission/useLimit".to_owned(),

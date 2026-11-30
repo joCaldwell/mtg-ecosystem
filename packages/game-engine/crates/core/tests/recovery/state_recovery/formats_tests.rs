@@ -29,11 +29,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "4cc1772ec5d25b6a44585945892cb7ca0977752975e894af753654f67a628c73",
+    "118529f746b736818b3a311217649317f08cff328decd97119360eeef9d88f9f",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "7450779fa813a55f5640eef0150c6725b61cea4fc04d6ff513f4c08b9bf89afa",
+    "a26c1965761cfe6da472ed98e5dc9dcb6ba99c596f5caa00c97707449556ae96",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1870,8 +1870,10 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             }
             history["life_gained"] = serde_json::to_value(Quantity::from(2)).unwrap();
             history["life_lost"] = serde_json::to_value(Quantity::from(3)).unwrap();
-            history["limited_graveyard_grants"] =
-                serde_json::json!([Driver::object(&mid_resolution(), 0)]);
+            history["play_permission_uses"] = serde_json::json!([{
+                "permission": {"static": Driver::object(&mid_resolution(), 0)},
+                "count": 1
+            }]);
             sample["state"]["monarch"] = serde_json::json!(PlayerId(0));
             sample["state"]["frames"][0]["frame"]["condition_check"] =
                 serde_json::to_value(InterveningCheck::TurnHistory {
@@ -1921,7 +1923,17 @@ fn suspended_copy_targets() -> Game {
         .instructions
         .push(mtg_contracts::Instruction::Kernel {
             source_block: 0,
-            node: Node::CopySourceForEarlierCasts,
+            node: Node::Do(mtg_contracts::kir::Verb::CopySpell {
+                what: mtg_contracts::kir::Ref::Source,
+                count: mtg_contracts::kir::Amount::Difference {
+                    minuend: Box::new(mtg_contracts::kir::Amount::TurnCasts {
+                        player: PlayerExpr::EachPlayer,
+                        through_event: true,
+                    }),
+                    subtrahend: Box::new(mtg_contracts::kir::Amount::fixed(1)),
+                },
+                may_retarget: true,
+            }),
         });
     copy_source.triggered.push(mtg_contracts::TriggeredAbility {
         modal: None,

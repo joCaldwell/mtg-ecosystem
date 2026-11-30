@@ -57,6 +57,15 @@ impl Walk<'_, '_> {
                 Ok(Tiers::EXECUTES)
             }
             (
+                SetExpr::One {
+                    object:
+                        Ref::EventObject {
+                            role: EventObjectRole::ZoneChangeSuccessor,
+                        },
+                },
+                Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
+            ) => Ok(Tiers::EXECUTES),
+            (
                 SetExpr::LiveResult { .. } | SetExpr::Revealed { .. },
                 Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
             ) => Ok(Tiers::EXECUTES),
@@ -126,6 +135,7 @@ impl Walk<'_, '_> {
                 &ZoneExpr::Battlefield,
                 &self.without_source_exclusion(filter)?,
                 true,
+                &self.bound,
             )
             .map(|()| Tiers::EXECUTES),
             (

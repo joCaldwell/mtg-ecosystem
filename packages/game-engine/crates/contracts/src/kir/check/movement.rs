@@ -19,7 +19,13 @@ pub(super) fn names(verb: &Verb, named: Ref) -> bool {
             count,
             filter,
             ..
-        } => player_names(player, named) || amount_names(count, named) || pred_names(filter, named),
+        } => {
+            player_names(player, named)
+                || count
+                    .as_ref()
+                    .is_some_and(|count| amount_names(count, named))
+                || pred_names(filter, named)
+        }
         _ => false,
     }
 }
@@ -38,7 +44,11 @@ fn zone_names(zone: &ZoneExpr, named: Ref) -> bool {
         ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of } | ZoneExpr::Library { of } => {
             player_names(of, named)
         }
-        ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Exile | ZoneExpr::Stack => false,
+        ZoneExpr::Anywhere
+        | ZoneExpr::Battlefield
+        | ZoneExpr::Graveyards
+        | ZoneExpr::Exile
+        | ZoneExpr::Stack => false,
     }
 }
 
@@ -64,10 +74,10 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
 
 fn pred_names(pred: &Pred, named: Ref) -> bool {
     pred.0.iter().any(|atom| match atom {
-        Atom::ControlledBy { player }
-        | Atom::OwnedBy { player }
-        | Atom::CommanderOf { player }
-        | Atom::SharesCreatureTypeWithCommander { player } => player_names(player, named),
+        Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
+            player_names(player, named)
+        }
+        Atom::SharesCreatureTypeWith { set } => set_names(set, named),
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => amount_names(value, named),

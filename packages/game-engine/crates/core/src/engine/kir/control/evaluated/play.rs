@@ -59,10 +59,11 @@ impl RulesTxn {
         if play.casting || !self.is_live(play.chooser) || (!any_number && !play.cast.is_empty()) {
             return Ok(vec![]);
         }
+        let owner = self.kernel_root()?.stack_id;
         let mut offers = vec![];
         for &object in &play.remaining {
             if self
-                .resolution_spell_announcement(play.chooser, object)?
+                .resolution_spell_announcement(play.chooser, object, owner, &play.remaining)?
                 .is_some()
             {
                 offers.push(object);

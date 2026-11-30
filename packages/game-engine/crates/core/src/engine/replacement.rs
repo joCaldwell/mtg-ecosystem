@@ -22,7 +22,8 @@ use super::*;
 use batch_settlement::RegenerationPermission;
 use mtg_contracts::QuantityModification;
 use mtg_contracts::kir::{
-    CounterKind, CounterRecipients, EntryChoiceSpec, QuantityEvent, ReplacementOrigin, StaticRule,
+    CounterKind, CounterRecipients, Destination, EntryChoiceSpec, QuantityEvent, ReplacementOrigin,
+    ReplacementRule, Scope, StaticRule, ZoneExpr,
 };
 
 /// Choose one of the effects eligible for this member of the event (CR
@@ -134,30 +135,48 @@ impl RulesTxn {
                 destination,
                 Zone::Battlefield | Zone::Exile | Zone::Command { .. }
             );
-        let exile_instead_of_graveyard = matches!(destination, Zone::Graveyard { .. })
-            && self
-                .copiable_definition(object)?
-                .static_abilities
-                .iter()
-                .any(|ability| {
-                    matches!(
-                        ability.effect,
-                        StaticEffect::Rule {
-                            rule: StaticRule::ExileSourceInsteadOfGraveyard,
-                            condition: None,
-                        }
-                    )
-                })
-            && !self.printed_abilities_lost(object)?;
-        if !exile_on_leave && !exile_instead_of_graveyard {
-            return Ok(None);
-        }
+        let zone_matches = |proposed, zone: &ZoneExpr| {
+            matches!(
+                (proposed, zone),
+                (Zone::Battlefield, ZoneExpr::Battlefield)
+                    | (Zone::Exile, ZoneExpr::Exile)
+                    | (Zone::Graveyard { .. }, ZoneExpr::Graveyards)
+                    | (Zone::Stack, ZoneExpr::Stack)
+            )
+        };
+        let static_redirect = self
+            .copiable_definition(object)?
+            .static_abilities
+            .iter()
+            .any(|ability| {
+                let StaticEffect::Rule {
+                    rule:
+                        StaticRule::Replacement {
+                            effect:
+                                ReplacementRule::Move {
+                                    affects: Scope::Source,
+                                    from,
+                                    to,
+                                    instead: Destination::Exile,
+                                },
+                        },
+                    condition: None,
+                } = &ability.effect
+                else {
+                    return false;
+                };
+                from.as_ref()
+                    .is_none_or(|zone| zone_matches(prior.zone, zone))
+                    && zone_matches(destination, to)
+            });
+        let redirect =
+            exile_on_leave || (static_redirect && !self.printed_abilities_lost(object)?);
         Ok(next_replacement(
-            [ZoneRedirect {
+            (redirect && destination != Zone::Exile).then_some(ZoneRedirect {
                 proposed_destination: destination,
                 destination: Zone::Exile,
                 effect: None,
-            }],
+            }),
             &[],
             |redirect| redirect.effect,
             |_| Ok(0),
@@ -552,9 +571,10 @@ impl RulesTxn {
                 })
                 .collect(),
             ReplacementChoice::Entry {
-                spec: EntryChoiceSpec::Color,
+                spec: spec @ EntryChoiceSpec::Color { .. },
             } => [Color::W, Color::U, Color::B, Color::R, Color::G]
                 .into_iter()
+                .filter(|&color| spec.admits_color(color))
                 .map(|color| Candidate::Color { color })
                 .collect(),
             ReplacementChoice::Entry {
@@ -641,14 +661,13 @@ impl RulesTxn {
                     .ok_or("replacement answer outside its offer")?;
                 ReplacementAnswer::Order { key }
             }
-            (
-                ReplacementChoice::Entry {
-                    spec: EntryChoiceSpec::Color,
-                },
-                Candidate::Color { color },
-            ) => ReplacementAnswer::Entry {
-                selection: EntrySelection::Color { color: *color },
-            },
+            (ReplacementChoice::Entry { spec }, Candidate::Color { color })
+                if spec.admits_color(*color) =>
+            {
+                ReplacementAnswer::Entry {
+                    selection: EntrySelection::Color { color: *color },
+                }
+            }
             (
                 ReplacementChoice::Entry {
                     spec: EntryChoiceSpec::CreatureType,
@@ -871,13 +890,11 @@ impl RulesTxn {
                     offered.contains(key)
                 }
                 (
-                    ReplacementChoice::Entry {
-                        spec: EntryChoiceSpec::Color,
-                    },
+                    ReplacementChoice::Entry { spec },
                     ReplacementAnswer::Entry {
                         selection: EntrySelection::Color { color },
                     },
-                ) => *color != Color::C,
+                ) => spec.admits_color(*color),
                 (
                     ReplacementChoice::Entry {
                         spec: EntryChoiceSpec::CreatureType,

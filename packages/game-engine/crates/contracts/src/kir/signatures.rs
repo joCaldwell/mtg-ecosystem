@@ -327,6 +327,7 @@ const MOVE_SLOTS: &[OperandSlot] = &[
         accepts: &[
             OperandClass::Source,
             OperandClass::Target,
+            OperandClass::EventObject,
             OperandClass::Measure,
             OperandClass::StepResult,
             OperandClass::Bound,
@@ -563,7 +564,8 @@ pub enum Evaluated<'a> {
     },
     Sacrifice {
         player: &'a PlayerExpr,
-        count: &'a Amount,
+        /// `None`: every qualifying permanent, without a choice.
+        count: Option<&'a Amount>,
         filter: &'a Pred,
         greatest_power: bool,
     },
@@ -629,11 +631,10 @@ impl<'a> Evaluated<'a> {
             Self::PlayerAmount { amount, .. }
             | Self::Damage { amount, .. }
             | Self::Counters { amount, .. }
-            | Self::Sacrifice { count: amount, .. }
             | Self::Tokens { count: amount, .. }
             | Self::PartitionLibrary { amount, .. }
             | Self::CapturedPrefix { amount, .. } => Some(amount),
-            Self::Discard { amount, .. } => amount,
+            Self::Discard { amount, .. } | Self::Sacrifice { count: amount, .. } => amount,
             Self::Search { search, .. } => Some(&search.maximum),
             Self::Move { .. }
             | Self::TapStatus { .. }
@@ -719,17 +720,20 @@ impl<'a> Evaluated<'a> {
                 }
                 out
             }
-            Self::Sacrifice { player, count, .. } => vec![
-                (slot(0), OperandClass::player(player)),
-                (slot(1), OperandClass::amount(count)),
-                (
+            Self::Sacrifice { player, count, .. } => [
+                Some((slot(0), OperandClass::player(player))),
+                count.map(|count| (slot(1), OperandClass::amount(count))),
+                Some((
                     slot(2),
                     match self.designated() {
                         Some(object) => OperandClass::reference(object),
                         None => Some(OperandClass::Measure),
                     },
-                ),
-            ],
+                )),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
         }
     }
 }
@@ -890,7 +894,7 @@ impl Verb {
                 &SACRIFICE,
                 Evaluated::Sacrifice {
                     player,
-                    count,
+                    count: count.as_ref(),
                     filter,
                     greatest_power: *greatest_power,
                 },
@@ -925,7 +929,7 @@ pub fn step_producer(node: &Node) -> Option<(&'static VerbSignature, Option<u32>
     Some((verb.evaluated()?.0, child))
 }
 
-pub(crate) fn step_producer_verb(node: &Node) -> Option<(&Verb, Option<u32>)> {
+pub fn step_producer_verb(node: &Node) -> Option<(&Verb, Option<u32>)> {
     match node {
         Node::Do(verb) => Some((verb, None)),
         Node::Optional { node, .. }

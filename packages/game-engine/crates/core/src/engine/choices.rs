@@ -959,9 +959,17 @@ impl RulesTxn {
                 .programs()
                 .collect());
         }
-        Ok(d.spell_programs()
+        let programs: Vec<_> = d
+            .spell_programs()
             .chain(d.activated.iter().flat_map(|a| a.programs()))
             .chain(d.triggered.iter().flat_map(|a| a.programs()))
-            .collect())
+            .collect();
+        // CR 603.7e, 603.12: a follow-up has the original source and its
+        // own instruction cursor. Replay checks the actual invocation.
+        let followups = programs.iter().filter_map(|program| {
+            let Instruction::Kernel { node, .. } = program.instructions.last()?;
+            node.resolution_followup().map(|(_, program)| program)
+        });
+        Ok(programs.iter().copied().chain(followups).collect())
     }
 }

@@ -751,7 +751,7 @@ impl RulesTxn {
             cast_children: vec![],
             departure: StackDeparture::Unchanged,
             total_cost,
-            graveyard_grant: None,
+            play_permission: None,
             cast_from,
         };
         self.rules_mut().stack.push(entry);
@@ -1208,6 +1208,10 @@ impl RulesTxn {
         // owner's own hand, from the command zone as that owner's commander,
         // or from that owner's own graveyard with a supported permission. No other
         // origin exists for a cast spell (a copy is never cast).
+        let resolution_cast = matches!(
+            entry.play_permission,
+            Some(casting::PlayPermissionId::Resolution(_))
+        );
         if entry.kind.is_spell() && !self.is_spell_copy(entry) {
             let owner = self
                 .state
@@ -1221,17 +1225,12 @@ impl RulesTxn {
                     .definition(entry.source_id()?.card)?
                     .transformed_cast_cost()
                     .is_some();
-            // CR 608.2g: an effect cast it while resolving, from the zone
-            // that effect named, under the effect controller's control.
-            let resolution_cast = entry.without_mana_cost
-                && entry.graveyard_grant.is_none()
-                && !transformed_back
-                && matches!(
-                    entry.cast_from,
-                    Zone::Hand { .. } | Zone::Graveyard { .. } | Zone::Exile | Zone::Library { .. }
-                );
-            let consistent = resolution_cast
-                || entry.controller == owner
+            // CR 608.2g: an effect cast it while resolving, under that
+            // effect's permission, from the zone the effect named.
+            let consistent = if resolution_cast {
+                !transformed_back && self.valid_stack_play_permission(entry)
+            } else {
+                entry.controller == owner
                     && (!transformed_back || matches!(entry.cast_from, Zone::Graveyard { .. }))
                     && match entry.cast_from {
                         Zone::Hand { owner: from } => from == owner,
@@ -1247,41 +1246,36 @@ impl RulesTxn {
                         Zone::Graveyard { owner: from } => {
                             from == owner && {
                                 let d = self.stack_definition(entry)?;
-                                if entry.graveyard_grant.is_some() {
-                                    !transformed_back && self.valid_graveyard_cast_grant(entry)
+                                if entry.play_permission.is_some() {
+                                    !transformed_back && self.valid_stack_play_permission(entry)
                                 } else {
                                     d.can_cast_from_graveyard() || transformed_back
                                 }
                             }
                         }
-                        // CR 715.3d: an adventurer exiled by its resolving
-                        // Adventure, cast normally. Replay authenticates the
-                        // exiled incarnation's permission. CR 611.2a-b: or a
-                        // card cast under a resolved effect's permission.
-                        Zone::Exile => {
-                            self.adventurer_cast_from_exile(entry)?
-                                || self.permitted_cast_from_exile(entry)
-                        }
+                        Zone::Exile => self.valid_stack_play_permission(entry),
                         Zone::Battlefield | Zone::Library { .. } | Zone::Stack => false,
-                    };
+                    }
+            };
             if !consistent {
                 return Err("snapshot spell casting origin invariant".into());
             }
         }
-        if entry.graveyard_grant.is_some()
+        // CR 608.2g: only a resolving instruction casts without paying the
+        // mana cost, and only it names cards in a hand or library.
+        if (entry.play_permission.is_some()
             && !(entry.kind.is_spell()
                 && !self.is_spell_copy(entry)
-                && !entry.without_mana_cost
-                && matches!(entry.cast_from, Zone::Graveyard { .. }))
+                && (resolution_cast
+                    || matches!(entry.cast_from, Zone::Exile | Zone::Graveyard { .. }))))
+            || (entry.without_mana_cost && !resolution_cast)
         {
-            return Err("unexpected graveyard casting permission".into());
+            return Err("unexpected casting permission".into());
         }
         // CR 614.1a: a departure stamp is exactly what its cast fixed: the
         // printed graveyard route, or an effect that cast it while resolving.
         let departure_consistent = match entry.departure {
-            StackDeparture::ExileInsteadOfGraveyard => {
-                entry.kind.is_spell() && entry.without_mana_cost
-            }
+            StackDeparture::ExileInsteadOfGraveyard => entry.kind.is_spell() && resolution_cast,
             printed => printed == self.printed_departure(entry),
         };
         if !departure_consistent {
@@ -1293,14 +1287,6 @@ impl RulesTxn {
         self.validate_target_triggers(entry)?;
         self.validate_additional_cost_entry(entry)?;
 
-        if entry.kind.is_spell()
-            && entry.cast_from == Zone::Exile
-            && !entry.without_mana_cost
-            && !self.adventurer_cast_from_exile(entry)?
-            && !self.permitted_cast_from_exile(entry)
-        {
-            return Err("snapshot alternative casting cost/origin invariant".into());
-        }
         // CR 107.3a, 602.2b: a spell or activated ability announces its X.
         let x_spell = match entry.kind {
             StackKind::Spell => self.stack_definition(entry)?.x_mana_cost,

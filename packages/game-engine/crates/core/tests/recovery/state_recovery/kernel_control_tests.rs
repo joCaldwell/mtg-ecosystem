@@ -101,6 +101,12 @@ fn answer(game: &mut Game, response: Answer) {
     game.respond(request.player, request.id, response).unwrap();
 }
 
+fn choose_creature(game: &mut Game) {
+    let request = game.next_test_decision();
+    assert_eq!(request.reason, Reason::ResolveObjectChoice);
+    answer(game, request.pick_object(request.objects_offered()[0]));
+}
+
 #[test]
 fn nested_controls_restore_and_replay_at_live_choices() {
     let mut original = suspended_control();
@@ -114,13 +120,14 @@ fn nested_controls_restore_and_replay_at_live_choices() {
     let prepared = original.prepared.as_ref().clone();
     let mut restored = Game::restore(prepared.clone(), &original.snapshot().unwrap()).unwrap();
     for game in [&mut original, &mut restored] {
-        for _ in 0..4 {
-            {
-                let selected = game
-                    .next_test_decision()
-                    .select(Candidate::Flag { flag: Flag::Accept });
-                answer(game, selected)
-            };
+        let accept = Candidate::Flag { flag: Flag::Accept };
+        let optional = game.next_test_decision().select(accept.clone());
+        answer(game, optional);
+        choose_creature(game);
+        game.validate_state().unwrap();
+        for _ in 0..2 {
+            let payment = game.next_test_decision().select(accept.clone());
+            answer(game, payment);
             game.validate_state().unwrap();
         }
         assert!(matches!(
@@ -192,13 +199,15 @@ fn nested_controls_restore_and_replay_at_live_choices() {
 fn declining_optional_and_unless_payments_follows_only_selected_branches() {
     let mut g = suspended_control();
     let mut expected = g.state.rules.players[0].life.clone();
-    for perform in [false, true, false, false] {
-        {
-            let selected_answer = g.next_test_decision().select(Candidate::Flag {
-                flag: if perform { Flag::Accept } else { Flag::Decline },
-            });
-            answer(&mut g, selected_answer)
-        };
+    let decline = Candidate::Flag {
+        flag: Flag::Decline,
+    };
+    let optional = g.next_test_decision().select(decline.clone());
+    answer(&mut g, optional);
+    choose_creature(&mut g);
+    for _ in 0..2 {
+        let payment = g.next_test_decision().select(decline.clone());
+        answer(&mut g, payment);
     }
     assert!(matches!(
         g.advance(Budget::unlimited()),
@@ -1368,7 +1377,7 @@ fn sacrifice_siblings_read_actual_amount_objects_and_player() {
     let node = Node::Seq(vec![
         Node::Do(Verb::Sacrifice {
             player: PlayerExpr::target(0),
-            count: Amount::fixed(1),
+            count: Some(Amount::fixed(1)),
             filter: Pred::creatures(),
             greatest_power: false,
         }),

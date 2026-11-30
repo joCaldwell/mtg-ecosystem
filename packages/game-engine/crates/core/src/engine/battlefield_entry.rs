@@ -214,8 +214,8 @@ impl RulesTxn {
         // CR 614.12: the choice belongs to this incoming incarnation. Any
         // unanswered request suspends the entire entry transaction.
         if let Some(choice) = definition.static_abilities.iter().find_map(|ability| {
-            if let StaticEffect::ChooseOnEntry { choice } = ability.effect {
-                Some(choice)
+            if let StaticEffect::ChooseOnEntry { choice } = &ability.effect {
+                Some(choice.clone())
             } else {
                 None
             }

@@ -202,6 +202,42 @@ impl RulesTxn {
         self.return_kernel(task.resume)
     }
 
+    /// CR 603.12, 608.2c: the result of the earlier action supplies the event.
+    pub(super) fn collect_reflexive_step_move(
+        &mut self,
+        task: &Task,
+        step: u32,
+        to: ResultZone,
+    ) -> Result<(), String> {
+        let Some(result) = self.read_step_result(task, step)? else {
+            return Ok(());
+        };
+        let ([event], [member]) = (result.events.as_slice(), result.objects.as_slice()) else {
+            return Ok(());
+        };
+        let (event, member) = (event.clone(), member.clone());
+        let actual = self
+            .kernel_results()?
+            .iter()
+            .flat_map(InstructionOutcome::moves)
+            .find(|movement| {
+                movement.previous == member.prior
+                    && Some(movement.successor) == member.successor
+                    && Some(movement.destination) == member.destination
+                    && movement.destination == Self::result_zone(to)
+            })
+            .cloned()
+            .ok_or("missing actual for reflexive move")?;
+        self.collect_reflexive_move(event, actual)
+    }
+
+    pub(in crate::engine) fn result_zone(zone: ResultZone) -> Zone {
+        match zone {
+            ResultZone::Battlefield => Zone::Battlefield,
+            ResultZone::Exile => Zone::Exile,
+        }
+    }
+
     fn read_step_result(&self, task: &Task, step: u32) -> Result<Option<&StepResult>, String> {
         let mut parent = task.clone();
         let current = parent.path.pop().ok_or("step result outside sequence")?;
@@ -420,6 +456,21 @@ impl RulesTxn {
                     None => return Ok(Resolved::Absent(AbsentReason::NotChosen)),
                 }
             }
+            Ref::EventObject {
+                role: kir::EventObjectRole::ZoneChangeSuccessor,
+            } => {
+                let StackKind::Triggered {
+                    witness: TriggerEventWitness::ZoneChange { change, .. },
+                    ..
+                } = &entry.kind
+                else {
+                    return Ok(Resolved::Absent(AbsentReason::NoEventMember));
+                };
+                if self.zone(change.successor) != Some(change.destination) {
+                    return Ok(Resolved::Absent(AbsentReason::NoEventMember));
+                }
+                change.successor
+            }
             Ref::EventObject { .. } => match entry.kind.event_binding()?.object.as_deref() {
                 Some(facts) => facts.object,
                 None => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
@@ -481,6 +532,58 @@ impl RulesTxn {
     /// CR 611.2a-b, 400.7: one continuous effect names the exact exiled
     /// successors still in exile as the step is performed. With none, the
     /// step creates nothing.
+    pub(super) fn set_bound_characteristics(
+        &mut self,
+        task: Task,
+        what: &SetExpr,
+        values: &mtg_contracts::kir::CharacteristicSet,
+        until: Until,
+        block: u32,
+    ) -> Result<(), String> {
+        let frame = self.kernel_root()?.clone();
+        let actual = self
+            .bound_characteristic_kind(&task, what, values, until)?
+            .map(|kind| self.create_resolved_effect(&frame, kind, block))
+            .transpose()?;
+        self.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
+    }
+
+    pub(in crate::engine) fn bound_characteristic_kind(
+        &self,
+        task: &Task,
+        what: &SetExpr,
+        values: &mtg_contracts::kir::CharacteristicSet,
+        until: Until,
+    ) -> Result<Option<ResolvedEffectKind>, String> {
+        let mut targets = match self.evaluated_objects(task, what)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => return Ok(None),
+        };
+        targets.retain(|target| {
+            self.current(*target)
+                .is_ok_and(|o| o.present_on_battlefield())
+        });
+        if let Some(mtg_contracts::kir::Change::AddCreatureSubtypes { subtypes }) =
+            &values.type_change
+        {
+            targets.retain(|target| {
+                self.characteristics(*target).is_ok_and(|c| {
+                    c.has_type(CardKind::Creature)
+                        && subtypes.iter().any(|subtype| !c.has_subtype(subtype))
+                })
+            });
+        }
+        targets.sort_unstable();
+        targets.dedup();
+        Ok(
+            (!targets.is_empty()).then(|| ResolvedEffectKind::SetCharacteristics {
+                targets,
+                values: values.clone(),
+                until,
+            }),
+        )
+    }
+
     fn grant_play(
         &mut self,
         task: Task,
@@ -537,6 +640,62 @@ impl RulesTxn {
         )
     }
 
+    /// CR 611.2c, 613.1b: the control effect one member of an enclosing
+    /// `ForEach` creates, captured from the objects present as it is
+    /// performed, for the one live player its recipient denotes.
+    pub(in crate::engine) fn nested_control_kind(
+        &self,
+        task: &Task,
+        verb: &Verb,
+    ) -> Result<Option<ResolvedEffectKind>, String> {
+        let Verb::GainControl {
+            what: SetExpr::Matching { zone, filter },
+            controller,
+            until,
+        } = verb
+        else {
+            return Err("unexpected nested control effect".into());
+        };
+        let [recipient] = self.control_players(task, controller)?[..] else {
+            return Ok(None);
+        };
+        let mut targets = self.bound_set(task, zone, filter)?;
+        targets.retain(|&object| {
+            self.current(object)
+                .is_ok_and(|o| o.present_on_battlefield())
+        });
+        targets.sort();
+        if targets.is_empty()
+            || !self.is_live(recipient)
+            || (*until == Until::SourceLeaves
+                && !self
+                    .control_source_remains(self.entry(self.kernel_root()?.stack_id)?.source_id()?))
+        {
+            return Ok(None);
+        }
+        Ok(Some(ResolvedEffectKind::GainControl {
+            targets,
+            controller: recipient,
+            until: *until,
+        }))
+    }
+
+    pub(in crate::engine) fn nested_gain_control(
+        &mut self,
+        task: Task,
+        verb: &Verb,
+        block: u32,
+    ) -> Result<(), String> {
+        let actual = match self.nested_control_kind(&task, verb)? {
+            Some(kind) => {
+                let frame = self.kernel_root()?.clone();
+                Some(self.create_resolved_effect(&frame, kind, block)?)
+            }
+            None => None,
+        };
+        self.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
+    }
+
     pub(in crate::engine::kir::control) fn live_result(
         &self,
         task: &Task,
@@ -551,10 +710,7 @@ impl RulesTxn {
             return Ok(Resolved::Present(vec![]));
         };
         let you = self.entry(self.kernel_root()?.stack_id)?.controller;
-        let expected = match zone {
-            ResultZone::Battlefield => Zone::Battlefield,
-            ResultZone::Exile => Zone::Exile,
-        };
+        let expected = Self::result_zone(zone);
         Ok(Resolved::Present(
             result
                 .objects

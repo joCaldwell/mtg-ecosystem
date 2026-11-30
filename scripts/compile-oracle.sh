@@ -1,5 +1,5 @@
 #!/bin/sh
-# Compile Card IR from one frozen input manifest (docs/game-engine-catalogs.md#frozen-input-compile).
+# Compile Card IR from one frozen input manifest (docs/game-engine-architecture.md#frozen-input-compile).
 #
 #   sh scripts/compile-oracle.sh --inputs FROZEN_MANIFEST --out NEW_DIR [--reader auto|fresh|cached]
 #   sh scripts/compile-oracle.sh identity --inputs FROZEN_MANIFEST

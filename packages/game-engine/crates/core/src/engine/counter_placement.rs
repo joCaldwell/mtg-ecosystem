@@ -3,9 +3,7 @@
 //! Freeze instruction allocations, then place all surviving amounts in one
 //! batch. Costs and their reversal are separate.
 use super::*;
-use mtg_contracts::kir::{
-    ChoiceSubjects, CounterKind, PlayerCounterKind, PlayerExpr, SetExpr, SubjectChoiceAction,
-};
+use mtg_contracts::kir::{CounterKind, PlayerCounterKind, PlayerExpr};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,26 +35,6 @@ pub struct CounterPlacementTransaction {
     pub kernel: Option<FrameLink>,
 }
 impl RulesTxn {
-    pub(super) fn begin_creature_growth(
-        &mut self,
-        frame: Resolving,
-        object: ObjectId,
-        amount: u32,
-        cause: BatchCause,
-    ) -> Result<(), String> {
-        self.begin_counter_transaction(
-            frame,
-            vec![CounterPlacementMember {
-                object,
-                counter: CounterKind::PlusOnePlusOne,
-                amount: Quantity::from(i64::from(amount)),
-            }],
-            vec![],
-            cause,
-            None,
-        )
-    }
-
     /// CR 122.6: an evaluated kernel step's placement, which resumes `kernel`.
     pub(super) fn begin_kernel_counter_placements(
         &mut self,
@@ -409,33 +387,6 @@ impl RulesTxn {
                 }
                 source_block
             }
-            Instruction::Kernel {
-                node:
-                    mtg_contracts::kir::Node::ChooseSubjects {
-                        from:
-                            ChoiceSubjects::Objects {
-                                set: SetExpr::Matching { zone, filter },
-                            },
-                        action: SubjectChoiceAction::GrowAndAddType { amount, .. },
-                    },
-                source_block,
-            } => {
-                let [member] = members.as_slice() else {
-                    return Err("creature growth needs one recipient".into());
-                };
-                if !players.is_empty()
-                    || member.counter != CounterKind::PlusOnePlusOne
-                    || member.amount != Quantity::from(i64::from(*amount))
-                    || (self.current(member.object).is_ok()
-                        && !self
-                            .kernel_set(frame, zone, filter)?
-                            .0
-                            .contains(&member.object))
-                {
-                    return Err("invalid creature growth selection".into());
-                }
-                source_block
-            }
             _ => return Err("counter placement instruction origin".into()),
         };
         if *cause != self.instruction_cause(frame, *block)? {
@@ -534,19 +485,6 @@ impl RulesTxn {
         let tx = self.counter_transaction()?;
         let frame = tx.frame.as_ref().clone();
         let kernel = tx.kernel;
-        if kernel.is_none()
-            && let Ok((_, SubjectChoiceAction::GrowAndAddType { subtype, .. }, block)) =
-                self.subject_choice_spec(&frame)
-            && let [member] = tx.members.as_slice()
-            && let Some(kind) = self.creature_growth_type_change(member.object, subtype)?
-        {
-            // CR 701.47a: the type change follows counter placement even if
-            // a replacement prevented the placement. SBAs wait for resolution.
-            self.rules_mut().frame = Frame::Resolve {
-                frame: frame.clone(),
-            };
-            self.create_resolved_effect(&frame, kind, block)?;
-        }
         self.finish_counter_placement(frame, kernel, actuals)
     }
 

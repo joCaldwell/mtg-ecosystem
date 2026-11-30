@@ -590,7 +590,7 @@ impl RulesTxn {
                             || original.face != CardFace::Front
                             || self.state.rules.tokens.contains_key(&original.card)
                             || stack_id.0 >= self.state.rules.next_stack_id
-                            || !source.supports_copy_source_for_earlier_casts()
+                            || !source.supports_cast_snapshot_copy()
                             || !source
                                 .triggered
                                 .iter()

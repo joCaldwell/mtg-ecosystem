@@ -226,6 +226,36 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
         {
             ManaProduction::CommanderColor
         }
+        // CR 106.1a, 607.2d: "Add {G} or one mana of the chosen color".
+        M::Choice(choice)
+            if choice
+                .options
+                .iter()
+                .any(|option| matches!(option, M::ChosenColor(_))) =>
+        {
+            let mut colors = vec![];
+            let mut chosen = 0;
+            for option in &choice.options {
+                match production(option)? {
+                    ManaProduction::Fixed { symbols } if symbols.len() == 1 => {
+                        if colors.contains(&symbols[0]) || symbols[0] == Color::C {
+                            return Err(unsupported_production());
+                        }
+                        colors.push(symbols[0]);
+                    }
+                    ManaProduction::SourceChosenColor => chosen += 1,
+                    _ => return Err(unsupported_production()),
+                }
+            }
+            if chosen != 1 || colors.is_empty() {
+                return Err(unsupported_production());
+            }
+            ManaProduction::Choose {
+                colors,
+                amount: Quantity::from(1),
+                source_chosen: true,
+            }
+        }
         M::Choice(choice) => {
             let mut bundles = vec![];
             for option in &choice.options {
@@ -246,6 +276,7 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
                 ManaProduction::Choose {
                     colors: bundles.into_iter().map(|bundle| bundle[0]).collect(),
                     amount: Quantity::from(1),
+                    source_chosen: false,
                 }
             } else {
                 ManaProduction::Bundles { options: bundles }
@@ -270,6 +301,7 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
         M::AnyOneColor(any) => ManaProduction::Choose {
             colors: ALL_COLORS.to_vec(),
             amount: fixed_positive_amount(&any.amount)?,
+            source_chosen: false,
         },
         M::What(what)
             if what.mana == ast::ManaProductionWhatMana::CouldProduce && one(&what.amount) =>
@@ -485,8 +517,13 @@ pub(crate) fn lower_spend_trigger(
         {
             return Err(reject("spell relation"));
         }
-        spell.0.push(Atom::SharesCreatureTypeWithCommander {
-            player: PlayerExpr::you(kir::Context::Triggered),
+        spell.0.push(Atom::SharesCreatureTypeWith {
+            set: kir::SetExpr::Matching {
+                zone: kir::ZoneExpr::Anywhere,
+                filter: Pred(vec![Atom::CommanderOf {
+                    player: PlayerExpr::you(kir::Context::Triggered),
+                }]),
+            },
         });
     }
     if relations.len() > 1 {

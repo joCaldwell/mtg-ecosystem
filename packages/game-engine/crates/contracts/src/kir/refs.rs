@@ -49,6 +49,8 @@ pub enum EventObjectRole {
     Blocked,
     Sacrificed,
     LeftBattlefield,
+    /// CR 400.7d: the event object's exact successor in the public zone it reached.
+    ZoneChangeSuccessor,
 }
 
 /// The player an event reference names.

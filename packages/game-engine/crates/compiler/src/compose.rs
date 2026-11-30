@@ -112,7 +112,7 @@ fn check_block_fields(fields: &[(&str, bool)]) -> Result<(), Failure> {
 enum TriggerBody<'a> {
     Effects(&'a [ast::Sentence]),
     Reflexive(ManaCost, &'a ast::Sentence),
-    ReflexiveExileAfterDeath(&'a ast::Sentence),
+    ReflexiveAfterOptionalMove(&'a ast::Sentence),
     ReturnFromLinkedExile,
 }
 
@@ -166,7 +166,23 @@ fn quoted_ability(
 }
 
 fn direct_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
-    effects.iter().try_for_each(direct_sentence)
+    effects
+        .iter()
+        .enumerate()
+        .try_for_each(|(index, sentence)| {
+            // CR 608.2c: the "Otherwise" of the conditional put of a card the
+            // previous sentence revealed lowers with that pair
+            // ([`crate::rules::reveal::tests_revealed`]).
+            let paired = sentence.otherwise.is_some()
+                && index.checked_sub(1).is_some_and(|previous| {
+                    crate::rules::reveal::tests_revealed(&effects[previous], sentence)
+                });
+            if paired {
+                check_steps(&sentence.steps)
+            } else {
+                direct_sentence(sentence)
+            }
+        })
 }
 
 /// A direct sentence has no control positioning, fallback or unresolved scope.
@@ -230,11 +246,11 @@ fn core_sentence(
 /// Sentence conditions have no block table row; the shared step lowerer
 /// would reject them later, but reject here with a stable reason. X
 /// bindings ("where X is ...") lower in the shared step lowerer, as does
-/// the conditional put of a card the previous sentence revealed
-/// ([`crate::rules::reveal::tests_revealed`]).
+/// the conditional put of a card the previous sentence revealed and its
+/// "Otherwise" ([`crate::rules::reveal::tests_revealed`]).
 fn plain_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
     if effects.iter().enumerate().any(|(index, s)| {
-        (s.condition.is_some() || s.condition_kind.is_some())
+        (s.condition.is_some() || s.condition_kind.is_some() || s.otherwise.is_some())
             && !index
                 .checked_sub(1)
                 .is_some_and(|previous| crate::rules::reveal::tests_revealed(&effects[previous], s))
@@ -448,7 +464,7 @@ fn trigger_event(
                     source_block(block)?,
                 )?);
         }
-        TriggerBody::ReflexiveExileAfterDeath(sentence) => {
+        TriggerBody::ReflexiveAfterOptionalMove(sentence) => {
             program
                 .instructions
                 .push(resolution_triggers::lower_exile_reflexive(
@@ -1819,12 +1835,12 @@ fn compose_face(
                 let reflexive = program
                     .and_then(|p| p.instructions.last())
                     .and_then(|i| match i {
-                        Instruction::Kernel {
-                            node:
-                                kir::Node::Reflexive { program, .. }
-                                | kir::Node::ReflexiveExileAfterDeath { program },
-                            source_block,
-                        } if *source_block == label => Some(program.targets.as_slice()),
+                        Instruction::Kernel { node, source_block } if *source_block == label => {
+                            node.resolution_followup().and_then(|(trigger, program)| {
+                                matches!(trigger, kir::Node::Reflexive { .. })
+                                    .then_some(program.targets.as_slice())
+                            })
+                        }
                         _ => None,
                     });
                 resolution.target_slots_with_reflexive(
@@ -1868,8 +1884,18 @@ fn compose_face(
     if definition
         .triggered
         .iter()
-        .any(TriggeredAbility::copies_source_for_earlier_casts)
-        && !definition.supports_copy_source_for_earlier_casts()
+        .any(|ability| {
+            // CR 702.40a: a cast trigger that copies this spell needs a
+            // snapshot-copyable definition; other cast triggers (cascade,
+            // discover) don't copy it.
+            ability.condition.pattern().casts_source()
+                && ability.programs().any(|program| {
+                    program.instructions.iter().any(|step| {
+                        matches!(step.verb(), Some(mtg_contracts::kir::Verb::CopySpell { .. }))
+                    })
+                })
+        })
+        && !definition.supports_cast_snapshot_copy()
     {
         return Err(unsupported(
             "keyword",

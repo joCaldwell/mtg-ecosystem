@@ -513,6 +513,7 @@ fn pilot_amount_relative(
                 return Err(operand("amount", "cast_count:controller_spells_this_turn"));
             }
             Ok(Amount::TurnCasts {
+                through_event: false,
                 player: PlayerExpr::you(cx.context),
             })
         }
@@ -910,6 +911,9 @@ pub(crate) fn append_spell_effects(
                 };
                 // CR 701.47a: creation, choice, counters and the additive
                 // type change occur during one resolution.
+                let chosen = kir::SetExpr::Pool {
+                    pool: kir::Ref::BoundVar { id: 0 },
+                };
                 program.instructions.extend([
                     Instruction::Kernel {
                         source_block,
@@ -940,9 +944,29 @@ pub(crate) fn append_spell_effects(
                     },
                     Instruction::Kernel {
                         source_block,
-                        node: kir::Node::ChooseSubjects {
-                            from: kir::ChoiceSubjects::Objects { set: armies },
-                            action: kir::SubjectChoiceAction::GrowAndAddType { amount, subtype },
+                        node: kir::Node::Choose {
+                            var: 0,
+                            chooser: PlayerExpr::you(context),
+                            from: armies,
+                            minimum: Amount::fixed(1),
+                            maximum: Amount::fixed(1),
+                            body: Box::new(kir::Node::Seq(vec![
+                                kir::Node::Do(Verb::PutCounters {
+                                    on: chosen.clone(),
+                                    counter: kir::CounterKind::PlusOnePlusOne,
+                                    amount: Amount::fixed(i64::from(amount)),
+                                }),
+                                kir::Node::Do(Verb::SetCharacteristics {
+                                    what: chosen,
+                                    values: kir::CharacteristicSet {
+                                        type_change: Some(kir::Change::AddCreatureSubtypes {
+                                            subtypes: vec![subtype.name().into()],
+                                        }),
+                                        ..Default::default()
+                                    },
+                                    until: kir::Until::Indefinite,
+                                }),
+                            ])),
                         },
                     },
                 ]);

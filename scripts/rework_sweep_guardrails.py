@@ -195,6 +195,61 @@ def one_enum(enums, name, optional=False):
     return matches[0][1]
 
 
+KIR_VARIANT_ENUMS = ('Verb', 'Node', 'StaticEffect', 'StaticRule', 'Atom', 'Destination',
+                     'ChoiceSubjects', 'SubjectChoiceAction', 'EventPattern', 'Payment', 'Amount')
+
+
+def single_producer_kir_variants(sources, groups):
+    """Report source construction sites, excluding Rust patterns and test modules.
+
+    This is a source inventory. It does not follow aliases, macro expansion or
+    calls to builders in other crates.
+    """
+    constructors = defaultdict(list)
+    variants = {enum: set(groups[enum]) for enum in KIR_VARIANT_ENUMS}
+    pattern = re.compile(r'\b(' + '|'.join(KIR_VARIANT_ENUMS) + r')::([A-Z]\w*)\b')
+    delimiters = re.compile(r'\blet\b|\bmatches!|=>|(?<![=!<>])=(?!=)|[;{}()[\],]')
+    for path, code in sources.items():
+        if (not path.startswith('compiler/src/') or '/tests/' in path
+                or path.endswith(('/tests.rs', '_tests.rs'))):
+            continue
+        test_modules = re.finditer(r'#\[cfg\(test\)\]\s*mod \w+\s*\{', code)
+        excluded = [(match.start(), match.end() + len(body(code, match.start())) + 1)
+                    for match in test_modules]
+        scopes = [[]]
+        # Every delimiter level is walked once. Once an arm arrow or a let
+        # assignment is reached, the preceding span was a pattern.
+        for token in delimiters.finditer(code):
+            glyph = token[0]
+            scope = scopes[-1]
+            if glyph in ('{', '(', '['):
+                previous = scope[-1] if scope else None
+                scopes.append([(glyph, token.start()),
+                               ('matches!', token.end())] if previous and previous[0] == 'matches!'
+                              else [(glyph, token.start())])
+            elif glyph in ('}', ')', ']') and len(scopes) > 1:
+                if len(scope) > 1 and scope[1][0] == 'matches!' and scope[1][1] != scope[0][1] + 1:
+                    excluded.append((scope[1][1], token.start()))
+                scopes.pop()
+            elif glyph == ',' and len(scope) > 1 and scope[1][0] == 'matches!':
+                if scope[1][1] == scope[0][1] + 1:
+                    scope[1] = ('matches!', token.end())
+            elif glyph == '=>':
+                excluded.append((scope[-1][1] + 1 if scope else 0, token.start()))
+                scope.append((glyph, token.start()))
+            elif glyph == '=' and scope and scope[-1][0] == 'let':
+                excluded.append((scope[-1][1] + 3, token.start()))
+                scope.append((glyph, token.start()))
+            else:
+                scope.append((glyph, token.start()))
+        for match in pattern.finditer(code):
+            enum, variant = match.groups()
+            if variant in variants[enum] and not any(a <= match.start() < b for a, b in excluded):
+                line = code.count('\n', 0, match.start()) + 1
+                constructors[match.group()].append(f'{path}:{line}')
+    return {name: sites[0] for name, sites in sorted(constructors.items()) if len(sites) == 1}
+
+
 RUNTIME_BRIDGES = {
     'flat_commit_trace': re.compile(
         r'\bEvent::(?:Committed|ObjectLeftGame)\b|\.\s*events\(\)|\bfn events\('
@@ -1414,7 +1469,7 @@ def guardrails(crates):
     fingerprint = hashlib.sha256()
     enum_names = {'Cell', 'KeywordAbility', 'BuiltinId', 'Verb', 'DelayedEvent', 'ObjectSet', 'ManaSpendRestriction',
                   'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Reason',
-                  *CLOSED_KIR_VOCABULARY}
+                  *KIR_VARIANT_ENUMS, *CLOSED_KIR_VOCABULARY}
     for path in sorted(crates.glob('*/src/**/*.rs')):
         name = path.relative_to(crates).as_posix()
         raw = path.read_bytes()
@@ -1424,6 +1479,8 @@ def guardrails(crates):
         literals[name] = strings
         for match in re.finditer(r'\benum\s+(\w+)', code):
             enum = match[1]
+            if enum in KIR_VARIANT_ENUMS and not name.startswith('contracts/src/kir/'):
+                continue
             if enum in enum_names or (name.startswith('core/src/engine/kir/') and enum.endswith('Stage')):
                 opening = code.index('{', match.end()) + 1
                 members = list(variants(body(code, match.end())))
@@ -1498,10 +1555,12 @@ def guardrails(crates):
     mechanics.update(('Cascade', 'Demonstrate', 'Hideaway', 'Proliferate',
                       'Dash', 'Dashed', 'Encore', 'Unearth', 'Myriad', 'Saga', 'Lore', 'Stun', 'Populate',
                       'Transform', 'Transformed', 'Scry', 'Scried', 'Surveil', 'Surveilled',
-                      'Hybrid', 'Mulligan', 'Monarch', 'Initiative', 'Regenerate', 'Regenerated'))
+                      'Hybrid', 'Mulligan', 'Monarch', 'Initiative', 'Regenerate', 'Regenerated',
+                      'Storm', 'Amass', 'LivingWeapon', 'ForMirrodin', 'JobSelect', 'Disturb'))
     groups = {}
     optional = {'DelayedEvent', 'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction'}
-    for enum in ('Verb', 'DelayedEvent', 'ProposedEvent', 'EventOutcome', 'Facet', 'ZoneAction', 'Reason'):
+    for enum in (*KIR_VARIANT_ENUMS, 'DelayedEvent', 'ProposedEvent', 'EventOutcome', 'Facet',
+                 'ZoneAction', 'Reason'):
         groups[enum] = one_enum(enums, enum, optional=enum in optional)
     groups['interpreter stages'] = [f'{name}::{enum}::{variant}'
                                     for enum, declarations in enums.items() if enum.endswith('Stage')
@@ -1519,6 +1578,7 @@ def guardrails(crates):
                                       'enum ResolvedEffectKind', 'ResolvedEffectKind', dead_effects)
     visible_carriers = retired_carriers(sources, 'view/src/effects.rs',
                                        'visible_effects! {', 'VisibleEffect', dead_effects)
+    single_producers = single_producer_kir_variants(sources, groups)
     return {
         'source_sha256': fingerprint.hexdigest(),
         'kernel_cells': {'count': len(cells), 'names': cells, 'declared_total': len(declared_cells),
@@ -1590,4 +1650,5 @@ def guardrails(crates):
         'mechanic_named_variants': {group: {'count': len(members), 'names': members,
                                            'all_variants': sorted(groups[group])}
                                     for group, members in names.items()},
+        'single_producer_kir_variants': {'count': len(single_producers), 'sites': single_producers},
     }

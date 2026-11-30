@@ -1283,11 +1283,17 @@ pub enum ManaProduction {
     CommanderColor,
     /// `amount` mana of one color its controller chooses from `colors` as
     /// the ability resolves (CR 106.1a, 605.3b): "Add {W} or {U}" and "Add
-    /// three mana of any one color".
+    /// three mana of any one color". With `source_chosen`, the linked
+    /// color chosen as the source entered is also an option (CR 607.2d:
+    /// "Add {G} or one mana of the chosen color"); like
+    /// [`Self::SourceChosenColor`], such a choice is bound by
+    /// [`Self::bind_color`] before anything adds or plans its mana.
     Choose {
         colors: Vec<Color>,
         #[schemars(range(min = 1))]
         amount: Quantity,
+        #[serde(default, skip_serializing_if = "is_false")]
+        source_chosen: bool,
     },
     /// CR 700.5, 605.3b: choose a color and add its current devotion in mana.
     ChooseDevotion {},
@@ -1316,11 +1322,44 @@ pub enum ManaReplacementCondition {
 }
 
 impl ManaProduction {
+    /// Whether the production reads the source's entry color (CR 607.2d)
+    /// and so needs [`Self::bind_color`] before use.
+    pub fn reads_source_chosen(&self) -> bool {
+        matches!(
+            self,
+            Self::SourceChosenColor
+                | Self::Choose {
+                    source_chosen: true,
+                    ..
+                }
+        )
+    }
+
     pub fn bind_color(&self, chosen: Option<Color>) -> Self {
         match self {
             Self::SourceChosenColor => Self::Fixed {
                 symbols: chosen.into_iter().collect(),
             },
+            Self::Choose {
+                colors,
+                amount,
+                source_chosen: true,
+            } => {
+                let mut colors = colors.clone();
+                if let Some(color) = chosen.filter(|color| !colors.contains(color)) {
+                    colors.push(color);
+                }
+                match colors.as_slice() {
+                    [color] => Self::Fixed {
+                        symbols: vec![*color],
+                    },
+                    _ => Self::Choose {
+                        colors,
+                        amount: amount.clone(),
+                        source_chosen: false,
+                    },
+                }
+            }
             production => production.clone(),
         }
     }
@@ -1605,23 +1644,6 @@ impl TriggeredAbility {
     /// modal, otherwise the program itself.
     pub fn programs(&self) -> impl Iterator<Item = &SpellProgram> {
         modal_programs(&self.program, self.modal.as_ref())
-    }
-
-    /// CR 702.40a: the source-cast trigger copies its spell once per
-    /// earlier cast, so the cast records that count and its copy target.
-    pub fn copies_source_for_earlier_casts(&self) -> bool {
-        self.condition.pattern().casts_source()
-            && self.programs().any(|program| {
-                program.instructions.iter().any(|instruction| {
-                    matches!(
-                        instruction,
-                        Instruction::Kernel {
-                            node: kir::Node::CopySourceForEarlierCasts,
-                            ..
-                        }
-                    )
-                })
-            })
     }
 }
 fn modal_programs<'a>(
@@ -2023,7 +2045,7 @@ impl Definition {
     /// The engine freezes an ordinary instant or sorcery invocation for
     /// a self-cast copy trigger. Alternate and modal programs need their
     /// own frozen selections.
-    pub fn supports_copy_source_for_earlier_casts(&self) -> bool {
+    pub fn supports_cast_snapshot_copy(&self) -> bool {
         matches!(
             self.characteristics.kind,
             CardKind::Instant | CardKind::Sorcery
@@ -2600,10 +2622,7 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         let Instruction::Kernel { node, .. } = instruction;
         set.extend(kir::node_capabilities(node));
         add_kernel_leaf_requirements(set, &program.targets, node);
-        if let kir::Node::Delayed { program, .. }
-        | kir::Node::Reflexive { program, .. }
-        | kir::Node::ReflexiveExileAfterDeath { program } = node
-        {
+        if let Some((_, program)) = node.resolution_followup() {
             add_program_requirements(set, program);
         }
     }

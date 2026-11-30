@@ -1,196 +1,202 @@
-# Engine and parser rework plan
+# Engine and parser foundation plan
+
+Kind: Active plan. Delete it once the eight foundation systems and the open
+engineering debt below have landed, after moving their contracts into the
+[architecture](game-engine-architecture.md) and owning manuals.
 
 One rules compiler from frozen Oracle text to checked Kernel IR. This is the
-canonical plan for the rework agreed on 2026-11-27; update it in place as stages
-land and move landed contracts into their owning manuals.
+canonical plan for engine and parser capability work; update it in place as
+systems land, and move landed contracts into their owning manuals.
 
-**Summary.** Keep the TypeScript grammar that already reads 29,784 of 32,116 Commander-legal identities. Give Rust sole responsibility for deciding what the complete card means and whether the engine can execute it. Start with a measurable evaluator pilot on the unchanged R5 archive, then take the remaining work in the order that finishes unchanged Pool B decks. Judge progress by **whole legal cards supported** and **fully supported Pool B training decks out of 157**. The 2026-11-27 [exclusion rule](#status-and-open-disputes) and its 10 excluded lists are in `generated/rl-train/poolb/poolb-decks.json` under `exclusion`; the Sweep 5 input is preserved byte-for-byte as `poolb-decks.sweep5.json`. Aim for all 157. RL training may start at **150 (95%)** only after those decks pass native admission and deterministic game qualification for the intended training path. Sweep 5 stands at 9,656 legal cards and zero decks. A deck can sit out on a principled rejection and still counts in the denominator. Ambiguous text has a scheduled late stage on the path to 150, because the existing ambiguity flags alone reach 73 training decks. Counts are measured on the frozen Sweep 5 receipts and R5 unless marked projected. Stage thresholds are decision rules.
+**Goal (Josh, 2026-11-30).** Build a general, reusable parser, compiler and
+engine foundation, so that getting **any** Commander deck working takes at most a
+couple of hours of card-specific work. This replaces every earlier card-count and
+deck-count goal. The Pool B 150-of-157 training gate is off; Josh will set
+training timing later. Groundwork PRs with few or no immediate card gains are
+expected.
 
-## What compiles, and who owns the result
+## Binding principles
 
-**End state (Josh, 2026-11-27).** Every catalog definition comes from text by
-one path: TS printed grammar → Rust resolver/checker → checked KIR → evaluator.
-Retire all legacy lowerers, compatibility shims, dual readers, bridges and parity
-tables. Reach zero audited kernel cells, routing-ladder recognizer pairs,
-compiler mirror rejection sites, binder fields and mechanic-named variants of
-`Verb`, `DelayedEvent`, `ProposedEvent`, `EventOutcome`, `Reason` and interpreter
-stages. Allow only declared, non-decomposable rules-defined primitives as
-`BuiltinId` permits, each listed with its CR citation.
+The 2026-11-27 architecture plan (signed by two agents, since deleted) binds
+only through these principles. Its stages, numeric
+gates (176/439, 1,000 Rust-only gains, 1,400 projections), stop rules and
+deck-distance ordering are historical.
 
-Coverage never justifies a shim. When a family cannot migrate cleanly, retire
-its old definitions with explicit, located rejections. Accept the coverage loss
-and re-earn support through the new path.
+- **One path.** Every catalog definition comes from text: TS printed grammar →
+  Rust resolver/checker → checked KIR → evaluator. No legacy lowerers,
+  compatibility shims, dual readers, bridges, parity tables or card-name
+  dispatch. Every end-state guardrail count stays at **0**: audited kernel cells,
+  routing-ladder recognizer pairs, compiler mirror rejection sites, binder fields
+  and mechanic-named variants of `Verb`, `DelayedEvent`, `ProposedEvent`,
+  `Reason` and interpreter stages. Only declared, non-decomposable
+  rules-defined primitives become `BuiltinId` permits, each with its CR citation.
+  A PR that raises a guardrail count is a review blocker. Coverage never
+  justifies a shim: a family that cannot migrate cleanly rejects explicitly and
+  re-earns support through the one path.
+- **Rust is the sole semantic authority.** TypeScript owns the printed language:
+  ingestion, normalizer, lexer, grammar, face and ability structure and the
+  [printed-fact schema](oracle_parser.md#ast-archive) that generates the Rust
+  decoder. A mention records what appeared and where; its referent is a Rust
+  decision. Rust enumerates candidates from printed facts, checks domain,
+  cardinality, chooser, timing, visibility, lifetime, zone incarnation and
+  producer/result identity, binds results to what actually happened after
+  replacement, type-checks every verb against its signature and derives
+  execution capabilities. Moving the parser to Rust is not being reopened: the
+  2026-11-30 probe found only 32 wording-specific AST variants (about 2%), and
+  these fold into the systems that consume them.
+- **Complete or reject.** A missing rider, leftover clause, ambiguous candidate
+  or unsupported rule rejects the whole identity with a typed diagnostic at its
+  source location. Wrong or silently incomplete semantics, privacy leaks and
+  determinism or replay breaks block a PR at any yield.
+- **Exact data.** Exact card data and the pinned Comprehensive Rules; never
+  model memory or a live refresh.
 
-**Outcome (2026-11-30).** Legacy retirement is complete at `3ecedabaf`; capability work resumes, ranked by the cards and deck slots it unlocks, and every guardrail count stays at 0.
+**Supported.** A whole legal card counts once when its frozen identity has a
+complete checked definition, the build validates it at `Executes`, and its
+admitted instructions have deterministic implementations and rules witnesses.
+Record the source, rules, build, catalog and capabilities behind the result.
 
-One reproducible root command, [`sh scripts/compile-oracle.sh`](game-engine-catalogs.md#frozen-input-compile), verifies input bytes, runs or reuses the verified TS reader, invokes the Rust compiler and publishes the checked catalog, per-identity outcome index and artifact manifest together. Input identity covers exact Oracle text and metadata for all faces, paper and scope evidence, the name catalog, the Comprehensive Rules edition, producer identities and generated schema. An unsupported identity produces a located rejection; an invalid input pin or broken compiler run fails the operation.
+The transaction kernel, casting, priority, combat, state-based actions and
+trigger placement are the foundation for atomicity, ordering and rollback
+([runtime invariants](game-engine-architecture.md#runtime-invariants)).
 
-- **TypeScript owns the printed language**: ingestion, normalizer, lexer, grammar, face and ability structure, and the versioned [printed-fact schema](oracle_parser.md#ast-archive) that generates the Rust decoder. A mention records what appeared and where; its referent is a Rust decision. Rust re-verifies every span against the original bytes.
-- **The syntax archive is a reproducible intermediate.** Rust reads it for compilation; parser tests, corpus diagnostics and fixture tooling may inspect it offline. Product accounts, the deck library, UI and game clients keep their existing interfaces with no semantic dependency on it. A cached archive passes the same byte and schema checks as a fresh one.
-- **Rust owns meaning.** Enumerate all in-scope candidates from printed facts before applying eligibility rules. Check domain, cardinality, chooser, timing, visibility, lifetime, zone incarnation and producer/result identity. Resolve a unique justified candidate or return a typed diagnostic with its source location and competing candidates. Bind a result to what actually happened after replacement. Type-check every verb against its signature, then derive execution capabilities. Verify source spans against the original bytes and trace each operative phrase, field and mention to its checked meaning on every required face; one obligation may constrain several instructions. A missing rider, leftover clause, ambiguous candidate or unsupported rule rejects the whole identity. Rust alone certifies a card as fully understood; the archive attests only that the printed text was completely read. The binder's `complete`, `referencesBound` and `fullyBound` flags stop gating as each family migrates.
-- **“Supported” has an executable test.** A whole legal card counts once when the frozen identity has a complete checked definition, the build validates it at `Executes`, and the admitted instructions have deterministic implementations and rules witnesses. Record the source, evidence, rules, build, catalog and capabilities behind the result. A deck additionally needs every physical slot and commander, legal designations, tier and capacity checks, native admission, and successful deterministic complete-game qualification under the intended training configuration, exercising the search, observation or analytics capability it actually needs. Report hosting and other tiers independently.
+## Foundation systems
 
-Retain the transaction kernel, casting, priority, combat, state-based actions and trigger placement as the foundation for atomicity, ordering and rollback. Rewrite resolving-ability elaboration, operand evaluation, event records, replacement dispatch and delayed bodies; remove specialized damage and zone handling, TS binder verdicts and projection, the Rust AST mirror, path allowlists, per-verb reference rows and special executors as each checked successor reproduces their choices and proofs. Preserve the old binary, source and regression witnesses.
+The capability lead's all-blocker probe (`generated/foundation-probe/concepts.md`,
+untracked) groups every compile blocker on the current archive into general
+concepts. Eight systems cover the 29 general concepts; all eight are needed,
+because the long tail of concepts each blocks 300–1,000 cards. Work them in
+dependency order; S8 can run in parallel.
 
-## Delivery order and investment gates
-
-Stage 0 fixes the comparisons. Stage 1 and the event sequence E1 → E2 → E3 can start independently once the shared fields are agreed; printed-source instrumentation can start during the pilot. Stage 2 establishes the new compiler contract; begin deck-ranked batches at its first complete rerun. Generic delayed effects depend on typed results and the creation/entry work in E1–E2. Stage C (a newer card snapshot) is off the training path because the lists that required it were excluded; keep it as a separate comparison for corpus growth. The numbers below govern investment in an approach. Correctness, privacy, replay and admission govern every release. Landed stages keep their outcome and measurements here; their contracts live in the linked manuals.
-
-| Stage | Deliverable | Exit criterion | Stop or redirect |
-| --- | --- | --- | --- |
-| **0 · Freeze and specify** | Freeze R5, Sweep 5 inputs and binary, 9,750 lowered records, fixtures, deck quantities, seeds and tier admissions; agree verb signatures and event identity, prior/successor, group/member and cause fields; attribute rejections at read, resolve, elaborate, check or admission. **Done** (#294–#298): the sweep harness reproduced 9,750 lowered records, 9,656 legal identities and pilot pin `fdf409…`; restricted mana is public; legacy damage event leaves are retired. Baseline guardrails on `0133935b4`: 144 audited kernel cells, 4 compiler mirror sites, 9 routing-ladder recognizer pairs; total/mechanic-named `ProposedEvent` 61/7, `EventOutcome` 61/10, `Verb` 45/11, `DelayedEvent` 10/3, `Reason` 40/7 and interpreter stages 8/1. Contracts: [Kernel IR](game-engine-catalogs.md#verb-signatures), [runtime invariants](game-engine-mechanics.md#runtime-invariants), [entry](game-engine-board-mechanics.md#battlefield-entry-replacements). | Reproduce the frozen scoreboard and pilot membership. Publish the signature and event contract in its existing owner. | A changed input, unexplained baseline difference or mismatched cohort stops attribution until reproduced. |
-| **1 · Evaluator pilot on unchanged R5** | One typed evaluator for draw, life gain/loss, damage, counter placement and sacrifice over generated decoding, with persisted frame position, bindings and choice progress. **Done** (#300, #306, #314; [verb signatures](game-engine-catalogs.md#verb-signatures)). Measured on R5: 202/439 primary and 250/481 secondary, against 26/439 and 49/481 after Part 1. The sweep-time differential agrees with the frozen resolution at every traced site. 9,740 of 9,750 frozen definitions kept their tiers; 132 changed IR only by merged draws or a self-trigger's event object as damage source; 10 per-target counter groups now reject (CR 608.2f, 603.2c). Antecedent hardening (#314) kept all 10,346 later definitions, their IR and tiers, and gained Heroes’ Bane. The sweep added 598 Commander-legal identities, lost 10, and added 169 active Pool B training slots; native admissions stayed 0/157. Guardrails fell from 144 cells, 4 mirror sites and 9 ladder pairs to 112, 4 and 6. | **At least 176 of the fixed 439 previously blocked identities newly validated by this pilot alone.** One operand works on two verbs without a per-pair acceptance row. Witness invalid targets, death look-back and resumed choices. Remove replaced rows and preserve existing definitions and the 17 separately qualified higher-tier shapes during the pilot. | Below 176, stop broad evaluator expansion, retain correct primitives and rerank deck residuals. An unexplained lost definition, partial translation, privacy leak, tier promotion or replay difference freezes the affected cutover at any yield. |
-| **E1 · Record what happened** | One typed actual per migrated family feeds trigger matching, step results and one history reducer, preserving prior state, successor, cause, lineage and simultaneous membership; readers and writer move together. **E1a/E1b done** (#299, #303, #310): creation, entry, movement and counters, including costs, publish through [canonical actuals](game-engine-mechanics.md#runtime-invariants); witnesses in `witness/tests/cards/actuals.rs`. Remaining families move in E3. | State, placed and pending triggers, history, authorized decisions, rollback and resume agree with tracing on and off, including when no trigger matches. Expected coverage gain at parity is zero. | Keep the prior authority for a family if recovery loses a fact or an observer could read another seat’s private state. |
-| **E2 · Replace before committing** | Propose an event, find applicable replacements, obtain the authorized affected player’s ordering or choice, transform it, record the applied effect, and recompute eligibility. Preflight and commit the final group atomically. **First tranche done** (#312, #317): token and counter quantity replacements and entry counters for cards and tokens ([protocol](game-engine-mechanics.md#runtime-invariants), [entry](game-engine-board-mechanics.md#battlefield-entry-replacements)). Measured on R5 against `cb0a0abc2`: +19 Commander-legal cards and 0 lost (the six candidates, the ten target-group definitions #306 lost, and three others), 10,436 definitions with unchanged KIR and tiers, Pool B training +6 slots, held-out +11, Pool A +4, admissions 0/157; guardrails unchanged, `Reason` +1 general variant. Witnesses: `witness/tests/cards/replacements.rs`. Next scope: [E2 → E3](#carried-forward-from-the-first-audits). | Compile the six whole-source quantity candidates (nine rankable slots). Witness both Hardened Scales/Doubling Season orders, cost versus effect origin, per-invocation doubled cohorts, entry counters, rollback and private resumption. An adjacent unsupported transform rejects. | Stop expansion if a transform needs a post-commit repair, spends twice or allocates a partial group. Keep specialist damage authority until prevention, choices and proof transfer. |
-| **E3 · Complete the event migration** | Separate draw instruction, attempt and completion. Move discard/cycle, sacrifice, life, tap and finally damage to actuals. Retire each old writer at its boundary. | A draw-count replacement runs before individual draws. One event matching both “cycle” and “discard” triggers the same ability once. One ledger writer per boundary. Delete `EventOutcome` once the last family passes E1 parity. | Withhold the family and enum retirement on lost distinctions, duplicate observation or failed replay. |
-| **2 · Transfer the source contract and expand the evaluator** | Add printed evidence on a same-corpus R6 cut. Migrate Rust resolution and lowering family by family, from discard/mill through movement, destruction, modification, creation and search. Support separate modes for linked results, division, resolution-time choices, hidden zones and noncontroller choosers. Compare old binding answers on migrated domains. Keep legacy gates on untouched families only until they retire, by the end of stage 4 at the latest. Reject cards crossing an unproved boundary. **Landed:** R6 printed evidence (#302, #304, #308, #309, #311, #315, #318; promoted in #316, [catalogs](game-engine-catalogs.md#rust-printed-evidence)); discard and mill (#313: cells 112→104, ladder pairs 6→5; discard costs still use the payment path); [evaluated zone changes](game-engine-catalogs.md#verb-signatures) (#319: all 10,455 earlier definitions kept IR and tiers, +19 legal identities, none lost, +1 training slot, no newly complete deck, no mixed-803 or ambiguity-311 change; cells 104→89, ladder pairs 5, mirror sites 4); lane 1 operands (#320); lane 3 prospective entry choices, typed counter costs and linked land mana riders (#322; receipts `generated/rework-lane3-entry-costs/sweep-v2/`). **D3 source contract (#324, #332, #334)** is retired as a registry: draw, mill, life, discard and their linked "this way" counts lower only through the block account and the shared step lowering, which reads "each other player" as each opponent with no teams (CR 102.2–3; team formats would need a new lowering); printed-word proof is a general account follow-up. Source-action sites fall 15 → 0; on R7, 6 cards are gained (Grave Pact, Shattergang Brothers, Words of Wisdom and three others) and none lost, +2 training slots (receipts `generated/rework-source-action/sweep/`). Enchant-player curses need player attachments in core first. **Lane 2 (#329).** Scoped repeat modes, simultaneous target groups, creature-type choices and APNAP optional draws. Receipts in `generated/rework-lane2-control/sweep-v2/`. **Lane 2 tranche 2.** Bound actual public move successors, revealed library selections and last-known pump measurements. **Lane 2 tranche 3.** Private fixed-prefix library choices bind the selected subset and its complement, with explicit reveals and chosen or random bottom order. **Measured at Stage 2 rerun (main `52462c6a9`)** on R5 and cached R6 v4, coverage reached 10,708 legal identities (+1,052) and 10,814 lowered definitions, with 1,045 Rust-only gains covering 428 rankable slots, mixed 1/803, ambiguity 0/311, pilots 216/439 and 277/481, active training 9,241/15,700 slots (+411) and zero decks at 90%, complete or admitted, 7/47 mandatory cards compiled, and 85 audited cells, 4 mirror sites and 4 ladder pairs (`generated/rework-stage2-rerun/`). **Grouped library searches.** Different-name groups and distinct quality slots first landed as a whole-card source family (10 Commander-legal cards on R6 v4, including mandatory Krosan Verge; receipts `generated/rework-mixed-conversion/sweep/`). That family is retired: the shared search lowering reads typed extraction groups and joins a search with its next-sentence reveal or move, so grouped-search source sites fall 28 → 0 (receipts `generated/rework-grouped-search/sweep/`). Still outside the evaluator: "return this card from your graveyard" (CR 113.6j functioning-zone inference) and exile-until (linked return, CR 610.3). **Reach-ranked funding.** The stop rule applied when movement reached 707 Rust-only gains (before E2) against 1,000; discard/mill gained 89 cards and 10 training slots, movement 19 and one. Funded lanes: (1) operand kinds, (2) control modes and step results, (3) entry choices and land cost riders, (4) modification as the first Stage 4 layer slice, (5) deck-ranked grammar in parallel. Test mixed-803 in the first sweep with R6 evidence live and lane 1 batch 1 merged. Every family still migrates and retires its legacy by the end of Stage 4. See `generated/rework-deck-distance/ranking.md` §§2, 4. | Each migrated family has one resolver, checker and evaluator. Every legacy disagreement has a source/rules explanation. Report how many of the 311 binder-flagged ambiguous identities the typed resolver decides, which sizes stage 5. Validate the four witness groups below. Retire the last live binder gate, its TS implementation and projection, the mirror, path exceptions and hand-maintained migrated cell tables. A fresh compile from text succeeds with the binder absent. | Reject cases needing missing printed evidence until that evidence lands. Freeze an unexplained disagreement. Under 1,000 cumulative Rust-only gains or 300 converted from the 803 mixed candidates, stop broad investment in the underperforming lane and rank its next families by reachable deck slots. Projected benchmark: 1,400 Rust-only cards and 430 slots. Between stop and benchmark, fund only named families with measured effort and reach. |
-| **3 · Make choices and delayed effects explicit** | Lower Myriad to collect optional choices and legal attack destinations per opponent, create simultaneously, capture the actual object incarnations for each invocation, and register a delayed body. Express Encore attack obligations, Unearth haste and destination replacement, and Dash return with explicit actions. | Witness zero copies, planeswalker destinations, doubled cohorts, distinct instances and a captured object moving before exile. Delayed registration only registers. Remove superseded mechanic-specific encodings and copy templates. | Keep a rules-defined primitive with declared timing, inputs and results where decomposition loses identity, simultaneity or required timing. |
-| **4 · Finish families by Pool B deck distance** | After the stage 2 rerun, start with the closest 8–15 unchanged training decks. Pair every needed grammar production with its Rust consumer, whole-card witness and negative neighbors. Implement continuous effects/grants by layer, dependency, timestamp, recipient and duration. Implement costs by locking totals, ordering payments and committing atomically, with distinct restricted-mana permissions and spend riders. Implement trigger event shapes and predicates on the E1–E3 actuals. Re-rank keyword, shell and other residuals each batch. **Grammar batch 1** (#321, deck-ranked, unregistered cut): general productions read 18 of the 26 targeted cards (the closest 15 decks' unparsed cards plus Steel Hellkite and Forgotten Ancient) and 11 neighbours sharing a production; every new AST shape has a Rust block rejection (for example `operand:filter:controller_matches`, `compose.step.choose-option`, `static:entry-choice:as-enters`). One mtg-sim binary on R6 v4 and on the cut moves 29 cards from read to a located later rejection and lowers no new card, freeing no training slot. Read-phase slots in the closest 15 fall from 33 to 11; across training decks 53 of 722 read-phase slots move to later phases (39 decks). Duplicant, Scythe Specter, Wave of Vitriol, Cataclysmic Gearhulk, Tahngarth, Master Warcraft, Mana-Charged Dragon and Explosion of Riches remain for a later batch. **Grammar batch 2** reads all 13 targets and completes four whole cards occupying 16 active training slots. **Deck batch 1** (#323; Token Triumph, Wretched Ranks, Keen Engineering): token creation through the [shared evaluator](game-engine-catalogs.md#verb-signatures), counted layer-7c statics, union lord scopes and one-color or token sacrifice costs; receipts `generated/rework-deck-batch1/sweep-v3/report.md`. **Deck batch 3** adds subtype exclusions for temporary P/T changes and [written tap mana costs](game-engine-mechanics.md#mana-abilities) through the shared chosen-object cost. **Refs lane:** "other"/"another" in a permanent's own ability lowers as an archive-proven source exclusion on board sets, object choices and "for each other" counts, and "it gets +N/+N" resolves its pronoun through the shared antecedent (+74 cards, +13 training slots, none lost); unproved or spell referents reject at `ref:other:unproved:<kind>`; receipts `generated/rework-refs/sweep/`. **Deck batch 2** (#335): ward with fixed mana or life costs, activated abilities' own cost changes and "{X} less, where X is" counts (+55 legal cards, +18 training slots, none lost; no deck complete; monarch, gift and play permissions still block); receipts `generated/rework-deck-batch2/sweep/`. **Lane 4 (#336):** resolution-time characteristics share the [capture and layer evaluator](../packages/game-engine/crates/core/src/engine/kir/exec/continuous.rs), with base setters, typed expiry and additional land allowances; receipts `generated/rework-lane4-modification/sweep/`. | Each batch identifies the exact blocker removed, checks its rules and negative witnesses, and reruns those decks through native inspection. Report new blockers and complete decks. Run each newly complete deck through seeded complete games at once, so stage 6 is a census and not a first attempt. Retire duplicated cost bundles and family readers as replacements qualify. Retire the last legacy family by this exit. | Stop a family on unexplained layer order, payment rollback, private-state exposure, or an accepted production lacking either complete execution or a specific downstream rejection. Switch lanes if a nearer deck depends on a different prerequisite. |
-| **5 · Resolve the difficult text and rules** | After the bulk families, work the remaining ambiguous mentions and disputed rules, ordered by decks they prevent from qualifying. Start from all plausible readings, exact frozen text, pinned rules and applicable authoritative rulings. A proposed discourse rule must be uniform, documented, and checked against every affected frozen identity with competing readings and negatives. | Each examined case has either a rules-backed checked meaning and witness, or a located principled rejection explaining the competing readings. Recompute the union of decks still blocked. | One counterexample invalidates the generalization. Preserve rejection if evidence cannot choose. Keep affected decks on the backlog and out of training, with the denominator fixed. |
-| **C · Refresh the corpus (optional)** | Move to a newer exact Oracle snapshot, paper evidence and legality data in its own comparison, with grammar and Rust semantics fixed. Not on the training path: the TRC lists that needed it were excluded. A refresh that changes legality re-applies the exclusion rule to the population. | Every identity present in both snapshots keeps its meaning and tier, or its change is listed with the source difference. | Hold promotion on an unexplained change to a supported card. |
-| **6 · Qualify the training population** | Run the normal native inspector and reproducible complete games for each prospective deck in the intended training pods. Verify needed tier, capacities, authorized observations, seeded replay and recovery with the pinned catalog. Record deck and build identities and reasons for every exclusion. | Target 157/157. Release training at **150/157 or above** only when each counted deck has passed the complete gate and every end-state legacy count is zero. Keep pursuing outstanding cards and decks. | Below 150, or on a leak, divergence or unsupported execution affecting the counted set, keep training gated and resume the responsible stage. |
-
-**Stage 1 retirement.** Operand signatures and checked executor qualification replace the 76 remaining kernel cells. Tier reviews stay on the execution paths that earned them.
-
-**Runtime retirement.** Removed all four rejected builtin IDs under the approved game SDK compatibility cut, the fabricated profile config for dynamic matches, and the env's carryover of rejected actions from a finished episode.
-
-**Runtime trace retirement.** Committed batches are the only native occurrence evidence, and Detailed and Stream share the record format. The sweep counts references to the remaining runtime bridges. Loss waves use committed batches in the engine, replay and analytics. Josh approved the redundant `PlayersLost` trace record cut on 2026-11-28, and three unproduced effect tags and their view mirrors were removed under the dead-vocabulary rule.
-
-**Runtime bridge retirement.** Actual movement members and event bindings own trigger evidence, sampling resumes from its captured pool, and every scenario supplies its opening library order. Nested native verbs evaluate at the original checked step and suspend with a link to that step.
-
-**Target and payment retirement.** Program cardinality, evaluated target sets and required resolution payments replace the closed target-group and sacrifice-and-return nodes.
-
-**Destruction retirement.** Single announced targets and destruction sets share the evaluated operand path and one permanent destruction proposal.
-
-**Status proposal retirement.** Removed three unproducible phase-out and life-freeze proposals from native event settlement.
-
-**Life-freeze state retirement.** Removed the unproducible player flag and capability. The visible player schema drops the flag and the observation player tensor narrows from 24 to 23 columns.
-
-**Entry proposal retirement.** Ordinary, tapped and attached entries settle through one move, with entry choices and attachment captured before publication. Mana payment proposals carry their selected spending.
-
-**Replacement suspension retirement.** Unanswered replacement choices carry typed requests through rollback and APNAP ordering. The persisted continuation owns the input for replay.
-
-**Unproduced vocabulary retirement.** Removed four KIR verbs that failed checking and three event tags the engine never emitted, including the simulator's spell-copy trace reader. Delayed triggers use checked delayed nodes.
-
-**Pilot cohort.** The five-family, single-face, single-ability, single-sentence, single-step cohort has 439 legal identities / 57 rankable slots; its sorted Oracle IDs, one per line including final LF, pin to `fdf409faa8b0bcf89c169daf39db6383fa17d65aae709e7f8e843b7ff9ac36b0`. Its simple cards isolate operand reuse across materially different verbs. The alternative 481/120 cohort has greater deck exposure but exercises composition, which makes attribution harder, so it is reported as a secondary observation. The sole pilot cutoff is 176, the integer ceiling of 40% of 439. Selectors: `generated/architecture-rfc/scripts/astra_round2.py` (pilot) and `generated/architecture-rfc/scripts/vocab.py` (alternative).
-
-**Source obligations for stage 2.** Start from the frozen R5 records: Junk Diver at line 1344 (original versus successor identity: the excluded graveyard object is the dying creature's successor; also test a second same-name artifact), Terastodon at line 3602 (tokens go to the controllers of the permanents actually put into a graveyard, not the announced targets), Secret Rendezvous at line 7870 (recipient distribution), and Boseiju, Who Shelters All and Delighted Halfling at lines 8135 and 37759 (distinct spending riders; they already lower because Rust discharges the unresolved spend-rider sites, so they are controls for where the certificate belongs). Mutate a target index, scope, number, polarity, duplicate keyword, optional or exception while preserving plausible types, and require the correct changed meaning or rejection. R5’s 150,398 bound references provide differential evidence; adjudicate conflicts against text and pinned rules. Selector: `generated/architecture-rfc/scripts/astra_parser_audit.py`.
-
-**Optional P0 experiment.** Keep the TS implementation on the delivery path. If capacity permits, time-box one pilot iteration of a separate Rust reader that must match trees, rejection boundaries and original-byte mappings on every in-scope pilot line and paired negative, then build the same two unported, deck-needed production families on both paths with Rust semantics and acceptance fixed, logging author and verification time (protocol in the signed plan). **Proven better** requires parity, lower end-to-end effort on both families, and conservative savings across the *remaining distinct production families* (deduplicated) exceeding the upper estimate for porting, validating and maintaining the transition. Noisy timing, ad hoc JavaScript emulation, insufficient remaining work or a missed time box closes P0. Success funds only a separately qualified port, whose cutover needs structural parity on 30,497 in-scope parsed identities, rejection of 3,093 failed identities, equivalent off-corpus vectors and meaning/tier parity for all 9,750 lowered records. Training requires no port.
-
-## How far the evidence reaches
-
-The signed analysis, with every derivation and selector, is `generated/architecture-rfc/final-plan.md` (selectors `stages.py`, `classes.py`, `history.py`, `round3_pool_grammar.py`, `parser_overlap.py`, `fable_final_review.py`, `population157.py` and `astra_parser_audit.py` in `generated/architecture-rfc/scripts/`; receipts and inputs in `generated/stage2-sweep5/`, including `summary.json`, `rankable-decks.json`, `commander-legal-blockers.tsv`, `blocker-classification.json` and `input-sha256.json`). These measurements size the gates; Sweep 5 counts describe the original 161 training lists.
-
-- **Coverage at Sweep 5.** 9,656/32,116 legal identities (30.07%). Pool B training has 9,041/16,100 supported slots, a median of 45 blocked slots per deck, and 0/161 complete or admitted; Pool A has 824/1,475 slots and 0/15 complete. The 176 rankable decks' 7,710 blocked slots are 5,151 Rust-only legal, 2,450 legal with an archive-side flag and 109 outside the legal blocker table. Of the archive-flagged legal identities (cards/slots), 4,620/1,688 parse with incomplete resolution, 48/31 resolve completely and fail a later check, 2,331/731 have a failed face, and one paper exclusion contributes zero slots. Attribute gains where the failing phase actually changed.
-- **Projected evaluator return.** The Rust-only reference/operand envelope is 3,708 identities / 1,142 rankable slots; earlier selected cohorts converted at 55.7% (2,986/5,365). Plan on roughly **1,400–1,900 cards / 450–600 slots** for a completed migration (floor: 12 of 32 hand-read envelope cards needed only proven vocabulary; top: past conversion near 62%). Report the *separate* 803/392 parsed-incomplete mixed cohort independently. A covered slot earns no fraction of a qualified deck. First-failure ceilings beyond the evaluator for Rust-only cards/slots, each added to the classes before it: control flow and delayed effects +1,207/+351, entry and replacement +818/+235, continuous effects +3,055/+1,015, costs and mana +955/+319, trigger event shapes +1,125/+406, keywords +2,264/+640. A ceiling is never a forecast. Card-by-card work lowered 820–1,310 cards per sweep interval; the rewrite's case is reach into multi-code cards (by Sweep 5, Sweep 2's two-code cards had lowered 3.9% of the time and three-code cards 1 in 1,339, against 24.7% for one-code cards).
-- **What 150 decks would take.** 159 of the 161 lists contain an unparsed legal card (median four slots, worst fourteen, 540 distinct identities); grammar for the 200 most shared frees only 73 decks of that blocker. Even if *all* legal Rust work succeeds, clearing the fixed-reference/contract group reaches one slot-complete deck and all parsed residuals two; clearing legal grammar as well reaches all 157. The four excluded training decks carried all 109 slots outside the legal table. All 157 need 537 unparsed identities, 4,168 distinct blocked legal cards and 6,870 blocked slots. Seven greedy removals (the deck saving the most still-needed unparsed identities, ties by original order) leave 150 lists that **measure** 468 unparsed identities, **3,931 distinct blocked legal cards** (2,570 Rust-only, 882 incomplete resolution, 11 failing a later check, 468 unparsed) and 6,520 blocked slots; before the exclusion, three selection rules gave 3,981–4,030 cards, so the scale does not depend on the choice. Cover their union, qualify every deck and rerank after each gain; stage 4 carries most of this workload.
-- **Ambiguity.** Legal, blocked, parsed R5 records with incomplete resolution and an `ambiguous-antecedent` diagnostic **measure** 311 identities / 116 rankable slots; 63 of them occur in 73 training decks, none excluded. If every flagged card keeps its rejection and all other legal work succeeds, the ceiling is **84/157**. Reaching 150 needs at least 66 of those 73 decks to clear *all* their ambiguity blockers; the most common flagged card sits in ten decks, and the best seven decks to leave out still need 47 of the 63. Rust may prove some cases from scope and types before stage 5; track the actual unresolved union after each sweep.
-
-**Work selection.** Use the existing sweep with fixed denominators. Report whole-card gains and losses, slots by pool, blocked slots per unchanged deck, decks at 90%, complete lists, native admissions and successful games as separate counts. Rank by distance to the next qualified Pool B decks, shared remaining prerequisites, marginal legal cards and slots, implementation effort and rules risk. Track newly revealed failures and multi-code cohorts. Pool A provides secondary witnesses; held-out Pool B contributes aggregate measurements only. Sweep 5 exercised admission and ran no games.
-
-## Reproducibility, compatibility and ownership
-
-1. **Keep R5 immutable.** Pin tree `8f765bb4916314b9d508a4be93e0300267c2bda9`, archive SHA-256 `7400edf1925081db984d619c56ce17f3f004153f99a57160b5f2f08fd52c5303`, exact Oracle snapshot and paper evidence, rules edition 2026-09-25, manifests, decks and original receipts. Reproduce old compiler/R5, then compare pilot/R5 to isolate Rust gain. Retain historical compiler and exact-line fixtures.
-2. **R6 adds printed evidence on the same corpus** ([promotion](game-engine-catalogs.md#promote-or-re-pin-r6)). Keep legacy tree, binding, resolution and hashes for differential checks. Compare old/R5 to bridge/R5, then bridge/R5 to bridge/R6 with legacy lowering fixed, and migrated Rust on both inputs; the inert cut requires identical legacy acceptance, meaning and tiers, with allowable provenance deltas (the archive and exact row hashes embedded in outputs) listed explicitly. The bridge, legacy comparisons and tier parity (0 lost / 0 demoted) serve the transition only: compare meaning and tiers independently of KIR shape, settle disagreements by frozen source text and pinned rules, and delete them with the last legacy family.
-3. **Retire the old verdict at a new format cut.** Remove the binder fields after every live family has migrated. Compare the binder-free R7 against R6 with grammar and Rust semantics fixed before promoting deck-ranked grammar changes; later grammar batches get their own pins and fixed-consumer comparisons. Register each cut’s header, exact bytes, schema, generator and evidence digests, and re-extract and check all registered fixture rows at promotion. Exact-line membership protects newly consumed evidence; content-digest caching may reduce churn. Change corpus scope or rules in a separate comparison. [Catalog contract](game-engine-catalogs.md), [parser contract](oracle_parser.md).
-4. **Preserve compatibility at the actual interfaces.** Keep executable Card IR schema 1 for compatible changes, with exact build, catalog and capability fencing; version an incompatible format explicitly. Preserve or version the embedded abilities JSON and its verified provenance hash. Regenerate affected schemas and SDK validators. Josh approved removing the seven mechanic-named decision reason tags before training on 2026-11-28. Reject mismatched recovery, search and simulation artifacts and retain their originating build identities. Derive readable zones and decisions per capability, reconstruct or fence required search state, and keep private bindings and random receipts off public observations. Keep compiler, generators, schemas, commands and rule references open source within distribution permissions. Deck spec v3, MCP, shared URLs, tokens and user data keep their existing contracts.
-5. **Update the canonical owner in place with each landing** (see the [documentation map](../README.md#documentation-map)): parser, catalog, mechanics, search/server/SDK and development/evidence/storage owners for their contracts. Keep raw receipts in ignored evidence storage.
-
-## Carried forward from the first audits
-
-- **E3 complete.** Draw count, life-gain and zone-change replacements settle before commit. Discard/cycle, sacrifice, mill, life changes, tap/untap, draws and damage publish canonical facets through one history boundary. Native receipts carry settled facts keyed by the proposal. `EventOutcome` is deleted.
-- **Mirror sites and one-target ladder retired.** The lowering mirror decides no rejection: an AST-valid shape it does not hold reaches its single owner and rejects there by name, and one-target destroy, tap and untap dispatch once by node shape. Mirror sites 4 → 0, ladder pairs 2 → 0.
-- **Binder registry tranche 1.** Vanilla and parameterless-keyword cards take a Rust account proved from exact printed text in place of the binder resolution (934 definitions, 0 divergences); next: per-field step and trigger lowering, parameterized keyword lines, block accounts for structural references from R6 citations, the Rust antecedent rule for anaphora, then the binder-free R7 cut.
-- **Binder registry tranche 2.** Steps and triggers lower from the typed AST per field; the step and trigger mirrors and their `Unlowered` arms are gone, and an unread field rejects as `verb:` or `trigger:<name>:<field>`. The keyword account adds printed numbers, one-subtype landwalk and one- or two-color protection (282 definitions); next by definitions per unit of effort: block accounts for AST-local references (source, you, evaluated selections, targets: 7,178 of the 9,889 that remain), then attachment and announced X, trigger-event objects, and antecedents.
-- **Binder registry tranche 3.** One general [block account](../packages/game-engine/crates/compiler/src/compose/block_account.rs) proves AST-local references (source, you and implicit payers, evaluated selections, target slots, "other", and the one-antecedent "it"/"that"), steps and clause spans for every block in a closed AST vocabulary, folding in the keyword account (now also mana-cost keywords, basic landcycling, affinity and enchant for one card type). On R5 it proves 8,240 cards with 0 divergences from the frozen binder, leaving 2,837 binder-dependent; next: attachment and announced X, trigger-event objects, and antecedents across zone moves.
-- **Binder registry tranche 4.** Every card composes from the block account; no compiled definition reads a binder verdict, and a card the account declines rejects at `account` with its located reason. The account adds attachment, bound and announced X, trigger-event objects (blockers, cast spells, sacrificed and those cards), type-agreeing and mode-local antecedents, and delayed-trigger declines. On R5 11,039 cards lower (113 lost to located rejections, 23 gained) and the 11,016 lowered on both sides keep byte-identical KIR; binder-dependent definitions 2,837 → 0; next: a binder-free compile from text, then delete the TypeScript binder, its Rust mirror and parity tables, and cut R7 without the binder fields.
-- **Binder retired.** The TypeScript binder and projection, the Rust mirror, bridge and parity tables are deleted; the Rust reference trace exists only in compiler test builds. R7 (header `0afa21ef…`, file `b820bbb5…`) is an exact D0 over R6 grammar batch 2 minus the four binder fields, with 27 witness rows. Compared with 33e57da9e on batch 2, all 11,074 definitions, their records and tiers are unchanged apart from provenance digests, and binder fields fall 4 → 0. A fresh compile from text writes bulk IR byte-identical to `build-ir` (receipts `generated/rework-binder-retire/sweep/`).
-- **Old cuts retired or fenced.** R4 is unregistered and rejects as unknown. Whole-archive compile, bulk IR and coverage read only through the ingest fence (`current_cut`, `current_manifest`, `CurrentEvidence`), which admits R7; R5 and R6 stay pinned for `catalog verify`/`extract`, frozen witnesses and promotion. R7 output is byte-identical; the old-cut row falls 14 → 2, the stage/play R5 defaults (`generated/rework-old-cut-fence/sweep/`).
-
-Specific targets from the first engine audits, each assigned to the stage that owns it. Paths are under `packages/game-engine/crates/`.
-
-- **Guardrail for every stage.** Apply the end-state restriction on new mechanic-named variants. Each sweep reports every end-state legacy count, and each stage exit must reduce the outstanding counts from its entry until they reach zero. Each new general construct needs at least two unrelated frozen-source cards and one cross-system interaction witness. Myriad is the cautionary case: about 22 production files and roughly 18 core/contracts files in #286.
-- **Stage 0 cleanup.** Add the "Other or underspecified Rust diagnostics" row (1,838 cards / 570 slots, measured) to the sweep report with its classification: about 35% continuous effects created at resolution, 25% references and operands, 11% verbs with no IR, 11% token specifications.
-- **Stages 1–2: routing ladder retired.** Optional destruction runs through the evaluated continuation. Player quantification, set measurement, control history, commander designation and filtered payments replace the remaining closed KIR vocabulary.
-- **Stage 2: private looks and partitions capture one prefix.** The evaluator retains private order, selections and commander redirects. Departed choosers' answers are withdrawn (CR 401.2, 401.4, 701.22a, 701.25a, 800.4a, 903.9b). Guardrail sites fall 152 → 94, then 82 → 61 for scry and surveil. R7 catalog, rejections and tiers match (receipts `generated/rework-library-continuations/review-fix/sweep/`).
-- **Stage 2: search and shuffle run in the evaluator.** Random selections capture the pool once and reduce the corrected count 96 → 82. Grouped and split picks, commander redirects and battlefield entry answers stay on the checked step. Hidden library identities remain private to the live chooser (CR 401.2, 608.2d, 701.23a, 800.4a, 903.9b). The remaining private library continuation sites fall 61 → 0.
-- **Stage 2: compiler wording duplication.** Activation restrictions lower from the typed restriction AST, the block account proves the printed "Activate only ..." sentence, and activation and intervening-if lowering share one typed turn-fact lowerer over `TurnCastHistory::measure`. The wording-duplication guardrail is at 0, and raw activation-restriction reader sites fall 206 → 0; on R7, 3 cards are gained (Gerrard Capashen; Fixer, Techno Terror; Zhalfirin Decoy) and none lost (receipts `generated/rework-activation-restrictions/sweep/`).
-- **Stage 2: raw step table retired.** Predefined tokens and resolution-created one-shot abilities lower through the typed effect dispatcher. A delayed move with an unproved object capture rejects at the effect.
-- **Stage 2: one trigger dispatch.** Event patterns and intervening-if lower in one owner (`compose/events.rs`). Per CR 700.7, self death is `Dies` of the source, so noncreature sources now get the self-death capability. Duplicate dispatch sites fall 10 → 0. On R7, 1 card is gained and none lost (receipts `generated/rework-trigger-dispatch/sweep/`).
-- **Stage 2: trigger reshaping retired.** Event patterns and intervening-if conditions lower by typed matches on `ast::Trigger` and `ast::Condition`; the raw `decode`/`strip` reshaping, JSON shapes, archived re-encodings and the archived `control::comparison` adapter are gone. Raw trigger sites fall 105 → 0. On R7 the bulk catalog is byte-identical, with no cards gained or lost (receipts `generated/rework-trigger-reshaping/sweep/`).
-- **Stage 2: trigger mirrors retired.** Trigger rows read their attached host, this permanent or one counted filter through a typed subject whose shape names the filter fields each row admits, and casters and drawers through a typed selector; `narrow_trigger` and its four ingest mirrors are gone. Trigger mirror sites fall 55 → 0. On R7 the bulk catalog is byte-identical (receipts `generated/rework-narrow-trigger/sweep/`).
-- **Stage 2: step mirrors retired.** Counter kinds, durations, mana production and counter targets lower from their typed step operands, and a cast or sacrifice trigger filter moves field for field into `ast::ObjectFilter`; the verbs `narrow` helper and seven ingest mirrors are gone. Step mirror sites fall 40 → 0. On R7 the bulk catalog is byte-identical (receipts `generated/rework-step-mirrors/sweep/`).
-- **Stage 2: keyword mirrors retired.** The keyword lowerer and printed proof use typed `ast::KeywordInstance` filters and costs. Keyword mirror sites fall 87 → 0. The R7 bulk catalog and every rejection code match (receipts `generated/rework-keyword-mirror/sweep/`).
-- **Casting and keyword proof.** Fixed-mana entwine, escalate and single-target overload share the announcement and cost lock. The printed proof reaches qualified affinity and compound escape, and devoid uses colorless copiable characteristics.
-- **Stage 2: cost mirrors retired.** Activated, mana-ability, keyword and spell additional costs lower from the typed `ast::Cost`; multiplied mana or life, distributed counter removal and unread cost terms reject by name. The `SourceCost` and `Count` ingest mirrors are gone. Cost mirror sites fall 98 → 0. On R7 the bulk catalog is byte-identical (receipts `generated/rework-source-cost/sweep/`).
-- **Stage 2: spell declaration shortcuts retired.** A standalone permanent target becomes announcement metadata, and the shared shuffle lowerer binds its owner from that target. Unproved sacrifice results reject at the block account.
-- **Stage 2: raw library shapes retired.** Search, shuffle, and adjacent movement and result readers match typed players, zones and filters. The `ast_is` adapter is gone and raw library shape sites fall 43 → 0. The R7 bulk catalog, tiers and rejection codes are identical (receipts `generated/rework-library-typed/sweep/`).
-- **Stage 2: typed step operands and mana spending.** Sentence facts, token recipes, destruction and turn-history filters, unsupported effect names and spending riders read typed operands. The token mirror and raw spend adapter are gone, and raw operand retirement sites fall 10 → 0 (receipts `generated/rework-remaining-typed-operands/sweep/`).
-- **Stage 2: sentence and modal carriers retired.** Blocks, control, modal declarations and resolution triggers lower from generated sentence types. X bindings stay typed through the step lowerer, and modal targets use the block account. Sentence and modal carrier sites fall 101 → 0 (receipts `generated/rework-typed-sentence-modal/sweep/`).
-- **Stage 2: block and trigger headers lower from the typed AST.** Turn windows, ordinals and once-per-turn grouping are read from typed event modifiers (CR 603.2c, 603.4). A grouped fold checks the KIR for event subject reads. Block and trigger header sites fall 47 → 0 (receipts `generated/rework-typed-block-headers/sweep/`).
-- **Stage 2: antecedent and operand JSON reads retired.** Pronouns check explicit references in earlier zone-changing KIR verbs (CR 400.7, 608.2c). Discard and destroy match the exact typed hand and combat-damage shapes (CR 701.9, 701.8, 120.2a). JSON lowering sites fall 5 → 0 (receipts `generated/rework-typed-lowering-reads/sweep/`).
-- **Stage 2: static carriers retired.** The static dispatcher recurses over typed groups and conditions. Entry replacements lower exact typed color, creature-type and player choices (CR 614.1c, 614.12a), and a hand-size count reads only the controller’s unfiltered hand (CR 402.3). Raw static carrier sites fall 18 → 0 (receipts `generated/rework-typed-static-carriers/sweep/`).
-- **Stage 2: field admission reads typed AST.** The generated effect and trigger field inventory preserves the first unread archive key in sorted order (CR 608.2c, 603.2). Serialized field-admission sites fall 44 → 0 (receipts `generated/rework-typed-field-admission/sweep/`).
-- **Stage 2: archive ingest bridge retired.** Each pinned cut decodes its own envelope and passes the original source and face bytes to a shared card input. Verified faces missing Oracle text report as unparsed. R5 ingest bridge sites fall 7 → 0 (receipts `generated/rework-neutral-ingest/sweep/`).
-- **Stage 2: printed symbols proved.** The block account checks every printed `{…}` token against the symbols its clause fields read, including {T}, {E}, hybrid, Phyrexian, X, word counts, quoted abilities and "… instead" folds. A mismatch or unread symbol rejects at `account:symbols:*`. Unproved symbol readings fall 3 → 0. "This creature or another creature dies" lowers as one AnyOf death through the general row (CR 700.7), and two cards drop to `EventTriggerV1`. On R7, no cards are gained or lost (receipts `generated/rework-mana-symbols/sweep/`).
-- **Stage 2: resolution trigger readers retired.** Reflexive bodies lower from typed effects, and delayed departure returns require the general capture path. Raw resolution readers and closed delayed-event variants reach zero.
-- **Stage 2: dead instruction contracts retired.** Removed eleven unreferenced operand types and three unused recognizers. The guardrail falls 14 → 0.
-- **Stage 2: unreachable KIR vocabulary retired.** Removed four rejected operand tags, four capabilities with no producer, unused operand signature metadata, and two unused manifest fields. The SDK, Observation schema and manifest use the reduced contracts at their existing versions.
-- **Stage 2: closed board sets retired.** Set pumps lower to checked battlefield predicates, policy uses the shared set evaluator, and capture validation checks historical identities. The closed set variants and paths fall 14 → 0.
-- **Stage 2: raw library-look lowering retired.** Private looks at your own library lower from typed steps in the shared step lowering (`rules/verbs/look.rs`); the optional selection after a look is its lower bound, not a control wrap. Raw library-look sites fall 15 → 0.
-- **Stage 2: raw reveal-prefix lowering retired.** Public reveals of your own library prefix lower from typed steps (`rules/verbs/reveal.rs`), distinct from a private look; the block account and reference admission treat the revealed cards as the reveal's objects. Single-card conditional reveals and reveals after a shuffle reject at their located boundary. Raw reveal-prefix sites fall 6 → 0. On R7, 5 cards are gained (Grisly Salvage, Satyr Wayfinder and three others) and none lost, +17 training slots (receipts `generated/rework-reveal-prefix/sweep/`).
-- **Stage 2: dependent resolution payments lowered from typed sentences.** “If you do” and “if you don't” bind to the immediately preceding optional payment and test the decision to pay (CR 118.12). Raw control-peel sites fall 99 → 76.
-- **Stage 2: refusal conditions lowered from typed sentences.** “Unless [player] pays” binds the named player and a fixed resolution payment through the shared cost decoder (CR 118.12a). Raw control-peel sites fall 76 → 70.
-- **Stage 2: raw counted-instruction rewrite retired.** The block account rejects unsupported iteration wrappers at their source. Counted draws and token creation use typed amount and filter operands (CR 111.2, 121.2, 608.2h). Raw control-peel sites fall 70 → 53.
-- **Stage 2: resolution conditions and self-replacements use typed operands.** If/unless and amount-only “instead” share the same resolution predicate lowering, with player and target references bound at their printed paths (CR 608.2c, 614.15). Raw control-peel sites fall 53 → 10.
-- **Stage 2: raw control sentence carrier retired.** Generic “may” and optional groups retain their printed chooser and nest over typed sentences by lowered instruction range (CR 603.5, 608.2d, 800.4a/g). Raw control-peel sites fall from 10 to zero, or from 12 with loop-key writes counted.
-- **Stage 2: whole-block reference exceptions use the typed AST.** Spending riders and private inspections share their complete lowering proofs with reference admission (CR 106.6, 608.2d, 701.20e). Raw account and resolution sites fall 442 → 435.
-- **Stage 2: step producer links use the typed AST.** A search, look, reveal or remainder links to the typed producer at its accounted step path and preserves the required order (CR 608.2c, 701.20a, 701.23a). Raw account and resolution sites fall 435 → 418.
-- **Stage 2: block step inventories use the typed AST.** The account and coverage check share the ordered walk of every instruction list, including nested modes and spending riders (CR 106.6, 608.2c, 700.2). Raw account and resolution sites fall 418 → 411.
-- **Stage 2: target slot validation uses typed evidence.** Announced selections, antecedents and local movement results are checked at typed operand paths (CR 601.2c, 608.2b–c, 700.2c). Raw account and resolution sites fall 411 → 391.
-- **Stage 2: the account builds target slots and player references from typed operands.** Typed selection identity, event players, group subjects and payment conditions supply the account's roles (CR 109.5, 118.12a, 601.2c, 603.2). Raw account and resolution sites fall 391 → 357.
-- **Stage 2: object antecedents use typed operands and producers.** Pronouns, attachments and contextual sacrifices bind at typed paths; costs, instructions and departures bound movement (CR 400.7, 608.2c, 608.2h, 701.21a). Raw account and resolution sites fall 357 → 313.
-- **Stage 2: source exclusions use typed sets and counts.** An “other” operand in a permanent’s ability names a proved source or shares the preceding verb's identical subject in its sentence (CR 201.5, 608.2c). Raw account and resolution sites fall 313 → 296.
-- **Stage 2: printed clause carriers use typed fields.** Choices, limits, polarity and spend riders are checked at their certified clause paths. Causative chooser binding edits typed effects, and decimal proof reads typed integer operands and power/toughness counter names. Raw printed-clause sites fall 66 → 0.
-- **Stage 2: printed action operands belong to their certified clause.** Draw, mill, discard and life changes prove their typed recipients, literal counts and linked result count words at the action (CR 107.1, 109.5, 608.2c). Typed span certificates feed the exact symbol proof. Raw account and resolution sites fall 296 → 288.
-- **Stage 2: reference accounts use typed entries.** Target slots, player relations and step results stay typed through subject reuse and quoted-ability scope (CR 109.5, 113.10, 608.2c). Raw account and resolution sites fall 288 → 199.
-- **Stage 2: typed fields own printed spans and symbols.** The ability AST supplies clause owners and exact mana, tap and energy symbol readings; folded replacement text proves its own symbols (CR 107.4–5, 107.14, 614.1a). Raw account and resolution sites fall 199 → 155.
-- **Stage 2: reference roles and choice links use typed operands.** Reference, controller, payer and as-enters choice links match typed nodes at printed paths; a chosen color or type links only to its as-enters choice (CR 109.5, 115.1, 607.2d, 608.2c). Raw account and resolution sites fall 155 → 88.
-- **Stage 2: operand coverage and source canonicalization are typed.** Each printed reference operand needs an entry addressing a typed member of its block. An unscoped `self` resolved to the source becomes typed `this` in place, while a damage source keeps `self` (CR 201.5, 608.2c). Raw account and resolution sites fall 88 → 81.
-- **Stage 2: walker setup and local choices are typed.** As-enters choices, chosen-value carriers, announced X costs and optional-decision links come from typed AST nodes and scalars. Trigger grouping and the play permission come from typed variants, and instruction positions are read without patterns (CR 107.3a, 603.2c, 608.2d, 614.12). Raw account and resolution sites fall 81 → 53.
-- **Stage 2: the reference walk and admission are typed.** Typed nodes walk in CR 608.2c order; "other" precedes deferred objects (CR 201.5). Variant allowlists replace registries; relations fail closed. Raw sites 53 → 0.
-- **Stage 2: source proofs are typed.** Keyword proofs read the typed source list; absent is not empty (CR 702.1). Faces decode once in the account; control conditions use typed paths. Raw source-proof sites 12 → 0.
-- **E2: split token creation retired.** Recipes and token copies use one simultaneous creation proposal and settle quantity and entry replacements together. Split proposal sites fall 23 → 0.
-- **E2: singleton tap and untap executor retired.** The shared evaluator resolves the battlefield operands, and status changes settle in one simultaneous group. Singleton executor sites fall 2 → 0.
-- **E3: observations nobody can see today.** Life lost, untap and mill as an action get facets, as every counter change did in E1b. [Canonical actuals](game-engine-mechanics.md#runtime-invariants) and [event witnesses](game-engine-board-mechanics.md#trigger-families-and-event-witnesses) own the contract.
-- **Stage 4: grants, layers and restricted mana.** Add `EffectiveTriggerAbility::Granted` beside `Intrinsic` and `Followup` (`core/src/engine/triggers.rs:1616,3882`), identified by recipient, grantor, granting ability and instance, with per-instance layer-6 membership and last-known grants for look-back. Measured blocker `static:modifier:grant:quoted`: 271 cards / 68 slots, an upper bound. Generalize the layer-4 dependency sorter to layer 6. Add typed expiry per effect. The 12 closed mana-spend restrictions are retired in favor of `ManaUnitRule { permit, on_spend }` predicates. Josh approved the public game SDK cut before training on 2026-11-28.
-- **Stage 4 conditional mana.** Checked production selects a tap ability's fixed bundle or homogeneous color choice after costs (CR 605.3b, 614.15), including the same current-state selection for CR 106.7.
-- **E2 → E3 replacement settlement.** Damage settles in the retained batch (CR 120.4, 615.7, 616.1). Specialist sites fall 61 → 0. One public replacement choice retires three SDK tags.
-- **Stage 6 search reconstruction.** Sampled worlds preserve public counters, attachments, relative timestamps, mana permissions and turn facts from the [root projection](game-engine-search.md#permitted-capture-and-information-constraints). Unsupported history and visibility reject at capture.
-- **Stage 3 retirement.** All 29 counted mechanic-named declarations are retired. Dash and Unearth use registered end-step bodies with captured incarnations, Myriad and Encore reject at their printed blocks, and the remaining families use shared settlement and choice instructions.
-- **Library continuation provenance.** Choices, random samples and commander redirects derive the event's source block from the checked invocation. The ten stored copies are retired.
-
-## Remaining engineering judgments
-
-| Choice for implementation | Rationale and strongest alternative |
+| System | Covers |
 | --- | --- |
-| Start resolving on R5 wherever it contains sufficient evidence. Require the new cut for the rest. | Work can begin against a fixed control. Requiring R6 for every case would give uniformly precise spans earlier. The four witness groups decide individual boundaries. |
-| Use family-sized event cutovers and exact-row fixture pins. | Family cutovers preserve a usable rollback point and exact pins include new proof fields. A single migration shortens coexistence and content-only pins reduce fixture churn. E3 and cut-promotion checks address those costs. Fable dissents on the pins: see below. |
-| Prototype printed evidence early and fund broad grammar work from the stage 2 rerun. | A paired production with a working consumer can demonstrate deck value early. Waiting for measured residuals avoids repeating R4→R5’s 663 additional complete resolutions for four lowered cards and zero slots. |
-| Keep TS grammar and measure the optional port. Re-estimate evaluator yield after stage 1. | A single Rust toolchain might reduce the cost of future paired changes. Its savings and the transferability of historical conversion rates are unmeasured. P0 and the fixed evaluator pilot settle those investments separately. Fable dissents on leaving P0 optional: see below. |
+| **S1 references and bindings** | Antecedents, context references, uniform object operands, player groups and per-player simultaneous actions |
+| **S2 resolution flow** | Optional and "if you do" flow, choices and linked chosen values, hidden-zone selection, compound instructions, dynamic amounts |
+| **S3 events and history** | Trigger event matching, game-history queries, stack objects |
+| **S4 continuous effects** | Layers, granted and quoted abilities, conditions, durations, attachment, object filters |
+| **S5 replacement, zones, permissions, tokens and targeting** | Replacement and prevention, zone-change instructions, casting/play permissions, token definitions, targeting |
+| **S6 costs, mana and counters** | Cost terms, mana production and spending riders, counters |
+| **S7 combat and turns** | Combat rules, turn structure, untap-step rules |
+| **S8 printed-text accounting** | Proving every printed word and symbol is read |
 
-The engineering team owns the measurements, sequencing within the gates and decisions on disputed readings. No direction questions remain open.
+After the systems, the per-mechanic tail (keywords, named keyword actions,
+minigames, card frames) is handled as data over these systems: one rules entry
+per keyword, not a new system.
 
-## Status and open disputes
+## Work rules
 
-Astra drafted this plan and Fable reviewed it against the frozen receipts and signed it on 2026-11-27. Reproduction scripts and the remaining analysis are in ignored evidence storage under `generated/architecture-rfc/`; nothing was built or run to produce the plan.
+- **General composable primitives.** Extend the shared operand algebra, verb
+  signatures, event roles and checker rules. No single-keyword or
+  single-wording KIR variants, checker arms or parallel authorities. A shape the
+  checker admits for one fixed filter, event or wording is debt to fold into the
+  owning system, not a pattern to copy.
+- **Generalize while touching.** When a PR touches shared machinery, it may
+  generalize it if the generalized semantics are complete and tested; keep each
+  PR one coherent change.
+- **Grammar.** A new production or AST generalization must reach a typed
+  lowering or a located Rust rejection. Parse-only and AST-generality work is
+  fine on those terms ([parser manual](../packages/oracle-parser/AGENTS.md)).
+- **Witnesses.** A new general construct needs witnesses from two unrelated
+  producers. Groundwork may use synthetic AST/KIR witnesses until real cards
+  lower through it; from then on the witnesses are exact frozen-source cards.
+  Prefer shared invariant tests to per-card matrices. Any new decision `Reason`
+  needs a sim/env policy arm in the same PR.
+- **Interpretation rules.** For ambiguous text and disputed rules, start from
+  every plausible reading, the exact frozen text, the pinned rules and applicable
+  authoritative rulings. A discourse rule must be uniform, documented, and
+  checked against every affected frozen identity with competing readings and
+  negatives. One counterexample invalidates it; if evidence cannot choose,
+  keep the located rejection.
+- **Tiers.** Keep the `Executes` / `HeadlessQualified` / `Search` / `Hosting`
+  ladder ([tiers](game-engine-architecture.md#derived-capability-tiers)), because
+  search and hosting need it later. Foundation work is gated only on `Executes`;
+  higher tiers are earned when training or hosting resumes.
+- **Reviews and gates.** One review pass and one gate per PR
+  ([development](game-engine-development.md#inner-loop-and-one-gate)).
 
-**Remaining technical disputes** (engineering-owned; settle by the stated measurement)
+## Measurement
 
-| Point | Astra's best argument | Fable's best argument | How it settles |
-| --- | --- | --- | --- |
-| Whether P0 is scheduled or optional | The port yields no card at parity, the grammar is the most reliable component and training does not need a port. Spare capacity is the right price for a question that may never matter. | The 150 lists need 468 identities that do not parse today, and each new production must be paired with a Rust consumer. That is where one toolchain would pay, and an unscheduled trial leaves the cost of the boundary unmeasured for the whole of stage 4. Run it once at the stage 1 gate. | Accepted as drafted. Revisit if stage 4 batches show the two-toolchain step dominating effort. |
-| Fixture pins and cut cadence | Exact-row pins cover envelope fields and new proof inputs, and make reproduction simple. | Each grammar batch re-pins 709 rows though the compiler reads only source, tree and resolution. Pinning by that content disturbs only the rows a batch changes. | Accepted as drafted. Measure rows re-pinned per batch in stage 4 and switch if it is most of them. |
+The capability lead (or probe owner) defines the blocker/concept taxonomy and
+runs the maintained all-blocker probe on merged main. Lanes report their own
+before/after numbers (blocker instances removed per concept, concepts left), but
+never change the classification in the same PR as their work.
 
-**Training population.** Every Pool B deck with a card that is not Commander-legal in the frozen card data is excluded (10 decks: 4 training, 6 held-out), leaving 157 training decks and a gate of 150. Measured Sweep 5 receipts still describe the original 161.
+- **Progress** is blocker instances and concepts removed, plus **cold-deck
+  tests**: decks nobody targeted, including at least one from outside Pool B,
+  with a few seeded games each once the systems they need have landed.
+  Compiling is not playing.
+- **Card and deck counts** are reported for information only. Whole-archive
+  coverage (`engine:decks coverage --all`) is an optional diagnostic
+  ([deck harness](game-engine-development.md#measurement-and-deck-work)).
+
+## Archive cuts and certification
+
+**Direction (Josh, 2026-11-30).** The target state is one pinned Scryfall
+source, parsed by the current parser, with regression tests on what changed.
+R5 and R6 retire as live inputs, and cut registration (D0–D2 byte diffs,
+per-cut registration) and the TS↔Rust printed-evidence certification
+(P1–P10) become lighter.
+
+**Until the follow-up tooling lands**, the current contracts still apply:
+
+- The compiler, whole-archive compile, bulk and coverage tools accept only the
+  registered R7 cut. A new grammar cut is written, compared and registered as
+  the [parser](oracle_parser.md#ast-archive) and
+  [catalog](game-engine-architecture.md#promote-or-re-pin-r6) contracts describe.
+- Intake applies [P1–P10](game-engine-architecture.md#rust-printed-evidence) to R6
+  and R7 rows before lowering.
+- R5 stays byte-pinned and must never be regenerated: tree
+  `8f765bb4916314b9d508a4be93e0300267c2bda9`, archive SHA-256
+  `7400edf1925081db984d619c56ce17f3f004153f99a57160b5f2f08fd52c5303`, rules
+  edition 2026-09-25. Frozen witnesses, retained profiles and `catalog
+  verify`/`extract` still read R5 and R6 rows.
+
+## Compatibility
+
+Keep executable Card IR schema 1 for compatible changes, with exact build,
+catalog and capability fencing; change shapes in place and re-pin rather than
+bumping format versions, and version an incompatible format explicitly.
+Preserve or version the embedded abilities JSON and its verified provenance
+hash; regenerate affected schemas and SDK validators. Public game SDK cuts need
+Josh's approval (he approved removing the seven mechanic-named decision reason
+tags and the closed mana-spend restrictions on 2026-11-28). Reject mismatched
+recovery, search and simulation artifacts. Keep private bindings and random
+receipts off public observations. Deck spec v3, MCP, shared URLs, tokens and
+user data keep their existing contracts.
+
+## Open engineering debt
+
+Paths are under `packages/game-engine/crates/`.
+
+- **Per-surface admission matrix.** `Executes` is still decided per surface,
+  and a surface without a row rejects under `cell:<surface>:<detail>`
+  ([tiers](game-engine-architecture.md#derived-capability-tiers)). Direction: admit
+  any well-typed composition the checker resolves, and retire shape-specific
+  tier carve-outs.
+- **One executor.** Some ordinary leaves still use the flat executor, and
+  optional target destruction keeps a standalone route beside the shared
+  signature evaluator ([Kernel IR](game-engine-architecture.md#kernel-ir)). Move
+  them onto the evaluator and delete the side routes.
+- **Granted triggers.** Add `EffectiveTriggerAbility::Granted` beside
+  `Intrinsic` and `Followup` (`core/src/engine/triggers.rs`), identified by
+  recipient, grantor, granting ability and instance, with per-instance layer-6
+  membership and last-known grants for look-back; generalize the layer-4
+  dependency sorter to layer 6 (S4).
+- **Static fan-out proof.** Keep the runtime atomic capacity ceilings and drop
+  the static cast-trigger fan-out admission proof
+  ([capacities](game-engine-architecture.md#cast-trigger-fanout-preflight)).
+- **Search reconstruction.** Sampled worlds must preserve public counters,
+  attachments, relative timestamps, mana permissions and turn facts from the
+  [root projection](game-engine-architecture.md#permitted-capture-and-information-constraints);
+  unsupported history and visibility reject at capture. Needed when search
+  resumes.
+- **Archive cuts.** Retire R5/R6 as live inputs and lighten cut registration
+  and printed-evidence certification ([above](#archive-cuts-and-certification)).
+
+## History
+
+The 2026-11-27 plan's evaluator pilot, event migration (E1–E3), source-contract
+transfer, binder retirement and legacy retirement landed; legacy retirement
+completed at `3ecedabaf` with every guardrail at 0. Stage tables, measurements,
+the per-PR retirement log and the Sweep 5 sizing analysis are in Git history
+([last revision](https://github.com/joCaldwell/mtg-ecosystem/blob/8f9a7fef305316c0a5b2281917f64ca2a98cad2a/docs/game-engine-rework.md)).

@@ -65,11 +65,10 @@ pub enum Atom {
     CommanderOf {
         player: PlayerExpr,
     },
-    /// CR 205.3m, 903.3: the object has a creature type that one of that
-    /// player's commanders also has, each read where it is now. An object
-    /// that is every creature type shares each one (CR 205.3d, 702.73a).
-    SharesCreatureTypeWithCommander {
-        player: PlayerExpr,
+    /// CR 205.3d, 205.3m: at least one member shares a creature subtype
+    /// with the object being tested.
+    SharesCreatureTypeWith {
+        set: SetExpr,
     },
     #[serde(deserialize_with = "no_operands")]
     Tapped,
@@ -161,6 +160,9 @@ impl Pred {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ZoneExpr {
+    /// No zone restriction. Readers must separately audit hidden-zone access (CR 400.2).
+    #[serde(deserialize_with = "no_operands")]
+    Anywhere,
     /// CR 110.1, 702.26b: phased-in permanents.
     #[serde(deserialize_with = "no_operands")]
     Battlefield,

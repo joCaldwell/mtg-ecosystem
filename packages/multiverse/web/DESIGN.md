@@ -1,5 +1,7 @@
 # Design system
 
+Kind: Architecture.
+
 A dark, dense tool for reading card text and making decisions. `/design` is the
 live component reference. [ARCHITECTURE](ARCHITECTURE.md) owns boundaries, data
 flow, routes, breakpoints and lifetime; this file owns appearance and interaction.

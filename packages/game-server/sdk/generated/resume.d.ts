@@ -531,8 +531,8 @@ export type Atom =
       player: PlayerExpr;
     }
   | {
-      atom: "shares_creature_type_with_commander";
-      player: PlayerExpr;
+      atom: "shares_creature_type_with";
+      set: SetExpr;
     }
   | {
       atom: "tapped";
@@ -703,7 +703,8 @@ export type EventObjectRole =
       | "sacrificed"
       | "left_battlefield"
     )
-  | "blocker";
+  | "blocker"
+  | "zone_change_successor";
 /**
  * The player an event reference names.
  *
@@ -725,6 +726,87 @@ export type EventPlayerRole =
  * via the `definition` "StepRole".
  */
 export type StepRole = "objects" | "player" | "amount";
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "SetExpr".
+ */
+export type SetExpr =
+  | {
+      object: Ref;
+      set: "one";
+    }
+  | {
+      filter: Pred;
+      set: "matching";
+      zone: ZoneExpr;
+    }
+  | {
+      pool: Ref;
+      set: "pool";
+    }
+  | {
+      set: "targets";
+      slots: number[];
+    }
+  | {
+      set: "live_result";
+      step: number;
+      zone: ResultZone;
+    }
+  | {
+      except?: number | null;
+      filter: Pred;
+      set: "revealed";
+      var: number;
+    }
+  | {
+      /**
+       * The destination recorded by the action, even if the object later left it.
+       */
+      destination?: ZoneExpr | null;
+      filter: Pred;
+      set: "result";
+      step: number;
+    };
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ZoneExpr".
+ */
+export type ZoneExpr =
+  | {
+      zone: "anywhere";
+    }
+  | {
+      zone: "battlefield";
+    }
+  | {
+      zone: "graveyards";
+    }
+  | {
+      of: PlayerExpr;
+      zone: "graveyard";
+    }
+  | {
+      of: PlayerExpr;
+      zone: "hand";
+    }
+  | {
+      of: PlayerExpr;
+      zone: "library";
+    }
+  | {
+      zone: "exile";
+    }
+  | {
+      zone: "stack";
+    };
+/**
+ * The public destination whose exact successor a later instruction names.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ResultZone".
+ */
+export type ResultZone = "battlefield" | "exile";
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "KeywordAbility".
@@ -843,6 +925,10 @@ export type Amount =
   | {
       amount: "turn_casts";
       player: PlayerExpr;
+      /**
+       * Read the history through the triggering cast (CR 603.2).
+       */
+      through_event?: boolean;
     }
   | {
       amount: "sum";
@@ -873,84 +959,6 @@ export type Amount =
       characteristic: DistinctCharacteristic;
       set: SetExpr;
     };
-/**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "SetExpr".
- */
-export type SetExpr =
-  | {
-      object: Ref;
-      set: "one";
-    }
-  | {
-      filter: Pred;
-      set: "matching";
-      zone: ZoneExpr;
-    }
-  | {
-      pool: Ref;
-      set: "pool";
-    }
-  | {
-      set: "targets";
-      slots: number[];
-    }
-  | {
-      set: "live_result";
-      step: number;
-      zone: ResultZone;
-    }
-  | {
-      except?: number | null;
-      filter: Pred;
-      set: "revealed";
-      var: number;
-    }
-  | {
-      /**
-       * The destination recorded by the action, even if the object later left it.
-       */
-      destination?: ZoneExpr | null;
-      filter: Pred;
-      set: "result";
-      step: number;
-    };
-/**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "ZoneExpr".
- */
-export type ZoneExpr =
-  | {
-      zone: "battlefield";
-    }
-  | {
-      zone: "graveyards";
-    }
-  | {
-      of: PlayerExpr;
-      zone: "graveyard";
-    }
-  | {
-      of: PlayerExpr;
-      zone: "hand";
-    }
-  | {
-      of: PlayerExpr;
-      zone: "library";
-    }
-  | {
-      zone: "exile";
-    }
-  | {
-      zone: "stack";
-    };
-/**
- * The public destination whose exact successor a later instruction names.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "ResultZone".
- */
-export type ResultZone = "battlefield" | "exile";
 /**
  * A number each player has of their own.
  *
@@ -1608,6 +1616,7 @@ export type ManaProduction =
       amount: ExactQuantity;
       colors: Color[];
       mana: "choose";
+      source_chosen?: boolean;
     }
   | {
       mana: "choose_devotion";
@@ -1658,7 +1667,6 @@ export type Node =
   | {
       do: Verb;
     }
-  | "copy_source_for_earlier_casts"
   | {
       seq: Node[];
     }
@@ -1745,13 +1753,8 @@ export type Node =
     }
   | {
       reflexive: {
-        payment: ManaCost;
         program: SpellProgram;
-      };
-    }
-  | {
-      reflexive_exile_after_death: {
-        program: SpellProgram;
+        when: ReflexiveWhen;
       };
     };
 /**
@@ -1761,6 +1764,12 @@ export type Node =
  * via the `definition` "Verb".
  */
 export type Verb =
+  | {
+      count: Amount;
+      may_retarget: boolean;
+      verb: "copy_spell";
+      what: Ref;
+    }
   | {
       verb: "return_from_linked_exile";
     }
@@ -1870,7 +1879,7 @@ export type Verb =
       verb: "discard";
     }
   | {
-      count: Amount;
+      count?: Amount | null;
       filter: Pred;
       /**
        * CR 608.2h: only the highest-power members of each chooser's
@@ -2156,6 +2165,13 @@ export type ReplacementRule =
   | {
       event: "destruction";
       what: SetExpr;
+    }
+  | {
+      affects: Scope;
+      event: "move";
+      from?: ZoneExpr | null;
+      instead: Destination;
+      to: ZoneExpr;
     };
 /**
  * CR 609.7a, 611.2c: the sources whose damage a resolved prevention
@@ -2194,6 +2210,28 @@ export type PreventionShield =
       amount: ExactQuantity;
       shield: "next";
     };
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "Scope".
+ */
+export type Scope =
+  | {
+      scope: "source";
+    }
+  | {
+      filter: Pred;
+      scope: "matching";
+    }
+  | {
+      filter: Pred;
+      kind: AttachmentKind;
+      scope: "attachment";
+    };
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "AttachmentKind".
+ */
+export type AttachmentKind = "equipped" | "enchanted";
 /**
  * CR 400.3: a permanent going to a hand goes to its owner's hand.
  *
@@ -2238,11 +2276,6 @@ export type SubjectChoiceAction =
     }
   | {
       action: "attach_source";
-    }
-  | {
-      action: "grow_and_add_type";
-      amount: number;
-      subtype: CreatureType;
     };
 /**
  * A public domain for a resolution choice.
@@ -2257,9 +2290,6 @@ export type ChoiceSubjects =
     }
   | {
       domain: "counter_holders";
-    }
-  | {
-      domain: "previous_token_creation";
     };
 /**
  * CR 118: what a player may pay during resolution.
@@ -2557,6 +2587,20 @@ export type SpellTiming = "instant" | "main_phase";
  * via the `definition` "VariableTargetCount".
  */
 export type VariableTargetCount = "any" | "exactly_x" | "up_to_x";
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ReflexiveWhen".
+ */
+export type ReflexiveWhen =
+  | {
+      payment: ManaCost;
+      performed: "paid_mana";
+    }
+  | {
+      performed: "moved";
+      step: number;
+      to: ResultZone;
+    };
 /**
  * CR 400.7, 611.2: zone from which a resolved play permission applies.
  *

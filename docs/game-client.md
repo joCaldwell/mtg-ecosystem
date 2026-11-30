@@ -1,4 +1,6 @@
-# Game client contracts, delivery and acceptance
+# Game client contracts
+
+Kind: Contract.
 
 `packages/game/web` owns generated-protocol decision/session adapters, a qualified
 captured preview and a standalone harness; Rust host/core own admission, legality,
@@ -7,18 +9,13 @@ the [package manual](../packages/game/AGENTS.md#boundaries) for layering,
 [application launch gates](../packages/multiverse/web/ARCHITECTURE.md#game-launch)
 and [client setup](../packages/game/README.md).
 
-## Delivered scope and remaining gates
+## Scope
 
-The standalone App imports an operator-issued single-seat file; product
-`@multiverse/game/session` uses the same router-free table with an Actor-authorized
-File. The table renders the acting seat's decision and submits indices from its
-candidate table.
-
-One exact foundations release passed [hosted completion](#hosted-completion).
-Launch requires deck admission, private provisioning and three owned automated
-seats; unsupported automation pauses. The owner-scoped record confirms pauses and
-results after shutdown; a retained table may be read-only while the host resolves
-a pending command. The product preview uses a captured sample and local choices.
+The standalone app imports an operator-issued single-seat file; product
+`@multiverse/game/session` uses the same router-free table with an
+Actor-authorized file. The table renders the acting seat's decision and submits
+indices from its candidate table. Launch requires deck admission, private
+provisioning and three owned automated seats; unsupported automation pauses.
 
 ## Package, privacy and presentation boundaries
 
@@ -106,8 +103,7 @@ erase ambiguity. The SDK itself has no journal/retry policy.
 
 Protocol 2 embeds a decision in the acting seat's observation. Priority
 beginnings and payment sources arrive in the same observation as their token.
-The bundled client fixtures use observation 80. The active engine format is
-defined in [formats.rs](../packages/game-engine/crates/core/src/formats.rs).
+The active engine format is defined in [formats.rs](../packages/game-engine/crates/core/src/formats.rs).
 Candidate indices are local to that decision; a seat's object handles can identify
 visible cards. An answer carries only indices or exact amounts. Candidate labels
 in the parallel decision context describe candidates, including source text the
@@ -174,41 +170,13 @@ existing paths and prints no capabilities; existing matches use `export-seat`.
 Stop owned hosts and verify released ports. This qualifies no lobby, account seat
 or full game.
 
-## Reproducibility and current acceptance
+## Qualification
 
-The [client README](../packages/game/README.md) owns commands. Authenticated tests
-disable traces, HAR, video and automatic screenshots; receipts hold public
-identities/counts, browser versions, exact source/schema/build hashes, failed
-attempts and omissions.
-
-[`sdk-qualification.json`](../packages/game/sdk-qualification.json) owns current
-native build and schema pins. Product launch requires a hosted browser proof for
-the same consumer and native identity. Evidence binds exact producer, source and
-schema, not moving HEAD; later hosts, producers or consumers need fresh proof.
-
-### Hosted completion
-
-Chromium `774cad38` finished a foundations game in 38.9 minutes under 240 Actor
-requests/minute with zero 429s, 935 consumed/reconciled commands and three joined
-bot leases. The visible owner win matches native ledger outcomes for all four
-seats; the browser did not directly observe the native outcome. Only the tested
-release identity is approved. Evidence:
-`product-shared-budget-completion.potzlXV6/completion-evidence.json`
-SHA-256 `ec06be154b07eef380499fba4319a06fe179694d233436657ae4549d2438f814`.
-
-### Retained proof roots
-
-Earlier proofs keep their identities, failures and raw evidence:
-
-| Proof | Exact root |
-| --- | --- |
-| Observation 21 native producer `2305e2f8` | [Engine evidence](game-engine-evidence.md#combined-client-native-producer-observation-21) |
-| Native21 hosted qualification | [Retained record](../packages/game/fixtures/native21-hosted-qualification.json) |
-| Metadata-delivery SDK bridge (SDK 69 extends 66; observation 21 builds and schema unchanged) | `~/.local/share/mtg-ecosystem/engine-evidence/product-presentation-sdk-20261115/` |
-| Application boundary extraction `de785a97` (relocation bridge and Native21 bootstrap/proxy/retry/lease witness) | `~/.local/share/mtg-ecosystem/engine-evidence/game-application-boundary-20261116/` |
-| Core action discovery, native source `d1d039539d63aa17cd411c654e22086ccf3c9322` | `generated/core-queries/attempt02/`; [immutable record](https://github.com/joCaldwell/mtg-ecosystem/blob/33dcbe9df5c0cc7fef5f8d67f97adb85a3af4cdb/docs/game-client-core-queries.md#executed-checks-and-retained-evidence) owns commands, hashes and failures; its schema is not SDK input |
-
-Older records live in the
-[immutable client evidence](https://github.com/joCaldwell/mtg-ecosystem/blob/13704bf5781362a4fcf51848dc8a2f3e398fd87b/docs/game-client-evidence.md),
-[transport/delivery reports](https://github.com/joCaldwell/mtg-ecosystem/tree/1c3eca4c37b90de02decca316fefab5c8035140e/docs)
-and [package reports](https://github.com/joCaldwell/mtg-ecosystem/tree/1c3eca4c37b90de02decca316fefab5c8035140e/packages/game-client).
+The [client README](../packages/game/README.md) owns commands. Authenticated
+tests disable traces, HAR, video and automatic screenshots; receipts hold public
+identities and counts, browser versions, exact source/schema/build hashes, failed
+attempts and omissions. [`sdk-qualification.json`](../packages/game/sdk-qualification.json)
+owns the current native build and schema pins. Product launch requires a hosted
+browser proof for the same consumer and native identity; evidence binds the exact
+producer, source and schema, so later hosts, producers or consumers need fresh
+proof. Past proofs live in Git history.

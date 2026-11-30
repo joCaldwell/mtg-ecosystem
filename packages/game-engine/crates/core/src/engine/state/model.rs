@@ -390,16 +390,12 @@ pub struct StackInstance {
     pub total_cost: ManaCost,
     pub cast_from: Zone,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::engine) graveyard_grant: Option<casting::GraveyardGrant>,
+    pub(in crate::engine) play_permission: Option<casting::PlayPermissionId>,
 }
 
 impl StackInstance {
     pub(in crate::engine) fn uses_printed_graveyard_route(&self) -> bool {
-        // CR 608.2g: a cast an instruction makes while it resolves is not
-        // a graveyard route the card prints either.
-        matches!(self.cast_from, Zone::Graveyard { .. })
-            && self.graveyard_grant.is_none()
-            && !self.without_mana_cost
+        matches!(self.cast_from, Zone::Graveyard { .. }) && self.play_permission.is_none()
     }
 
     pub(crate) fn source_id(&self) -> Result<ObjectId, String> {

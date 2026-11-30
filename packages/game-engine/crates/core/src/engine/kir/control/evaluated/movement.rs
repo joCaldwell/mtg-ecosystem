@@ -46,6 +46,14 @@ impl RulesTxn {
         })
     }
 
+    fn move_event_successor_present(&self, id: ObjectId) -> bool {
+        self.current(id).is_ok_and(|row| {
+            row.present_on_battlefield()
+                || (matches!(row.zone, Zone::Graveyard { .. })
+                    && !self.state.rules.tokens.contains_key(&id.card))
+        })
+    }
+
     /// Whether the step's members are graveyard cards rather than
     /// permanents, by the audited `what`.
     fn moves_graveyard_cards(&self, what: &SetExpr) -> Result<bool, String> {
@@ -94,6 +102,20 @@ impl RulesTxn {
         }
         if matches!(what, SetExpr::Revealed { .. }) {
             return self.evaluated_objects(task, what);
+        }
+        if let SetExpr::One {
+            object:
+                object @ Ref::EventObject {
+                    role: mtg_contracts::kir::EventObjectRole::ZoneChangeSuccessor,
+                },
+        } = what
+        {
+            return Ok(match self.evaluated_object(task, object)? {
+                Resolved::Present(id) if self.move_event_successor_present(id) => {
+                    Resolved::Present(vec![id])
+                }
+                _ => Resolved::Absent(AbsentReason::NoEventMember),
+            });
         }
         let graveyard = self.moves_graveyard_cards(what)?;
         let frame = self.kernel_root()?;
@@ -442,6 +464,12 @@ impl RulesTxn {
                     SetExpr::Revealed { .. } => self
                         .current(*o)
                         .is_ok_and(|object| matches!(object.zone, Zone::Library { .. })),
+                    SetExpr::One {
+                        object:
+                            Ref::EventObject {
+                                role: kir::EventObjectRole::ZoneChangeSuccessor,
+                            },
+                    } => self.move_event_successor_present(*o),
                     _ => self.move_member_present(*o, graveyard),
                 }) && self.is_live(self.state.rules.cards[&o.card].owner)
             })

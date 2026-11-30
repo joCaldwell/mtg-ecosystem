@@ -18,6 +18,9 @@ impl Walk<'_, '_> {
         if *controller != PlayerExpr::you(self.env.context)
             && !matches!(controller, PlayerExpr::Is { who: Ref::Target { slot } }
                 if matches!(self.domain(*slot)?, TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))
+            // CR 608.2c: the player an enclosing per-player step binds.
+            && !matches!(controller, PlayerExpr::Is { who: Ref::BoundVar { id } }
+                if self.bound_player(*id))
         {
             return unaudited("gain control recipient");
         }
@@ -31,6 +34,27 @@ impl Walk<'_, '_> {
         values: &CharacteristicSet,
         until: Until,
     ) -> Result<(), KirError> {
+        let adds_types = matches!(&values.type_change,
+            Some(Change::AddCreatureSubtypes { subtypes })
+                if !subtypes.is_empty()
+                    && subtypes.iter().enumerate().all(|(i, subtype)|
+                        is_creature_subtype(subtype) && !subtypes[..i].contains(subtype)));
+        if matches!(
+            what,
+            SetExpr::Pool {
+                pool: Ref::BoundVar { .. }
+            }
+        ) {
+            let expected = CharacteristicSet {
+                type_change: values.type_change.clone(),
+                ..Default::default()
+            };
+            return if adds_types && *values == expected && until == Until::Indefinite {
+                Ok(())
+            } else {
+                unaudited("bound characteristic setter type or duration")
+            };
+        }
         if !matches!(
             until,
             Until::EndOfTurn | Until::ControllerNextTurn | Until::SourceLeaves
@@ -112,7 +136,7 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => Self::audited_filter(
+            } => self.bound_filter(
                 &ZoneExpr::Battlefield,
                 &self.without_source_exclusion(filter)?,
             ),

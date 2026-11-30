@@ -1,7 +1,15 @@
 //! CR 111.13, 601.2, 608.2h, 702.144, 704.5d/e, 707.9b/f, 707.10/10f.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_contracts::kir::{Ref, Verb};
 use tokens::TokenTemplate;
+
+pub(super) fn program_copies_spell(program: &SpellProgram) -> bool {
+    program
+        .instructions
+        .iter()
+        .any(|step| matches!(step.verb(), Some(Verb::CopySpell { .. })))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,8 +76,9 @@ impl RulesTxn {
     pub(super) fn validate_cast_copy_target(
         &self,
         cast: &triggers::CastOccurrence,
+        copying_source: bool,
     ) -> Result<bool, String> {
-        if cast.earlier_casts.is_none() {
+        if !copying_source {
             return Ok(cast.copy_target.is_none());
         }
         let definition = self.copiable_definition(cast.spell.object)?;
@@ -104,10 +113,31 @@ impl RulesTxn {
         else {
             return Err("copy requires an exact source cast occurrence".into());
         };
-        if Some(cast.spell.object) != trigger.source || cast.earlier_casts.is_none() {
+        if Some(cast.spell.object) != trigger.source {
             return Err("copy requires the trigger's source cast".into());
         }
         Ok(cast)
+    }
+
+    fn spell_copy_parameters(&self, frame: &Resolving) -> Result<(u32, bool), String> {
+        let entry = self.entry(frame.stack_id)?;
+        let Some(Verb::CopySpell {
+            what: Ref::Source,
+            count,
+            may_retarget,
+        }) = self
+            .program_for(entry)?
+            .instructions
+            .get(frame.cursor as usize)
+            .and_then(Instruction::verb)
+        else {
+            return Err("missing spell copy instruction".into());
+        };
+        let count = self.kernel_amount(frame, count)?.max(Quantity::zero());
+        Ok((
+            count.to_u32().ok_or("spell copy count limit")?,
+            *may_retarget,
+        ))
     }
 
     pub(super) fn validate_copy_choice(
@@ -116,20 +146,13 @@ impl RulesTxn {
         selected: &[CopyTarget],
     ) -> Result<(), String> {
         let cast = self.source_cast(frame)?;
+        let (count, may_retarget) = self.spell_copy_parameters(frame)?;
         if cast.copy_target.is_none()
-            || selected.len() >= cast.earlier_casts.unwrap_or_default() as usize
+            || !may_retarget
+            || selected.len() >= count as usize
             || selected
                 .iter()
                 .any(|target| !self.valid_frozen_copy_target(target))
-            || !matches!(
-                self.program_for(self.entry(frame.stack_id)?)?
-                    .instructions
-                    .get(frame.cursor as usize),
-                Some(Instruction::Kernel {
-                    node: mtg_contracts::kir::Node::CopySourceForEarlierCasts,
-                    ..
-                })
-            )
         {
             return Err("snapshot spell copy target choice invariant".into());
         }
@@ -142,8 +165,8 @@ impl RulesTxn {
         selected: usize,
     ) -> Result<Option<Decision<Rules>>, String> {
         let cast = self.source_cast(frame)?;
-        if !self.is_live(cast.caster) || selected >= cast.earlier_casts.unwrap_or_default() as usize
-        {
+        let (count, may_retarget) = self.spell_copy_parameters(frame)?;
+        if !may_retarget || !self.is_live(cast.caster) || selected >= count as usize {
             return Ok(None);
         }
         let target = cast
@@ -193,7 +216,7 @@ impl RulesTxn {
         mut selected: Vec<CopyTarget>,
     ) -> Result<(), String> {
         let cast = self.source_cast(&frame)?;
-        let count = cast.earlier_casts.unwrap_or_default() as usize;
+        let count = self.spell_copy_parameters(&frame)?.0 as usize;
         let original = cast
             .copy_target
             .clone()
@@ -237,16 +260,18 @@ impl RulesTxn {
         self.place_spell_copies(frame, &selected)
     }
 
-    /// CR 702.40a, 707.10: the cast trigger retains the original choices
+    /// CR 707.10: the cast trigger retains the original choices
     /// after the physical spell has left the stack. The new spells do not cast.
-    pub(super) fn copy_source_for_earlier_casts(&mut self, frame: Resolving) -> Result<(), String> {
+    pub(super) fn begin_spell_copies(&mut self, frame: Resolving) -> Result<(), String> {
         let cast = self.source_cast(&frame)?;
-        let count = cast.earlier_casts.unwrap_or_default();
-        if count > 0 && self.is_live(cast.caster) {
+        let has_target = cast.copy_target.is_some();
+        let controller = cast.caster;
+        let (count, may_retarget) = self.spell_copy_parameters(&frame)?;
+        if count > 0 && self.is_live(controller) {
             self.check_token_capacity(count)?;
             self.check_stack_capacity(count as usize)?;
             self.preflight_stack_ids(u64::from(count))?;
-            if self.source_cast(&frame)?.copy_target.is_some() {
+            if may_retarget && has_target {
                 self.rules_mut().frame = Frame::ResolutionChoice {
                     frame,
                     choice: ResolutionChoice::CopyTargets { selected: vec![] },
@@ -263,7 +288,7 @@ impl RulesTxn {
         selected: &[CopyTarget],
     ) -> Result<(), String> {
         let cast = self.source_cast(&frame)?;
-        let count = cast.earlier_casts.unwrap_or_default();
+        let count = self.spell_copy_parameters(&frame)?.0;
         let original = cast.spell.object;
         let x = cast.x.clone();
         let controller = cast.caster;
@@ -272,7 +297,7 @@ impl RulesTxn {
         }
         let original_target = cast.copy_target.clone();
         let definition = self.copiable_definition(original)?;
-        if !definition.supports_copy_source_for_earlier_casts() {
+        if !definition.supports_cast_snapshot_copy() {
             return Err("unsupported source for spell copy".into());
         }
         let definition = definition.clone();
@@ -286,10 +311,7 @@ impl RulesTxn {
         self.preflight_stack_ids(u64::from(count))?;
         let mut children = Vec::with_capacity(count as usize);
         for index in 0..count {
-            let target = selected.get(index as usize);
-            if target.is_some() != original_target.is_some() {
-                return Err("missing copy target selection".into());
-            }
+            let target = selected.get(index as usize).or(original_target.as_ref());
             let entity = target.map(|target| target.entity);
             let (players, entities, announced) = if player_only {
                 let Some(TargetEntity::Player { player }) = entity else {
@@ -370,7 +392,7 @@ impl RulesTxn {
                 cast_children: vec![],
                 departure: StackDeparture::Unchanged,
                 total_cost: zero_mana_cost(),
-                graveyard_grant: None,
+                play_permission: None,
                 cast_from: Zone::Stack,
             };
             self.rules_mut().stack.push(entry);

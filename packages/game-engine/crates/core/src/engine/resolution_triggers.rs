@@ -2,7 +2,7 @@
 //!
 //! Step watchers cover the next end step, next turn's upkeep and a
 //! controller's upkeep.
-//! Reflexive watchers fire on the invocation's actual payment. A permanent
+//! Reflexive watchers fire on the invocation's actual payment or move. A permanent
 //! spell's paid alternative cost can register a step watcher against the
 //! battlefield incarnation produced by resolution.
 //!
@@ -137,7 +137,7 @@ impl ResolutionTrigger {
 }
 
 impl RulesTxn {
-    fn resolution_trigger_node<'a>(
+    fn resolution_trigger_root<'a>(
         &'a self,
         row: &'a ResolutionTrigger,
     ) -> Result<&'a Node, String> {
@@ -157,6 +157,16 @@ impl RulesTxn {
             return Err("resolution trigger creator must finish its program".into());
         };
         Ok(node)
+    }
+
+    fn resolution_trigger_node<'a>(
+        &'a self,
+        row: &'a ResolutionTrigger,
+    ) -> Result<&'a Node, String> {
+        self.resolution_trigger_root(row)?
+            .resolution_followup()
+            .map(|(trigger, _)| trigger)
+            .ok_or_else(|| "missing final resolution trigger".into())
     }
 
     /// CR 113.7a: the face whose program created this trigger.
@@ -192,9 +202,7 @@ impl RulesTxn {
             .get(&creator)
             .ok_or("missing resolution trigger creator")?;
         match self.resolution_trigger_node(row)? {
-            Node::Delayed { program, .. }
-            | Node::Reflexive { program, .. }
-            | Node::ReflexiveExileAfterDeath { program } => Ok(program),
+            Node::Delayed { program, .. } | Node::Reflexive { program, .. } => Ok(program),
             _ => Err("invalid resolution trigger creator node".into()),
         }
     }
@@ -407,61 +415,22 @@ impl RulesTxn {
         )
     }
 
-    /// CR 400.7d,j, 603.6c: the death event names the card in the first
-    /// graveyard it reached. An intervening move loses that reference.
-    pub(in crate::engine) fn reflexive_exile_candidate(
-        &self,
-        frame: &Resolving,
-    ) -> Result<Option<ObjectId>, String> {
-        let entry = self.entry(frame.stack_id)?;
-        let StackKind::Triggered {
-            witness: TriggerEventWitness::ZoneChange { change, .. },
-            ..
-        } = &entry.kind
-        else {
-            return Err("reflexive exile has no death witness".into());
-        };
-        if change.previous != entry.source_id()?
-            || change.from != Zone::Battlefield
-            || !matches!(change.destination, Zone::Graveyard { .. })
-        {
-            return Err("reflexive exile requires the source's death".into());
-        }
-        Ok((self.zone(change.successor) == Some(change.destination)).then_some(change.successor))
-    }
-
-    pub(in crate::engine) fn perform_reflexive_exile(&mut self) -> Result<(), String> {
+    /// CR 603.12: an actual move allows its independent trigger to fire.
+    pub(in crate::engine) fn collect_reflexive_move(
+        &mut self,
+        event: OccurrenceId,
+        movement: MoveOutcome,
+    ) -> Result<(), String> {
         let frame = self.kernel_root()?.clone();
-        let object = self
-            .reflexive_exile_candidate(&frame)?
-            .ok_or("missing card to exile")?;
-        let block = self.program_for(self.entry(frame.stack_id)?)?.instructions
-            [frame.cursor as usize]
-            .source_block();
-        let cause = self.instruction_cause(&frame, block)?;
-        let batch = self.state.rules.next_batch_id;
-        let actual = self.commit(
-            ProposedEvent::Move {
-                object,
-                destination: Zone::Exile,
-            },
-            cause,
-        )?;
-        let Some(movement) = actual
-            .movement
-            .filter(|movement| movement.destination == Zone::Exile)
-        else {
+        if !self.is_live(self.entry(frame.stack_id)?.controller) {
             return Ok(());
-        };
+        }
         self.register_resolution_trigger(&frame, None)?;
         let witness = TriggerEventWitness::ResolutionMoved { movement };
         let binding = self.followup_event_binding(&witness)?;
         self.fire_resolution_trigger(
             frame.stack_id,
-            TriggerOccurrenceId::Batch(OccurrenceId {
-                batch,
-                path: vec![],
-            }),
+            TriggerOccurrenceId::Batch(event),
             witness,
             binding,
         )
@@ -885,7 +854,10 @@ impl RulesTxn {
                         return Err("delayed trigger already passed its matching step".into());
                     }
                 }
-                Node::Reflexive { payment, .. } => {
+                Node::Reflexive {
+                    when: mtg_contracts::kir::ReflexiveWhen::PaidMana { payment },
+                    ..
+                } => {
                     if row.capture.is_some()
                         || !matches!(&row.firing,
                         Some(Firing { occurrence: TriggerOccurrenceId::Batch(event), witness: TriggerEventWitness::ResolutionPaid { player, cost }, .. })
@@ -895,42 +867,97 @@ impl RulesTxn {
                         return Err("reflexive trigger payment evidence invariant".into());
                     }
                 }
-                Node::ReflexiveExileAfterDeath { .. } => {
+                Node::Reflexive {
+                    when: mtg_contracts::kir::ReflexiveWhen::Moved { step, to },
+                    ..
+                } => {
                     let Some(Firing {
                         occurrence: TriggerOccurrenceId::Batch(event),
                         witness: TriggerEventWitness::ResolutionMoved { movement },
                         ..
                     }) = &row.firing
                     else {
-                        return Err("reflexive exile is missing movement evidence".into());
+                        return Err("reflexive trigger is missing movement evidence".into());
+                    };
+                    let expected = Self::result_zone(*to);
+                    use mtg_contracts::kir::{
+                        Atom, EventObjectRole, EventPattern, Ref, SetExpr, Verb,
+                    };
+                    let Node::Seq(nodes) = self.resolution_trigger_root(row)? else {
+                        return Err("reflexive movement without its sequence".into());
+                    };
+                    let Some((
+                        Verb::Move {
+                            what: SetExpr::One { object },
+                            ..
+                        },
+                        _,
+                    )) = nodes
+                        .get(*step as usize)
+                        .and_then(mtg_contracts::kir::step_producer_verb)
+                    else {
+                        return Err("reflexive movement without its producer".into());
+                    };
+                    let matching_subject = match object {
+                        Ref::Source => movement.previous == row.source,
+                        Ref::EventObject {
+                            role: EventObjectRole::ZoneChangeSuccessor,
+                        } if let CreatorProgram::Triggered { index } = row.creator_program => {
+                            let definition =
+                                self.face_definition(row.source.card, row.source_face)?;
+                            let origin = definition
+                                .triggered
+                                .get(index as usize)
+                                .ok_or("missing reflexive event source")?;
+                            match origin.condition.pattern() {
+                                EventPattern::Dies { object }
+                                    if object.0.contains(&Atom::Is {
+                                        object: Ref::Source,
+                                    }) =>
+                                {
+                                    movement.previous.card == row.source.card
+                                        && row.source.incarnation.checked_add(1)
+                                            == Some(movement.previous.incarnation)
+                                        && matches!(movement.from, Zone::Graveyard { .. })
+                                }
+                                EventPattern::Enters { object }
+                                    if object.0.contains(&Atom::Is {
+                                        object: Ref::Source,
+                                    }) =>
+                                {
+                                    movement.previous == row.source
+                                        && movement.from == Zone::Battlefield
+                                }
+                                _ => true,
+                            }
+                        }
+                        _ => true,
                     };
                     if row.capture.is_some()
-                        || !event.path.is_empty()
+                        || !matching_subject
                         || event.batch >= row.first_batch
-                        || row.source_facts.zone != Zone::Battlefield
-                        || movement.from
-                            != (Zone::Graveyard {
-                                owner: row.source_facts.owner,
-                            })
-                        || movement.destination != Zone::Exile
-                        || movement.redirect.is_some()
-                        || movement.previous.card != row.source.card
-                        || movement.successor.card != row.source.card
-                        || !movement.previous.face.is_front()
-                        || !movement.successor.face.is_front()
-                        || row.source.incarnation.checked_add(1)
-                            != Some(movement.previous.incarnation)
-                        || row.source.incarnation.checked_add(2)
-                            != Some(movement.successor.incarnation)
-                        || self.current(movement.previous).is_ok()
-                        || rules.objects.get(&row.source.card).is_some_and(|current| {
-                            current.id.incarnation < movement.successor.incarnation
-                                || (current.id.incarnation == movement.successor.incarnation
-                                    && (current.id != movement.successor
-                                        || current.zone != Zone::Exile))
+                        || movement.destination != expected
+                        || movement.redirect.as_ref().is_some_and(|redirect| {
+                            redirect.proposed_destination != expected
+                                || redirect.destination != expected
                         })
+                        || movement.previous.card != movement.successor.card
+                        || movement.previous.incarnation.checked_add(1)
+                            != Some(movement.successor.incarnation)
+                        || movement.from == movement.destination
+                        || !rules.cards.contains_key(&movement.previous.card)
+                        || self.current(movement.previous).is_ok()
+                        || rules
+                            .objects
+                            .get(&movement.successor.card)
+                            .is_some_and(|current| {
+                                current.id.incarnation < movement.successor.incarnation
+                                    || (current.id.incarnation == movement.successor.incarnation
+                                        && (current.id != movement.successor
+                                            || current.zone != expected))
+                            })
                     {
-                        return Err("reflexive exile movement evidence invariant".into());
+                        return Err("reflexive trigger movement evidence invariant".into());
                     }
                 }
                 _ => return Err("invalid resolution trigger origin node".into()),

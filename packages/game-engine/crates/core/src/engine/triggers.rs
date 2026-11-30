@@ -138,8 +138,8 @@ pub struct TurnCastHistory {
     #[serde(default, skip_serializing_if = "TurnCastHistory::is_zero")]
     pub graveyard_activations: u32,
     /// CR 601.2i: successfully exercised limited permissions this turn.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub limited_graveyard_grants: BTreeSet<ObjectId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::engine) play_permission_uses: Vec<casting::PlayPermissionUse>,
     /// Combat damage actually dealt to this seat, keyed by source incarnation.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub combat_damage_sources: BTreeSet<ObjectId>,
@@ -274,7 +274,7 @@ testkit_fields! {
         pub nth: Option<u32>,
         /// CR 702.40a: number of spells already cast when this spell was cast.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub(super) earlier_casts: Option<u32>,
+        pub(super) turn_casts_through_event: Option<[u32; 4]>,
         /// CR 707.10c: the exact target and its handles survive removal
         /// of the original spell, and even removal of the target.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -289,8 +289,8 @@ testkit_fields! {
         /// CR 903.3: the caster's commanders' creature types as the spell
         /// became cast, recorded only for an observer whose pattern compares
         /// the spell with them.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub(crate) commander_types: Option<CommanderCreatureTypes>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub(crate) comparison_types: Vec<CreatureTypeSet>,
     }
 }
 
@@ -299,14 +299,14 @@ testkit_fields! {
 /// that is every creature type has each of them (CR 702.73a).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CommanderCreatureTypes {
+pub struct CreatureTypeSet {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub every: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub types: Vec<String>,
 }
 
-impl CommanderCreatureTypes {
+impl CreatureTypeSet {
     pub(crate) fn add(&mut self, c: &Characteristics) {
         if !c.has_type(CardKind::Creature) {
             return;
@@ -318,9 +318,9 @@ impl CommanderCreatureTypes {
             }
         }
     }
-    /// Whether the object has a creature type one of the commanders has.
+    /// Whether the object shares at least one creature type with the set.
     pub(crate) fn shared_by(&self, c: &Characteristics) -> bool {
-        let mut own = CommanderCreatureTypes::default();
+        let mut own = CreatureTypeSet::default();
         own.add(c);
         (own.every && (self.every || !self.types.is_empty()))
             || (self.every && !own.types.is_empty())
@@ -336,7 +336,7 @@ impl CommanderCreatureTypes {
 }
 
 /// CR 106.6, 903.3: whether a mana-spent trigger's spell predicate holds of
-/// the cast spell. The commander comparison reads the witness; every other
+/// the cast spell. Set comparisons read the witness; every other
 /// atom reads the spell's frozen facts on the stack (CR 601.2i).
 fn spent_on(spell: &Pred, cast: &CastOccurrence, you: PlayerId) -> bool {
     let facts = Frozen {
@@ -345,10 +345,10 @@ fn spent_on(spell: &Pred, cast: &CastOccurrence, you: PlayerId) -> bool {
         live: true,
     };
     let identity = |_: &Ref| None;
+    let mut comparisons = cast.comparison_types.iter();
     spell.0.iter().all(|atom| match atom {
-        Atom::SharesCreatureTypeWithCommander { .. } => cast
-            .commander_types
-            .as_ref()
+        Atom::SharesCreatureTypeWith { .. } => comparisons
+            .next()
             .is_some_and(|types| types.shared_by(&cast.spell.characteristics)),
         atom => holds(
             &Pred(vec![atom.clone()]),
@@ -388,11 +388,11 @@ pub(crate) fn forget_spent_origins(rules: &mut state::RulesTables) {
     rules.mana_origin_facts = ledger;
 }
 
-fn compares_commanders(spell: &Pred) -> bool {
-    spell
-        .0
-        .iter()
-        .any(|atom| matches!(atom, Atom::SharesCreatureTypeWithCommander { .. }))
+fn type_comparison_sets(spell: &Pred) -> impl Iterator<Item = &kir::SetExpr> {
+    spell.0.iter().filter_map(|atom| match atom {
+        Atom::SharesCreatureTypeWith { set } => Some(set),
+        _ => None,
+    })
 }
 /// The occurrence's player and object facts as the ability triggered.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1610,6 +1610,16 @@ impl RulesTxn {
             .cast_history
             .get(entry.controller.0 as usize)
             .ok_or("invalid cast history seat")?;
+        // CR 601.2i, 603.2: freeze one count through this cast for all
+        // observers. The staged collector will append the cast to the ledger.
+        let mut counts = [0; 4];
+        for (count, history) in counts.iter_mut().zip(&self.state.rules.cast_history) {
+            *count = u32::try_from(history.spells.len()).map_err(|_| "turn history count limit")?;
+        }
+        let caster_count = &mut counts[entry.controller.0 as usize];
+        *caster_count = caster_count
+            .checked_add(1)
+            .ok_or("turn history count limit")?;
         let witness = TriggerEventWitness::SpellCast {
             cast: Box::new(CastOccurrence {
                 history: CastHistoryFacts {
@@ -1624,11 +1634,11 @@ impl RulesTxn {
                 priority_paid_exile: entry.cast_from == Zone::Exile,
                 spell: self.object_before(entry.source_id()?)?,
                 nth: None,
-                earlier_casts: None,
+                turn_casts_through_event: Some(counts),
                 copy_target: None,
                 targets: Self::targeted_permanents(entry).into_iter().collect(),
                 target_facts: vec![],
-                commander_types: None,
+                comparison_types: vec![],
             }),
         };
         let TriggerEventWitness::SpellCast { cast } = &witness else {
@@ -1683,9 +1693,9 @@ impl RulesTxn {
                 return Err("mana-spent trigger pattern invariant".into());
             };
             let mut cast = cast.clone();
-            if compares_commanders(spell) {
-                cast.commander_types = Some(self.commander_creature_types(cast.caster)?);
-            }
+            cast.comparison_types = type_comparison_sets(spell)
+                .map(|set| self.set_creature_types(cast.caster, set))
+                .collect::<Result<_, _>>()?;
             let matched = spent_on(spell, &cast, cast.caster);
             let count = spent.amount.to_u32().ok_or("mana-spent unit count limit")?;
             for _ in 0..count {
@@ -1719,24 +1729,24 @@ impl RulesTxn {
         Ok(())
     }
 
-    /// CR 903.3: the creature types of each card designated as `player`'s
-    /// commander, wherever it is now.
-    fn commander_creature_types(&self, player: PlayerId) -> Result<CommanderCreatureTypes, String> {
-        let mut types = CommanderCreatureTypes::default();
-        for (card, history) in &self.state.rules.commanders.records {
-            if history.owner != player {
+    /// CR 205.3m, 608.2h: read types from the objects in an audited set.
+    fn set_creature_types(
+        &self,
+        player: PlayerId,
+        set: &kir::SetExpr,
+    ) -> Result<CreatureTypeSet, String> {
+        let kir::SetExpr::Matching { zone, filter } = set else {
+            return Err("unsupported creature type comparison set".into());
+        };
+        let mut types = CreatureTypeSet::default();
+        for object in self.state.rules.objects.values() {
+            let facts = self.object_facts(object);
+            if query::matches_zone_pred(&facts, player, zone, filter) != Tri::Yes {
                 continue;
             }
-            let object = self
-                .state
-                .rules
-                .objects
-                .get(card)
-                .ok_or("missing commander object")?;
-            let facts = self.object_facts(object);
             let characteristics = facts
                 .derived()
-                .ok_or_else(|| "missing commander characteristics".to_string())?;
+                .ok_or_else(|| "missing comparison set characteristics".to_string())?;
             types.add(&characteristics);
         }
         Ok(types)
@@ -1768,13 +1778,6 @@ impl RulesTxn {
         event: TriggerOccurrenceId,
         witness: TriggerEventWitness,
     ) -> Result<(), String> {
-        let earlier_casts = self
-            .state
-            .rules
-            .cast_history
-            .iter()
-            .map(|history| history.spells.len())
-            .sum::<usize>();
         // Inside the full collector transaction, including the zero-match case.
         // Never consume on proposal, failed payment or a failed sibling batch.
         if let TriggerEventWitness::SpellCast { cast } = &witness {
@@ -2267,11 +2270,7 @@ impl RulesTxn {
                         | TriggerEventWitness::Discarded { nth: slot, .. } => *slot = nth,
                         TriggerEventWitness::SpellCast { cast } => {
                             cast.nth = nth;
-                            if definition.copies_source_for_earlier_casts() {
-                                cast.earlier_casts = Some(
-                                    u32::try_from(earlier_casts)
-                                        .map_err(|_| "turn history count limit")?,
-                                );
+                            if spell_copy::program_copies_spell(&definition.program) {
                                 cast.copy_target =
                                     observers.copy_target_from_entry(observers.top()?)?;
                             }
@@ -2478,15 +2477,27 @@ impl RulesTxn {
             {
                 return Err("snapshot turn history invariant".into());
             }
-            if !row.limited_graveyard_grants.is_empty()
-                && (seat != self.state.rules.turn_owner.0 as usize
-                    || row.limited_graveyard_grants.len() > row.graveyard_casts as usize
-                    || !row
-                        .limited_graveyard_grants
-                        .iter()
-                        .all(|id| self.valid_limited_graveyard_grant(*id)))
+            if row
+                .play_permission_uses
+                .windows(2)
+                .any(|pair| pair[0].permission >= pair[1].permission)
+                || row
+                    .play_permission_uses
+                    .iter()
+                    .map(|used| u64::from(used.count))
+                    .sum::<u64>()
+                    > row.spells.len() as u64
+                || !row.play_permission_uses.iter().all(|used| {
+                    self.play_permission_limit(used.permission)
+                        .is_some_and(|limit| {
+                            used.count > 0
+                                && used.count <= limit.maximum
+                                && (!limit.only_your_turn
+                                    || seat == self.state.rules.turn_owner.0 as usize)
+                        })
+                })
             {
-                return Err("snapshot limited graveyard cast history invariant".into());
+                return Err("snapshot play permission use invariant".into());
             }
             for spell in &row.spells {
                 self.validate_fact_identity(spell)?;
@@ -2884,7 +2895,7 @@ impl RulesTxn {
                         cast_children: vec![],
                         departure: StackDeparture::Unchanged,
                         total_cost: zero,
-                        graveyard_grant: None,
+                        play_permission: None,
                         cast_from: trigger
                             .source_facts
                             .as_ref()
@@ -3748,38 +3759,46 @@ impl RulesTxn {
                 let mut announced = cast.targets.iter();
                 self.valid_cast_facts(cast)?
                     && ordinal_evidence(pattern, cast.nth)
-                    && cast.earlier_casts.is_some() == definition.copies_source_for_earlier_casts()
-                    && self.validate_cast_copy_target(cast)?
-                    && cast.earlier_casts.is_none_or(|count| {
+                    && self.validate_cast_copy_target(
+                        cast,
+                        spell_copy::program_copies_spell(&definition.program),
+                    )?
+                    && cast.turn_casts_through_event.is_some_and(|counts| {
                         cast.history.turn_number == self.state.rules.turn.number
-                            && (count as usize)
-                                < self
-                                    .state
-                                    .rules
-                                    .cast_history
-                                    .iter()
-                                    .map(|history| history.spells.len())
-                                    .sum()
+                            && counts
+                                .get(cast.caster.0 as usize)
+                                .and_then(|count| count.checked_sub(1))
+                                .and_then(|index| {
+                                    self.state
+                                        .rules
+                                        .cast_history
+                                        .get(cast.caster.0 as usize)?
+                                        .spells
+                                        .get(index as usize)
+                                })
+                                .is_some_and(|fact| fact.object == cast.spell.object)
+                            && counts
+                                .iter()
+                                .zip(&self.state.rules.cast_history)
+                                .all(|(&count, history)| count as usize <= history.spells.len())
                     })
                     && (reads_targets || cast.target_facts.is_empty())
                     && cast
                         .target_facts
                         .iter()
                         .all(|f| f.zone == Zone::Battlefield && announced.any(|t| *t == f.object))
-                    && cast
-                        .commander_types
-                        .as_ref()
-                        .is_none_or(CommanderCreatureTypes::valid)
+                    && cast.comparison_types.iter().all(CreatureTypeSet::valid)
                     && match pattern {
                         // CR 106.6, 603.7e: the unit's own caster controls the
                         // trigger; replay proves the unit was spent.
                         EventPattern::ManaSpent { spell } => {
                             controller == cast.caster
-                                && cast.commander_types.is_some() == compares_commanders(spell)
+                                && cast.comparison_types.len()
+                                    == type_comparison_sets(spell).count()
                                 && spent_on(spell, cast, controller)
                         }
                         _ => {
-                            cast.commander_types.is_none()
+                            cast.comparison_types.is_empty()
                                 && matches!(pattern, EventPattern::Cast { caster, spell, targets_source, target, .. }
                         if player_in(caster, Some(cast.caster), controller)
                             && (!*targets_source || cast.targets.contains(&source))
