@@ -169,8 +169,8 @@ rebuilds from tracked code and [locked inputs](../inputs.lock.json). Add a lock
 entry for each new external download used by a producer. Never put the only copy
 of anything in this cache. Cite the reproduction command in docs, briefs and
 code. Keep handwritten scripts and curated data in Git and local handoffs in
-`~/.local/share/mtg-ecosystem/agent-state/`. Deck-play runs
-(`generated/deck-play.*`) are reproducible and hold a detached checkout with its
+`~/.local/share/mtg-ecosystem/agent-state/`. Deck-play runs in the cache
+(`scripts/play-deck.sh`) are reproducible and hold a detached checkout with its
 own target; remove them with `git worktree remove --force`. Git tracks the SDK
 outputs under `packages/game-server/sdk/{dist,generated}/`; they are not cache.
 
