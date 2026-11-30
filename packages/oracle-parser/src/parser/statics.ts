@@ -203,6 +203,11 @@ function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoice = fal
           }
           const forEach = parsePooledEachFilter(c);
           if (!forEach || hasCombatHistory(forEach)) return null;
+          // "Each creature gets +1/+1 for each other creature that shares a
+          // creature type with it": "it" is each affected object in turn, so
+          // the count is taken per affected object (CR 611.3a).
+          if ((what.ref === "each" || what.ref === "all") && rebindItToAffected(forEach))
+            modifier.valueScope = "each-affected-object";
           modifier.forEach = forEach;
           continue;
         }
@@ -315,6 +320,18 @@ function parseAsEntersWithCounters(c: Cursor, what: ObjectRef): StaticEffect | n
     c.pos = c.tokens.length;
     return { static: "as-enters", what, effects, entersWith };
   });
+}
+
+/** Rebinds "it" in a per-object count of an "each"/"all" static to the
+ * affected object (CR 611.3a), in place so printed spans stay attached.
+ * Quoted abilities keep their own "it". Returns whether any ref changed. */
+function rebindItToAffected(node: unknown): boolean {
+  if (Array.isArray(node)) return node.map(rebindItToAffected).some(Boolean);
+  if (!node || typeof node !== "object") return false;
+  const record = node as Record<string, unknown>;
+  if (record.ref === "it" && Object.keys(record).length === 1) { record.ref = "affected-object"; return true; }
+  return Object.entries(record).filter(([key]) => key !== "abilities" && key !== "ability")
+    .map(([, value]) => rebindItToAffected(value)).some(Boolean);
 }
 
 export function parseStatic(c: Cursor): StaticEffect | null {

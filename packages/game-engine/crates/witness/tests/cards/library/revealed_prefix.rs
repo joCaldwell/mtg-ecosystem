@@ -225,12 +225,13 @@ fn satyr_wayfinder_trigger_takes_a_land_from_the_public_prefix() {
     assert_eq!(library(&g, 0), original[4..]);
 }
 
-/// A cast from the revealed cards is outside the public prefix row; the card
-/// rejects whole at the block account. Chaos Warp's reveal after an owner
-/// shuffle lowers; `player_antecedents` witnesses it.
+/// Rashmi's "if you don't cast the revealed card" condition on its
+/// resolution cast is outside the public prefix row; the card rejects whole
+/// at the block account. Chaos Warp's reveal after an owner shuffle lowers;
+/// `player_antecedents` witnesses it.
 #[test]
 fn other_revealed_prefixes_reject_at_the_account() {
-    crate::account_rejects(RASHMI, "account:vocabulary:effect=play-card");
+    crate::account_rejects(RASHMI, "account:vocabulary:condition=not-cast");
 }
 
 /// "When this creature enters, reveal the top card of your library. If it's

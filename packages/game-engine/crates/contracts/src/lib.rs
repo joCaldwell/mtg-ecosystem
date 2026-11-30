@@ -498,10 +498,15 @@ pub enum Capability {
     StackActionRestrictionV1,
     /// CR 406.3, 611.2a-b: exile library cards and permit playing them.
     ExilePlayPermissionV1,
+    /// CR 608.2g, 305.2a: cast or play cards while an instruction resolves.
+    ResolutionCastV1,
     GraveyardPlayPermissionV1,
     PlayerAttachmentsV1,
     LinkedZoneReturnV1,
     PlayerDesignationV1,
+    /// CR 701.57a, 702.85a: exile library cards one at a time until an
+    /// exiled card matches.
+    LibraryExileUntilV1,
     AnnouncedXDrawV1,
     EachPlayerDrawV1,
     AnnouncedXEffectsV1,

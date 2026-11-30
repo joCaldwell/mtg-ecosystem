@@ -395,6 +395,7 @@ export type SetExpr =
       slots: number[];
     }
   | {
+      filter?: Pred;
       set: "live_result";
       step: number;
       zone: ResultZone;

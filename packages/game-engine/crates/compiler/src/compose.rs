@@ -1905,11 +1905,20 @@ fn compose_face(
         definition.alternative_spell =
             Some(alternate_spell::replace_target_with_each(&definition)?);
     }
-    if definition
-        .triggered
-        .iter()
-        .any(|ability| ability.condition.pattern().casts_source())
-        && !definition.supports_cast_snapshot_copy()
+    if definition.triggered.iter().any(|ability| {
+        // CR 702.40a: a cast trigger that copies this spell needs a
+        // snapshot-copyable definition; other cast triggers (cascade,
+        // discover) don't copy it.
+        ability.condition.pattern().casts_source()
+            && ability.programs().any(|program| {
+                program.instructions.iter().any(|step| {
+                    matches!(
+                        step.verb(),
+                        Some(mtg_contracts::kir::Verb::CopySpell { .. })
+                    )
+                })
+            })
+    }) && !definition.supports_cast_snapshot_copy()
     {
         return Err(unsupported(
             "keyword",

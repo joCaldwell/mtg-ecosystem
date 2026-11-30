@@ -134,6 +134,11 @@ export function parseDiceRoll(c: Cursor, g: DiceGrammar, options?: { previousAct
   });
 }
 
+/** Whether "choose one result" precedes the cursor in its own token stream.
+ * A line cursor holds one paragraph, and a roll, the instructions based on its
+ * result and its table are one ability (CR 113.2c, 706.3b), so the scan stays
+ * inside the enclosing ability. Sub-cursors (table rows, sliced bodies) see
+ * less and can only reject. */
 function choseOneResultBefore(c: Cursor): boolean {
   const words = ["choose", "one", "result"];
   for (let i = 0; i + words.length <= c.pos; i++)

@@ -1,0 +1,342 @@
+//! CR 608.2g, 118.9, 107.3b: "you may cast [cards] without paying their
+//! mana costs" while the instruction resolves. The controller chooses one
+//! card at a time from a set read once; each cast follows 601.2a-i, its X
+//! is 0, and the resolution then continues.
+//! Supported sets: a characteristic match in your hand or graveyard, an
+//! announced target in your graveyard, and the cards an earlier local step
+//! exiled. Other owners' graveyards, other holders, paid costs, timing and
+//! cost riders, conditions and plays of lands reject by name.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+
+pub(super) fn lower(
+    cx: &mut StepCx<'_>,
+    effect: &ast::EffectPlayCard,
+) -> Result<Instruction, Failure> {
+    uncounted(cx)?;
+    let ast::EffectPlayCard {
+        optional,
+        decided_by,
+        starting_with,
+        for_each,
+        for_each_beyond,
+        for_each_vote,
+        duration,
+        instruction,
+    } = effect;
+    for (field, present) in [
+        ("decided_by", decided_by.is_some()),
+        ("starting_with", starting_with.is_some()),
+        ("for_each", for_each.is_some()),
+        ("for_each_beyond", for_each_beyond.is_some()),
+        ("for_each_vote", for_each_vote.is_some()),
+        ("duration", duration.is_some()),
+        // CR 608.2g: a mandatory cast still needs "if able" handling.
+        ("mandatory", optional.is_none()),
+    ] {
+        if present {
+            return Err(operand("play_card", field));
+        }
+    }
+    let ast::CardPlayInstruction {
+        who,
+        action,
+        what,
+        from,
+        from_among,
+        alternative_cost,
+        optional_alternative_cost,
+        required_if_able,
+        additional_costs,
+        spell_abilities,
+        timing,
+        using_keyword,
+        as_adventure,
+        occurrence,
+        condition,
+        use_limit,
+        mana_payment,
+        riders,
+    } = &**instruction;
+    for (field, present) in [
+        (
+            "optional_alternative_cost",
+            optional_alternative_cost.is_some(),
+        ),
+        ("required_if_able", required_if_able.is_some()),
+        ("additional_costs", additional_costs.is_some()),
+        ("spell_abilities", spell_abilities.is_some()),
+        ("timing", timing.is_some()),
+        ("using_keyword", using_keyword.is_some()),
+        ("as_adventure", as_adventure.is_some()),
+        ("occurrence", occurrence.is_some()),
+        ("condition", condition.is_some()),
+        ("use_limit", use_limit.is_some()),
+        ("mana_payment", mana_payment.is_some()),
+        ("riders", riders.is_some()),
+    ] {
+        if present {
+            return Err(operand("play_card", field));
+        }
+    }
+    let ast::PlayerRef::You(_) = **who else {
+        return Err(operand("play_card_holder", variant(&**who)));
+    };
+    // CR 118.9: only the "without paying its mana cost" alternative.
+    match alternative_cost.as_deref() {
+        Some(ast::CardPlayInstructionAlternativeCost::WithoutManaCost(_)) => {}
+        Some(other) => return Err(operand("play_card_cost", variant(other))),
+        None => return Err(operand("play_card_cost", "mana_cost")),
+    }
+    // CR 305.2a: playing a land during a resolution is not represented.
+    let action = match action {
+        ast::CardPlayInstructionAction::Cast => kir::PlayAction::Cast,
+        ast::CardPlayInstructionAction::Play => return Err(operand("play_card", "play_land")),
+    };
+    let (what, any_number) = match (&**what, from.as_deref(), from_among.as_deref()) {
+        // "a spell ... from your hand/graveyard"
+        (ast::ObjectRef::Filter(chosen), Some(from), None) => {
+            let any_number = count(&chosen.count, chosen.up_to)?;
+            let zone = own_zone(cx, from)?;
+            (
+                SetExpr::Matching {
+                    zone,
+                    filter: spell_filter(&chosen.filter)?,
+                },
+                any_number,
+            )
+        }
+        // "spells from among them/those cards" after an earlier exile.
+        (ast::ObjectRef::Filter(chosen), None, Some(among)) => {
+            let any_number = count(&chosen.count, chosen.up_to)?;
+            if !bare_spell(&chosen.filter) {
+                return Err(operand("play_card_subject", "filtered_result"));
+            }
+            let Some((set, _)) = card_result::movement_result(cx, among)? else {
+                return Err(operand("play_card_subject", variant(among)));
+            };
+            if !matches!(
+                set,
+                SetExpr::LiveResult {
+                    zone: kir::ResultZone::Exile,
+                    ..
+                }
+            ) {
+                return Err(operand("play_card_subject", "result_zone"));
+            }
+            (set, any_number)
+        }
+        // "target [card] from your graveyard"
+        (target @ ast::ObjectRef::Target(chosen), Some(from), None) => {
+            if count(&chosen.count, chosen.up_to)? {
+                return Err(operand("play_card_subject", "target_count"));
+            }
+            let kir::ZoneExpr::Graveyard { .. } = own_zone(cx, from)? else {
+                return Err(operand("play_card_subject", "target_zone"));
+            };
+            let ast::CardPlayInstructionFrom::ZoneRef(zone) = from else {
+                unreachable!("own_zone admits one zone");
+            };
+            if chosen.filter.zone.is_some() {
+                return Err(operand("play_card_subject", "target_zone"));
+            }
+            // CR 601.2c: the printed "from your graveyard" restricts the
+            // target itself.
+            let mut printed = target.clone();
+            let ast::ObjectRef::Target(card) = &mut printed else {
+                unreachable!("matched a target");
+            };
+            card.filter.zone = Some(Box::new(ast::ZoneRef {
+                zone: zone.zone,
+                position: None,
+                depth: None,
+                owner: zone.owner.clone(),
+            }));
+            let slot = bind_graveyard_target(cx.program, cx.slots, &printed, true)?;
+            (
+                SetExpr::One {
+                    object: Ref::Target { slot },
+                },
+                false,
+            )
+        }
+        (other, _, _) => return Err(operand("play_card_subject", variant(other))),
+    };
+    Ok(cx.act(Verb::Play {
+        what,
+        action,
+        without_mana_cost: true,
+        any_number,
+        graveyard_exile: false,
+    }))
+}
+
+/// One card (`false`) or any number of them (`true`).
+fn count(count: &ast::Amount, up_to: Option<bool>) -> Result<bool, Failure> {
+    if up_to == Some(true) {
+        return Err(operand("play_card_count", "up_to"));
+    }
+    match count {
+        ast::Amount::Fixed(n) if n.value == 1 => Ok(false),
+        ast::Amount::Chosen(n) if n.minimum == 0 && n.maximum.is_none() => Ok(true),
+        other => Err(operand("play_card_count", variant(other))),
+    }
+}
+
+/// CR 108.3, 400.3: only your own hand or graveyard; the resolution offers
+/// cards there only to their owner.
+fn own_zone(
+    cx: &StepCx<'_>,
+    from: &ast::CardPlayInstructionFrom,
+) -> Result<kir::ZoneExpr, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    let ast::CardPlayInstructionFrom::ZoneRef(zone) = from else {
+        return Err(operand("play_card_from", "any_of"));
+    };
+    if zone.position.is_some() || zone.depth.is_some() {
+        return Err(operand("play_card_from", "position"));
+    }
+    let Some(Owner::Your) = zone.owner.as_deref() else {
+        return Err(operand("play_card_from", "owner"));
+    };
+    let of = PlayerExpr::you(cx.context);
+    match zone.zone {
+        ast::Zone::Hand => Ok(kir::ZoneExpr::Hand { of }),
+        ast::Zone::Graveyard => Ok(kir::ZoneExpr::Graveyard { of }),
+        other => Err(operand("play_card_from", variant(&other))),
+    }
+}
+
+/// CR 601.1a: "a spell" in a hidden or public zone names the card that
+/// would be cast; lands are never offered because they have no spell.
+fn spell_filter(filter: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
+    let mut card = filter.clone();
+    if card.cls == Some(ast::ObjectFilterCls::Spell) {
+        card.cls = Some(ast::ObjectFilterCls::Card);
+    }
+    crate::operands::lower_card_filter(&card)
+}
+
+fn bare_spell(filter: &ast::ObjectFilter) -> bool {
+    matches!(
+        filter.cls,
+        Some(ast::ObjectFilterCls::Spell | ast::ObjectFilterCls::Card)
+    ) && crate::operands::present_fields(filter) == ["cls"]
+}
+
+/// CR 614.1a: "If that spell would be put into [your/a] graveyard, exile it
+/// instead." following a resolution cast names the spell that cast made.
+pub(crate) fn spell_graveyard_exile(effect: &ast::EffectCreateReplacement) -> bool {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    let ast::EffectCreateReplacement {
+        optional,
+        decided_by,
+        starting_with,
+        for_each,
+        for_each_beyond,
+        for_each_vote,
+        duration,
+        replacement,
+    } = effect;
+    if optional.is_some()
+        || decided_by.is_some()
+        || starting_with.is_some()
+        || for_each.is_some()
+        || for_each_beyond.is_some()
+        || for_each_vote.is_some()
+        || duration.is_some()
+    {
+        return false;
+    }
+    let ast::ReplacementInstruction {
+        event,
+        occurrence,
+        condition,
+        optional,
+        replace,
+    } = &**replacement;
+    let ast::ReplacementEvent::MoveZone(event) = &**event else {
+        return false;
+    };
+    let ast::ReplacementEventMoveZone {
+        what,
+        from,
+        to,
+        not_controlled_by_before,
+        resolving,
+    } = &**event;
+    let that_spell = matches!(&**what, ast::ObjectRef::That(that)
+        if that.plural.is_none()
+            && that.filter.cls == Some(ast::ObjectFilterCls::Spell)
+            && crate::operands::present_fields(&that.filter) == ["cls"]);
+    let to_graveyard = to.as_deref().is_some_and(|to| {
+        to.zone == ast::Zone::Graveyard
+            && to.position.is_none()
+            && to.depth.is_none()
+            && matches!(to.owner.as_deref(), None | Some(Owner::Your))
+    });
+    let ast::ReplacementInstructionReplace::Effects(replace) = &**replace else {
+        return false;
+    };
+    let exile_it = matches!(replace.effects.as_slice(), [sentence]
+        if sentence.condition.is_none()
+            && sentence.condition_kind.is_none()
+            && sentence.condition_position.is_none()
+            && sentence.otherwise.is_none()
+            && matches!(sentence.steps.as_slice(), [ast::Effect::Exile(exile)]
+                if exile.optional.is_none()
+                    && exile.decided_by.is_none()
+                    && exile.starting_with.is_none()
+                    && exile.for_each.is_none()
+                    && exile.for_each_beyond.is_none()
+                    && exile.for_each_vote.is_none()
+                    && exile.duration.is_none()
+                    && exile.from.is_none()
+                    && exile.who.is_none()
+                    && matches!(&*exile.what, ast::ObjectRef::ReplacementEventObject(object)
+                        if object.role == ast::ObjectRefReplacementEventObjectRole::Affected)));
+    *occurrence == ast::EffectCreateDelayedTriggerOccurrence::Each
+        && condition.is_none()
+        && optional.is_none()
+        && from.is_none()
+        && not_controlled_by_before.is_none()
+        && resolving.is_none()
+        && that_spell
+        && to_graveyard
+        && exile_it
+}
+
+/// The replacement sentence folds into the immediately preceding cast:
+/// each spell cast this way is exiled instead of going to a graveyard.
+pub(super) fn lower_graveyard_exile(
+    cx: &mut StepCx<'_>,
+    effect: &ast::EffectCreateReplacement,
+) -> Result<Instruction, Failure> {
+    let previous = cx
+        .program
+        .instructions
+        .get(cx.floor.instructions..)
+        .and_then(<[Instruction]>::last)
+        .and_then(Instruction::verb);
+    if !spell_graveyard_exile(effect) || !matches!(previous, Some(Verb::Play { .. })) {
+        return Err(step("create-replacement", "replacement"));
+    }
+    let Instruction::Kernel { node, .. } = cx.program.instructions.pop().expect("checked cast");
+    let kir::Node::Do(Verb::Play {
+        what,
+        action,
+        without_mana_cost,
+        any_number,
+        graveyard_exile: false,
+    }) = node
+    else {
+        return Err(operand("play_card", "graveyard_exile_twice"));
+    };
+    Ok(cx.act(Verb::Play {
+        what,
+        action,
+        without_mana_cost,
+        any_number,
+        graveyard_exile: true,
+    }))
+}

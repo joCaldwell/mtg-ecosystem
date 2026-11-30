@@ -2891,6 +2891,9 @@ impl RulesTxn {
                         announced_targets: vec![vec![]; 4],
                         paid: (!targeted).then_some(zero.clone()),
                         mana_uncounterable: false,
+                        without_mana_cost: false,
+                        cast_children: vec![],
+                        departure: StackDeparture::Unchanged,
                         total_cost: zero,
                         play_permission: None,
                         cast_from: trigger
@@ -3117,8 +3120,12 @@ impl RulesTxn {
                 };
                 definition.functioning_zone != expected
                     || fact.zone != actual
-                    || ((graveyard || expected == FunctioningZone::Stack)
+                    || (graveyard
                         && (fact.controller != fact.owner || controller != fact.owner))
+                    // CR 603.3a: a spell's ability is controlled by the
+                    // spell's controller, who may have cast another
+                    // player's card (CR 608.2g).
+                    || (expected == FunctioningZone::Stack && controller != fact.controller)
                     || (*definition.condition.pattern() == EventPattern::self_enters()
                         && !captures_event_object_handles(&definition)
                         && fact.controller != controller)

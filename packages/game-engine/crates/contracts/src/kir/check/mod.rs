@@ -681,7 +681,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                         .map(drop)
                 })
             }
-            SetExpr::LiveResult { step, zone } => {
+            SetExpr::LiveResult { step, zone, filter } => {
+                self.pred(filter)?;
                 self.expect(
                     &Ref::StepResult {
                         step: *step,
@@ -1087,12 +1088,29 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
+            // CR 701.57a, 702.85a: the found cards are counted.
+            Verb::ExileLibraryTop {
+                player,
+                amount,
+                until: Some(until),
+            } => {
+                self.player(player)?;
+                self.amount(amount)?;
+                if until.is_empty() || amount.as_fixed() != Some(&Quantity::from(1)) {
+                    return unaudited("library exile until");
+                }
+                self.pred(until)
+            }
             Verb::Draw { player, amount }
             | Verb::GainLife { player, amount }
             | Verb::GiveCounters { player, amount, .. }
             | Verb::LoseLife { player, amount }
             | Verb::Mill { player, amount }
-            | Verb::ExileLibraryTop { player, amount }
+            | Verb::ExileLibraryTop {
+                player,
+                amount,
+                until: None,
+            }
             | Verb::ReorderLibraryTop { player, amount }
             | Verb::LookChooseHand { player, amount, .. }
             | Verb::PartitionLibraryTop { player, amount, .. } => {
@@ -1116,7 +1134,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             Verb::Destroy { what, .. }
             | Verb::Tap { what }
             | Verb::Untap { what }
-            | Verb::GrantPlay { what, .. } => self.set(what),
+            | Verb::GrantPlay { what, .. }
+            | Verb::Play { what, .. } => self.set(what),
             Verb::InstallReplacement {
                 rule: ReplacementRule::Destruction { what },
                 ..
@@ -1782,6 +1801,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         self.set(&SetExpr::LiveResult {
                             step: *step,
                             zone: *to,
+                            filter: Pred::default(),
                         })?;
                         if !self
                             .steps
@@ -2060,6 +2080,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::Mill { .. }
             | Verb::ExileLibraryTop { .. }
             | Verb::GrantPlay { .. }
+            | Verb::Play { .. }
             | Verb::Discard { .. }
             | Verb::CreateTokens { .. }
             | Verb::AdditionalLandPlays { .. }
@@ -2361,8 +2382,14 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
             rule: ReplacementRule::Damage { prevention },
             ..
         } => modify::prevention_capabilities(prevention, out),
-        Verb::ExileLibraryTop { .. } => {
+        Verb::ExileLibraryTop { until, .. } => {
             out.insert(Capability::ExilePlayPermissionV1);
+            if until.is_some() {
+                out.insert(Capability::LibraryExileUntilV1);
+            }
+        }
+        Verb::Play { .. } => {
+            out.insert(Capability::ResolutionCastV1);
         }
         Verb::GrantPlay { what, .. } => {
             out.insert(if matches!(what, SetExpr::LiveResult { .. }) {
