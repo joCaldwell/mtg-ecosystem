@@ -438,7 +438,7 @@ pub(super) struct Site<'a> {
 impl Site<'_> {
     fn player(&self, path: &str) -> Result<PlayerExpr, Failure> {
         self.resolution
-            .control_player(self.index, self.printed, path, self.context)?
+            .control_player(self.index, self.typed, path, self.context)?
             .ok_or_else(|| unsupported("compose.control", "unbound_player"))
     }
 
@@ -636,7 +636,7 @@ impl Site<'_> {
         if self.resolution.binds(self.index, path)?
             && self
                 .resolution
-                .control_player(self.index, self.printed, path, self.context)?
+                .control_player(self.index, self.typed, path, self.context)?
                 .as_ref()
                 != Some(payer)
         {
