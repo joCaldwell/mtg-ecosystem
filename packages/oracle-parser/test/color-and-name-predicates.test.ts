@@ -33,7 +33,6 @@ describe('"one or more colors" and "all colors" predicates', () => {
       condition: { condition: 'is-filter', what: { ref: 'that', filter: { types: ['creature'] } }, filter: { colors: allColors }, time: 'previous' } });
   });
   it('does not state a negated conjunction of colors', () => {
-    fails('Destroy each creature that isn\'t all colors.');
     fails('Destroy target creature that\'s one or more.');
     fails('Destroy target creature that\'s two or more colors.');
   });

@@ -98,9 +98,14 @@ describe("players who gained or lost life this turn", () => {
         who: { player: "filtered", base: { player: "target-player" }, filter: lostLife }, amount: n(1) }] }],
     });
   });
-  it("rejects other periods and amounts instead of dropping them", () => {
+  it("keeps a life-total bound on the turn's change", () => {
+    assert.deepEqual(player("each opponent who lost 3 or more life this turn"), {
+      player: "filtered", base: { player: "each-opponent" },
+      filter: { lifeChange: { change: "lost", during: "this-turn", comparison: { op: "ge", value: { amount: "fixed", value: 3 } } } },
+    });
+  });
+  it("rejects other periods instead of dropping them", () => {
     assert.equal(player("each opponent who lost life last turn"), null);
-    assert.equal(player("each opponent who lost 3 or more life this turn"), null);
     assert.equal(player("each opponent who lost life"), null);
   });
 });

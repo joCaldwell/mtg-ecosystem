@@ -5,9 +5,11 @@ const R6: &str = include_str!("../../../../tests/fixtures/compile-inputs-phase1-
 const GRAMMAR_BATCH_TWO: &str =
     include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch2.json");
 const R7: &str = include_str!("../../../../tests/fixtures/compile-inputs-phase1-r7.json");
+const BATCH_ONE: &str =
+    include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch-r7-1.json");
 /// The newest registered R7 header: the only whole-archive compile input.
 const CURRENT: &str =
-    include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch-r7-1.json");
+    include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch-r7-2.json");
 const PRODUCER: &str = "0000000000000000000000000000000000000000000000000000000000000001";
 
 fn current() -> Value {
@@ -84,7 +86,7 @@ fn current_manifest_pins_everything_and_logical_identity_drops_locations() {
     assert!(!registration.candidate && !registration.pending);
 }
 const ARCHIVE_CURRENT_SHA256: &str =
-    "d8ec90fd83fe8467aaaa46b7ca9b5656097cb62a8cfa473ef798ed9e0a362f57";
+    "cfc2fc48370a2dcebaf4961e738bd032b0169a8f0067beb327055670a4325097";
 
 /// R5 and R6 are frozen: their tracked inputs stay as pins, but the
 /// whole-archive compile rejects them before reading any file.
@@ -156,15 +158,17 @@ fn r7_requires_its_versioned_pins() {
 
 /// The first R7 registration is an exact D0 against its R6 baseline; later
 /// R7 cuts list their row changes over that same baseline. Only the newest
-/// header is current, so the first R7 inputs are now superseded.
+/// header is current, so earlier R7 inputs are now superseded.
 #[test]
 fn later_r7_cuts_list_changes_over_the_shared_r6_baseline() {
     let first = read(&strict_read(R7).unwrap()).unwrap();
     assert!(first.logical()["r6"].get("legacyRows").is_none());
-    assert!(matches!(
-        check_registration(&first),
-        Err(CompileError::Registration(e)) if e.contains("is superseded by")
-    ));
+    for earlier in [first, read(&strict_read(BATCH_ONE).unwrap()).unwrap()] {
+        assert!(matches!(
+            check_registration(&earlier),
+            Err(CompileError::Registration(e)) if e.contains("is superseded by")
+        ));
+    }
     let mut current = current();
     let inputs = read(&current).unwrap();
     let registration = check_registration(&inputs).unwrap();

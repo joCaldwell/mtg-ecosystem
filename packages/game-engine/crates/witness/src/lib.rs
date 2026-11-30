@@ -31,13 +31,14 @@ pub fn compile(manifest: &str, raw: &str) -> CompileResult {
     result
 }
 
-/// Compile a fixture row under the registered header that pins its exact
-/// bytes, for witness helpers that read rows of more than one cut.
+/// Compile a fixture row under the newest registered header that pins its
+/// exact bytes, for witness helpers that read rows of more than one cut.
 pub fn compile_pinned(raw: &str) -> CompileResult {
     let digest = mtg_contracts::sha256(raw.trim_end().as_bytes());
     let archive = mtg_contracts::accepted_archives()
         .unwrap()
         .iter()
+        .rev()
         .find(|archive| archive.record_sha256.contains(&digest))
         .unwrap_or_else(|| panic!("fixture row {digest} is pinned by no registered header"));
     let path = format!(

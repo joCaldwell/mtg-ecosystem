@@ -39,11 +39,19 @@ export function parseLifeTotalExtremum(c: Cursor): Amount | null {
 function parseGreatestNumber(c: Cursor, g: PlayerExtremumGrammar): Amount | null {
   return c.attempt((c): Amount | null => {
     if (!c.words("the", "greatest", "number", "of")) return null;
+    const start = c.pos;
     const filter = g.parseFilter(c);
     if (!filter) return null;
     let among: Among | null = null;
     let count: PerPlayerCount | null = null;
     const { controlledBy, relation, ...of } = filter;
+    // "artifacts an opponent controls": the filter grammar folds the
+    // indefinite controller into "control: opponent"; read it per opponent.
+    const tail = c.tokens.slice(start, c.pos).map(token => token.value).slice(-3).join(" ");
+    if (!controlledBy && !relation && of.control === "opponent" && tail === "an opponent controls") {
+      delete of.control;
+      return { amount: "per-player-extremum", extremum: "maximum", among: { player: "each-opponent" }, count: { count: "controlled", of } };
+    }
     if (controlledBy && !relation) {
       among = candidates(controlledBy);
       count = { count: "controlled", of };

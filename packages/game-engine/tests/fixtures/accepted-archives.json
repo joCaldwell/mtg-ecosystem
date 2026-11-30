@@ -2109,5 +2109,37 @@
       "f65bc774b645dbfb7c3f88cb5f4be350fcba5510056f75fc3aaeefd67c35d5fc",
       "f8aff20e03e3c24a366a7f56c7fa755f79a13ac5333c41c37af421b12cdfedb4"
     ]
+  },
+  {
+    "cut": "r7",
+    "manifest_file": "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json",
+    "manifest_sha256": "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8",
+    "file_sha256": "cfc2fc48370a2dcebaf4961e738bd032b0169a8f0067beb327055670a4325097",
+    "parser_revision": "d10201e644ebad0c85a5fa3807755f2e2fcb335c",
+    "parser_source_sha256": "f3a2f738f4e633ad4baf5c8f3377d593f1542156d5548a84429b493268a52f35",
+    "corpus_sha256": "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738",
+    "r6": {
+      "file_bytes": 422848097,
+      "max_line_bytes": 94318,
+      "input_records": 38721,
+      "canonical_records_sha256": "2acb9b7730fb81a944a393dd99303d86617a2a62b22fe77a3fda1c833cf93582",
+      "printed_schema_sha256": "372726596d541248b2b2caf0bfe2797b8b98ab19d513ec4a251044e0585dcf35",
+      "printed_vocabulary_sha256": "b6e23112217e523e273629d2ac8cf4dd481873c342c1c3421b756c56559c943c",
+      "printed_generator_sha256": "d3d6583e1d32a4083faab5117b037c7c14a953d90d0714ecf69c6611b04feada",
+      "printed_records_sha256": "336f831cbaa43c1e5ff1528b45c76a5ed4b9f8e048971e0d017c94718f271a16",
+      "name_catalog_sha256": "101b11ae52b305afab73cca17cd884552f03ad76cbce0c23e54a15195087b193",
+      "name_catalog_names": 40046
+    },
+    "record_sha256": [
+      "28a1a0d1159c4bed37983e4ec9902f5d2a7da0813e88fc5452ed65036a72f042",
+      "2d62e6ac0f504a104d900f787e2f8008a0e5beefec3d3044c16dc3b815835043",
+      "6a99091cf1c419e6b874b80ba0835fd9bb8902d8ed7aa92a1eecabba33c2e798",
+      "771c86d4ff0d43aa0d44ce4cadf7da793746e08526238063bd7a9881efc639ab",
+      "85fb2088cb3ad626b2504df146963bb0ae45b586101bd0265acdd6725a0c7299",
+      "a6bfc7b9fb0b32c50b5d37f5b31a1835155370c4818e7a301f107d752fe83457",
+      "acd5537127c3a6a49df0056e0257e666a91c17b1d03dd62818846c7ea57bf281",
+      "bbf36e8220cc8686c99e3af7b0fe07e43305cf9cb9e2193b76819a9d72453c71",
+      "e86d8d256893663743ccc3485c20cc2dba3a5a641dc4ff79ae46d5d67d5bb378"
+    ]
   }
 ]

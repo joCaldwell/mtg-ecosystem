@@ -128,6 +128,9 @@ function parsePhaseTrigger(c: Cursor): Trigger | null {
       whose = "each-player";
     else if (c.attempt((c) => (c.word("each") !== null && c.possessive("opponent") !== null ? true : null)))
       whose = "each-opponent";
+    // "each other player's draw step": every turn but yours (CR 102.1).
+    else if (c.attempt((c) => (c.words("each", "other") && c.possessive("player") !== null ? true : null)))
+      whose = { player: "filtered", base: { player: "each-player" }, filter: { other: true } };
     else if (c.attempt((c) => (c.word("that") !== null && c.possessive("player") !== null ? true : null)))
       whose = "that-player";
     else if (c.attempt((c) => (c.word("an") !== null && c.possessive("opponent") !== null ? true : null)))
@@ -588,6 +591,14 @@ function parseSingleEvent(c: Cursor): Trigger | null {
 
     const playerAttack = parsePlayerAttack(c);
     if (playerAttack) return playerAttack;
+
+    // "one or more opponents lose life": a single trigger for the event.
+    const groupedLoss = c.attempt((c): Trigger | null => {
+      if (!c.words("one", "or", "more")) return null;
+      const who: PlayerRef | null = c.word("opponents") !== null ? { player: "an-opponent" } : c.word("players") !== null ? { player: "a-player" } : null;
+      return who && c.words("lose", "life") ? { trigger: "loses-life", who, grouping: "one-or-more" } : null;
+    });
+    if (groupedLoss) return groupedLoss;
 
     // Player life/draw/discard triggers.
     const playerEvent = c.attempt((c): Trigger | null => {

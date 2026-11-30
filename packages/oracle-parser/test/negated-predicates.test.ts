@@ -41,8 +41,13 @@ describe('negated relative predicates', () => {
     assert.deepEqual(one('Choose a creature type. Destroy all creatures of the chosen type.').effects[1],
       { steps: [{ effect: 'destroy', what: { ref: 'all', filter: { types: ['creature'], chosenType: { choice: 'chosen-type' } } } }] });
   });
+  it('negates the conjunction of all five colors (Iridian Maelstrom)', () => {
+    // "colors" lists are conjunctive, so this is "lacks at least one color".
+    assert.deepEqual(one("Destroy each creature that isn't all colors."),
+      spell({ effect: 'destroy', what: { ref: 'each', filter: { types: ['creature'], noneOf: [{ colors: ['white', 'blue', 'black', 'red', 'green'] }] } } }));
+  });
+
   it('rejects negations with no conjunctive form', () => {
-    fails("Destroy each creature that isn't all colors.");
     fails("Destroy each permanent that isn't an artifact creature.");
     // A status without an antonym is represented as nonStatus.
     assert.deepEqual(one("Destroy each creature that isn't enchanted."),

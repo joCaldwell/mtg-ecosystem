@@ -89,6 +89,13 @@ export function scaleByUnit(e: Effect, unit: Amount): boolean {
     e.what = { ...e.what, count: product(e.what.count) };
     return true;
   }
+  // "Exile a card from the top of your library for each opponent you have":
+  // that many cards from the top, exiled together.
+  if (e.effect === "exile" && !Array.isArray(e.what) && e.what.ref === "filter" && e.what.filter.zone?.zone === "library"
+    && e.what.filter.zone.position === "top" && !e.what.upTo && !e.what.groupConstraints) {
+    e.what = { ...e.what, count: product(e.what.count) };
+    return true;
+  }
   if (e.effect === "sacrifice" && e.what.ref === "filter" && !e.what.upTo && !e.what.groupConstraints) {
     e.what = { ...e.what, count: product(e.what.count) };
     return true;

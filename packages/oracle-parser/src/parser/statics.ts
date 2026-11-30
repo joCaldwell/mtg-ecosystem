@@ -250,6 +250,22 @@ function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoice = fal
       }
       modifiers.push(modifier);
       claims.push({ modifier, start, end: c.pos, beforeCondition });
+      // "+1/+1 for each creature you control and +1/+1 for each Aura you
+      // control": the shared verb gives cumulative scaled modifiers (CR 613.4c).
+      for (let scaled = modifier; scaled.modifier === "pt" && scaled.forEach && !scaled.condition;) {
+        const and = c.pos;
+        const more = c.attempt((c): StaticModifier | null => {
+          if (c.word("and") === null) return null;
+          const pt = parsePtModifier(c);
+          if (!pt || !c.words("for", "each")) return null;
+          const forEach = parsePooledEachFilter(c);
+          return forEach && !hasCombatHistory(forEach) ? { modifier: "pt", power: pt.power, toughness: pt.toughness, forEach } : null;
+        });
+        if (!more) break;
+        modifiers.push(more);
+        claims.push({ modifier: more, start: and + 1, end: c.pos, beforeCondition: c.pos });
+        scaled = more;
+      }
       const next = c.attempt((c) => {
         const comma = c.punct(",");
         const and = c.word("and") !== null;

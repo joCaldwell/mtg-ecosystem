@@ -382,6 +382,13 @@ export function parseGameEvent(c: Cursor): Trigger | null {
         { trigger: "is-dealt-damage", what: { ref: "filter", filter, count: { amount: "fixed", value: 1 } }, ...combat }] } : null;
     });
     if (dealt) return dealt;
+    const prevented = c.attempt((c): Trigger | null => {
+      if (!c.words("damage", "that", "would", "be", "dealt", "to")) return null;
+      const who = parsePlayerRef(c);
+      if (!who || hasTarget(who) || isPluralPlayerRef(who)) return null;
+      return c.words("is", "prevented") ? { trigger: "damage-to-player-prevented", who } : null;
+    });
+    if (prevented) return prevented;
     return parsePlayerOrPermanentTargeted(c);
   });
 }

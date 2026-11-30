@@ -29,11 +29,13 @@ export function parsePluralTargetPlayers(c: Cursor): PlayerRef | null {
     if (!quantity) return null;
     const token = c.peek();
     if (c.word("target") === null) return null;
-    const noun = c.word("players", "opponents");
+    // "up to one target player puts ...": one optional target, singular verb.
+    const single = quantity.upTo && quantity.count.amount === "fixed" && quantity.count.value === 1;
+    const noun = single ? c.word("player", "opponent") : c.word("players", "opponents");
     if (!noun) return null;
-    const base: PlayerRef = { player: noun === "players" ? "target-player" : "target-opponent", ...quantity, ...targetSelectionProvenance(token) };
+    const base: PlayerRef = { player: noun.startsWith("player") ? "target-player" : "target-opponent", ...quantity, ...targetSelectionProvenance(token) };
     const filter = parsePlayerQualifiers(c);
-    if (c.word("each") === null) return null;
+    if (!single && c.word("each") === null) return null;
     return filter ? { player: "filtered", base, filter } : base;
   });
 }
