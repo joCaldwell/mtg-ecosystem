@@ -493,6 +493,7 @@ fn control_rejects_unsupported_operands_and_children() {
         body: child(),
     };
     assert!(check(&choice(0, 0), &spell(&[])).is_ok());
+    assert!(check(&choice(1, 1), &spell(&[])).is_ok());
     assert!(matches!(
         check(&choice(2, 1), &spell(&[])),
         Err(KirError::Type(_))
@@ -567,7 +568,7 @@ fn control_rejects_unsupported_operands_and_children() {
             },
             until: Until::EndOfTurn,
         })]),
-        choice(1, 1),
+        choice(1, 2),
     ] {
         assert!(
             matches!(check(&node, &spell(&[])), Err(KirError::Unaudited(_))),
