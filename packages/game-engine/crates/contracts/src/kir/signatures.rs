@@ -111,42 +111,14 @@ impl OperandClass {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SlotRole {
-    Subject,
-    Recipient,
-    Amount,
-    Source,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sort {
-    Player,
-    Object,
-    StackObject,
-    Set,
-    Quantity,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuantityDomain {
     NonNegative,
     Positive,
-    Signed,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReadTime {
-    Announcement,
-    ResolutionStart,
-    StepStart,
-    EventBefore,
-    EventAfter,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObjectUse {
     ActOnLiveIncarnation,
-    ReadEventSnapshot,
     ReadCurrentOrLastKnown,
 }
 
@@ -178,17 +150,12 @@ pub enum Distribution {
     EachSequential,
     EachSimultaneous,
     CollectThenSimultaneous,
-    DividedAtAnnouncement,
 }
 
 pub struct OperandSlot {
     pub field: &'static str,
-    pub role: SlotRole,
-    pub sort: Sort,
     pub accepts: &'static [OperandClass],
     pub quantity: Option<QuantityDomain>,
-    pub read: ReadTime,
-    pub use_: ObjectUse,
     pub absent: Absent,
 }
 
@@ -210,16 +177,12 @@ impl OperandSlot {
 /// or a battlefield query, with the same availability rules for both verbs.
 const BATTLEFIELD_SUBJECTS: OperandSlot = OperandSlot {
     field: "what",
-    role: SlotRole::Subject,
-    sort: Sort::Set,
     accepts: &[
         OperandClass::Source,
         OperandClass::Target,
         OperandClass::Measure,
     ],
     quantity: None,
-    read: ReadTime::StepStart,
-    use_: ObjectUse::ActOnLiveIncarnation,
     absent: Absent::SkipMember,
 };
 
@@ -255,12 +218,8 @@ const QUANTITY_CLASSES: &[OperandClass] = &[
 const fn quantity(domain: QuantityDomain) -> OperandSlot {
     OperandSlot {
         field: "amount",
-        role: SlotRole::Amount,
-        sort: Sort::Quantity,
         accepts: QUANTITY_CLASSES,
         quantity: Some(domain),
-        read: ReadTime::StepStart,
-        use_: ObjectUse::ReadCurrentOrLastKnown,
         absent: Absent::SkipVerb,
     }
 }
@@ -268,12 +227,8 @@ const fn quantity(domain: QuantityDomain) -> OperandSlot {
 const PLAYER_AMOUNT: &[OperandSlot] = &[
     OperandSlot {
         field: "player",
-        role: SlotRole::Recipient,
-        sort: Sort::Player,
         accepts: PLAYER_CLASSES,
         quantity: None,
-        read: ReadTime::StepStart,
-        use_: ObjectUse::ReadCurrentOrLastKnown,
         absent: Absent::SkipVerb,
     },
     quantity(QuantityDomain::NonNegative),
@@ -284,8 +239,6 @@ const PLAYER_AMOUNT: &[OperandSlot] = &[
 const DAMAGE_SLOTS: &[OperandSlot] = &[
     OperandSlot {
         field: "source",
-        role: SlotRole::Source,
-        sort: Sort::Object,
         accepts: &[
             OperandClass::Source,
             OperandClass::Target,
@@ -293,14 +246,10 @@ const DAMAGE_SLOTS: &[OperandSlot] = &[
             OperandClass::Bound,
         ],
         quantity: None,
-        read: ReadTime::StepStart,
-        use_: ObjectUse::ReadCurrentOrLastKnown,
         absent: Absent::SkipVerb,
     },
     OperandSlot {
         field: "to",
-        role: SlotRole::Recipient,
-        sort: Sort::Set,
         accepts: &[
             OperandClass::Source,
             OperandClass::Controller,
@@ -316,8 +265,6 @@ const DAMAGE_SLOTS: &[OperandSlot] = &[
             OperandClass::CostResult,
         ],
         quantity: None,
-        read: ReadTime::StepStart,
-        use_: ObjectUse::ActOnLiveIncarnation,
         absent: Absent::SkipMember,
     },
     quantity(QuantityDomain::Positive),
@@ -327,8 +274,6 @@ const DAMAGE_SLOTS: &[OperandSlot] = &[
 const COUNTER_SLOTS: &[OperandSlot] = &[
     OperandSlot {
         field: "on",
-        role: SlotRole::Recipient,
-        sort: Sort::Set,
         accepts: &[
             OperandClass::Source,
             OperandClass::Target,
@@ -339,8 +284,6 @@ const COUNTER_SLOTS: &[OperandSlot] = &[
             OperandClass::CostResult,
         ],
         quantity: None,
-        read: ReadTime::StepStart,
-        use_: ObjectUse::ActOnLiveIncarnation,
         absent: Absent::SkipMember,
     },
     quantity(QuantityDomain::Positive),
@@ -352,27 +295,19 @@ const COUNTER_SLOTS: &[OperandSlot] = &[
 const SACRIFICE_SLOTS: &[OperandSlot] = &[
     OperandSlot {
         field: "player",
-        role: SlotRole::Subject,
-        sort: Sort::Player,
         accepts: PLAYER_CLASSES,
         quantity: None,
-        read: ReadTime::StepStart,
-        use_: ObjectUse::ReadCurrentOrLastKnown,
         absent: Absent::SkipVerb,
     },
     quantity(QuantityDomain::Positive),
     OperandSlot {
         field: "filter",
-        role: SlotRole::Recipient,
-        sort: Sort::Set,
         accepts: &[
             OperandClass::Source,
             OperandClass::EventObject,
             OperandClass::Measure,
         ],
         quantity: None,
-        read: ReadTime::StepStart,
-        use_: ObjectUse::ActOnLiveIncarnation,
         absent: Absent::SkipMember,
     },
 ];
@@ -383,8 +318,6 @@ const SACRIFICE_SLOTS: &[OperandSlot] = &[
 const MOVE_SLOTS: &[OperandSlot] = &[
     OperandSlot {
         field: "what",
-        role: SlotRole::Subject,
-        sort: Sort::Set,
         accepts: &[
             OperandClass::Source,
             OperandClass::Target,
@@ -393,18 +326,12 @@ const MOVE_SLOTS: &[OperandSlot] = &[
             OperandClass::Bound,
         ],
         quantity: None,
-        read: ReadTime::StepStart,
-        use_: ObjectUse::ActOnLiveIncarnation,
         absent: Absent::SkipMember,
     },
     OperandSlot {
         field: "controller",
-        role: SlotRole::Recipient,
-        sort: Sort::Player,
         accepts: &[OperandClass::Controller, OperandClass::TargetRelation],
         quantity: None,
-        read: ReadTime::StepStart,
-        use_: ObjectUse::ReadCurrentOrLastKnown,
         absent: Absent::SkipVerb,
     },
 ];
@@ -476,7 +403,6 @@ const DESTROY: VerbSignature = VerbSignature {
 const CHANGE_FACE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ChangeFace,
     slots: &[OperandSlot {
-        sort: Sort::Object,
         accepts: &[OperandClass::Source],
         ..BATTLEFIELD_SUBJECTS
     }],
@@ -486,7 +412,6 @@ const CHANGE_FACE: VerbSignature = VerbSignature {
 const COUNTER: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Counter,
     slots: &[OperandSlot {
-        sort: Sort::StackObject,
         accepts: &[OperandClass::Target, OperandClass::EventStackObject],
         ..BATTLEFIELD_SUBJECTS
     }],
@@ -547,12 +472,8 @@ const SACRIFICE: VerbSignature = VerbSignature {
 const TOKEN_SLOTS: &[OperandSlot] = &[
     OperandSlot {
         field: "controller",
-        role: SlotRole::Recipient,
-        sort: Sort::Player,
         accepts: &[OperandClass::Controller, OperandClass::TargetRelation],
         quantity: None,
-        read: ReadTime::StepStart,
-        use_: ObjectUse::ReadCurrentOrLastKnown,
         absent: Absent::SkipVerb,
     },
     quantity(QuantityDomain::NonNegative),

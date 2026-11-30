@@ -53,3 +53,24 @@ test('manifest lookup binds match identity/version and retains strict network JS
   const fractional = JSON.stringify(fixture()).replace('"starting_player":0', '"starting_player":0.000000000000000000001');
   await assert.rejects(client(async () => new Response(fractional, { headers: { 'content-type': 'application/json' } })).manifest(), /Noncanonical/);
 });
+
+test('manifest rejects retired capability tags and source metadata', () => {
+  for (const tag of [
+    'source_combat_restrictions_v1',
+    'opponent_life_drain_v1',
+    'target_group_removal_v1',
+    'basic_land_search_v1',
+  ]) {
+    const invalid = fixture();
+    invalid.catalog.definitions[0].capabilities.push(tag);
+    assert.throws(() => manifest(invalid), ProtocolError);
+  }
+
+  const provenance = fixture();
+  provenance.catalog.definitions[0].provenance.printed_sha256 = 'e'.repeat(64);
+  assert.throws(() => manifest(provenance), ProtocolError);
+
+  const labels = fixture();
+  labels.catalog.definitions[0].source_labels.spell_modes = [];
+  assert.throws(() => manifest(labels), ProtocolError);
+});

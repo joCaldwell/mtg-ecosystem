@@ -1500,8 +1500,7 @@ fn validate_face(d: &Definition, source: &serde_json::Value) -> Result<(), Strin
                 .chain(d.activated.iter().flat_map(ActivatedAbility::programs))
                 .chain(d.triggered.iter().flat_map(TriggeredAbility::programs))
                 .flat_map(|program| &program.instructions)
-                .any(|instruction| instruction.source_block() as usize >= labels.blocks.len())
-            || !labels.spell_modes.is_empty())
+                .any(|instruction| instruction.source_block() as usize >= labels.blocks.len()))
     {
         return Err("invalid source label provenance".into());
     }
@@ -2248,6 +2247,12 @@ mod tests {
         let mut hidden = valid.clone();
         hidden.capabilities.remove(&Capability::ComposedAbilityV1);
         assert!(hidden.validate().is_err());
+        let mut extra = valid.clone();
+        assert!(extra.capabilities.insert(Capability::SagaV1));
+        assert_eq!(
+            extra.validate().unwrap_err(),
+            "invalid identity, characteristics, or capability closure"
+        );
         let mut forged = bears();
         forged.composed = false;
         assert!(forged.validate().is_err());

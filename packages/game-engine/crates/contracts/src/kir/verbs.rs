@@ -207,8 +207,6 @@ pub enum TokenSpec {
 pub enum ManaSpec {
     /// `amount` mana of one color (CR 106.1).
     Color { color: Color, amount: Amount },
-    /// `amount` mana in any combination of the listed colors.
-    AnyCombination { colors: Vec<Color>, amount: Amount },
 }
 
 /// A bounded selection from a privately inspected library prefix (CR 608.2d,

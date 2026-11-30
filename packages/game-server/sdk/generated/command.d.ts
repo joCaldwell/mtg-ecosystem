@@ -283,9 +283,6 @@ export type Ref =
       role: EventPlayerRole;
     }
   | {
-      ref: "entering_object";
-    }
-  | {
       ref: "step_result";
       role: StepRole;
       step: number;
@@ -297,10 +294,6 @@ export type Ref =
   | {
       id: number;
       ref: "bound_var";
-    }
-  | {
-      id: number;
-      ref: "linked_pool";
     }
   | {
       ref: "announced_x";
@@ -341,7 +334,6 @@ export type EventObjectRole =
       | "dealt_damage"
       | "damaged"
       | "cast_spell"
-      | "tapped_for_mana"
       | "attacked"
       | "blocked"
       | "sacrificed"
