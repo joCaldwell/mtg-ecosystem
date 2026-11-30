@@ -802,7 +802,7 @@ spelling! { ActivationRestrictionTimingTurn: Self::Your => Some("your"), Self::E
 spelling! { AmountAttackedPlayerCountPlayers: Self::Players => Some("players"), Self::Opponents => Some("opponents") }
 spelling! { AmountAttributeExtremumExtremum: Self::Maximum => Some("maximum"), Self::Minimum => Some("minimum") }
 spelling! { AmountCastCountDuring: Self::ThisTurn => Some("this-turn"), Self::ThisGame => Some("this-game") }
-spelling! { AmountDiceResultMeasure: Self::Total => Some("total"), Self::Result => Some("result"), Self::Difference => Some("difference") }
+spelling! { AmountDiceResultMeasure: Self::Chosen => Some("chosen"), Self::Total => Some("total"), Self::Result => Some("result"), Self::Difference => Some("difference"), Self::Other => Some("other") }
 spelling! { AmountDistinctCountCharacteristic: Self::Power => Some("power"), Self::Color => Some("color"), Self::CardType => Some("card-type"), Self::PermanentType => Some("permanent-type"), Self::CreatureType => Some("creature-type"), Self::BasicLandType => Some("basic-land-type"), Self::ManaValue => Some("mana-value"), Self::Name => Some("name"), Self::CounterKind => Some("counter-kind") }
 spelling! { AmountHalfRound: Self::Up => Some("up"), Self::Down => Some("down"), Self::Exact => Some("exact") }
 spelling! { AmountManaSpentQuantity: Self::Total => Some("total"), Self::Snow => Some("snow"), Self::DistinctColors => Some("distinct-colors") }
@@ -1002,6 +1002,7 @@ spelling! { LitOmit: Self::Omit => Some("omit") }
 spelling! { LitOneExistingCounterKind: Self::OneExistingCounterKind => Some("one-existing-counter-kind") }
 spelling! { LitOneOrMore: Self::OneOrMore => Some("one-or-more") }
 spelling! { LitOnePerLegalTarget: Self::OnePerLegalTarget => Some("one-per-legal-target") }
+spelling! { LitOneResult: Self::OneResult => Some("one-result") }
 spelling! { LitOpenEndedEffectsOfThisResolution: Self::OpenEndedEffectsOfThisResolution => Some("open-ended-effects-of-this-resolution") }
 spelling! { LitOpeningHandAction: Self::OpeningHandAction => Some("opening-hand-action") }
 spelling! { LitOpponent: Self::Opponent => Some("opponent") }
@@ -6826,6 +6827,7 @@ impl Visit for EffectRollDice {
         at(path, "count", |path| self.count.visit(path, walk));
         at(path, "adjustments", |path| self.adjustments.visit(path, walk));
         at(path, "ignore", |path| self.ignore.visit(path, walk));
+        if let Some(value) = self.choose.spelling() { at(path, "choose", |path| walk.scalar(path, value)); }
         at(path, "table", |path| self.table.visit(path, walk));
     }
 }

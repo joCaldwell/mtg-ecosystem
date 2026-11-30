@@ -878,6 +878,10 @@ export type Effect = EffectBase &
         /** Ignored dice never produce roll events or usable results (706.6).
          * The roller chooses between tied lowest results when necessary. */
         ignore?: { ignore: "lowest"; count: 1 } | { ignore: "all-but-highest" };
+        /** "Roll two d12 and choose one result": the roller chooses one of
+         * the two results; "that result" and "the other result" later in the
+         * same ability are the chosen and unchosen results (CR 706.2). */
+        choose?: "one-result";
         table?: DiceResultTable }
     /** CR 706.3c: a fresh roll using the enclosing table's original die kind,
      * count and applicable modifiers, followed by that table again. This is
@@ -3721,7 +3725,7 @@ export type Amount =
    * binding. Numeric results exclude planar dice (706.7); no last-number
    * heuristic supplies this contextual reference. "difference" is the
    * difference between the two results of one two-dice roll. */
-  | { amount: "dice-result"; roll: { roll: "contextual" }; measure: "result" | "total" | "difference" }
+  | { amount: "dice-result"; roll: { roll: "contextual" }; measure: "result" | "total" | "difference" | "chosen" | "other" }
   | { amount: "fixed"; value: number }
   /** CR 701.38: the number of votes cast for the named choice of the
    * preceding vote. */

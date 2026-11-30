@@ -83,6 +83,7 @@ impl Effect {
             ], read),
             Self::RollDice(member) => first_unread(&[
                 member.adjustments.is_some().then_some("adjustments"),
+                member.choose.is_some().then_some("choose"),
                 Some("count"),
                 member.decided_by.is_some().then_some("decidedBy"),
                 Some("die"),

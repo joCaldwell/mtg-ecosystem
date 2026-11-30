@@ -49,6 +49,16 @@ function entryCounter(c: Cursor, died?: ObjectRef): EntryCounter | null {
 function counters(c: Cursor, died?: ObjectRef): EntryCounter[] | null {
   return c.attempt(c => {
     if (c.word("with") === null) return null;
+    // "with a number of +1/+1 counters on it equal to that result": one
+    // object's counters, the amount determined as it moves.
+    const numbered = c.attempt((c): EntryCounter[] | null => {
+      if (!c.words("a", "number", "of")) return null;
+      const counter = parseCounterSpec(c);
+      if (!counter || c.word("counters") === null || !c.words("on", "it")) return null;
+      const count = parseEqualTo(c);
+      return count ? [{ count, counter }] : null;
+    });
+    if (numbered) return numbered;
     const first = entryCounter(c, died);
     if (!first) return null;
     const results = [first];
