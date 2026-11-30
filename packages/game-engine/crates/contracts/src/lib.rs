@@ -1824,9 +1824,6 @@ pub struct Definition {
     pub keywords: Vec<KeywordAbility>,
     pub capabilities: BTreeSet<Capability>,
     pub provenance: SourceProvenance,
-    /// True only when `composition` admitted every ability of this definition.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub composed: bool,
 }
 impl Definition {
     pub fn face(&self, face: CardFace) -> Option<&Self> {
@@ -2061,9 +2058,6 @@ impl Definition {
         &self,
         inspect: impl FnOnce(&serde_json::Value) -> T,
     ) -> Result<T, String> {
-        if !self.composed {
-            return Err("definition requires complete composition".into());
-        }
         kir::inspect_executable_source(self, inspect)
     }
 }

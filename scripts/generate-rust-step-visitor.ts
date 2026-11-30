@@ -116,7 +116,6 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["EffectAdditionalLandPlays", ["effect", "May"]],
     ["StaticEffectAdditionalLandPlays", ["static", "May"]],
     ["StaticEffectEntryChoice", ["static", "May"]],
-    ["StaticEffectMustAttack", ["static", "Condition"]],
     ["EffectCreateReplacement", ["effect", "Would"]],
     ["StaticEffectReplacement", ["static", "Would"]],
     ["DurationAsLongAs", ["duration", "Duration"]],

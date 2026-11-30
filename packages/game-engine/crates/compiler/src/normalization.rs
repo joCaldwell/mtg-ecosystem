@@ -106,7 +106,7 @@ fn normalize_self_names(text: &str, name: &str, type_line: &str) -> String {
             .next()
             .filter(|p| *p != name && subtypes.split_whitespace().any(|s| s == *p))
     } else if legendary_character {
-        [name.find(" the "), name.find(" of ")].into_iter().flatten().min().map(|i| &name[..i]).or_else(|| {
+        [name.find(" and the "), name.find(" the "), name.find(" of ")].into_iter().flatten().min().map(|i| &name[..i]).or_else(|| {
             let first = name.split_whitespace().next()?;
             let subject = regex(&format!(r"\b(?:When|Whenever) {} (?:enters|attacks|dies|leaves|blocks|deals|becomes|is|transforms|or|and)\b", regex::escape(first)));
             (name.contains(' ') && first.chars().next().is_some_and(char::is_uppercase) && !subtypes.split_whitespace().any(|s| s == first) && subject.is_match(&text)).then_some(first)

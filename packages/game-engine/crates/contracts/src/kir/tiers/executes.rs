@@ -1447,8 +1447,7 @@ pub(crate) fn validate<T>(
         .as_array()
         .filter(|faces| faces.len() == 2)
         .ok_or("two-part definition requires two printed faces")?;
-    if !back.composed
-        || !back.layout.is_single()
+    if !back.layout.is_single()
         || back.back_face.is_some()
         || back.oracle_id != d.oracle_id
         || back.characteristics.color_identity != d.characteristics.color_identity
@@ -2123,7 +2122,6 @@ mod tests {
     }
     fn with(change: impl FnOnce(&mut Definition)) -> Definition {
         let mut d = bears();
-        d.composed = true;
         change(&mut d);
         d.capabilities = d.requirements();
         d
@@ -2329,7 +2327,7 @@ mod tests {
         valid.validate().unwrap();
         assert!(valid.capabilities.contains(&Capability::ComposedAbilityV1));
 
-        // The marker and its capability are inseparable in both directions.
+        // The marker capability is required and admits nothing beside it.
         let mut hidden = valid.clone();
         hidden.capabilities.remove(&Capability::ComposedAbilityV1);
         assert!(hidden.validate().is_err());
@@ -2339,14 +2337,6 @@ mod tests {
             extra.validate().unwrap_err(),
             "invalid identity, characteristics, or capability closure"
         );
-        let mut forged = bears();
-        forged.composed = false;
-        assert!(forged.validate().is_err());
-        // Without the marker the same ability is not a family shape.
-        let mut unmarked = valid.clone();
-        unmarked.composed = false;
-        unmarked.capabilities = unmarked.requirements();
-        assert!(unmarked.validate().is_err());
 
         // Instruction row: event-bound and announced-X operations stay out.
         {

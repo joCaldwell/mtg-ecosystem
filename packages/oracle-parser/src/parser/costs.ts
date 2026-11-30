@@ -300,6 +300,28 @@ function parseConjunctiveCosts(c: Cursor): Cost[] | null {
   });
 }
 
+/** "sacrifice a creature, discard a card, or pay 4 life": a serial list of
+ * three or more single action costs, one of which is paid (CR 601.2f-h). The
+ * list must be the whole cost, so no shared prefix is reinterpreted. */
+function parseSerialActionChoice(c: Cursor): Cost[] | null {
+  const options: Cost[][] = [];
+  for (;;) {
+    const action = parseActionCost(c);
+    if (!action) return null;
+    options.push([action]);
+    if (!c.punct(",")) break;
+    if (c.word("or") !== null) {
+      const last = parseActionCost(c);
+      if (!last) return null;
+      options.push([last]);
+      break;
+    }
+  }
+  const end = c.peek();
+  if (options.length < 3 || !(end === undefined || (end.kind === "punct" && (end.value === "." || end.value === ":")))) return null;
+  return [{ cost: "choice", options }];
+}
+
 /** The cost list before the colon of an activated ability. */
 export function parseActivationCostList(c: Cursor): Cost[] | null {
   const previous = allowScaledPayments;
@@ -311,6 +333,8 @@ export function parseActivationCostList(c: Cursor): Cost[] | null {
  * paying both. CR 118 and 601.2f-h govern the selected cost's full payment.
  * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
 export function parseCostList(c: Cursor): Cost[] | null {
+  const serial = c.attempt(parseSerialActionChoice);
+  if (serial) return serial;
   return c.attempt((c): Cost[] | null => {
     const first = parseConjunctiveCosts(c);
     if (!first) return null;

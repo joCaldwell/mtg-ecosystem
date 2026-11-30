@@ -794,7 +794,6 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::EntryChoice(_)
             | S::Group(_)
             | S::Modify(_)
-            | S::MustAttack(_)
             | S::PlayPermission(_)
             | S::PlayerRule(_)
             | S::PreventDamage(_)

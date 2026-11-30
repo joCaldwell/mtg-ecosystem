@@ -497,14 +497,24 @@ impl RulesTxn {
         let replace = match condition {
             Test::Controlled { condition } => {
                 let form = ActivationCondition::of(condition).map_err(|e| e.to_string())?;
-                // The controlled-permanent measurement uses the same derived
+                // Each controlled-permanent measurement uses the same derived
                 // predicate as counted mana, with no dependence on the source.
-                let ActivationCondition::Controlled { filter, .. } = &form else {
-                    return Err("unsupported mana replacement condition".into());
-                };
-                let count =
-                    self.mana_count(player, &mtg_contracts::kir::ZoneExpr::Battlefield, filter);
-                form.passes(&[u32::try_from(count).map_err(|_| "mana count exceeds object limit")?])
+                let counts = form
+                    .leaves()
+                    .into_iter()
+                    .map(|leaf| {
+                        let ActivationCondition::Controlled { filter, .. } = leaf else {
+                            return Err("unsupported mana replacement condition".to_string());
+                        };
+                        let count = self.mana_count(
+                            player,
+                            &mtg_contracts::kir::ZoneExpr::Battlefield,
+                            filter,
+                        );
+                        u32::try_from(count).map_err(|_| "mana count exceeds object limit".into())
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                form.passes(&counts)
             }
             Test::LandPlayedThisTurn => {
                 // CR 305.3: only the active player can play a land.

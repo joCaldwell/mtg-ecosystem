@@ -109,12 +109,23 @@ pub(crate) fn mana_replacement(a: &ManaAbility) -> bool {
         return false;
     };
     let condition_supported = match condition {
-        ManaReplacementCondition::Controlled { condition } => matches!(
-            ActivationCondition::of(condition),
-            Ok(ActivationCondition::Controlled { filter, .. }) if filter.0.iter().all(|atom| {
-                matches!(atom, Atom::ControlledBy { .. } | Atom::Type { .. } | Atom::Power { .. })
+        // "if you control a [filter]", alone or joined: "an Urza's Mine and
+        // an Urza's Power-Plant" (CR 205.3i).
+        ManaReplacementCondition::Controlled { condition } => {
+            ActivationCondition::of(condition).is_ok_and(|form| {
+                form.leaves().iter().all(|leaf| {
+                    matches!(leaf, ActivationCondition::Controlled { filter, .. } if filter.0.iter().all(|atom| {
+                        matches!(
+                            atom,
+                            Atom::ControlledBy { .. }
+                                | Atom::Type { .. }
+                                | Atom::Subtype { .. }
+                                | Atom::Power { .. }
+                        )
+                    }))
+                })
             })
-        ),
+        }
         ManaReplacementCondition::LandPlayedThisTurn => true,
     };
     let colors = |p: &ManaProduction| match p {

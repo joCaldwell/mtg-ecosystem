@@ -172,10 +172,10 @@ describe("combat parser integration and rejection boundaries", () => {
     }] }] }]);
   });
 
-  it("keeps existing simple static nodes unchanged and parses new detailed statics", () => {
-    const legacy = parseOracleText("This creature attacks each combat if able.");
-    assert.equal(legacy.ok, true);
-    assert.deepEqual(legacy.abilities, [{ kind: "static", abilityWord: undefined, effect: { static: "must-attack", what: thisCreature } }]);
+  it("reads a simple attack requirement as the combat rule and parses new detailed statics", () => {
+    const simple = parseOracleText("This creature attacks each combat if able.");
+    assert.equal(simple.ok, true);
+    assert.deepEqual(simple.abilities, [{ kind: "static", abilityWord: undefined, effect: expected({ rule: "attack-requirement", frequency: "each-combat" }) }]);
     const result = parseOracleText("This creature can't be blocked by more than one creature.");
     assert.equal(result.ok, true, JSON.stringify(result.lines));
     assert.deepEqual(result.abilities, [{ kind: "static", abilityWord: undefined, effect: expected({ rule: "blocker-count", mode: "exclude", comparison: { op: "gt", value: fixed(1) } }) }]);
