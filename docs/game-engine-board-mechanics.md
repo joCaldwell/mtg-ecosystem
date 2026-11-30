@@ -5,7 +5,9 @@ battlefield entry; keywords, attachments and temporary effects; and triggers,
 choices, modes and resolution-time counts. [Core mechanics](game-engine-mechanics.md)
 owns the rules baseline, [runtime invariants](game-engine-mechanics.md#runtime-invariants),
 casting, costs, mana, targets, [tiers](game-engine-mechanics.md#derived-capability-tiers)
-and admission. Every shape outside these contracts rejects with a named detail.
+and admission. Every shape outside these contracts rejects with a named detail;
+as in core mechanics, the listed subsets are current support status, extended
+only through general primitives.
 
 ## Combat, damage and life
 
@@ -289,7 +291,7 @@ order (CR 613.8).
 [Battlefield layers](../packages/game-engine/crates/core/src/engine/ability_layers.rs)
 own static applicability and the interaction with resolved changes
 (CR 611.3, 613.6–8). Granted triggers require the observer work in
-[Stage 4](game-engine-rework.md#carried-forward-from-the-first-audits).
+[S4 continuous effects](game-engine-rework.md#open-engineering-debt).
 
 Vehicles retain printed power and toughness off the battlefield (CR 208.3) and
 have them on the battlefield while creatures (CR 301.7). Crew adds artifact and
@@ -372,7 +374,7 @@ sum of the life opponents actually lost (CR 702.101). Storm stores the
 number of earlier casts when its source is cast and copies the spell even
 if the original leaves the stack. Each copy keeps its original target or
 chooses a new legal one. Copies do not count as casts (CR 702.40, 707.10).
-The audited form covers targetless spells and one player or any-target
+Support currently covers targetless spells and one player or any-target
 slot, with no alternate or modal program. Undying and persist reject.
 
 Static guards can read the active player, public battlefield or graveyard
@@ -622,7 +624,7 @@ exclusions reject. A bound entrant or attacker can take fixed counters or deal
 directed damage, using its power when the effect resolves or from its last
 battlefield appearance (CR 400.7, 608.2h). A source-relative combat-damage
 trigger can put fixed +1/+1 counters on the incarnation that dealt the damage
-(CR 400.7). Cascade has no executable R5 form.
+(CR 400.7). Cascade has no executable form.
 
 `kir::Intervening::of` admits cast provenance, empty hand, source tapped
 status, own commander control, a creature power threshold, signed total power of
@@ -660,9 +662,11 @@ life, counter or movement trigger.
 ### Delayed and reflexive triggers
 
 The final instruction can create one trigger with the invocation's source and
-controller (CR 603.7, 603.12).
+controller (CR 603.7, 603.12). The pairs below are what lowers today; S3 and S4
+in the [foundation plan](game-engine-rework.md#foundation-systems) replace this
+table with any checked body over any matched event and duration.
 
-| Actual occurrence | Admitted body |
+| Actual occurrence | Currently admitted body |
 | --- | --- |
 | Next end step begins | Draw or create fixed tokens. |
 | Next turn's upkeep begins | Controller draws fixed cards. |
@@ -677,12 +681,12 @@ The block account certifies these reflexive bodies separately from their
 parent. A linked return under CR 610.3 requires the duration's expiry and the
 exact exiled incarnation to authorize the immediate move.
 
-Fixed amass (CR 701.47a) uses a conditional 0/0 token recipe, then a public
-choice of an Army creature the resolving player controls. The choice binds
-the same creature for the counter placement and the following subtype
-addition, even if a replacement prevents the counters. State-based
-actions wait until resolution completes. Amount bindings and references to
-the resulting Army require their own proof.
+Amass with a fixed N (CR 701.47a) currently lowers to a conditional 0/0 token
+recipe, then a public choice of an Army creature the resolving player controls.
+The choice binds the same creature for the counter placement and the following
+subtype addition, even if a replacement prevents the counters. State-based
+actions wait until resolution completes. Variable amounts and references to the
+resulting Army reject today.
 
 A permanent spell's paid alternative cost may register a delayed body that
 captures the exact battlefield incarnation created on resolution. Dash uses
@@ -701,9 +705,11 @@ trigger header followed by ", if" must carry that clause as its intervening
 condition (CR 603.4).
 
 Composition lowers the core steps through the verb lowerers and nests each
-wrapped step range under one kernel control node:
+wrapped step range under one kernel control node. The rows and lists below are
+current status; S2 resolution flow generalizes them to any checked step, payer,
+chooser and cost:
 
-| Printed | Kernel IR |
+| Printed (currently supported) | Kernel IR |
 | --- | --- |
 | "you may [step]", "you may [steps]" | `Optional` (CR 608.2d) |
 | "[step] unless [player] pays fixed mana or life, or discards an artifact card" | `UnlessPays` (CR 118.12a) |
@@ -716,8 +722,8 @@ to search their own library (CR 800.4a). A payer is the controller or the
 trigger's event player; object payments are controller-only. An optional
 sacrifice of one creature followed by a dependent clause shares the payment
 continuation: the controller selects an eligible object or declines. A private
-discard always offers decline, even with no eligible card (CR 400.2). An
-optional body is a draw, life change, mill, search, shuffle, scry or surveil, a
+discard always offers decline, even with no eligible card (CR 400.2). Optional
+bodies supported today are a draw, life change, mill, search, shuffle, scry or surveil, a
 tap, untap, move or counter verb on a target or the source, or a +1/+1 counter
 verb on a matching battlefield creature set; a direct controller choice can
 also create a fixed number of tokens under that player’s control (CR 111.2).

@@ -23,8 +23,9 @@ wall-clock reporting; library callers can supply their own journal sink to
 
 ## Supported behavior and remaining work
 
-The [rework plan](game-engine-rework.md) orders the remaining engine and
-parser work: stages, investment gates and the 150-of-157 training target.
+The [foundation plan](game-engine-rework.md) owns the goal (any Commander deck
+within a couple of hours of card-specific work), the eight foundation systems and
+how progress is measured.
 
 Composition lowers each supported card to `Instruction::Kernel`
 programs or reports an unsupported record; [mechanics](game-engine-mechanics.md)
@@ -43,4 +44,5 @@ Offline deck staging and play use the registered R7 headless pod path.
 Read active snapshot/public/query formats from source. Exact build/catalog
 identity fences recovery and private artifacts; historical formats are not
 compatibility promises. Historical counts, acceptance and timings bind their own
-source revisions in [evidence](game-engine-evidence.md) and never transfer to HEAD.
+source revisions ([historical evidence](game-engine-storage.md#historical-evidence))
+and never transfer to HEAD.

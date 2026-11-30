@@ -41,10 +41,16 @@ Cast triggers and battlefield observers share the stack-plus-pending ceiling; no
 family/profile flag bypasses `check_stack_capacity`. Each cast visits each observer
 and its casting source once without deduplication, so fanout is at most
 `400 * max(validated definition.triggered.len())` with checked arithmetic.
-Copied/granted token abilities must extend this proof before admission. Before
+This static admission proof (`Catalog::cast_trigger_fanout_bound`, checked by
+dynamic admission's `capacity_supported` and the profile validation tests) is
+**transitional**: the direction is to keep the runtime atomic ceilings below and
+drop the static fan-out proof
+([open debt](game-engine-rework.md#open-engineering-debt)). Until that follow-up
+lands, the proof covers only physical sources, so copied or granted token
+abilities still need it extended before admission. Before
 publishing a batch, the engine preflights its entire emission against retained
 stack/pending count, TriggerId arithmetic and StackId headroom; overflow rolls back
-payment, events, IDs and all siblings atomically. Cascade has no executable R5 form
+payment, events, IDs and all siblings atomically. Cascade has no executable form
 ([board mechanics](game-engine-board-mechanics.md)); a future lowering must bound
 its progress, exile and permutation lists by the 100-card library and charge
 retained capacity.
@@ -61,7 +67,7 @@ loss, draw or silent truncation.
 Whole-state forking per step is a known performance limitation: mutable staging,
 exact quantities, export strings, queries and snapshot proof can cost more than
 retained charges, so performance claims need fresh measurement
-([evidence](game-engine-evidence.md#search-hosting-and-performance)).
+([historical evidence](game-engine-storage.md#historical-evidence)).
 
 ## Retained history accounting
 

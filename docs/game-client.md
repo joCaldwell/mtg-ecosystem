@@ -202,7 +202,7 @@ Earlier proofs keep their identities, failures and raw evidence:
 
 | Proof | Exact root |
 | --- | --- |
-| Observation 21 native producer `2305e2f8` | [Engine evidence](game-engine-evidence.md#combined-client-native-producer-observation-21) |
+| Observation 21 native producer `2305e2f8` | [Historical evidence](game-engine-storage.md#historical-evidence) |
 | Native21 hosted qualification | [Retained record](../packages/game/fixtures/native21-hosted-qualification.json) |
 | Metadata-delivery SDK bridge (SDK 69 extends 66; observation 21 builds and schema unchanged) | `~/.local/share/mtg-ecosystem/engine-evidence/product-presentation-sdk-20261115/` |
 | Application boundary extraction `de785a97` (relocation bridge and Native21 bootstrap/proxy/retry/lease witness) | `~/.local/share/mtg-ecosystem/engine-evidence/game-application-boundary-20261116/` |

@@ -127,4 +127,4 @@ minimums are reported distinctly. Measurement runs through `engine:decks`.
 Profile capability admission and exact [build/catalog identity](game-engine-catalogs.md#ir-and-build-identity)
 fence search; new engine/compiler support does not admit it. No performance,
 playing-strength, arbitrary-root or resource-fit claim follows from this contract
-or historical [evidence](game-engine-evidence.md#search-hosting-and-performance).
+or [historical evidence](game-engine-storage.md#historical-evidence).

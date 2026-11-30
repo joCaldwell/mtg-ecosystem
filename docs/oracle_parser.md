@@ -161,7 +161,10 @@ and publishes the candidate exclusively after the header and original source
 and evidence snapshots are visible. A parser or printed generator identity
 change during generation prevents publication.
 
-D0 streams the candidate and the pinned R6 baseline. It checks the baseline
+D0 and per-cut registration are transitional: the
+[direction](game-engine-rework.md#archive-cuts-and-certification) is one pinned
+source parsed by the current parser with regression tests on what changed. Until
+that follow-up lands, cuts still pass D0. D0 streams the candidate and the pinned R6 baseline. It checks the baseline
 header hash, file hash and length, then requires exact row bytes after removing
 the four retired binder fields from each R6 row. Exclusions retain their full
 bytes. D0 independently checks source and AST hash preimages, the source record

@@ -11,7 +11,7 @@ cannot be inferred) and read its manual before editing code.
 | deck-builder | Existing authentication/account backend, Actor/SQLite deck services, API, CLI and MCP | [manual](packages/deck-builder/AGENTS.md) |
 | game-ui | Shared permitted table/card/inspection display with scoped styles and host React | [manual](packages/game-ui/AGENTS.md) |
 | game | Game browser, launch/recovery coordination, native supervision and shared contracts | [manual](packages/game/AGENTS.md) |
-| oracle-parser | Supported TypeScript AST/archive subset; broader parsing paused | [manual](packages/oracle-parser/AGENTS.md) |
+| oracle-parser | TypeScript printed grammar, AST and archive; general grammar work prioritized by concept generality | [manual](packages/oracle-parser/AGENTS.md) |
 | card-data | Generated compiled Card IR; no hand edits | [data contracts](docs/oracle_parser.md#data-contracts) |
 | game-engine | Rust compiler, deterministic rules, finite Commander simulation/search | [manual](packages/game-engine/AGENTS.md) |
 | game-server | Finite local Rust host and generated TypeScript SDK | [manual](packages/game-server/AGENTS.md), [SDK manual](packages/game-server/sdk/AGENTS.md) |
@@ -20,7 +20,12 @@ cannot be inferred) and read its manual before editing code.
 
 - TypeScript owns ingestion/parser, applications and SDK; Rust owns semantic
   compilation, deterministic rules, native simulation/search and hosting. This
-  decision is complete ([architecture](README.md#system-architecture)).
+  was decided on 2026-11-27 and is not being reopened now
+  ([architecture](README.md#system-architecture)).
+- Engine and parser work builds a general foundation: any Commander deck should
+  need at most a couple of hours of card-specific work
+  ([foundation plan](docs/game-engine-rework.md)). There is no card- or
+  deck-count target.
 - Use exact card data for names, Oracle text and legality, never model memory.
   Engine work uses frozen local source fixtures and pinned rules. Verify external
   formats/rules against their source documentation and cite it in code.
@@ -41,13 +46,16 @@ cannot be inferred) and read its manual before editing code.
 - Follow the [agent workflow](docs/game-engine-development.md#enter-a-task). Configure
   `git config --local commit.gpgsign false` for autonomous engine checkpoints;
   commit and push coherent checkpoints. Never force-push shared branches or merge incidentally.
-- Preserve unrelated changes, source/evidence/worktrees and meaningful failures.
-  Downloaded/generated outputs (`generated/`, `.scryfall-cache/`, `target/`,
-  `dist/`, backend `data/`/`.dev/`) stay ignored. Ignored is not disposable: read
-  the [storage policy](docs/game-engine-storage.md) before cleanup.
+- Preserve unrelated changes and meaningful failures. Downloaded/generated
+  outputs (`generated/`, `.scryfall-cache/`, `target/`, `dist/`, backend
+  `data/`/`.dev/`) stay ignored. After a PR merges, only frozen card data, the
+  pinned archives still in use and the toolchains are protected; other
+  `generated/` receipts and finished worktrees are disposable once no running
+  process or open PR uses them ([storage policy](docs/game-engine-storage.md)).
+  Backend `data/` holds user data and is never cleanup material.
 
 [README](README.md) is the documentation map. Engine/server work starts at the
-[current map](docs/game-engine-current.md) and [rework plan](docs/game-engine-rework.md), then [development](docs/game-engine-development.md)
+[current map](docs/game-engine-current.md) and [foundation plan](docs/game-engine-rework.md), then [development](docs/game-engine-development.md)
 (`check:engine`, `check:engine:gate`, `check:engine:tooling`), then
 [mechanics](docs/game-engine-mechanics.md) ([board](docs/game-engine-board-mechanics.md)) and [Kernel IR](docs/game-engine-catalogs.md#kernel-ir).
 
@@ -58,9 +66,9 @@ Package manuals state local constraints and link that owner; examples explain us
 without duplicating types, inventories or current status. Update the owner in
 place; never create per-task plans, progress logs or audit reports. Completed
 plans, task audits and chronological release logs belong in Git history. Evidence
-guides retain exact source/acceptance boundaries and proof locations, not a
-transcript of every check; raw receipts belong in ignored or external evidence
-storage, with locations and omissions in the handoff. Preserve referenced raw evidence.
+guides retain exact source/acceptance boundaries, not a transcript of every
+check; raw receipts belong in ignored storage, with locations and omissions in
+the handoff, and become disposable once the PR merges.
 
 `npm run check:docs` (or `python3 scripts/check-docs.py`, no Node required) checks
 all maintained `.md`, `.markdown` and `.mdx` files, including package manuals and

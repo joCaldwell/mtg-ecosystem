@@ -5,10 +5,14 @@ AST, printed evidence, archive and ingestion contracts. This package owns the Ty
 syntax AST and printed evidence. Root scripts own ingestion/archive
 tooling. Rust owns semantic analysis, lowering and executable IR
 ([system ownership](../../README.md#system-architecture),
-[current engine scope](../../docs/game-engine-current.md)). Broad grammar
-expansion is paused; Stage 4 deck-ranked batches pair each production with its
-Rust consumer or located rejection and write their own cut
-([grammar cuts](../../docs/oracle_parser.md#ast-archive)).
+[current engine scope](../../docs/game-engine-current.md)). Grammar and AST
+work is general, prioritized by concept generality in the
+[foundation plan](../../docs/game-engine-rework.md#foundation-systems), and
+folds wording-specific AST variants into general shapes. Parse-only or
+AST-generality work is welcome when each new shape reaches a typed Rust
+lowering or a located Rust rejection. Cuts follow the
+[archive contract](../../docs/oracle_parser.md#ast-archive) until the
+[cut follow-up](../../docs/game-engine-rework.md#archive-cuts-and-certification) lands.
 
 ## Constraints
 
