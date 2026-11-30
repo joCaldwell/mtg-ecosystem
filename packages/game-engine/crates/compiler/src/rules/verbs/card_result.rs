@@ -303,9 +303,9 @@ pub(super) fn linked_count(
     }))
 }
 
-/// CR 608.2c: "Discard up to two cards, then draw that many cards": "that
-/// many" counts the objects the immediately preceding instruction
-/// discarded, sacrificed or exiled. The account proved that printed
+/// CR 608.2c: "Discard all the cards in your hand, then draw that many
+/// cards": "that many" counts the cards the immediately preceding
+/// instruction discarded. The account proved that printed
 /// producer; the program's last instruction must be its one lowering.
 pub(super) fn counted(cx: &mut StepCx<'_>) -> Result<Amount, Failure> {
     let last = cx

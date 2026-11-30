@@ -27,6 +27,9 @@ const HEARTWARMING_REDEMPTION: &str = r7!("011af4c1-e8ed-44bf-b7b5-dfdc18524cd0"
 const VICTIMIZE: &str = r7!("240e85d3-e495-4877-8609-4b4056c402f7");
 const DARK_DEAL: &str = r7!("c527eb80-ccac-40b8-8377-c31121613128");
 const DARETTI: &str = r7!("ea9f4de3-fc35-435a-8dff-a5657d14a9bd");
+const REVEILLARK: &str = r7!("1be13ede-98f8-497e-800c-03e5802932b3");
+const CREMATE: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/c6a2e410-b182-48d1-aeb2-bc8de27e9cd2.json");
 
 const P0: PlayerId = PlayerId(0);
 const START: i64 = 20;
@@ -44,13 +47,19 @@ fn runs() -> impl Iterator<Item = (TraceMode, u64)> {
 }
 
 fn board(card: &str) -> Board {
+    boards(&[card])
+}
+
+fn boards(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    let result = mtg_witness::compile_pinned(card);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("counted-result witness failed to lower: {result:?}");
-    };
-    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-    catalog.definitions.push(*definition);
+    for card in cards {
+        let result = mtg_witness::compile_pinned(card);
+        let mtg_compiler::CompileResult::Lowered { definition } = result else {
+            panic!("counted-result witness failed to lower: {result:?}");
+        };
+        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
+        catalog.definitions.push(*definition);
+    }
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
@@ -251,6 +260,75 @@ fn victimize_returns_its_targets_only_if_a_creature_was_sacrificed() {
             if fodder {
                 assert_eq!(zone(&g, 7), Zone::Graveyard { owner: P0 });
             }
+        }
+    }
+}
+
+/// Reveillark: "When this creature leaves the battlefield, return up to two
+/// target creature cards with power 2 or less from your graveyard to the
+/// battlefield." Up to two targets may be one (CR 115.1, 601.2c): only the
+/// chosen card enters. With two chosen, a target that left the graveyard
+/// before resolution is illegal (CR 608.2b) and the other still enters, in
+/// the one simultaneous move.
+#[test]
+fn reveillark_returns_only_its_chosen_legal_targets() {
+    for (mode, quantum) in runs() {
+        for exiled in [false, true] {
+            let mut board = boards(&[REVEILLARK, CREMATE])
+                .permanent_or_hand("Reveillark", 0, 0, false)
+                .permanent_or_hand("Murder", 0, 0, true);
+            for _ in 0..3 {
+                board = board.permanent_or_hand("Swamp", 0, 0, false);
+            }
+            let prepared = board
+                .permanent_or_hand("Cremate", 0, 0, true)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
+                .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
+                .libraries("Island", 3)
+                .prepare();
+            let mut g = Game::with_trace(prepared, mode);
+            Driver::cast(&mut g, CardId(1));
+            let picked = Driver::object(&g, 0);
+            Driver::pick_object(&mut g, picked);
+            Driver::pay(&mut g, &[2, 3, 4]);
+            let d = (0..8)
+                .map(|_| {
+                    let d = Driver::request(&mut g, quantum);
+                    if d.reason == Reason::Priority {
+                        g.respond(d.player, d.id, mtg_witness::temporary::pass(&d))
+                            .unwrap();
+                    }
+                    d
+                })
+                .find(|d| d.reason != Reason::Priority)
+                .expect("no Reveillark targets");
+            assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+            let chosen: &[u32] = if exiled { &[7, 8] } else { &[7] };
+            assert_recoverable((&g).into());
+            let answer = d.pick_objects(
+                chosen
+                    .iter()
+                    .map(|&card| Driver::object(&g, card))
+                    .collect(),
+            );
+            g.respond(d.player, d.id, answer).unwrap();
+            if exiled {
+                Driver::cast(&mut g, CardId(5));
+                let picked = Driver::object(&g, 8);
+                Driver::pick_object(&mut g, picked);
+                Driver::pay(&mut g, &[6]);
+            }
+            resolve(&mut g, quantum, &[]);
+            assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
+            let bear = g.current(Driver::object(&g, 7)).unwrap();
+            assert_eq!((bear.zone, bear.tapped), (Zone::Battlefield, false));
+            let other = if exiled {
+                Zone::Exile
+            } else {
+                Zone::Graveyard { owner: P0 }
+            };
+            assert_eq!(zone(&g, 8), other);
         }
     }
 }

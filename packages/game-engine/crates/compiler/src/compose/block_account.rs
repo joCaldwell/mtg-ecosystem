@@ -1350,8 +1350,9 @@ struct Walker<'a> {
     out: Vec<RefEntry>,
 }
 
-/// CR 700.2: whether an instruction at `at` ran before `path`'s reference
-/// could: another mode of the same modal choice never did.
+/// CR 700.2: whether the objects of an instruction at `at` can be what
+/// `path`'s reference names: an instruction in another mode of the same
+/// modal choice cannot, even when that mode ran first.
 fn in_scope(at: &str, path: &str) -> bool {
     let (mode, _) = mode_split(at);
     let Some(options) = mode.rfind("/options/") else {
