@@ -107,7 +107,7 @@
 //! **Use.** Composition takes this account for every card; a declined card
 //! rejects with no fallback.
 use super::*;
-use crate::resolution::AbilityPaths;
+use crate::resolution::{AbilityPaths, mode_split};
 use crate::resolution::{
     BlockResolutionSpans, ControllerRole, LitBullet, LitSelection, PlayerRelation, RefEntry,
     RefEntryDerived, RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRef,
@@ -1198,21 +1198,6 @@ fn letters(key: &str) -> bool {
     !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphabetic())
 }
 
-/// CR 700.2: the mode a path lies in, and the path within it.
-fn mode_split(path: &str) -> (&str, &str) {
-    let (mut end, mut from) = (0, 0);
-    while let Some(at) = path[from..].find("/options/") {
-        let start = from + at + "/options/".len();
-        match index(&path[start..]) {
-            Some((_, rest)) => {
-                end = path.len() - rest.len();
-                from = end;
-            }
-            None => from = start,
-        }
-    }
-    path.split_at(end)
-}
 #[derive(Clone, Copy, PartialEq)]
 enum You {
     Role(ControllerRole),
@@ -1295,14 +1280,13 @@ struct Walker<'a> {
     delayed_events: Vec<String>,
     /// The trigger names the creature blocking the source.
     blocked_by: bool,
-    moved_before: bool,
-    /// The last instruction that moved an object it named.
-    last_move: Option<String>,
+    /// The instructions that moved an object they named, in order.
+    moves: Vec<String>,
     /// The objects instructions moved into a library, and those
     /// instructions (CR 400.2, 608.2h).
     hidden: Vec<(ResolvedRef, String)>,
-    /// An instruction introduced an object no reference names.
-    introduced: bool,
+    /// The instructions that introduced an object no reference names.
+    introduced: Vec<String>,
     /// A cost moved the source.
     source_moved: bool,
     mentioned: bool,
@@ -1330,7 +1314,9 @@ struct Walker<'a> {
 
 /// CR 608.2c-d: "If you do"/"If you don't" refers to the one optional
 /// instruction of the preceding sentence: a bare sentence of instructions,
-/// exactly one of them optional and none decided by another player.
+/// exactly one of them optional and none decided by another player. "If
+/// you do" after a bare mandatory sacrifice ("Sacrifice a creature. If you
+/// do, ...") refers to whether that sacrifice was performed.
 fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
     paths.nodes().all(|(path, node)| {
         let ast::AbilityNode::Sentence(sentence) = node else {
@@ -1366,11 +1352,17 @@ fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         else {
             return false;
         };
-        steps
-            .iter()
-            .filter(|step| step.modifiers().optional)
-            .count()
-            == 1
+        let performed = matches!(
+            (sentence.condition.as_deref(), steps.as_slice()),
+            (Some(ast::Condition::YouDo(_)), [ast::Effect::Sacrifice(sacrifice)])
+                if sacrifice.optional.is_none()
+        );
+        (performed
+            || steps
+                .iter()
+                .filter(|step| step.modifiers().optional)
+                .count()
+                == 1)
             && steps
                 .iter()
                 .all(|step| step.modifiers().decided_by.is_none())
@@ -1541,10 +1533,9 @@ fn refs(
         delayed_events: vec![],
         sacrificed: vec![],
         blocked_by: matches!(trigger, Some(ast::Trigger::BecomesBlocked(t)) if t.by.is_some()),
-        moved_before: false,
-        last_move: None,
+        moves: vec![],
         hidden: vec![],
-        introduced: false,
+        introduced: vec![],
         source_moved: false,
         mentioned: false,
         source_event: false,
@@ -2093,18 +2084,20 @@ impl<'a> Walker<'a> {
         // is the quantity the triggering event measured; after another
         // instruction it may count that instruction's result ("discards
         // their hand, then draws that many cards").
+        // After a discard, sacrifice or exile it counts that instruction's
+        // objects instead; a measured trigger's later "that much" could name
+        // either quantity and stays rejected.
         if matches!(amount, Some(ast::Amount::ThatMuch(_))) {
-            if self.kind != "triggered"
-                || self.grouped
-                || !self.trigger.is_some_and(measured)
-                || !step_of(path).is_some_and(first_instruction)
-            {
+            let measures = self.kind == "triggered" && self.trigger.is_some_and(measured);
+            let first = step_of(path).is_some_and(first_instruction);
+            let quantity = if measures && first && !self.grouped {
+                step_result("/trigger", StepResultRole::Quantity)
+            } else if !measures && let Some(producer) = self.paths.counted_producer(path) {
+                step_result(producer, StepResultRole::Quantity)
+            } else {
                 return Err(no("amount:that-much"));
-            }
-            self.refer(
-                path.to_owned(),
-                step_result("/trigger", StepResultRole::Quantity),
-            );
+            };
+            self.refer(path.to_owned(), quantity);
         }
         let amount_x = matches!(amount, Some(ast::Amount::X(_)))
             || tree.nodes(&format!("{path}/amount")).any(|node| {
@@ -2350,6 +2343,34 @@ impl<'a> Walker<'a> {
                         path.to_owned(),
                         step_result(step, StepResultRole::Selection),
                     );
+                }
+                // CR 115.1d, 608.2c: "Choose two target creature cards ...
+                // return the chosen cards": the one target group the block
+                // declared, which the target proof ties to its occurrence.
+                Reference::Object(ObjectRef::ChoiceResult(choice))
+                    if choice.which == ast::ObjectFilterChosenColorWhich::Chosen =>
+                {
+                    let declared: Vec<i64> = self
+                        .named
+                        .iter()
+                        .filter_map(|(named, at)| match named {
+                            Named::Target(slot)
+                                if step_of(at).is_some_and(|step| {
+                                    matches!(
+                                        self.paths.effect(step),
+                                        Some(ast::Effect::DeclareTarget(_))
+                                    ) && after(step, path)
+                                }) =>
+                            {
+                                Some(*slot)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    let [slot] = declared.as_slice() else {
+                        return Err(no("ref:choice-result"));
+                    };
+                    self.refer(path.to_owned(), target_ref(*slot));
                 }
                 // "They gain haste": a recipient pronoun is "them".
                 Reference::Recipient => {
@@ -2686,10 +2707,11 @@ impl<'a> Walker<'a> {
                 path.to_owned(),
             ));
         } else if let Some(effect) = effect {
-            self.introduced |= evidence::introduces(effect);
+            if evidence::introduces(effect) {
+                self.introduced.push(path.to_owned());
+            }
             if evidence::blocks_prior_object(effect) {
-                self.moved_before = true;
-                self.last_move = Some(path.to_owned());
+                self.moves.push(path.to_owned());
             }
             // CR 400.2, 608.2h: an object an instruction moved into a
             // library is known afterwards only by its last known
@@ -3075,15 +3097,29 @@ impl<'a> Walker<'a> {
         // after the last move ("sacrifice a land. If you do, search ... put
         // them onto the battlefield", "shuffles it ..., then reveals the top
         // card") is not an object that move could have named.
+        // CR 700.2: another mode of the same choice never ran before this
+        // one.
+        let reaches = |at: &&String| {
+            let (mode, _) = mode_split(at);
+            let Some(at) = mode.rfind("/options/") else {
+                return true;
+            };
+            let within = |prefix: &str| {
+                path.strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            };
+            within(mode) || !within(&mode[..at + "/options".len()])
+        };
+        let last_move = self.moves.iter().rfind(reaches);
         let selected_after_move = matches!(entry, ResolvedRef::StepResult(result)
         if matches!(result.role, StepResultRole::Selection | StepResultRole::Objects)
-            && self.last_move.as_deref().is_some_and(|moved| {
-                after(moved, &result.step) && step_of(&result.step) != Some(moved)
+            && last_move.is_some_and(|moved| {
+                after(moved, &result.step) && step_of(&result.step) != Some(moved.as_str())
             }));
-        if self.moved_before && !selected_after_move {
+        if last_move.is_some() && !selected_after_move {
             return Err(no("pronoun:after-move"));
         }
-        if self.introduced {
+        if self.introduced.iter().any(|at| reaches(&at)) {
             return Err(no("pronoun:after-new-object"));
         }
         // CR 400.7, 608.2h: a source a cost moved is known only by its last

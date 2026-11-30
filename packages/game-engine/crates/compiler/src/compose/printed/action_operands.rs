@@ -284,13 +284,18 @@ fn printed_quantity(action: &Action<'_>, tail: &[&str]) -> (Quantity<'static>, u
     let verb = action.verb;
     if matches!(verb, ActionVerb::Discard) {
         let controller = matches!(action.who, ast::PlayerRef::You(_));
+        // "Discard your hand" or "discard all the cards in your hand".
+        let (lead, tail) = match tail {
+            ["all", "the", "cards", "in", rest @ ..] => (4, rest),
+            _ => (0, tail),
+        };
         let hand = if controller {
             matches!(tail, ["your", "hand", ..])
         } else {
             matches!(tail, ["their", "hand" | "hands", ..])
         };
         if hand {
-            return (Quantity::Hand, 2);
+            return (Quantity::Hand, lead + 2);
         }
     }
     if let [count, noun, ..] = tail {

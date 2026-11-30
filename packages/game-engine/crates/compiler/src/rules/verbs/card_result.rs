@@ -123,6 +123,8 @@ pub(crate) enum ResultFamily {
     Draw,
     Discard,
     Mill,
+    /// CR 701.21a: the permanents a player sacrificed.
+    Sacrifice,
     /// CR 406.2: a move to exile.
     Exile,
     /// CR 400.3: a move to a hand or onto the battlefield.
@@ -133,7 +135,9 @@ impl ResultFamily {
     fn produces(self, verb: &Verb) -> bool {
         match (self, verb) {
             (Self::Draw, Verb::Draw { .. }) => true,
-            (Self::Discard, Verb::Discard { .. }) | (Self::Mill, Verb::Mill { .. }) => true,
+            (Self::Discard, Verb::Discard { .. })
+            | (Self::Mill, Verb::Mill { .. })
+            | (Self::Sacrifice, Verb::Sacrifice { .. }) => true,
             (
                 Self::Exile,
                 Verb::Move {
@@ -291,6 +295,35 @@ pub(super) fn linked_count(
             destination: None,
         },
     }))
+}
+
+/// CR 608.2c: "Discard up to two cards, then draw that many cards": "that
+/// many" counts the objects the immediately preceding instruction
+/// discarded, sacrificed or exiled. The account proved that printed
+/// producer; the program's last instruction must be its one lowering.
+pub(super) fn counted(cx: &mut StepCx<'_>) -> Result<Amount, Failure> {
+    let last = cx
+        .program
+        .instructions
+        .last()
+        .and_then(|Instruction::Kernel { node, .. }| node.verb());
+    let family = [
+        ResultFamily::Discard,
+        ResultFamily::Sacrifice,
+        ResultFamily::Exile,
+    ]
+    .into_iter()
+    .find(|family| last.is_some_and(|verb| family.produces(verb)))
+    .ok_or_else(|| operand("result", "unbound_counted_result"))?;
+    if link(cx, family)? + 1 != cx.program.instructions.len() {
+        return Err(operand("result", "unbound_counted_result"));
+    }
+    Ok(Amount::Var {
+        of: Ref::StepResult {
+            step: 0,
+            role: kir::StepRole::Amount,
+        },
+    })
 }
 
 fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<usize, Failure> {

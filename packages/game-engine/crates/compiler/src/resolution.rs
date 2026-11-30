@@ -25,7 +25,7 @@ mod vocabulary;
 pub(super) use source_exclusions::other_polarity;
 pub(super) use span_fields::SpanFields;
 pub(super) use step_inventory::entries as step_entries;
-pub(super) use target_evidence::Paths as AbilityPaths;
+pub(super) use target_evidence::{Paths as AbilityPaths, mode_split};
 pub(crate) use vocabulary::{
     BlockResolution, CardResolution, ControllerRole, FaceResolution, LitOracleResolution, RefEntry,
     ResolvedRef, SpanSegment, StepEntry,
@@ -187,7 +187,8 @@ impl Resolution {
                 .iter()
                 .any(|entry| {
                     matches!(entry, RefEntry::Ref(r) if matches!(&*r.r#ref,
-                        ResolvedRef::StepResult(s) if s.role == vocabulary::StepResultRole::Objects))
+                        ResolvedRef::StepResult(s) if s.role == vocabulary::StepResultRole::Objects
+                            || (s.role == vocabulary::StepResultRole::Quantity && s.step != "/trigger")))
                 })
                 .then(|| target_evidence::Paths::new(ability));
             for entry in &block.refs {
@@ -1227,6 +1228,11 @@ fn class_of(reference: &ResolvedRef, site: SiteKind<'_>) -> Option<kir::OperandC
         {
             Some(Class::EventAmount)
         }
+        (ResolvedRef::StepResult(step), SiteKind::Amount(ast::Amount::ThatMuch(_)))
+            if step.role == StepResultRole::Quantity =>
+        {
+            Some(Class::StepResult)
+        }
         (ResolvedRef::StepResult(step), SiteKind::Object(ast::ObjectRef::Related(related)))
             if step.role.as_str() == "selection" && sacrifice_cost_object(related) =>
         {
@@ -1281,6 +1287,12 @@ fn evaluated_reference(reference: &ResolvedRef, kind: SiteKind<'_>, at: &Site<'_
                     Some("deals-damage" | "is-dealt-damage" | "gains-life")
                 )
         }
+        // CR 608.2c: "then draw that many cards" counts the objects of the
+        // instruction just before it.
+        (Some(Class::StepResult), ResolvedRef::StepResult(step)) => at
+            .movement
+            .and_then(|paths| paths.counted_producer(at.path))
+            .is_some_and(|producer| producer == step.step),
         (Some(Class::Source | Class::Target | Class::AnnouncedX), _) => true,
         (Some(Class::Bound), ResolvedRef::BoundVar(var)) => var.id.starts_with("/effects/"),
         _ if matches!(kind, SiteKind::Amount(ast::Amount::ThatMuch(_))) => false,

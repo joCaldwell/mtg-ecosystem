@@ -3,6 +3,30 @@
 use super::vocabulary::{ResolvedRefStepResult, StepResultRole};
 use super::*;
 
+/// CR 700.2: the mode a path lies in, and the path within it.
+pub(crate) fn mode_split(path: &str) -> (&str, &str) {
+    let (mut end, mut from) = (0, 0);
+    while let Some(at) = path[from..].find("/options/") {
+        let start = from + at + "/options/".len();
+        match split_index(&path[start..]) {
+            Some((_, rest)) => {
+                end = path.len() - rest.len();
+                from = end;
+            }
+            None => from = start,
+        }
+    }
+    path.split_at(end)
+}
+
+/// The list index that starts `path`, and the rest of the path.
+fn split_index(path: &str) -> Option<(usize, &str)> {
+    let end = path
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(path.len());
+    Some((path[..end].parse().ok()?, &path[end..]))
+}
+
 /// Paths in the original ability, before source-reference canonicalization.
 pub(crate) struct Paths<'a>(BTreeMap<String, ast::AbilityNode<'a>>);
 
@@ -109,6 +133,63 @@ impl<'a> Paths<'a> {
             ast::AbilityNode::Effect(effect) => Some(effect),
             _ => None,
         }
+    }
+
+    /// CR 608.2c: "Discard up to two cards, then draw that many cards" and
+    /// "Exile all creatures you control. Then create that many tokens":
+    /// "that many" at `path` counts the objects the immediately preceding
+    /// instruction of its own sequence (or mode) discarded, sacrificed or
+    /// exiled, for one player. The instruction carrying "that many" is a
+    /// direct sentence step; a new sentence follows only an unconditional
+    /// one, and is itself unconditional or "if you do". Returns the
+    /// producing step.
+    pub(crate) fn counted_producer(&self, path: &str) -> Option<String> {
+        use ast::PlayerRef as P;
+        let (mode, rest) = mode_split(path);
+        let (sentence, rest) = split_index(rest.strip_prefix("/effects/")?)?;
+        let (step, rest) = split_index(rest.strip_prefix("/steps/")?)?;
+        if rest.contains("/steps/") || rest.contains("/effects/") {
+            return None;
+        }
+        let previous = if step > 0 {
+            format!("{mode}/effects/{sentence}/steps/{}", step - 1)
+        } else {
+            let own = self.sentence(&format!("{mode}/effects/{sentence}"))?;
+            if !matches!(
+                own.condition.as_deref(),
+                None | Some(ast::Condition::YouDo(_))
+            ) {
+                return None;
+            }
+            let prior = format!("{mode}/effects/{}", sentence.checked_sub(1)?);
+            let before = self.sentence(&prior)?;
+            if before.condition.is_some() || before.otherwise.is_some() {
+                return None;
+            }
+            format!("{prior}/steps/{}", before.steps.len().checked_sub(1)?)
+        };
+        let one = |who: &ast::PlayerRef| {
+            matches!(
+                who,
+                P::You(_) | P::TargetPlayer(_) | P::TargetOpponent(_) | P::ThatPlayer(_)
+            )
+        };
+        macro_rules! plain {
+            ($step:expr) => {
+                $step.decided_by.is_none()
+                    && $step.starting_with.is_none()
+                    && $step.for_each.is_none()
+                    && $step.for_each_vote.is_none()
+                    && $step.duration.is_none()
+            };
+        }
+        let counted = match self.effect(&previous)? {
+            ast::Effect::Discard(discard) => one(&discard.who) && plain!(discard),
+            ast::Effect::Sacrifice(sacrifice) => one(&sacrifice.who) && plain!(sacrifice),
+            ast::Effect::Exile(exile) => exile.who.as_deref().is_none_or(one) && plain!(exile),
+            _ => false,
+        };
+        counted.then_some(previous)
     }
 
     pub(crate) fn cost(&self, path: &str) -> Option<&'a ast::Cost> {
