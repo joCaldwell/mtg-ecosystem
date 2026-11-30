@@ -1455,11 +1455,14 @@ impl RulesTxn {
                 rule.bind_creature_type(kind)
                     .bind_origin(triggers::mana_origin(a.source))
             });
-        // CR 603.7a: an admitted delayed-trigger ability adds one unit.
+        // CR 603.7a: an admitted delayed-trigger ability adds one unit, or
+        // none when no type of mana is defined (CR 106.7, 903.4f: Path of
+        // Ancestry with no commander or a colorless one adds nothing, so no
+        // unit can carry the trigger).
         if restriction
             .as_ref()
             .is_some_and(|rule| rule.spend_trigger().is_some())
-            && !matches!(units.as_slice(), [(_, amount)] if *amount == Quantity::from(1))
+            && !(units.len() <= 1 && units.iter().all(|(_, amount)| *amount == Quantity::from(1)))
         {
             return Err("mana-spent trigger ability added other than one unit".into());
         }

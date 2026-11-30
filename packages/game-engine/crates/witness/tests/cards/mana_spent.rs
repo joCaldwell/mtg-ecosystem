@@ -28,8 +28,19 @@ const DRAGON_HATCHLING: &str = r7!("3f48f6a7-906d-4287-8440-06bfabc93b89");
 const TERROR: &str =
     include_str!("../../../../tests/fixtures/phase1-r5/b81f041d-98db-4408-9472-c483e4a502bc.json");
 
-const Q: u64 = u64::MAX;
 const P0: PlayerId = PlayerId(0);
+
+/// Every trace mode at quanta 1 and u64::MAX.
+fn runs() -> impl Iterator<Item = (TraceMode, u64)> {
+    [
+        TraceMode::Off,
+        TraceMode::Compact,
+        TraceMode::Stream,
+        TraceMode::Detailed,
+    ]
+    .into_iter()
+    .flat_map(|mode| [1, u64::MAX].map(move |q| (mode, q)))
+}
 
 fn board() -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -71,37 +82,38 @@ fn command(board: Board, name: &str) -> Board {
 }
 
 /// Activate `card`'s mana ability with priority, naming `color` if asked.
-fn tap(game: &mut Game, card: u32, color: Color) {
+fn tap(game: &mut Game, q: u64, card: u32, color: Color) {
     Driver::action(
         game,
         Action::ActivateMana {
             object: Driver::object(game, card),
         },
     );
-    let request = Driver::request(game, Q);
+    let request = Driver::request(game, q);
     if let Ok(pick) = request.pick_one(&Candidate::Color { color }) {
         game.respond(request.player, request.id, pick).unwrap();
+        Driver::request(game, q);
     }
 }
 
 /// Finish activating, then spend `unrestricted` and every restricted unit.
-fn spend_all(game: &mut Game, unrestricted: BTreeMap<Color, Quantity>) {
+fn spend_all(game: &mut Game, q: u64, unrestricted: BTreeMap<Color, Quantity>) {
     Driver::answer(
         game,
-        Q,
+        q,
         Answer::Pay {
             pay: PayAnswer::Finish {
                 undo_on_failure: true,
             },
         },
     );
-    let decision = Driver::request(game, Q);
+    let decision = Driver::request(game, q);
     let Shape::Pay { pool, .. } = decision.shape else {
         panic!("expected a payment window: {decision:?}")
     };
     Driver::answer(
         game,
-        Q,
+        q,
         Answer::Pay {
             pay: PayAnswer::SpendRestricted {
                 unrestricted,
@@ -109,7 +121,7 @@ fn spend_all(game: &mut Game, unrestricted: BTreeMap<Color, Quantity>) {
             },
         },
     );
-    Driver::request(game, Q);
+    Driver::request(game, q);
 }
 
 fn triggers_from(game: &Game, source: ObjectId) -> usize {
@@ -162,15 +174,19 @@ fn settle(game: &mut Game) -> Vec<usize> {
 /// color identity. When that mana is spent to cast a creature spell that
 /// shares a creature type with your commander, scry 1." Ezuri, the
 /// commander, is an Elf Warrior; Universal Automaton is every creature type
-/// (CR 702.73a).
+/// (CR 702.73a). The game recovers with the unit pooled and with its
+/// trigger pending.
 #[test]
 fn path_of_ancestry_scries_only_for_a_creature_spell_sharing_a_commander_type() {
-    for (spell, forest, expected) in [
+    for ((spell, forest, expected), (mode, q)) in [
         ("Llanowar Elves", false, 1),
         ("Grizzly Bears", true, 0),
         ("Giant Growth", false, 0),
         ("Universal Automaton", false, 1),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|case| runs().map(move |run| (case, run)))
+    {
         let prepared = command(board(), "Ezuri, Renegade Leader")
             .commander(CardId(0))
             .permanent_or_hand("Path of Ancestry", 0, 0, false)
@@ -179,12 +195,14 @@ fn path_of_ancestry_scries_only_for_a_creature_spell_sharing_a_commander_type() 
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .libraries("Forest", 4)
             .prepare();
-        let mut game = Game::with_trace(prepared, TraceMode::Detailed);
+        let mut game = Game::with_trace(prepared, mode);
         let path = Driver::object(&game, 1);
-        tap(&mut game, 1, Color::G);
+        tap(&mut game, q, 1, Color::G);
+        assert_eq!(game.state.rules.players[0].restricted_mana.len(), 1);
+        assert_recoverable((&game).into());
         let mut unrestricted = BTreeMap::new();
         if forest {
-            tap(&mut game, 2, Color::G);
+            tap(&mut game, q, 2, Color::G);
             unrestricted.insert(Color::G, 1.into());
         }
         Driver::cast(&mut game, CardId(3));
@@ -192,9 +210,10 @@ fn path_of_ancestry_scries_only_for_a_creature_spell_sharing_a_commander_type() 
             let target = Driver::object(&game, 4);
             Driver::pick_object(&mut game, target);
         }
-        spend_all(&mut game, unrestricted);
+        spend_all(&mut game, q, unrestricted);
         assert!(game.state.rules.players[0].restricted_mana.is_empty());
         assert_eq!(triggers_from(&game, path), expected, "{spell}");
+        assert_recoverable((&game).into());
         assert_eq!(settle(&mut game), vec![1; expected], "{spell}");
     }
 }
@@ -203,28 +222,32 @@ fn path_of_ancestry_scries_only_for_a_creature_spell_sharing_a_commander_type() 
 /// a Dragon creature spell, scry 2." No commander is compared.
 #[test]
 fn lapis_orb_scries_two_only_for_a_dragon_creature_spell() {
-    for (spell, land, expected) in [
+    for ((spell, land, expected), (mode, q)) in [
         ("Dragon Hatchling", "Mountain", 1),
         ("Grizzly Bears", "Forest", 0),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|case| runs().map(move |run| (case, run)))
+    {
         let prepared = board()
             .permanent_or_hand("Lapis Orb of Dragonkind", 0, 0, false)
             .permanent_or_hand(land, 0, 0, false)
             .permanent_or_hand(spell, 0, 0, true)
             .libraries("Forest", 4)
             .prepare();
-        let mut game = Game::with_trace(prepared, TraceMode::Detailed);
+        let mut game = Game::with_trace(prepared, mode);
         let orb = Driver::object(&game, 0);
         let color = if land == "Mountain" {
             Color::R
         } else {
             Color::G
         };
-        tap(&mut game, 0, Color::U);
-        tap(&mut game, 1, color);
+        tap(&mut game, q, 0, Color::U);
+        tap(&mut game, q, 1, color);
         Driver::cast(&mut game, CardId(2));
-        spend_all(&mut game, BTreeMap::from([(color, 1.into())]));
+        spend_all(&mut game, q, BTreeMap::from([(color, 1.into())]));
         assert_eq!(triggers_from(&game, orb), expected, "{spell}");
+        assert_recoverable((&game).into());
         assert_eq!(settle(&mut game), vec![2; expected], "{spell}");
     }
 }
@@ -233,9 +256,16 @@ fn lapis_orb_scries_two_only_for_a_dragon_creature_spell() {
 /// Paths paying for one Elf scry twice. CR 603.7e, 608.2h: a Scaled
 /// Nurturer destroyed after it made its mana still triggers when that mana
 /// is spent, from its last known information, controlled by the player
-/// who activated it.
+/// who activated it. The game recovers with that unit pooled after its
+/// producer left, and with both triggers pending.
 #[test]
 fn each_spent_unit_triggers_once_and_a_departed_producer_still_triggers() {
+    for (mode, q) in runs() {
+        departed_producer_case(mode, q);
+    }
+}
+
+fn departed_producer_case(mode: TraceMode, q: u64) {
     let prepared = command(board(), "Ezuri, Renegade Leader")
         .commander(CardId(0))
         .permanent_or_hand("Path of Ancestry", 0, 0, false)
@@ -243,14 +273,15 @@ fn each_spent_unit_triggers_once_and_a_departed_producer_still_triggers() {
         .permanent_or_hand("Seeker of Skybreak", 0, 0, true)
         .libraries("Forest", 4)
         .prepare();
-    let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-    tap(&mut game, 1, Color::G);
-    tap(&mut game, 2, Color::G);
+    let mut game = Game::with_trace(prepared, mode);
+    tap(&mut game, q, 1, Color::G);
+    tap(&mut game, q, 2, Color::G);
     Driver::cast(&mut game, CardId(3));
-    spend_all(&mut game, BTreeMap::new());
+    spend_all(&mut game, q, BTreeMap::new());
     for path in [1, 2] {
         assert_eq!(triggers_from(&game, Driver::object(&game, path)), 1);
     }
+    assert_recoverable((&game).into());
     assert_eq!(settle(&mut game), vec![1, 1]);
 
     let prepared = board()
@@ -262,9 +293,9 @@ fn each_spent_unit_triggers_once_and_a_departed_producer_still_triggers() {
         .permanent_or_hand("Mountain", 0, 0, false)
         .libraries("Forest", 4)
         .prepare();
-    let mut game = Game::with_trace(prepared, TraceMode::Detailed);
+    let mut game = Game::with_trace(prepared, mode);
     let nurturer = Driver::object(&game, 0);
-    tap(&mut game, 0, Color::G);
+    tap(&mut game, q, 0, Color::G);
     Driver::cast(&mut game, CardId(1));
     Driver::pick_object(&mut game, nurturer);
     Driver::pay(&mut game, &[2, 3]);
@@ -275,15 +306,47 @@ fn each_spent_unit_triggers_once_and_a_departed_producer_still_triggers() {
         "Terror moved Scaled Nurturer to a new object"
     );
     assert_eq!(game.state.rules.players[0].restricted_mana.len(), 1);
+    assert_recoverable((&game).into());
     let before = game.state.rules.players[0].life.clone();
-    tap(&mut game, 5, Color::R);
+    tap(&mut game, q, 5, Color::R);
     Driver::cast(&mut game, CardId(4));
-    spend_all(&mut game, BTreeMap::from([(Color::R, 1.into())]));
+    spend_all(&mut game, q, BTreeMap::from([(Color::R, 1.into())]));
     assert_eq!(triggers_from(&game, nurturer), 1);
+    assert_recoverable((&game).into());
     assert!(settle(&mut game).is_empty());
     let mut expected = before;
     expected.add(&2.into());
     assert_eq!(game.state.rules.players[0].life, expected);
+}
+
+/// CR 106.7, 903.4f: with no commander, Path of Ancestry's identity holds no
+/// color, so the ability adds no mana and no unit carries its trigger. No
+/// fault, no pooled mana, no trigger.
+#[test]
+fn path_of_ancestry_without_a_commander_adds_nothing_and_never_triggers() {
+    for (mode, q) in runs() {
+        let prepared = board()
+            .permanent_or_hand("Path of Ancestry", 0, 0, false)
+            .permanent_or_hand("Llanowar Elves", 0, 0, true)
+            .libraries("Forest", 4)
+            .prepare();
+        let mut game = Game::with_trace(prepared, mode);
+        let path = Driver::object(&game, 0);
+        Driver::action(&mut game, Action::ActivateMana { object: path });
+        let request = Driver::request(&mut game, q);
+        assert_eq!(request.reason, Reason::Priority);
+        game.validate_state().unwrap();
+        assert!(game.state.rules.players[0].restricted_mana.is_empty());
+        assert!(
+            game.state.rules.players[0]
+                .mana
+                .values()
+                .all(|amount| *amount == Quantity::from(0))
+        );
+        assert!(game.current(path).unwrap().tapped);
+        assert_eq!(triggers_from(&game, path), 0);
+        assert_recoverable((&game).into());
+    }
 }
 
 /// CR 106.6a, 603.7a, 603.7e: a mana-spent trigger is admitted only as the

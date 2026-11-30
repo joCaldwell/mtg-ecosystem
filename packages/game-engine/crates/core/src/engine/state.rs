@@ -171,9 +171,10 @@ state_layout! {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pending_triggers: Vec<PendingTrigger>,
         /// CR 106.6, 603.7e, 608.2h: the last-known facts of a departed
-        /// object whose mana ability's delayed trigger rides on mana still in
-        /// a pool; that trigger's source is read as the object last existed.
-        /// Sorted by object, one entry each.
+        /// object whose mana ability's delayed trigger rode on pooled mana;
+        /// that trigger's source is read as the object last existed. An
+        /// entry stays until mana empties (CR 106.4), even once its unit is
+        /// spent. Sorted by object, one entry each.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         mana_origin_facts: Vec<ObjectBefore>,
         resolution_triggers: Shared<BTreeMap<StackId, resolution_triggers::ResolutionTrigger>>,
