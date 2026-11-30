@@ -67,6 +67,10 @@ pub struct ValidatedCatalog {
 impl ValidatedCatalog {
     pub fn new(catalog: Catalog) -> Result<Self, String> {
         catalog.validate()?;
+        Self::from_validated(catalog)
+    }
+
+    fn from_validated(catalog: Catalog) -> Result<Self, String> {
         let mut hash = Sha256Sink::new();
         write_catalog_canonical(&catalog, &mut hash).map_err(|e| e.to_string())?;
         Ok(Self {
@@ -331,11 +335,23 @@ impl BulkArtifact {
         if manifest.catalog != catalog_proof || manifest.index != index_proof {
             return Err("bulk payload byte proof mismatch".into());
         }
-        let catalog = ValidatedCatalog::new(catalog)?;
+        // Use the source decoded by the definition check while it is alive.
+        // Keep only the compact comparisons needed by the index pass.
+        let mut sources = Vec::with_capacity(catalog.definitions.len());
+        catalog.validate_definitions(|d| {
+            sources.push(d.inspect_source(|source| IndexSource::new(d, source))?);
+            Ok(())
+        })?;
+        let catalog = ValidatedCatalog::from_validated(catalog)?;
         if catalog.digest() != manifest.catalog_digest {
             return Err("bulk canonical catalog digest mismatch".into());
         }
-        validate_index(&manifest, catalog.catalog(), &index)?;
+        let mut sources = sources.into_iter();
+        validate_index_with(&manifest, catalog.catalog(), &index, |_| {
+            sources
+                .next()
+                .ok_or_else(|| "missing validated bulk source".into())
+        })?;
         Ok(Self {
             manifest_sha256: manifest_proof.sha256,
             catalog,
@@ -354,21 +370,35 @@ impl BulkArtifact {
     }
 }
 
+struct IndexSource {
+    oracle_id_matches: bool,
+    facts: Result<BulkCardFacts, String>,
+}
+
+impl IndexSource {
+    fn new(definition: &Definition, source: &Value) -> Self {
+        Self {
+            oracle_id_matches: source["oracle_id"] == definition.oracle_id,
+            facts: BulkCardFacts::from_source(source),
+        }
+    }
+}
+
 fn validate_definition(
     manifest: &BulkManifest,
     row: &BulkIndexRow,
     d: &Definition,
+    source: IndexSource,
 ) -> Result<(), String> {
     let p = &d.provenance;
-    let source: Value = strict_read(&p.source_json)?;
     if row.oracle_id != d.oracle_id
-        || source["oracle_id"] != d.oracle_id
+        || !source.oracle_id_matches
         || if let Some(back) = &d.back_face {
             row.facts.name != format!("{} // {}", d.name, back.name)
         } else {
             row.facts.name != d.name
         }
-        || row.facts != BulkCardFacts::from_source(&source)?
+        || row.facts != source.facts?
         || row.facts.color_identity.len() != d.characteristics.color_identity.len()
         || !row
             .facts
@@ -393,6 +423,19 @@ pub fn validate_index(
     manifest: &BulkManifest,
     catalog: &Catalog,
     index: &BulkIndex,
+) -> Result<(), String> {
+    validate_index_with(manifest, catalog, index, |definition| {
+        // A standalone index check does not own a validated catalog source.
+        let source: Value = strict_read(&definition.provenance.source_json)?;
+        Ok(IndexSource::new(definition, &source))
+    })
+}
+
+fn validate_index_with(
+    manifest: &BulkManifest,
+    catalog: &Catalog,
+    index: &BulkIndex,
+    mut source: impl FnMut(&Definition) -> Result<IndexSource, String>,
 ) -> Result<(), String> {
     if !(1..=ARCHIVE_MAX_RECORDS).contains(&index.rows.len())
         || !index
@@ -427,7 +470,7 @@ pub fn validate_index(
                 let d = definitions
                     .next()
                     .ok_or("bulk index success has no definition")?;
-                validate_definition(manifest, row, d)?;
+                validate_definition(manifest, row, d, source(d)?)?;
             }
             (BulkStatus::LoweredValidated, Some(_)) => {
                 return Err("bulk index success has a reason code".into());

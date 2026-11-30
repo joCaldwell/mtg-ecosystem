@@ -425,14 +425,16 @@ fn verify_archive_with(
         }
         number = number.checked_add(1).ok_or("archive line count overflow")?;
         hash.update(&line);
-        if accepted.cut.is_schema5() {
+        let verified = if accepted.cut.is_schema5() {
             let raw = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
             evidence.record(
                 raw.strip_suffix('\n').ok_or("R6 row is missing LF")?,
                 line.len(),
                 number,
-            )?;
-        }
+            )?
+        } else {
+            None
+        };
         if let Some(row) = rows.remove(&number) {
             let raw = fs::read(dir.join(&row.file)).map_err(|e| format!("{}: {e}", row.file))?;
             if raw != line {
@@ -441,18 +443,18 @@ fn verify_archive_with(
                     row.file
                 ));
             }
-            let record: serde_json::Value =
-                strict_read(std::str::from_utf8(&raw).map_err(|e| e.to_string())?)?;
-            if sha256(
-                std::str::from_utf8(&raw)
-                    .map_err(|e| e.to_string())?
-                    .trim_end()
-                    .as_bytes(),
-            ) != row.record_sha256
-                || record["oracleIdentity"] != row.oracle_id
-                || record["sourceSha256"] != row.source_sha256
-                || record["astSha256"].as_str() != row.ast_sha256.as_deref()
-            {
+            let line = std::str::from_utf8(&raw).map_err(|e| e.to_string())?;
+            let provenance_agrees = if let Some(verified) = &verified {
+                verified.origin.oracle_identity == row.oracle_id
+                    && verified.origin.source_sha256 == row.source_sha256
+                    && verified.ast_sha256 == row.ast_sha256
+            } else {
+                let record: serde_json::Value = strict_read(line)?;
+                record["oracleIdentity"] == row.oracle_id
+                    && record["sourceSha256"] == row.source_sha256
+                    && record["astSha256"].as_str() == row.ast_sha256.as_deref()
+            };
+            if sha256(line.trim_end().as_bytes()) != row.record_sha256 || !provenance_agrees {
                 return Err(format!("{}: provenance identity/hash mismatch", row.file));
             }
         }
@@ -506,6 +508,59 @@ pub fn extract_fixture_records(
         &registry,
     )
 }
+fn legacy_extract_hashes(raw: &[u8], id: &str) -> Result<(String, Option<String>), String> {
+    // Extraction preserves records even when their AST cannot lower. Its
+    // shallow mirror checks source integrity without imposing compiler AST
+    // or complete-card parsing requirements on record selection.
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ExtractRecord {
+        record_type: String,
+        oracle_identity: String,
+        source_sha256: String,
+        source: Box<serde_json::value::RawValue>,
+        ast_sha256: Option<String>,
+    }
+    let record: ExtractRecord = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
+    if record.oracle_identity != id
+        || record.record_type != "card"
+        || sha256(record.source.get().as_bytes()) != record.source_sha256
+    {
+        return Err(format!("{id}: invalid record identity or source hash"));
+    }
+    let ast_sha256 = record.ast_sha256;
+    if let Some(expected_ast) = &ast_sha256 {
+        // Use raw subvalues for the JS archive hash; never reserialize AST
+        // objects into Rust's sorted-key representation.
+        #[derive(Deserialize)]
+        struct Ast {
+            abilities: Box<serde_json::value::RawValue>,
+        }
+        #[derive(Deserialize)]
+        struct AstFace {
+            result: Box<serde_json::value::RawValue>,
+        }
+        #[derive(Deserialize)]
+        struct AstRecord {
+            faces: Vec<AstFace>,
+        }
+        let ast: AstRecord = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
+        let abilities = ast
+            .faces
+            .iter()
+            .map(|f| {
+                serde_json::from_str::<Ast>(f.result.get())
+                    .map(|a| a.abilities.get().to_owned())
+                    .map_err(|e| e.to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if sha256(format!("[{}]", abilities.join(",")).as_bytes()) != *expected_ast {
+            return Err(format!("{id}: AST hash mismatch"));
+        }
+    }
+    Ok((record.source_sha256, ast_sha256))
+}
+
 fn extract_verified(
     mut reader: impl std::io::BufRead,
     header_bytes: Vec<u8>,
@@ -561,19 +616,28 @@ fn extract_verified(
         }
         number += 1;
         hash.update(&line);
-        if accepted.cut.is_schema5() {
+        let verified = if accepted.cut.is_schema5() {
             let raw = std::str::from_utf8(&line).map_err(|e| e.to_string())?;
             evidence.record(
                 raw.strip_suffix('\n').ok_or("R6 row is missing LF")?,
                 line.len(),
                 number,
-            )?;
-        }
-        let identity: Identity =
-            serde_json::from_slice(&line).map_err(|e| format!("archive line {number}: {e}"))?;
+            )?
+        } else {
+            None
+        };
+        let legacy;
+        let (id, name) = if let Some(row) = &verified {
+            let name = row.source["name"].as_str().ok_or("missing source name")?;
+            (row.origin.oracle_identity.as_str(), name)
+        } else {
+            legacy = serde_json::from_slice::<Identity>(&line)
+                .map_err(|e| format!("archive line {number}: {e}"))?;
+            (legacy.id.as_str(), legacy.source.name.as_str())
+        };
         let mut matches = false;
         for (selector, count) in selectors.iter().zip(&mut hits) {
-            if *selector == identity.id || *selector == identity.source.name {
+            if selector == id || selector == name {
                 *count += 1;
                 matches = true;
             }
@@ -581,15 +645,16 @@ fn extract_verified(
         if matches {
             // Oracle IDs provide collision-free fixture filenames regardless of
             // punctuation, Unicode, or duplicate human-readable names.
-            if identity.id.len() != 36
-                || !identity
-                    .id
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() || b == b'-')
-            {
+            if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
                 return Err("invalid Oracle ID filename".into());
             }
-            selected.insert(identity.id, (number, identity.source.name, line.clone()));
+            let hashes = verified
+                .as_ref()
+                .map(|row| (row.origin.source_sha256.clone(), row.ast_sha256.clone()));
+            selected.insert(
+                id.to_owned(),
+                (number, name.to_owned(), line.clone(), hashes),
+            );
         }
     }
     if format!("{:x}", hash.finalize()) != *expected_hash {
@@ -619,7 +684,7 @@ fn extract_verified(
     };
     let mut outputs = vec![];
     let mut report = vec![];
-    for (id, (line_number, name, raw)) in selected {
+    for (id, (line_number, name, raw, hashes)) in selected {
         let file = if accepted.cut.is_schema5() {
             format!("{fixture_directory}/{id}.json")
         } else {
@@ -634,55 +699,10 @@ fn extract_verified(
                 "fixture/provenance already exists for {id}; no fixtures written"
             ));
         }
-        // Extraction preserves records even when their AST cannot lower. Its
-        // shallow mirror checks source integrity without imposing compiler AST
-        // or complete-card parsing requirements on record selection.
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct ExtractRecord {
-            record_type: String,
-            oracle_identity: String,
-            source_sha256: String,
-            source: Box<serde_json::value::RawValue>,
-            ast_sha256: Option<String>,
-        }
-        let record: ExtractRecord = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
-        if record.oracle_identity != id
-            || record.record_type != "card"
-            || sha256(record.source.get().as_bytes()) != record.source_sha256
-        {
-            return Err(format!("{id}: invalid record identity or source hash"));
-        }
-        let ast_sha256 = record.ast_sha256;
-        if let Some(expected_ast) = &ast_sha256 {
-            // Use raw subvalues for the JS archive hash; never reserialize AST
-            // objects into Rust's sorted-key representation.
-            #[derive(Deserialize)]
-            struct Ast {
-                abilities: Box<serde_json::value::RawValue>,
-            }
-            #[derive(Deserialize)]
-            struct AstFace {
-                result: Box<serde_json::value::RawValue>,
-            }
-            #[derive(Deserialize)]
-            struct AstRecord {
-                faces: Vec<AstFace>,
-            }
-            let ast: AstRecord = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
-            let abilities = ast
-                .faces
-                .iter()
-                .map(|f| {
-                    serde_json::from_str::<Ast>(f.result.get())
-                        .map(|a| a.abilities.get().to_owned())
-                        .map_err(|e| e.to_string())
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if sha256(format!("[{}]", abilities.join(",")).as_bytes()) != *expected_ast {
-                return Err(format!("{id}: AST hash mismatch"));
-            }
-        }
+        let (source_sha256, ast_sha256) = match hashes {
+            Some(hashes) => hashes,
+            None => legacy_extract_hashes(&raw, &id)?,
+        };
         let record_hash = sha256(
             std::str::from_utf8(&raw)
                 .map_err(|e| e.to_string())?
@@ -693,17 +713,12 @@ fn extract_verified(
             .iter_mut()
             .find(|a| a.manifest_sha256 == accepted.manifest_sha256)
             .ok_or("missing accepted archive origin")?;
-        origin.record_sha256.insert(record_hash);
+        origin.record_sha256.insert(record_hash.clone());
         provenance.records.push(FixtureRecord {
             file: file.to_owned(),
             oracle_id: id.clone(),
-            record_sha256: sha256(
-                std::str::from_utf8(&raw)
-                    .map_err(|e| e.to_string())?
-                    .trim_end()
-                    .as_bytes(),
-            ),
-            source_sha256: record.source_sha256,
+            record_sha256: record_hash,
+            source_sha256,
             ast_sha256,
             archive: accepted.manifest_file.clone(),
             archive_line: Some(line_number),

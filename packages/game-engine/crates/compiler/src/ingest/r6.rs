@@ -1,6 +1,4 @@
-use super::{
-    CardRecord, FaceRecord, Failure, RawValue, decode, incomplete_parse, invalid, printed,
-};
+use super::{CardInput, Failure, RawValue, RecordSource, decode, invalid, printed};
 use mtg_contracts::{AcceptedArchive, ArchiveCut, R6Pins, Sha256Sink, sha256};
 use mtg_oracle_ast::{printed::*, vocab::PRINTED_VOCABULARY_SHA256};
 use serde::{Deserialize, Deserializer};
@@ -15,7 +13,7 @@ enum Status {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Schema5Record {
+struct Schema5Record {
     record_type: String,
     source_index: u32,
     oracle_identity: String,
@@ -86,7 +84,7 @@ struct Excluded {
 }
 
 impl Schema5Record {
-    pub(super) fn read(raw: &str, cut: ArchiveCut) -> Result<Self, Failure> {
+    fn read(raw: &str, cut: ArchiveCut) -> Result<Self, Failure> {
         let row: Self = decode(raw, "printed.P1")?;
         let binder = [
             row.binding,
@@ -98,38 +96,6 @@ impl Schema5Record {
             return Err(invalid("printed.P1", "an R7 row carries no binder field"));
         }
         Ok(row)
-    }
-
-    pub(super) fn into_card_record(self) -> Result<CardRecord, Failure> {
-        let parsed = matches!(self.status, Status::Parsed);
-        let faces = self
-            .faces
-            .into_iter()
-            .map(|face| match (face.status, face.result, face.name) {
-                (FaceStatus::Attempted, Some(result), _) => Ok(FaceRecord {
-                    source_face_index: face.source_face_index,
-                    attempted: true,
-                    result,
-                }),
-                (FaceStatus::MissingOracleText, None, Some(_)) if !parsed => {
-                    Err(incomplete_parse())
-                }
-                _ => Err(invalid(
-                    "faces.result",
-                    "face state and parse result disagree",
-                )),
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(CardRecord {
-            record_type: self.record_type,
-            source_index: self.source_index,
-            oracle_identity: self.oracle_identity,
-            source_sha256: self.source_sha256,
-            source: self.source,
-            parsed,
-            faces,
-            ast_sha256: self.ast_sha256,
-        })
     }
 }
 
@@ -204,12 +170,13 @@ impl<'a> ArchiveEvidence<'a> {
         raw: &str,
         line_bytes: usize,
         line: usize,
-    ) -> Result<(), String> {
+    ) -> Result<Option<VerifiedRow>, String> {
         let Some(state) = &mut self.0 else {
-            return Ok(());
+            return Ok(None);
         };
         state
             .record(raw, line_bytes)
+            .map(Some)
             .map_err(|err| format!("archive line {line}: {}", failure(err)))
     }
 
@@ -228,9 +195,12 @@ impl<'a> ArchiveEvidence<'a> {
         state.names.verify(&state.claims, state.pins)
     }
 
-    pub(crate) fn verify_fixture(archive: &'a AcceptedArchive, raw: &str) -> Result<(), Failure> {
+    pub(crate) fn verify_fixture(
+        archive: &'a AcceptedArchive,
+        raw: &str,
+    ) -> Result<Option<VerifiedRow>, Failure> {
         if !archive.cut.is_schema5() {
-            return Ok(());
+            return Ok(None);
         }
         Self::new(archive, 0).map_err(|e| invalid("manifest", e))?;
         let raw = raw.strip_suffix('\n').unwrap_or(raw);
@@ -242,19 +212,53 @@ impl<'a> ArchiveEvidence<'a> {
         }
         // The reviewed raw-row pin carries the corpus-wide catalog check
         // performed at registration. A standalone fixture has no source corpus.
-        verify_row(raw, archive.cut, &mut printed::NameClaims::default()).map(drop)
+        verify_row(raw, archive.cut, &mut printed::NameClaims::default()).map(Some)
     }
 }
 
-struct RowIdentity {
-    index: u32,
-    identity: String,
-    source: Box<RawValue>,
+/// The exact source payload and checked results of a schema-5 row. Only the
+/// printed verifier can construct this handoff. A valid row can still be
+/// excluded, unparsed or outside the compiler's supported card layouts.
+#[derive(Debug)]
+pub(crate) struct VerifiedRow {
+    pub(crate) origin: RecordSource,
+    pub(crate) source: Value,
+    pub(crate) ast_sha256: Option<String>,
+    pub(crate) exclusion: Option<String>,
+    pub(super) faces: Vec<Option<printed::ArchivedResult>>,
     printed_sha256: String,
 }
 
+impl VerifiedRow {
+    pub(crate) fn card_input(&self) -> CardInput<'_> {
+        CardInput::Schema5(self)
+    }
+
+    pub(crate) fn failed_face_location(&self) -> Option<String> {
+        self.faces.iter().enumerate().find_map(|(i, face)| {
+            let Some(result) = face else {
+                return Some(format!("/faces/{i}"));
+            };
+            result
+                .lines
+                .iter()
+                .position(|line| !line.ok)
+                .map(|j| format!("/faces/{i}/result/lines/{j}"))
+                .or_else(|| (!result.ok).then(|| format!("/faces/{i}/result")))
+        })
+    }
+
+    pub(crate) fn blocks(&self) -> impl Iterator<Item = &Value> {
+        self.faces
+            .iter()
+            .flatten()
+            .filter(|result| result.ok)
+            .flat_map(|result| result.lines.iter().filter_map(|line| line.ability.as_ref()))
+    }
+}
+
 impl Schema5Evidence<'_> {
-    fn record(&mut self, raw: &str, line_bytes: usize) -> Result<(), Failure> {
+    fn record(&mut self, raw: &str, line_bytes: usize) -> Result<VerifiedRow, Failure> {
         if line_bytes != raw.len() + 1 || !raw.starts_with('{') || !raw.ends_with('}') {
             return Err(invalid(
                 "record",
@@ -262,7 +266,9 @@ impl Schema5Evidence<'_> {
             ));
         }
         let row = verify_row(raw, self.cut, &mut self.claims)?;
-        if row.index != self.input_records || self.input_records >= self.pins.input_records {
+        if row.origin.source_index != self.input_records
+            || self.input_records >= self.pins.input_records
+        {
             return Err(invalid(
                 "record",
                 "schema-5 source index is out of sequence",
@@ -271,15 +277,19 @@ impl Schema5Evidence<'_> {
         self.input_records += 1;
         self.bytes += line_bytes as u64;
         self.max_line = self.max_line.max(line_bytes);
-        self.source_hash.update(row.source.get().as_bytes());
+        self.source_hash.update(row.origin.source.get().as_bytes());
         self.source_hash.update(b"\n");
         self.evidence_hash.update(
-            format!("{}\t{}\t{}\n", row.index, row.identity, row.printed_sha256).as_bytes(),
+            format!(
+                "{}\t{}\t{}\n",
+                row.origin.source_index, row.origin.oracle_identity, row.printed_sha256
+            )
+            .as_bytes(),
         );
         self.names
-            .add_source(&decode(row.source.get(), "source")?)
+            .add_source(&row.source)
             .map_err(|e| invalid("source", e))?;
-        Ok(())
+        Ok(row)
     }
 }
 
@@ -287,7 +297,7 @@ fn verify_row(
     raw: &str,
     cut: ArchiveCut,
     claims: &mut printed::NameClaims,
-) -> Result<RowIdentity, Failure> {
+) -> Result<VerifiedRow, Failure> {
     // Choose the exclusion envelope within the cut, never the wire schema.
     #[derive(Deserialize)]
     struct RowStatus {
@@ -295,33 +305,44 @@ fn verify_row(
     }
     let status: RowStatus =
         serde_json::from_str(raw).map_err(|e| invalid("printed.P1", e.to_string()))?;
-    let (record_type, index, identity, source, source_hash, printed_sha256) = if status.status
-        == "excluded"
-    {
+    let (record_type, row) = if status.status == "excluded" {
         let r: Excluded = decode(raw, "printed.P1")?;
         if r.status != "excluded" || r.reason.is_empty() {
             return Err(invalid("printed.P1", "invalid exclusion"));
         }
+        let origin = RecordSource {
+            source_index: r.source_index,
+            oracle_identity: r.oracle_identity,
+            source_sha256: r.source_sha256,
+            source: r.source,
+        };
+        let source = origin.checked_json("record", "invalid schema-5 source identity or hash")?;
         (
             r.record_type,
-            r.source_index,
-            r.oracle_identity,
-            r.source,
-            r.source_sha256,
-            "excluded".into(),
+            VerifiedRow {
+                origin,
+                source,
+                ast_sha256: None,
+                exclusion: Some(r.reason),
+                faces: vec![],
+                printed_sha256: "excluded".into(),
+            },
         )
     } else {
         let r = Schema5Record::read(raw, cut)?;
-        let source: Value = decode(r.source.get(), "printed.P2/source")?;
-        if sha256(r.source.get().as_bytes()) != r.source_sha256 {
-            return Err(invalid("printed.P2/source", "source SHA-256 mismatch"));
-        }
+        let origin = RecordSource {
+            source_index: r.source_index,
+            oracle_identity: r.oracle_identity,
+            source_sha256: r.source_sha256,
+            source: r.source,
+        };
+        let source = origin.checked_json("printed.P2/source", "source SHA-256 mismatch")?;
         if sha256(r.printed.get().as_bytes()) != r.printed_sha256 {
             return Err(invalid("printed.P1", "printed SHA-256 mismatch"));
         }
         let evidence = PrintedCard::decode(r.printed.get())
             .map_err(|e| invalid("printed.P1", e.to_string()))?;
-        let ast_sha256 = printed::verify(&source, &r.faces, &evidence, claims)?;
+        let (ast_sha256, faces) = printed::verify(&source, &r.faces, &evidence, claims)?;
         if ast_sha256.is_some() != matches!(r.status, Status::Parsed) || ast_sha256 != r.ast_sha256
         {
             return Err(invalid(
@@ -331,30 +352,26 @@ fn verify_row(
         }
         (
             r.record_type,
-            r.source_index,
-            r.oracle_identity,
-            r.source,
-            r.source_sha256,
-            r.printed_sha256,
+            VerifiedRow {
+                origin,
+                source,
+                ast_sha256,
+                exclusion: None,
+                faces,
+                printed_sha256: r.printed_sha256,
+            },
         )
     };
-    let decoded: Value = decode(source.get(), "source")?;
     if record_type != "card"
-        || !mtg_contracts::bulk_catalog::is_oracle_id(&identity)
-        || decoded["oracle_id"] != identity
-        || sha256(source.get().as_bytes()) != source_hash
+        || !mtg_contracts::bulk_catalog::is_oracle_id(&row.origin.oracle_identity)
+        || row.source["oracle_id"] != row.origin.oracle_identity
     {
         return Err(invalid(
             "record",
             "invalid schema-5 source identity or hash",
         ));
     }
-    Ok(RowIdentity {
-        index,
-        identity,
-        source,
-        printed_sha256,
-    })
+    Ok(row)
 }
 
 #[cfg(test)]
@@ -479,6 +496,31 @@ mod tests {
 
     fn rehash(row: &mut Value) {
         row["printedSha256"] = sha256(row["printed"].to_string().as_bytes()).into();
+    }
+
+    #[test]
+    fn successful_compiler_result_rejects_an_explicit_null_error() {
+        let mut row = print_row("Example target three", "~ target three");
+        row["source"]["id"] = json!(ID);
+        row["source"]["color_identity"] = json!([]);
+        row["source"]["mana_cost"] = json!("{U}");
+        row["sourceSha256"] = sha256(row["source"].to_string().as_bytes()).into();
+        rehash(&mut row);
+        let verify = |row: &Value| {
+            verify_row(
+                &row.to_string(),
+                ArchiveCut::R6,
+                &mut printed::NameClaims::default(),
+            )
+            .unwrap()
+        };
+        assert!(crate::ingest::read_card(verify(&row).card_input()).is_ok());
+        row["faces"][0]["result"]["lines"][0]["error"] = Value::Null;
+        let verified = verify(&row);
+        assert!(matches!(
+            crate::ingest::read_card(verified.card_input()),
+            Err(Failure { path, .. }) if path == "faces.result"
+        ));
     }
 
     #[test]
@@ -720,14 +762,17 @@ mod tests {
                 }
             }
             let raw = row.to_string();
-            verify_row(&raw, cut, &mut printed::NameClaims::default()).unwrap();
+            let verified = verify_row(&raw, cut, &mut printed::NameClaims::default()).unwrap();
             let archive = mtg_contracts::accepted_archives()
                 .unwrap()
                 .iter()
                 .find(|archive| archive.cut == cut)
                 .unwrap();
             assert!(matches!(
-                crate::coverage::assess_record(archive, &raw, &row),
+                crate::coverage::assess_record(
+                    archive,
+                    &crate::coverage::AssessmentRow::Schema5(&verified)
+                ),
                 RecordAssessment::Gap {
                     status: BulkStatus::Unparsed,
                     phase: OutcomePhase::Read,
