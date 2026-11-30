@@ -207,7 +207,7 @@ fn library_owner(
         Some(Owner::PlayerRef(player)) => pilot_player(cx, player),
         other => Err(operand(
             "exile_library_owner",
-            other.map_or_else(|| "none".into(), |o| variant(o)),
+            other.map_or_else(|| "none".into(), variant),
         )),
     }
 }
