@@ -327,6 +327,14 @@ export type Amount =
       caster: PlayerExpr;
     }
   | {
+      amount: "command_zone_casts";
+      player: PlayerExpr;
+    }
+  | {
+      amount: "turn_casts";
+      player: PlayerExpr;
+    }
+  | {
       amount: "sum";
       terms: Amount[];
     }
@@ -877,6 +885,11 @@ export type Node =
   | {
       reflexive: {
         payment: ManaCost;
+        program: SpellProgram;
+      };
+    }
+  | {
+      reflexive_exile_after_death: {
         program: SpellProgram;
       };
     };
@@ -1557,7 +1570,19 @@ export type SubjectChoiceAction =
     }
   | {
       action: "attach_source";
+    }
+  | {
+      action: "grow_and_add_type";
+      amount: number;
+      subtype: CreatureType;
     };
+/**
+ * A validated choice from CR 205.3m, serialized by its printed name.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "CreatureType".
+ */
+export type CreatureType = string;
 /**
  * A public domain for a resolution choice.
  *
@@ -1689,6 +1714,13 @@ export type EventPattern =
   | {
       attacker: Pred;
       event: "attacks";
+    }
+  | {
+      attackers: Pred;
+      cmp: Cmp;
+      count: number;
+      event: "attack_declaration";
+      player: PlayerExpr;
     }
   | {
       attacker: Pred;
