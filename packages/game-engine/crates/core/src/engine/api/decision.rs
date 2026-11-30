@@ -163,7 +163,7 @@ impl RulesTxn {
             } => self.commander_decision(*object, *destination, self.previous_commander_choices()),
             Frame::Damage
             | Frame::CleanupClear
-            | Frame::ZoneChangeGroup { .. }
+            | Frame::SettleBatch { .. }
             | Frame::Stabilize { .. }
             | Frame::Draw
             | Frame::TurnDraw { .. }

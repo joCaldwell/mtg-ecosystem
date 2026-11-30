@@ -33,7 +33,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "ea1ce7ce6439595d2cc5afd1ee3dd4a27b543f21c54c904fd96b30723fb60068",
+    "ac2a9c25fff1b0090109c2c22201ebe3d3668fdff0df23dae815e5eb647272d9",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1722,7 +1722,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(intervening_comparison_shapes())
         .chain([settled_action_shapes(), damage_settlement_shape()])
         .chain([
-            zone_change_group_shape(),
+            pending_batch_shape(),
             suspended_random_selection_shape(),
             suspended_evaluated_procedure_shape(),
             trigger_event_binding_shape(),
@@ -1903,19 +1903,16 @@ fn suspended_evaluated_procedure_shape() -> String {
 }
 
 /// Fingerprint the retained proposal before selecting the live shield.
-fn zone_change_group_shape() -> String {
+fn pending_batch_shape() -> String {
     let game = mid_resolution();
     let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     let object = Driver::object(&game, 0);
     let frame = serde_json::json!({
-        "stage": "zone_change_group",
-        "tx": {
-            "finish": {"completion": "instruction", "frame": sample["state"]["frames"][0]["frame"]},
+        "stage": "settle_batch",
+        "batch": {
+            "completion": {"completion": "instruction", "frame": sample["state"]["frames"][0]["frame"]},
             "cause": BatchCause::StateBased,
-            "group": {
-                "group": "simultaneous",
-                "occurrences": [ProposedEvent::DestroyPermanent { object }],
-            },
+            "occurrences": [ProposedEvent::DestroyPermanent { object }],
         },
     });
     let decoded: Frame = serde_json::from_value(frame.clone()).unwrap();

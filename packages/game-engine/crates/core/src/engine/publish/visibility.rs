@@ -1382,7 +1382,7 @@ impl RulesTxn {
                 || matches!(
                     self.state.rules.frame,
                     Frame::ResolutionChoice { .. }
-                        | Frame::ZoneChangeGroup { .. }
+                        | Frame::SettleBatch { .. }
                         | Frame::BattlefieldEntry { .. }
                 ) {
                 self.state

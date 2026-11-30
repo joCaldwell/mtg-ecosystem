@@ -77,8 +77,8 @@ pub enum Frame {
     Kernel {
         task: Box<kir::Task>,
     },
-    ZoneChangeGroup {
-        tx: Box<ZoneChangeGroup>,
+    SettleBatch {
+        batch: Box<PendingBatch>,
     },
 
     /// CR305.6/605.3: select an intrinsic ability before activation or costs.

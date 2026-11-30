@@ -846,11 +846,7 @@ impl RulesTxn {
             }
             // A specialist transaction holds this saved task as its parent.
             (
-                Stage::Step(
-                    StepProgress::Damage { .. }
-                    | StepProgress::Counters { .. }
-                    | StepProgress::CommitMoves { .. },
-                ),
+                Stage::Step(StepProgress::Damage { .. } | StepProgress::Counters { .. }),
                 Node::Do(_),
             ) if self.specialist_resumes(depth) => Ok(()),
 

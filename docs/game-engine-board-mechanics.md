@@ -97,8 +97,8 @@ The zone-change boundary evaluates destination replacements against the
 departing incarnation. Unearth and damage-marked exile redirects publish the
 proposed and settled destinations on the same movement. A competing
 regeneration shield replaces destruction before a replacement of the contained
-movement can apply (CR 614.1a, 616.1g, 701.19, 702.84a). The retained
-destruction wave keeps its proposals and producer. Settlement selects the
+movement can apply (CR 614.1a, 616.1g, 701.19, 702.84a). A suspended event
+batch retains its proposals and producer until the common commit. It selects the
 oldest equivalent shield on that incarnation from the common prior, so a
 departure that changes the wave also changes the available shields.
 
