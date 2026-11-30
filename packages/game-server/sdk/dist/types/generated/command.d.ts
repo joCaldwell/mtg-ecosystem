@@ -362,6 +362,7 @@ export type EventPlayerRole =
   | "activating_player"
   | "drawing_player"
   | "defending_player"
+  | "attacking_opponent"
   | "active_player";
 /**
  * What an earlier step of the same node produced.

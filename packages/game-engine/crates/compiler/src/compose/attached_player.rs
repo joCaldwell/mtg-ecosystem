@@ -15,10 +15,26 @@ pub(crate) fn attacking_opponent(who: &ast::PlayerRef) -> bool {
     matches!(who, ast::PlayerRef::Filtered(who)
         if who.random.is_none()
             && matches!(who.base.as_ref(), ast::PlayerRef::EachOpponent(_))
-            && who.filter.attacking_player.as_deref()
-                .is_some_and(|p| matches!(p, ast::PlayerRef::ThatPlayer(_)))
-            && serde_json::to_value(&who.filter)
-                .ok().and_then(|value| value.as_object().map(|fields| fields.len())) == Some(1))
+            && matches!(who.filter.as_ref(), ast::PlayerFilter {
+                all_of: None,
+                damage_history: None,
+                hand_size: None,
+                life_total: None,
+                counter_constraints: None,
+                controls: None,
+                life_change: None,
+                chose_option: None,
+                cast_history: None,
+                attack_history: None,
+                other_than: None,
+                other: None,
+                attacking_player: Some(player),
+                preceding_action: None,
+                event_results: None,
+                friend_or_foe: None,
+                searched: None,
+                voted_for: None,
+            } if matches!(player.as_ref(), ast::PlayerRef::ThatPlayer(_))))
 }
 
 pub(crate) fn whole_operands(ability: &ast::Ability) -> Vec<String> {

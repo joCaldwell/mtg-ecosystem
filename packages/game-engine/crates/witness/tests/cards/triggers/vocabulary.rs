@@ -420,6 +420,27 @@ fn linked_rules_compile_the_pinned_pairs_permissions_and_auras() {
 }
 
 #[test]
+fn monarch_neighbours_stop_at_the_unimplemented_duration_and_condition() {
+    for (raw, expected) in [
+        (
+            r7!("180eda7c-fca2-403b-85cd-8ffebaf9f408"),
+            "verb:exile-until:linked_return_on_designation",
+        ),
+        (
+            r7!("e89e1fae-bac3-4cc0-a233-24b9e08a5290"),
+            "account:vocabulary:condition=designation",
+        ),
+    ] {
+        let result = mtg_witness::compile_pinned(raw);
+        assert!(
+            matches!(&result, mtg_compiler::CompileResult::Unsupported { path, reason }
+            if !path.is_empty() && reason == expected),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
 fn graveyard_permissions_cast_at_printed_cost_with_their_required_authority() {
     let graveyard = Zone::Graveyard { owner: PlayerId(0) };
     let mut g = Game::new(prepare(
@@ -688,7 +709,14 @@ fn linked_return_asks_the_auras_owner_to_choose_a_player_before_entry() {
     Driver::cast(&mut game, CardId(1));
     Driver::pay(&mut game, &[5, 6, 7]);
     let aura = Driver::object(&game, 0);
-    let _ = Driver::request(&mut game, 1);
+    loop {
+        let decision = Driver::request(&mut game, 1);
+        if matches!(decision.reason, Reason::Targets { .. }) {
+            break;
+        }
+        assert_eq!(decision.reason, Reason::Priority);
+        Driver::pass(&mut game);
+    }
     Driver::pick_object(&mut game, aura);
     settle(&mut game);
     let exiled = Driver::object(&game, 0);
