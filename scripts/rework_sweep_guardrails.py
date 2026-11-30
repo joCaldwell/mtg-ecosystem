@@ -871,6 +871,44 @@ def compiler_raw_control_peel_sites(sources, strings):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def compiler_raw_source_proof_sites(sources, strings):
+    """Inventory compose's raw source and face-AST reads.
+
+    In `compose.rs`, `compose/keywords.rs` and `compose/control.rs`
+    production code, one site is a string-key index into a JSON value, a raw
+    `.shape` read, a raw text probe of a face's abilities, a JSON `.pointer(`,
+    a `&Value` field, or a decode of a face's abilities beyond the account's
+    own. The archive integrity checks (the `null_field` scan and
+    `printed_lines`' line/aggregate equality) stay raw and are outside.
+    """
+    sites = []
+    for path in ('compiler/src/compose.rs', 'compiler/src/compose/keywords.rs',
+                 'compiler/src/compose/control.rs'):
+        code = sources.get(path, '')
+        outside = []
+        for gate in re.finditer(r'#\[cfg\(test\)\]', code):
+            brace, semi = code.find('{', gate.end()), code.find(';', gate.end())
+            if brace >= 0 and not 0 <= semi < brace:
+                outside.append((gate.start(), brace + 1 + len(body(code, gate.end()))))
+        checker = re.search(r'\bfn\s+printed_lines\s*\(', code)
+        integrity = []
+        if checker:
+            integrity.append((checker.start(), code.index('{', checker.end()) + 1 + len(body(code, checker.end()))))
+        counted = lambda offset, ranges=(): not any(a <= offset <= b for a, b in [*outside, *ranges])
+        line = lambda offset: f'{path}:{code.count(chr(10), 0, offset) + 1}'
+        access = re.compile(r'[\w)\]]\[\s*$')
+        sites.extend(line(offset) for offset, _ in strings.get(path, ())
+                     if counted(offset) and access.search(code[max(0, offset - 60):offset]))
+        for pattern in (r'\.shape\b', r'\.abilities\.get\(\)\s*\.contains\(', r'\.pointer\(',
+                        r":\s*&'a\s+(?:serde_json::)?Value\b"):
+            sites.extend(line(match.start()) for match in re.finditer(pattern, code) if counted(match.start()))
+        for match in re.finditer(r'\bdecode(?:::<[^>]*>+)?\(\s*\w+\.abilities\.get\(\)', code):
+            if counted(match.start(), integrity) and 'null_field(' not in code[match.end():match.end() + 200]:
+                sites.append(line(match.start()))
+    sites = sorted(set(sites))
+    return {'count': len(sites), 'sites': sites}
+
+
 def compiler_raw_restriction_sites(sources, strings):
     """Inventory activation restrictions' raw-shape readers and printed-word matcher.
 
@@ -1325,6 +1363,7 @@ def guardrails(crates):
         'compiler_raw_reveal_prefix_sites': compiler_raw_reveal_prefix_sites(sources, literals),
         'compiler_raw_control_peel_sites': compiler_raw_control_peel_sites(sources, literals),
         'compiler_raw_restriction_sites': compiler_raw_restriction_sites(sources, literals),
+        'compiler_raw_source_proof_sites': compiler_raw_source_proof_sites(sources, literals),
         'compiler_raw_trigger_sites': compiler_raw_trigger_sites(sources, literals),
         'compiler_trigger_mirror_sites': compiler_trigger_mirror_sites(sources),
         'compiler_step_mirror_sites': compiler_step_mirror_sites(sources),

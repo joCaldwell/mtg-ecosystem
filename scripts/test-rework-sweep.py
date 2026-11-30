@@ -256,7 +256,8 @@ class SweepTests(unittest.TestCase):
                                             'compiler_duplicate_archive_reader_sites',
                                             'compiler_raw_account_resolution_sites', 'compiler_raw_printed_clause_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
-                                            'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
+                                            'compiler_raw_restriction_sites', 'compiler_raw_source_proof_sites',
+                                            'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
                                             'compiler_step_mirror_sites', 'compiler_cost_mirror_sites', 'compiler_keyword_mirror_sites',
                                             'closed_delayed_event_variants', 'closed_object_sets',
                                             'split_destruction_route', 'compiler_source_action_sites', 'compiler_source_search_sites',
@@ -1060,6 +1061,36 @@ class SweepTests(unittest.TestCase):
         printed.write_text('fn p(k: &ast::KeywordInstance) {}\n')
         composer.write_text('fn b() {}\n')
         self.assertEqual(guardrails(self.out)['compiler_keyword_mirror_sites'], {'count': 0, 'sites': []})
+
+    def test_raw_source_proof_guardrail_counts_raw_source_and_face_reads(self):
+        self.write_guardrail_sources(self.out)
+        src = self.out / 'compiler/src'
+        (src / 'compose').mkdir(parents=True, exist_ok=True)
+        composer = src / 'compose.rs'
+        keywords = src / 'compose/keywords.rs'
+        control = src / 'compose/control.rs'
+        composer.write_text('fn compose(card: &C) {\n'
+                            '    let p: Value = decode(face.abilities.get(), "a")?; null_field(&p, "a");\n'
+                            '    if face.abilities.get().contains("x") {}\n'
+                            '    keywords::printed(&card.shape, &k);\n'
+                            '    let t: Vec<ast::Ability> = decode(result.abilities.get(), "a")?;\n'
+                            '}\n'
+                            'fn printed_lines(r: &R) { let o: Vec<Value> = decode(r.abilities.get(), "a")?; }\n'
+                            '#[cfg(test)]\nmod tests { fn f() { decode(x.abilities.get(), "a"); } }\n')
+        keywords.write_text('fn l(source: &Value) { source["keywords"].as_array(); }\n')
+        control.write_text("struct Site<'a> { printed: &'a Value }\nfn c(v: &Value) { v.pointer(p); }\n")
+        self.assertEqual(guardrails(self.out)['compiler_raw_source_proof_sites'], {
+            'count': 6,
+            'sites': ['compiler/src/compose.rs:3', 'compiler/src/compose.rs:4', 'compiler/src/compose.rs:5',
+                      'compiler/src/compose/control.rs:1', 'compiler/src/compose/control.rs:2',
+                      'compiler/src/compose/keywords.rs:1'],
+        })
+        composer.write_text('fn compose(card: &C) {\n'
+                            '    let p: Value = decode(face.abilities.get(), "a")?; null_field(&p, "a");\n}\n'
+                            'fn printed_lines(r: &R) { let o: Vec<Value> = decode(r.abilities.get(), "a")?; }\n')
+        keywords.write_text('fn l(source: &ingest::Source) { source.keywords(); }\n')
+        control.write_text("struct Site<'a> { typed: &'a ast::Ability }\n")
+        self.assertEqual(guardrails(self.out)['compiler_raw_source_proof_sites'], {'count': 0, 'sites': []})
 
     def test_raw_reveal_prefix_guardrail_counts_module_paths_raw_readers_and_reencodings(self):
         self.write_guardrail_sources(self.out)

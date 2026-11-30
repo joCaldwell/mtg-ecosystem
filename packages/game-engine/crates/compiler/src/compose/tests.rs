@@ -2989,7 +2989,6 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
     let site = control::Site {
         resolution: &resolution,
         index: 0,
-        printed: &serde_json::Value::Null,
         typed: &ast::Ability::deserialize(&raw["faces"][0]["result"]["abilities"][0]).unwrap(),
         context: Context::Spell,
     };
@@ -3061,7 +3060,6 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
         let site = control::Site {
             resolution: &resolution,
             index: 0,
-            printed,
             typed: &ast::Ability::deserialize(printed).unwrap(),
             context: Context::Triggered,
         };
@@ -3866,4 +3864,44 @@ fn the_rest_of_a_reveal_needs_an_earlier_selection_from_among_it() {
         CompileResult::Unsupported { ref path, ref reason }
             if path == "account" && reason == "account:rest:group"
     ));
+}
+
+/// Scryfall's `keywords` list: absent is not empty. The intrinsic-keyword
+/// account cannot witness the AST's keywords without a list, the triggered
+/// account reads an absent list as naming none, and a null list is malformed
+/// source rather than either (CR 702.1).
+#[test]
+fn absent_source_keywords_stay_distinct_from_empty() {
+    let without = |raw: &str| {
+        changed(raw, |row| {
+            row["source"].as_object_mut().unwrap().remove("keywords");
+        })
+    };
+    let listed =
+        |raw: &str, list: serde_json::Value| changed(raw, |row| row["source"]["keywords"] = list);
+    let lowered = |raw: &str| matches!(compile(R5, raw), CompileResult::Lowered { .. });
+    // Intrinsic account: an empty list lowers, an absent one rejects.
+    for raw in [STRIP, PIE] {
+        assert!(lowered(raw));
+        assert!(lowered(&listed(raw, json!([]))));
+        assert!(matches!(
+            compile(R5, &without(raw)),
+            CompileResult::Unsupported { ref path, ref reason }
+                if path == "source.keywords" && reason == "keyword list differs from the AST"
+        ));
+    }
+    // Triggered account: absent and empty both leave the printed trigger
+    // unlisted and reject at that trigger, never at the absent list.
+    for raw in [JADE_AVENGER, THOR_ODINSON] {
+        assert!(lowered(raw));
+        let absent = format!("{:?}", compile(R5, &without(raw)));
+        let empty = format!("{:?}", compile(R5, &listed(raw, json!([]))));
+        assert_eq!(absent, empty);
+        assert!(absent.contains("path: \"keyword\""), "{absent}");
+    }
+    // A null list is neither.
+    for raw in [STRIP, JADE_AVENGER] {
+        let null = compile(R5, &listed(raw, serde_json::Value::Null));
+        assert!(matches!(null, CompileResult::Invalid { .. }), "{null:?}");
+    }
 }
