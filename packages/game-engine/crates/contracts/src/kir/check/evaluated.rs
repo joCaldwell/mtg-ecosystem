@@ -112,6 +112,35 @@ impl Walk<'_, '_> {
                 }
                 Ok(Tiers::EXECUTES)
             }
+            // CR 608.2g, 400.7: the cards are the live exiled results of an
+            // earlier step, an announced target, the controller's own hand or
+            // graveyard, or a linked pool; each is read as it is offered.
+            // Only a cast without paying the mana cost is executed so far.
+            Evaluated::Play {
+                without_mana_cost: false,
+                ..
+            } => unaudited("resolution cast paying its mana cost"),
+            Evaluated::Play { what, .. } => {
+                let admitted = match what {
+                    SetExpr::LiveResult { zone, .. } => *zone == ResultZone::Exile,
+                    SetExpr::One {
+                        object: Ref::Target { .. },
+                    }
+                    | SetExpr::Targets { .. } => true,
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of },
+                        filter,
+                    } => of.is_you() && Self::audited_filter(&ZoneExpr::Graveyards, filter).is_ok(),
+                    SetExpr::Pool { .. } | SetExpr::One { .. } => true,
+                    SetExpr::Matching { .. }
+                    | SetExpr::Revealed { .. }
+                    | SetExpr::Result { .. } => false,
+                };
+                if !admitted {
+                    return unaudited("resolution cast subject");
+                }
+                Ok(Tiers::EXECUTES)
+            }
             Evaluated::Shuffle { player } => {
                 self.audit_shuffle(player)?;
                 Ok(Tiers::EXECUTES)

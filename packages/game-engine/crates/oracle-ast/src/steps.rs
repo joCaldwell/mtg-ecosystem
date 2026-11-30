@@ -2086,6 +2086,7 @@ rewrite! { AbilityAdditionalCost, |this, path, f| { at(path, "costs", |path| thi
 rewrite! { ParsedLineTrue, |this, path, f| { at(path, "ability", |path| this.ability.rewrite(path, f))?; Ok(()) } }
 rewrite! { ParseCardResultTrue, |this, path, f| { at(path, "lines", |path| this.lines.rewrite(path, f))?; at(path, "abilities", |path| this.abilities.rewrite(path, f))?; Ok(()) } }
 rewrite! { ParseCardResultFalse, |this, path, f| { at(path, "lines", |path| this.lines.rewrite(path, f))?; Ok(()) } }
+rewrite! { CharacteristicOperandObjectWhat, |this, path, f| match this { CharacteristicOperandObjectWhat::ObjectRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { CharacteristicOperand, |this, path, f| match this { CharacteristicOperand::Object(member) => member.rewrite(path, f), CharacteristicOperand::MatchingSet(member) => member.rewrite(path, f), } }
 rewrite! { CharacteristicRelation, |this, path, f| match this { CharacteristicRelation::SharedValue(member) => member.rewrite(path, f), CharacteristicRelation::DifferentName(member) => member.rewrite(path, f), CharacteristicRelation::Not(member) => member.rewrite(path, f), } }
 rewrite! { DamageHistoryPredicateSourceTo, |this, path, f| match this { DamageHistoryPredicateSourceTo::ObjectRef(member) => member.rewrite(path, f), DamageHistoryPredicateSourceTo::PlayerRef(member) => member.rewrite(path, f), } }
@@ -13138,6 +13139,16 @@ impl Visit for PlayerFilterDamageHistoryWindow {
         match self {
             Self::During(member) => member.visit(path, walk),
             Self::Event(member) => member.visit(path, walk),
+        }
+    }
+}
+
+impl Visit for CharacteristicOperandObjectWhat {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Self::AffectedObject(_) = self { at(path, "ref", |path| walk.scalar(path, "affected-object")); }
+        if let Self::ObjectRef(member) = self {
+            member.visit(path, walk);
         }
     }
 }

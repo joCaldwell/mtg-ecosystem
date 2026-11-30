@@ -93,3 +93,18 @@ describe("characteristic comparisons retain both sides and their scope", () => {
     assert.equal(new Set(JSON.stringify(result).match(/line:0:\d+/g)).size, 2);
   });
 });
+describe("an each-static's per-object count compares with each affected object", () => {
+  // Coat of Arms; CR 611.3a.
+  it("binds Coat of Arms' \"it\" to the affected object and scopes the count to it", () => {
+    const [ability] = parsed("Each creature gets +1/+1 for each other creature on the battlefield that shares at least one creature type with it.", "Coat of Arms");
+    const [modifier] = ability.effect.modifiers;
+    assert.equal(modifier.valueScope, "each-affected-object");
+    assert.deepEqual(modifier.forEach.characteristicRelations, [shared("creature-type", { ref: "affected-object" })]);
+  });
+  it("leaves a source-relative count unscoped", () => {
+    const [ability] = parsed("Creatures you control get +1/+1 for each other creature you control that shares a creature type with this creature.");
+    const [modifier] = ability.effect.modifiers;
+    assert.equal(modifier.valueScope, undefined);
+    assert.deepEqual(modifier.forEach.characteristicRelations, [shared("creature-type", { ref: "this", noun: "creature" })]);
+  });
+});

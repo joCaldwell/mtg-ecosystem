@@ -347,20 +347,21 @@ impl Strategy<'_> {
                 flag(d, if take { Flag::Mulligan } else { Flag::Keep })?
             }
             (Reason::CommanderReturn { .. }, _) => flag(d, Flag::CommandZone)?,
-            // Reveal at entry or choose an offered resolution payment object.
+            // Reveal at entry, choose an offered resolution payment object,
+            // or cast a card the resolving instruction offers (CR 608.2g).
             // A filtered discard can avoid the larger default discard.
             (Reason::OptionalEffect, Shape::Pick { slots, .. })
                 if slots.first().is_some_and(|slot| {
                     slot.allowed
                         .iter()
-                        .any(|i| matches!(d.candidate(*i), Ok(Candidate::Object { .. })))
+                        .any(|i| d.candidate(*i).is_ok_and(optional_object))
                 }) =>
             {
                 let index = slots[0]
                     .allowed
                     .iter()
                     .copied()
-                    .find(|i| matches!(d.candidate(*i), Ok(Candidate::Object { .. })))
+                    .find(|i| d.candidate(*i).is_ok_and(optional_object))
                     .ok_or("missing optional object")?;
                 d.pick_one(d.candidate(index)?)?
             }
@@ -1141,4 +1142,16 @@ impl Strategy<'_> {
         };
         Ok(answer)
     }
+}
+
+/// An optional effect's object, or a spell a resolving instruction lets the
+/// player cast (CR 608.2g).
+fn optional_object(candidate: &Candidate<Viewer>) -> bool {
+    matches!(
+        candidate,
+        Candidate::Object { .. }
+            | Candidate::Action {
+                action: Action::Cast { .. } | Action::CastBackFace { .. },
+            }
+    )
 }

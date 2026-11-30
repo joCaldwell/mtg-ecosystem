@@ -112,26 +112,16 @@ per keyword, not a new system.
   search and hosting need it later. Foundation work is gated only on `Executes`;
   higher tiers are earned when training or hosting resumes.
 - **System plan first (Josh, 2026-11-30).** Before a system's first PR, its lane
-  writes a plan of at most about 150 lines. It contains:
-  - current debt with file:line locations;
-  - the general invariant with CR cites;
-  - non-goals, and why they stay rejected;
-  - a deletion list mapping each old arm, admission row and code to the PR that deletes it;
-  - at most four slices, each naming the limitation it removes and its consumer;
-  - the two hardest real cards for the design;
-  - one rejected alternative.
-
-  The lead and a fresh one-shot design reviewer, who tries to break the plan on
-  random archive cards from the concept, both approve it.
+  writes a plan that the lead and a fresh one-shot design reviewer both approve.
+  What the plan must contain is pending Josh's approval.
 - **Pre-flight per PR.** Before coding, a short note covers the slice, the
-  limitation removed, the deletions, the consumer, the witnesses and any
-  departure. Only departures need approval: an unplanned KIR variant, a deferred
-  deletion, an extra split or a wire change. Planned deletions are never skipped.
+  limitation removed, the consumer, the witnesses and any
+  departure. Only departures need approval: an unplanned KIR variant, an extra
+  split or a wire change.
   At most one unconsumed groundwork PR sits ahead of a real consumer.
 - **Reviews and gates.** One review pass and one gate per PR
   ([development](game-engine-development.md#inner-loop-and-one-gate)). The lead
-  assigns reviewers and rotates them at system boundaries. The reviewer checks the
-  planned deletions, reruns the guardrails on the final head and, for a claimed
+  assigns reviewers and rotates them at system boundaries. The reviewer reruns the guardrails on the final head and, for a claimed
   concept, checks five random archive cards from it: each lowers or rejects with a
   located reason.
 

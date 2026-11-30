@@ -324,6 +324,8 @@ impl<'a> Paths<'a> {
         // it remains exiled" duration follows.
         let (consumer, field) = match consumer.rsplit_once('/') {
             Some((effect, "permission")) if field == "what" => (effect, "permission"),
+            // CR 608.2g: the cards a resolution cast chooses from among.
+            Some((effect, "instruction")) if field == "fromAmong" => (effect, "instruction"),
             Some((effect, "condition")) if field == "what" => match effect.rsplit_once('/') {
                 Some((effect, "duration")) => (effect, "permission"),
                 _ => (consumer, field),
@@ -336,6 +338,7 @@ impl<'a> Paths<'a> {
                 (Some(ast::Effect::MoveZone(_)), "what")
                     | (Some(ast::Effect::PutCounters(_)), "on")
                     | (Some(ast::Effect::GrantPlayPermission(_)), "permission")
+                    | (Some(ast::Effect::PlayCard(_)), "instruction")
             )
         {
             return false;

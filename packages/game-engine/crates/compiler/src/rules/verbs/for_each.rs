@@ -39,8 +39,7 @@ pub(super) fn lower(
     let [body] = steps.as_slice() else {
         return Err(step("for_each", "instructions"));
     };
-    let value = serde_json::to_value(body).map_err(|e| unsupported("for_each", e.to_string()))?;
-    if !member_free(&value) {
+    if !member_free(body) {
         return Err(step("for_each", "member_reference"));
     }
     let filter = Some(each.filter.clone());
@@ -58,22 +57,38 @@ pub(super) fn lower(
 
 /// Whether a body's references can only denote the same objects and players
 /// in every iteration: the controller, the source, and sets it describes
-/// afresh. Any pronoun, target or relative player could name the member.
-fn member_free(value: &serde_json::Value) -> bool {
-    use serde_json::Value;
-    match value {
-        Value::Object(map) => {
-            let named = |key: &str, allowed: &[&str]| {
-                map.get(key)
-                    .and_then(Value::as_str)
-                    .is_none_or(|word| allowed.contains(&word))
-            };
-            named("ref", &["each", "all", "filter", "self", "this"])
-                && named("player", &["you"])
-                && named("owner", &["your"])
-                && map.values().all(member_free)
-        }
-        Value::Array(items) => items.iter().all(member_free),
-        _ => true,
-    }
+/// afresh. Any pronoun, target or relative player could name the member, as
+/// could a nested ability, instruction or cost, so every other node rejects.
+/// The generated operand walk reaches every object, player and zone-owner
+/// reference by construction; the one literal player relation it does not
+/// reach (an attacker's "other player in the pair") is checked on its filter.
+fn member_free(body: &ast::Effect) -> bool {
+    use ast::AbilityNode as N;
+    let mut free = true;
+    body.visit_operands(|_, node| {
+        free &= match node {
+            N::Effect(effect) | N::Step(effect) => std::ptr::eq(effect, body),
+            N::Object(object) => matches!(
+                object,
+                ast::ObjectRef::Each(_)
+                    | ast::ObjectRef::All(_)
+                    | ast::ObjectRef::Filter(_)
+                    | ast::ObjectRef::SelfObject(_)
+                    | ast::ObjectRef::This(_)
+            ),
+            N::Player(player) => matches!(player, ast::PlayerRef::You(_)),
+            N::ZoneOwner(owner) => matches!(
+                owner,
+                ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your
+            ),
+            N::Filter(filter) => !filter
+                .attacking
+                .iter()
+                .flatten()
+                .any(|defender| matches!(defender, ast::CombatDefender::OtherPlayerInPair(_))),
+            N::PlayerFilter(_) | N::Amount(_) | N::Keyword(_) | N::KeywordAmount(_) => true,
+            _ => false,
+        };
+    });
+    free
 }

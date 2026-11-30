@@ -311,6 +311,7 @@ fn validate_program(
                         kir::SetExpr::LiveResult {
                             step,
                             zone: kir::ResultZone::Battlefield,
+                            ..
                         },
                 },
             ..
@@ -1256,10 +1257,8 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
             ),
         )
     } else if pattern.casts_source() {
-        (
-            FunctioningZone::Stack,
-            matches!(kind, CardKind::Instant | CardKind::Sorcery),
-        )
+        // CR 702.85a, 305.9: any spell, never a land.
+        (FunctioningZone::Stack, kind != CardKind::Land)
     } else {
         (
             FunctioningZone::Battlefield,
@@ -1749,14 +1748,17 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 ..
             }]
         );
-        if self_cast != copies
+        // CR 702.40a, 702.85a: a source-cast trigger functions only while
+        // its spell is on the stack; the copy form also needs a copyable
+        // spell.
+        if (copies && !self_cast)
             || (self_cast
                 && (ability.condition.once_each_turn()
                     || ability.condition.your_turn()
                     || ability.condition.intervening_if().is_some()
                     || ability.modal.is_some()
                     || !ability.program.targets.is_empty()
-                    || !d.supports_cast_snapshot_copy()))
+                    || (copies && !d.supports_cast_snapshot_copy())))
         {
             return cell("trigger", "spell-copy-cast-snapshot");
         }

@@ -198,6 +198,8 @@ struct Counts {
     unless: usize,
     limit: usize,
     unbounded_targets: usize,
+    /// CR 608.2d: "any number of [objects]" chosen as the step resolves.
+    unbounded_choices: usize,
     duration: usize,
     /// CR 614.1a, 615.10: "if [an event] would [happen]" in one clause.
     would: usize,
@@ -247,6 +249,11 @@ fn printed(text: &str, statics: bool) -> Counts {
         unless: words("unless"),
         limit: phrases(&["up", "to"]),
         unbounded_targets: phrases(&["any", "number", "of", "target"]),
+        // CR 509.1b: "can block any number of creatures" is a blocking
+        // permission, not a choice.
+        unbounded_choices: phrases(&["any", "number", "of"])
+            - phrases(&["any", "number", "of", "target"])
+            - phrases(&["block", "any", "number", "of"]),
         duration: if statics {
             0
         } else {
@@ -282,6 +289,8 @@ fn own_turn_cast_limit(ability: &ast::Ability) -> bool {
 struct Carriers {
     clauses: Vec<(String, PrintedClause)>,
     unbounded: BTreeSet<String>,
+    /// Untargeted counts with no maximum.
+    unbounded_choices: BTreeSet<String>,
 }
 
 impl Carriers {
@@ -306,8 +315,18 @@ impl Carriers {
             ));
         }
         let mut unbounded = BTreeSet::new();
+        let mut unbounded_choices = BTreeSet::new();
         for (path, node) in paths.nodes() {
             match node {
+                // CR 608.2d: likewise "any number of spells" chosen while
+                // the step resolves.
+                ast::AbilityNode::Object(ast::ObjectRef::Filter(chosen))
+                    if chosen.up_to.is_none()
+                        && matches!(&*chosen.count, ast::Amount::Chosen(count)
+                            if count.minimum == 0 && count.maximum.is_none()) =>
+                {
+                    unbounded_choices.insert(format!("{path}/count"));
+                }
                 ast::AbilityNode::Object(ast::ObjectRef::Target(target)) => {
                     // CR 601.2c: no maximum distinguishes "any number of
                     // target" from an explicit zero-minimum "up to".
@@ -324,12 +343,21 @@ impl Carriers {
                 _ => {}
             }
         }
-        Self { clauses, unbounded }
+        Self {
+            clauses,
+            unbounded,
+            unbounded_choices,
+        }
     }
 
     fn add(&self, field: &str, separate_rider: Option<&str>, found: &mut Counts) {
         found.unbounded_targets += self
             .unbounded
+            .iter()
+            .filter(|p| contains_path(field, p))
+            .count();
+        found.unbounded_choices += self
+            .unbounded_choices
             .iter()
             .filter(|p| contains_path(field, p))
             .count();
@@ -345,9 +373,9 @@ impl Carriers {
                     // The count itself is unbounded. A field certifying
                     // only the minimum still identifies the numeric leaf.
                     if path == field
-                        || !path
-                            .strip_suffix("/minimum")
-                            .is_some_and(|count| self.unbounded.contains(count))
+                        || !path.strip_suffix("/minimum").is_some_and(|count| {
+                            self.unbounded.contains(count) || self.unbounded_choices.contains(count)
+                        })
                     {
                         found.limit += 1;
                     }

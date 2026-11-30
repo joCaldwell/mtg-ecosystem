@@ -481,7 +481,10 @@ fn shares_creature_type_with_your_commander(relation: &ast::CharacteristicRelati
     let ast::CharacteristicOperand::Object(operand) = shared.with.as_ref() else {
         return false;
     };
-    let ast::ObjectRef::Commander(commander) = operand.what.as_ref() else {
+    let ast::CharacteristicOperandObjectWhat::ObjectRef(what) = operand.what.as_ref() else {
+        return false;
+    };
+    let ast::ObjectRef::Commander(commander) = what.as_ref() else {
         return false;
     };
     shared.characteristic == ast::SharedCharacteristic::CreatureType

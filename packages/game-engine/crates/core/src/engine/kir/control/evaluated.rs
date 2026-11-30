@@ -9,6 +9,8 @@ mod movement;
 mod partition;
 use partition::CapturedPartition;
 mod perform;
+mod play;
+use play::PlayProgress;
 mod sampled_cards;
 mod search;
 pub(super) use search::SearchProgress;
@@ -78,6 +80,10 @@ pub(super) enum StepProgress {
     },
     Search {
         search: SearchProgress,
+    },
+    /// CR 608.2g: casting cards of the step one at a time while resolving.
+    Plays {
+        play: PlayProgress,
     },
     PartitionCaptured {
         captured: CapturedPartition,
@@ -507,7 +513,9 @@ impl RulesTxn {
             SetExpr::Targets { slots } => {
                 self.legal_kernel_object_targets(self.kernel_root()?, slots)?
             }
-            SetExpr::LiveResult { step, zone } => return self.live_result(task, *step, *zone),
+            SetExpr::LiveResult { step, zone, filter } => {
+                return self.live_result(task, *step, *zone, filter);
+            }
             SetExpr::Revealed {
                 var,
                 filter,
@@ -688,15 +696,20 @@ impl RulesTxn {
         self.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
     }
 
-    fn live_result(
+    pub(in crate::engine::kir::control) fn live_result(
         &self,
         task: &Task,
         step: u32,
         zone: ResultZone,
+        filter: &Pred,
     ) -> Result<Resolved<Vec<ObjectId>>, String> {
         let Some(result) = self.read_step_result(task, step)? else {
             return Ok(Resolved::Absent(AbsentReason::NotPerformed));
         };
+        let Resolved::Present(filter) = self.measured_filter(task, filter)? else {
+            return Ok(Resolved::Present(vec![]));
+        };
+        let you = self.entry(self.kernel_root()?.stack_id)?.controller;
         let expected = Self::result_zone(zone);
         Ok(Resolved::Present(
             result
@@ -713,10 +726,43 @@ impl RulesTxn {
                                     !self.state.rules.tokens.contains_key(&id.card)
                                 }
                             }
+                            && (filter.is_empty()
+                                || crate::query::matches_pred(
+                                    &self.object_facts(object),
+                                    you,
+                                    &filter,
+                                )
+                                .is_yes())
                     })
                 })
                 .collect(),
         ))
+    }
+
+    /// CR 608.2h: a comparison bound that names a number ("less than this
+    /// spell's mana value") is read once, as the step is performed.
+    pub(in crate::engine::kir::control) fn measured_filter(
+        &self,
+        task: &Task,
+        filter: &Pred,
+    ) -> Result<Resolved<Pred>, String> {
+        let mut measured = filter.clone();
+        for atom in &mut measured.0 {
+            match atom {
+                Atom::Power { value, .. }
+                | Atom::Toughness { value, .. }
+                | Atom::ManaValue { value, .. }
+                    if value.as_fixed().is_none() =>
+                {
+                    match self.evaluated_amount(task, value)? {
+                        Resolved::Present(bound) => *value = Amount::fixed(bound),
+                        Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(Resolved::Present(measured))
     }
 
     fn evaluated_set(
@@ -746,6 +792,37 @@ impl RulesTxn {
                 }
                 atom => rest.push(atom.clone()),
             }
+        }
+        // CR 400.3, 404.2: the cards in one denoted player's hand or
+        // graveyard, read in object order with the filter's characteristics.
+        if let ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } = zone {
+            if controllers.is_some() {
+                return Err("an owned-zone set has no controller filter".into());
+            }
+            let owner = match self.measured_player(task, of)? {
+                Resolved::Present(owner) => owner,
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            };
+            let at = if matches!(zone, ZoneExpr::Hand { .. }) {
+                Zone::Hand { owner }
+            } else {
+                Zone::Graveyard { owner }
+            };
+            let you = self.entry(self.kernel_root()?.stack_id)?.controller;
+            let rest = Pred(rest);
+            return Ok(Resolved::Present(
+                self.state
+                    .rules
+                    .objects
+                    .values()
+                    .filter(|object| {
+                        object.zone == at
+                            && crate::query::matches_pred(&self.object_facts(object), you, &rest)
+                                .is_yes()
+                    })
+                    .map(|object| object.id)
+                    .collect(),
+            ));
         }
         let (objects, _) = self.kernel_set(self.kernel_root()?, zone, &Pred(rest))?;
         Ok(Resolved::Present(match controllers {
@@ -1074,7 +1151,7 @@ impl RulesTxn {
                 }
                 false
             }
-            Evaluated::GrantPlay { what, .. } => {
+            Evaluated::GrantPlay { what, .. } | Evaluated::Play { what, .. } => {
                 matches!(self.evaluated_objects(task, what)?, Resolved::Present(objects) if !objects.is_empty())
             }
             Evaluated::Counter { .. }
@@ -1132,6 +1209,9 @@ impl RulesTxn {
         }
         if let Evaluated::Shuffle { player } = operands {
             return self.evaluate_shuffle(task, player, block);
+        }
+        if let Evaluated::Play { what, .. } = operands {
+            return self.begin_plays(task, what);
         }
         if let Evaluated::GrantPlay {
             what,

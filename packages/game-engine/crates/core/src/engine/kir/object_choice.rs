@@ -16,11 +16,15 @@ impl RulesTxn {
                 SetExpr::LiveResult {
                     step,
                     zone: ResultZone::Battlefield,
+                    filter,
                 },
         } = from
         else {
             return Err("attachment choice needs live battlefield results".into());
         };
+        if !filter.is_empty() {
+            return Err("attachment choice reads every live battlefield result".into());
+        }
         let entry = self.entry(frame.stack_id)?;
         if !self.is_live(entry.controller) {
             return Ok(vec![]);
