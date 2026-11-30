@@ -16,6 +16,8 @@ interface StepVariant {
   variant: string;
   type: string | undefined;
   tag: string | undefined;
+  /// The archived serialization: a string, a tagged object or the payload's own.
+  encoding?: { spelling: string } | { number: true } | { pairs: [string, unknown][] } | { untagged: true };
 }
 
 // Instruction lists and their operands can be nested through a recursive
@@ -188,6 +190,58 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   for (const name of clauseTags.keys()) {
     if (!clauses.has(name)) throw new Error(`${name}: missing printed-clause carrier`);
   }
+  // Unions whose archive value can be a bare string, and the fields and
+  // tags that spell a reference operand or a scalar player relation.
+  const baseType = (type: string) => type.replace(/^(?:(?:Option|Box)<)+/, "").replace(/>+$/, "");
+  const spelled = new Set<string>();
+  for (let size = -1; size !== spelled.size;) {
+    size = spelled.size;
+    for (const [name, variants] of unions)
+      if (variants.some(({ type, encoding }) => encoding && ("spelling" in encoding ||
+          ("untagged" in encoding && type && !type.startsWith("Vec<") &&
+            (baseType(type) === "String" || spelled.has(baseType(type)))))))
+        spelled.add(name);
+  }
+  const spells = (type: string) => !type.startsWith("Vec<") && !type.startsWith("(") &&
+    (baseType(type) === "String" || spelled.has(baseType(type)));
+  const listItem = (type: string) => type.match(/^(?:Option<)?Vec<(\w+)>>?$/)?.[1];
+  const scalars = new Map<string, string[]>();
+  const spellingTypes = new Set<string>();
+  const needSpelling = (type: string) => {
+    const name = baseType(type);
+    if (name === "String" || spellingTypes.has(name)) return;
+    spellingTypes.add(name);
+    for (const { type, encoding } of unions.get(name)!)
+      if (type && encoding && "untagged" in encoding && spells(type)) needSpelling(type);
+  };
+  const member = (key: string) => JSON.stringify(key.replaceAll("~", "~0").replaceAll("/", "~1"));
+  for (const [name, fields] of structs) {
+    const facts = fields.flatMap(({ key, field, type }) => {
+      if (spells(type)) {
+        needSpelling(type);
+        return [`        if let Some(value) = self.${field}.spelling() { at(path, ${member(key)}, |path| walk.scalar(path, value)); }`];
+      }
+      const item = listItem(type);
+      if (item && spells(item)) {
+        needSpelling(item);
+        return [`        at(path, ${member(key)}, |path| walk.scalar_items(path, ${type.startsWith("Option<") ? `self.${field}.iter().flatten()` : `&self.${field}`}));`];
+      }
+      return [];
+    });
+    if (facts.length) scalars.set(name, facts);
+  }
+  for (const [name, variants] of unions) {
+    const arms = variants.flatMap(({ variant, encoding }) => {
+      const pairs = encoding && "pairs" in encoding ? encoding.pairs : [];
+      const facts = pairs.filter(([, value]) => typeof value === "string")
+        .map(([key, value]) => `at(path, ${member(key)}, |path| walk.scalar(path, ${JSON.stringify(value)}));`);
+      return facts.length ? [`            Self::${variant}(_) => { ${facts.join(" ")} }`] : [];
+    });
+    if (arms.length) {
+      if (arms.length !== variants.length) arms.push("            _ => {}");
+      scalars.set(name, [`        match self {\n${arms.join("\n")}\n        }`]);
+    }
+  }
   const closure = (seeds: Iterable<string>) => {
     const reachable = new Set(seeds);
     const reaches = (type: string | undefined) => dependencies(type).some(name => reachable.has(name));
@@ -203,7 +257,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   };
   const stepTypes = closure([]);
   const abilityTypes = closure(nodes.keys());
-  const operandTypes = closure([...nodes.keys(), ...operandNodes.keys()]);
+  const operandTypes = closure([...nodes.keys(), ...operandNodes.keys(), ...scalars.keys()]);
   const canVisit = closure([...operandTypes, "i64", "Int", ...counterSpecs, ...numericEnums.keys(), ...clauses.keys()]);
   const visits = (type: string | undefined) => dependencies(type).some(name => canVisit.has(name));
 
@@ -237,7 +291,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     const call = node ? `walk.node(path, AbilityNode::${node}(self));` : "";
     const observe = operand && abilityType ? `        if walk.operands { ${call} }` : call && `        ${call}`;
     const facts = clauses.get(name)?.map(fact => `        ${fact}`).join("\n");
-    const content = [prune, observe, facts, body].filter(Boolean).join("\n");
+    const scalar = scalars.get(name)?.join("\n");
+    const content = [prune, observe, facts, scalar, body].filter(Boolean).join("\n");
     return `impl Visit for ${name} {\n    ${visit} {\n${content}\n    }\n}`;
   };
   const impls = names.filter(name => reachable.has(name)).map(name => {
@@ -280,6 +335,69 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     if (arms.length !== variants.length) arms.push("            _ => {}");
     return emit(name, `        match self {\n${arms.join("\n")}\n        }`);
   });
+  const spellings = [...spellingTypes].sort().map(name => {
+    const arms = unions.get(name)!.flatMap(({ variant, type, encoding }) =>
+      encoding && "spelling" in encoding ? [`Self::${variant} => Some(${JSON.stringify(encoding.spelling)})`]
+        : encoding && "untagged" in encoding && type && spells(type) ? [`Self::${variant}(member) => member.spelling()`] : []);
+    if (arms.length !== unions.get(name)!.length) arms.push("_ => None");
+    return `spelling! { ${name}: ${arms.join(", ")} }`;
+  });
+
+  // A printed {"ref":"self"} is an empty self variant or a struct holding only
+  // the self literal. Every type that can reach one gets a mutable rewrite.
+  const selfVariant = (variants: StepVariant[]) => variants.find(({ type, encoding }) => {
+    const payload = type?.match(/^Box<(\w+)>$/)?.[1];
+    return encoding && "pairs" in encoding && JSON.stringify(encoding.pairs) === '[["ref","self"]]' &&
+      payload && structs.get(payload)?.length === 0;
+  });
+  const selfCarriers = new Set<string>();
+  for (const [name, variants] of unions) if (selfVariant(variants)) selfCarriers.add(name);
+  for (const [name, fields] of structs) {
+    const literal = fields.length === 1 && fields[0].key === "ref" ? unions.get(fields[0].type) : undefined;
+    if (literal?.length === 1 && JSON.stringify(literal[0].encoding) === '{"spelling":"self"}') selfCarriers.add(name);
+  }
+  const rewritable = new Set(selfCarriers);
+  for (let size = -1; size !== rewritable.size;) {
+    size = rewritable.size;
+    const reaches = (type: string | undefined) => dependencies(type).some(name => rewritable.has(name));
+    for (const [name, fields] of structs) if (fields.some(({ type }) => reaches(type))) rewritable.add(name);
+    for (const [name, variants] of unions) if (variants.some(({ type }) => reaches(type))) rewritable.add(name);
+  }
+  if (!rewritable.has("Ability")) throw new Error("abilities cannot reach a self reference");
+  const rewrite = "fn rewrite<E>(&mut self, path: &mut String, f: &mut dyn FnMut(&str, SelfReference<'_>) -> Result<(), E>) -> Result<(), E>";
+  const rewriteCall = (value: string, type: string): string => {
+    const tuple = type.match(/^\(([^()]+?),?\)$/);
+    if (tuple) {
+      const calls = tuple[1].split(", ").flatMap((member, index) =>
+        dependencies(member).some(name => rewritable.has(name))
+          ? [`at(path, ${index}, |path| ${rewriteCall(`${value}.${index}`, member)})?;`] : []);
+      return `{ ${calls.join(" ")} Ok(()) }`;
+    }
+    if (!/^(?:(?:Vec|Box|Option)<)*[A-Z]\w*>*$/.test(type)) throw new Error(`unsupported self rewrite field ${type}`);
+    return `${value}.rewrite(path, f)`;
+  };
+  const rewrites = names.filter(name => rewritable.has(name)).map(name => {
+    const fields = structs.get(name);
+    let body: string;
+    if (selfCarriers.has(name) && fields) {
+      body = `f(path, SelfReference::${name}(this))`;
+    } else if (fields) {
+      const children = fields.filter(({ type }) => dependencies(type).some(type => rewritable.has(type))).map(({ key, field, type }) =>
+        `at(path, ${JSON.stringify(key.replaceAll("~", "~0").replaceAll("/", "~1"))}, |path| ${rewriteCall(`this.${field}`, type)})?;`);
+      body = `{ ${[...children, "Ok(())"].join(" ")} }`;
+    } else {
+      const variants = unions.get(name)!;
+      const carrier = selfCarriers.has(name) ? selfVariant(variants)! : undefined;
+      const arms = variants.filter(({ type }) => dependencies(type).some(type => rewritable.has(type))).map(({ variant, type }) =>
+        `${name}::${variant}(member) => ${rewriteCall("member", type!)},`);
+      if (arms.length !== variants.length) arms.push("_ => Ok(()),");
+      const head = carrier ? `${name}::${carrier.variant}(_) => f(path, SelfReference::${name}(this)), ` : "";
+      body = `match this { ${head}${arms.join(" ")} }`;
+    }
+    return `rewrite! { ${name}, |this, path, f| ${body} }`;
+  });
+  const carriers = [...selfCarriers].map(name => `    ${name}(&'a mut ${name}),`);
+
   const tags = unions.get("Effect")!.map(({ variant, tag }) => {
     if (!tag) throw new Error(`Effect::${variant} has no archived effect tag`);
     return `            Self::${variant}(${tag.startsWith('"') ? "_" : "member"}) => ${tag},`;
@@ -340,6 +458,12 @@ pub enum AbilityNode<'a> {
 ${[...operandNodes].map(([type, node]) => `    ${node}(&'a ${type}),`).join("\n")}
 }
 
+/// A printed source self-reference (\`{"ref":"self"}\`) and the typed
+/// carrier that holds it, for rewriting in place.
+pub enum SelfReference<'a> {
+${carriers.join("\n")}
+}
+
 /// A word or phrase whose semantic carrier is certified at an archive path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrintedClause {
@@ -391,7 +515,7 @@ ${headers.join("\n")}
 
     /// Visit typed instructions and operands at their block-relative paths.
     pub fn visit_nodes<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: false, node: &mut node, printed: None });
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: false, node: &mut node, printed: None, scalars: None });
     }
 
     /// Visit every instruction in a typed step list at its block-relative path.
@@ -402,24 +526,35 @@ ${headers.join("\n")}
                 step(path, effect);
             }
         };
-        self.visit(&mut String::new(), &mut Walk { steps_only: true, operands: false, node: &mut visitor, printed: None });
+        self.visit(&mut String::new(), &mut Walk { steps_only: true, operands: false, node: &mut visitor, printed: None, scalars: None });
     }
 
     /// Visit every typed node, operands included, at its block-relative path.
     pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut node, printed: None });
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut node, printed: None, scalars: None });
     }
 
     /// Visit typed printed-clause carriers and integers at their archive paths.
     pub fn visit_printed<'a>(&'a self, mut fact: impl FnMut(&str, PrintedCarrier<'a>)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut |_, _| {}, printed: Some(&mut fact) });
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut |_, _| {}, printed: Some(&mut fact), scalars: None });
+    }
+
+    /// Visit every archived string member (a field, a list item or a union
+    /// tag) at its own path, with the string it spells.
+    pub fn visit_scalars<'a>(&'a self, mut scalar: impl FnMut(&str, &'a str)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut |_, _| {}, printed: None, scalars: Some(&mut scalar) });
+    }
+
+    /// Visit every printed \`{"ref":"self"}\` carrier mutably at its block-relative path.
+    pub fn rewrite_self_references<E>(&mut self, mut f: impl FnMut(&str, SelfReference<'_>) -> Result<(), E>) -> Result<(), E> {
+        self.rewrite(&mut String::new(), &mut f)
     }
 }
 
 impl Effect {
     /// Visit an instruction and its nested operands at their step-relative paths.
     pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
-        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut node, printed: None });
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut node, printed: None, scalars: None });
     }
 
     /// The archive spelling of this instruction's discriminant.
@@ -435,18 +570,110 @@ trait Visit {
 }
 
 type PrintedVisitor<'f, 'a> = &'f mut dyn FnMut(&str, PrintedCarrier<'a>);
+type ScalarVisitor<'f, 'a> = &'f mut dyn FnMut(&str, &'a str);
 
 struct Walk<'f, 'a> {
     steps_only: bool,
     operands: bool,
     node: &'f mut dyn FnMut(&str, AbilityNode<'a>),
     printed: Option<PrintedVisitor<'f, 'a>>,
+    scalars: Option<ScalarVisitor<'f, 'a>>,
 }
+
+/// The archive string a typed value encodes as, when it is a bare string.
+trait Spelling {
+    fn spelling(&self) -> Option<&str>;
+}
+
+impl Spelling for String {
+    fn spelling(&self) -> Option<&str> {
+        Some(self)
+    }
+}
+
+impl<T: Spelling> Spelling for Box<T> {
+    fn spelling(&self) -> Option<&str> {
+        (**self).spelling()
+    }
+}
+
+impl<T: Spelling> Spelling for Option<T> {
+    fn spelling(&self) -> Option<&str> {
+        self.as_ref().and_then(T::spelling)
+    }
+}
+
+macro_rules! spelling {
+    ($name:ident: $($arm:tt)*) => {
+        impl Spelling for $name {
+            fn spelling(&self) -> Option<&str> {
+                match self { $($arm)* }
+            }
+        }
+    };
+}
+
+${spellings.join("\n")}
+
+trait Rewrite {
+    ${rewrite};
+}
+
+impl<T: Rewrite> Rewrite for Box<T> {
+    ${rewrite} {
+        (**self).rewrite(path, f)
+    }
+}
+
+impl<T: Rewrite> Rewrite for Option<T> {
+    ${rewrite} {
+        match self {
+            Some(child) => child.rewrite(path, f),
+            None => Ok(()),
+        }
+    }
+}
+
+impl<T: Rewrite> Rewrite for Vec<T> {
+    ${rewrite} {
+        for (index, child) in self.iter_mut().enumerate() {
+            at(path, index, |path| child.rewrite(path, f))?;
+        }
+        Ok(())
+    }
+}
+
+macro_rules! rewrite {
+    ($name:ident, |$this:ident, $path:ident, $f:ident| $body:expr) => {
+        impl Rewrite for $name {
+            ${rewrite.replace("path:", "$path:").replace("f:", "$f:")} {
+                let $this = self;
+                $body
+            }
+        }
+    };
+}
+
+${rewrites.join("\n")}
 
 impl<'a> Walk<'_, 'a> {
     fn node(&mut self, path: &str, node: AbilityNode<'a>) {
         if !self.steps_only || matches!(node, AbilityNode::Step(_)) {
             (self.node)(path, node);
+        }
+    }
+
+    fn scalar(&mut self, path: &str, value: &'a str) {
+        if let Some(visit) = &mut self.scalars {
+            visit(path, value);
+        }
+    }
+
+    fn scalar_items<T: Spelling + 'a>(&mut self, path: &mut String, items: impl IntoIterator<Item = &'a T>) {
+        for (index, item) in items.into_iter().enumerate() {
+            if let Some(value) = item.spelling() {
+                at(path, index, |path| self.scalar(path, value));
+            }
         }
     }
 
@@ -471,11 +698,12 @@ impl<'a> Walk<'_, 'a> {
     }
 }
 
-fn at(path: &mut String, segment: impl Display, f: impl FnOnce(&mut String)) {
+fn at<R>(path: &mut String, segment: impl Display, f: impl FnOnce(&mut String) -> R) -> R {
     let end = path.len();
     write!(path, "/{segment}").expect("writing to String");
-    f(path);
+    let result = f(path);
     path.truncate(end);
+    result
 }
 
 // A power/toughness counter's two signed components (CR 122.1a) are
@@ -611,7 +839,10 @@ for (const [, kind, name, body] of source.matchAll(/^pub (struct|enum) (\w+) \{\
     } else {
       const variant = line.match(/^    (\w+)(?:\((.+)\))?,$/);
       if (!variant) throw new Error(`${name}: unrecognized variant ${line}`);
-      variants.push({ variant: variant[1], type: variant[2], tag: undefined });
+      variants.push({
+        variant: variant[1], type: variant[2], tag: undefined,
+        encoding: variant[2] ? undefined : { spelling: rename ?? variant[1] },
+      });
       if (rename) names.add(rename);
       rename = undefined;
     }
@@ -621,6 +852,34 @@ for (const [, kind, name, body] of source.matchAll(/^pub (struct|enum) (\w+) \{\
     unions.set(name, variants);
     if (names.size) literals.set(name, names);
   }
+}
+
+// Custom encoders spell unit variants, tag object variants and pass untagged
+// payloads through. Derived unions only spell unit variants.
+const rustString = (literal: string) => JSON.parse(literal) as string;
+for (const [, name, body] of source.matchAll(/^impl Serialize for (\w+) \{\n([\s\S]+?)^\}/gm)) {
+  const variants = unions.get(name);
+  if (!variants) continue;
+  for (const variant of variants) variant.encoding = undefined;
+  for (const [, owner, variant, rest] of body.matchAll(/^ {12}(\w+)::(\w+)(.*)$/gm)) {
+    const member = owner === name ? variants.find(v => v.variant === variant) : undefined;
+    if (!member) continue;
+    const spelled = rest.match(/^ => serializer\.serialize_str\(("(?:[^"\\]|\\.)*")\),$/);
+    const tagged = rest.match(/^\(member\) => tagged\(member, &\[(.*)\], serializer\),$/);
+    if (spelled) member.encoding = { spelling: rustString(spelled[1]) };
+    else if (/^ => serializer\.serialize_i64\(-?\d+\),$/.test(rest)) member.encoding = { number: true };
+    else if (/^\(member\) => member\.serialize\(serializer\),$/.test(rest)) member.encoding = { untagged: true };
+    else if (tagged) member.encoding = {
+      pairs: [...tagged[1].matchAll(/\(("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\)/g)]
+        .map(([, key, value]) => [rustString(key), JSON.parse(rustString(value))]),
+    };
+  }
+  const missing = variants.find(v => !v.encoding);
+  if (missing) throw new Error(`${name}::${missing.variant}: unrecognized archive encoding`);
+}
+for (const [name, variants] of unions) {
+  const missing = variants.find(v => !v.encoding);
+  if (missing) throw new Error(`${name}::${missing.variant}: derived payload variants are not archived`);
 }
 
 const encoder = source.match(/^impl Serialize for Effect \{\n[\s\S]+?^\}/m);
