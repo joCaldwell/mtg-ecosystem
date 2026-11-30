@@ -425,7 +425,9 @@ fn counter_regeneration_lethal_damage_batch_resumes_after_concession() {
     cast_on(&mut game, 2, &[4], target);
     pass_round(&mut game);
     for _ in 0..32 {
-        if matches!(game.state.rules.frame, Frame::SettleBatch { .. }) {
+        if matches!(&game.state.rules.frame, Frame::SettleBatch { batch }
+            if matches!(batch.completion(), BatchCompletion::StateBased { .. }))
+        {
             break;
         }
         game.advance(Budget::new(1));

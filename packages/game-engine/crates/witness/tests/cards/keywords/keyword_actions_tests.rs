@@ -270,7 +270,9 @@ fn fight_uses_power_after_the_preceding_effect_and_rejects_forged_power() {
     reject(
         &game,
         |state| {
-            state["frame"]["transaction"]["entries"][0]["original_amount"] = "9".into();
+            let entry = &mut state["frame"]["batch"]["occurrences"][0]["group"]["entries"][0];
+            entry["original_amount"] = "9".into();
+            entry["amount"] = "9".into();
         },
         "unbound fight damage",
     );
