@@ -58,6 +58,15 @@ impl CommanderLedger {
     pub fn history(&self, card: CardId) -> Option<&CommanderHistory> {
         self.records.get(&card)
     }
+    pub(super) fn casts_from_command(&self, caster: PlayerId) -> Quantity {
+        self.records
+            .values()
+            .filter_map(|history| history.command_casts.get(&caster))
+            .fold(Quantity::zero(), |mut total, count| {
+                total.add(count);
+                total
+            })
+    }
     pub fn tax(&self, card: CardId, caster: PlayerId) -> Result<Quantity, String> {
         let h = self
             .records

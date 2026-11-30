@@ -548,6 +548,7 @@ and reads its object with a `kir::Pred` relative to the ability's controller;
 | `Enters` | the resulting battlefield; a characteristic read retains the entrant as `Entered` evidence (CR 603.6a) |
 | `Dies` | the battlefield just before the move, for any permanent, including "put into a graveyard from the battlefield" (CR 700.4, 603.10a) |
 | `Attacks` | the attacker's facts before the declaration (CR 508.3a) |
+| `AttackDeclaration` | one completed declaration, with the matching attackers counted across defenders (CR 508.1m, 508.3c–d) |
 | `AttacksUnblocked` | an attacker left unblocked at its defender's declaration (CR 509.3g, 802.4) |
 | `Draws` | one successful draw and its player (CR 121.2, 603.2g) |
 | `BecomesTarget` | the targeted permanent and announcing spell or ability, captured at choice and committed after costs. Trigger-generated matches wait for the next APNAP wave (CR 601.2c/i, 602.2b, 603.3d, 733.1) |
@@ -648,12 +649,20 @@ controller (CR 603.7, 603.12).
 | Next turn's upkeep begins | Controller draws fixed cards. |
 | Controller's next upkeep begins | Controller draws or randomly discards a fixed count. |
 | Optional fixed mana payment completes | Announce one target for the separate reflexive ability. |
+| Optional exile of the source's own death-event card completes | Announce one creature card in the controller's graveyard to return to hand. |
 
 Captures bind exact incarnations (CR 603.7c). Phased-out sources use the
 parent's last-known facts. Step watermarks and retired receipts prevent
 duplicate firings. These one-shot rows earn `Executes` (`ResolutionTriggerV1`).
-The frozen block account currently declines reflexive bodies. A delayed
-departure return requires a proved exile capture and a bound departure event.
+The block account certifies these reflexive bodies separately from their
+parent. A linked return under CR 610.3 requires the duration's expiry and the
+exact exiled incarnation to authorize the immediate move.
+
+Fixed amass (CR 701.47a) uses a conditional 0/0 token recipe, then a public
+choice of an Army creature the resolving player controls. Counter replacements
+apply to the chosen creature before the additive subtype effect. State-based
+actions wait until resolution completes. Amount bindings and references to
+the resulting Army require their own proof.
 
 A permanent spell's paid alternative cost may register a delayed body that
 captures the exact battlefield incarnation created on resolution. Dash uses

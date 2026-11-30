@@ -833,6 +833,10 @@ fn signed(n: &ast::SignedAmount) -> Result<Amount, Failure> {
 /// whenever it is read. A bonus of zero contributes nothing. A penalty
 /// ("-1/-1 for each") has no nonnegative count form and rejects by name.
 fn counted(n: &ast::SignedAmount, set: &SetExpr) -> Result<Amount, Failure> {
+    scaled(n, Amount::Count { set: set.clone() })
+}
+
+fn scaled(n: &ast::SignedAmount, count: Amount) -> Result<Amount, Failure> {
     let value = fixed_nonnegative(&n.amount)?;
     if value == Quantity::zero() {
         return Ok(Amount::fixed(0));
@@ -840,7 +844,6 @@ fn counted(n: &ast::SignedAmount, set: &SetExpr) -> Result<Amount, Failure> {
     if matches!(&*n.sign, ast::SignedAmountSign::Minus1) {
         return Err(gap("modifier:for-each:negative"));
     }
-    let count = Amount::Count { set: set.clone() };
     Ok(if value == Quantity::from(1) {
         count
     } else {
@@ -1043,6 +1046,7 @@ fn amount(value: &ast::Amount) -> Result<Amount, Failure> {
         ast::Amount::Count(n) => Ok(Amount::Count {
             set: counted_set(&n.of, None)?,
         }),
+        ast::Amount::CastCount(n) => command_zone_casts(n),
         // CR 122.1: counters of one kind on the source itself.
         ast::Amount::CounterCount(_) => crate::operands::source_counter_amount(value)
             .map_err(|_| gap("conditional:amount:counter_count")),
@@ -1061,6 +1065,37 @@ fn amount(value: &ast::Amount) -> Result<Amount, Failure> {
         }
         other => Err(gap(&format!("conditional:amount:{}", variant(other)))),
     }
+}
+
+/// CR 601.2i, 903.3 and 903.8: the controller's completed casts from the
+/// command zone of cards designated as commanders for this game.
+fn command_zone_casts(n: &ast::AmountCastCount) -> Result<Amount, Failure> {
+    let terms = &*n.what;
+    if n.during != ast::AmountCastCountDuring::ThisGame
+        || !matches!(&*n.who, ast::AmountPlayerActionCountWho::PlayerRef(who)
+            if matches!(&**who, ast::PlayerRef::You(_)))
+        || !matches!(
+            n.from.as_deref(),
+            Some(ast::ZoneRef {
+                zone: ast::Zone::Command,
+                depth: None,
+                position: None,
+                owner: None,
+            })
+        )
+        || n.not_from.is_some()
+        || terms.cls != Some(ast::ObjectFilterCls::Spell)
+        || terms.commander.is_none()
+        || !matches!(terms.own, None | Some(ast::ObjectFilterOwn::You))
+        || present_fields(terms)
+            .iter()
+            .any(|field| !matches!(*field, "cls" | "commander" | "own"))
+    {
+        return Err(gap("amount:cast-count:game-command-zone"));
+    }
+    Ok(Amount::CommandZoneCasts {
+        player: PlayerExpr::static_controller(),
+    })
 }
 
 fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
@@ -1642,6 +1677,16 @@ fn modify(
     for modifier in &x.modifiers {
         let change = match modifier {
             M::Pt(m) => match &m.for_each {
+                None if matches!(m.multiplier.as_deref(), Some(ast::Amount::CastCount(_)))
+                    && m.condition.is_none()
+                    && m.condition_scope.is_none() =>
+                {
+                    let count = amount(m.multiplier.as_deref().unwrap())?;
+                    Change::PowerToughness {
+                        power: scaled(&m.power, count.clone())?,
+                        toughness: scaled(&m.toughness, count)?,
+                    }
+                }
                 Some(each)
                     if m.multiplier.is_none()
                         && m.value_scope.is_none()

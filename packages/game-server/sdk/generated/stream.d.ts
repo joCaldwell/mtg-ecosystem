@@ -793,6 +793,14 @@ export type Amount =
       caster: PlayerExpr;
     }
   | {
+      amount: "command_zone_casts";
+      player: PlayerExpr;
+    }
+  | {
+      amount: "turn_casts";
+      player: PlayerExpr;
+    }
+  | {
       amount: "sum";
       terms: Amount[];
     }
@@ -1688,6 +1696,11 @@ export type Node =
         payment: ManaCost;
         program: SpellProgram;
       };
+    }
+  | {
+      reflexive_exile_after_death: {
+        program: SpellProgram;
+      };
     };
 /**
  * simultaneous event unless its rule says otherwise (CR 608.2c, 101.4).
@@ -2149,6 +2162,11 @@ export type SubjectChoiceAction =
     }
   | {
       action: "attach_source";
+    }
+  | {
+      action: "grow_and_add_type";
+      amount: number;
+      subtype: CreatureType;
     };
 /**
  * A public domain for a resolution choice.
@@ -2281,6 +2299,13 @@ export type EventPattern =
   | {
       attacker: Pred;
       event: "attacks";
+    }
+  | {
+      attackers: Pred;
+      cmp: Cmp;
+      count: number;
+      event: "attack_declaration";
+      player: PlayerExpr;
     }
   | {
       attacker: Pred;

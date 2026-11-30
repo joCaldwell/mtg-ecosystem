@@ -18407,6 +18407,105 @@
       "ast_sha256": "99ee7ceaa90642659eba44f8bb7be996f85300864c2e77184654336bc4b02082",
       "archive": "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json",
       "archive_line": 24578
+    },
+    {
+      "file": "phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/031cfc7d-8bda-454b-b88a-15d3f5fe47e2.json",
+      "oracle_id": "031cfc7d-8bda-454b-b88a-15d3f5fe47e2",
+      "record_sha256": "03130824fd58767ae2d284c4e0159a13513ce4ff5638e48e210fe1e3233d75c3",
+      "source_sha256": "481317e636f62883960287b31675c2311e2ef440e4d0087e2fbf8464dbe30591",
+      "ast_sha256": "3014397e4d4d58c5f1f50d77fd1c0b03a4dd646c89d72c79e16f0bb0bfc9deeb",
+      "archive": "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json",
+      "archive_line": 507
+    },
+    {
+      "file": "phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/426fa8e8-b0f9-4b6c-b22b-04ec2073187a.json",
+      "oracle_id": "426fa8e8-b0f9-4b6c-b22b-04ec2073187a",
+      "record_sha256": "c7a5d8cc99a969591839dd2648e87df0f3affc9733752b6edc166e70832f92a2",
+      "source_sha256": "bdf8ea01a2f4383fbe60375eba5900f69bfacad3cf04ad20c59e6fc47d22f727",
+      "ast_sha256": "17180b6963252cfadbeda34e7ea23e194c25991aea90b2f41e791dc6b5ce1b05",
+      "archive": "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json",
+      "archive_line": 9984
+    },
+    {
+      "file": "phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/464bfcdb-a82b-4573-92a4-c5e463724fbe.json",
+      "oracle_id": "464bfcdb-a82b-4573-92a4-c5e463724fbe",
+      "record_sha256": "33d52f5f3361a2cad02a9119d249c4893958df7fd43e3d5cd5f624441cea3a07",
+      "source_sha256": "0d540fc7aecbc77b056d8c8350e7d2493afd97604c42898e22da26aeca830116",
+      "ast_sha256": "ec32b896f43839c1eca9772da5381d75f6cba8d2d2dc6641294fab74b1b481dc",
+      "archive": "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json",
+      "archive_line": 10567
+    },
+    {
+      "file": "phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/5f15125e-ae89-471e-b055-226a783bc7c1.json",
+      "oracle_id": "5f15125e-ae89-471e-b055-226a783bc7c1",
+      "record_sha256": "e46c1a34782465506120bdf6aed7972de616e793492cf9cb071a49a912b86e11",
+      "source_sha256": "323b045e3b28c84008d8321d6edd90a46f39358237bb9d1f2acb96ecc50550d0",
+      "ast_sha256": "a001226cc1e9921a20f99fc95aca3282a1a11610f63930f5b6f868095828c122",
+      "archive": "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json",
+      "archive_line": 14274
+    },
+    {
+      "file": "phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/755230c3-0b89-4123-bed4-2f7729daa859.json",
+      "oracle_id": "755230c3-0b89-4123-bed4-2f7729daa859",
+      "record_sha256": "5556d6f5c57415a5ff32fe2628fd6a6c581652b442ab81186005e440b053c21b",
+      "source_sha256": "07063f895a782a806ff0e9d426185285654eb97b61b3b32c8104505ea15f482e",
+      "ast_sha256": "8c48a1f60f30879378e743cfdc9031052437b14600c26be5cdbb0aa131d1681e",
+      "archive": "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json",
+      "archive_line": 17663
+    },
+    {
+      "file": "phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/979a5d92-1c67-4fa4-b932-638b0cc1adcd.json",
+      "oracle_id": "979a5d92-1c67-4fa4-b932-638b0cc1adcd",
+      "record_sha256": "d72c4e34aeaf89ea2a1d17f45ae549c2261c1be097b28af517a5dfd3d08b7d70",
+      "source_sha256": "e986b00aa025891f3d17493d0c30c763c41e8604d7094b9b9799e6fa0bf25209",
+      "ast_sha256": "53a6d063dd14be8e6c25cbdb64fb059a5a4e93b9442e7504a867c8f8e47858eb",
+      "archive": "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json",
+      "archive_line": 22843
+    },
+    {
+      "file": "phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/9ba89c25-5302-414f-a2ec-436b8981999d.json",
+      "oracle_id": "9ba89c25-5302-414f-a2ec-436b8981999d",
+      "record_sha256": "a12cff25f25e013e1eb5cbd3938c48c76f485d28168432c44a49124124c441bb",
+      "source_sha256": "278050a1f0d37fe3ea8ea6fa17aa309608cec4f80d7fc902cb497013eb953b52",
+      "ast_sha256": "526e744f7c821a5b0472ef6e6393606e5ab139fa2f19263bd8b3e30536cf6432",
+      "archive": "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json",
+      "archive_line": 23463
+    },
+    {
+      "file": "phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/85643f9b-49ea-434b-9f27-c1431064345e.json",
+      "oracle_id": "85643f9b-49ea-434b-9f27-c1431064345e",
+      "record_sha256": "06967c40b03ff1a7d18ac5eaf5d6229ea1ed123f6a44827bddfd39ca38891b10",
+      "source_sha256": "21e2b61a5b668e5dc31c72f8ca09502343826302399426f957c7b882ee71f066",
+      "ast_sha256": "6937e200e6b2b8ba5de4ffe2078fafac1ae447f668f8305ecb8654e83e6755f8",
+      "archive": "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json",
+      "archive_line": 20081
+    },
+    {
+      "file": "phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/9dd755a5-0bef-4bde-92fa-14ef2a1a1410.json",
+      "oracle_id": "9dd755a5-0bef-4bde-92fa-14ef2a1a1410",
+      "record_sha256": "a1a05a6d9be68bbf3cdd9d4145fcb55973632be42b9703e822ddf578a718a237",
+      "source_sha256": "daaa75a86fc8ac90ee5b1ace71865e44cfc2e814110ae46b51caa8463dd03c40",
+      "ast_sha256": "0c1f227de3b28aa71125e8b1ae2bed91e9636a0396054a7ee767084907709a29",
+      "archive": "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json",
+      "archive_line": 23796
+    },
+    {
+      "file": "phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/e4ab5ee4-4683-4219-9e15-31975e69efbb.json",
+      "oracle_id": "e4ab5ee4-4683-4219-9e15-31975e69efbb",
+      "record_sha256": "b1a7b622317fcc815c4cff881b35e792c0a0401bdaeb5cb5b66ab0dd5a3e229d",
+      "source_sha256": "52d9828f8a04c009dc37446af4e56fb0e9d63ae78153baf5960911c9b5aa62d7",
+      "ast_sha256": "c522902f3ef9e6179fac45cb5ac5fb4f0d7956f4bc648e60b6e90ced6148447c",
+      "archive": "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json",
+      "archive_line": 34503
+    },
+    {
+      "file": "phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/e938ee4c-d5df-4d93-bd61-9e518fb1dc30.json",
+      "oracle_id": "e938ee4c-d5df-4d93-bd61-9e518fb1dc30",
+      "record_sha256": "1344f05a68b94e617e33b87e2bfccf56d0019ac7bc38a008a27f6343e3075cd4",
+      "source_sha256": "2e8e5e205352bd946037c42cb032c0049eba564e15cf5dd7c2e2ab33fc75d494",
+      "ast_sha256": "7fae2fbef4eb705ea5b4eb4ed26ce272cdb0fb30feb6cd3667d82bc49b086876",
+      "archive": "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json",
+      "archive_line": 35215
     }
   ]
 }

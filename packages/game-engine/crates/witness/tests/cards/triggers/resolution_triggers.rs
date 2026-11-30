@@ -136,14 +136,41 @@ fn resolution_created_end_step_token_survives_the_activated_sources_sacrifice() 
     assert_recoverable((&g).into());
 }
 
-/// Sparktongue Dragon's "When you do, it deals 3 damage to any target"
-/// creates a reflexive trigger the block account declines.
 #[test]
-fn resolution_created_reflexive_trigger_rejects_at_the_account() {
-    crate::account_rejects(
-        SPARKTONGUE_DRAGON,
-        "account:vocabulary:effect=create-reflexive-trigger",
-    );
+fn resolution_created_reflexive_targets_after_the_payment() {
+    let mut game = Game::new(prepare(
+        board(&[SPARKTONGUE_DRAGON], TurnStep::PrecombatMain)
+            .permanent_or_hand("Sparktongue Dragon", 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false),
+    ));
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
+    let payment = vocabulary::until_reason(&mut game, Reason::OptionalEffect);
+    assert_eq!(payment.player, PlayerId(0));
+    assert!(game.top().unwrap().entity_targets.is_empty());
+    let answer = payment
+        .pick_one(&Candidate::Flag { flag: Flag::Accept })
+        .unwrap();
+    game.respond(payment.player, payment.id, answer).unwrap();
+    Driver::pay(&mut game, &[6, 7, 8]);
+    let target = Driver::request(&mut game, 1);
+    assert!(target.candidates.contains(&Candidate::Player {
+        player: PlayerId(1)
+    }));
+    assert_recoverable((&game).into());
+    let answer = target.entity_targets(vec![TargetEntity::Player {
+        player: PlayerId(1),
+    }]);
+    game.respond(target.player, target.id, answer).unwrap();
+    settle(&mut game);
+    assert_eq!(game.state.rules.players[1].life, 37.into());
 }
 
 /// Lucius the Eternal's "exile it ... return this card from exile" leaves
