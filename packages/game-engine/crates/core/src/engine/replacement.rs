@@ -532,7 +532,9 @@ impl RulesTxn {
         Ok(match &request.choice {
             ReplacementChoice::Order { offered, .. } => Self::distinct_sources(offered)?
                 .into_iter()
-                .map(|object| Candidate::Object { object })
+                .map(|object| Candidate::Replacement {
+                    choice: ReplacementOption::Source { object },
+                })
                 .collect(),
             ReplacementChoice::Entry {
                 spec: EntryChoiceSpec::Color,
@@ -589,8 +591,8 @@ impl RulesTxn {
         });
         Ok(Some(self.decision(
             request.chooser,
-            Reason::ReplacementOrder {
-                subject: request.shown,
+            Reason::Replacement {
+                affected: request.shown.map(|object| TargetEntity::Object { object }),
             },
             candidates,
             Shape::Pick {
@@ -612,7 +614,12 @@ impl RulesTxn {
             return Err("wrong replacement order chooser".into());
         }
         let chosen = match (&request.choice, input.one()?) {
-            (ReplacementChoice::Order { offered, .. }, Candidate::Object { object }) => {
+            (
+                ReplacementChoice::Order { offered, .. },
+                Candidate::Replacement {
+                    choice: ReplacementOption::Source { object },
+                },
+            ) => {
                 let key = *offered
                     .iter()
                     .find(|key| key.source == *object)

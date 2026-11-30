@@ -383,13 +383,18 @@ pub fn encode(
         .enumerate()
     {
         let (kind, entity, seat, a, b) = match k {
-            Candidate::Object { object: h } => (0, object(h), -1, 0, 0),
+            Candidate::Object { object: h }
+            | Candidate::Replacement {
+                choice: ReplacementOption::Source { object: h },
+            } => (0, object(h), -1, 0, 0),
             Candidate::Stack { stack: h } => {
                 (15, stack.get(h.0.as_str()).copied().unwrap_or(-1), -1, 0, 0)
             }
             Candidate::Player { player } => (1, -1, relative(*player), 0, 0),
             Candidate::Trigger { .. } => (2, -1, -1, 0, 0),
-            Candidate::DamageEffect { .. } => (3, -1, -1, 0, 0),
+            Candidate::Replacement {
+                choice: ReplacementOption::Damage { .. },
+            } => (3, -1, -1, 0, 0),
             Candidate::Color { color: c } => (4, -1, -1, color(*c) as i32, 0),
             Candidate::CreatureType { kind } => (17, -1, -1, i32::from(kind.index()), 0),
             Candidate::ManaBundle { symbols } => {

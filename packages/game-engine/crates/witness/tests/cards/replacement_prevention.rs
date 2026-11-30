@@ -141,7 +141,7 @@ fn combat(
                     .map(|(b, a)| (object(g, *b), object(g, *a)))
                     .collect(),
             ),
-            Reason::DamageEffect { .. } => {
+            Reason::Replacement { .. } => {
                 // The pending choice and its applied prefix recover.
                 checked(g);
                 choices += 1;
@@ -156,6 +156,9 @@ fn combat(
             other => panic!("combat {other:?}"),
         };
         g.respond(r.player, r.id, answer).unwrap();
+        if matches!(r.reason, Reason::Replacement { .. }) {
+            checked(g);
+        }
     }
     panic!("combat did not finish");
 }
@@ -277,7 +280,7 @@ fn replacement_prevention_shield_depletes_across_simultaneous_events() {
             d.candidates
                 .iter()
                 .position(|c| {
-                    matches!(c, Candidate::DamageEffect { damage, .. }
+                    matches!(c, Candidate::Replacement { choice: ReplacementOption::Damage { damage, .. } }
                         if tx.entries[damage.0 as usize].source.object.card == CardId(2 + first))
                 })
                 .unwrap()
@@ -343,9 +346,9 @@ fn replacement_prevention_affected_player_orders_replacement_and_prevention() {
             d.candidates
                 .iter()
                 .position(|c| {
-                    matches!(c, Candidate::DamageEffect {
+                    matches!(c, Candidate::Replacement { choice: ReplacementOption::Damage {
                         effect: EffectKey::StaticAbility { source, .. }, ..
-                    } if (*source == dictate) == double_first)
+                    } } if (*source == dictate) == double_first)
                 })
                 .unwrap()
         });
@@ -406,9 +409,9 @@ fn replacement_prevention_doubling_has_no_event_after_full_prevention() {
         d.candidates
             .iter()
             .position(|c| {
-                matches!(c, Candidate::DamageEffect {
+                matches!(c, Candidate::Replacement { choice: ReplacementOption::Damage {
                     effect: EffectKey::StaticAbility { source, .. }, ..
-                } if *source == bank)
+                } } if *source == bank)
             })
             .unwrap()
     });
@@ -488,7 +491,7 @@ fn replacement_prevention_reoffers_applicable_effects_after_each_choice() {
             |occurrence| !matches!(&occurrence.proposed, ProposedEvent::Damage { group } if group.id == tx.id)
         )));
         let from = |c: &Candidate<Rules>, card: u32, armor_effect: bool| {
-            matches!(c, Candidate::DamageEffect { effect, damage }
+            matches!(c, Candidate::Replacement { choice: ReplacementOption::Damage { effect, damage } }
                 if tx.entries[damage.0 as usize].source.object.card == CardId(card)
                     && matches!(effect, EffectKey::StaticAbility { source, .. } if *source == armor) == armor_effect)
         };
@@ -587,7 +590,7 @@ fn replacement_prevention_departed_holder_prefix_survives_concession() {
             Reason::Attackers => r.attack(vec![(object(&g, 1), P1), (object(&g, 2), P2)]),
             Reason::Blockers if r.player == P1 => r.block(vec![(object(&g, 0), object(&g, 1))]),
             Reason::Blockers => r.block(vec![]),
-            Reason::DamageEffect { .. } if !conceded => {
+            Reason::Replacement { .. } if !conceded => {
                 assert_eq!(r.player, P2);
                 let panther = object(&g, 0);
                 let tx = g.pending_damage().unwrap();
@@ -597,7 +600,7 @@ fn replacement_prevention_departed_holder_prefix_survives_concession() {
                 conceded = true;
                 continue;
             }
-            Reason::DamageEffect { .. } => {
+            Reason::Replacement { .. } => {
                 // The departed holder's applied prefix is still pending.
                 assert!(!g.pending_damage().unwrap().applications.is_empty());
                 checked(&g);

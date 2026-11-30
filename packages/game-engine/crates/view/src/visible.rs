@@ -735,11 +735,6 @@ pub enum PlayerStatus {
     Live,
     Left,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum GraveyardOrderOption {
-    Regenerate,
-}
 /// The intrinsic ability for a basic land type, an index into this source's
 /// printed mana abilities, or an index into the mana abilities battlefield
 /// statics grant it now (`VisibleObject::granted_mana`, CR 113.10a).

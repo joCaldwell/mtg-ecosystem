@@ -425,12 +425,16 @@ impl RulesTxn {
         Ok(Some(
             self.pick(
                 player,
-                Reason::DamageEffect { recipient },
+                Reason::Replacement {
+                    affected: Some(recipient),
+                },
                 pairs
                     .into_iter()
-                    .map(|pair| Candidate::DamageEffect {
-                        effect: pair.effect,
-                        damage: pair.damage,
+                    .map(|pair| Candidate::Replacement {
+                        choice: ReplacementOption::Damage {
+                            effect: pair.effect,
+                            damage: pair.damage,
+                        },
                     })
                     .collect(),
                 1,
@@ -578,8 +582,9 @@ impl RulesTxn {
                     if automatic {
                         return Ok(0);
                     }
-                    let Some(Candidate::DamageEffect { effect, damage }) =
-                        input.as_ref().map(|input| input.one()).transpose()?
+                    let Some(Candidate::Replacement {
+                        choice: ReplacementOption::Damage { effect, damage },
+                    }) = input.as_ref().map(|input| input.one()).transpose()?
                     else {
                         return Err("missing damage replacement choice".into());
                     };

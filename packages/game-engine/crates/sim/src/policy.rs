@@ -2,7 +2,8 @@
 use mtg_contracts::{CardKind, Catalog, Color, ManaCost, Quantity};
 use mtg_core::{
     Action, Answer, Candidate, Decision, Flag, JointRule, ObjectHandle, Observation, PayAnswer,
-    PayStep, PlayerId, PlayerTargetEntity, Reason, Shape, TurnStep, Viewer, Zone,
+    PayStep, PlayerId, PlayerTargetEntity, Reason, ReplacementOption, Shape, TurnStep, Viewer,
+    Zone,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -396,12 +397,14 @@ impl Strategy<'_> {
                     .ok_or("missing attack destination")?;
                 d.pick_one(defender)?
             }
-            (Reason::GraveyardReplacementOrder { .. }, _) => flag(d, Flag::Accept)?,
             // CR 616.1: on its own permanent, adding before multiplying
             // gives the most counters; otherwise the first offered applies.
-            (Reason::ReplacementOrder { .. }, Shape::Pick { slots, .. }) => {
+            (Reason::Replacement { .. }, Shape::Pick { slots, .. }) => {
                 let adds = |index: &u32| {
-                    let Ok(Candidate::Object { object }) = d.candidate(*index) else {
+                    let Ok(Candidate::Replacement {
+                        choice: ReplacementOption::Source { object },
+                    }) = d.candidate(*index)
+                    else {
                         return false;
                     };
                     v.objects
@@ -1026,7 +1029,6 @@ impl Strategy<'_> {
                 Reason::Discard
                 | Reason::ChosenObjectCost { .. }
                 | Reason::ResolveDiscard
-                | Reason::DamageEffect { .. }
                 | Reason::ChooseModes
                 | Reason::LibraryPartition { .. }
                 | Reason::ResolveEntityChoice,

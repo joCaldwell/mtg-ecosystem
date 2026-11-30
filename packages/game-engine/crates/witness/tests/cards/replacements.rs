@@ -411,7 +411,16 @@ fn until_choice(g: &mut Game) -> Decision<Rules> {
 fn pick(g: &mut Game, d: &Decision<Rules>, objects: &[ObjectId]) {
     let picks = objects
         .iter()
-        .map(|object| d.index(&Candidate::Object { object: *object }).unwrap())
+        .map(|&object| {
+            let candidate = if matches!(d.reason, Reason::Replacement { .. }) {
+                Candidate::Replacement {
+                    choice: ReplacementOption::Source { object },
+                }
+            } else {
+                Candidate::Object { object }
+            };
+            d.index(&candidate).unwrap()
+        })
         .collect();
     g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
         .unwrap();
@@ -496,8 +505,8 @@ fn scales_and_season(mode: TraceMode, scales_first: bool) -> (Game, ActualJourna
     assert_eq!(d.player, P0);
     assert_eq!(
         d.reason,
-        Reason::ReplacementOrder {
-            subject: Some(bears)
+        Reason::Replacement {
+            affected: Some(TargetEntity::Object { object: bears })
         }
     );
     // Nothing is written while the order is pending (CR 614.6).
@@ -594,8 +603,8 @@ fn entry_counters_on_a_card_are_replaced() {
     let d = until_choice(&mut g);
     assert_eq!(
         d.reason,
-        Reason::ReplacementOrder {
-            subject: Some(spell)
+        Reason::Replacement {
+            affected: Some(TargetEntity::Object { object: spell })
         }
     );
     let scales = named(&g, "Hardened Scales");
@@ -914,8 +923,8 @@ fn a_choice_after_an_input_replays_that_input() {
         let d = until_choice(&mut g);
         assert_eq!(
             d.reason,
-            Reason::ReplacementOrder {
-                subject: Some(bears)
+            Reason::Replacement {
+                affected: Some(TargetEntity::Object { object: bears })
             }
         );
         let Frame::ReplacementOrder { order } = &g.state.rules.frame else {
@@ -1003,13 +1012,16 @@ fn a_target_group_asks_per_member_and_commits_once() {
     pick(&mut g, &d, &bears);
     Driver::pay(&mut g, &[1]);
     let first = until_choice(&mut g);
-    let Reason::ReplacementOrder { subject: Some(one) } = first.reason else {
+    let Reason::Replacement {
+        affected: Some(TargetEntity::Object { object: one }),
+    } = first.reason
+    else {
         panic!("{first:?}")
     };
     pick(&mut g, &first, &[scales]);
     let second = until_choice(&mut g);
-    let Reason::ReplacementOrder {
-        subject: Some(other),
+    let Reason::Replacement {
+        affected: Some(TargetEntity::Object { object: other }),
     } = second.reason
     else {
         panic!("{second:?}")
@@ -1039,7 +1051,9 @@ fn a_target_group_asks_per_member_and_commits_once() {
         };
     }
     let answer = second
-        .pick_one(&Candidate::Object { object: season })
+        .pick_one(&Candidate::Replacement {
+            choice: ReplacementOption::Source { object: season },
+        })
         .unwrap();
     forged.respond(second.player, second.id, answer).unwrap();
     assert!(matches!(
@@ -1100,8 +1114,8 @@ fn simultaneous_replacement_choices_follow_apnap_in_either_target_order() {
         assert_eq!(first.player, P0);
         assert_eq!(
             first.reason,
-            Reason::ReplacementOrder {
-                subject: Some(ours)
+            Reason::Replacement {
+                affected: Some(TargetEntity::Object { object: ours })
             }
         );
         let scales = Driver::object(&game, 6);
@@ -1110,8 +1124,8 @@ fn simultaneous_replacement_choices_follow_apnap_in_either_target_order() {
         assert_eq!(second.player, PlayerId(2));
         assert_eq!(
             second.reason,
-            Reason::ReplacementOrder {
-                subject: Some(theirs)
+            Reason::Replacement {
+                affected: Some(TargetEntity::Object { object: theirs })
             }
         );
         assert_eq!(plus(&game, 2), Quantity::zero());
@@ -1137,8 +1151,8 @@ fn a_concession_rebuilds_a_suspended_order_and_restores() {
     assert_eq!(request.player, opponent);
     assert_eq!(
         request.reason,
-        Reason::ReplacementOrder {
-            subject: Some(theirs)
+        Reason::Replacement {
+            affected: Some(TargetEntity::Object { object: theirs })
         }
     );
     assert_eq!(plus(&game, 2), Quantity::zero());
@@ -1260,7 +1274,9 @@ fn a_pending_order_is_private_to_its_chooser() {
     let pending = mine.decision.as_ref().expect("the chooser's offer");
     assert!(matches!(
         pending.reason,
-        Reason::ReplacementOrder { subject: Some(_) }
+        Reason::Replacement {
+            affected: Some(PlayerTargetEntity::Object { .. })
+        }
     ));
     assert_eq!(pending.candidates.len(), 3);
     for seat in 1..4 {
@@ -1404,7 +1420,7 @@ fn chosen_creature_type_mana_can_only_pay_the_linked_purchase() {
         play_land(&mut g, 0);
         let request = Driver::request(&mut g, 1);
         assert_eq!(request.player, PlayerId(0));
-        assert!(matches!(request.reason, Reason::ReplacementOrder { .. }));
+        assert!(matches!(request.reason, Reason::Replacement { .. }));
         assert!(matches!(
             g.current(Driver::object(&g, 0)).unwrap().zone,
             Zone::Hand { .. }

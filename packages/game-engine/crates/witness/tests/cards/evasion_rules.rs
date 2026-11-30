@@ -519,7 +519,7 @@ fn toughness_assignment_survives_pending_damage_replacement() {
     accepts(&mut g, &d, &[]);
     for _ in 0..12 {
         let d = Driver::request(&mut g, u64::MAX);
-        if matches!(d.reason, Reason::DamageEffect { .. }) {
+        if matches!(d.reason, Reason::Replacement { .. }) {
             let snapshot = g.snapshot().unwrap();
             assert!(snapshot.contains("toughness_sources"));
             let mut restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
