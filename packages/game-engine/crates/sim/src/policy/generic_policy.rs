@@ -1533,7 +1533,8 @@ impl Strategy<'_> {
                         rule: kir::StaticRule::SpellCost {
                             multiplier: Some(kir::Amount::CountPlayers { .. }),
                             ..
-                        }
+                        },
+                        ..
                     }
                 )
             }) =>
