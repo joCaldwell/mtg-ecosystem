@@ -1378,6 +1378,7 @@ impl RulesTxn {
                 || self
                     .active_private_library_prefix()
                     .is_some_and(|(chooser, _)| chooser == viewer)
+                || self.search_library_viewer() == Some(viewer)
                 || matches!(
                     self.state.rules.frame,
                     Frame::ResolutionChoice { .. }

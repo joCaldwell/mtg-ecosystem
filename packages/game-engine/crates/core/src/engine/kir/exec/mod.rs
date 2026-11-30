@@ -5,7 +5,7 @@ mod attach;
 mod combat;
 mod continuous;
 mod fight;
-mod library;
+pub(super) mod library;
 mod single_move;
 mod tap;
 mod transform;

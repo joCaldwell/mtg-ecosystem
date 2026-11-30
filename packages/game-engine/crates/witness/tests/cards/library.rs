@@ -10,6 +10,7 @@ mod revealed_prefix;
 
 use mtg_contracts::kir::{LibraryPartitionDestination, Tiers, definition_tiers};
 use mtg_core::testkit::*;
+use serde_json::{Value, json};
 
 macro_rules! record {
     ($id:literal) => {
@@ -222,22 +223,31 @@ fn objects(g: &Game, ids: &[u32]) -> Vec<ObjectId> {
     ids.iter().map(|id| Driver::object(g, *id)).collect()
 }
 
+pub(super) fn search_progress(frame: &Frame) -> Value {
+    let mut encoded = serde_json::to_value(frame).unwrap();
+    encoded["task"]["stage"]["search"].take()
+}
+
+pub(super) fn forge_search(g: &mut Game, edit: impl FnOnce(&mut Value)) {
+    let mut encoded = serde_json::to_value(&g.state.rules.frame).unwrap();
+    let search = &mut encoded["task"]["stage"]["search"];
+    assert!(search.is_object(), "{search:?}");
+    edit(search);
+    g.state.rules.frame = serde_json::from_value(encoded).unwrap();
+}
+
 /// Use the normal encoder so restore reaches choice validation with a valid hash.
 fn reject_forged_search_found(g: &Game, ids: &[u32]) {
     let mut forged = g.fork();
-    let Frame::ResolutionChoice {
-        choice: ResolutionChoice::Search { found, .. },
-        ..
-    } = &mut forged.state.rules.frame
-    else {
-        panic!("expected a suspended search");
-    };
-    *found = objects(g, ids);
+    forge_search(&mut forged, |search| {
+        assert_eq!(search["phase"]["phase"], "pick");
+        search["phase"]["found"] = json!(objects(g, ids));
+    });
     let snapshot = forged.snapshot().unwrap();
     let Err(error) = Game::restore(g.prepared.as_ref().clone(), &snapshot) else {
         panic!("restored a forged partial search");
     };
-    assert_eq!(error, "snapshot resolution choice continuation invariant");
+    assert_eq!(error, "snapshot search continuation invariant");
 }
 
 /// Rampant Growth: "Search your library for a basic land card, put that card
@@ -446,15 +456,17 @@ fn path_to_exile_offers_the_exiled_creatures_controller_a_basic_land() {
         optional(&mut g, 1, accept);
         if accept {
             private_to(&mut g, 1, 2);
-            let mut forged: serde_json::Value =
-                serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-            let frames = &forged["state"]["frames"];
-            let link = forged["state"]["frame"]["frame"]["procedure"]
-                .as_u64()
-                .unwrap() as usize;
-            assert_eq!(frames[link]["task"]["stage"]["stage"], "await_procedure");
-            forged["state"]["frames"][link]["task"]["path"] = serde_json::json!([255]);
-            assert!(Game::restore(g.prepared.as_ref().clone(), &forged.to_string()).is_err());
+            let mut forged = g.fork();
+            let mut frame = serde_json::to_value(&forged.state.rules.frame).unwrap();
+            let task = &mut frame["task"];
+            assert_eq!(task["stage"]["progress"], "search");
+            task["path"] = serde_json::json!([255]);
+            forged.state.rules.frame = serde_json::from_value(frame).unwrap();
+            let snapshot = forged.snapshot().unwrap();
+            let Err(error) = Game::restore(g.prepared.as_ref().clone(), &snapshot) else {
+                panic!("restored a search at the wrong checked step");
+            };
+            assert_eq!(error, "invalid kernel continuation address");
             let swamp = Driver::object(&g, 5);
             answer(&mut g, 1, Reason::SearchLibrary, &[swamp]);
         }
@@ -1485,16 +1497,14 @@ fn library_state_rejects_forged_choices_and_lost_randomness() {
     optional(&mut g, 1, true);
     assert_eq!(next_choice(&mut g).reason, Reason::SearchLibrary);
     g.concede(PlayerId(1)).unwrap();
-    let Frame::ResolutionChoice { choice, .. } = &g.state.rules.frame else {
-        panic!("{:?}", g.state.rules.frame)
-    };
-    let ResolutionChoice::Search { .. } = choice else {
-        panic!("{choice:?}")
-    };
-    let split = ResolutionChoice::SearchSplit {
-        player: PlayerId(1),
-        found: [Driver::object(&g, 3), Driver::object(&g, 4)],
-    };
+    assert_eq!(
+        search_progress(&g.state.rules.frame)["phase"]["phase"],
+        "pick"
+    );
+    let split = json!({
+        "phase": "split",
+        "found": [Driver::object(&g, 3), Driver::object(&g, 4)],
+    });
     // Queued concession, then after the departure itself.
     forged_choice_rejected(&mut g, &split, "queued forged choice variant");
     through_departure(&mut g, 1);
@@ -1560,19 +1570,28 @@ fn through_departure(g: &mut Game, seat: u8) {
     panic!("seat {seat} never departed")
 }
 
-/// The current state validates; with `choice` substituted it does not.
-fn forged_choice_rejected(g: &mut Game, choice: &ResolutionChoice, what: &str) {
+/// The current state validates; substituting another phase or answer does not.
+fn forged_choice_rejected(g: &mut Game, phase: &Value, what: &str) {
     g.validate_state().unwrap();
     let original = g.state.rules.frame.clone();
-    if let Frame::ResolutionChoice {
-        choice: current, ..
-    } = &mut g.state.rules.frame
-    {
-        *current = choice.clone();
-    }
+    forge_search(g, |search| search["phase"] = phase.clone());
     assert!(g.validate_state().is_err(), "{what}");
     g.state.rules.frame = original;
     g.validate_state().unwrap();
+}
+
+fn entry_phase(
+    found: Vec<ObjectId>,
+    hosts: Vec<(ObjectId, ObjectId)>,
+    paid: Vec<(ObjectId, bool)>,
+    revealed: Vec<(ObjectId, Option<ObjectId>)>,
+) -> Value {
+    json!({
+        "phase": "entry",
+        "found": found,
+        "choices": [],
+        "answers": { "hosts": hosts, "paid": paid, "revealed": revealed },
+    })
 }
 
 /// CR 701.22a, 800.4a: a departed scrier's saved `looked` cards stay
@@ -2249,25 +2268,15 @@ fn skyshroud_claim_asks_each_entry_reveal_after_the_payments() {
             checked(&g);
             assert_recoverable((&g).into());
             // A forged reveal of a found card, or out of order, rejects.
-            let Frame::ResolutionChoice {
-                choice: ResolutionChoice::SearchEntry { .. },
-                ..
-            } = g.state.rules.frame.clone()
-            else {
-                panic!()
-            };
+            assert_eq!(
+                search_progress(&g.state.rules.frame)["phase"]["phase"],
+                "entry"
+            );
             for (revealed, what) in [
                 (vec![(pool, Some(garden))], "a found card revealed"),
                 (vec![(garden, Some(card))], "a payment land revealed"),
             ] {
-                let forged = ResolutionChoice::SearchEntry {
-                    player: PlayerId(0),
-                    command_choices: vec![],
-                    found: vec![garden, pool],
-                    hosts: vec![],
-                    paid: vec![(garden, pay)],
-                    revealed,
-                };
+                let forged = entry_phase(vec![garden, pool], vec![], vec![(garden, pay)], revealed);
                 forged_choice_rejected(&mut g, &forged, what);
             }
             let pick = if reveal {
@@ -2315,21 +2324,13 @@ fn search_entry_state_rejects_forged_entrants_and_answers() {
     let [garden, pool, theirs] = [5, 6, 7].map(|id| Driver::object(&g, id));
     answer(&mut g, 0, Reason::SearchLibrary, &[garden, pool]);
     assert_eq!(next_choice(&mut g).reason, Reason::OptionalEffect);
-    let Frame::ResolutionChoice { choice, .. } = g.state.rules.frame.clone() else {
-        panic!()
+    assert_eq!(
+        search_progress(&g.state.rules.frame)["phase"]["phase"],
+        "entry"
+    );
+    let forged = |found: Vec<ObjectId>, paid: Vec<(ObjectId, bool)>| {
+        entry_phase(found, vec![], paid, vec![])
     };
-    let ResolutionChoice::SearchEntry { .. } = choice else {
-        panic!("{choice:?}")
-    };
-    let forged =
-        |found: Vec<ObjectId>, paid: Vec<(ObjectId, bool)>| ResolutionChoice::SearchEntry {
-            player: PlayerId(0),
-            command_choices: vec![],
-            found,
-            hosts: vec![],
-            paid,
-            revealed: vec![],
-        };
     for (choice, what) in [
         (
             forged(vec![garden, theirs], vec![]),
@@ -2388,14 +2389,10 @@ fn search_entry_found_cards_are_in_object_order() {
     let d = next_choice(&mut g);
     assert_eq!(d.reason, Reason::OptionalEffect);
     assert_eq!(offered_entrant(&d), garden);
-    let Frame::ResolutionChoice {
-        choice: ResolutionChoice::SearchEntry { found, .. },
-        ..
-    } = &g.state.rules.frame
-    else {
-        panic!()
-    };
-    assert_eq!(found, &vec![garden, pool]);
+    assert_eq!(
+        search_progress(&g.state.rules.frame)["phase"]["found"],
+        json!([garden, pool])
+    );
 }
 
 /// The pending payment binds to its entrant: replacing the found set under
@@ -2414,13 +2411,7 @@ fn a_pending_entry_payment_binds_to_its_entrant() {
     .unwrap();
     g.validate_state().unwrap();
     let original = g.state.rules.frame.clone();
-    if let Frame::ResolutionChoice {
-        choice: ResolutionChoice::SearchEntry { found, .. },
-        ..
-    } = &mut g.state.rules.frame
-    {
-        *found = vec![pool];
-    }
+    forge_search(&mut g, |search| search["phase"]["found"] = json!([pool]));
     assert!(
         g.validate_state().is_err(),
         "payment moved to another entrant"
@@ -2437,29 +2428,12 @@ fn departed_search_entry_rejects_skipped_payments() {
     let (mut g, [garden, pool]) = claim(40, 3);
     answer(&mut g, 0, Reason::SearchLibrary, &[garden, pool]);
     assert_eq!(next_choice(&mut g).reason, Reason::OptionalEffect);
-    let Frame::ResolutionChoice {
-        choice: ResolutionChoice::SearchEntry { .. },
-        ..
-    } = g.state.rules.frame.clone()
-    else {
-        panic!()
-    };
-    let forged = ResolutionChoice::SearchEntry {
-        player: PlayerId(0),
-        command_choices: vec![],
-        found: vec![garden, pool],
-        hosts: vec![],
-        paid: vec![(pool, true)],
-        revealed: vec![],
-    };
-    let unsorted = ResolutionChoice::SearchEntry {
-        player: PlayerId(0),
-        command_choices: vec![],
-        found: vec![pool, garden],
-        hosts: vec![],
-        paid: vec![],
-        revealed: vec![],
-    };
+    assert_eq!(
+        search_progress(&g.state.rules.frame)["phase"]["phase"],
+        "entry"
+    );
+    let forged = entry_phase(vec![garden, pool], vec![], vec![(pool, true)], vec![]);
+    let unsorted = entry_phase(vec![pool, garden], vec![], vec![], vec![]);
     g.concede(PlayerId(0)).unwrap();
     forged_choice_rejected(&mut g, &forged, "queued: skipped payable entrant");
     forged_choice_rejected(&mut g, &unsorted, "queued: unsorted found set");
@@ -2690,23 +2664,13 @@ fn search_entry_answers_name_only_auras_and_affordable_payments() {
         let (mut g, [garden, pool]) = claim(life, 3);
         answer(&mut g, 0, Reason::SearchLibrary, &[garden, pool]);
         assert_eq!(next_choice(&mut g).reason, Reason::OptionalEffect);
-        let Frame::ResolutionChoice {
-            choice: ResolutionChoice::SearchEntry { .. },
-            ..
-        } = g.state.rules.frame.clone()
-        else {
-            panic!()
-        };
+        assert_eq!(
+            search_progress(&g.state.rules.frame)["phase"]["phase"],
+            "entry"
+        );
         let forest = Driver::object(&g, 1);
         let entry = |hosts: Vec<(ObjectId, ObjectId)>, paid: Vec<(ObjectId, bool)>| {
-            ResolutionChoice::SearchEntry {
-                player: PlayerId(0),
-                command_choices: vec![],
-                found: vec![garden, pool],
-                hosts,
-                paid,
-                revealed: vec![],
-            }
+            entry_phase(vec![garden, pool], hosts, paid, vec![])
         };
         let (forged, what) = match case {
             // Temple Garden posing as an Aura, skipping its payment.
@@ -2809,13 +2773,10 @@ fn pacifism_then_fountain() -> (Game, [ObjectId; 5]) {
     .unwrap();
     let d = next_choice(&mut g);
     assert_eq!(offered_entrant(&d), fountain);
-    let Frame::ResolutionChoice {
-        choice: ResolutionChoice::SearchEntry { .. },
-        ..
-    } = g.state.rules.frame.clone()
-    else {
-        panic!()
-    };
+    assert_eq!(
+        search_progress(&g.state.rules.frame)["phase"]["phase"],
+        "entry"
+    );
     (g, ids)
 }
 
@@ -2827,14 +2788,12 @@ fn pacifism_then_fountain() -> (Game, [ObjectId; 5]) {
 fn a_saved_aura_host_is_the_chosen_legal_object_or_departed() {
     let (mut g, [forest, _, pacifism, fountain, _]) = pacifism_then_fountain();
     let before = life(&g, 0);
-    let swapped = ResolutionChoice::SearchEntry {
-        player: PlayerId(0),
-        command_choices: vec![],
-        found: vec![pacifism, fountain],
-        hosts: vec![(pacifism, forest)],
-        paid: vec![],
-        revealed: vec![],
-    };
+    let swapped = entry_phase(
+        vec![pacifism, fountain],
+        vec![(pacifism, forest)],
+        vec![],
+        vec![],
+    );
     forged_choice_rejected(&mut g, &swapped, "a Forest substituted for the Bears");
     g.concede(PlayerId(1)).unwrap();
     through_departure(&mut g, 1);
@@ -2858,13 +2817,13 @@ fn a_saved_aura_host_is_the_chosen_legal_object_or_departed() {
 #[test]
 fn a_departed_searchers_saved_host_stays_the_chosen_object() {
     let (mut g, [own_forest, _, pacifism, fountain, other_forest]) = pacifism_then_fountain();
-    let host = |host: ObjectId| ResolutionChoice::SearchEntry {
-        player: PlayerId(0),
-        command_choices: vec![],
-        found: vec![pacifism, fountain],
-        hosts: vec![(pacifism, host)],
-        paid: vec![],
-        revealed: vec![],
+    let host = |host: ObjectId| {
+        entry_phase(
+            vec![pacifism, fountain],
+            vec![(pacifism, host)],
+            vec![],
+            vec![],
+        )
     };
     g.concede(PlayerId(0)).unwrap();
     for departed in [false, true] {
@@ -2889,21 +2848,11 @@ fn a_departed_searchers_saved_host_stays_the_chosen_object() {
 fn a_search_entry_without_a_question_never_validates() {
     let mut g = zur(true);
     let pacifism = Driver::object(&g, 5);
-    let Frame::ResolutionChoice {
-        choice: ResolutionChoice::Search { .. },
-        ..
-    } = g.state.rules.frame.clone()
-    else {
-        panic!("{:?}", g.state.rules.frame)
-    };
-    let pause = ResolutionChoice::SearchEntry {
-        player: PlayerId(0),
-        command_choices: vec![],
-        found: vec![pacifism],
-        hosts: vec![],
-        paid: vec![],
-        revealed: vec![],
-    };
+    assert_eq!(
+        search_progress(&g.state.rules.frame)["phase"]["phase"],
+        "pick"
+    );
+    let pause = entry_phase(vec![pacifism], vec![], vec![], vec![]);
     forged_choice_rejected(&mut g, &pause, "question-less search entry");
 }
 
