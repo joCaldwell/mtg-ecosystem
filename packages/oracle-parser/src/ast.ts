@@ -3455,7 +3455,10 @@ export type SharedCharacteristic = "name" | "color" | "card-type" | "creature-ty
   /** CR 110.4: one of the six permanent types (artifact, battle, creature, enchantment, land, planeswalker). */
   | "permanent-type";
 export type CharacteristicOperand =
-  | { operand: "object"; what: ObjectRef }
+  /** "affected-object" is each object an "each"/"all" static modifies, as
+   * "it" in "for each other creature that shares a creature type with it"
+   * (CR 611.3a). */
+  | { operand: "object"; what: ObjectRef | { ref: "affected-object" } }
   | { operand: "matching-set"; filter: ObjectFilter; quantifier: "any" | "every" };
 export type CharacteristicRelation =
   | { relation: "shared-value"; characteristic: SharedCharacteristic; with: CharacteristicOperand;
