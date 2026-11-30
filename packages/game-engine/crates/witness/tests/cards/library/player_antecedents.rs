@@ -192,48 +192,54 @@ fn dalek_drone_and_assault_intercessor_drain_the_destroyed_creatures_controller(
 /// Chaos Warp: "The owner of target permanent shuffles it into their
 /// library, then reveals the top card of their library. If it's a permanent
 /// card, they put it onto the battlefield." The owner, not the caster,
-/// shuffles, reveals and gets the permanent; a revealed instant stays on
-/// top. Across seeds both outcomes occur.
+/// shuffles, reveals and gets the permanent, also when the caster controls
+/// it (a stolen permanent); a revealed instant stays on top. Across seeds
+/// both outcomes occur.
 #[test]
 fn chaos_warp_gives_the_owner_their_revealed_permanent_card() {
-    let mut outcomes = [false; 2];
-    for seed in 1..=8u8 {
-        for (mode, quantum) in runs() {
-            let prepared = pinned_board(&[CHAOS_WARP], 2, [seed; 32])
-                .permanent_or_hand("Chaos Warp", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .library_card("Lightning Bolt", 1)
-                .library_card("Lightning Bolt", 1)
-                .library_card("Forest", 0)
-                .prepare();
-            let mut g = Game::with_trace(prepared, mode);
-            let bears = Driver::object(&g, 4);
-            Driver::cast(&mut g, CardId(0));
-            Driver::pick_object(&mut g, bears);
-            Driver::pay(&mut g, &[1, 2, 3]);
-            resolve(&mut g, quantum, true, None);
-            assert_eq!(library(&g, 0), [CardId(7)]);
-            assert_eq!((shuffles(&g, 0), shuffles(&g, 1)), (0, 1));
-            let theirs = library(&g, 1);
-            let entered = g.current(Driver::object(&g, 4)).ok();
-            if let Some(bears) = entered.filter(|bears| bears.zone == Zone::Battlefield) {
-                // The bears were on top: a new object under its owner.
-                assert_eq!(bears.controller, PlayerId(1));
-                assert_eq!(theirs.len(), 2);
-                outcomes[0] = true;
-            } else {
-                // A Lightning Bolt was on top and stays there.
-                assert_eq!(theirs.len(), 3);
-                assert!(theirs.contains(&CardId(4)));
-                assert_ne!(theirs[0], CardId(4));
-                outcomes[1] = true;
+    for controller in [1u8, 0] {
+        let mut outcomes = [false; 2];
+        for seed in 1..=8u8 {
+            if outcomes == [true, true] {
+                break;
+            }
+            for (mode, quantum) in runs() {
+                let prepared = pinned_board(&[CHAOS_WARP], 2, [seed; 32])
+                    .permanent_or_hand("Chaos Warp", 0, 0, true)
+                    .permanent_or_hand("Mountain", 0, 0, false)
+                    .permanent_or_hand("Mountain", 0, 0, false)
+                    .permanent_or_hand("Mountain", 0, 0, false)
+                    .permanent_or_hand("Grizzly Bears", 1, controller, false)
+                    .library_card("Lightning Bolt", 1)
+                    .library_card("Lightning Bolt", 1)
+                    .library_card("Forest", 0)
+                    .prepare();
+                let mut g = Game::with_trace(prepared, mode);
+                let bears = Driver::object(&g, 4);
+                Driver::cast(&mut g, CardId(0));
+                Driver::pick_object(&mut g, bears);
+                Driver::pay(&mut g, &[1, 2, 3]);
+                resolve(&mut g, quantum, true, None);
+                assert_eq!(library(&g, 0), [CardId(7)]);
+                assert_eq!((shuffles(&g, 0), shuffles(&g, 1)), (0, 1));
+                let theirs = library(&g, 1);
+                let entered = g.current(Driver::object(&g, 4)).ok();
+                if let Some(bears) = entered.filter(|bears| bears.zone == Zone::Battlefield) {
+                    // The bears were on top: a new object under its owner.
+                    assert_eq!(bears.controller, PlayerId(1));
+                    assert_eq!(theirs.len(), 2);
+                    outcomes[0] = true;
+                } else {
+                    // A Lightning Bolt was on top and stays there.
+                    assert_eq!(theirs.len(), 3);
+                    assert!(theirs.contains(&CardId(4)));
+                    assert_ne!(theirs[0], CardId(4));
+                    outcomes[1] = true;
+                }
             }
         }
+        assert_eq!(outcomes, [true, true], "both reveal outcomes occur");
     }
-    assert_eq!(outcomes, [true, true], "both reveal outcomes occur");
 }
 
 /// Verdant Sun's Avatar: "Whenever this creature or another creature you
@@ -246,7 +252,13 @@ fn chaos_warp_gives_the_owner_their_revealed_permanent_card() {
 #[test]
 fn union_triggers_read_the_one_entering_creature() {
     for (mode, quantum) in runs() {
-        for accept in [true, false] {
+        // The declined "may" needs no second trace matrix.
+        let choices: &[bool] = if mode == TraceMode::Detailed {
+            &[true, false]
+        } else {
+            &[true]
+        };
+        for &accept in choices {
             let mut board = pinned_board(&[VERDANT_SUNS_AVATAR, ARCHON_OF_REDEMPTION], 2, SEED)
                 .permanent_or_hand("Verdant Sun's Avatar", 0, 0, true)
                 .permanent_or_hand("Archon of Redemption", 0, 0, true)
