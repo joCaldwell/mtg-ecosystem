@@ -924,6 +924,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::LifeTotal(_)
             | A::ManaSymbols(_)
             | A::Minus(_)
+            | A::OpponentCount(_)
             | A::Plus(_)
             | A::Product(_)
             | A::StartingLifeTotal(_)

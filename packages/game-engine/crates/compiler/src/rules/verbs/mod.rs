@@ -511,6 +511,14 @@ fn pilot_amount_relative(
             let object = pilot_object(cx, &attribute.of)?;
             Ok(Amount::StatOf { object, stat })
         }
+        // CR 102.2-102.3: "the number of opponents you have" counts the
+        // live opponents as the step reads it.
+        ast::Amount::OpponentCount(count) => match pilot_player(cx, &count.who)? {
+            player if player.is_you() => Ok(Amount::CountPlayers {
+                players: PlayerExpr::EachOpponent,
+            }),
+            _ => Err(operand("amount", "opponent_count:not_you")),
+        },
         ast::Amount::LifeTotal(total) => Ok(Amount::LifeOf {
             player: pilot_player(cx, &total.of)?,
         }),

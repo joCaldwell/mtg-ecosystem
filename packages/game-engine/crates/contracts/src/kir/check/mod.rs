@@ -789,8 +789,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::Devotion { player, .. }
             | Amount::LifeOf { player }
             | Amount::OtherCastsManaValue { caster: player } => self.player(player),
+            // CR 102.2-102.3, 608.2h: the live players of a relative set as
+            // the verb reads it.
+            Amount::CountPlayers { players } => self.player(players),
             // CR 604.3: characteristic-defining values have no kernel reader.
-            Amount::CountPlayers { .. } => kind("live player count outside its cost lock"),
             Amount::Distinct { .. } => kind("characteristic-defining amount outside its static"),
             Amount::Total { .. } => kind("total outside a cost change or trigger predicate"),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
@@ -1798,6 +1800,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ..
             }
             | Amount::OpponentsAttacked {} => Ok(()),
+            // CR 102.3, 608.2h: the controller's live opponents.
+            Amount::CountPlayers {
+                players: PlayerExpr::EachOpponent,
+            } => Ok(()),
             _ => unaudited("resolution count"),
         }
     }

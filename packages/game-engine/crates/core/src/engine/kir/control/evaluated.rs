@@ -749,6 +749,13 @@ impl RulesTxn {
             {
                 Quantity::from(self.control_objects(task, set)?.len() as i64)
             }
+            // CR 102.2-102.3, 800.4a: the players of the set still in the game.
+            Amount::CountPlayers { players } => match self.denoted_players(task, players)? {
+                Resolved::Present(players) => Quantity::from(
+                    players.iter().filter(|player| self.is_live(**player)).count() as i64,
+                ),
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            },
             Amount::LifeOf { player } => {
                 let player = match self.measured_player(task, player)? {
                     Resolved::Present(player) => &self.state.rules.players[player.0 as usize],
