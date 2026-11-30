@@ -250,7 +250,7 @@ impl RulesTxn {
         }
     }
 
-    fn node_at(&self, task: &Task) -> Result<(&Node, u32), String> {
+    pub(in crate::engine) fn node_at(&self, task: &Task) -> Result<(&Node, u32), String> {
         let frame = self.kernel_root()?;
         let Some(Instruction::Kernel { node, source_block }) = self
             .program_for(self.entry(frame.stack_id)?)?

@@ -241,11 +241,22 @@ impl<'a> Paths<'a> {
         let Some((consumer, field)) = path.rsplit_once('/') else {
             return false;
         };
+        // CR 611.2a: a play permission's card, or the card its "as long as
+        // it remains exiled" duration follows.
+        let (consumer, field) = match consumer.rsplit_once('/') {
+            Some((effect, "permission")) if field == "what" => (effect, "permission"),
+            Some((effect, "condition")) if field == "what" => match effect.rsplit_once('/') {
+                Some((effect, "duration")) => (effect, "permission"),
+                _ => (consumer, field),
+            },
+            _ => (consumer, field),
+        };
         if result.role != StepResultRole::Objects
             || !matches!(
                 (self.effect(consumer), field),
                 (Some(ast::Effect::MoveZone(_)), "what")
                     | (Some(ast::Effect::PutCounters(_)), "on")
+                    | (Some(ast::Effect::GrantPlayPermission(_)), "permission")
             )
         {
             return false;

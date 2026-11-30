@@ -336,8 +336,8 @@ impl RulesTxn {
             // CR 712.11b-c, 712.12: evaluate each candidate using its chosen
             // face, including when the front and back have different types.
             let graveyard = obj.zone == (Zone::Graveyard { owner: player });
-            // CR 715.3d: an exiled Adventure its card's controller may play.
-            let adventure = obj.zone == Zone::Exile && obj.adventure_player == Some(player);
+            // CR 715.3d, 611.2a-b: an exiled card its owner may play.
+            let adventure = self.exile_permitted(player, obj);
             if priority && (hand || command || graveyard || adventure) {
                 for face in self.definition(id.card)?.faces() {
                     if land_play

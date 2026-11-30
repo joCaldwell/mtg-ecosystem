@@ -72,6 +72,24 @@ impl Walk<'_, '_> {
                 self.audit_counter(what)?;
                 Ok(Tiers::EXECUTES)
             }
+            // CR 611.2a-b, 400.7: the permission names only the exact exiled
+            // successors of an earlier step and lasts through a stated turn
+            // or while that card remains exiled.
+            Evaluated::GrantPlay { what, until, .. } => {
+                if !matches!(
+                    what,
+                    SetExpr::LiveResult {
+                        zone: ResultZone::Exile,
+                        ..
+                    }
+                ) || !matches!(
+                    until,
+                    Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite
+                ) {
+                    return unaudited("play permission subject or duration");
+                }
+                Ok(Tiers::EXECUTES)
+            }
             Evaluated::Shuffle { player } => {
                 self.audit_shuffle(player)?;
                 Ok(Tiers::EXECUTES)

@@ -535,6 +535,16 @@ impl RulesTxn {
                     i64::try_from(count).map_err(|_| "defender count limit")?,
                 ))
             }
+            // CR 102.3, 800.4a: the controller's opponents still in the game.
+            Amount::CountPlayers {
+                players: PlayerExpr::EachOpponent,
+            } => {
+                let controller = self.entry(frame.stack_id)?.controller;
+                Ok(Quantity::from(
+                    i64::try_from(self.opponents(controller).len())
+                        .map_err(|_| "opponent count limit")?,
+                ))
+            }
             Amount::StatOf {
                 object: Ref::Target { slot },
                 stat: mtg_contracts::kir::Stat::ManaValue,

@@ -47,17 +47,15 @@ impl RulesTxn {
         let definition = root.face(face).ok_or("missing cast face")?;
         // CR 702.34a, 702.81a, 702.133a, 702.138a: a printed graveyard
         // route permits the owner to cast the card from their graveyard.
-        // CR 715.3d: an exiled Adventure's controller may cast its card, but
-        // not as an Adventure.
+        // CR 715.3d, 611.2a-b: an exiled card may be cast with an
+        // Adventure's (not as an Adventure) or a resolved effect's permission.
         if (transformed_cast && object.zone != (Zone::Graveyard { owner: player }))
             || !(object.zone == (Zone::Hand { owner: player })
                 || (object.zone == (Zone::Command { owner: player })
                     && self.state.rules.commanders.history(card).is_some())
                 || (object.zone == (Zone::Graveyard { owner: player })
                     && (definition.can_cast_from_graveyard() || transformed_cast))
-                || (object.zone == Zone::Exile
-                    && object.adventure_player == Some(player)
-                    && face == CardFace::Front))
+                || self.exile_permission(player, object, face, false))
             || self.state.rules.cards[&card].owner != player
             || definition.spell.is_none()
         {
@@ -658,6 +656,62 @@ impl RulesTxn {
             ) => Frame::Targets { cast },
         })
     }
+    /// CR 715.3d, 611.2a-b, 400.7: whether `player` holds any permission to
+    /// play this exact exiled incarnation of a card they own: an Adventure's
+    /// or a resolved effect's.
+    pub(super) fn exile_permitted(&self, player: PlayerId, object: &Object) -> bool {
+        object.zone == Zone::Exile
+            && self
+                .state
+                .rules
+                .cards
+                .get(&object.id.card)
+                .is_some_and(|card| card.owner == player)
+            && (object.adventure_player == Some(player)
+                || self
+                    .state
+                    .rules
+                    .effects
+                    .iter()
+                    .any(|effect| effect.play_permission(player, object.id).is_some()))
+    }
+    /// CR 715.3d: an Adventure's permission casts only the card's normal
+    /// face. CR 305.1, 611.2a-b: playing a land from exile needs a
+    /// permission to play, not only to cast.
+    pub(super) fn exile_permission(
+        &self,
+        player: PlayerId,
+        object: &Object,
+        face: CardFace,
+        land: bool,
+    ) -> bool {
+        self.exile_permitted(player, object)
+            && ((object.adventure_player == Some(player) && face == CardFace::Front)
+                || self.state.rules.effects.iter().any(|effect| {
+                    effect
+                        .play_permission(player, object.id)
+                        .is_some_and(|action| {
+                            !land || action == mtg_contracts::kir::PlayAction::Play
+                        })
+                }))
+    }
+    /// CR 611.2a-b, 400.7: each permitted object is a live exiled card the
+    /// controller owns, named once in order.
+    pub(super) fn exiled_own_cards(&self, controller: PlayerId, objects: &[ObjectId]) -> bool {
+        !objects.is_empty()
+            && objects.windows(2).all(|pair| pair[0] < pair[1])
+            && objects.iter().all(|id| {
+                self.current(*id)
+                    .is_ok_and(|object| object.zone == Zone::Exile)
+                    && !self.state.rules.tokens.contains_key(&id.card)
+                    && self
+                        .state
+                        .rules
+                        .cards
+                        .get(&id.card)
+                        .is_some_and(|card| card.owner == controller)
+            })
+    }
     /// CR 715.3d: a spell cast from exile with an Adventure's permission is
     /// its card's normal characteristics.
     pub(super) fn adventurer_cast_from_exile(&self, entry: &StackInstance) -> Result<bool, String> {
@@ -666,6 +720,31 @@ impl RulesTxn {
             && !self.is_spell_copy(entry)
             && entry.source.face == CardFace::Front
             && self.definition(entry.source.card)?.layout == FaceLayout::Adventurer)
+    }
+    /// CR 611.2a-b, 400.7: a spell cast from exile under its controller's
+    /// play permission, which named the card's earlier exiled incarnation.
+    /// The permission outlives the spell on the stack: it ends only in a
+    /// cleanup step (CR 514.2), and no step ends while the stack holds an
+    /// object (CR 500.2). Replay authenticates the cast itself.
+    pub(super) fn permitted_cast_from_exile(&self, entry: &StackInstance) -> bool {
+        entry.kind.is_spell()
+            && entry.cast_from == Zone::Exile
+            && !self.is_spell_copy(entry)
+            && self
+                .state
+                .rules
+                .effects
+                .iter()
+                .any(|effect| match &effect.kind {
+                    ResolvedEffectKind::PlayPermission { objects, .. } => {
+                        effect.origin.controller == entry.controller
+                            && objects.iter().any(|id| {
+                                id.card == entry.source.card
+                                    && id.incarnation < entry.source.incarnation
+                            })
+                    }
+                    _ => false,
+                })
     }
     /// CR 715.3b: the spell is on the stack as an Adventure.
     /// A copy is never a card and is not exiled (CR 707.10, 715.3c-d).

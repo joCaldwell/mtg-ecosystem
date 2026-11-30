@@ -1,6 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
-    CharacteristicSet, CombatProhibitionScope, CombatRequirement, DamageKindFilter, Pred,
+    CharacteristicSet, CombatProhibitionScope, CombatRequirement, DamageKindFilter, PlayAction,
+    Pred,
 };
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
@@ -180,5 +181,15 @@ visible_effects! {
         origin: VisibleEffectSource<O> => nested,
         count: Quantity,
         expires_in_cleanup_of_turn: u64,
+    },
+    // CR 611.2a-b, 400.7: the origin's controller may play or cast these
+    // exact exiled cards. Without a cleanup turn it lasts through the
+    // controller's next turn or while each card remains exiled.
+    PlayPermission(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        targets: Vec<VisibleTarget<O>> => targets,
+        action: PlayAction,
+        expires_in_cleanup_of_turn: Option<u64>,
+        through_controller_next_turn: bool,
     },
 }

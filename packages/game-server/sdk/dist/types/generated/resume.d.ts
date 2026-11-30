@@ -1278,6 +1278,15 @@ export type VisibleEffect =
       expires_in_cleanup_of_turn: number;
       handle: string;
       origin: VisibleEffectSource;
+    }
+  | {
+      action: PlayAction;
+      effect: "play_permission";
+      expires_in_cleanup_of_turn: number | null;
+      handle: string;
+      origin: VisibleEffectSource;
+      targets: VisibleTarget[];
+      through_controller_next_turn: boolean;
     };
 /**
  * CR 611.2c: a rules restriction can name one exact object or apply to a
@@ -1808,6 +1817,17 @@ export type Verb =
       verb: "mill";
     }
   | {
+      amount: Amount;
+      player: PlayerExpr;
+      verb: "exile_library_top";
+    }
+  | {
+      action: PlayAction;
+      until: Until;
+      verb: "grant_play";
+      what: SetExpr;
+    }
+  | {
       /**
        * Omitting the count discards the entire hand without a choice.
        */
@@ -1996,6 +2016,26 @@ export type TokenSpec =
  */
 export type PredefinedToken = "treasure" | "gold" | "food" | "clue";
 /**
+ * CR 305.1, 601.2, 611.2: what a permission to play an exiled card allows.
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "PlayAction".
+ */
+export type PlayAction = "play" | "cast";
+/**
+ * How long a continuous effect lasts (CR 611.2a-b).
+ *
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "Until".
+ */
+export type Until =
+  | "end_of_combat"
+  | "end_of_turn"
+  | "controller_next_turn"
+  | "end_of_controller_next_turn"
+  | "source_leaves"
+  | "indefinite";
+/**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "ManaSpec".
  */
@@ -2026,13 +2066,6 @@ export type SearchGroup =
       };
     }
   | "shared_land_type";
-/**
- * How long a continuous effect lasts (CR 611.2a-b).
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "Until".
- */
-export type Until = "end_of_combat" | "end_of_turn" | "controller_next_turn" | "source_leaves" | "indefinite";
 /**
  * CR 613.1: the layer a continuous change applies in.
  *
