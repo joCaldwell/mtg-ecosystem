@@ -12,11 +12,10 @@ import type { ParseCardResult } from "../packages/oracle-parser/src/ast.ts";
 import { readCards, type ScryfallCard } from "./lib/scryfall.ts";
 import { SCOPE, identity, sha256, sourceIdentity } from "./validate-parser.ts";
 import { loadPaperEvidence, paperExclusion, type PaperEvidence } from "./lib/paper-evidence.ts";
+import { frozenSource, inputPath } from "./lib/inputs.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
-const DEFAULT_INPUT = path.join(ROOT, ".scryfall-cache/oracle-cards.json");
 const CANDIDATE_OUTPUT = path.join(ROOT, "generated/oracle-ast-phase1-r7-candidate.jsonl");
-const DEFAULT_RULES = path.join(ROOT, ".scryfall-cache/ComprehensiveRules-20260925.txt");
 type Fingerprint = ReturnType<typeof sourceIdentity>;
 type Fingerprinter = () => Fingerprint;
 
@@ -84,7 +83,7 @@ type ArchiveOptions = { cacheFile?: string; fingerprint?: Fingerprinter; paperEv
 export function prepareArchive(options: ArchiveOptions = {}) {
   const fingerprint = options.fingerprint ?? sourceIdentity;
   const parser = fingerprint();
-  const corpus = fs.readFileSync(options.cacheFile ?? DEFAULT_INPUT);
+  const corpus = fs.readFileSync(options.cacheFile ?? frozenSource("oracle"));
   const evidence = options.paperEvidence ?? loadPaperEvidence();
   const cards = readCards(corpus);
   const cardNames = buildCardNameCatalog(cards);
@@ -224,13 +223,17 @@ async function main(): Promise<void> {
   if (verify && expect) throw new Error("--expect-source applies only to writing a candidate");
   if (verify && options.size !== 2)
     throw new Error("--verify-candidate takes only --legacy-baseline in addition to its candidate path");
-  const cacheFile = options.get("--input") ?? DEFAULT_INPUT;
+  const { checkR7Candidate, writeR7Candidate } = await import("./archive-r7.ts");
+  if (verify) {
+    console.log(JSON.stringify(await checkR7Candidate(baseline, verify, d0), null, 2));
+    return;
+  }
+  const cacheFile = options.get("--input") ?? frozenSource("oracle");
   const outputFile = options.get("--output") ?? CANDIDATE_OUTPUT;
   const evidenceFile = options.get("--paper-evidence");
   if (path.resolve(cacheFile) === path.resolve(outputFile)) throw new Error("Archive output must not overwrite its source corpus");
-  const { checkR7Candidate, writeR7Candidate } = await import("./archive-r7.ts");
-  const report = verify ? await checkR7Candidate(baseline, verify, d0) : await writeR7Candidate({
-    baseline, output: outputFile, rulesFile: rules ?? DEFAULT_RULES, d0, expect,
+  const report = await writeR7Candidate({
+    baseline, output: outputFile, rulesFile: rules ?? inputPath("ComprehensiveRules-20260925.txt"), d0, expect,
     archive: { cacheFile, ...(evidenceFile ? { paperEvidence: loadPaperEvidence(evidenceFile) } : {}) },
   });
   console.log(JSON.stringify(report, null, 2));

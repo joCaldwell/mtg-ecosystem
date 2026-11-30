@@ -370,7 +370,9 @@ pub(crate) fn read_card(input: CardInput<'_>) -> Result<CardSource, Failure> {
             return Err(unsupported("source.keywords", "keyword:read_ahead"));
         }
     }
-    if !parsed {
+    // The blocker probe reads a partly parsed card without its failed lines.
+    let partial = crate::compose::probe::partial_faces();
+    if !parsed && !partial {
         return Err(incomplete_parse());
     }
     if legacy.is_some() && printed.len() != face_count {
@@ -378,6 +380,7 @@ pub(crate) fn read_card(input: CardInput<'_>) -> Result<CardSource, Failure> {
     }
     let ast_sha256 = expected_ast
         .clone()
+        .or_else(|| partial.then(|| "partial".to_owned()))
         .ok_or_else(|| invalid("astSha256", "missing successful AST hash"))?;
     let mut faces = Vec::with_capacity(printed.len());
     for (index, source) in printed.into_iter().enumerate() {

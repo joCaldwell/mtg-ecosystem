@@ -733,3 +733,8 @@ mod tests {
         assert_eq!(escape_tsv("A\tB\nC\\D"), "A\\tB\\nC\\\\D");
     }
 }
+
+// `src/blocker_probe.rs`: the repository ignores `coverage/` directories.
+#[cfg(test)]
+#[path = "blocker_probe.rs"]
+mod blocker_probe;

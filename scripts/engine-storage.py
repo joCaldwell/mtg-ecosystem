@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from inputs import store
 
 
 
@@ -115,17 +116,18 @@ def cargo_lock(filename):
 def inventory(root):
     rows = []
     for worktree in worktrees(root):
-        for name, category in [('target', 'reproducible-build'), ('generated', 'mixed-generated-review-before-cleanup'),
-                               ('.scryfall-cache', 'downloaded-pinned-inputs'),
+        for name, category in [('target', 'reproducible-build'), ('generated', 'reproducible-cache'),
+                               ('.scryfall-cache', 'scryfall-download-cache'),
                                ('packages/game-server/sdk/generated', 'reproducible-sdk')]:
             entry = worktree / name
             if entry.is_symlink():
                 rows.append({'path': str(entry), 'category': category, 'symlink': True, 'allocated_bytes': 0})
             elif entry.exists():
                 rows.append({'path': str(entry), 'category': category, 'allocated_bytes': usage(entry)})
-    store = Path.home() / '.local/share/mtg-ecosystem'
-    for name in ('engine-evidence', 'engine-toolchains', 'engine-verification'):
-        entry = store / name
+    data = Path.home() / '.local/share/mtg-ecosystem'
+    external = {name: data / name for name in ('agent-state', 'engine-evidence', 'engine-toolchains', 'engine-verification')}
+    external['pinned-inputs'] = store().parent
+    for name, entry in external.items():
         if entry.exists() and not entry.is_symlink():
             rows.append({'path': str(entry), 'category': name, 'allocated_bytes': usage(entry)})
     return {'rows': sorted(rows, key=lambda row: -row['allocated_bytes']),

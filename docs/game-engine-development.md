@@ -138,10 +138,10 @@ failures, patches and bases. Hand off a diff summary, the checks run and omitted
 built from this checkout; `scripts/engine-decks.py` owns options and reports:
 
 ```sh
-npm run engine:decks -- coverage SIM --out generated/NEW [--baseline OLD/report.json] [--all]
+npm run engine:decks -- coverage SIM --out NEW_DIR [--baseline OLD/report.json] [--all]
 npm run engine:decks -- stage SIM OUT --deck "Jo's Cascade"   # or --decklist FILE
 npm run engine:decks -- play "Jo's Cascade" 0
-npm run engine:decks -- bench SIM --bulk-artifact DIR --manifest-sha SHA --pod-decks A.json --swap SLOT:REMOVE:ADD --blocks 8 --out generated/NEW
+npm run engine:decks -- bench SIM --bulk-artifact DIR --manifest-sha SHA --pod-decks A.json --swap SLOT:REMOVE:ADD --blocks 8 --out NEW_DIR
 ```
 
 `coverage` is a diagnostic; it does not choose work. The capability lead owns the
@@ -156,6 +156,18 @@ scripts/rework-baseline.py ensure` prints the shared `origin/main` baseline, and
 that will be gated. Compare timings only across matching source, workload and
 cache state.
 
+`python3 -B scripts/blocker-probe.py run --base origin/main` runs that probe: it
+follows every legal card past its first failure through the test-only
+`blocker_probe` and the hooks in `compose/probe.rs`, which are no-ops in product
+builds. It writes `blockers.jsonl`, `summary.md` and `compare.md` to its `--out`
+directory in the cache; paste `compare.md` into the PR body. Base runs are cached
+by `--cache` and built in the shared sweep-baseline target.
+Concepts come from [blocker-concepts.tsv](../scripts/blocker-concepts.tsv), which
+only the lead and probe owner edit. Codes no row matches count as `unlabelled`,
+and `compare.md` reports unlabelled instances added, so a renamed code shows as
+removed and unlabelled rather than as progress. Unblock counts are upper bounds:
+the probe sees only the first lowering failure within a sentence.
+
 `mtg_env.VecEnv` runs batched four-seat games for training, exposing only the
 acting seat's permitted knowledge; the typed stub
 [`mtg_env.pyi`](../packages/game-engine/crates/env/python/mtg_env.pyi) owns its
@@ -164,34 +176,39 @@ build --locked -p mtg-env`.
 
 ## Storage and cleanup
 
-After a PR merges, only these are protected:
+Top-level `generated/` is a cache and may be deleted at any time. Every producer
+rebuilds from tracked code and [locked inputs](../inputs.lock.json). Add a lock
+entry for each new external download used by a producer. Never put the only copy
+of anything in this cache. Cite the reproduction command in docs, briefs and
+code. Keep handwritten scripts and curated data in Git and local handoffs in
+`~/.local/share/mtg-ecosystem/agent-state/`. Deck-play runs in the cache
+(`scripts/play-deck.sh`) are reproducible and hold a detached checkout with its
+own target; remove them with `git worktree remove --force`. Git tracks the SDK
+outputs under `packages/game-server/sdk/{dist,generated}/`; they are not cache.
 
-| Class | Examples |
-| --- | --- |
-| Frozen card data | `.scryfall-cache` source pins: Oracle and paper snapshots, the pinned Comprehensive Rules |
-| Pinned archives in use | The registered R7 cut and its compile inputs; byte-pinned R5 (`generated/oracle-ast-phase1-r5.jsonl`, never regenerated) and the R6 files that `catalog verify`/`extract`, witnesses or profiles still read |
-| Toolchains | `~/.local/share/mtg-ecosystem/engine-toolchains/` |
+The [resolver](../scripts/inputs.py) keeps immutable bytes at
+`~/.local/share/mtg-ecosystem/inputs/sha256/<hex>` (`MTG_INPUT_STORE` overrides
+the `inputs` directory). `import FILE [--name NAME]` admits exact bytes.
+`import --from-checkout DIR` hard-links all pins from the legacy layout on the
+same filesystem. `verify [NAME ...]` checks content hashes. `path NAME` returns
+the stored file, and `materialize [NAME ...]` creates an equivalent named cache
+view for readers that require archive basenames. The resolver never replaces a
+conflicting file. Treat hard-linked files as immutable. The Scryfall download
+cache may be refreshed separately from these pins.
 
-Everything else under `generated/` and finished worktrees are disposable.
-Tracked files, backend `data/` and other users' data are never cleanup material.
-**Before deleting a path, check that no running process (`lsof`, `/proc/*/cwd`)
-and no open PR or active lane still uses it.** Fresh downloads cannot replace
-pinned bytes, so never delete a protected file to refresh it. Git tracks the
-qualified SDK outputs under `packages/game-server/sdk/{dist,generated}/` and
-`packages/game/generated/sdk-identity.ts`; the structure guard rejects build and
-binary payloads there.
+Pool B code, curated lists and the captured ROCm requirements live under
+`packages/game-engine/rl/`. Recreate the environment with CPython 3.14.10 `-m
+venv` and install `requirements.lock.txt` from that environment. To build Pool B
+from the locked precons and the R5 legality snapshot, use coverage's records
+and blockers TSVs as `RECORDS` and `BLOCKERS`:
 
-`python3 scripts/engine-cache.py status|list|check` reports and admits the
-per-worktree cache: above 16 GiB allocated it evicts inside the target under its
-lock, below 16 GiB free it fails without deleting. Nothing may reference a file
-inside a target; copy a binary a receipt needs into `generated/`.
-`python3 scripts/engine-storage.py inventory` reports usage without following
-symlinks.
+```sh
+cache=$(python3 scripts/inputs.py materialize mtgjson)
+r5=$(python3 scripts/inputs.py path oracle-ast-phase1-r5.jsonl)
+python3 packages/game-engine/rl/poolb.py "$cache/mtgjson" RECORDS BLOCKERS OUT "$r5"
+```
 
-Remove a finished worktree whose PR merged after stopping its owner and applying
-the safety rule: `git worktree remove --force PATH` (this deletes its `target/`).
-Keep the branch. `generated/deck-play.*` runs hold a detached `source/` checkout;
-remove them the same way.
-
-Historical counts, acceptance and timings bind their own source revisions and
-never transfer to HEAD; they live in Git history.
+`engine-cache.py status|list|check` reports and bounds the per-worktree Cargo
+cache. `engine-storage.py inventory` reports usage without following symlinks.
+Stop an inactive worktree's owner before removing its checkout and keep its
+branch. Preserve the input store, toolchains, unique evidence and user data.

@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { readCards, type ScryfallCard } from "./lib/scryfall.ts";
 import { eligiblePaperPrinting, oracleIdentity, printingWitness, readPaperEvidence, type PaperEvidenceDocument } from "./lib/paper-evidence.ts";
+import { inputPath } from "./lib/inputs.ts";
 
 export async function buildPaperEvidence(inputFile: string, provenance: Pick<PaperEvidenceDocument["source"], "downloadUri" | "updatedAt">) {
   const sourceHash = createHash("sha256");
@@ -39,13 +40,24 @@ export async function buildPaperEvidence(inputFile: string, provenance: Pick<Pap
   return readPaperEvidence(Buffer.from(`${JSON.stringify(document)}\n`));
 }
 async function main() {
-  const [inputFile, manifestFile, outputFile] = process.argv.slice(2);
-  if (!inputFile || !manifestFile || !outputFile || process.argv.length !== 5)
-    throw new Error("Usage: node scripts/build-paper-evidence.ts default-cards.jsonl bulk-manifest.json evidence.json");
-  const manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(manifestFile)));
-  const entry = manifest.data?.find((value: { type?: string }) => value.type === "default_cards");
-  if (typeof entry?.jsonl_download_uri !== "string" || typeof entry.updated_at !== "string") throw new Error("Invalid default_cards JSONL manifest");
-  const evidence = await buildPaperEvidence(inputFile, { downloadUri: entry.jsonl_download_uri, updatedAt: entry.updated_at });
+  const args = process.argv.slice(2);
+  let inputFile: string, outputFile: string, downloadUri: string, updatedAt: string;
+  if (args.length === 2 && args[0] === "--locked") {
+    const name = "default-cards-20261010.jsonl";
+    const lock = JSON.parse(fs.readFileSync(new URL("../inputs.lock.json", import.meta.url), "utf8"));
+    ({ origin: downloadUri, updatedAt } = lock.inputs[name]);
+    inputFile = inputPath(name);
+    outputFile = args[1];
+  } else if (args.length === 3 && args.every(Boolean)) {
+    const manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(args[1])));
+    const entry = manifest.data?.find((value: { type?: string }) => value.type === "default_cards");
+    if (typeof entry?.jsonl_download_uri !== "string" || typeof entry.updated_at !== "string") throw new Error("Invalid default_cards JSONL manifest");
+    ({ jsonl_download_uri: downloadUri, updated_at: updatedAt } = entry);
+    [inputFile, , outputFile] = args;
+  } else {
+    throw new Error("Usage: node scripts/build-paper-evidence.ts --locked OUTPUT | DEFAULT_CARDS BULK_MANIFEST OUTPUT");
+  }
+  const evidence = await buildPaperEvidence(inputFile, { downloadUri, updatedAt });
   fs.writeFileSync(outputFile, evidence.bytes, { flag: "wx" });
   console.log(JSON.stringify({ ...evidence.fingerprint, identities: evidence.byIdentity.size, source: evidence.document.source }));
 }
