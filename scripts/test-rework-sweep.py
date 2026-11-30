@@ -238,6 +238,7 @@ class SweepTests(unittest.TestCase):
             **{key: {'count': 1} for key in ('kernel_cells', 'undeclared_or_decomposable_builtins',
                                             'mirrored_shape_guards', 'routing_ladder_pairs',
                                             'runtime_private_library_continuation_sites',
+                                            'runtime_specialist_replacement_sites',
                                             'runtime_bridge_references', 'library_continuation_block_copies',
                                             'dead_instruction_contracts', 'dead_effect_carriers', 'redundant_loss_trace_records',
                                             'compiler_wording_duplication',
@@ -381,6 +382,33 @@ class SweepTests(unittest.TestCase):
                       'core/src/engine/kir/control/procedure.rs:1',
                       *(f'core/src/engine/kir/exec/library.rs:{line}' for line in range(1, 4)),
                       'core/src/engine/kir/mod.rs:2'],
+        })
+
+    def test_specialist_replacement_guardrail_tracks_production_dispatch(self):
+        self.write_guardrail_sources(self.out)
+        source = self.out / 'core/src/engine'
+        fixtures = {
+            'effects.rs': 'struct DamageTransaction {}\n'
+                          'fn settle() { self.commit_actual_damage(id); }\n'
+                          '#[cfg(test)] mod tests { fn test() { self.damage_effect_step(); } }',
+            'frame/model.rs': 'enum Frame {\n    ZoneChangeGroup { tx: Box<Group> },\n}',
+            'zone_change.rs': 'fn complete_zone_change_group() {}',
+            'regeneration.rs': 'fn regeneration_members() {}',
+            'api/event_vocabulary.rs': 'enum AddedEvents {\n    ApplyDamageEffect { effect: Key },\n}',
+            'kir/control/evaluated/perform.rs': 'fn run() { self.begin_kernel_damage(task); }',
+            'events.rs': 'fn run() { self.prepare_zone_change_batch(cause, group); }\n'
+                         '// self.replace_destruction(id);',
+        }
+        for path, content in fixtures.items():
+            file = source / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(content)
+        self.assertEqual(guardrails(self.out)['runtime_specialist_replacement_sites'], {
+            'count': 8,
+            'sites': [f'core/src/engine/{path}' for path in (
+                'api/event_vocabulary.rs:2', 'effects.rs:1', 'effects.rs:2', 'events.rs:1',
+                'frame/model.rs:2', 'kir/control/evaluated/perform.rs:1',
+                'regeneration.rs:1', 'zone_change.rs:1')],
         })
 
     def test_rust_guardrails_accept_zero_cells_after_table_removal(self):
