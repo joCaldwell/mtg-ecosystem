@@ -967,9 +967,7 @@ impl RulesTxn {
         // CR 603.7e, 603.12: a follow-up has the original source and its
         // own instruction cursor. Replay checks the actual invocation.
         let followups = programs.iter().filter_map(|program| {
-            let Instruction::Kernel { node, .. } = program.instructions.last()? else {
-                return None;
-            };
+            let Instruction::Kernel { node, .. } = program.instructions.last()?;
             node.resolution_followup().map(|(_, program)| program)
         });
         Ok(programs.iter().copied().chain(followups).collect())
