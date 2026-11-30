@@ -362,7 +362,11 @@ impl RulesTxn {
             let you = self.entry(self.kernel_root()?.stack_id)?.controller;
             for player in players {
                 let mut found = Quantity::zero();
-                while found < *amount {
+                // Each card is exiled at most once: a replacement that keeps
+                // a card in the library cannot repeat the process forever.
+                let mut cards = self.state.rules.libraries.get(&player).map_or(0, Vec::len);
+                while found < *amount && cards > 0 {
+                    cards -= 1;
                     let [object] = self.library_prefix(player, &Quantity::from(1))?[..] else {
                         break;
                     };

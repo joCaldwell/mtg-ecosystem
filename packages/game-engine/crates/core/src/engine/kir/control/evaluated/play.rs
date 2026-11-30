@@ -21,6 +21,27 @@ pub(in crate::engine::kir::control) struct PlayProgress {
 
 impl RulesTxn {
     pub(super) fn begin_plays(&mut self, mut task: Task, what: &SetExpr) -> Result<(), String> {
+        // CR 601.3e, 709.3a, 715.3a: "a spell with [quality] from [zone]"
+        // asks of the spell each face would be, so the zone keeps only its
+        // controller atoms and each offer tests the face being cast.
+        let unfiltered;
+        let what = match what {
+            SetExpr::Matching { zone, filter } => {
+                unfiltered = SetExpr::Matching {
+                    zone: zone.clone(),
+                    filter: Pred(
+                        filter
+                            .0
+                            .iter()
+                            .filter(|atom| matches!(atom, Atom::ControlledBy { .. }))
+                            .cloned()
+                            .collect(),
+                    ),
+                };
+                &unfiltered
+            }
+            other => other,
+        };
         let mut remaining = match self.evaluated_objects(&task, what)? {
             Resolved::Present(objects) => objects,
             Resolved::Absent(_) => vec![],
@@ -53,20 +74,62 @@ impl RulesTxn {
         }
     }
 
-    /// The cards the chooser may cast now, in a stable order.
-    fn play_offers(&self, task: &Task, play: &PlayProgress) -> Result<Vec<ObjectId>, String> {
+    /// The quality the cast spell must have, tested on the face being cast:
+    /// a filtered zone's "spell with [quality]" or an exiled result's
+    /// "if the resulting spell's mana value ..." (CR 601.3e, 702.85a,
+    /// 701.57a). A bound that names a number is read as the step is
+    /// performed (CR 608.2h); an empty filter admits every face.
+    fn play_spell(&self, task: &Task) -> Result<Resolved<Pred>, String> {
+        let Node::Do(Verb::Play { what, .. }) = self.node_at(task)?.0 else {
+            return Err("missing admitted resolution play".into());
+        };
+        match what {
+            SetExpr::Matching { filter, .. } | SetExpr::LiveResult { filter, .. } => {
+                let quality = Pred(
+                    filter
+                        .0
+                        .iter()
+                        .filter(|atom| !matches!(atom, Atom::ControlledBy { .. }))
+                        .cloned()
+                        .collect(),
+                );
+                self.measured_filter(task, &quality)
+            }
+            _ => Ok(Resolved::Present(Pred::default())),
+        }
+    }
+
+    /// The cards and faces the chooser may cast now, in a stable order
+    /// (CR 709.3, 712.11b, 715.3).
+    fn play_offers(
+        &self,
+        task: &Task,
+        play: &PlayProgress,
+    ) -> Result<Vec<(ObjectId, CardFace)>, String> {
         let (_, _, any_number, _) = self.play_operands(task)?;
         if play.casting || !self.is_live(play.chooser) || (!any_number && !play.cast.is_empty()) {
             return Ok(vec![]);
         }
         let owner = self.kernel_root()?.stack_id;
+        let Resolved::Present(spell) = self.play_spell(task)? else {
+            return Ok(vec![]);
+        };
+        let spell = (!spell.is_empty()).then_some(spell);
         let mut offers = vec![];
         for &object in &play.remaining {
-            if self
-                .resolution_spell_announcement(play.chooser, object, owner, &play.remaining)?
-                .is_some()
-            {
-                offers.push(object);
+            for face in [CardFace::Front, CardFace::Back] {
+                if self
+                    .resolution_spell_announcement(
+                        play.chooser,
+                        (object, face),
+                        owner,
+                        &play.remaining,
+                        spell.as_ref(),
+                    )?
+                    .is_some()
+                {
+                    offers.push((object, face));
+                }
             }
         }
         Ok(offers)
@@ -90,11 +153,12 @@ impl RulesTxn {
                 std::iter::once(Candidate::Flag {
                     flag: Flag::Decline,
                 })
-                .chain(
-                    offers
-                        .into_iter()
-                        .map(|object| Candidate::Object { object }),
-                )
+                .chain(offers.into_iter().map(|(card, face)| Candidate::Action {
+                    action: match face {
+                        CardFace::Front => Action::Cast { card },
+                        CardFace::Back => Action::CastBackFace { card },
+                    },
+                }))
                 .collect(),
                 1,
                 1,
@@ -116,12 +180,25 @@ impl RulesTxn {
         if input.player != play.chooser {
             return Err("resolution play chooser invariant".into());
         }
-        let object = match input.one()? {
+        let chosen = match input.one()? {
             Candidate::Flag {
                 flag: Flag::Decline,
             } => return self.finish_plays(&task),
-            Candidate::Object { object } if offers.contains(object) => *object,
+            Candidate::Action {
+                action: Action::Cast { card },
+            } => (*card, CardFace::Front),
+            Candidate::Action {
+                action: Action::CastBackFace { card },
+            } => (*card, CardFace::Back),
             _ => return Err("ineligible resolution play".into()),
+        };
+        if !offers.contains(&chosen) {
+            return Err("ineligible resolution play".into());
+        }
+        let object = chosen.0;
+        let spell = match self.play_spell(&task)? {
+            Resolved::Present(spell) => (!spell.is_empty()).then_some(spell),
+            Resolved::Absent(_) => return Err("ineligible resolution play".into()),
         };
         let (action, without_mana_cost, _, graveyard_exile) = self.play_operands(&task)?;
         if action != PlayAction::Cast && action != PlayAction::Play {
@@ -138,7 +215,8 @@ impl RulesTxn {
         });
         self.announce_resolution_spell(
             chooser,
-            object,
+            chosen,
+            spell.as_ref(),
             ResolutionCast {
                 owner,
                 resume,

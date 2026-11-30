@@ -22,6 +22,11 @@ pub(in crate::engine) struct PlayPermissionUse {
 enum PlayScope<'a> {
     Exact(&'a [ObjectId]),
     Filter(&'a Pred),
+    /// Exact cards, each cast only as a spell the filter admits: the chosen
+    /// face's characteristics decide (CR 601.3e, 709.3a, 715.3a), as in
+    /// cascade's and discover's "if the resulting spell's mana value"
+    /// (CR 702.85a, 701.57a).
+    ExactSpell(&'a [ObjectId], &'a Pred),
 }
 
 /// Where a permission's cards are (CR 400.1). A resolving instruction names
@@ -626,14 +631,15 @@ impl RulesTxn {
     /// have `player` cast this exact card now, one of the cards it named
     /// (`scope`). The instruction is the permission, so timing does not
     /// apply (CR 608.2g); prohibitions, a castable spell face, legal targets
-    /// and a legal mode selection still do (CR 601.2c, 700.2). Only the
-    /// card's front face is offered.
+    /// and a legal mode selection still do (CR 601.2c, 700.2). A filtered
+    /// instruction tests the face being cast (CR 601.3e).
     pub(super) fn resolution_spell_announcement(
         &self,
         player: PlayerId,
-        object: ObjectId,
+        (object, face): (ObjectId, CardFace),
         owner: StackId,
         scope: &[ObjectId],
+        spell: Option<&Pred>,
     ) -> Result<Option<SpellAnnouncement>, String> {
         let Ok(current) = self.current(object) else {
             return Ok(None);
@@ -642,19 +648,28 @@ impl RulesTxn {
             id: PlayPermissionId::Resolution(owner),
             origin: PlayOrigin::Instruction,
             action: PlayAction::Cast,
-            scope: PlayScope::Exact(scope),
+            scope: spell.map_or(PlayScope::Exact(scope), |spell| {
+                PlayScope::ExactSpell(scope, spell)
+            }),
             use_limit: None,
         };
-        if self.validate_cast_permission(player).is_err()
+        let root = self.definition(object.card)?;
+        // CR 709.3, 712.11b, 715.3: the caster chooses a split half, a modal
+        // face or the Adventure. A transforming card is cast front face up
+        // unless a rule casts it transformed (CR 712.11, 712.11a).
+        let castable = face.is_front()
+            || (matches!(
+                root.layout,
+                FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
+            ) && root.back_face.is_some());
+        if !castable
+            || self.validate_cast_permission(player).is_err()
             || current.face_down
-            || !self.play_permission_matches(&permission, player, current, CardFace::Front, false)
+            || !self.play_permission_matches(&permission, player, current, face, false)
         {
             return Ok(None);
         }
-        let definition = self
-            .definition(object.card)?
-            .face(CardFace::Front)
-            .ok_or("missing cast face")?;
+        let definition = root.face(face).ok_or("missing cast face")?;
         let Some(program) = definition.spell.as_ref() else {
             return Ok(None);
         };
@@ -673,7 +688,7 @@ impl RulesTxn {
             player,
             original_object: current.id,
             cast_from: current.zone,
-            face: CardFace::Front,
+            face,
             face_down: false,
             play_permission: Some(permission.id),
         }))
@@ -683,15 +698,17 @@ impl RulesTxn {
     pub(super) fn announce_resolution_spell(
         &mut self,
         player: PlayerId,
-        object: ObjectId,
+        (object, face): (ObjectId, CardFace),
+        spell: Option<&Pred>,
         resolution: ResolutionCast,
     ) -> Result<(), String> {
         let announcement = self
             .resolution_spell_announcement(
                 player,
-                object,
+                (object, face),
                 resolution.owner,
                 std::slice::from_ref(&object),
+                spell,
             )?
             .ok_or("resolution cast is not offered")?;
         self.begin_spell_announcement(announcement, Some(resolution))
@@ -951,20 +968,21 @@ impl RulesTxn {
         {
             return false;
         }
-        match permission.scope {
-            PlayScope::Exact(objects) => objects
+        let exact = |objects: &[ObjectId]| {
+            objects
                 .iter()
-                .any(|id| id.card == object.id.card && id.incarnation == object.id.incarnation),
-            PlayScope::Filter(filter) => {
-                self.face_definition(object.id.card, face).is_ok_and(|def| {
-                    crate::query::matches_pred(
-                        &self.proposed_face_facts(object, def),
-                        player,
-                        filter,
-                    )
+                .any(|id| id.card == object.id.card && id.incarnation == object.id.incarnation)
+        };
+        let admits = |filter| {
+            self.face_definition(object.id.card, face).is_ok_and(|def| {
+                crate::query::matches_pred(&self.proposed_face_facts(object, def), player, filter)
                     .is_yes()
-                })
-            }
+            })
+        };
+        match permission.scope {
+            PlayScope::Exact(objects) => exact(objects),
+            PlayScope::Filter(filter) => admits(filter),
+            PlayScope::ExactSpell(objects, filter) => exact(objects) && admits(filter),
         }
     }
 

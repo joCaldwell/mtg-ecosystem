@@ -29,6 +29,10 @@ const ETALI_PRIMAL_STORM: &str = r7!("078def07-ae5d-4591-8db6-d156834aab97");
 const DARING_DISCOVERY: &str = r7!("a9564593-b5a6-4a83-be1e-2af8caf647d7");
 const PRIMORDIAL_GNAWER: &str = r7!("80ca6596-9763-4310-b30b-7153ade9f567");
 const HIDDEN_NURSERY: &str = r7!("1a26e2d6-6bfc-4cdc-9bd6-8b37a9be2961");
+const BRAZEN_BORROWER: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/c7b044c3-3cfa-407e-bf20-2875e8e04b7b.json");
+const ASSAULT_BATTERY: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/fcdeb83f-531c-4087-9254-7f19eb065f00.json");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -53,6 +57,13 @@ fn board() -> Board {
             "{}",
             definition.name
         );
+        catalog.definitions.push(*definition);
+    }
+    for raw in [BRAZEN_BORROWER, ASSAULT_BATTERY] {
+        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let mtg_compiler::CompileResult::Lowered { definition } = result else {
+            panic!("two-face witness failed to lower: {result:?}");
+        };
         catalog.definitions.push(*definition);
     }
     catalog
@@ -115,7 +126,9 @@ fn objects(d: &Decision<Rules>) -> Vec<ObjectId> {
     d.candidates
         .iter()
         .filter_map(|candidate| match candidate {
-            Candidate::Object { object } => Some(*object),
+            Candidate::Action {
+                action: Action::Cast { card },
+            } => Some(*card),
             _ => None,
         })
         .collect()
@@ -159,7 +172,11 @@ fn offer(g: &mut Game, offered: &[u32]) -> Decision<Rules> {
 
 fn pick(g: &mut Game, d: &Decision<Rules>, card: u32) {
     let object = Driver::object(g, card);
-    let answer = d.pick_one(&Candidate::Object { object }).unwrap();
+    let answer = d
+        .pick_one(&Candidate::Action {
+            action: Action::Cast { card: object },
+        })
+        .unwrap();
     g.respond(d.player, d.id, answer).unwrap();
 }
 
@@ -257,6 +274,47 @@ fn cascade_finding_nothing_returns_the_whole_library() {
     );
 }
 
+/// Bloodbraid Elf (4) finds Brazen Borrower (3). Its Adventure, Petty
+/// Theft (2), is offered beside the creature, since cascade lets you cast
+/// either face whose resulting spell has lesser mana value (CR 702.85a,
+/// 715.3). Petty Theft returns the opponent's Bears, and the Borrower goes
+/// on an adventure in exile (CR 715.4).
+#[test]
+fn cascade_offers_each_face_of_an_adventurer() {
+    let mut g = Game::new(
+        board()
+            .permanent_or_hand("Bloodbraid Elf", 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .library_card("Brazen Borrower", 0)
+            .libraries("Island", 2)
+            .prepare(),
+    );
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2, 3, 4]);
+    let d = offer(&mut g, &[6]);
+    let card = Driver::object(&g, 6);
+    assert!(d.candidates.contains(&Candidate::Action {
+        action: Action::CastBackFace { card }
+    }));
+    let answer = d
+        .pick_one(&Candidate::Action {
+            action: Action::CastBackFace { card },
+        })
+        .unwrap();
+    g.respond(d.player, d.id, answer).unwrap();
+    let bears = Driver::object(&g, 5);
+    target(&mut g, TargetEntity::Object { object: bears });
+    free(&mut g);
+    settle(&mut g);
+    assert_eq!(zone(&g, 0), Zone::Battlefield);
+    assert_eq!(zone(&g, 5), Zone::Hand { owner: P1 });
+    assert_eq!(zone(&g, 6), Zone::Exile);
+}
+
 /// Card 0 Bituminous Blast in hand, 1 Swamp, 2-5 Mountain, 6 the
 /// opponent's Grizzly Bears, then `top` from card 7 above two Islands in
 /// each library. The Blast is cast targeting the Bears.
@@ -294,6 +352,18 @@ fn bituminous_blast_may_decline_and_bottoms_the_found_card() {
         library[2..].iter().copied().collect::<BTreeSet<_>>(),
         BTreeSet::from([7, 8])
     );
+}
+
+/// A split card's mana value outside the stack is the total of both
+/// halves (CR 709.4), so Bituminous Blast (5) passes Assault // Battery
+/// (1 + 4) and finds Lightning Bolt.
+#[test]
+fn cascade_passes_a_split_card_by_its_combined_mana_value() {
+    let mut g = blast(&["Assault", "Lightning Bolt"]);
+    let d = offer(&mut g, &[8]);
+    assert_eq!(zone(&g, 7), Zone::Exile);
+    decline(&mut g, &d);
+    settle(&mut g);
 }
 
 /// Bituminous Blast (5) cascades into Bloodbraid Elf (4); casting the Elf

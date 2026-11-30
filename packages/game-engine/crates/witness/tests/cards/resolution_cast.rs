@@ -25,6 +25,8 @@ const ETALI_PRIMAL_STORM: &str = r7!("078def07-ae5d-4591-8db6-d156834aab97");
 const MIND_SPRING: &str = r7!("3428287b-cfd5-45bc-b5f9-1e3f5a425a68");
 const DILUVIAN_PRIMORDIAL: &str = r7!("f21ce158-2925-4658-ab7b-b73718d31965");
 const IMPULSIVITY: &str = r7!("02b6900b-219f-4832-8f93-6ef27ee76c0c");
+const ASSAULT_BATTERY: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/fcdeb83f-531c-4087-9254-7f19eb065f00.json");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -50,6 +52,11 @@ fn board() -> Board {
         );
         catalog.definitions.push(*definition);
     }
+    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, ASSAULT_BATTERY);
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("split witness failed to lower: {result:?}");
+    };
+    catalog.definitions.push(*definition);
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
@@ -99,6 +106,19 @@ fn settle(g: &mut Game) {
     panic!("no empty-stack priority");
 }
 
+/// The front faces offered for casting.
+fn casts(d: &Decision<Rules>) -> Vec<ObjectId> {
+    d.candidates
+        .iter()
+        .filter_map(|candidate| match candidate {
+            Candidate::Action {
+                action: Action::Cast { card },
+            } => Some(*card),
+            _ => None,
+        })
+        .collect()
+}
+
 fn objects(d: &Decision<Rules>) -> Vec<ObjectId> {
     d.candidates
         .iter()
@@ -143,7 +163,7 @@ fn offer(g: &mut Game, offered: &[u32]) -> Decision<Rules> {
         .iter()
         .map(|&card| Driver::object(g, card))
         .collect();
-    assert_eq!(objects(&d), expected);
+    assert_eq!(casts(&d), expected);
     d
 }
 
@@ -200,7 +220,10 @@ fn rishkars_expertise_casts_one_hand_spell_without_paying() {
     g.respond(
         d.player,
         d.id,
-        d.pick_one(&Candidate::Object { object: bolt }).unwrap(),
+        d.pick_one(&Candidate::Action {
+            action: Action::Cast { card: bolt },
+        })
+        .unwrap(),
     )
     .unwrap();
     bolt_player(&mut g, P1);
@@ -216,6 +239,35 @@ fn rishkars_expertise_casts_one_hand_spell_without_paying() {
     assert_eq!(g.state.rules.players[1].life, expected);
     assert_eq!(zone(&g, 8), Zone::Graveyard { owner: P0 });
     assert_eq!(zone(&g, 9), Zone::Hand { owner: P0 });
+}
+
+/// Each half of Assault // Battery is a spell with mana value 5 or less,
+/// so both are offered (CR 601.3e, 709.3a). Battery is cast for free and
+/// makes a 3/3 Elephant.
+#[test]
+fn rishkars_expertise_offers_each_half_of_a_split_card() {
+    let mut g = expertise(&["Assault"]);
+    let battlefield = |g: &Game| {
+        g.state
+            .rules
+            .objects
+            .values()
+            .filter(|o| o.zone == Zone::Battlefield)
+            .count()
+    };
+    let before = battlefield(&g);
+    let d = offer(&mut g, &[8]);
+    let card = Driver::object(&g, 8);
+    let back = Candidate::Action {
+        action: Action::CastBackFace { card },
+    };
+    assert!(d.candidates.contains(&back));
+    g.respond(d.player, d.id, d.pick_one(&back).unwrap())
+        .unwrap();
+    free(&mut g);
+    settle(&mut g);
+    assert_eq!(zone(&g, 8), Zone::Graveyard { owner: P0 });
+    assert_eq!(battlefield(&g), before + 1);
 }
 
 /// Declining leaves the hand spell in hand.
@@ -244,7 +296,10 @@ fn a_free_x_spell_has_x_zero() {
     g.respond(
         d.player,
         d.id,
-        d.pick_one(&Candidate::Object { object: spring }).unwrap(),
+        d.pick_one(&Candidate::Action {
+            action: Action::Cast { card: spring },
+        })
+        .unwrap(),
     )
     .unwrap();
     free(&mut g);
@@ -307,7 +362,10 @@ fn goblin_dark_dwellers_casts_a_graveyard_spell_and_exiles_it() {
     g.respond(
         d.player,
         d.id,
-        d.pick_one(&Candidate::Object { object: bolt }).unwrap(),
+        d.pick_one(&Candidate::Action {
+            action: Action::Cast { card: bolt },
+        })
+        .unwrap(),
     )
     .unwrap();
     bolt_player(&mut g, P1);
@@ -350,7 +408,10 @@ fn torrential_gearhulk_casts_an_instant_and_exiles_it() {
     g.respond(
         d.player,
         d.id,
-        d.pick_one(&Candidate::Object { object: unsummon }).unwrap(),
+        d.pick_one(&Candidate::Action {
+            action: Action::Cast { card: unsummon },
+        })
+        .unwrap(),
     )
     .unwrap();
     let d = next_choice(&mut g);
@@ -389,7 +450,10 @@ fn expertise_casts_dark_dwellers_which_casts_bolt() {
     g.respond(
         d.player,
         d.id,
-        d.pick_one(&Candidate::Object { object: dwellers }).unwrap(),
+        d.pick_one(&Candidate::Action {
+            action: Action::Cast { card: dwellers },
+        })
+        .unwrap(),
     )
     .unwrap();
     free(&mut g);
@@ -399,7 +463,10 @@ fn expertise_casts_dark_dwellers_which_casts_bolt() {
     g.respond(
         d.player,
         d.id,
-        d.pick_one(&Candidate::Object { object: bolt }).unwrap(),
+        d.pick_one(&Candidate::Action {
+            action: Action::Cast { card: bolt },
+        })
+        .unwrap(),
     )
     .unwrap();
     bolt_player(&mut g, P1);
@@ -456,7 +523,11 @@ fn etali(yours: &str, theirs: &str) -> Game {
 
 fn pick(g: &mut Game, d: &Decision<Rules>, card: u32) {
     let object = Driver::object(g, card);
-    let answer = d.pick_one(&Candidate::Object { object }).unwrap();
+    let answer = d
+        .pick_one(&Candidate::Action {
+            action: Action::Cast { card: object },
+        })
+        .unwrap();
     g.respond(d.player, d.id, answer).unwrap();
 }
 
