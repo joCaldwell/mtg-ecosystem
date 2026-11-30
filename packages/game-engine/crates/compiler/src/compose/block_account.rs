@@ -946,6 +946,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::ManaSymbols(_)
             | A::Minus(_)
             | A::OpponentCount(_)
+            | A::PlayerCount(_)
             | A::Plus(_)
             | A::Product(_)
             | A::StartingLifeTotal(_)
@@ -2459,6 +2460,17 @@ impl<'a> Walker<'a> {
                         _ => return Err(no("player:defending-player")),
                     };
                     self.derive(path.to_owned(), PlayerRelation::Defending, of);
+                }
+                // CR 102.2-102.3, 608.2h: the players a count reads, each by
+                // its own measure; the base and filter are walked as members.
+                Some(PlayerRef::Filtered(_))
+                    if path.strip_suffix("/of").is_some_and(|count| {
+                        tree.nodes(count).any(|node| {
+                            matches!(node, AbilityNode::Amount(ast::Amount::PlayerCount(_)))
+                        })
+                    }) =>
+                {
+                    self.evaluated(path.to_owned());
                 }
                 _ => return Err(Decline(format!("player:{printed}"))),
             }

@@ -45,12 +45,12 @@ pub(super) fn lower(
     }
     let filter = Some(each.filter.clone());
     let counted = match body {
-        ast::Effect::CreateToken(e) if e.for_each.is_none() => ast::Effect::CreateToken(Box::new(
-            ast::EffectCreateToken {
+        ast::Effect::CreateToken(e) if e.for_each.is_none() => {
+            ast::Effect::CreateToken(Box::new(ast::EffectCreateToken {
                 for_each: filter,
                 ..(**e).clone()
-            },
-        )),
+            }))
+        }
         _ => return Err(operand("for_each_body", body.tag())),
     };
     lower_step(cx, &counted)

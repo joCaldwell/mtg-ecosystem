@@ -365,9 +365,12 @@ pub(crate) fn reads_draw_players(filter: &ast::PlayerFilter) -> bool {
             if matches!(value.as_ref(), ast::Amount::Fixed(amount) if amount.value == 1))
 }
 
+/// `base` is the player set the filter qualifies ("each player", "each
+/// opponent"); the linked draw must be performed by exactly that set.
 pub(super) fn players_who_drew(
     cx: &mut StepCx<'_>,
     filter: &ast::PlayerFilter,
+    base: &PlayerExpr,
 ) -> Result<PlayerExpr, Failure> {
     if !reads_draw_players(filter) {
         return Err(operand("result", "qualified_draw_players"));
@@ -383,13 +386,7 @@ pub(super) fn players_who_drew(
     };
     if index < cx.floor.instructions
         || *source_block != cx.source_block
-        || !matches!(
-            action.verb(),
-            Some(Verb::Draw {
-                player: PlayerExpr::EachPlayer,
-                ..
-            })
-        )
+        || !matches!(action.verb(), Some(Verb::Draw { player, .. }) if player == base)
         || cx.result_from.is_some_and(|previous| previous != index)
     {
         return Err(operand("result", "unbound_draw_players"));

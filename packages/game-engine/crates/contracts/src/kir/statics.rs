@@ -748,7 +748,10 @@ fn cda_amount(amount: &Amount) -> bool {
 /// permanents by their current characteristics.
 pub(crate) fn cost_amount(amount: &Amount) -> bool {
     match amount {
-        Amount::CountPlayers { players } => *players == PlayerExpr::EachOpponent,
+        Amount::CountPlayers {
+            players,
+            such_that: None,
+        } => *players == PlayerExpr::EachOpponent,
         Amount::Greatest {
             set:
                 SetExpr::Matching {

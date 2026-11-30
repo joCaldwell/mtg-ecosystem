@@ -792,7 +792,13 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Amount::OtherCastsManaValue { caster: player } => self.player(player),
             // CR 102.2-102.3, 608.2h: the live players of a relative set as
             // the verb reads it.
-            Amount::CountPlayers { players } => self.player(players),
+            Amount::CountPlayers { players, such_that } => {
+                self.player(players)?;
+                match such_that {
+                    Some(test) => self.player_test(test),
+                    None => Ok(()),
+                }
+            }
             // CR 604.3: characteristic-defining values have no kernel reader.
             Amount::Distinct { .. } => kind("characteristic-defining amount outside its static"),
             Amount::Total { .. } => kind("total outside a cost change or trigger predicate"),
@@ -1002,6 +1008,22 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Cond::AnyPlayer { .. }
             | Cond::Measured { .. } => unaudited("intervening condition in a resolving node"),
         }
+    }
+
+    /// CR 109.4, 402.1: a player's own measure counts that player's
+    /// permanents or hand; the compared number is read for the controller.
+    fn player_test(&mut self, test: &PlayerTest) -> Result<(), KirError> {
+        if let PlayerMeasure::Controls { filter } = &test.measure {
+            if filter
+                .0
+                .iter()
+                .any(|atom| matches!(atom, Atom::ControlledBy { .. }))
+            {
+                return kind("player measure names its own controller");
+            }
+            self.set(&SetExpr::battlefield(filter.clone()))?;
+        }
+        self.amount(&test.value)
     }
 
     fn delayed(&mut self, event: &DelayedEvent) -> Result<(), KirError> {
@@ -1826,6 +1848,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 102.3, 608.2h: the controller's live opponents.
             Amount::CountPlayers {
                 players: PlayerExpr::EachOpponent,
+                such_that: None,
             } => Ok(()),
             _ => unaudited("resolution count"),
         }

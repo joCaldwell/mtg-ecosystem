@@ -627,6 +627,7 @@ impl RulesTxn {
         let (set, stat, total) = match amount {
             Amount::CountPlayers {
                 players: PlayerExpr::EachOpponent,
+                such_that: None,
             } => {
                 return Ok(Some(Quantity::from(
                     self.opponents(source.controller).len() as i64,

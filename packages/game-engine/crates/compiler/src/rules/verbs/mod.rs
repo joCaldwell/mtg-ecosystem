@@ -207,7 +207,7 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
                 && filtered.random.is_none()
                 && filtered.filter.event_results.is_some() =>
         {
-            card_result::players_who_drew(cx, &filtered.filter)
+            card_result::players_who_drew(cx, &filtered.filter, &PlayerExpr::EachPlayer)
         }
         player if each_other_player(player) => Ok(PlayerExpr::EachOpponent),
         ast::PlayerRef::TargetOpponent(target) => match target.as_ref() {
@@ -523,8 +523,29 @@ fn pilot_amount_relative(
         ast::Amount::OpponentCount(count) => match pilot_player(cx, &count.who)? {
             player if player.is_you() => Ok(Amount::CountPlayers {
                 players: PlayerExpr::EachOpponent,
+                such_that: None,
             }),
             _ => Err(operand("amount", "opponent_count:not_you")),
+        },
+        // CR 608.2c: "for each opponent who drew a card this way" counts the
+        // linked draw's actual drawers.
+        ast::Amount::PlayerCount(count) => match count.of.as_ref() {
+            ast::PlayerRef::Filtered(filtered)
+                if filtered.random.is_none() && filtered.filter.event_results.is_some() =>
+            {
+                let base = match filtered.base.as_ref() {
+                    ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
+                    ast::PlayerRef::EachOpponent(_) => PlayerExpr::EachOpponent,
+                    other => {
+                        return Err(operand("player_count", format!("base:{}", variant(other))));
+                    }
+                };
+                Ok(Amount::CountPlayers {
+                    players: card_result::players_who_drew(cx, &filtered.filter, &base)?,
+                    such_that: None,
+                })
+            }
+            _ => crate::operands::lower_player_count(count, cx.context),
         },
         ast::Amount::LifeTotal(total) => Ok(Amount::LifeOf {
             player: pilot_player(cx, &total.of)?,
