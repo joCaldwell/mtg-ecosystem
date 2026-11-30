@@ -938,6 +938,114 @@ def compiler_raw_source_proof_sites(sources, strings):
     return {'count': len(sites), 'sites': sites}
 
 
+# Named boundaries where production compiler code may hold or convert JSON.
+COMPILER_JSON_BOUNDARY_MODULES = (
+    'compiler/src/ingest/',  # schema: archive intake and printed-evidence verification
+    'compiler/src/resolution/vocabulary.rs',  # schema: resolution account wire spelling
+    'compiler/src/catalog.rs',  # schema, hashing, frozen: catalog fixtures, archive pins, extraction
+    'compiler/src/bulk.rs',  # schema: bulk catalog intake and output
+)
+COMPILER_JSON_BOUNDARY_FUNCTIONS = {
+    # schema and hashing: manifest keys and inputs, archive header bytes, identities
+    'compiler/src/compile.rs': {'check_keys', 'read', 'logical', 'check_header_bytes', 'identity',
+                                'IdentityReport', 'CompileManifest'},
+    # schema: coverage records and their raw-row diagnostics (old cuts fence in T8)
+    'compiler/src/coverage.rs': {'fmt', 'reason_code', 'archive_exclusion', 'source', 'first_face_ast',
+                                 'blocks', 'failed_face_line', 'record_blockers', 'row_identity',
+                                 'coverage_selected', 'AssessmentRow'},
+    # schema: the JSON string spelling of normalized names
+    'compiler/src/normalization.rs': {'replace', 'literal_spelling'},
+    # integrity: the archive null scan
+    'compiler/src/operands.rs': {'null_field'},
+}
+
+
+def compiler_production_json_sites(sources, strings):
+    """Inventory production compiler JSON values, macros and conversions.
+
+    A site is a line of production compiler code naming `serde_json`,
+    `json!` or `RawValue`, or a bare `Value` that a production `use
+    serde_json` import names; `use` lines themselves are not sites. Test
+    modules and the files they declare are outside, as are the named
+    schema, hashing, frozen and integrity boundaries above (whole modules,
+    or the functions and types named in each file) and compose's two
+    archive integrity decodes (the null scan's and `printed_lines`').
+    """
+    def gated(code):
+        ranges = []
+        for gate in re.finditer(r'#\[cfg\(test\)\]', code):
+            brace, semi = code.find('{', gate.end()), code.find(';', gate.end())
+            if brace >= 0 and not 0 <= semi < brace:
+                ranges.append((gate.start(), brace + 1 + len(body(code, gate.end()))))
+            elif semi >= 0:
+                ranges.append((gate.start(), semi))
+        return ranges
+
+    def children(name, test_only):
+        here = Path(name)
+        base = here.parent if here.name in ('mod.rs', 'lib.rs', 'main.rs') else here.with_suffix('')
+        code = sources[name]
+        gate = r'(?:#\[cfg\(test\)\]\s*)' + ('' if test_only else '?')
+        for match in re.finditer(gate + r'(#\[path\s*=\s*)?[^;{}]*?\bmod\s+(\w+)\s*;', code):
+            if match[1]:
+                literal = next((text for offset, text in strings.get(name, ())
+                                if match.start(1) < offset < match.end()), None)
+                if literal:
+                    yield (here.parent / literal.strip('"')).as_posix()
+                continue
+            for candidate in (base / f'{match[2]}.rs', base / match[2] / 'mod.rs'):
+                if candidate.as_posix() in sources:
+                    yield candidate.as_posix()
+
+    compiler = sorted(name for name in sources if name.startswith('compiler/src/'))
+    tests = {child for name in compiler for child in children(name, True)}
+    pending = list(tests)
+    while pending:
+        for child in children(pending.pop(), False):
+            if child not in tests:
+                tests.add(child)
+                pending.append(child)
+    named = re.compile(r'\bserde_json\b|\bjson!|\bRawValue\b')
+    imported = re.compile(r'\buse\s+serde_json::(?:Value\b|\{[^}]*\bValue\b)')
+    bare = re.compile(r'(?<!::)\bValue\b')
+    integrity = re.compile(r'let\s+\w+\s*:\s*(?:Vec<\s*)?serde_json::Value\s*>?\s*=\s*decode\(\s*\w+\.abilities\.get\(\)')
+    sites = []
+    for name in compiler:
+        if name in tests or name.startswith(COMPILER_JSON_BOUNDARY_MODULES):
+            continue
+        code = sources[name]
+        outside = gated(code)
+        functions = []
+        for match in re.finditer(r'\b(?:fn|struct|enum)\s+(\w+)', code):
+            brace, semi = code.find('{', match.end()), code.find(';', match.end())
+            if brace >= 0 and not 0 <= semi < brace:
+                functions.append((match.start(), brace + 1 + len(body(code, match.end())), match[1]))
+        allowed = COMPILER_JSON_BOUNDARY_FUNCTIONS.get(name, set())
+        checker = next(((a, b) for a, b, fn in functions if fn == 'printed_lines'), None)
+
+        def counted(offset):
+            if any(a <= offset <= b for a, b in outside):
+                return False
+            start = code.rfind('\n', 0, offset) + 1
+            if re.match(r'\s*(?:pub(?:\([^)]*\))?\s+)?use\b', code[start:]):
+                return False
+            enclosing = [fn for a, b, fn in functions if a <= offset <= b]
+            if enclosing and enclosing[-1] in allowed:
+                return False
+            if name == 'compiler/src/compose.rs' and (decode := integrity.search(code, start, offset + 200)):
+                if decode.start() <= offset and (checker and checker[0] <= offset <= checker[1]
+                                                 or 'null_field(' in code[decode.end():decode.end() + 200]):
+                    return False
+            return True
+
+        hits = [match.start() for match in named.finditer(code)]
+        if any(not any(a <= match.start() <= b for a, b in outside) for match in imported.finditer(code)):
+            hits += [match.start() for match in bare.finditer(code)]
+        sites.extend(f'{name}:{code.count(chr(10), 0, offset) + 1}' for offset in hits if counted(offset))
+    sites = sorted(set(sites))
+    return {'count': len(sites), 'sites': sites}
+
+
 def compiler_raw_restriction_sites(sources, strings):
     """Inventory activation restrictions' raw-shape readers and printed-word matcher.
 
@@ -1394,6 +1502,7 @@ def guardrails(crates):
         'compiler_raw_control_peel_sites': compiler_raw_control_peel_sites(sources, literals),
         'compiler_raw_restriction_sites': compiler_raw_restriction_sites(sources, literals),
         'compiler_raw_source_proof_sites': compiler_raw_source_proof_sites(sources, literals),
+        'compiler_production_json_sites': compiler_production_json_sites(sources, literals),
         'compiler_raw_trigger_sites': compiler_raw_trigger_sites(sources, literals),
         'compiler_trigger_mirror_sites': compiler_trigger_mirror_sites(sources),
         'compiler_step_mirror_sites': compiler_step_mirror_sites(sources),

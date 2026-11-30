@@ -318,17 +318,6 @@ pub fn embedded_catalog(name: &str) -> Result<Catalog, CatalogError> {
 
 /// Without --write this is a check, including exact expected JSON bytes.
 /// The digest hashes canonical IR; the manifest selects the fixture encoding.
-/// Original record bytes in the retained catalog manifest's order.
-pub fn embedded_catalog_records(name: &str) -> Result<Vec<String>, CatalogError> {
-    let path = Path::new("catalogs").join(format!("{name}.json"));
-    let manifest: CatalogManifest = strict_read(&embedded_file(&path)?)?;
-    manifest
-        .records
-        .iter()
-        .map(|file| Ok(embedded_file(&relative(Path::new("catalogs"), file))?))
-        .collect()
-}
-
 pub fn generate_catalog(path: &Path, write: bool) -> Result<serde_json::Value, CatalogError> {
     let (manifest, catalog) = build_with(path, read_file)?;
     let base = path.parent().ok_or("manifest has no parent")?;
@@ -355,13 +344,6 @@ pub fn generate_catalog(path: &Path, write: bool) -> Result<serde_json::Value, C
 /// Verify the full archive pin and compare every provenance row for this origin
 /// to its original line, including whitespace and the line terminator. Other
 /// accepted origins are reported separately, never claimed as verified.
-pub fn verify_archive(
-    archive_path: &Path,
-    provenance_path: &Path,
-) -> Result<serde_json::Value, CatalogError> {
-    verify_fixture_archive(archive_path, provenance_path, false)
-}
-
 pub fn verify_fixture_archive(
     archive_path: &Path,
     provenance_path: &Path,
@@ -495,14 +477,6 @@ fn verify_archive_with(
 
 /// Select exact names or Oracle IDs, verify the entire accepted JSONL, then
 /// copy its raw lines (including their original line terminators) unchanged.
-pub fn extract_records(
-    archive_path: &Path,
-    provenance_path: &Path,
-    selectors: &[String],
-) -> Result<serde_json::Value, String> {
-    extract_fixture_records(archive_path, provenance_path, selectors, false)
-}
-
 pub fn extract_fixture_records(
     archive_path: &Path,
     provenance_path: &Path,

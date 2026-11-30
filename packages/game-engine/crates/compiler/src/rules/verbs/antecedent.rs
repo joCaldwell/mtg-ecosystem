@@ -14,6 +14,7 @@
 //! when that was the mode's only target and no event names a player.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+#[cfg(test)]
 use crate::reference_trace::{self, Bound};
 
 /// What a "that <noun>" can name.
@@ -127,8 +128,10 @@ fn target_class(target: &TargetSpec) -> TargetClass {
 /// trigger on the source itself means that event object (its last known
 /// information, CR 603.10a).
 pub(super) fn resolve(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
-    let (resolved, word) = bind(cx, object, false)?;
-    Ok(record(cx, word, resolved))
+    let resolved = bind(cx, object, false)?;
+    #[cfg(test)]
+    record(cx, object, &resolved);
+    Ok(resolved)
 }
 
 /// The permanent a pronoun names when a step acts on it. A cast spell is
@@ -137,7 +140,7 @@ pub(super) fn resolve(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, F
 /// earlier instruction moved, so acting on it through the pronoun rejects
 /// (CR 400.7).
 pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
-    let (resolved, word) = bind(cx, object, true)?;
+    let resolved = bind(cx, object, true)?;
     if let Ref::Target { slot } = resolved
         && !matches!(
             cx.program.targets.get(slot as usize).map(target_class),
@@ -155,7 +158,9 @@ pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
             },
         ));
     }
-    Ok(record(cx, word, resolved))
+    #[cfg(test)]
+    record(cx, object, &resolved);
+    Ok(resolved)
 }
 
 /// CR 400.7: an earlier instruction of the current mode moved, destroyed,
@@ -173,21 +178,17 @@ fn moved(cx: &StepCx<'_>, named: &Ref) -> bool {
 }
 
 /// `acting`: the step acts on the pronoun's object as a permanent.
-fn bind(
-    cx: &StepCx<'_>,
-    object: &ast::ObjectRef,
-    acting: bool,
-) -> Result<(Ref, &'static str), Failure> {
-    let (noun, word) = match object {
-        ast::ObjectRef::It(_) => (None, "it"),
-        ast::ObjectRef::That(that) => (Some(Noun::of(that)?), "that"),
+fn bind(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref, Failure> {
+    let noun = match object {
+        ast::ObjectRef::It(_) => None,
+        ast::ObjectRef::That(that) => Some(Noun::of(that)?),
         other => return Err(operand("object", variant(other))),
     };
     let admits = |kind: &Kind| noun.as_ref().is_none_or(|noun| noun.admits(kind));
     if noun.is_none()
         && let Some(subject) = cx.subject
     {
-        return Ok((subject, word));
+        return Ok(subject);
     }
     let mut targets = Vec::new();
     let mut competing = cx.prior.other || cx.pending.other || cx.pending.object_target;
@@ -252,7 +253,7 @@ fn bind(
             _ => return Err(operand("object", "unbound_antecedent")),
         },
     };
-    Ok((resolved, word))
+    Ok(resolved)
 }
 
 /// The announced target a pronoun names, for an operand that reads only
@@ -314,12 +315,17 @@ pub(super) fn player_target(cx: &StepCx<'_>) -> Option<PlayerExpr> {
     directly_named.then_some(player)
 }
 
-/// Record a bound pronoun for a tracing witness, when enabled.
-pub(super) fn record(cx: &StepCx<'_>, word: &'static str, resolved: Ref) -> Ref {
+/// Record a bound pronoun for a tracing witness (test builds only).
+#[cfg(test)]
+pub(super) fn record(cx: &StepCx<'_>, object: &ast::ObjectRef, resolved: &Ref) {
     reference_trace::record(|| Bound {
         block: cx.source_block,
-        word,
-        resolved: match resolved {
+        word: if matches!(object, ast::ObjectRef::It(_)) {
+            "it"
+        } else {
+            "that"
+        },
+        resolved: match *resolved {
             Ref::Target { slot } => reference_trace::Resolved::Target {
                 selection: cx
                     .program
@@ -338,5 +344,4 @@ pub(super) fn record(cx: &StepCx<'_>, word: &'static str, resolved: Ref) -> Ref 
             },
         },
     });
-    resolved
 }

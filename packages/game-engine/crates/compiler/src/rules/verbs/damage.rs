@@ -45,7 +45,9 @@ pub(super) fn lower(
             }
         }
         ast::ObjectRef::It(_) if cx.context == Context::Activated => {
-            antecedent::record(cx, "it", Ref::Source)
+            #[cfg(test)]
+            antecedent::record(cx, source, &Ref::Source);
+            Ref::Source
         }
         ast::ObjectRef::This(this)
             if cx.context != Context::Spell
