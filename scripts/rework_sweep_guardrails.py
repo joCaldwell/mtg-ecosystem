@@ -264,6 +264,10 @@ def runtime_private_library_continuation_sites(sources):
         if name == 'core/src/engine/kir/exec/library.rs':
             pattern += (r'|\bfn\s+library_verb\b|\.\s*library_verb\s*\('
                         r'|\bVerb::(?:ReorderLibraryTop|LookChooseHand|PartitionLibraryTop)\b')
+        if name == 'core/src/engine/frame.rs':
+            pattern += r'|\bSelf::SampleSearch\b'
+        if name == 'core/src/engine/frame/model.rs':
+            pattern += r'|(?m:^[ \t]*SampleSearch\s*\{)'
         if test_module := re.search(r'#\[cfg\(test\)\]\s*mod\s+\w+\s*\{', code):
             code = code[:test_module.start()]
         sites.extend(f'{name}:{code.count(chr(10), 0, match.start()) + 1}'

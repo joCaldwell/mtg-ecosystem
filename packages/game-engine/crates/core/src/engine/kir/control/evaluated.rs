@@ -7,6 +7,7 @@ use mtg_contracts::kir::{
 mod hidden;
 mod movement;
 mod perform;
+mod sampled_cards;
 mod selection;
 pub(in crate::engine) use selection::CapturedSelection;
 
@@ -105,6 +106,12 @@ pub(super) enum StepProgress {
         chosen: Vec<(PlayerId, ObjectId)>,
         count: Quantity,
         sampling: Option<crate::engine::seat_sample::SeatSampleProgress>,
+    },
+    /// CR 608.2d: use the same seeded seat stream with a once-read pool.
+    SampleCards {
+        player: PlayerId,
+        pool: Vec<ObjectId>,
+        sampling: crate::engine::seat_sample::SeatSampleProgress,
     },
     /// The chosen objects move in one simultaneous event.
     CommitMoves {
@@ -866,6 +873,11 @@ impl RulesTxn {
         }
         if let Evaluated::Move { what, to } = operands {
             return self.begin_move(task, what, to, block);
+        }
+        if let Evaluated::Search { player, search } = operands
+            && search.random
+        {
+            return self.begin_sampled_cards(task, player, search);
         }
         if matches!(
             operands,

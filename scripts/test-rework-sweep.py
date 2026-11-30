@@ -363,6 +363,11 @@ class SweepTests(unittest.TestCase):
         (kir / 'control').mkdir()
         (kir / 'control/procedure.rs').write_text(
             'fn procedure() { self.kernel_library(frame, verb); }\n')
+        frame = kir.parent
+        (frame / 'frame.rs').write_text(
+            'impl Frame { fn active(&self) { let _ = Self::SampleSearch; } }\n')
+        (frame / 'frame').mkdir()
+        (frame / 'frame/model.rs').write_text('enum Frame {\n    SampleSearch { pool: Vec<Card> },\n}\n')
         (kir / 'exec').mkdir()
         (kir / 'exec/library.rs').write_text(
             'fn library_verb() { }\n'
@@ -370,8 +375,9 @@ class SweepTests(unittest.TestCase):
             'fn sample() { let _ = Frame::SampleSearch; }\n'
             'fn settled() { let _ = ProposedEvent::ReorderLibraryTop; }\n')
         self.assertEqual(guardrails(self.out)['runtime_private_library_continuation_sites'], {
-            'count': 5,
-            'sites': ['core/src/engine/kir/control/procedure.rs:1',
+            'count': 7,
+            'sites': ['core/src/engine/frame.rs:1', 'core/src/engine/frame/model.rs:2',
+                      'core/src/engine/kir/control/procedure.rs:1',
                       *(f'core/src/engine/kir/exec/library.rs:{line}' for line in range(1, 4)),
                       'core/src/engine/kir/mod.rs:2'],
         })

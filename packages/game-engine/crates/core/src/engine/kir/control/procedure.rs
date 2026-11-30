@@ -10,16 +10,12 @@ use mtg_contracts::kir::Evaluated;
 impl RulesTxn {
     pub(super) fn evaluate_procedure(
         &mut self,
-        mut task: Task,
+        task: Task,
         verb: &Verb,
         operands: Evaluated<'_>,
         block: u32,
     ) -> Result<(), String> {
-        let mut frame = self.kernel_root()?.clone();
-        task.stage = Stage::AwaitProcedure;
-        frame.procedure = Some(self.save_frame(Frame::Kernel {
-            task: Box::new(task.clone()),
-        }));
+        let frame = self.begin_evaluated_procedure(task.clone())?;
         match operands {
             Evaluated::TapStatus { what, tap } => {
                 let objects = match self.evaluated_objects(&task, what)? {
@@ -42,6 +38,18 @@ impl RulesTxn {
             | Evaluated::PartitionLibrary { .. } => self.kernel_library(frame, verb.clone()),
             _ => Err("evaluated procedure requires a procedure verb".into()),
         }
+    }
+
+    pub(super) fn begin_evaluated_procedure(
+        &mut self,
+        mut task: Task,
+    ) -> Result<Resolving, String> {
+        let mut frame = self.kernel_root()?.clone();
+        task.stage = Stage::AwaitProcedure;
+        frame.procedure = Some(self.save_frame(Frame::Kernel {
+            task: Box::new(task),
+        }));
+        Ok(frame)
     }
 
     pub(in crate::engine) fn finish_evaluated_procedure(
@@ -83,9 +91,6 @@ impl RulesTxn {
                 },
                 Verb::Search { .. },
             ) => frame,
-            (Frame::SampleSearch { frame, .. }, Verb::Search { search, .. }) if search.random => {
-                frame
-            }
             (
                 Frame::ResolutionChoice {
                     frame,

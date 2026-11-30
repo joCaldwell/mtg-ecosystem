@@ -195,7 +195,6 @@ impl RulesTxn {
             | Frame::PlayerTargets { .. }
             | Frame::StackTargets { .. }
             | Frame::ResolutionChoice { .. }) => self.actions_step(frame)?,
-            Frame::SampleSearch { frame, sample } => self.sample_search_step(frame, *sample)?,
             Frame::Resolve { frame } => {
                 let stack = self.entry(frame.stack_id)?.clone();
                 let program = self.program_for(&stack)?.clone();
