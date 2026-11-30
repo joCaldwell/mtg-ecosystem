@@ -1,4 +1,4 @@
-//! Diagnostic: print compile results of named archive records.
+//! Diagnostic: print compile results of named records from the current cut.
 //!
 //! `inspect ARCHIVE 'Exact Name'...` prints one line per record with its
 //! Oracle text and compile result (provenance elided for readability).
@@ -24,9 +24,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [archive, names @ ..] = args.as_slice() else {
         return Err("usage: inspect [--catalog] ARCHIVE NAME... | inspect --schema".into());
     };
+    if names.is_empty() {
+        return Err("inspect requires at least one exact card name".into());
+    }
     let mut lines = BufReader::new(std::fs::File::open(archive)?).lines();
     let manifest = lines.next().ok_or("empty archive")??;
     let mut definitions = vec![];
+    let mut matched = false;
     for line in lines {
         let line = line?;
         if !names.iter().any(|name| {
@@ -41,7 +45,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !names.iter().any(|name| row["source"]["name"] == **name) {
             continue;
         }
-        let result = mtg_compiler::compile_frozen_witness(&manifest, &line);
+        matched = true;
+        let result = mtg_compiler::compile(&manifest, &line);
+        if let CompileResult::Invalid { path, reason } = &result
+            && path == "manifest"
+        {
+            return Err(reason.clone().into());
+        }
         if catalog {
             if let CompileResult::Lowered { definition } = result {
                 definitions.push(*definition);
@@ -60,6 +70,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "result": result,
             }))?
         );
+    }
+    if !matched {
+        return Err("no requested card names found in the archive".into());
     }
     if catalog {
         definitions.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));

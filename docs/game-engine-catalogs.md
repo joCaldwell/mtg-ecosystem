@@ -512,8 +512,8 @@ asserts `composed` with the exact changed operands. Compiler examples:
 failures; lowering still rejects at the first), and `catalog coverage` publishes
 them as `blockers.tsv` for the [deck scoreboard](game-engine-development.md#measurement-and-deck-work);
 `--example ast_decode ARCHIVE` decodes every face and resolution;
-`--features frozen-witness --example inspect -- ARCHIVE NAME` prints one compile
-result. New lowerers start IR
+`--example inspect -- ARCHIVE NAME` prints the current cut's compile result.
+New lowerers start IR
 structs from `PermanentFilter::any()`, `TargetSpec::new` and
 `SpellProgram::instructions` (`contracts/src/builders.rs`).
 
