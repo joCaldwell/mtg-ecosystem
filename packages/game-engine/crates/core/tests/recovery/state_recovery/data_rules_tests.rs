@@ -45,9 +45,6 @@ fn profile_data_is_strict_and_every_default_pod_is_admitted() {
 fn composed_marker_is_reviewed_but_never_admits_a_mechanic() {
     for p in MATCH_PROFILES.iter().filter(|p| p.search || p.hosted) {
         let mut catalog = p.catalog().clone();
-        for definition in &mut catalog.definitions {
-            definition.composed = true;
-        }
         assert!(
             catalog.definitions[0]
                 .requirements()

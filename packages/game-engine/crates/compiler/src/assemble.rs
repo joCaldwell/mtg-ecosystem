@@ -67,7 +67,6 @@ pub(crate) fn shell(
         layout: FaceLayout::Single,
         back_face: None,
         source_labels: None,
-        composed: true,
         x_mana_cost: printed_cost.x,
         flashback: None,
         face_down: None,

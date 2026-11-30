@@ -149,7 +149,8 @@ export function shortNameForm(name: string, typeLine?: string): [string, SelfNam
     return name !== prefix && subtypes.includes(prefix) ? [prefix, "planeswalker-subtype"] : undefined;
   }
   if (!namesLegendaryCharacter(typeLine)) return undefined;
-  const epithet = /^(.+?) (?:the|of) ./u.exec(name);
+  // "Shang-Chi and the Ten Rings" is shortened to "Shang-Chi".
+  const epithet = /^(.+?) (?:and the|the|of) ./u.exec(name);
   if (epithet) return [epithet[1], "before-epithet"];
   if (name.includes(" ") && /^\p{Lu}/u.test(prefix) && !subtypes.includes(prefix)) return [prefix, "first-word"];
 }

@@ -22,7 +22,12 @@ const HUNTED_GHOUL: &str = record!("12827076-450d-42b1-98ca-9f9279a539fc");
 const NORWOOD_RIDERS: &str = record!("1816b87c-73ba-4bfc-a51e-c982381c067d");
 const VOW_OF_DUTY: &str = record!("1e7bddbd-e448-4aea-9d18-b44bd45837c5");
 const FAMILIAR_GROUND: &str = record!("3b92c4dc-2605-42f4-a374-c3be4de3279e");
-const JUGGERNAUT: &str = record!("4ac9116f-36bc-4d71-b696-d6ee064e1d58");
+// The must-attack form reads as the attack-requirement combat rule from
+// grammar batch R7-1; earlier cuts' rows carry the retired variant.
+const JUGGERNAUT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/phase1-r7/33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453/4ac9116f-36bc-4d71-b696-d6ee064e1d58.json"
+));
 const ALPHA_AUTHORITY: &str = record!("538fa2e0-d225-4232-b243-38868b695e26");
 const SILHANA_LEDGEWALKER: &str = record!("5b15dcac-38dc-4957-bc01-40153ea07559");
 const REVERENCE: &str = record!("60963292-2dee-4b1c-9c1c-c35cf8ea3496");

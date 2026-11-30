@@ -526,22 +526,29 @@ pub(super) fn active_production<'a>(
             let Ok(form) = Condition::of(condition) else {
                 return original;
             };
-            let Condition::Controlled { filter, .. } = &form else {
-                return original;
+            let count = |leaf: &Condition| {
+                let Condition::Controlled { filter, .. } = leaf else {
+                    return None;
+                };
+                let count = view
+                    .objects
+                    .iter()
+                    .filter(|object| {
+                        mtg_core::query::matches_battlefield_pred(
+                            &mtg_core::query::in_view(view, object),
+                            controller,
+                            filter,
+                        )
+                        .is_yes()
+                    })
+                    .count();
+                u32::try_from(count).ok()
             };
-            let count = view
-                .objects
-                .iter()
-                .filter(|object| {
-                    mtg_core::query::matches_battlefield_pred(
-                        &mtg_core::query::in_view(view, object),
-                        controller,
-                        filter,
-                    )
-                    .is_yes()
-                })
-                .count();
-            u32::try_from(count).is_ok_and(|n| form.passes(&[n]))
+            form.leaves()
+                .into_iter()
+                .map(count)
+                .collect::<Option<Vec<_>>>()
+                .is_some_and(|counts| form.passes(&counts))
         }
         ManaReplacementCondition::LandPlayedThisTurn => {
             view.active == Some(controller) && view.turn.lands_played > 0

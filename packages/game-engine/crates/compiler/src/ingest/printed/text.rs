@@ -16,7 +16,7 @@ static DIFFERENTLY_NAMED: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?i)\bdifferently\s+named\s+$"));
 static NAMED: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?i)\bnamed\s+"?$"#));
 static CREATE_ARTICLE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^,\s+(?:a|an)\s+"));
-static EPITHET: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(.+?) (?:the|of) ."));
+static EPITHET: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(.+?) (?:and the|the|of) ."));
 static TYPE_SPLIT: LazyLock<Regex> = LazyLock::new(|| pattern(r"—|\s-\s"));
 static HER_FOLLOWER: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\s+([\p{L}'-]+)"));
 

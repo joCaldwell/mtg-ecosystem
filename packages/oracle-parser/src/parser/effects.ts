@@ -104,7 +104,7 @@ import { foldEntrySentence } from "./entry-sentences.ts";
 import { carriesFreshChoice, parseCoordinatedSubjects, parseCopyPairFollowup } from "./subject-lists.ts";
 import { withConditionDifference } from "./condition-differences.ts";
 import { withinEmblem } from "./emblem-scope.ts";
-import { deferredHalf, parseHalfOwnLibrary, parseHalfOwnLife, resolveDeferredRounding, resolveRoundingHere, withDeferredRounding } from "./half-amounts.ts";
+import { deferredHalf, parseHalfOwnLibrary, parseHalfOwnLife, parseWithSentenceRounding, resolveDeferredRounding, resolveRoundingHere, roundingFollowsSentence, withDeferredRounding } from "./half-amounts.ts";
 import { splitsSharedScope } from "./shared-scope.ts";
 import {
   attachKeywordCostDefinition, grantsSuspendAfterCounterFilter, parseAbilitiesOf, parseAbilityProhibitionEffect, parseBareSuspendGrant, parseDeferredCostKeyword,
@@ -339,7 +339,7 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
       const tokenDefinition = containsEffect(sentences, "create-token") && hasTokenDefinitionSubject(c);
       const from = c.pos;
       const beginsThen = c.isWord("then");
-      const s = parseSentence(c, ctx)
+      const s = (roundingFollowsSentence(c) ? parseWithSentenceRounding(c, () => parseSentence(c, ctx)) : parseSentence(c, ctx))
         ?? (previousSentence && sentences.length === 1 ? parseCopyPairFollowup(c, previousSentence, { parseObjectRef, parsePtModifier }) : null);
       if (!s) break; // leave the cursor at the failed sentence; caller decides
       if (!clashOutcomeHasClash(sentences, s, containsEffect)) return c.fail("clash before its result is tested");

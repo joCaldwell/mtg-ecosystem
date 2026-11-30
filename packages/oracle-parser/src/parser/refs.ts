@@ -542,6 +542,19 @@ function classifyNominal(value: string, raw: string): { cls: NominalClass; word:
   return null;
 }
 
+/** The nominal at the cursor and its token width. "Time Lord" is the one
+ * two-word creature subtype (CR 205.3m), so it can join a nominal list
+ * ("a Time Lord or Alien spell") like any one-word subtype. */
+function nominalAt(c: Cursor): { cls: NominalClass; word: string; width: number } | null {
+  const t = c.peek();
+  if (t?.kind !== "word" || t.possessive) return null;
+  const next = c.peek(1);
+  if (t.value === "time" && next?.kind === "word" && !next.possessive && (next.value === "lord" || next.value === "lords"))
+    return { cls: "subtype", word: "Time Lord", width: 2 };
+  const nominal = classifyNominal(t.value, t.raw);
+  return nominal && { ...nominal, width: 1 };
+}
+
 /** May these two nominal classes appear in one or-list? ("creature or player") */
 function orCompatible(a: NominalClass, b: NominalClass): boolean {
   if (a === "class" || b === "class") return a === b;
@@ -935,17 +948,31 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
         break;
       }
       const t = c.peek();
-      // "target 1/1 creature": exactly that power and toughness (CR 208.1).
-      if (t?.kind === "number" && !sawNominal && c.pos === filterStart && isTargetWord(c.tokens[filterStart - 1])) {
+      // "target 1/1 creature", "a 1/1 creature", "each 1/1 creature":
+      // exactly that power and toughness (CR 208.1).
+      const introducer = c.tokens[filterStart - 1];
+      if (t?.kind === "number" && !sawNominal && c.pos === filterStart && introducer?.kind === "word"
+        && !introducer.possessive && ["target", "a", "an", "each"].includes(introducer.value)) {
         const stats = c.attempt((c): PropertyConstraint[] | null => {
           const power = c.number();
           if (power === null || !c.punct("/")) return null;
           const toughness = c.number();
-          if (toughness === null || !c.isWord("creature", "creatures")) return null;
+          if (toughness === null || !c.isWord("creature", "creatures") || c.peek(1)?.kind === "word" && ["token", "tokens"].includes((c.peek(1) as { value: string }).value)) return null;
           return [{ property: "power", comparison: { op: "eq", value: { amount: "fixed", value: power } } },
             { property: "toughness", comparison: { op: "eq", value: { amount: "fixed", value: toughness } } }];
         });
         if (stats) { f.properties = stats; continue; }
+      }
+      // "an Urza's Mine": the land subtype Urza's is spelled as a
+      // possessive before the land subtype it pairs with (CR 205.3i).
+      if (t?.kind === "word" && t.possessive && t.raw === "Urza" && t.possessiveSuffix === "'s" && !sawNominal) {
+        const paired = c.peek(1);
+        if (paired?.kind === "word" && !paired.possessive
+          && ["Mine", "Power-Plant", "Tower"].includes(canonicalSubtypeName(paired.raw) ?? "")) {
+          c.pos++;
+          (f.subtypes ??= []).push("Urza's");
+          continue;
+        }
       }
       if (!t || t.kind !== "word" || t.possessive) break;
       const v = t.value;
@@ -1165,12 +1192,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
         }
       }
 
-      if (c.words("time", "lord") || c.words("time", "lords")) {
-        (f.subtypes ??= []).push("Time Lord");
-        sawNominal = true;
-        continue;
-      }
-      const nominal = classifyNominal(v, t.raw);
+      const nominal = nominalAt(c);
       if (nominal) {
         creatureTail = null;
         // "player" only heads a filter when part of an or-union
@@ -1180,7 +1202,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
           if (!(nxt?.kind === "word" && nxt.value === "or")) break;
         }
         const nominalStart = c.pos;
-        c.pos++;
+        c.pos += nominal.width;
         sawNominal = true;
         const record = (n: { cls: NominalClass; word: string }) => {
           if (n.cls === "type") (f.types ??= []).push(n.word);
@@ -1220,7 +1242,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
           if (!plainAnd) c.word("a", "an");
           const nt = c.peek();
           if (nt?.kind !== "word" || nt.possessive) return null;
-          const n2 = classifyNominal(nt.value, nt.raw);
+          const n2 = nominalAt(c);
           if (!n2 || !orCompatible(nominal.cls, n2.cls)) return null;
           if (plainAnd) {
             const after = c.peek(1);
@@ -1235,7 +1257,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
             if (!sharedHead && !plural && !singularUnion) return null;
           }
           positions.push(c.pos);
-          c.pos++;
+          c.pos += n2.width;
           alternatives.push(n2);
           if (join) listJoined = true;
           return true;
@@ -1265,7 +1287,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
         } else {
           const branches = alternatives.map((n, index): ObjectFilter => c.mark(
             n.cls === "type" ? { types: [n.word] } : n.cls === "class" ? { cls: n.word as ObjectFilter["cls"] } : { subtypes: [n.word] },
-            positions[index], positions[index] + 1));
+            positions[index], positions[index] + n.width));
           (f.allOf ??= []).push(c.hull({ anyOf: branches }, nominalStart));
           // "artifact, enchantment, or creature with flying": a keyword or
           // power/toughness test after bare card types that end in "creature"
@@ -1590,9 +1612,13 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
     if (c.words("from", "outside", "the", "game")) return { outsideGame: true };
     let preposition: string | null = null;
     const zone = c.attempt(c => {
+      // "creature cards total in all graveyards": "total" restates that the
+      // pooled zones are counted together (CR 404.1).
+      const total = c.word("total") !== null;
       preposition = c.word("in", "from");
-      if (preposition === null) return null;
-      return parseZoneRef(c);
+      if (preposition === null || (total && preposition !== "in")) return null;
+      const zone = parseZoneRef(c);
+      return !total || zone?.owner === "all-players" || zone?.owner === "all-opponents" ? zone : null;
     });
     if (zone) {
       // "from your hand or graveyard": the candidate is in either of that
@@ -2387,6 +2413,11 @@ function parseObjectRefInternal(c: Cursor, groups: boolean): ObjectRef | null {
       return { ref: "that", filter, ...(word === "those" ? { plural: true } : {}) };
     });
     if (thatRef) return thatRef;
+    // "the creature that died": the creature whose death triggered the
+    // ability, as "that creature" (CR 603.10a looks back in time for it).
+    const theDied = c.attempt((c): ObjectRef | null =>
+      c.words("the", "creature", "that", "died") ? { ref: "that", filter: { types: ["creature"] } } : null);
+    if (theDied) return theDied;
     // "Whenever enchanted creature deals damage to a creature, destroy the
     // other creature": one definite participant of the event, contrasted with
     // another one; "other" stays the unresolved lexical contrast.
