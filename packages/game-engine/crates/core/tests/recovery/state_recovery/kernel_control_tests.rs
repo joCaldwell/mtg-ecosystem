@@ -1368,7 +1368,7 @@ fn sacrifice_siblings_read_actual_amount_objects_and_player() {
     let node = Node::Seq(vec![
         Node::Do(Verb::Sacrifice {
             player: PlayerExpr::target(0),
-            count: Amount::fixed(1),
+            count: Some(Amount::fixed(1)),
             filter: Pred::creatures(),
             greatest_power: false,
         }),
