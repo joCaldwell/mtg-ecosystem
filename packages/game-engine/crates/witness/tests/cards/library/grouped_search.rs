@@ -304,3 +304,77 @@ fn grouped_search_rejects_unsupported_counts_and_scopes_at_their_source() {
         );
     }
 }
+
+const MYRIAD_LANDSCAPE: &str = include_str!(
+    "../../../../../tests/fixtures/phase1-r7/2549bc57-9ffb-4053-9f10-f2a5f792b845.json"
+);
+const R7: &str = include_str!(
+    "../../../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
+);
+
+/// Myriad Landscape: "{2}, {T}, Sacrifice this land: Search your library for
+/// up to two basic land cards that share a land type, put them onto the
+/// battlefield tapped, then shuffle." After a first Forest only another
+/// Forest extends the group (CR 205.3i, 701.23b); a forged Forest and Island
+/// pair does not restore. An Island first leaves no second land to offer.
+#[test]
+fn myriad_landscape_finds_basic_lands_that_share_a_land_type() {
+    let result = mtg_witness::compile(R7, MYRIAD_LANDSCAPE);
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("frozen Myriad Landscape witness failed: {result:?}");
+    };
+    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
+    let mut catalog = catalog(&[]);
+    catalog.definitions.push(*definition);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    for mode in TRACE_MODES {
+        for quantum in [1, u64::MAX] {
+            for first in [3, 4] {
+                let prepared = Board::new(catalog.clone(), "grouped-search")
+                    .step(TurnStep::PrecombatMain)
+                    .seats(2)
+                    .seed(SEED)
+                    .permanent_or_hand("Myriad Landscape", 0, 0, false)
+                    .permanent_or_hand("Plains", 0, 0, false)
+                    .permanent_or_hand("Plains", 0, 0, false)
+                    .library_card("Forest", 0)
+                    .library_card("Island", 0)
+                    .library_card("Forest", 0)
+                    .library_card("Grizzly Bears", 0)
+                    .library_card("Forest", 1)
+                    .prepare();
+                let mut game = Game::with_trace(prepared, mode);
+                let landscape = Driver::object(&game, 0);
+                Driver::action(
+                    &mut game,
+                    Action::ActivateAbility {
+                        object: landscape,
+                        ability: 0,
+                    },
+                );
+                Driver::pay(&mut game, &[1, 2]);
+                assert_eq!(
+                    game.zone(Driver::object(&game, 0)),
+                    Some(Zone::Graveyard { owner: PlayerId(0) })
+                );
+                search(&mut game, quantum, &[3, 4, 5], Some(first));
+                let found: &[u32] = if first == 3 {
+                    reject_forged_search_found(&game, &[3, 4]);
+                    search(&mut game, quantum, &[5], Some(5));
+                    &[3, 5]
+                } else {
+                    search(&mut game, quantum, &[], None);
+                    &[4]
+                };
+                finish(&mut game, quantum);
+                for id in found {
+                    let land = game.current(Driver::object(&game, *id)).unwrap();
+                    assert_eq!((land.zone, land.tapped), (Zone::Battlefield, true));
+                }
+                assert_eq!(library(&game, 0).len(), 4 - found.len());
+            }
+        }
+    }
+}

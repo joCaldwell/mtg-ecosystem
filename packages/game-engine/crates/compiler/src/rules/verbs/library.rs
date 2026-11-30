@@ -2,7 +2,8 @@
 //!
 //! * Search the player's own library, optionally reveal the found cards,
 //!   move them to one destination, then shuffle: `Search` and `Shuffle`.
-//!   The found cards can be one filtered set or a printed extraction group.
+//!   The found cards can be one filtered set, a printed extraction group,
+//!   cards with different names or cards that share a land type.
 //! * Reveal up to two found basic lands, put one onto the battlefield tapped
 //!   and the rest into hand, then shuffle: `Search` and `Shuffle` with a
 //!   split destination.
@@ -385,6 +386,12 @@ fn found(find: &ast::ObjectRef) -> Result<Found, Failure> {
         {
             Some(kir::SearchGroup::DifferentNames)
         }
+        // CR 205.3i: "basic land cards that share a land type".
+        Some([ast::GroupConstraint::SharedValue(shared)])
+            if shared.characteristic == ast::SharedCharacteristic::LandType =>
+        {
+            Some(kir::SearchGroup::SharedLandType)
+        }
         Some(_) => return Err(search_error("group")),
     };
     if found.random.is_some() {
@@ -545,6 +552,32 @@ mod tests {
             let (parent, key) = path.rsplit_once('/').unwrap();
             movement.pointer_mut(parent).unwrap()[key] = value;
             assert!(!top_after_shuffle(&decode(movement), &who), "{path}");
+        }
+    }
+
+    /// CR 205.3i: Myriad Landscape's "basic land cards that share a land
+    /// type" is the shared land type group; another shared characteristic
+    /// or a second constraint has no search group.
+    #[test]
+    fn found_cards_share_only_a_land_type() {
+        let myriad: Value = serde_json::from_str(include_str!(
+            "../../../../../tests/fixtures/phase1-r7/2549bc57-9ffb-4053-9f10-f2a5f792b845.json"
+        ))
+        .unwrap();
+        let find = &myriad["faces"][0]["result"]["abilities"][2]["effects"][0]["steps"][0]["for"];
+        let decode = |find: Value| serde_json::from_value::<ast::ObjectRef>(find).unwrap();
+        let lowered = found(&decode(find.clone())).unwrap();
+        assert_eq!(lowered.group, Some(kir::SearchGroup::SharedLandType));
+        assert_eq!((lowered.maximum, lowered.up_to), (2, true));
+        let shared = find["groupConstraints"][0].clone();
+        for constraints in [
+            json!([{"constraint": "shared-value", "characteristic": "creature-type"}]),
+            json!([shared.clone(), shared]),
+        ] {
+            let mut changed = find.clone();
+            changed["groupConstraints"] = constraints;
+            let failure = found(&decode(changed)).err().unwrap();
+            assert_eq!(failure.reason, "verb:search:group");
         }
     }
 
