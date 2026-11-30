@@ -111,8 +111,8 @@ The [R7 writer](../scripts/archive-r7.ts) produces compact LF-terminated JSONL.
 Its schema-5 manifest declares `executable: false` and pins the corpus, paper
 evidence, parser source, rules, scope, printed contract, name catalog and
 capture counts. Its `baseline` pins the header and file hashes of the cached
-R6 grammar-batch-2 cut. [The compile-input fixture](../packages/game-engine/tests/fixtures/compile-inputs-grammar-batch2.json)
-owns the frozen input pins.
+R6 grammar-batch-2 cut. The [R7 compile-input fixture](../packages/game-engine/tests/fixtures/compile-inputs-phase1-r7.json)
+owns the R7 input pins.
 
 Each row retains the complete Scryfall object, source index, Oracle identity
 and source hash. The writer emits rows in input order:
@@ -134,7 +134,7 @@ descriptors with sorted declarations, fields, cases and vocabulary entries.
 The generator pin hashes the generator source bytes. Before lowering, Rust
 verifies edit replay, token spans, quote order, node locations, fact ownership
 and target scope. [Rust printed evidence](game-engine-catalogs.md#rust-printed-evidence)
-owns that intake contract.
+owns that intake contract and records the three accepted generator identities.
 
 `PrintedCard::decode` and `PrintedFace::decode` read original JSON and locate
 omitted, null, unknown and malformed values with RFC 6901 pointers. They reject

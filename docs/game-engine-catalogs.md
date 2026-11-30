@@ -123,12 +123,14 @@ payload hashes; producer, payload lengths and all decisions must agree.
 
 ### Rust printed evidence
 
-Intake accepts a registered R6 or R7 cut only when its printed schema, vocabulary and
-generator pins name the compiled decoder; the accepted generators are listed
-explicitly (the current one and R6 v4, whose decoder a compiler test proves
-identical except its generator line). The intake verifier (`compiler/src/ingest/r6.rs`,
-`ingest/printed/evidence.rs`) applies P1–P10 to each applicable R6 row before
-its card is assessed; the [parser contract](oracle_parser.md#ast-archive) owns
+Intake accepts a registered schema-5 cut when its printed schema, vocabulary
+and generator pins name the compiled decoder. The accepted generators are the
+current one, R6 v4 and R6 grammar batch 2. Compiler tests pin all three and
+verify that the printed decoder and vocabulary match the R6 v4 output after
+excluding the generator identity line. The intake verifier
+(`compiler/src/ingest/r6.rs` and `ingest/printed/`) applies P1–P10 to the
+applicable rows of both R6 and R7 before card assessment. The
+[parser contract](oracle_parser.md#ast-archive) owns
 the printed wire format and evidence bases. P6 rebuilds quote regions from the
 original text through verified normalization, lexing and punctuation order.
 Every matched quote pair in a successfully read block needs an owner: a quoted
@@ -139,41 +141,21 @@ both marks; terms stay in the enclosing ability's scope. P7 requires a fact and
 its owner, and P9 the target token, its fact owner and the linked selection
 node, to share a region.
 
-A family that opts in receives a verified `CardEvidence`, queries its face and
-block before lowering, and reports a per-card `evidence:requires-r6` (face,
-block, obligation) when an R5 input lacks the evidence. `BlockEvidence` locates
-AST object nodes and facts in original UTF-8 face bytes through recorded runs
-and folds, aliases, implicit nodes with closed reasons, or hulls; an unlocated
-object, an unusable alias or a root-assigned fact for uncovered tokens yields a
-located `evidence:missing`. P11 requires the resolver to discharge each field
-of the block AST with a verified exact link, a production-specific check of the
-printed phrase and value, or a closed default at its governing node. Only a
-family that checks the whole recorded parent phrase may discharge an unlocated
-object the parser synthesized inside it (the `each-player` base of "each other
-player"); words that introduce a composite child ("for each") are claimed at
-its recorded parent. P12
-requires a checked meaning or structural role for every printed fact and token;
-structural roles are verified [punctuation facts](../packages/oracle-parser/src/printed/facts.ts)
-at a production boundary (sentence periods, trigger and for-each clause commas,
-activation cost list commas, the cost/effect colon), and operators such as signs
-and the power/toughness slash need a checked field meaning with a bound fact.
-An undischarged field or unconsumed occurrence, such as an omitted qualifier,
-rejects the card with an original byte range.
-
 Grouped library searches ("a Forest card and a Plains card", "cards with
 different names") lower through the shared [search lowering](../packages/game-engine/crates/compiler/src/rules/verbs/library.rs)
 and the block account like any other step; no card family has its own proof.
 Player actions such as draw, mill, life and discard also lower only through the
 block account and the shared step lowering.
 
-Run the frozen witness and mutation harness against the pinned candidate with
-`MTG_R6_VERIFIER_ROWS` set to its path. Verifier-only mutations rehash their
-payloads over unchanged Oracle text; detached source probes re-read changed text
-through the pinned parser and verify the new AST and evidence or require a
-located rejection.
+Run the frozen verifier and mutation harness with
+`MTG_PRINTED_VERIFIER_ROWS` set to the pinned R7 archive. Verifier-only
+mutations rehash their payloads over unchanged Oracle text. Source probes
+parse edited text through the pinned parser, verify its new evidence and
+check the resulting AST. For a row-by-row diagnostic on any registered
+schema-5 archive, use the same variable and select `verify_candidate_rows`.
 
 ```sh
-sh scripts/engine-env.sh npm run engine:dev -- test -p mtg-compiler --lib frozen_family_evidence -- --ignored --nocapture
+sh scripts/engine-env.sh npm run engine:dev -- test -p mtg-compiler --lib frozen_printed_verifier -- --ignored --nocapture
 ```
 
 ## IR and build identity
@@ -510,7 +492,7 @@ return-to-hand and move-zone) reads only the generated `mtg-oracle-ast` types
 omitted, null, unknown and malformed fields distinct. Rust accounts for every
 operative field, qualifier and printed action on every required face before
 accepting a card; an unprovable reading gets a located read, resolve,
-elaborate, check or admission rejection. R6 printed-evidence spans are the
+elaborate, check or admission rejection. Schema-5 printed-evidence spans are the
 Stage 2 obligation.
 
 Hand-built test rows carry no resolution: `tests::synthetic_compile` lowers

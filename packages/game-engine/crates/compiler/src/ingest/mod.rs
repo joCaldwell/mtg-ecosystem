@@ -3,7 +3,6 @@
 use super::*;
 
 mod printed;
-pub(crate) use printed::evidence;
 mod r5;
 mod r6;
 pub(crate) use r6::ArchiveEvidence;
@@ -178,7 +177,7 @@ pub(crate) fn read_card(archive: &AcceptedArchive, record: &str) -> Result<CardS
     let r = match archive.cut {
         ArchiveCut::R5 => r5::read(record)?,
         ArchiveCut::R6 | ArchiveCut::R7 => {
-            r6::RecordR6::read(record, archive.cut)?.into_card_record()?
+            r6::Schema5Record::read(record, archive.cut)?.into_card_record()?
         }
     };
     if r.record_type != "card" {

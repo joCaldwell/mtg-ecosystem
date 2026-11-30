@@ -1,5 +1,4 @@
 use super::*;
-use crate::ingest::evidence::{Basis, Check, Coverage, EvidenceError, StructuralPunctuation::*};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
@@ -12,9 +11,7 @@ const RIDER: &str = "/effects/0/steps/0/riders/0";
 const ITERATION: &str = "/effects/1/steps/0/each/filter/relation";
 const CREATE: &str = "/effects/1/steps/0/effects/0/steps/0";
 
-const WYLULI_WOLF: usize = 15;
 const SAHEELI: usize = 35;
-const THROTTLE: usize = 252;
 const SPARA: usize = 406;
 const ERTHA: usize = 1589;
 const JUNK: usize = 1344;
@@ -26,12 +23,8 @@ const MIRROR_GALLERY: usize = 18777;
 const HALL_OF_ECHOES: usize = 33217;
 const HALFLING: usize = 37759;
 
-fn verified(raw: &str) -> Result<CardEvidence, Failure> {
-    Ok(
-        verify_row(raw, ArchiveCut::R6, &mut printed::NameClaims::default())?
-            .evidence
-            .unwrap(),
-    )
+fn verified(raw: &str, cut: ArchiveCut) -> Result<(), Failure> {
+    verify_row(raw, cut, &mut printed::NameClaims::default()).map(drop)
 }
 
 fn block(row: &Value, index: usize) -> &Value {
@@ -90,499 +83,14 @@ fn change_field(row: &mut Value, index: usize, path: &str, value: Value) {
     *ast_mut(row, index).pointer_mut(path).unwrap() = value;
 }
 
-#[test]
-fn synthesized_and_introducer_claim_only_their_exact_runs() {
-    // "Each other player discards a card. You draw a card for each card
-    // discarded this way." `/who` records [0, 0, 3]; `/forEach` records
-    // [0, 13, 17] inside its step's fold [0, 11, 17].
-    let raw = include_str!(
-        "../../../../../tests/fixtures/phase1-r6/abc37d6c-6300-47b5-a679-9db5b83eb54f.json"
-    );
-    let evidence = verified(raw).unwrap();
-    let base = "/effects/0/steps/0/who/base/player";
-    let each = "/effects/1/steps/0/forEach";
-    let mut outcomes = Vec::new();
-    let _ = evidence
-        .block(0, 0, base)
-        .unwrap()
-        .check_family(|coverage| {
-            // A sub-run of the parent's span is not the synthesized phrase.
-            outcomes.push((
-                "synthesized sub-run",
-                false,
-                coverage.synthesized(base, [0, 0, 2], |_, _| true),
-            ));
-            outcomes.push((
-                "synthesized whole span",
-                true,
-                coverage.synthesized(base, [0, 0, 3], |_, _| true),
-            ));
-            // Words of the parent that do not end where the child begins.
-            outcomes.push((
-                "introducer gap",
-                false,
-                coverage.introducer(each, [0, 10, 12], |_| true),
-            ));
-            outcomes.push((
-                "introducer adjacent",
-                true,
-                coverage.introducer(each, [0, 11, 13], |_| true),
-            ));
-            Ok(())
-        });
-    for (label, accepted, outcome) in outcomes {
-        assert_eq!(outcome.is_ok(), accepted, "{label}: {outcome:?}");
-    }
-}
-
 fn expect_check(label: &str, row: &mut Value, expected: &str) {
     let raw = rehash(row);
-    let failure = verified(&raw).err().expect("mutation passed the verifier");
+    let failure = verified(&raw, ArchiveCut::R7).expect_err("mutation passed the verifier");
     assert!(
         !failure.unsupported && failure.path.ends_with(expected),
         "{label}: {failure:?}"
     );
     println!("{label}\t{expected}\t{}", super::failure(failure));
-}
-
-fn check_field(evidence: &CardEvidence, index: usize, field: &str) -> Result<(), EvidenceError> {
-    evidence.block(0, index, field)?.check_family(|coverage| {
-        coverage.field(field)?;
-        Ok(())
-    })
-}
-
-fn bind_forms(
-    row: &Value,
-    block_index: usize,
-    coverage: &mut Coverage<'_, '_>,
-    bindings: &[(&str, u32, &str)],
-) -> Result<(), EvidenceError> {
-    for (index, fact) in block(row, block_index)["facts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .enumerate()
-    {
-        let Some([_, start, _]) = fact["tok"]
-            .as_array()
-            .map(|parts| [0, 1, 2].map(|part| parts[part].as_u64().unwrap() as u32))
-        else {
-            continue;
-        };
-        for &(form, token, field) in bindings {
-            if fact["form"] == form && start == token {
-                coverage.bind_fact(index, field)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Controller {
-    BeforeMove,
-    AnnouncedTarget,
-    GraveyardObject,
-}
-
-/// A test resolver for the frozen evidence. Its expected meanings are fixed
-/// by the witness, independent of any fields or facts added by a mutation.
-fn check_terastodon(
-    row: &Value,
-    evidence: &CardEvidence,
-    controller: Controller,
-) -> Result<(), EvidenceError> {
-    let each = "/effects/1/steps/0";
-    let what = format!("{RETURN}/what");
-    let who = format!("{CREATE}/who");
-    evidence.block(0, 0, RETURN)?.check_family(|coverage| {
-        for (field, start, end, spelling, expected) in [
-            ("/kind".into(), 0, 1, "When", json!("triggered")),
-            ("/trigger/what/ref".into(), 1, 2, "this", json!("this")),
-            (
-                "/trigger/what/noun".into(),
-                2,
-                3,
-                "creature",
-                json!("creature"),
-            ),
-            ("/trigger/trigger".into(), 3, 4, "enters", json!("enters")),
-            (format!("{RETURN}/effect"), 5, 6, "you", json!("destroy")),
-            (
-                format!("{RETURN}/effect"),
-                7,
-                8,
-                "destroy",
-                json!("destroy"),
-            ),
-            (
-                format!("{what}/count/amount"),
-                10,
-                11,
-                "three",
-                json!("fixed"),
-            ),
-            (format!("{what}/ref"), 11, 12, "target", json!("target")),
-            (
-                format!("{FILTER}/cls"),
-                13,
-                14,
-                "permanents",
-                json!("permanent"),
-            ),
-            (
-                format!("{each}/effect"),
-                15,
-                17,
-                "For each",
-                json!("for-each"),
-            ),
-            (
-                format!("{each}/processing"),
-                15,
-                17,
-                "For each",
-                json!("instruction-wise"),
-            ),
-            (format!("{each}/each/ref"), 16, 17, "each", json!("each")),
-            (
-                format!("{each}/each/filter/cls"),
-                17,
-                18,
-                "permanent",
-                json!("permanent"),
-            ),
-            (
-                format!("{ITERATION}/relation"),
-                18,
-                20,
-                "put into",
-                json!("zone-change"),
-            ),
-            (format!("{ITERATION}/to/owner"), 20, 21, "a", json!("any")),
-            (
-                format!("{ITERATION}/to/zone"),
-                21,
-                22,
-                "graveyard",
-                json!("graveyard"),
-            ),
-            (
-                format!("{who}/player"),
-                25,
-                27,
-                "its controller",
-                json!("controller"),
-            ),
-            (
-                format!("{CREATE}/effect"),
-                27,
-                28,
-                "creates",
-                json!("create-token"),
-            ),
-            (
-                format!("{CREATE}/count/amount"),
-                28,
-                29,
-                "a",
-                json!("fixed"),
-            ),
-            (
-                format!("{CREATE}/token/power/amount"),
-                29,
-                30,
-                "3",
-                json!("fixed"),
-            ),
-            (
-                format!("{CREATE}/token/toughness/amount"),
-                31,
-                32,
-                "3",
-                json!("fixed"),
-            ),
-            (
-                format!("{CREATE}/token/colors"),
-                32,
-                33,
-                "green",
-                json!(["green"]),
-            ),
-            (
-                format!("{CREATE}/token/subtypes"),
-                33,
-                34,
-                "Elephant",
-                json!(["Elephant"]),
-            ),
-            (
-                format!("{CREATE}/token/types"),
-                34,
-                35,
-                "creature",
-                json!(["creature"]),
-            ),
-            (
-                format!("{CREATE}/token/supertypes"),
-                32,
-                36,
-                "green Elephant creature token",
-                json!([]),
-            ),
-            (
-                format!("{CREATE}/token/keywords"),
-                32,
-                36,
-                "green Elephant creature token",
-                json!([]),
-            ),
-        ] {
-            coverage.meaning(&field, [0, start, end], |value, text| {
-                value == &expected && text == spelling
-            })?;
-        }
-        // CR 400.7 and 608.2h. The possessive is inside the iteration over
-        // actual moves. Read the controller of each permanent before its move.
-        coverage.meaning(&format!("{who}/of/ref"), [0, 25, 26], |value, text| {
-            controller == Controller::BeforeMove && value == "it" && text == "its"
-        })?;
-        for field in [
-            format!("{what}/upTo"),
-            format!("{what}/count/value"),
-            format!("{what}/selectionId"),
-            format!("{FILTER}/nonTypes"),
-            format!("{ITERATION}/scope"),
-            format!("{CREATE}/count/value"),
-            format!("{CREATE}/token/power/value"),
-            format!("{CREATE}/token/toughness/value"),
-        ] {
-            coverage.field(&field)?;
-        }
-        let optional = format!("{RETURN}/optional");
-        if ability(row, 0).pointer(&optional).is_some() {
-            coverage.field(&optional)?;
-        }
-        bind_forms(
-            row,
-            0,
-            coverage,
-            &[
-                ("this", 1, "/trigger/what/ref"),
-                ("you", 5, &format!("{RETURN}/effect")),
-                ("up-to", 8, &format!("{what}/upTo")),
-                ("numeral", 10, &format!("{what}/count/value")),
-                ("target", 11, &format!("{what}/selectionId")),
-                ("each", 16, &format!("{each}/each/ref")),
-                ("article", 20, &format!("{ITERATION}/to/owner")),
-                ("a", 20, &format!("{ITERATION}/to/owner")),
-                ("this", 22, &format!("{ITERATION}/scope")),
-                ("its", 25, &format!("{who}/of/ref")),
-                ("a", 28, &format!("{CREATE}/count/value")),
-                ("numeral", 29, &format!("{CREATE}/token/power/value")),
-                ("numeral", 31, &format!("{CREATE}/token/toughness/value")),
-            ],
-        )?;
-        let create = format!("{CREATE}/effect");
-        coverage.meaning(&create, [0, 29, 32], |value, text| {
-            value == "create-token" && text == "3/3"
-        })?;
-        let slash = block(row, 0)["facts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .position(|fact| fact["fact"] == "punct" && fact["tok"] == json!([0, 30, 31]))
-            .unwrap();
-        coverage.bind_fact(slash, &create)?;
-        for (index, role) in [
-            (4, ClauseComma),
-            (14, SentenceTerminator),
-            (24, ClauseComma),
-            (36, SentenceTerminator),
-        ] {
-            coverage.punctuation(0, index, role)?;
-        }
-        // Exploratory reads of all facts and tokens must never close a claim.
-        for index in 0..block(row, 0)["facts"].as_array().unwrap().len() {
-            coverage.fact(index)?;
-        }
-        for index in 0..37 {
-            coverage.token(0, index)?;
-        }
-        Ok(())
-    })
-}
-
-fn expect_family(label: &str, error: EvidenceError, expected: Check, range: [u32; 2]) {
-    assert_eq!(error.check, expected, "{label}: {error:?}");
-    assert_eq!(error.range, Some(range), "{label}: {error:?}");
-    let failure: Failure = error.into();
-    assert!(failure.unsupported && failure.path.starts_with("printed/faces/0/blocks/"));
-    println!("{label}\t{expected:?}\t{}", super::failure(failure));
-}
-
-fn check_witnesses(rows: &BTreeMap<usize, String>) {
-    let cases = [
-        (JUNK, 0, "/keywords/0".into(), [0, 6]),
-        (JUNK, 1, "/trigger/what".into(), [12, 25]),
-        (JUNK, 1, "/trigger".into(), [12, 30]),
-        (JUNK, 1, FILTER.into(), [39, 87]),
-        (JUNK, 1, format!("{FILTER}/zone"), [73, 87]),
-        (TERA, 0, COUNT.into(), [49, 54]),
-        (TERA, 0, FILTER.into(), [62, 84]),
-        (TERA, 0, ITERATION.into(), [105, 134]),
-        (TERA, 0, format!("{CREATE}/who"), [136, 150]),
-        (TERA, 0, format!("{CREATE}/token/power"), [161, 162]),
-        (TERA, 0, format!("{CREATE}/token/toughness"), [163, 164]),
-        (SECRET, 0, format!("{RETURN}/who/members/0"), [0, 3]),
-        (SECRET, 0, format!("{RETURN}/who/members/1"), [8, 23]),
-        (SECRET, 0, format!("{RETURN}/who"), [0, 28]),
-        (SECRET, 0, format!("{RETURN}/amount"), [34, 39]),
-        (BOSEIJU, 0, "/effect/what".into(), [0, 7]),
-        (BOSEIJU, 1, "/costs/0".into(), [23, 26]),
-        (BOSEIJU, 1, "/costs/1".into(), [28, 38]),
-        (BOSEIJU, 1, format!("{RIDER}/spentOn/0/filter"), [77, 101]),
-        (
-            BOSEIJU,
-            1,
-            format!("{RIDER}/effects/0/steps/0/what"),
-            [103, 113],
-        ),
-        (HALFLING, 0, "/costs/0".into(), [0, 3]),
-        (HALFLING, 1, "/costs/0".into(), [14, 17]),
-        (HALFLING, 1, RESTRICTION.into(), [46, 92]),
-        (
-            HALFLING,
-            1,
-            format!("{RIDER}/effects/0/steps/0/what"),
-            [98, 108],
-        ),
-    ];
-    for (line, index, path, range) in cases {
-        let card = verified(&rows[&line]).unwrap();
-        let block = card.block(0, index, &path).unwrap();
-        let proof = block
-            .node(&path)
-            .unwrap_or_else(|error| panic!("{line}:{path}: {error:?}"));
-        assert_eq!(proof.range, range, "{line}:{path}");
-        assert_eq!(proof.basis, Basis::Recorded, "{line}:{path}");
-        assert_eq!(proof.owner, path, "{line}:{path}");
-    }
-
-    for (line, index, field, range) in [
-        (JUNK, 1, format!("{FILTER}/other"), [39, 46]),
-        (JUNK, 1, format!("{RETURN}/what/selectionId"), [47, 53]),
-        (TERA, 0, format!("{RETURN}/optional"), [31, 34]),
-        (TERA, 0, format!("{RETURN}/what/upTo"), [43, 48]),
-        (TERA, 0, format!("{FILTER}/nonTypes"), [62, 73]),
-        (TERA, 0, format!("{ITERATION}/scope"), [126, 134]),
-        (TERA, 0, format!("{CREATE}/token/power/value"), [161, 162]),
-        (
-            TERA,
-            0,
-            format!("{CREATE}/token/toughness/value"),
-            [163, 164],
-        ),
-        (SECRET, 0, format!("{RETURN}/who/members/0/player"), [0, 3]),
-        (BOSEIJU, 1, "/costs/1/amount/value".into(), [32, 33]),
-        (HALFLING, 1, format!("{RESTRICTION}/restriction"), [62, 66]),
-    ] {
-        let row: Value = serde_json::from_str(&rows[&line]).unwrap();
-        let evidence = verified(&rows[&line]).unwrap();
-        let block = evidence.block(0, index, &field).unwrap();
-        let fact_index = self::block(&row, index)["facts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .position(|fact| fact["field"] == field)
-            .unwrap();
-        let proof = block.fact(fact_index).unwrap();
-        assert_eq!(proof.range, range, "{line}:{field}");
-        assert_eq!(proof.basis, Basis::Recorded);
-        if let PrintedFact::Target(target) = proof.value {
-            assert_eq!(target.target_index, 0);
-            assert_eq!(target.scope, "");
-            assert_eq!(target.selection_id, "line:1:7");
-        }
-    }
-
-    let junk = verified(&rows[&JUNK]).unwrap();
-    let block = junk.block(0, 1, COUNT).unwrap();
-    let count = block.node(COUNT).unwrap();
-    assert_eq!(
-        count.basis,
-        Basis::Implicit(&ImplicitReason::ImpliedSingularTarget)
-    );
-    assert_eq!(count.range, [39, 87]);
-    let halfling = verified(&rows[&HALFLING]).unwrap();
-    let block = halfling.block(0, 1, RESTRICTION).unwrap();
-    for (path, target) in [
-        (
-            format!("{RIDER}/spentOn/0"),
-            format!("{RESTRICTION}/uses/0"),
-        ),
-        (
-            format!("{RIDER}/spentOn/0/filter"),
-            format!("{RESTRICTION}/uses/0/filter"),
-        ),
-    ] {
-        let alias = block.node(&path).unwrap();
-        assert_eq!(
-            alias.basis,
-            Basis::Alias {
-                target: &target,
-                default: None
-            }
-        );
-        assert_eq!(alias.range, block.node(&target).unwrap().range);
-        assert_eq!(alias.owner, target);
-        assert_eq!(
-            block
-                .node_facts(&path)
-                .unwrap()
-                .map(|result| result.unwrap().0)
-                .collect::<Vec<_>>(),
-            block
-                .node_facts(&target)
-                .unwrap()
-                .map(|result| result.unwrap().0)
-                .collect::<Vec<_>>()
-        );
-    }
-
-    let boseiju = verified(&rows[&BOSEIJU]).unwrap();
-    let block = boseiju.block(0, 1, RIDER).unwrap();
-    expect_family(
-        "Boseiju rider hull",
-        block.node(RIDER).unwrap_err(),
-        Check::P11,
-        [49, 133],
-    );
-    let that = block
-        .facts()
-        .find(|(_, value)| matches!(value, PrintedFact::Mention(v) if v.at == RIDER))
-        .unwrap()
-        .0;
-    let fact = block.fact(that).unwrap();
-    assert_eq!(fact.range, [52, 56]);
-    assert_eq!(fact.owner, RIDER);
-    println!("four witness groups passed");
-}
-
-fn remove_field(row: &mut Value, index: usize, owner: &str, field: &str, form: &str) {
-    ast_mut(row, index)
-        .pointer_mut(owner)
-        .unwrap()
-        .as_object_mut()
-        .unwrap()
-        .remove(field)
-        .unwrap();
-    for fact in block_mut(row, index)["facts"].as_array_mut().unwrap() {
-        if fact["form"] == form && fact["field"] == format!("{owner}/{field}") {
-            fact["field"] = Value::Null;
-        }
-    }
 }
 
 fn check_mutations(rows: &BTreeMap<usize, String>) {
@@ -621,25 +129,6 @@ fn check_mutations(rows: &BTreeMap<usize, String>) {
     let mut row = get(BOSEIJU);
     change_field(&mut row, 1, "/costs/1/amount/value", json!(3));
     expect_check("change Boseiju life to three", &mut row, "P10");
-    let mut row = get(JUNK);
-    change_field(&mut row, 1, &format!("{COUNT}/value"), json!(2));
-    // Withdraw the now inapplicable implicit proof to exercise P11 after P6.
-    let node = block_mut(&mut row, 1)["nodes"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|node| node["path"] == COUNT)
-        .unwrap();
-    *node = json!({"basis":"unlocated","path":COUNT});
-    let card = verified(&rehash(&mut row)).unwrap();
-    let block = card.block(0, 1, COUNT).unwrap();
-    expect_family(
-        "invent Junk Diver count two",
-        block.node(COUNT).unwrap_err(),
-        Check::P11,
-        [39, 87],
-    );
-
     let mut row = get(TERA);
     let filter = ast_mut(&mut row, 0)
         .pointer_mut(FILTER)
@@ -649,192 +138,6 @@ fn check_mutations(rows: &BTreeMap<usize, String>) {
     let types = filter.remove("nonTypes").unwrap();
     filter.insert("types".into(), types);
     expect_check("invert noncreature polarity", &mut row, "P10");
-    let mut row = get(HALFLING);
-    ast_mut(&mut row, 1)
-        .pointer_mut(RETURN)
-        .unwrap()
-        .as_object_mut()
-        .unwrap()
-        .remove("restriction")
-        .unwrap();
-    // Withdrawal of the restriction's proof leaves the equal rider fields
-    // without their alias target. Retain their complete AST shape.
-    let block = block_mut(&mut row, 1);
-    let spent = format!("{RIDER}/spentOn/");
-    let nodes = block["nodes"].as_array_mut().unwrap();
-    nodes.retain(|node| !node["path"].as_str().unwrap().starts_with(RESTRICTION));
-    for node in nodes {
-        if node["path"].as_str().unwrap().starts_with(&spent) {
-            *node = json!({"basis":"unlocated","path":node["path"]});
-        }
-    }
-    for fact in block["facts"].as_array_mut().unwrap() {
-        if fact["at"]
-            .as_str()
-            .is_some_and(|owner| owner.starts_with(RESTRICTION))
-        {
-            fact["at"] = json!(RETURN);
-            fact["field"] = Value::Null;
-        }
-    }
-    let card = verified(&rehash(&mut row)).unwrap();
-    let field = format!("{RESTRICTION}/restriction");
-    expect_family(
-        "omit Halfling restriction",
-        card.block(0, 1, &field)
-            .unwrap()
-            .check_family(|coverage| {
-                coverage.punctuation(1, 1, CostEffectColon)?;
-                coverage.field(&format!("{RETURN}/mana/amount/value"))?;
-                coverage.meaning(&format!("{RETURN}/mana/mana"), [1, 4, 8], |value, text| {
-                    value == "any-color" && text == "mana of any color"
-                })?;
-                coverage.meaning(&format!("{RETURN}/effect"), [1, 9, 12], |value, text| {
-                    value == "add-mana" && text == "Spend this mana"
-                })?;
-                bind_forms(
-                    &row,
-                    1,
-                    coverage,
-                    &[
-                        ("numeral", 3, &format!("{RETURN}/mana/amount/value")),
-                        ("any", 6, &format!("{RETURN}/mana/mana")),
-                        ("this", 10, &format!("{RETURN}/effect")),
-                    ],
-                )?;
-                coverage.punctuation(1, 8, SentenceTerminator)?;
-                Ok(())
-            })
-            .unwrap_err(),
-        Check::P12,
-        [62, 66],
-    );
-    let mut row = get(BOSEIJU);
-    let halfling = get(HALFLING);
-    ast_mut(&mut row, 1).pointer_mut(RETURN).unwrap()["restriction"] =
-        ability(&halfling, 1).pointer(RESTRICTION).unwrap().clone();
-    let fields = self::block(&halfling, 1)["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|node| node["path"].as_str().unwrap().starts_with(RESTRICTION))
-        .map(|node| json!({"basis":"unlocated","path":node["path"]}));
-    block_mut(&mut row, 1)["nodes"]
-        .as_array_mut()
-        .unwrap()
-        .extend(fields);
-    let card = verified(&rehash(&mut row)).unwrap();
-    expect_family(
-        "invent Boseiju restriction",
-        check_field(&card, 1, &field).unwrap_err(),
-        Check::P11,
-        [40, 133],
-    );
-
-    for (name, line, index, owner, property, form, add, range) in [
-        (
-            "omit Terastodon may",
-            TERA,
-            0,
-            RETURN,
-            "optional",
-            "may",
-            false,
-            [31, 34],
-        ),
-        (
-            "invent Junk Diver may",
-            JUNK,
-            1,
-            RETURN,
-            "optional",
-            "may",
-            true,
-            [32, 100],
-        ),
-        (
-            "omit Junk Diver another",
-            JUNK,
-            1,
-            FILTER,
-            "other",
-            "another",
-            false,
-            [39, 46],
-        ),
-        (
-            "invent Terastodon other",
-            TERA,
-            0,
-            FILTER,
-            "other",
-            "other",
-            true,
-            [62, 84],
-        ),
-    ] {
-        let mut row = get(line);
-        if add {
-            ast_mut(&mut row, index).pointer_mut(owner).unwrap()[property] = json!(true);
-        } else {
-            remove_field(&mut row, index, owner, property, form);
-        }
-        let card = verified(&rehash(&mut row)).unwrap();
-        let field = format!("{owner}/{property}");
-        expect_family(
-            name,
-            match line {
-                TERA => check_terastodon(&row, &card, Controller::BeforeMove),
-                JUNK if !add => card.block(0, 1, &field).unwrap().check_family(|coverage| {
-                    coverage.meaning("/trigger/what/ref", [1, 1, 2], |value, text| {
-                        value == "this" && text == "this"
-                    })?;
-                    coverage.punctuation(1, 4, ClauseComma)?;
-                    bind_forms(&row, 1, coverage, &[("this", 1, "/trigger/what/ref")])?;
-                    Ok(())
-                }),
-                _ => check_field(&card, index, &field),
-            }
-            .unwrap_err(),
-            if add { Check::P11 } else { Check::P12 },
-            range,
-        );
-    }
-    let mut row = get(TERA);
-    remove_field(&mut row, 0, RETURN, "optional", "may");
-    block_mut(&mut row, 0)["facts"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|fact| fact["form"] != "may");
-    let card = verified(&rehash(&mut row)).unwrap();
-    expect_family(
-        "omit Terastodon may and delete fact",
-        check_terastodon(&row, &card, Controller::BeforeMove).unwrap_err(),
-        Check::P12,
-        [31, 34],
-    );
-
-    let row = get(TERA);
-    let card = verified(&rows[&TERA]).unwrap();
-    check_terastodon(&row, &card, Controller::BeforeMove).unwrap();
-    for (label, candidate) in [
-        (
-            "use announced target controller",
-            Controller::AnnouncedTarget,
-        ),
-        (
-            "use graveyard object controller",
-            Controller::GraveyardObject,
-        ),
-    ] {
-        expect_family(
-            label,
-            check_terastodon(&row, &card, candidate).unwrap_err(),
-            Check::P11,
-            [136, 139],
-        );
-    }
-
     let mut row = get(HALFLING);
     fact_mut(&mut row, 1, "form", "this")["tok"] = json!([0, 3, 4]);
     expect_check(
@@ -887,186 +190,10 @@ fn check_mutations(rows: &BTreeMap<usize, String>) {
     expect_check("diverge Halfling alias", &mut row, "P6");
 }
 
-fn check_punctuation_mutations(rows: &BTreeMap<usize, String>) {
-    let mut throttle: Value = serde_json::from_str(&rows[&THROTTLE]).unwrap();
-    assert_eq!(throttle["source"]["name"], "Throttle");
-    assert_eq!(
-        throttle["source"]["oracle_text"],
-        "Target creature gets -4/-4 until end of turn."
-    );
-    ast_mut(&mut throttle, 0).pointer_mut(RETURN).unwrap()["toughness"]
-        .as_object_mut()
-        .unwrap()
-        .remove("sign")
-        .unwrap();
-    let card = verified(&rehash(&mut throttle)).unwrap();
-    let block = card.block(0, 0, RETURN).unwrap();
-    let check = |claim_minus| {
-        block.check_family(|coverage| {
-            for (field, start, end, literal, expected) in [
-                ("/kind".to_owned(), 0, 1, "Target", json!("spell")),
-                (
-                    format!("{RETURN}/what/ref"),
-                    0,
-                    1,
-                    "Target",
-                    json!("target"),
-                ),
-                (
-                    format!("{FILTER}/types"),
-                    1,
-                    2,
-                    "creature",
-                    json!(["creature"]),
-                ),
-                (format!("{RETURN}/effect"), 2, 3, "gets", json!("pump")),
-                (format!("{RETURN}/power/sign"), 3, 4, "-", json!(-1)),
-                (
-                    format!("{RETURN}/power/amount/amount"),
-                    4,
-                    5,
-                    "4",
-                    json!("fixed"),
-                ),
-                (format!("{RETURN}/effect"), 4, 6, "4/", json!("pump")),
-                (
-                    format!("{RETURN}/toughness/amount/amount"),
-                    7,
-                    8,
-                    "4",
-                    json!("fixed"),
-                ),
-                (
-                    format!("{RETURN}/duration/duration"),
-                    8,
-                    12,
-                    "until end of turn",
-                    json!("end-of-turn"),
-                ),
-            ] {
-                coverage.meaning(&field, [0, start, end], |value, text| {
-                    value == &expected && text == literal
-                })?;
-            }
-            for field in [
-                format!("{RETURN}/what/selectionId"),
-                format!("{RETURN}/power/amount/value"),
-                format!("{RETURN}/toughness/amount/value"),
-            ] {
-                coverage.field(&field)?;
-            }
-            for property in ["amount", "value"] {
-                coverage.implicit(
-                    &format!("{COUNT}/{property}"),
-                    ImplicitReason::ImpliedSingularTarget,
-                )?;
-            }
-            bind_forms(
-                &throttle,
-                0,
-                coverage,
-                &[
-                    ("target", 0, &format!("{RETURN}/what/selectionId")),
-                    ("numeral", 4, &format!("{RETURN}/power/amount/value")),
-                    ("numeral", 7, &format!("{RETURN}/toughness/amount/value")),
-                ],
-            )?;
-            for (index, field) in [
-                (2, format!("{RETURN}/power/sign")),
-                (5, format!("{RETURN}/effect")),
-            ] {
-                coverage.bind_fact(index, &field)?;
-            }
-            coverage.punctuation(0, 12, SentenceTerminator)?;
-            if claim_minus {
-                coverage.punctuation(0, 6, SentenceTerminator)?;
-            }
-            Ok(())
-        })
-    };
-    expect_family(
-        "omit Throttle toughness sign",
-        check(false).unwrap_err(),
-        Check::P12,
-        [24, 25],
-    );
-    expect_family(
-        "claim Throttle minus as structural",
-        check(true).unwrap_err(),
-        Check::P11,
-        [24, 25],
-    );
-
-    let wolf: Value = serde_json::from_str(&rows[&WYLULI_WOLF]).unwrap();
-    assert_eq!(wolf["source"]["name"], "Wyluli Wolf");
-    assert_eq!(
-        wolf["source"]["oracle_text"],
-        "{T}: Target creature gets +1/+1 until end of turn."
-    );
-    let card = verified(&rows[&WYLULI_WOLF]).unwrap();
-    let block = card.block(0, 0, RETURN).unwrap();
-    for (label, index, role, range) in [
-        (
-            "claim Wyluli Wolf plus as structural",
-            8,
-            CostEffectColon,
-            [29, 30],
-        ),
-        (
-            "claim Wyluli Wolf P/T slash as structural",
-            7,
-            ClauseComma,
-            [28, 29],
-        ),
-    ] {
-        expect_family(
-            label,
-            block
-                .check_family(|coverage| coverage.punctuation(0, index, role))
-                .unwrap_err(),
-            Check::P11,
-            range,
-        );
-    }
-
-    let card = verified(&rows[&BOSEIJU]).unwrap();
-    let block = card.block(0, 1, "/costs/0").unwrap();
-    expect_family(
-        "claim Boseiju cost separator as a clause comma",
-        block
-            .check_family(|coverage| {
-                coverage.punctuation(1, 1, CostListComma)?;
-                coverage.punctuation(1, 5, CostEffectColon)?;
-                coverage.punctuation(1, 1, ClauseComma)
-            })
-            .unwrap_err(),
-        Check::P11,
-        [26, 27],
-    );
-}
-
 fn check_quoted_punctuation(rows: &BTreeMap<usize, String>) {
-    let mut escaped = Vec::new();
-    let mut inner_claims = Vec::new();
-    for (row_number, name, block_index, line, index, role, range) in [
-        (
-            ERTHA,
-            "Ertha Jo, Frontier Mentor",
-            0,
-            0,
-            31,
-            SentenceTerminator,
-            [131, 132],
-        ),
-        (
-            SPARA,
-            "Spara's Adjudicators",
-            1,
-            1,
-            14,
-            CostEffectColon,
-            [167, 168],
-        ),
+    for (row_number, name, block_index, line, index) in [
+        (ERTHA, "Ertha Jo, Frontier Mentor", 0, 0, 31),
+        (SPARA, "Spara's Adjudicators", 1, 1, 14),
     ] {
         let raw = &rows[&row_number];
         let mut row: Value = serde_json::from_str(raw).unwrap();
@@ -1134,37 +261,12 @@ fn check_quoted_punctuation(rows: &BTreeMap<usize, String>) {
         let mutated = rehash(&mut row);
         assert_eq!(row["source"], source);
         assert_eq!(row["faces"], legacy);
-        let claim = |card: &CardEvidence| {
-            let block = card.block(0, block_index, "quoted punctuation").unwrap();
-            let mut consumed = false;
-            let _ = block.check_family(|coverage| {
-                assert_eq!(coverage.token(line, index)?.range, range);
-                coverage.punctuation(line, index, role)?;
-                consumed = true;
-                Ok(())
-            });
-            consumed
-        };
-        match verified(&mutated) {
-            Err(error) => {
-                assert!(
-                    !error.unsupported && error.path.ends_with("P6"),
-                    "{error:?}"
-                );
-                println!("{name} outer delimiter\tP6\t{}", super::failure(error));
-            }
-            Ok(card) => escaped.push((name, claim(&card))),
-        }
-        let card = verified(raw).unwrap();
-        inner_claims.push((name, range, claim(&card)));
-    }
-    assert!(
-        escaped.is_empty(),
-        "quote-boundary mutations passed intake (name, consumed): {escaped:?}"
-    );
-    for (name, range, consumed) in inner_claims {
-        assert!(consumed, "{name}: failed to consume the inner delimiter");
-        println!("{name} inner delimiter\taccepted\tO{range:?}");
+        let error = verified(&mutated, ArchiveCut::R7)
+            .expect_err("an outer owner cannot claim a quoted delimiter");
+        assert!(
+            !error.unsupported && error.path.ends_with("P6"),
+            "{name}: {error:?}"
+        );
     }
 }
 
@@ -1173,9 +275,7 @@ fn frozen_quote_rejects_swapped_target_linkage() {
     // Retraction Helix exchanges its inner and outer selection IDs and
     // the field and scope links, keeping the fact owners and tokens fixed.
     let raw = include_str!("fixtures/retraction-helix-swapped-targets.jsonl");
-    let failure = verified(raw)
-        .err()
-        .expect("swapped target linkage passed intake");
+    let failure = verified(raw, ArchiveCut::R6).expect_err("swapped target linkage passed intake");
     assert!(
         !failure.unsupported && failure.path.ends_with("P9"),
         "{failure:?}"
@@ -1186,19 +286,7 @@ fn frozen_quote_rejects_swapped_target_linkage() {
 fn frozen_quote_accepts_period_before_its_closing_mark() {
     const RAW: &str = include_str!("fixtures/kiora-quoted-period.jsonl");
     const INNER: &str = "/effects/0/steps/0/abilities/0/ability/effects/0";
-    let card = verified(RAW).unwrap();
-    let block = card.block(0, 2, "quoted period").unwrap();
-    let token = block.token(2, 23).unwrap();
-    assert_eq!(token.range, [332, 333]);
-    assert_eq!(token.owner, INNER);
-    let mut consumed = false;
-    let result = block.check_family(|coverage| {
-        coverage.punctuation(2, 23, SentenceTerminator)?;
-        consumed = true;
-        Ok(())
-    });
-    assert!(consumed, "{result:?}");
-
+    verified(RAW, ArchiveCut::R6).unwrap();
     let mut row: Value = serde_json::from_str(RAW).unwrap();
     let fact = block_mut(&mut row, 2)["facts"]
         .as_array_mut()
@@ -1208,47 +296,20 @@ fn frozen_quote_accepts_period_before_its_closing_mark() {
         .unwrap();
     assert_eq!(fact["at"], INNER);
     fact["at"] = json!("/effects/0");
-    expect_check(
-        "Kiora outer sentence claims the inner period",
-        &mut row,
-        "P7",
+    let error = verified(&rehash(&mut row), ArchiveCut::R6).unwrap_err();
+    assert!(
+        !error.unsupported && error.path.ends_with("P7"),
+        "{error:?}"
     );
 }
 
 fn check_quoted_terms(rows: &BTreeMap<usize, String>) {
     const REMOVAL: &str = "/effects/0/steps/0/removal";
-    for (number, block_index, name, owner, term) in [
-        (
-            MIRROR_GALLERY,
-            0,
-            "Mirror Gallery",
-            "/effect",
-            "legend rule",
-        ),
-        (
-            HALL_OF_ECHOES,
-            1,
-            "Hall of Echoes",
-            "/effects/1/steps/0",
-            "legend rule",
-        ),
-        (SHELKIN, 0, "Shelkin Brownie", REMOVAL, "bands with other"),
-    ] {
-        let row: Value = serde_json::from_str(&rows[&number]).unwrap();
-        assert_eq!(row["source"]["name"], name);
-        let source = row["source"]["oracle_text"].as_str().unwrap();
-        let card = verified(&rows[&number]).unwrap();
-        let evidence = card.block(0, block_index, owner).unwrap();
-        let [start, end] = evidence.node(owner).unwrap().range;
-        assert!(source[start as usize..end as usize].contains(&format!("\"{term}\"")));
-        println!("{name} quoted term\taccepted\t{owner}@O[{start},{end})");
-    }
-
     let gallery: Value = serde_json::from_str(&rows[&MIRROR_GALLERY]).unwrap();
     let mut hull = gallery.clone();
     *node_mut(&mut hull, 0, "/effect") =
         json!({"path":"/effect", "basis":"hull", "span":[[0,0,8]], "clauses":[[0,0,8]]});
-    assert!(verified(&rehash(&mut hull)).is_ok());
+    assert!(verified(&rehash(&mut hull), ArchiveCut::R7).is_ok());
     println!("quoted term in hull clause\taccepted\t/effect clauses");
 
     let mut split = gallery.clone();
@@ -1299,23 +360,6 @@ fn check_quoted_terms(rows: &BTreeMap<usize, String>) {
     }
 
     let shelkin: Value = serde_json::from_str(&rows[&SHELKIN]).unwrap();
-    let card = verified(&rows[&SHELKIN]).unwrap();
-    let evidence = card.block(0, 0, REMOVAL).unwrap();
-    let index = block(&shelkin, 0)["facts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|fact| fact["form"] == "other" && fact["field"].is_null())
-        .unwrap();
-    let fact = evidence.fact(index).unwrap();
-    let [start, end] = fact.range;
-    assert_eq!(fact.owner, REMOVAL);
-    assert_eq!(
-        &shelkin["source"]["oracle_text"].as_str().unwrap()[start as usize..end as usize],
-        "other"
-    );
-    println!("Shelkin Brownie lexical other\taccepted\t{REMOVAL}@O[{start},{end})");
-
     let mut cross = shelkin.clone();
     fact_mut(&mut cross, 0, "form", "other")["tok"] = json!([0, 9, 11]);
     expect_check("term fact spans closing delimiter", &mut cross, "P7");
@@ -1360,21 +404,28 @@ fn check_quoted_terms(rows: &BTreeMap<usize, String>) {
 }
 
 #[test]
-#[ignore = "opt-in frozen R6 candidate; set MTG_R6_VERIFIER_ROWS"]
-fn frozen_family_evidence() {
-    let archive = std::env::var_os("MTG_R6_VERIFIER_ROWS").expect("set MTG_R6_VERIFIER_ROWS");
-    let reader = BufReader::new(std::fs::File::open(archive).unwrap());
+#[ignore = "opt-in frozen R7 candidate; set MTG_PRINTED_VERIFIER_ROWS"]
+fn frozen_printed_verifier() {
+    let archive =
+        std::env::var_os("MTG_PRINTED_VERIFIER_ROWS").expect("set MTG_PRINTED_VERIFIER_ROWS");
+    let mut reader = BufReader::new(std::fs::File::open(archive).unwrap());
+    let mut header = String::new();
+    reader.read_line(&mut header).unwrap();
+    assert_eq!(
+        mtg_contracts::accepted_manifest(header.trim_end())
+            .unwrap()
+            .cut,
+        ArchiveCut::R7
+    );
     let rows: BTreeMap<_, _> = reader
         .lines()
         .enumerate()
-        .take(HALFLING)
+        .take(HALFLING - 1)
         .filter_map(|(index, line)| {
-            let number = index + 1;
+            let number = index + 2;
             let line = line.unwrap();
             [
-                WYLULI_WOLF,
                 SAHEELI,
-                THROTTLE,
                 SPARA,
                 ERTHA,
                 JUNK,
@@ -1390,21 +441,13 @@ fn frozen_family_evidence() {
             .then_some((number, line))
         })
         .collect();
-    check_witnesses(&rows);
+    for raw in rows.values() {
+        verified(raw, ArchiveCut::R7).unwrap();
+    }
     check_mutations(&rows);
-    check_punctuation_mutations(&rows);
     check_quoted_punctuation(&rows);
     check_quoted_terms(&rows);
     check_source_edits(&rows);
-}
-
-#[test]
-fn legacy_requires_r6_for_the_missing_obligation() {
-    let card = CardEvidence::legacy();
-    let failure: Failure = card.block(0, 1, COUNT).unwrap_err().into();
-    assert!(failure.unsupported);
-    assert_eq!(failure.path, "printed/faces/0/blocks/1");
-    assert_eq!(failure.reason, format!("evidence:requires-r6:{COUNT}"));
 }
 
 struct SourceEdit {
@@ -1418,7 +461,7 @@ struct SourceEdit {
 }
 
 /// Exercise real text changes separately from fixed-O verifier mutations. A
-/// syntactically rejected edit has to retain a located block diagnostic.
+/// failed block must still pass the intake verifier's located failure checks.
 fn check_source_edits(rows: &BTreeMap<usize, String>) {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -1711,122 +754,13 @@ fn check_source_edits(rows: &BTreeMap<usize, String>) {
             .unwrap()
             .trim_end_matches('\n');
         let altered: Value = serde_json::from_str(raw).unwrap();
-        let card = verified(raw).unwrap_or_else(|error| panic!("{}: {error:?}", edit.label));
-        match card.block(0, edit.block, &edit.field) {
-            Err(error) => {
-                assert_eq!(error.check, Check::P11);
-                assert!(error.range.is_some(), "{}: {error:?}", edit.label);
-                println!("{}\treread\t{}", edit.label, super::failure(error.into()));
-            }
-            Ok(block) => {
-                assert!(
-                    !matches!(
-                        edit.label,
-                        "reassign this way"
-                            | "attach only to wrong child"
-                            | "use announced target controller"
-                            | "use graveyard object controller"
-                    ),
-                    "{}: expected a located read rejection",
-                    edit.label
-                );
-                let actual = ability(&altered, edit.block).pointer(&edit.field);
-                assert_eq!(
-                    actual,
-                    edit.expected.as_ref(),
-                    "{}: {}",
-                    edit.label,
-                    ability(&altered, edit.block)
-                );
-                if actual.is_some() {
-                    let owner = edit.field.rsplit_once('/').unwrap().0;
-                    assert!(block.node(owner).is_ok(), "{}: {owner}", edit.label);
-                }
-                match edit.label {
-                    "shift token O" => {
-                        let proof = block
-                            .facts()
-                            .find_map(|(index, fact)| {
-                                matches!(fact, PrintedFact::Target(_))
-                                    .then(|| block.fact(index).unwrap())
-                            })
-                            .unwrap();
-                        assert_eq!(proof.range, [64, 70]);
-                    }
-                    "move target to nested scope"
-                    | "attach another to wrong child"
-                    | "cross Halfling mana mention into first activation" => {
-                        let (old_block, old_field) = match edit.label {
-                            "move target to nested scope" => {
-                                (1, format!("{RETURN}/what/selectionId"))
-                            }
-                            "attach another to wrong child" => (1, format!("{FILTER}/other")),
-                            _ => (1, format!("{RESTRICTION}/restriction")),
-                        };
-                        assert!(ability(&altered, old_block).pointer(&old_field).is_none());
-                        let error = check_field(&card, old_block, &old_field).unwrap_err();
-                        assert_eq!(error.check, Check::P11);
-                        assert!(error.range.is_some());
-                        match edit.label {
-                            "move target to nested scope" => {
-                                let (_, fact) = block
-                                    .facts()
-                                    .find(|(_, fact)| matches!(fact, PrintedFact::Target(_)))
-                                    .unwrap();
-                                let PrintedFact::Target(target) = fact else {
-                                    unreachable!()
-                                };
-                                assert_eq!(target.field, Nullable::Value(edit.field.clone()));
-                            }
-                            "attach another to wrong child" => {
-                                assert!(
-                                    block.facts().any(
-                                        |(_, fact)| matches!(fact, PrintedFact::Exception(value)
-                                    if value.field == Nullable::Value(edit.field.clone()))
-                                    )
-                                );
-                            }
-                            _ => {
-                                assert!(block.facts().any(|(_, fact)| matches!(fact, PrintedFact::Mention(value)
-                                    if value.form == PrintedFactMentionForm::This && value.tok.0[0] == 0 && value.at == RESTRICTION)));
-                            }
-                        }
-                    }
-                    "swap target indices" => {
-                        let indices: Vec<_> = block
-                            .facts()
-                            .filter_map(|(_, fact)| match fact {
-                                PrintedFact::Target(target) => Some(target.target_index),
-                                _ => None,
-                            })
-                            .collect();
-                        assert_eq!(indices, [0, 1]);
-                    }
-                    "duplicate Flying with same token" => {
-                        let first = block.node("/keywords/0").unwrap();
-                        let second = block.node("/keywords/1").unwrap();
-                        assert_eq!([first.range, second.range], [[0, 6], [8, 14]]);
-                    }
-                    "duplicate Halfling rider" => {
-                        let first = block.node(&format!("{RIDER}/effects/0/steps/0")).unwrap();
-                        let second = block.node("/effects/1/steps/0").unwrap();
-                        assert!(first.range[1] < second.range[0]);
-                    }
-                    "diverge Halfling alias" => {
-                        let canonical = format!("{RESTRICTION}/uses/0/filter");
-                        let alias = block.node(&format!("{RIDER}/spentOn/0/filter")).unwrap();
-                        assert_eq!(alias.owner, canonical);
-                        assert_eq!(alias.range, block.node(&canonical).unwrap().range);
-                        assert_eq!(
-                            ability(&altered, edit.block)
-                                .pointer(&format!("{RIDER}/spentOn/0/filter/supertypes")),
-                            edit.expected.as_ref()
-                        );
-                    }
-                    _ => {}
-                }
-                println!("{}\treread\tchecked AST {}", edit.label, edit.field);
-            }
-        }
+        verified(raw, ArchiveCut::R7).unwrap_or_else(|error| panic!("{}: {error:?}", edit.label));
+        let actual = ability(&altered, edit.block);
+        assert_eq!(
+            actual.pointer(&edit.field),
+            edit.expected.as_ref(),
+            "{}: {actual}",
+            edit.label
+        );
     }
 }
