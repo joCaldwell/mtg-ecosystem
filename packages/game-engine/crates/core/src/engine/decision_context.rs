@@ -340,7 +340,7 @@ impl RulesTxn {
             let entry = self.entry(self.kernel_root().ok()?.stack_id).ok()?;
             let (source_block, candidate) = self.kernel_choice_context(task).ok()?;
             let labels = self.stack_definition(entry).ok()?.source_labels.as_ref();
-            if task.captured_selection().is_some() && labels.is_none() {
+            if task.private_library_prefix().is_some() && labels.is_none() {
                 return None;
             }
             let instruction = if let Some(object) = candidate {

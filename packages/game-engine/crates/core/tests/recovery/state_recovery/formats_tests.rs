@@ -33,7 +33,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "70c55a7eb2a4e8c95c1af93519a5ffb38ea67eef00187016ec04070763387559",
+    "32868fa37819fc6ce9d2f7d059b8f787381244c411588356887e6e7bd3ef96cd",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -528,12 +528,12 @@ fn library_entry_shapes() -> Vec<String> {
     let mut entry: Value =
         serde_json::from_str(&suspended_battlefield_entry().snapshot().unwrap()).unwrap();
     entry["state"]["frame"]["entry"]["force_tapped"] = true.into();
-    let capture = |phase: Value| {
+    let capture = |progress: &str, phase: Value| {
         let mut sample = search.clone();
         let mut current = serde_json::to_value(&game.state.rules.frame).unwrap();
         current["task"]["stage"] = serde_json::json!({
             "stage": "step",
-            "progress": "select_captured",
+            "progress": progress,
             "captured": { "chooser": PlayerId(0), "pool": [object], "phase": phase },
         });
         let decoded: Frame = serde_json::from_value(current.clone()).unwrap();
@@ -541,7 +541,10 @@ fn library_entry_shapes() -> Vec<String> {
         sample["state"]["frame"] = current;
         sample
     };
-    let reorder = capture(serde_json::json!({"phase": "order", "selected": []}));
+    let reorder = capture(
+        "select_captured",
+        serde_json::json!({"phase": "order", "selected": []}),
+    );
     let mut frame = frame.clone();
     frame.cursor = 1;
     frame.outcomes = vec![InstructionOutcome::Effect {
@@ -571,14 +574,20 @@ fn library_entry_shapes() -> Vec<String> {
         found: vec![object],
     })
     .unwrap();
-    let look = capture(serde_json::json!({"phase": "pick"}));
-    let order = capture(serde_json::json!({"phase": "order", "selected": [object]}));
-    let commander = capture(serde_json::json!({
-        "phase": "redirect",
-        "selected": [object],
-        "ordered": [],
-        "choices": [[object, false]],
-    }));
+    let look = capture("select_captured", serde_json::json!({"phase": "pick"}));
+    let order = capture(
+        "select_captured",
+        serde_json::json!({"phase": "order", "selected": [object]}),
+    );
+    let commander = capture(
+        "select_captured",
+        serde_json::json!({
+            "phase": "redirect",
+            "selected": [object],
+            "ordered": [],
+            "choices": [[object, false]],
+        }),
+    );
     let mut found_commander = search.clone();
     found_commander["state"]["frame"] = serde_json::to_value(Frame::CommanderReturn {
         object,
@@ -610,21 +619,22 @@ fn library_entry_shapes() -> Vec<String> {
         .unwrap();
     bottomed["state"]["visibility"][0]["own_knowledge"] =
         serde_json::json!([OwnKnowledgeAction::LibraryBottomRandomized { count: 2 }]);
-    let mut partition_select = search.clone();
-    let mut partition_order = search.clone();
-    for (sample, selected, top) in [
-        (&mut partition_select, None, None),
-        (&mut partition_order, Some(vec![object]), Some(vec![])),
-    ] {
-        sample["state"]["frame"]["choice"] =
-            serde_json::to_value(ResolutionChoice::PartitionLibraryTop {
-                player: PlayerId(0),
-                looked: vec![object],
-                selected,
-                top,
-            })
-            .unwrap();
-    }
+    let partition_select = capture("partition_captured", serde_json::json!({"phase": "pick"}));
+    let partition_top = capture(
+        "partition_captured",
+        serde_json::json!({
+            "phase": "order_top",
+            "selected": [],
+        }),
+    );
+    let partition_bottom = capture(
+        "partition_captured",
+        serde_json::json!({
+            "phase": "order_bottom",
+            "selected": [object],
+            "top": [],
+        }),
+    );
     [
         search,
         entry,
@@ -638,7 +648,8 @@ fn library_entry_shapes() -> Vec<String> {
         found_commander,
         bottomed,
         partition_select,
-        partition_order,
+        partition_top,
+        partition_bottom,
     ]
     .iter()
     .map(|value| serde_json::to_string(value).unwrap())
