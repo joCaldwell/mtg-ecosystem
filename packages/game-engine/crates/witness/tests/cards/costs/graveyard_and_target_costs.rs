@@ -381,10 +381,6 @@ fn adjacent_keyword_forms_reject_at_their_specific_boundary() {
             "keyword:flashback:compound-graveyard-cast-payment",
         ),
         (
-            r7!("ba0d3df2-3acf-46d7-8d64-8d67d1579adc"),
-            "keyword:enchant-player:attachment-host",
-        ),
-        (
             r7!("cdfa9de4-7d7d-4638-8ac4-793ece6372dd"),
             "keyword:replicate:cast-payment-count-and-retargetable-copies",
         ),

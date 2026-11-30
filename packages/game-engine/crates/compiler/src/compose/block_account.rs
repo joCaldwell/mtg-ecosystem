@@ -787,6 +787,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
     use ast::Effect as E;
     match effect {
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
+        E::Variant53(status) => matches!(status.effect, ast::EffectVariant53Effect::BecomeMonarch),
         _ => matches!(
             effect,
             E::AddMana(_)
@@ -808,7 +809,6 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Draw(_)
                 | E::Exile(_)
                 | E::ExileUntil(_)
-                | E::Variant53(_)
                 | E::Fight(_)
                 | E::GainAbilities(_)
                 | E::GainControl(_)

@@ -434,6 +434,7 @@ fn linked_rules_compile_the_pinned_pairs_permissions_and_auras() {
         LILIANA,
         BOUNTY,
         DISTURBANCE,
+        r7!("ba0d3df2-3acf-46d7-8d64-8d67d1579adc"), // Curse of Opulence
     ]
     .into_iter()
     .filter_map(|raw| {
