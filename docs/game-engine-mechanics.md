@@ -492,6 +492,10 @@ Cost keywords with dedicated announcement or payment cells are `Executes`-only.
   has actually lost life that turn, including an opponent who has since
   left. The cast and simulator quote read the same turn ledger
   (CR 118.9, 601.2f, 702.137).
+- **Storm** repeats a copy instruction using the cast event's turn count
+  for all players, minus the triggering cast. Each copy can keep its
+  original targets or choose new ones. Copies are put directly on the stack
+  and do not increase the cast count (CR 702.40a, 707.10).
 - **Evoke** (permanent without X or hybrid) is a fixed alternative mana cost
   announced with the optional costs on hand or command-zone casts; it replaces
   the mana cost, not the mana value, and a copy keeps it (CR 118.9, 702.74a,
@@ -530,15 +534,13 @@ Cost keywords with dedicated announcement or payment cells are `Executes`-only.
   after mana; it is not offered with fewer, and the spell leaves the stack
   normally (CR 118.9, 702.138a). Other escape costs and "escapes with" reject.
   Develop plans chosen-payment graveyard casts from the engine quote.
-- **Graveyard play permissions** share spell and land proposals with exile
-  permissions. A targeted permission binds the exact card until cleanup.
-  A permission for a class of spells reads the eligible cards as each cast is
-  announced. A card can also permit casting itself from its owner's graveyard,
-  and a battlefield source can permit one matching cast on each of its
-  controller's turns. Only a successful cast announced using that source
-  spends its permission. These permissions use the card's ordinary timing
-  and costs, independently of printed graveyard routes (CR 400.7, 601.2,
-  611.2–3, 514.2).
+- **Play permissions** use the same proposal check for exile, Adventure,
+  and the owner's graveyard. A permission specifies the origin zone,
+  whether it permits playing lands, and either exact card incarnations
+  or a filter over the proposed spell face. A static permission can
+  require a live condition or limit uses per turn. A completed cast spends
+  one use of the permission it chose. These permissions use the card's
+  ordinary timing and costs (CR 400.7, 601.2, 611.2–3, 514.2, 715.3d).
 - **Additional sacrifice** ("As an additional cost to cast this spell,
   sacrifice a/an [quality]") is paid after mana and not offered with nothing to
   sacrifice (CR 601.2b, 701.21a). Other additional costs reject as

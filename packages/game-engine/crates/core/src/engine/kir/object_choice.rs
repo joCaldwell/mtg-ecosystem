@@ -5,36 +5,75 @@ use super::*;
 use mtg_contracts::kir::{ChoiceSubjects, SubjectChoiceAction};
 
 impl RulesTxn {
-    fn previous_token_subjects(&self, frame: &Resolving) -> Result<Vec<ObjectId>, String> {
+    fn attachment_choice_subjects(
+        &self,
+        frame: &Resolving,
+        from: &ChoiceSubjects,
+    ) -> Result<Vec<ObjectId>, String> {
+        use mtg_contracts::kir::ResultZone;
+        let ChoiceSubjects::Objects {
+            set:
+                SetExpr::LiveResult {
+                    step,
+                    zone: ResultZone::Battlefield,
+                },
+        } = from
+        else {
+            return Err("attachment choice needs live battlefield results".into());
+        };
         let entry = self.entry(frame.stack_id)?;
         if !self.is_live(entry.controller) {
             return Ok(vec![]);
         }
-        let Some(InstructionOutcome::Effect { actual }) = frame.outcomes.last() else {
-            return Err("missing token creation outcome for attachment choice".into());
+        let Some(outcome) = frame.outcomes.get(*step as usize) else {
+            return Err("missing attachment step result".into());
         };
-        let Some(creation) = actual.as_ref().and_then(|facts| facts.creation.as_ref()) else {
-            return Ok(vec![]);
-        };
-        if creation.controller != entry.controller
-            || creation.objects.iter().any(|object| {
-                object.incarnation != 0
-                    || self
-                        .state
-                        .rules
-                        .tokens
-                        .get(&object.card)
-                        .is_none_or(|identity| {
-                            Some(identity.source) != entry.source
-                                || !matches!(&identity.spec, tokens::TokenTemplate::Created(spec)
-                                if creation.token.as_deref() == Some(spec))
-                        })
-            })
+        let mut objects = Vec::new();
+        if let InstructionOutcome::Effect {
+            actual: Some(facts),
+        } = outcome
+            && let Some(creation) = &facts.creation
         {
-            return Err("attachment choice has invalid token creation subjects".into());
+            for &object in &creation.objects {
+                let identity = self
+                    .state
+                    .rules
+                    .tokens
+                    .get(&object.card)
+                    .ok_or("missing attachment creation result")?;
+                let valid_template = match &identity.spec {
+                    tokens::TokenTemplate::Created(spec) => creation.token.as_deref() == Some(spec),
+                    tokens::TokenTemplate::Predefined { kind } => {
+                        creation.predefined == Some(*kind)
+                    }
+                    tokens::TokenTemplate::TokenCopy { original } => {
+                        creation.original == Some(*original)
+                    }
+                    tokens::TokenTemplate::SpellCopy { .. } => false,
+                };
+                if object.incarnation != 0
+                    || Some(identity.source) != entry.source
+                    || creation.controller != entry.controller
+                    || !valid_template
+                {
+                    return Err("attachment choice has invalid creation results".into());
+                }
+                objects.push(object);
+            }
         }
+        objects.extend(
+            outcome
+                .moves()
+                .filter(|movement| {
+                    movement.destination == Zone::Battlefield
+                        && movement.redirect.as_ref().is_none_or(|redirect| {
+                            redirect.proposed_destination == Zone::Battlefield
+                        })
+                })
+                .map(|movement| movement.successor),
+        );
         let mut subjects = Vec::new();
-        for &object in &creation.objects {
+        for object in objects {
             if self.resolution_attachment_legal(entry.source_id()?, object)? {
                 subjects.push(object);
             }
@@ -63,7 +102,7 @@ impl RulesTxn {
         &self,
         frame: &Resolving,
     ) -> Result<Option<Decision<Rules>>, String> {
-        let (from, _, _) = self.subject_choice_spec(frame)?;
+        let (from, action, _) = self.subject_choice_spec(frame)?;
         let player = self.entry(frame.stack_id)?.controller;
         if !self.is_live(player) {
             return Ok(None);
@@ -76,12 +115,14 @@ impl RulesTxn {
                 Ok((!objects.is_empty())
                     .then(|| self.pick_objects(player, Reason::ResolveObjectChoice, objects, 1)))
             }
-            ChoiceSubjects::Objects { .. } => Err("invalid resolution object choice set".into()),
-            ChoiceSubjects::PreviousTokenCreation => {
-                let objects = self.previous_token_subjects(frame)?;
+            from @ ChoiceSubjects::Objects {
+                set: SetExpr::LiveResult { .. },
+            } if action == SubjectChoiceAction::AttachSource => {
+                let objects = self.attachment_choice_subjects(frame, from)?;
                 Ok((objects.len() > 1)
                     .then(|| self.pick_objects(player, Reason::ResolveObjectChoice, objects, 1)))
             }
+            ChoiceSubjects::Objects { .. } => Err("invalid resolution object choice set".into()),
             ChoiceSubjects::CounterHolders => {
                 let candidates: Vec<_> = self
                     .state
@@ -109,9 +150,9 @@ impl RulesTxn {
         &mut self,
         frame: Resolving,
     ) -> Result<(), String> {
-        let (_, action, source_block) = self.subject_choice_spec(&frame)?;
+        let (from, action, source_block) = self.subject_choice_spec(&frame)?;
         if action == SubjectChoiceAction::AttachSource {
-            let subjects = self.previous_token_subjects(&frame)?;
+            let subjects = self.attachment_choice_subjects(&frame, from)?;
             let selected = match subjects.as_slice() {
                 [] => None,
                 [only] => Some(*only),
@@ -187,10 +228,6 @@ impl RulesTxn {
                     Quantity::from(i64::from(amount)),
                     cause,
                 )
-            }
-            SubjectChoiceAction::GrowAndAddType { amount, .. } => {
-                self.validate_pending(&pending)?;
-                self.begin_creature_growth(frame, pending.object()?, amount, cause)
             }
         }
     }

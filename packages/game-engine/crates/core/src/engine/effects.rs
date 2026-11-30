@@ -8,10 +8,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{
-    Allowance, Amount, Atom, Change, CharacteristicSet, ChoiceSubjects, Cmp,
-    CombatProhibitionScope, CombatRequirement, Cond, CreatureType, HandSizeChange, Layer, Node,
-    PlayAction, PlayZone, PlayerExpr, Pred, Ref, Scope, SetExpr, SpellCostChange, StaticRule,
-    SubjectChoiceAction, Until, Verb, ZoneExpr,
+    Allowance, Amount, Atom, Change, CharacteristicSet, Cmp, CombatProhibitionScope,
+    CombatRequirement, Cond, HandSizeChange, Layer, Node, PlayAction, PlayZone, PlayerExpr, Pred,
+    Ref, Scope, SetExpr, SpellCostChange, StaticRule, Until, Verb, ZoneExpr,
 };
 
 macro_rules! effect_id {
@@ -411,7 +410,7 @@ impl RulesTxn {
             | Atom::Is { .. }
             | Atom::ControllerTookSourceCombatDamage {}
             | Atom::CommanderOf { .. }
-            | Atom::SharesCreatureTypeWithCommander { .. }
+            | Atom::SharesCreatureTypeWith { .. }
             | Atom::Counters { counter: None, .. } => false,
         }
     }
@@ -750,7 +749,7 @@ impl RulesTxn {
     /// The battlefield statics that exist after ability removal (CR 305.7,
     /// 613.6, 613.8a); a rule or a layer-7 effect needs its source's
     /// abilities after layer 6.
-    fn battlefield_statics<'a>(
+    pub(super) fn battlefield_statics<'a>(
         &'a self,
         sources: Option<&'a [CardId]>,
     ) -> Result<Vec<(&'a Object, &'a StaticEffect)>, String> {
@@ -775,7 +774,7 @@ impl RulesTxn {
         Ok(statics)
     }
 
-    fn static_abilities_in<'a>(
+    pub(super) fn static_abilities_in<'a>(
         &'a self,
         source: &'a Object,
         zone: FunctioningZone,
@@ -791,7 +790,7 @@ impl RulesTxn {
             })
     }
 
-    fn unpack_static_rule<'a>(
+    pub(super) fn unpack_static_rule<'a>(
         &self,
         source: &Object,
         effect: &'a StaticEffect,
@@ -1111,80 +1110,6 @@ impl RulesTxn {
             }
         }
         Ok(changes)
-    }
-
-    pub(super) fn limited_graveyard_grants(
-        &self,
-        player: PlayerId,
-        object: &Object,
-        face: CardFace,
-    ) -> Result<Vec<ObjectId>, String> {
-        if self.state.rules.active != Some(player)
-            || object.zone != (Zone::Graveyard { owner: player })
-        {
-            return Ok(vec![]);
-        }
-        let card = Object {
-            id: ObjectId { face, ..object.id },
-            ..object.clone()
-        };
-        let printed = &self.copiable_definition(card.id)?.characteristics;
-        let used = &self.state.rules.cast_history[player.0 as usize].limited_graveyard_grants;
-        let mut grants = Vec::new();
-        for (source, rule) in self.live_static_rules(self.battlefield_statics(None)?)? {
-            if source.controller == player
-                && !used.contains(&source.id)
-                && let StaticRule::CastFromOwnGraveyardOnceEachTurn { filter } = rule
-                && self.static_predicate(filter, source, &card, printed, player)
-            {
-                grants.push(source.id);
-            }
-        }
-        Ok(grants)
-    }
-
-    pub(super) fn valid_limited_graveyard_grant(&self, source: ObjectId) -> bool {
-        self.state.rules.cards.contains_key(&source.card)
-            && self
-                .definition(source.card)
-                .ok()
-                .and_then(|def| def.face(source.face))
-                .is_some_and(|def| {
-                    def.static_abilities.iter().any(|ability| {
-                        matches!(
-                            ability.effect,
-                            StaticEffect::Rule {
-                                rule: StaticRule::CastFromOwnGraveyardOnceEachTurn { .. },
-                                ..
-                            }
-                        )
-                    })
-                })
-    }
-
-    pub(super) fn has_self_graveyard_grant(
-        &self,
-        player: PlayerId,
-        object: &Object,
-    ) -> Result<bool, String> {
-        if object.zone != (Zone::Graveyard { owner: player }) || object.controller != player {
-            return Ok(false);
-        }
-        for effect in self.static_abilities_in(object, FunctioningZone::Graveyard) {
-            if let StaticEffect::Rule {
-                rule: StaticRule::CastSourceFromOwnGraveyard,
-                condition,
-            } = effect
-            {
-                if let Some(condition) = condition
-                    && !self.static_condition(object, condition)?
-                {
-                    continue;
-                }
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     pub(super) fn has_flash_permission(
@@ -1583,6 +1508,7 @@ impl RulesTxn {
             ReplacementRule::Destruction { what } => Ok(self
                 .regeneration_target(frame, what)?
                 .map(|target| ResolvedEffectKind::RegenerationShield { target })),
+            ReplacementRule::Move { .. } => Err("resolving move replacement is unsupported".into()),
         }
     }
 
@@ -1687,22 +1613,6 @@ impl RulesTxn {
         )
     }
 
-    pub(super) fn creature_growth_type_change(
-        &self,
-        target: ObjectId,
-        subtype: CreatureType,
-    ) -> Result<Option<ResolvedEffectKind>, String> {
-        if !self.is_battlefield_creature(target)?
-            || self.characteristics(target)?.has_subtype(subtype.name())
-        {
-            return Ok(None);
-        }
-        Ok(Some(ResolvedEffectKind::SetCharacteristics {
-            targets: vec![target],
-            values: added_creature_subtype(subtype),
-            until: Until::Indefinite,
-        }))
-    }
     // CR 608.2b / 611.2c: creation rechecks current control; the captured
     // effect subsequently follows only the exact incarnation, never control.
 
@@ -2068,9 +1978,11 @@ impl RulesTxn {
                 // address.
                 let (frame, nested) = match (&self.state.rules.frame, &effect.kind) {
                     (Frame::Resolve { frame }, _) => (frame, None),
-                    (Frame::Kernel { task }, ResolvedEffectKind::PlayPermission { .. }) => {
-                        (self.kernel_root()?, Some(self.node_at(task)?))
-                    }
+                    (
+                        Frame::Kernel { task },
+                        ResolvedEffectKind::PlayPermission { .. }
+                        | ResolvedEffectKind::SetCharacteristics { .. },
+                    ) => (self.kernel_root()?, Some(self.node_at(task)?)),
                     _ => return Err("effect outside resolving instruction".into()),
                 };
                 let entry = self.entry(frame.stack_id)?;
@@ -2095,29 +2007,18 @@ impl RulesTxn {
                 let instruction = nested.as_ref().unwrap_or(instruction);
                 let valid = match (instruction, &effect.kind) {
                     (
-                        Instruction::Kernel {
-                            node:
-                                Node::ChooseSubjects {
-                                    from:
-                                        ChoiceSubjects::Objects {
-                                            set: SetExpr::Matching { zone, filter },
-                                        },
-                                    action: SubjectChoiceAction::GrowAndAddType { subtype, .. },
-                                },
-                            source_block,
-                        },
-                        kind @ ResolvedEffectKind::SetCharacteristics { targets, .. },
+                        kernel!(SetCharacteristics { what: what @ SetExpr::Pool { .. }, values, until } @ source_block),
+                        kind @ ResolvedEffectKind::SetCharacteristics { .. },
                     ) => {
-                        if let [target] = targets.as_slice() {
-                            *source_block == effect.origin.source_block
-                                && self.kernel_set(frame, zone, filter)?.0.contains(target)
-                                && self
-                                    .creature_growth_type_change(*target, *subtype)?
-                                    .as_ref()
-                                    == Some(kind)
-                        } else {
-                            false
-                        }
+                        *source_block == effect.origin.source_block
+                            && match &self.state.rules.frame {
+                                Frame::Kernel { task } => {
+                                    self.bound_characteristic_kind(task, what, values, *until)?
+                                        .as_ref()
+                                        == Some(kind)
+                                }
+                                _ => false,
+                            }
                     }
                     (
                         kernel!(InstallReplacement { rule, until: Until::EndOfTurn } @ source_block),
@@ -2524,24 +2425,22 @@ impl RulesTxn {
                             && e.target_handles.is_empty()
                     }
                     (
-                        Instruction::Kernel {
-                            node:
-                                Node::ChooseSubjects {
-                                    from: ChoiceSubjects::Objects { set },
-                                    action: SubjectChoiceAction::GrowAndAddType { subtype, .. },
-                                },
-                            source_block,
-                        },
+                        Instruction::Kernel { node, source_block },
                         ResolvedEffectKind::SetCharacteristics {
                             targets,
                             values,
-                            until: Until::Indefinite,
+                            until,
                         },
-                    ) => {
+                    ) if node.verb().is_none() => {
                         *source_block == e.origin.source_block
-                            && targets.len() == 1
-                            && *values == added_creature_subtype(*subtype)
-                            && self.valid_continuous_capture(e, set, targets)
+                            && local_node(node, &|node| {
+                                matches!(node, Node::Do(Verb::SetCharacteristics {
+                                    what: what @ SetExpr::Pool { pool: Ref::BoundVar { .. } },
+                                    values: leaf_values,
+                                    until: leaf_until,
+                                }) if leaf_values == values && leaf_until == until
+                                    && self.valid_continuous_capture(e, what, targets))
+                            })
                     }
                     (
                         kernel!(SetCharacteristics { what, values, until } @ source_block),
@@ -2841,21 +2740,15 @@ impl RulesTxn {
                 SetExpr::One {
                     object: Ref::Target { .. } | Ref::EventObject { .. },
                 } => targets.len() == 1,
+                SetExpr::Pool {
+                    pool: Ref::BoundVar { .. },
+                } => targets.windows(2).all(|pair| pair[0] < pair[1]),
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
                     ..
                 } => targets.windows(2).all(|w| w[0].card < w[1].card),
                 _ => false,
             }
-    }
-}
-
-fn added_creature_subtype(subtype: CreatureType) -> CharacteristicSet {
-    CharacteristicSet {
-        type_change: Some(Change::AddCreatureSubtypes {
-            subtypes: vec![subtype.name().into()],
-        }),
-        ..Default::default()
     }
 }
 

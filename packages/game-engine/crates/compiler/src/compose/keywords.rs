@@ -154,7 +154,14 @@ pub(super) fn graveyard_redirect(
         Ok(StaticAbility {
             functioning_zone: FunctioningZone::Any,
             effect: kir::StaticEffect::Rule {
-                rule: kir::StaticRule::ExileSourceInsteadOfGraveyard,
+                rule: kir::StaticRule::Replacement {
+                    effect: kir::ReplacementRule::Move {
+                        affects: kir::Scope::Source,
+                        from: None,
+                        to: kir::ZoneExpr::Graveyards,
+                        instead: kir::Destination::Exile,
+                    },
+                },
                 condition: None,
             },
         })
@@ -1001,7 +1008,12 @@ pub(super) fn token_equipment(
         ),
         kernel(
             Node::ChooseSubjects {
-                from: ChoiceSubjects::PreviousTokenCreation,
+                from: ChoiceSubjects::Objects {
+                    set: kir::SetExpr::LiveResult {
+                        step: 0,
+                        zone: kir::ResultZone::Battlefield,
+                    },
+                },
                 action: SubjectChoiceAction::AttachSource,
             },
             block,
@@ -2279,9 +2291,20 @@ pub(super) fn triggered(
         // CR 702.40a: copies use the exact source spell and count casts
         // by every player earlier in the turn.
         "storm" if !permanent => {
-            program
-                .instructions
-                .push(kernel(Node::CopySourceForEarlierCasts, block));
+            program.instructions.push(kernel(
+                Node::Do(Verb::CopySpell {
+                    what: Ref::Source,
+                    count: kir::Amount::Difference {
+                        minuend: Box::new(kir::Amount::TurnCasts {
+                            player: PlayerExpr::EachPlayer,
+                            through_event: true,
+                        }),
+                        subtrahend: Box::new(kir::Amount::fixed(1)),
+                    },
+                    may_retarget: true,
+                }),
+                block,
+            ));
             EventPattern::Cast {
                 caster: PlayerExpr::you(Context::Triggered),
                 spell: Pred::source(),

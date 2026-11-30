@@ -31,6 +31,27 @@ impl Walk<'_, '_> {
         values: &CharacteristicSet,
         until: Until,
     ) -> Result<(), KirError> {
+        let adds_types = matches!(&values.type_change,
+            Some(Change::AddCreatureSubtypes { subtypes })
+                if !subtypes.is_empty()
+                    && subtypes.iter().enumerate().all(|(i, subtype)|
+                        is_creature_subtype(subtype) && !subtypes[..i].contains(subtype)));
+        if matches!(
+            what,
+            SetExpr::Pool {
+                pool: Ref::BoundVar { .. }
+            }
+        ) {
+            let expected = CharacteristicSet {
+                type_change: values.type_change.clone(),
+                ..Default::default()
+            };
+            return if adds_types && *values == expected && until == Until::Indefinite {
+                Ok(())
+            } else {
+                unaudited("bound characteristic setter type or duration")
+            };
+        }
         if !matches!(
             until,
             Until::EndOfTurn | Until::ControllerNextTurn | Until::SourceLeaves

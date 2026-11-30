@@ -31,30 +31,18 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } if matches!(filter.0.as_slice(), [Atom::Type { kind: CardKind::Creature },
-                    Atom::ControlledBy { player: PlayerExpr::Is { who: Ref::Target { slot } } }]
-                    if self.domain(*slot)? == TargetDomain::AnyPlayer) =>
-            {
-                Ok(())
+            } => {
+                let mut filter = self.without_source_exclusion(filter)?;
+                // The evaluated set reader resolves these top-level relations
+                // before applying its ordinary battlefield query.
+                filter.0.retain(|atom| {
+                    !matches!(atom, Atom::ControlledBy { player }
+                        if self.supplies_event_player(player)
+                            || matches!(player, PlayerExpr::Is { who: Ref::Target { slot } }
+                                if matches!(self.domain(*slot), Ok(TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))))
+                });
+                Self::audited_filter(&ZoneExpr::Battlefield, &filter)
             }
-            SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                filter,
-            } if matches!(filter.0.as_slice(), [Atom::NotType { kind: CardKind::Land },
-                Atom::ControlledBy { player }] if *player == PlayerExpr::event(EventPlayerRole::AttackingOpponent))
-                && self.env.event.is_some_and(|event| {
-                    matches!(event.pattern(), EventPattern::AttachedPlayerAttacked)
-                }) =>
-            {
-                Ok(())
-            }
-            SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                filter,
-            } => Self::audited_filter(
-                &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(filter)?,
-            ),
             _ => unaudited("tap status needs a battlefield permanent set"),
         }
     }

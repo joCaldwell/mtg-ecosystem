@@ -1870,8 +1870,10 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             }
             history["life_gained"] = serde_json::to_value(Quantity::from(2)).unwrap();
             history["life_lost"] = serde_json::to_value(Quantity::from(3)).unwrap();
-            history["limited_graveyard_grants"] =
-                serde_json::json!([Driver::object(&mid_resolution(), 0)]);
+            history["play_permission_uses"] = serde_json::json!([{
+                "permission": {"static": Driver::object(&mid_resolution(), 0)},
+                "count": 1
+            }]);
             sample["state"]["monarch"] = serde_json::json!(PlayerId(0));
             sample["state"]["frames"][0]["frame"]["condition_check"] =
                 serde_json::to_value(InterveningCheck::TurnHistory {
@@ -1921,7 +1923,17 @@ fn suspended_copy_targets() -> Game {
         .instructions
         .push(mtg_contracts::Instruction::Kernel {
             source_block: 0,
-            node: Node::CopySourceForEarlierCasts,
+            node: Node::Do(mtg_contracts::kir::Verb::CopySpell {
+                what: mtg_contracts::kir::Ref::Source,
+                count: mtg_contracts::kir::Amount::Difference {
+                    minuend: Box::new(mtg_contracts::kir::Amount::TurnCasts {
+                        player: PlayerExpr::EachPlayer,
+                        through_event: true,
+                    }),
+                    subtrahend: Box::new(mtg_contracts::kir::Amount::fixed(1)),
+                },
+                may_retarget: true,
+            }),
         });
     copy_source.triggered.push(mtg_contracts::TriggeredAbility {
         modal: None,

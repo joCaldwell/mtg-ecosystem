@@ -212,7 +212,7 @@ impl RulesTxn {
             | Atom::SourceChosenColor {}
             | Atom::SourceChosenCreatureType {}
             | Atom::CommanderOf { .. }
-            | Atom::SharesCreatureTypeWithCommander { .. }
+            | Atom::SharesCreatureTypeWith { .. }
             | Atom::ControllerTookSourceCombatDamage {} => false,
         })
     }

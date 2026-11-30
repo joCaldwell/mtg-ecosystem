@@ -395,7 +395,7 @@ impl RulesTxn {
             SpellCostChoices {
                 optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
                 mode_mask: entry.mode_mask,
-                ordinary_graveyard: entry.graveyard_grant.is_some(),
+                ordinary_graveyard: entry.play_permission.is_some(),
             },
             (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
             &lock,
@@ -501,7 +501,7 @@ impl RulesTxn {
                         SpellCostChoices {
                             optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
                             mode_mask: entry.mode_mask,
-                            ordinary_graveyard: entry.graveyard_grant.is_some(),
+                            ordinary_graveyard: entry.play_permission.is_some(),
                         },
                         (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
                         lock,

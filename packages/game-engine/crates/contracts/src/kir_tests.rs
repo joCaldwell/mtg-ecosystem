@@ -129,9 +129,11 @@ fn grouped_trigger_proof_reads_event_subjects_in_nested_programs() {
         },
     });
     let nested = Node::Reflexive {
-        payment: ManaCost {
-            generic: 1.into(),
-            colored: vec![],
+        when: ReflexiveWhen::PaidMana {
+            payment: ManaCost {
+                generic: 1.into(),
+                colored: vec![],
+            },
         },
         program: Box::new(program(event_object)),
     };
@@ -517,9 +519,11 @@ fn control_rejects_unsupported_operands_and_children() {
             )),
         },
         Node::Reflexive {
-            payment: crate::ManaCost {
-                generic: 1.into(),
-                colored: vec![],
+            when: ReflexiveWhen::PaidMana {
+                payment: crate::ManaCost {
+                    generic: 1.into(),
+                    colored: vec![],
+                },
             },
             program: Box::new(crate::SpellProgram::instructions(
                 crate::SpellTiming::Instant,

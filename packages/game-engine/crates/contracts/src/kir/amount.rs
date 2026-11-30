@@ -87,6 +87,9 @@ pub enum Amount {
     /// CR 601.2i, 608.2h: completed casts by one player this turn.
     TurnCasts {
         player: PlayerExpr,
+        /// Read the history through the triggering cast (CR 603.2).
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        through_event: bool,
     },
     /// CR 107.1, 208.2a: the sum of two or more numbers.
     Sum {

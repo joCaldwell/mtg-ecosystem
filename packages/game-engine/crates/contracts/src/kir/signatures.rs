@@ -325,6 +325,7 @@ const MOVE_SLOTS: &[OperandSlot] = &[
         accepts: &[
             OperandClass::Source,
             OperandClass::Target,
+            OperandClass::EventObject,
             OperandClass::Measure,
             OperandClass::StepResult,
             OperandClass::Bound,
@@ -882,7 +883,7 @@ pub fn step_producer(node: &Node) -> Option<(&'static VerbSignature, Option<u32>
     Some((verb.evaluated()?.0, child))
 }
 
-pub(crate) fn step_producer_verb(node: &Node) -> Option<(&Verb, Option<u32>)> {
+pub fn step_producer_verb(node: &Node) -> Option<(&Verb, Option<u32>)> {
     match node {
         Node::Do(verb) => Some((verb, None)),
         Node::Optional { node, .. }

@@ -1444,11 +1444,12 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
             let ast::ObjectRef::Filter(what) = what.as_ref() else {
                 return Err(gap("play-permission:limited-scope"));
             };
-            if limit.maximum != 1
-                || limit.during != ast::CardPlayInstructionUseLimitTurnDuring::Your
-                || !matches!(&*what.count, ast::Amount::Fixed(n) if n.value == 1)
+            let maximum = u32::try_from(limit.maximum)
+                .ok()
+                .filter(|maximum| *maximum > 0)
+                .ok_or_else(|| gap("play-permission:turn-use-ledger"))?;
+            if !matches!(&*what.count, ast::Amount::Fixed(n) if n.value == 1)
                 || what.filter.cls != Some(ast::ObjectFilterCls::Spell)
-                || guard.is_some()
             {
                 return Err(gap("play-permission:turn-use-ledger"));
             }
@@ -1457,8 +1458,17 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
             };
             return Ok(rule(
                 FunctioningZone::Battlefield,
-                StaticRule::CastFromOwnGraveyardOnceEachTurn { filter },
-                None,
+                StaticRule::PlayPermission {
+                    zone: kir::PlayZone::OwnGraveyard,
+                    affects: Scope::Matching { filter },
+                    action: kir::PlayAction::Cast,
+                    use_limit: Some(kir::TurnUseLimit {
+                        maximum,
+                        only_your_turn: limit.during
+                            == ast::CardPlayInstructionUseLimitTurnDuring::Your,
+                    }),
+                },
+                guard.as_deref().map(condition).transpose()?,
             ));
         }
         if !matches!(what.as_ref(), ast::ObjectRef::This(this) if this.noun == "card") {
@@ -1466,7 +1476,12 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
         }
         return Ok(rule(
             FunctioningZone::Graveyard,
-            StaticRule::CastSourceFromOwnGraveyard,
+            StaticRule::PlayPermission {
+                zone: kir::PlayZone::OwnGraveyard,
+                affects: Scope::Source,
+                action: kir::PlayAction::Cast,
+                use_limit: None,
+            },
             guard.as_deref().map(condition).transpose()?,
         ));
     }

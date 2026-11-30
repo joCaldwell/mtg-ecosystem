@@ -105,6 +105,18 @@ where
 }
 
 impl Task {
+    fn single_pick(&self) -> Option<(PlayerId, &[ObjectId])> {
+        match &self.stage {
+            Stage::Ask(AskKind::Pick {
+                chooser,
+                remaining,
+                minimum: 1,
+                maximum: 1,
+                ..
+            }) => Some((*chooser, remaining)),
+            _ => None,
+        }
+    }
     pub(in crate::engine) fn captured_selection(&self) -> Option<&evaluated::CapturedSelection> {
         match &self.stage {
             Stage::Step(StepProgress::SelectCaptured { captured }) => Some(captured),
@@ -175,6 +187,9 @@ impl Task {
     }
 
     pub(in crate::engine) fn candidate(&self) -> Option<ObjectId> {
+        if self.single_pick().is_some() {
+            return None;
+        }
         if let Stage::Ask(AskKind::Pick { remaining, .. }) = &self.stage {
             remaining.last().copied()
         } else {
@@ -695,6 +710,15 @@ impl RulesTxn {
                 &[Flag::Accept, Flag::Decline],
             )));
         }
+        if let Some((_, remaining)) = task.single_pick() {
+            let candidates: Vec<_> = remaining
+                .iter()
+                .copied()
+                .filter(|object| self.current(*object).is_ok())
+                .collect();
+            return Ok((!candidates.is_empty())
+                .then(|| self.pick_objects(player, Reason::ResolveObjectChoice, candidates, 1)));
+        }
         Ok(Some(self.pick_flags(
             player,
             Reason::OptionalEffect,
@@ -710,11 +734,6 @@ impl RulesTxn {
         match (&task.stage, self.node_at(task)?.0) {
             (Stage::Ask(AskKind::Optional { .. }), Node::Optional { node, .. }) => {
                 self.performable(task, node)
-            }
-            (Stage::Ask(AskKind::Optional { .. }), Node::ReflexiveExileAfterDeath { .. }) => {
-                Ok(self
-                    .reflexive_exile_candidate(self.kernel_root()?)?
-                    .is_some())
             }
             (Stage::Ask(AskKind::ObjectPayment { payer }), node)
                 if Self::is_sacrifice_payment(node) =>
@@ -883,11 +902,6 @@ impl RulesTxn {
                 }
                 Ok(())
             }
-            (Stage::Ask(AskKind::Optional { chooser }), Node::ReflexiveExileAfterDeath { .. })
-                if self.entry(root.stack_id)?.controller == *chooser =>
-            {
-                Ok(())
-            }
             (
                 Stage::Ask(AskKind::CreatureType { chooser }),
                 Node::ChooseCreatureType { chooser: named, .. },
@@ -972,6 +986,8 @@ impl RulesTxn {
                 Node::Choose {
                     chooser: named,
                     from,
+                    minimum: admitted_minimum,
+                    maximum: admitted_maximum,
                     ..
                 },
             ) if minimum <= maximum
@@ -983,12 +999,19 @@ impl RulesTxn {
                     == remaining.len() + selected.len()
                 && !remaining.is_empty()
                 && selected.len() < *maximum
-                && selected.len() + remaining.len() > *minimum =>
+                && (task.single_pick().is_some()
+                    || selected.len() + remaining.len() > *minimum) =>
             {
                 if self.control_players(task, named)? != [*chooser] {
                     return Err("kernel choice differs from its chooser".into());
                 }
                 let permitted = self.control_objects(task, from)?;
+                if task.single_pick().is_some()
+                    && (admitted_minimum.as_fixed() != Some(&Quantity::from_u64(1))
+                        || admitted_maximum.as_fixed() != Some(&Quantity::from_u64(1)))
+                {
+                    return Err("kernel choice differs from its bounds".into());
+                }
                 if remaining
                     .iter()
                     .chain(selected)
@@ -1005,6 +1028,23 @@ impl RulesTxn {
     pub(in crate::engine) fn step_kernel_task(&mut self, mut task: Task) -> Result<(), String> {
         let (node, block) = self.node_at(&task)?;
         let node = node.clone();
+        if let Some((chooser, remaining)) = task.single_pick() {
+            let offered = self.is_live(chooser)
+                && remaining.iter().any(|object| self.current(*object).is_ok());
+            let pending = self.rules_mut().pending.take();
+            if !offered {
+                return self.return_kernel(task.resume);
+            }
+            let object = pending.ok_or("missing required object choice")?.object()?;
+            let Node::Choose { var, from, .. } = &node else {
+                return Err("missing choose node".into());
+            };
+            if !remaining.contains(&object) || !self.control_objects(&task, from)?.contains(&object)
+            {
+                return Err("invalid required object choice".into());
+            }
+            return self.choose_next(task, *var, chooser, Vec::new(), vec![object], 1, 1);
+        }
         match &task.stage {
             Stage::Step(StepProgress::Search { search: progress }) => {
                 let progress = progress.clone();
@@ -1098,12 +1138,6 @@ impl RulesTxn {
                 false
             };
             match std::mem::take(&mut task.stage) {
-                Stage::Ask(AskKind::Optional { .. })
-                    if perform && matches!(node, Node::ReflexiveExileAfterDeath { .. }) =>
-                {
-                    self.perform_reflexive_exile()?;
-                    return self.return_kernel(task.resume);
-                }
                 Stage::Ask(AskKind::Optional { .. }) if perform => {
                     self.install_kernel(task.child(0))
                 }
@@ -1321,6 +1355,8 @@ impl RulesTxn {
                     candidates.sort_by(|left, right| left.0.cmp(&right.0));
                     objects = candidates.into_iter().map(|(_, object)| object).collect();
                 }
+                let single = minimum.as_fixed() == Some(&Quantity::from_u64(1))
+                    && maximum.as_fixed() == Some(&Quantity::from_u64(1));
                 let min = self.control_amount(&task, minimum)?;
                 let max = self.control_amount(&task, maximum)?;
                 if min.is_negative() || max < min {
@@ -1330,7 +1366,18 @@ impl RulesTxn {
                     |q: Quantity| (q.to_u32().unwrap_or(u32::MAX) as usize).min(objects.len());
                 let (min, max) = (bound(min), bound(max));
                 objects.reverse();
-                self.choose_next(task, *var, player, objects, vec![], min, max)?;
+                if single && !objects.is_empty() {
+                    task.stage = Stage::Ask(AskKind::Pick {
+                        chooser: player,
+                        remaining: objects,
+                        selected: Vec::new(),
+                        minimum: min,
+                        maximum: max,
+                    });
+                    self.install_kernel(task);
+                } else {
+                    self.choose_next(task, *var, player, objects, vec![], min, max)?;
+                }
             }
             Node::UnlessPays { payer, payment, .. } | Node::IfPays { payer, payment, .. } => {
                 // CR 800.4a: a payer who has left the game pays nothing.
@@ -1392,8 +1439,18 @@ impl RulesTxn {
             Node::Do(verb) if verb.is_evaluated() => {
                 self.evaluate_step(task, verb, block)?;
             }
+            Node::Do(Verb::SetCharacteristics {
+                what,
+                values,
+                until,
+            }) => {
+                self.set_bound_characteristics(task, what, values, *until, block)?;
+            }
             Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
-            Node::Reflexive { payment, .. } => {
+            Node::Reflexive {
+                when: mtg_contracts::kir::ReflexiveWhen::PaidMana { payment },
+                ..
+            } => {
                 let player = self.entry(self.kernel_root()?.stack_id)?.controller;
                 if self.is_live(player) {
                     self.begin_kernel_payment(task, player, payment.clone())?;
@@ -1401,19 +1458,14 @@ impl RulesTxn {
                     self.return_kernel(task.resume)?;
                 }
             }
-            Node::ReflexiveExileAfterDeath { .. } => {
-                let frame = self.kernel_root()?;
-                let chooser = self.entry(frame.stack_id)?.controller;
-                if self.is_live(chooser) && self.reflexive_exile_candidate(frame)?.is_some() {
-                    task.stage = Stage::Ask(AskKind::Optional { chooser });
-                    self.install_kernel(task);
-                } else {
-                    self.return_kernel(task.resume)?;
-                }
+            Node::Reflexive {
+                when: mtg_contracts::kir::ReflexiveWhen::Moved { step, to },
+                ..
+            } => {
+                self.collect_reflexive_step_move(&task, *step, *to)?;
+                self.return_kernel(task.resume)?;
             }
-            Node::Delayed { .. }
-            | Node::ChooseSubjects { .. }
-            | Node::CopySourceForEarlierCasts => {
+            Node::Delayed { .. } | Node::ChooseSubjects { .. } => {
                 return Err("unsupported kernel trigger control".into());
             }
         }
@@ -1465,7 +1517,10 @@ impl RulesTxn {
         };
         let (node, block) = self.node_at(task)?;
         match node {
-            Node::Reflexive { payment, .. } => Ok((
+            Node::Reflexive {
+                when: mtg_contracts::kir::ReflexiveWhen::PaidMana { payment },
+                ..
+            } => Ok((
                 self.entry(self.kernel_root()?.stack_id)?.controller,
                 block,
                 ManaTerms::Fixed(payment.clone()),
@@ -1501,7 +1556,11 @@ impl RulesTxn {
             return Err("invalid kernel payment parent".into());
         };
         let node = self.node_at(&task)?.0.clone();
-        if let Node::Reflexive { payment: cost, .. } = node {
+        if let Node::Reflexive {
+            when: mtg_contracts::kir::ReflexiveWhen::PaidMana { payment: cost },
+            ..
+        } = node
+        {
             if let Some(batch) = payment {
                 self.collect_reflexive_payment(&cost, batch)?;
             }

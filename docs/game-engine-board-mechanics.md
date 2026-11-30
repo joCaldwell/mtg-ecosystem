@@ -668,7 +668,7 @@ controller (CR 603.7, 603.12).
 | Next turn's upkeep begins | Controller draws fixed cards. |
 | Controller's next upkeep begins | Controller draws or randomly discards a fixed count. |
 | Optional fixed mana payment completes | Announce one target for the separate reflexive ability. |
-| Optional exile of the source's own death-event card completes | Announce one creature card in the controller's graveyard to return to hand. |
+| A preceding move puts its single object in the named zone | Announce one target for the separate reflexive ability. Undead Butler's optional exile reads the death event's graveyard incarnation. |
 
 Captures bind exact incarnations (CR 603.7c). Phased-out sources use the
 parent's last-known facts. Step watermarks and retired receipts prevent
@@ -678,8 +678,9 @@ parent. A linked return under CR 610.3 requires the duration's expiry and the
 exact exiled incarnation to authorize the immediate move.
 
 Fixed amass (CR 701.47a) uses a conditional 0/0 token recipe, then a public
-choice of an Army creature the resolving player controls. Counter replacements
-apply to the chosen creature before the additive subtype effect. State-based
+choice of an Army creature the resolving player controls. The choice binds
+the same creature for the counter placement and the following subtype
+addition, even if a replacement prevents the counters. State-based
 actions wait until resolution completes. Amount bindings and references to
 the resulting Army require their own proof.
 
