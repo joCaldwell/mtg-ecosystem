@@ -507,9 +507,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     StepRole::Amount => RefKind::Number,
                 }
             }
-            // No resolving executor reads these yet. They are in the vocabulary so
-            // the binder and the checker agree on scope before the first verb
-            // that needs them is audited.
+            // Trigger predicates can read an attachment. Resolving verbs cannot.
             Ref::AttachedTo => return unaudited("attached-to reference"),
             Ref::EventObject { role } => {
                 if self.env.event.is_none() || self.env.context != Context::Triggered {
@@ -525,8 +523,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 RefKind::Object
             }
-            Ref::EnteringObject => return unaudited("entering-object reference"),
-            Ref::LinkedPool { .. } => return unaudited("linked pool reference"),
         };
         Ok(found)
     }
@@ -1117,17 +1113,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.player(player)?;
                 self.amount(amount)
             }
-            Verb::AddMana { player, mana } => {
+            Verb::AddMana {
+                player,
+                mana: ManaSpec::Color { amount, .. },
+            } => {
                 self.player(player)?;
-                match mana {
-                    ManaSpec::Color { amount, .. } => self.amount(amount),
-                    ManaSpec::AnyCombination { colors, amount } => {
-                        if colors.is_empty() {
-                            return kind("empty mana colors");
-                        }
-                        self.amount(amount)
-                    }
-                }
+                self.amount(amount)
             }
             Verb::Search { player, search } => {
                 self.player(player)?;

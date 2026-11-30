@@ -165,7 +165,6 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::PlusOneCountersV1
         | C::DestroyCreatureV1
         | C::GraveyardRecursionV1
-        | C::BasicLandSearchV1
         | C::CreatureAnthemV1
         | C::TargetPlayerDrawV1
         | C::AttachmentsV1 => Tiers::HOSTING,
@@ -175,7 +174,6 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::BasicLandwalkV1
         | C::EvasionKeywordsV1
         | C::FixedColorProtectionV1
-        | C::SourceCombatRestrictionsV1
         | C::CastHistoryV1
         | C::CastManaValueSweepV1
         | C::CastTriggerV1
@@ -228,13 +226,11 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::VehicleV1
         | C::ChosenObjectCostV1
         | C::PlayerOrPlaneswalkerTargetV1
-        | C::OpponentLifeDrainV1
         | C::KernelControlV1
         | C::ResolutionObjectChoiceV1
         | C::TargetCharacteristicsV1
         | C::OptionalTargetGroupV1
         | C::CountedTargetGroupV1
-        | C::TargetGroupRemovalV1
         | C::EntryGraveyardExileV1
         | C::ControlledLandEntryV1
         | C::CreatureOrPlaneswalkerTargetV1

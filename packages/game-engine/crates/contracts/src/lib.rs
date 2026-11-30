@@ -262,7 +262,6 @@ pub enum Capability {
     BasicLandwalkV1,
     EvasionKeywordsV1,
     FixedColorProtectionV1,
-    SourceCombatRestrictionsV1,
 
     CastHistoryV1,
     CastManaValueSweepV1,
@@ -396,15 +395,12 @@ pub enum Capability {
     NoncombatDamageV1,
     LifeGainV1,
     LifeLossV1,
-    OpponentLifeDrainV1,
     KernelControlV1,
     ResolutionObjectChoiceV1,
     TargetCharacteristicsV1,
     OptionalTargetGroupV1,
     /// CR 115.3, 601.2c: one occurrence announces exactly N distinct objects.
     CountedTargetGroupV1,
-    /// CR 115.3, 608.2b: a counted battlefield group removed simultaneously.
-    TargetGroupRemovalV1,
     TriggeredAbilityV1,
     SelfEntersBattlefieldV1,
     OtherCreatureEntersBattlefieldV1,
@@ -475,7 +471,6 @@ pub enum Capability {
     PrivateLibrarySelectionV1,
     /// CR 608.2c-d: choose cards of your hand or graveyard while resolving.
     ResolutionCardChoiceV1,
-    BasicLandSearchV1,
 
     CreatureAnthemV1,
     ContinuousStaticsV1,
@@ -1560,9 +1555,6 @@ pub struct SourceProvenance {
     pub source_index: u32,
     pub source_sha256: String,
     pub ast_sha256: String,
-    /// Verified printed evidence hash when it governed semantic resolution.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub printed_sha256: Option<String>,
     pub archive_manifest_sha256: String,
     pub parser_sha256: String,
     /// Exact compact archive subvalues, not executable text.
@@ -1582,7 +1574,6 @@ pub struct SourceLabels {
     pub mana: Vec<u32>,
     #[serde(default)]
     pub statics: Vec<u32>,
-    pub spell_modes: Vec<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -2086,15 +2077,6 @@ impl Definition {
     pub fn validate(&self) -> Result<(), String> {
         if !self.composed {
             return Err("definition requires complete composition".into());
-        }
-        if let Some(hash) = &self.provenance.printed_sha256
-            && (!bulk_catalog::is_sha256(hash)
-                || !archives::accepted_archives()?.iter().any(|archive| {
-                    archive.cut.is_schema5()
-                        && archive.manifest_sha256 == self.provenance.archive_manifest_sha256
-                }))
-        {
-            return Err("definition printed evidence provenance is invalid".into());
         }
         kir::executes(self)
     }
