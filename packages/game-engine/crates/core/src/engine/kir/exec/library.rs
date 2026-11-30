@@ -1,4 +1,4 @@
-//! Library verbs: search, shuffle, scry and surveil (CR 701.22-701.25).
+//! Library search, shuffle and hidden choice projection (CR 701.22–701.25).
 //!
 //! The acting player looks at hidden library cards through one resolution
 //! choice. Only that player sees them (`visible_to`): a searcher sees the
@@ -17,10 +17,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
 use crate::engine::battlefield_entry::EntryChoice;
-use mtg_contracts::kir::{
-    Destination, LibraryPartitionDestination, Node, PlayerExpr, SearchGroup, SearchSpec,
-    SelectionZone,
-};
+use mtg_contracts::kir::{Destination, Node, PlayerExpr, SearchGroup, SearchSpec, SelectionZone};
 mod search_group;
 
 /// The bounds of a search: the cards that may be found, in object order, and
@@ -192,9 +189,7 @@ impl RulesTxn {
         verb: Verb,
     ) -> Result<(), String> {
         let player = match &verb {
-            Verb::Search { player, .. }
-            | Verb::Shuffle { player }
-            | Verb::PartitionLibraryTop { player, .. } => player.clone(),
+            Verb::Search { player, .. } | Verb::Shuffle { player } => player.clone(),
             _ => return Err("not a library verb".into()),
         };
         let Some(actor) = self.library_actor(&frame, &player)? else {
@@ -229,25 +224,6 @@ impl RulesTxn {
                     choice: ResolutionChoice::Search {
                         player: actor,
                         found: vec![],
-                    },
-                };
-                Ok(())
-            }
-            Verb::PartitionLibraryTop { ref amount, .. } => {
-                let amount = self.kernel_amount(&frame, amount)?;
-                let looked = self.library_prefix(actor, &amount)?;
-                // CR 701.22b,d, 701.25c,d: a positive look at an empty
-                // library still completes the action.
-                if looked.is_empty() {
-                    return self.commit_library_partition(frame, actor, looked, vec![], vec![]);
-                }
-                self.rules_mut().frame = Frame::ResolutionChoice {
-                    frame,
-                    choice: ResolutionChoice::PartitionLibraryTop {
-                        player: actor,
-                        looked,
-                        selected: None,
-                        top: None,
                     },
                 };
                 Ok(())
@@ -1161,27 +1137,6 @@ impl RulesTxn {
             } if self.is_live(*player) => self
                 .card_entry_question(frame, *player, found, hosts, paid, revealed)?
                 .map(|question| self.entry_question_decision(*player, question)),
-            ResolutionChoice::PartitionLibraryTop {
-                player, looked, selected, top, ..
-            } if self.is_live(*player) => Some(match (selected, top) {
-                (None, _) => self.pick(
-                    *player,
-                    Reason::LibraryPartition { destination: self.library_partition_destination(frame)? },
-                    objects(looked),
-                    0,
-                    looked.len() as u32,
-                ),
-                (Some(selected), None) => {
-                    let rest = Self::rest(looked, selected);
-                    self.order(*player, Reason::OrderLibraryTop, objects(&rest), rest.len() as u32)
-                }
-                (Some(selected), Some(_)) => self.order(
-                    *player,
-                    Reason::OrderLibraryBottom,
-                    objects(selected),
-                    selected.len() as u32,
-                ),
-            }),
             _ => None,
         })
     }
@@ -1205,8 +1160,7 @@ impl RulesTxn {
         let player = match &choice {
             ResolutionChoice::Search { player, .. }
             | ResolutionChoice::SearchSplit { player, .. }
-            | ResolutionChoice::SearchEntry { player, .. }
-            | ResolutionChoice::PartitionLibraryTop { player, .. } => *player,
+            | ResolutionChoice::SearchEntry { player, .. } => *player,
             _ => return Err("not a library choice".into()),
         };
         if let ResolutionChoice::SearchEntry {
@@ -1292,109 +1246,8 @@ impl RulesTxn {
                 }
                 self.route_found_cards(frame, player, found.to_vec())
             }
-            ResolutionChoice::PartitionLibraryTop {
-                looked,
-                selected,
-                top,
-                ..
-            } => match (selected, top) {
-                (None, None) => self.advance_library_partition(frame, player, looked, chosen, None),
-                (Some(selected), None) => {
-                    self.advance_library_partition(frame, player, looked, selected, Some(chosen))
-                }
-                (Some(_), Some(top)) => {
-                    self.commit_library_partition(frame, player, looked, top, chosen)
-                }
-                (None, Some(_)) => Err("library order without a partition".into()),
-            },
             _ => Err("not a library choice".into()),
         }
-    }
-
-    fn library_partition_destination(
-        &self,
-        frame: &Resolving,
-    ) -> Result<LibraryPartitionDestination, String> {
-        match self.library_verb(frame)? {
-            Verb::PartitionLibraryTop { destination, .. } => Ok(destination),
-            _ => Err("missing library partition instruction".into()),
-        }
-    }
-
-    /// CR 701.22a, 701.25a: orders of one card or none need no decision.
-    fn advance_library_partition(
-        &mut self,
-        frame: Resolving,
-        player: PlayerId,
-        looked: Vec<ObjectId>,
-        selected: Vec<ObjectId>,
-        top: Option<Vec<ObjectId>>,
-    ) -> Result<(), String> {
-        let top = match top {
-            Some(top) => top,
-            None => {
-                let rest = Self::rest(&looked, &selected);
-                if rest.len() > 1 {
-                    self.rules_mut().frame = Frame::ResolutionChoice {
-                        frame,
-                        choice: ResolutionChoice::PartitionLibraryTop {
-                            player,
-                            looked,
-                            selected: Some(selected),
-                            top: None,
-                        },
-                    };
-                    return Ok(());
-                }
-                rest
-            }
-        };
-        if self.library_partition_destination(&frame)? == LibraryPartitionDestination::Bottom
-            && selected.len() > 1
-        {
-            self.rules_mut().frame = Frame::ResolutionChoice {
-                frame,
-                choice: ResolutionChoice::PartitionLibraryTop {
-                    player,
-                    looked,
-                    selected: Some(selected),
-                    top: Some(top),
-                },
-            };
-            return Ok(());
-        }
-        self.commit_library_partition(frame, player, looked, top, selected)
-    }
-
-    fn commit_library_partition(
-        &mut self,
-        frame: Resolving,
-        player: PlayerId,
-        looked: Vec<ObjectId>,
-        top: Vec<ObjectId>,
-        selected: Vec<ObjectId>,
-    ) -> Result<(), String> {
-        let destination = self.library_partition_destination(&frame)?;
-        self.commit_look(
-            frame,
-            ProposedEvent::PartitionLibraryTop {
-                player,
-                looked,
-                top,
-                selected,
-                destination,
-            },
-        )
-    }
-
-    fn commit_look(&mut self, frame: Resolving, event: ProposedEvent) -> Result<(), String> {
-        let actual = self.commit(event, self.library_cause(&frame)?)?;
-        self.finish_instruction(
-            frame,
-            InstructionOutcome::Effect {
-                actual: Some(actual),
-            },
-        )
     }
 
     /// CR 701.20a/e: a printed reveal before a pending choice publishes
@@ -1450,23 +1303,30 @@ impl RulesTxn {
         Ok(revealed)
     }
 
+    pub(in crate::engine) fn active_private_library_prefix(
+        &self,
+    ) -> Option<(PlayerId, &[ObjectId])> {
+        let Frame::Kernel { task } = &self.state.rules.frame else {
+            return None;
+        };
+        task.private_library_prefix()
+            .filter(|(chooser, _)| self.is_live(*chooser))
+    }
+
     /// A library card the viewer is choosing among right now.
     pub(in crate::engine) fn library_choice_visible(
         &self,
         viewer: PlayerId,
         object: ObjectId,
     ) -> bool {
-        if let Some((_, captured)) = self.active_captured_selection() {
-            return captured.chooser == viewer && captured.pool.contains(&object);
+        if let Some((chooser, pool)) = self.active_private_library_prefix() {
+            return chooser == viewer && pool.contains(&object);
         }
         let choice = match &self.state.rules.frame {
             Frame::ResolutionChoice { choice, .. } => choice,
             _ => return false,
         };
         match choice {
-            ResolutionChoice::PartitionLibraryTop { player, looked, .. } => {
-                *player == viewer && looked.contains(&object)
-            }
             // The searcher still sees the found cards whose entry it decides.
             ResolutionChoice::SearchSplit { player, found, .. } => {
                 *player == viewer && found.contains(&object)
@@ -1496,17 +1356,14 @@ impl RulesTxn {
         let player = match choice {
             ResolutionChoice::Search { player, .. }
             | ResolutionChoice::SearchSplit { player, .. }
-            | ResolutionChoice::PartitionLibraryTop { player, .. }
             | ResolutionChoice::SearchEntry { player, .. } => *player,
             _ => return Ok(false),
         };
         let expected = match &verb {
-            Verb::Search { player, .. } | Verb::PartitionLibraryTop { player, .. } => {
-                match self.kernel_players(frame, player)? {
-                    Players::One(player) => player,
-                    _ => return Ok(false),
-                }
-            }
+            Verb::Search { player, .. } => match self.kernel_players(frame, player)? {
+                Players::One(player) => player,
+                _ => return Ok(false),
+            },
             _ => return Ok(false),
         };
         if expected != player {
@@ -1556,34 +1413,6 @@ impl RulesTxn {
                         revealed,
                     )?
             }
-            (
-                ResolutionChoice::PartitionLibraryTop {
-                    looked,
-                    selected,
-                    top,
-                    ..
-                },
-                Verb::PartitionLibraryTop {
-                    amount,
-                    destination,
-                    ..
-                },
-            ) => {
-                self.valid_looked(frame, player, looked, amount)?
-                    && match (selected, top) {
-                        (None, None) => true,
-                        (Some(selected), None) => {
-                            Self::subset(looked, selected) && Self::rest(looked, selected).len() > 1
-                        }
-                        (Some(selected), Some(top)) => {
-                            *destination == LibraryPartitionDestination::Bottom
-                                && selected.len() > 1
-                                && Self::subset(looked, selected)
-                                && Self::same_cards(&Self::rest(looked, selected), top)
-                        }
-                        (None, Some(_)) => false,
-                    }
-            }
             _ => false,
         };
         if !staged {
@@ -1623,13 +1452,6 @@ impl RulesTxn {
                     && self
                         .card_entry_question(frame, player, found, hosts, paid, revealed)
                         .is_ok_and(|next| next.is_some())
-            }
-            (
-                ResolutionChoice::PartitionLibraryTop { looked, .. },
-                Verb::PartitionLibraryTop { amount, .. },
-            ) => {
-                let amount = self.kernel_amount(frame, amount)?;
-                self.library_prefix(player, &amount)? == *looked
             }
             _ => false,
         })

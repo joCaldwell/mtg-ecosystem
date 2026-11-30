@@ -1376,8 +1376,8 @@ impl RulesTxn {
             // or entry choice. Keep the reference scan independent of the index.
             let current: Vec<_> = if reference
                 || self
-                    .active_captured_selection()
-                    .is_some_and(|(_, capture)| capture.chooser == viewer)
+                    .active_private_library_prefix()
+                    .is_some_and(|(chooser, _)| chooser == viewer)
                 || matches!(
                     self.state.rules.frame,
                     Frame::ResolutionChoice { .. }

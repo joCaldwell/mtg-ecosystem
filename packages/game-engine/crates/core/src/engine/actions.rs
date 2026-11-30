@@ -66,16 +66,6 @@ pub enum ResolutionChoice {
         player: PlayerId,
         found: [ObjectId; 2],
     },
-    /// CR 701.22a, 701.25a: choose the departing cards, then order the
-    /// retained cards and, for the library bottom, the departing cards.
-    PartitionLibraryTop {
-        player: PlayerId,
-        looked: Vec<ObjectId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        selected: Option<Vec<ObjectId>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        top: Option<Vec<ObjectId>>,
-    },
     /// CR 303.4f, 614.1c, 614.12: the found cards of a search onto the
     /// battlefield wait while their controller chooses, in object order,
     /// each found Aura's host and then, entrant by entrant, whether to pay
@@ -385,7 +375,6 @@ impl RulesTxn {
             ResolutionChoice::Subjects {} => self.subject_choice_request(frame)?,
             ResolutionChoice::Search { .. }
             | ResolutionChoice::SearchSplit { .. }
-            | ResolutionChoice::PartitionLibraryTop { .. }
             | ResolutionChoice::SearchEntry { .. } => self.library_request(frame, choice)?,
         })
     }
@@ -581,7 +570,7 @@ impl RulesTxn {
         if (matches!(
             self.state.rules.frame,
             Frame::ResolutionChoice { .. } | Frame::SacrificeCost { .. }
-        ) || matches!(&self.state.rules.frame, Frame::Kernel { task } if task.captured_selection().is_some()))
+        ) || matches!(&self.state.rules.frame, Frame::Kernel { task } if task.private_library_prefix().is_some()))
             && self
                 .state
                 .rules
@@ -648,7 +637,6 @@ impl RulesTxn {
                 ResolutionChoice::Subjects {} => self.subject_choice_spec(frame).is_ok(),
                 ResolutionChoice::Search { .. }
                 | ResolutionChoice::SearchSplit { .. }
-                | ResolutionChoice::PartitionLibraryTop { .. }
                 | ResolutionChoice::SearchEntry { .. } => {
                     self.valid_library_choice(frame, choice)?
                 }

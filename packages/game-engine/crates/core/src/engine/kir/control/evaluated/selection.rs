@@ -64,7 +64,7 @@ impl RulesTxn {
         self.complete_evaluated(&task, None, [outcome])
     }
 
-    fn captured_chooser(
+    pub(super) fn captured_chooser(
         &self,
         task: &Task,
         player: &PlayerExpr,
@@ -76,7 +76,7 @@ impl RulesTxn {
         }
     }
 
-    fn read_captured_prefix(
+    pub(super) fn read_captured_prefix(
         &self,
         task: &Task,
         chooser: PlayerId,

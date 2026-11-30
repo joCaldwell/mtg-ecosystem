@@ -120,7 +120,7 @@ fn observation(g: &Game, seat: u8) -> Observation {
 fn private_to(g: &mut Game, chooser: u8, cards: usize) {
     let d = Driver::request(g, u64::MAX);
     assert_eq!(d.player, PlayerId(chooser));
-    for seat in 0..2 {
+    for seat in g.live_players().into_iter().map(|player| player.0) {
         let o = observation(g, seat);
         let library = o
             .view
@@ -596,16 +596,18 @@ fn runic_shot_scries_only_if_kicked() {
         let mut expected_partition_origin = None;
         if kicked {
             assert_eq!(next_choice(&mut g).reason, TO_BOTTOM);
-            let Frame::ResolutionChoice { frame, .. } = &g.state.rules.frame else {
+            let Frame::Kernel { .. } = &g.state.rules.frame else {
                 panic!("expected suspended partition");
+            };
+            let Frame::Resolve { frame } = &g.state.rules.frames[0] else {
+                panic!("expected saved invocation");
             };
             let mut snapshot: serde_json::Value =
                 serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-            assert!(snapshot["state"]["frame"]["frame"]["procedure"].is_u64());
-            let choice = snapshot["state"]["frame"]["choice"]
-                .as_object_mut()
-                .unwrap();
-            assert!(choice.insert("source_block".into(), 255.into()).is_none());
+            let stage = &mut snapshot["state"]["frame"]["task"]["stage"];
+            assert_eq!(stage["progress"], "partition_captured");
+            let captured = stage["captured"].as_object_mut().unwrap();
+            assert!(captured.insert("source_block".into(), 255.into()).is_none());
             let error = serde_json::from_value::<Snapshot>(snapshot).err().unwrap();
             assert!(error.to_string().contains("unknown field `source_block`"));
             let spell = g
@@ -825,6 +827,7 @@ fn preordain_orders_top_and_bottom_cards() {
     let d = answer(&mut g, 0, TO_BOTTOM, &[]);
     assert_eq!(d.candidates.len(), 2);
     private_to(&mut g, 0, 2);
+    assert_recoverable((&g).into());
     answer(&mut g, 0, Reason::OrderLibraryTop, &[bolt, bears]);
     settle(&mut g);
     assert_eq!(
@@ -836,6 +839,9 @@ fn preordain_orders_top_and_bottom_cards() {
     // Both to the bottom, Bears above Bolt: the Swamp is drawn.
     let mut g = setup();
     answer(&mut g, 0, TO_BOTTOM, &[bolt, bears]);
+    assert_eq!(next_choice(&mut g).reason, Reason::OrderLibraryBottom);
+    private_to(&mut g, 0, 2);
+    assert_recoverable((&g).into());
     answer(&mut g, 0, Reason::OrderLibraryBottom, &[bears, bolt]);
     settle(&mut g);
     assert_eq!(
@@ -1484,16 +1490,14 @@ fn library_state_rejects_forged_choices_and_lost_randomness() {
     let ResolutionChoice::Search { .. } = choice else {
         panic!("{choice:?}")
     };
-    let surveil = ResolutionChoice::PartitionLibraryTop {
+    let split = ResolutionChoice::SearchSplit {
         player: PlayerId(1),
-        looked: vec![Driver::object(&g, 3)],
-        selected: None,
-        top: None,
+        found: [Driver::object(&g, 3), Driver::object(&g, 4)],
     };
     // Queued concession, then after the departure itself.
-    forged_choice_rejected(&mut g, &surveil, "queued forged choice variant");
+    forged_choice_rejected(&mut g, &split, "queued forged choice variant");
     through_departure(&mut g, 1);
-    forged_choice_rejected(&mut g, &surveil, "departed forged choice variant");
+    forged_choice_rejected(&mut g, &split, "departed forged choice variant");
 
     // A saved search answer keeps its whole offered table.
     let prepared = board(&[RAMPANT_GROWTH])
@@ -1544,13 +1548,10 @@ fn library_state_rejects_forged_choices_and_lost_randomness() {
 /// Advance one rules step at a time until `seat` has left; its library
 /// choice is still the suspended frame.
 fn through_departure(g: &mut Game, seat: u8) {
+    let suspended = std::mem::discriminant(&g.state.rules.frame);
     for _ in 0..64 {
         if !g.is_live(PlayerId(seat)) {
-            assert!(
-                matches!(g.state.rules.frame, Frame::ResolutionChoice { .. }),
-                "{:?}",
-                g.state.rules.frame
-            );
+            assert_eq!(std::mem::discriminant(&g.state.rules.frame), suspended);
             return;
         }
         let _ = g.advance(Budget::new(1));
@@ -1595,33 +1596,33 @@ fn departed_scry_rejects_impossible_looked_cards() {
     Driver::pay(&mut g, &[2]);
     let d = next_choice(&mut g);
     assert_eq!((d.player, &d.reason), (PlayerId(1), &TO_BOTTOM));
-    let Frame::ResolutionChoice { choice, .. } = g.state.rules.frame.clone() else {
-        panic!()
-    };
-    let ResolutionChoice::PartitionLibraryTop { looked, .. } = choice else {
-        panic!("{choice:?}")
-    };
     let [own, other_own, theirs] = [3, 4, 5].map(|id| Driver::object(&g, id));
-    assert_eq!(looked, vec![own]);
-    let forged = |looked: Vec<ObjectId>| ResolutionChoice::PartitionLibraryTop {
-        player: PlayerId(1),
-        looked,
-        selected: None,
-        top: None,
-    };
     let cases = [
-        (forged(vec![own, own]), "duplicate looked card"),
-        (forged(vec![theirs]), "opponent-owned looked card"),
-        (forged(vec![own, other_own]), "more than the printed amount"),
+        (vec![own, own], "duplicate looked card"),
+        (vec![theirs], "opponent-owned looked card"),
+        (vec![own, other_own], "more than the printed amount"),
     ];
     g.concede(PlayerId(1)).unwrap();
-    for (choice, what) in &cases {
-        forged_choice_rejected(&mut g, choice, what);
+    for (pool, what) in &cases {
+        forged_partition_pool_rejected(&mut g, pool, what);
     }
     through_departure(&mut g, 1);
-    for (choice, what) in &cases {
-        forged_choice_rejected(&mut g, choice, what);
+    for (pool, what) in &cases {
+        forged_partition_pool_rejected(&mut g, pool, what);
     }
+}
+
+fn forged_partition_pool_rejected(g: &mut Game, pool: &[ObjectId], what: &str) {
+    g.validate_state().unwrap();
+    let original = g.state.rules.frame.clone();
+    let mut forged = serde_json::to_value(&original).unwrap();
+    let captured = &mut forged["task"]["stage"]["captured"];
+    assert_eq!(captured["phase"]["phase"], "pick");
+    captured["pool"] = serde_json::json!(pool);
+    g.state.rules.frame = serde_json::from_value(forged).unwrap();
+    assert!(g.validate_state().is_err(), "{what}");
+    g.state.rules.frame = original;
+    g.validate_state().unwrap();
 }
 
 /// CR 400.7, 701.22a: a departed scrier's scry 2 cannot have looked at two
@@ -1650,29 +1651,48 @@ fn departed_scry_two_rejects_two_incarnations_of_one_card() {
     Driver::pay(&mut g, &[2]);
     let d = next_choice(&mut g);
     assert_eq!((d.player, &d.reason), (PlayerId(1), &TO_BOTTOM));
-    let Frame::ResolutionChoice { choice, .. } = g.state.rules.frame.clone() else {
-        panic!()
-    };
-    let ResolutionChoice::PartitionLibraryTop { looked, .. } = choice else {
-        panic!("{choice:?}")
-    };
     let swamp = Driver::object(&g, 3);
-    assert_eq!(looked, vec![swamp, Driver::object(&g, 4)]);
     let later = ObjectId {
         face: Default::default(),
         card: swamp.card,
         incarnation: swamp.incarnation + 1,
     };
-    let forged = ResolutionChoice::PartitionLibraryTop {
-        player: PlayerId(1),
-        looked: vec![swamp, later],
-        selected: None,
-        top: None,
-    };
+    let pool = [swamp, later];
+    let island = Driver::object(&g, 4);
+    forged_partition_pool_rejected(&mut g, &[island, swamp], "reordered prefix");
+
+    // CR 800.4a: accepting a bottom order does not settle it before a
+    // queued departure. Neither remaining seat sees the private choices.
+    let mut ordering = g.fork();
+    answer(&mut ordering, 1, TO_BOTTOM, &[swamp, island]);
+    assert_eq!(
+        next_choice(&mut ordering).reason,
+        Reason::OrderLibraryBottom
+    );
+    private_to(&mut ordering, 1, 2);
+    answer(
+        &mut ordering,
+        1,
+        Reason::OrderLibraryBottom,
+        &[island, swamp],
+    );
+    ordering.concede(PlayerId(1)).unwrap();
+    assert_recoverable((&ordering).into());
+    through_departure(&mut ordering, 1);
+    assert_recoverable((&ordering).into());
+    settle(&mut ordering);
+    assert!(ordering.trace().occurrences().all(|record| !matches!(
+        record.proposed,
+        ProposedEvent::PartitionLibraryTop {
+            player: PlayerId(1),
+            ..
+        }
+    )));
+
     g.concede(PlayerId(1)).unwrap();
-    forged_choice_rejected(&mut g, &forged, "queued: two incarnations of one card");
+    forged_partition_pool_rejected(&mut g, &pool, "queued: two incarnations of one card");
     through_departure(&mut g, 1);
-    forged_choice_rejected(&mut g, &forged, "departed: two incarnations of one card");
+    forged_partition_pool_rejected(&mut g, &pool, "departed: two incarnations of one card");
 }
 
 /// The Sphere board with two Forests on top of the library.
