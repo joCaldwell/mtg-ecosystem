@@ -169,18 +169,34 @@ pub(super) fn counted_mana(
 
 /// CR 106.1a: printed mana symbols as mana types; any other symbol rejects.
 fn mana_symbols(symbols: &[String]) -> Result<Vec<Color>, Failure> {
-    symbols
-        .iter()
-        .map(|symbol| match symbol.as_str() {
-            "W" => Ok(Color::W),
-            "U" => Ok(Color::U),
-            "B" => Ok(Color::B),
-            "R" => Ok(Color::R),
-            "G" => Ok(Color::G),
-            "C" => Ok(Color::C),
-            _ => Err(unsupported("mana", "mana symbol")),
-        })
-        .collect()
+    symbols.iter().map(|symbol| mana_symbol(symbol)).collect()
+}
+
+fn mana_symbol(symbol: &str) -> Result<Color, Failure> {
+    match symbol {
+        "W" => Ok(Color::W),
+        "U" => Ok(Color::U),
+        "B" => Ok(Color::B),
+        "R" => Ok(Color::R),
+        "G" => Ok(Color::G),
+        "C" => Ok(Color::C),
+        _ => Err(unsupported("mana", "mana symbol")),
+    }
+}
+
+/// CR 122.1, 608.2h: a single symbol per counter of a named kind on
+/// the source. The same operand can be used at resolution or by a mana ability.
+pub(super) fn source_counter_mana(
+    scaled: &ast::ManaProductionScaledSymbol,
+) -> Result<(Color, kir::CounterKind), Failure> {
+    let kir::Amount::CountersOn {
+        object: kir::Ref::Source,
+        counter: Some(counter),
+    } = source_counter_amount(&scaled.amount)?
+    else {
+        return Err(unsupported("mana", "source counter mana amount"));
+    };
+    Ok((mana_symbol(&scaled.symbol)?, counter))
 }
 
 /// CR 106.1a, 106.7: the complete production of the ability's one AddMana
@@ -194,6 +210,10 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
         M::Fixed(fixed) if !fixed.symbols.is_empty() => ManaProduction::Fixed {
             symbols: mana_symbols(&fixed.symbols)?,
         },
+        M::ScaledSymbol(scaled) => {
+            let (color, counter) = source_counter_mana(scaled)?;
+            ManaProduction::SourceCounters { color, counter }
+        }
         M::AnyColor(any) if one(&any.amount) => ManaProduction::AnyColor,
         M::ChosenColor(chosen)
             if one(&chosen.amount)

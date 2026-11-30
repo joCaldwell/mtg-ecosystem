@@ -29,11 +29,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "79c116b9eb3b974de5a5fb5ccd255c5bd558825146a8ecfe7e98335fa440c391",
+    "4d6f7df6cf407ed8a29789967926fcfbacea5050f0c6a227b92c7ffcf7446e19",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "9e6612df2eb44b0012614d5fce8db5649d057f59253b50064f45eb96fa7089c1",
+    "23abed4736160d10b7892cf83d42051f01bd3dfbcb124976028a04d81306984d",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1450,6 +1450,56 @@ fn kernel_choice_shapes() -> impl Iterator<Item = String> {
     })
 }
 
+/// CR 702.33c: a snapshot may retain the repeatable choice or a locked
+/// payment with the same declaration selected more than once.
+fn repeatable_cost_shapes() -> [Game; 2] {
+    let mut catalog = FixtureCatalog::Base.get().clone();
+    let bears = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Grizzly Bears")
+        .unwrap();
+    bears.source_labels = None;
+    bears
+        .spell
+        .as_mut()
+        .unwrap()
+        .optional_additional_costs
+        .push(mtg_contracts::OptionalAdditionalManaCost {
+            identity: mtg_contracts::KICKER_COST.into(),
+            source_block: 0,
+            mana: ManaCost {
+                generic: 1.into(),
+                colored: vec![],
+            },
+            repeatable: true,
+            permanent_completion: None,
+        });
+    bears.capabilities = bears.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-repeatable-cost")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let decision = Driver::request(&mut game, u64::MAX);
+    assert_eq!(decision.reason, Reason::AdditionalCosts);
+    let choice = game.fork();
+    game.respond(
+        decision.player,
+        decision.id,
+        Answer::Pick {
+            picks: vec![vec![0, 0]],
+        },
+    )
+    .unwrap();
+    Driver::request(&mut game, u64::MAX);
+    [choice, game]
+}
+
 /// CR 603.7c, 702.109a: the paid alternative cost registers a delayed
 /// body against the exact battlefield incarnation produced by resolution.
 fn registered_permanent_completion() -> Game {
@@ -1467,6 +1517,7 @@ fn registered_permanent_completion() -> Game {
             generic: 0.into(),
             colored: vec![Color::G],
         },
+        repeatable: false,
         permanent_completion: Some(mtg_contracts::PermanentCompletion {
             grant_haste: true,
             delayed: mtg_contracts::kir::Node::delayed_permanent_move(
@@ -1722,6 +1773,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(chosen_cost_shapes())
         .chain(activation_condition_shapes())
         .chain(suspended_mana_replacements())
+        .chain(repeatable_cost_shapes())
         .map(|g| g.snapshot().unwrap())
         .chain(library_entry_shapes())
         .chain(kernel_choice_shapes())

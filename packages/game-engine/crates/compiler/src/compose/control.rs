@@ -784,7 +784,7 @@ impl Site<'_> {
                     && is_one(&clause.comparison.value) =>
             {
                 Ok(Cond::CostPaid {
-                    identity: super::keywords::KICKER.into(),
+                    identity: mtg_contracts::KICKER_COST.into(),
                 })
             }
             C::YouDo(_) | C::YouDont(_) => reject("you_do"),

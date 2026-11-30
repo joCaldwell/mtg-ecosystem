@@ -238,14 +238,18 @@ impl RulesTxn {
         if lock.increases.is_negative() {
             return Err("negative locked increase".into());
         }
+        optional_costs::validate_cost_selections(
+            program
+                .optional_additional_costs
+                .iter()
+                .chain(&definition.alternative_cost),
+            selected,
+        )?;
         let mut additional = vec![];
         // CR 118.9, 702.74a: an announced alternative cost replaces the
         // mana cost of a hand or command-zone cast.
         let mut alternative = None;
-        for (index, identity) in selected.iter().enumerate() {
-            if selected[..index].contains(identity) {
-                return Err("duplicate additional cost".into());
-            }
+        for identity in selected {
             if let Some(cost) = definition
                 .alternative_cost
                 .as_ref()

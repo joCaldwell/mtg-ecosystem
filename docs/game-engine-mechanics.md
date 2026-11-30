@@ -302,7 +302,9 @@ lands could produce. A printed one-type bundle may multiply by an audited
 battlefield or public graveyard count read after the activation costs
 (CR 605.3b, 608.2h); the planner applies earlier simulated taps and the
 source's own tap before reading the permitted view, and a zero count adds no
-mana. When quoting a spell with convoke or improvise, a reserved permanent
+mana. A tap-only ability may also add one mana of its printed type per named
+counter on its source. A phase trigger that reads the same counter count uses
+the stack (CR 605.1b, 608.2h). When quoting a spell with convoke or improvise, a reserved permanent
 contributes only if it matches both before and after its reserved tap, since
 mana production precedes those costs (CR 601.2g–h). A bundle is chosen in full
 as the ability resolves. A devotion choice offers all five colors, then reads
@@ -442,8 +444,14 @@ Cost keywords with dedicated announcement or payment cells are `Executes`-only.
   same, then searches for one card of its type (basic land, or an allowlisted
   land or creature subtype), reveals it, puts it into hand and shuffles (CR
   702.29e–f).
-- **Kicker** (instant/sorcery) is an optional additional mana cost; "if this
-  spell was kicked" is `Cond::CostPaid` (CR 702.33a, d).
+- **Kicker and multikicker** announce one linked, fixed mana cost once or
+  repeatedly before targets (CR 601.2b, 702.33a, c–e). The cost stacks with
+  the spell's other costs before increases and reductions, and leaves the
+  spell's mana value unchanged. "If this spell was kicked" is
+  `Cond::CostPaid`. A linked entry replacement reads the resolving spell's
+  exact payments for conditional or per-payment counters (CR 400.7d,
+  614.12). A new entry from another zone carries no such payments.
+  Develop quotes the total before planning a repeatable payment.
 - **Buyback** (instant/sorcery) is an optional fixed additional mana cost; on
   successful resolution the paid spell goes to its owner’s hand. A copy ceases
   to exist and flashback still exiles the original on departure (CR 702.27a,

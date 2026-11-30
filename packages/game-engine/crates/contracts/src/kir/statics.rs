@@ -78,6 +78,14 @@ pub enum StaticEffect {
     EntersWithAnnouncedXCounters {
         kind: CounterKind,
     },
+    /// CR 400.7d, 614.12: read one declared cost on the spell this
+    /// permanent resolves from. Other entries have no payment to read.
+    EntersWithCostCounters {
+        kind: CounterKind,
+        count: Quantity,
+        identity: String,
+        per_payment: bool,
+    },
     Continuous {
         affects: Scope,
         changes: Vec<Change>,
@@ -450,9 +458,9 @@ impl StaticEffect {
             Self::RevealOrEnterTapped { .. } => Capability::EntryRevealV1,
             Self::EntersTapped => Capability::EntersTappedV1,
             Self::ChooseOnEntry { .. } => Capability::EntryChoiceV1,
-            Self::EntersWithCounters { .. } | Self::EntersWithAnnouncedXCounters { .. } => {
-                Capability::EntryCountersV1
-            }
+            Self::EntersWithCounters { .. }
+            | Self::EntersWithAnnouncedXCounters { .. }
+            | Self::EntersWithCostCounters { .. } => Capability::EntryCountersV1,
             Self::Rule {
                 rule:
                     StaticRule::CantBeCountered {
@@ -1160,6 +1168,27 @@ impl crate::StaticAbility {
                     Ok(())
                 } else {
                     invalid("entry-counters:announced-x")
+                }
+            }
+            StaticEffect::EntersWithCostCounters {
+                kind,
+                count,
+                identity,
+                ..
+            } => {
+                if on_battlefield
+                    && kind.admitted()
+                    && *count > Quantity::zero()
+                    && definition.spell.as_ref().is_some_and(|spell| {
+                        spell
+                            .optional_additional_costs
+                            .iter()
+                            .any(|cost| cost.identity == *identity)
+                    })
+                {
+                    Ok(())
+                } else {
+                    invalid("entry-counters:unlinked-cost")
                 }
             }
             StaticEffect::EntersWithCounters { kind, count, per } => {

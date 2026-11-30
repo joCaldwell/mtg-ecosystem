@@ -87,6 +87,7 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
                 .enumerate()
                 .all(|(n, c)| {
                     !c.identity.is_empty()
+                        && !matches!(c.identity.as_str(), crate::EVOKE_COST | crate::DASH_COST)
                         && c.permanent_completion.is_none()
                         && mana_ok(&c.mana)
                         && (c.mana.generic > Quantity::zero() || !c.mana.colored.is_empty())
@@ -1233,6 +1234,7 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
     match production {
         ManaProduction::Fixed { symbols } => !symbols.is_empty(),
         ManaProduction::Counted { .. } => true,
+        ManaProduction::SourceCounters { counter, .. } => counter.admitted(),
         ManaProduction::Bundles { options } => {
             (2..=128).contains(&options.len())
                 && options.iter().enumerate().all(|(i, bundle)| {
@@ -1694,9 +1696,10 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 p.targets.is_empty()
             })
             && p.instructions.is_empty()
-            // CR 601.2b: a permanent spell may require one sacrifice.
-            && p.additional_sacrifice.as_ref().is_none_or(sacrifice_filter)
-            && p.optional_additional_costs.is_empty()
+            && spell_costs(p, Context::Spell)
+            && p.optional_additional_costs
+                .iter()
+                .all(|cost| cost.identity != crate::BUYBACK_COST)
     };
     let shell = match c.kind {
         // CR 302, 208: a creature card has printed power and toughness.
@@ -1892,6 +1895,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         None if evoke_triggers.is_empty() => {}
         Some(cost)
             if cost.identity == crate::EVOKE_COST
+                && !cost.repeatable
                 && cost.permanent_completion.is_none()
                 && matches!(
                     c.kind,
@@ -1907,6 +1911,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         // card whose own cost announces no X or hybrid choice.
         Some(cost)
             if cost.identity == crate::DASH_COST
+                && !cost.repeatable
                 && evoke_triggers.is_empty()
                 && c.kind == CardKind::Creature
                 && !d.x_mana_cost

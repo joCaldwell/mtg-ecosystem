@@ -1227,6 +1227,12 @@ impl Strategy<'_> {
                                         .objects
                                         .len()
                                         .saturating_mul(factor.to_u32().unwrap_or(1) as usize),
+                                    mtg_contracts::ManaProduction::SourceCounters {
+                                        counter,
+                                        ..
+                                    } => {
+                                        o.counter_count(counter).to_u32().map_or(0, |n| n as usize)
+                                    }
                                     mtg_contracts::ManaProduction::Bundles { options } => {
                                         options.iter().map(Vec::len).max().unwrap_or_default()
                                     }
@@ -1551,8 +1557,8 @@ impl Strategy<'_> {
             && d.spell
                 .as_ref()
                 .is_none_or(|p| p.additional_sacrifice.is_none());
-        let mut alternative = None;
-        let (choices, plan) = match self.casting_mana_plan(
+        let mut selected_cost = None;
+        let (choices, mut plan) = match self.casting_mana_plan(
             v,
             d,
             Some(&o.handle),
@@ -1578,14 +1584,39 @@ impl Strategy<'_> {
                     .flatten()
                     .filter(|(identity, _)| *identity == printed.identity)?;
                 let plan = self.casting_mana_plan(v, d, Some(&o.handle), alt.clone(), None)?;
-                alternative = Some(identity);
+                selected_cost = Some(identity);
                 cost = alt;
                 plan
             }
         };
+        // CR 702.33c: Develop buys one repeatable payment when the locked
+        // total can be funded. A quote prices it before any reductions.
+        if selected_cost.is_none()
+            && unchanged_cost
+            && let Some((game, card, face)) = quote
+            && let Some(additional) = d.spell.as_ref().and_then(|program| {
+                program
+                    .optional_additional_costs
+                    .iter()
+                    .find(|cost| cost.repeatable)
+            })
+            && let Ok(with_additional) = game.quote_optional_cast_cost(
+                v.viewer,
+                card,
+                face,
+                x.as_ref(),
+                std::slice::from_ref(&additional.identity),
+            )
+            && let Some((_, funded)) =
+                self.casting_mana_plan(v, d, Some(card), with_additional.clone(), None)
+        {
+            cost = with_additional;
+            plan = funded;
+            selected_cost = Some(additional.identity.clone());
+        }
         self.memory.payment.announced_cost = unchanged_cost.then_some(cost);
         self.memory.hybrid_choices = choices;
-        self.memory.alternative_cost = alternative;
+        self.memory.selected_cast_cost = selected_cost;
         self.memory.planned_x = x;
         self.memory.mana_plan = plan;
         self.memory.payment.action = Some(PaymentAction::Cast(d.oracle_id.clone(), o.zone, face));
@@ -2087,7 +2118,7 @@ impl Strategy<'_> {
         self.memory.mana_color = None;
         self.memory.mana_bundle = None;
         self.memory.hybrid_choices.clear();
-        self.memory.alternative_cost = None;
+        self.memory.selected_cast_cost = None;
         self.memory.planned_x = None;
         // Crew only from engine-offered actions. Wait until the attacking
         // turn's beginning of combat to avoid tapping creatures prematurely.

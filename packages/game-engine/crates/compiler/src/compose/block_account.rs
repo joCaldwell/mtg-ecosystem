@@ -900,6 +900,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::DistinctCount(_)
             | A::Fixed(_)
             | A::Half(_)
+            | A::KickerCount(_)
             | A::LifeTotal(_)
             | A::ManaSymbols(_)
             | A::Minus(_)
@@ -1087,7 +1088,7 @@ fn keyword_cost(keyword: &str) -> KeywordCost {
         | "transmute" | "typecycling" | "unearth" => KeywordCost::Ability,
         // CR 601.2b, 601.2f-h: the player casting the card pays an
         // alternative or additional cost a keyword prints.
-        "buyback" | "dash" | "escape" | "evoke" | "flashback" | "kicker" => {
+        "buyback" | "dash" | "escape" | "evoke" | "flashback" | "kicker" | "multikicker" => {
             KeywordCost::Payer(You::Role(ControllerRole::ProspectiveCaster))
         }
         // CR 116.2c, 702.37c: turning a face-down permanent up is the
@@ -3311,6 +3312,9 @@ fn printed_symbols(fields: &SpanFields<'_>, text: &str, spans: &BlockResolutionS
                         for symbol in *symbols {
                             *read.entry(format!("{{{symbol}}}")).or_default() += 1;
                         }
+                    }
+                    PrintedSymbol::OneMana(symbol) => {
+                        *read.entry(format!("{{{symbol}}}")).or_default() += 1;
                     }
                     PrintedSymbol::Tap => *read.entry("{T}".to_owned()).or_default() += 1,
                     PrintedSymbol::Energy(ast::Amount::Fixed(n)) => {
