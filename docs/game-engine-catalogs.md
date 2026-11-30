@@ -373,7 +373,7 @@ instruction (CR 701.20, 608.2d).
 accepting a player set does not license a simultaneous or divided write.
 `Single` and `EachSequential` act on one member or members in turn;
 `EachSimultaneous`, or `CollectThenSimultaneous` after APNAP choice collection
-(CR 101.4), make one event for every member; `DividedAtAnnouncement` rejects.
+(CR 101.4), make one event for every member.
 
 **Projections.** A step binds only a declared projection of a dominating
 performed step; each `(verb, StepRole)` has exactly one: the actual result after

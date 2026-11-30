@@ -43,7 +43,6 @@ pub enum EventObjectRole {
     DealtDamage,
     Damaged,
     CastSpell,
-    TappedForMana,
     Attacked,
     /// CR 509.3d: the blocking creature of a declared blocking pair.
     Blocker,
@@ -113,11 +112,6 @@ pub enum Ref {
     EventPlayer {
         role: EventPlayerRole,
     },
-    /// CR 614.12: the permanent a replacement effect is modifying as it
-    /// enters. Never the source: a copy effect's source enters as something
-    /// else, and the entering object is what the effect reads.
-    #[serde(deserialize_with = "no_operands")]
-    EnteringObject,
     StepResult {
         step: u32,
         role: StepRole,
@@ -129,10 +123,6 @@ pub enum Ref {
     },
     /// A variable bound by an enclosing [`Node::ForEach`] or [`Node::Choose`].
     BoundVar {
-        id: u32,
-    },
-    /// CR 607: the cards a linked ability of the same source put aside.
-    LinkedPool {
         id: u32,
     },
     /// CR 107.3, 601.2b: the value announced for X.

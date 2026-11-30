@@ -382,9 +382,6 @@ export type Ref =
       role: EventPlayerRole;
     }
   | {
-      ref: "entering_object";
-    }
-  | {
       ref: "step_result";
       role: StepRole;
       step: number;
@@ -396,10 +393,6 @@ export type Ref =
   | {
       id: number;
       ref: "bound_var";
-    }
-  | {
-      id: number;
-      ref: "linked_pool";
     }
   | {
       ref: "announced_x";
@@ -440,7 +433,6 @@ export type EventObjectRole =
       | "dealt_damage"
       | "damaged"
       | "cast_spell"
-      | "tapped_for_mana"
       | "attacked"
       | "blocked"
       | "sacrificed"
@@ -1142,17 +1134,11 @@ export type PredefinedToken = "treasure" | "gold" | "food" | "clue";
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "ManaSpec".
  */
-export type ManaSpec =
-  | {
-      amount: Amount;
-      color: Color;
-      mana: "color";
-    }
-  | {
-      amount: Amount;
-      colors: Color[];
-      mana: "any_combination";
-    };
+export type ManaSpec = {
+  amount: Amount;
+  color: Color;
+  mana: "color";
+};
 /**
  * The zone of its chooser that a [`SearchSpec`] selects from (CR 400.1).
  *
@@ -1874,7 +1860,6 @@ export type Capability =
       | "basic_landwalk_v1"
       | "evasion_keywords_v1"
       | "fixed_color_protection_v1"
-      | "source_combat_restrictions_v1"
       | "cast_history_v1"
       | "cast_mana_value_sweep_v1"
       | "cast_trigger_v1"
@@ -1960,7 +1945,6 @@ export type Capability =
       | "noncombat_damage_v1"
       | "life_gain_v1"
       | "life_loss_v1"
-      | "opponent_life_drain_v1"
       | "kernel_control_v1"
       | "resolution_object_choice_v1"
       | "target_characteristics_v1"
@@ -2007,7 +1991,6 @@ export type Capability =
       | "owner_library_bottom_move_v1"
       | "owner_library_shuffle_move_v1"
       | "private_library_selection_v1"
-      | "basic_land_search_v1"
       | "creature_anthem_v1"
       | "continuous_statics_v1"
       | "rule_statics_v1"
@@ -2039,7 +2022,6 @@ export type Capability =
   | "split_v1"
   | "transform_source_v1"
   | "counted_target_group_v1"
-  | "target_group_removal_v1"
   | "event_trigger_v1"
   | "trigger_turn_history_v1"
   | "flanking_v1"
@@ -2998,10 +2980,6 @@ export interface SourceProvenance {
   archive_manifest_sha256: string;
   ast_sha256: string;
   parser_sha256: string;
-  /**
-   * Verified printed evidence hash when it governed semantic resolution.
-   */
-  printed_sha256?: string | null;
   printing_id: string;
   source_index: number;
   /**
@@ -3022,7 +3000,6 @@ export interface SourceLabels {
   activated: number[];
   blocks: string[];
   mana: number[];
-  spell_modes: string[];
   statics: number[];
   text: string;
   triggered: number[];

@@ -622,9 +622,6 @@ export type Ref =
       role: EventPlayerRole;
     }
   | {
-      ref: "entering_object";
-    }
-  | {
       ref: "step_result";
       role: StepRole;
       step: number;
@@ -636,10 +633,6 @@ export type Ref =
   | {
       id: number;
       ref: "bound_var";
-    }
-  | {
-      id: number;
-      ref: "linked_pool";
     }
   | {
       ref: "announced_x";
@@ -680,7 +673,6 @@ export type EventObjectRole =
       | "dealt_damage"
       | "damaged"
       | "cast_spell"
-      | "tapped_for_mana"
       | "attacked"
       | "blocked"
       | "sacrificed"
@@ -1964,17 +1956,11 @@ export type PredefinedToken = "treasure" | "gold" | "food" | "clue";
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "ManaSpec".
  */
-export type ManaSpec =
-  | {
-      amount: Amount;
-      color: Color;
-      mana: "color";
-    }
-  | {
-      amount: Amount;
-      colors: Color[];
-      mana: "any_combination";
-    };
+export type ManaSpec = {
+  amount: Amount;
+  color: Color;
+  mana: "color";
+};
 /**
  * The zone of its chooser that a [`SearchSpec`] selects from (CR 400.1).
  *
