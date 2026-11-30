@@ -387,6 +387,7 @@ impl RulesTxn {
             | Atom::Is { .. }
             | Atom::ControllerTookSourceCombatDamage {}
             | Atom::CommanderOf { .. }
+            | Atom::SharesCreatureTypeWithCommander { .. }
             | Atom::Counters { counter: None, .. } => false,
         }
     }

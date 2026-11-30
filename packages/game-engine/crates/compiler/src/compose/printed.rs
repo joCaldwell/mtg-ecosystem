@@ -220,7 +220,7 @@ fn conditional_mana_rider(step: &ast::Effect) -> bool {
     let ast::Effect::AddMana(mana) = step else {
         return false;
     };
-    crate::rules::lower_spend_rule(mana.restriction.as_deref(), mana.riders.as_deref())
+    crate::rules::lower_spend_rule(mana.restriction.as_deref(), mana.riders.as_deref(), None)
         .is_ok_and(|rule| rule.is_some_and(|rule| rule.permits_resolution_payment()))
 }
 

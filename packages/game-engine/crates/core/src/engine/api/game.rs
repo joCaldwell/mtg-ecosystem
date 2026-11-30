@@ -182,6 +182,7 @@ impl RulesTxn {
                 next_effect_id: 0,
                 next_damage_transaction_id: 0,
                 pending_triggers: vec![],
+                mana_origin_facts: Vec::new(),
                 resolution_triggers: Shared::default(),
                 resolution_trigger_clock: Default::default(),
                 next_trigger_id: 0,

@@ -609,7 +609,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // CR 201.5: identity with a reference is an event pattern's
                 // comparison; a resolving set never names one object this way.
                 Atom::Is { .. } => return unaudited("identity atom outside an event pattern"),
-                Atom::CommanderOf { .. } => {
+                Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWithCommander { .. } => {
                     return unaudited("commander designation outside a trigger predicate");
                 }
                 Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
@@ -2022,7 +2022,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         .iter()
                         .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, read_x))?;
                 }
-                Atom::Blocking | Atom::CommanderOf { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
+                Atom::Blocking | Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWithCommander { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
                 | Atom::ControllerTookSourceCombatDamage {}
                 | Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
                     return unaudited("set filter atom");

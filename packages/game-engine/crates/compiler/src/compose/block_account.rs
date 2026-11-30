@@ -445,6 +445,20 @@ fn event_player_ref(role: &str) -> ResolvedRef {
     ResolvedRef::EventPlayer(Box::new(ResolvedRefEventPlayer { role: role.into() }))
 }
 
+/// The printed number of the objects an instruction names: `Some(true)` for
+/// one ("a land", "up to one"), `Some(false)` for a group ("all creatures",
+/// "up to two"), `None` where the text does not fix it.
+fn printed_number(object: &ast::ObjectRef) -> Option<bool> {
+    match object {
+        ast::ObjectRef::All(_) => Some(false),
+        ast::ObjectRef::Filter(chosen) => match chosen.count.as_ref() {
+            ast::Amount::Fixed(fixed) => Some(fixed.value == 1),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn step_result(step: impl Into<String>, role: StepResultRole) -> ResolvedRef {
     ResolvedRef::StepResult(Box::new(ResolvedRefStepResult {
         step: step.into(),
@@ -1248,6 +1262,8 @@ struct Walker<'a> {
     /// The trigger names the creature blocking the source.
     blocked_by: bool,
     moved_before: bool,
+    /// The last instruction that moved an object it named.
+    last_move: Option<String>,
     /// An instruction introduced an object no reference names.
     introduced: bool,
     /// A cost moved the source.
@@ -1451,6 +1467,7 @@ fn refs(
         sacrificed: vec![],
         blocked_by: matches!(trigger, Some(ast::Trigger::BecomesBlocked(t)) if t.by.is_some()),
         moved_before: false,
+        last_move: None,
         introduced: false,
         source_moved: false,
         mentioned: false,
@@ -2532,7 +2549,10 @@ impl<'a> Walker<'a> {
             ));
         } else if let Some(effect) = effect {
             self.introduced |= evidence::introduces(effect);
-            self.moved_before |= evidence::blocks_prior_object(effect);
+            if evidence::blocks_prior_object(effect) {
+                self.moved_before = true;
+                self.last_move = Some(path.to_owned());
+            }
         }
         (self.bound_x, self.payer) = scope;
         Ok(())
@@ -2592,6 +2612,10 @@ impl<'a> Walker<'a> {
         // pronoun's noun ("that creature").
         let mut disagree: Vec<ResolvedRef> = vec![];
         let mut agree = false;
+        let mut superseded: Vec<ResolvedRef> = vec![];
+        // Candidates whose printed number is not the pronoun's ("all
+        // creatures ... it", "a land ... them").
+        let mut miscounted: Vec<ResolvedRef> = vec![];
         for (named, at) in &self.named {
             // An object's own description ("from among them") cannot name
             // the object it describes.
@@ -2632,7 +2656,16 @@ impl<'a> Walker<'a> {
             // "It deals 3 damage to target opponent and 3 damage to …": a
             // recipient is not a later instruction's damage source.
             let recipient_as_source = at.ends_with("/to/ref") && path.ends_with("/source");
+            // CR 608.2c: "The owner of target permanent shuffles it": the
+            // target the instruction's player is read from is the one
+            // object its own operand can name.
+            let possessor = matches!(named, Named::Target(_))
+                && step_of(path).is_some_and(|step| {
+                    at.strip_prefix(step) == Some("/who/of")
+                        && path[step.len()..].starts_with("/what/")
+                });
             if matches!(named, Named::Target(_) | Named::Selection)
+                && !possessor
                 && (!direct(&at_local)
                     || (if at_option.is_empty() {
                         step_of(at) == step_of(path)
@@ -2750,6 +2783,24 @@ impl<'a> Walker<'a> {
                 Named::Player => continue,
                 _ => return Err(no("pronoun:ambiguous")),
             };
+            // CR 400.7: a found card a later instruction put onto the
+            // battlefield is known afterwards only as that permanent.
+            if matches!(
+                named,
+                Named::Produced {
+                    onto_battlefield: true,
+                    ..
+                }
+            ) && let Some(RefEntry::Ref(row)) = self
+                .out
+                .iter()
+                .rev()
+                .find(|entry| entry_path(entry) == format!("{at}/what"))
+                && let ResolvedRef::StepResult(moved) = row.r#ref.as_ref()
+                && moved.role == StepResultRole::Selection
+            {
+                superseded.push(step_result(&moved.step, StepResultRole::Selection));
+            }
             if one
                 && matches!(named, Named::Selection)
                 && at.ends_with("/for")
@@ -2772,6 +2823,12 @@ impl<'a> Walker<'a> {
                     disagree.push(candidate.0.clone());
                 }
             }
+            if matches!(named, Named::Selection)
+                && let Some(number) = self.paths.object(at).and_then(printed_number)
+                && number != one
+            {
+                miscounted.push(candidate.0.clone());
+            }
             if !candidates.contains(&candidate) {
                 candidates.push(candidate);
             }
@@ -2793,6 +2850,11 @@ impl<'a> Walker<'a> {
         if agree {
             candidates.retain(|(c, _)| !disagree.contains(c));
         }
+        candidates.retain(|(c, _)| !superseded.contains(c));
+        // CR 608.2c: "destroy all creatures, then return a creature card
+        // ... It's a black Zombie": a singular pronoun cannot name a group
+        // an instruction printed, nor a plural one a single object.
+        candidates.retain(|(c, _)| !miscounted.contains(c));
         if candidates.iter().any(|(_, fallback)| !fallback) {
             candidates.retain(|(_, fallback)| !fallback);
         } else if cost_objects {
@@ -2834,7 +2896,15 @@ impl<'a> Walker<'a> {
         {
             return Err(no("pronoun:amount"));
         }
-        if self.moved_before {
+        // CR 400.7, 608.2c: an object an instruction selected after the
+        // last move ("sacrifice a land. If you do, search ... put them onto
+        // the battlefield") is not an object that move could have named.
+        let selected_after_move = matches!(entry, ResolvedRef::StepResult(result)
+        if result.role == StepResultRole::Selection
+            && self.last_move.as_deref().is_some_and(|moved| {
+                after(moved, &result.step) && step_of(&result.step) != Some(moved)
+            }));
+        if self.moved_before && !selected_after_move {
             return Err(no("pronoun:after-move"));
         }
         if self.introduced {
@@ -3066,14 +3136,17 @@ fn spans(
                 if !kept.is_empty() && sentence.starts_with("Spend this mana only") {
                     folded.push((a, b, vec![format!("/effects/{}", kept.len() - 1)]));
                 } else if let Some(i) = kept.len().checked_sub(1).filter(|&i| {
-                    sentence.starts_with("If that mana is spent")
+                    (sentence.starts_with("If that mana is spent")
+                        || sentence.starts_with("When that mana is spent")
+                        || sentence.starts_with("When you spend this mana"))
                         && effects.get(i).is_some_and(|sentence| {
                             matches!(sentence.steps.first(),
                                 Some(ast::Effect::AddMana(mana)) if mana.riders.is_some())
                         })
                 }) {
-                    // CR 106.6: "If that mana is spent on …" is the rider of
-                    // the mana the sentence before it adds.
+                    // CR 106.6: "If that mana is spent on …" ("When that
+                    // mana is spent …", "When you spend this mana …") is
+                    // the rider of the mana the sentence before it adds.
                     folded.push((a, b, vec![format!("/effects/{i}/steps/0/riders")]));
                 } else if !kept.is_empty()
                     && matches!(
@@ -3995,11 +4068,7 @@ mod tests {
                 cuts!("2244bef9-1e4e-44ed-9b27-810f04f9e611"),
             ), // Entrapment Maneuver
             (
-                "account:pronoun:ambiguous",
-                cuts!("65d63518-3261-40b5-87b8-19c152b29ee3"),
-            ), // Roiling Regrowth
-            (
-                "account:pronoun:not-direct",
+                "account:printed:recipient:/effects/0/steps/1",
                 cuts!("860e744d-899c-43c7-84bb-d52c69d2f45a"),
             ), // Oblation
             (

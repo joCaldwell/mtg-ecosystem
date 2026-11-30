@@ -90,10 +90,16 @@ export type Color = "W" | "U" | "B" | "R" | "G" | "C";
  * This interface was referenced by `CommandEnvelope`'s JSON-Schema
  * via the `definition` "ManaSpendEffect".
  */
-export type ManaSpendEffect = {
-  effect: "cannot_be_countered";
-  spell: Pred;
-};
+export type ManaSpendEffect =
+  | {
+      effect: "cannot_be_countered";
+      spell: Pred;
+    }
+  | {
+      ability: number;
+      effect: "trigger";
+      origin?: ManaOrigin | null;
+    };
 /**
  * One conjunct of an object predicate. Card types, supertypes and subtypes
  * are the object's current ones (CR 205, 613.1d); colors are current colors
@@ -163,6 +169,10 @@ export type Atom =
     }
   | {
       atom: "commander_of";
+      player: PlayerExpr;
+    }
+  | {
+      atom: "shares_creature_type_with_commander";
       player: PlayerExpr;
     }
   | {
@@ -626,6 +636,15 @@ export type DistinctCharacteristic = "card_type" | "basic_land_type" | "color";
  */
 export type Pred = Atom[];
 /**
+ * CR 712.8a,d-f and 715.4: a two-part card has its front (or normal)
+ * characteristics until its back face (or Adventure) is chosen for the
+ * stack or battlefield, or the permanent transforms.
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "CardFace".
+ */
+export type CardFace = "front" | "back";
+/**
  * CR 601.2h, 602.2b, 608.2d: purchases whose cost a mana unit can pay.
  *
  * This interface was referenced by `CommandEnvelope`'s JSON-Schema
@@ -675,4 +694,15 @@ export interface RestrictedMana {
 export interface ManaUnitRule {
   on_spend?: ManaSpendEffect | null;
   permit: ManaSpendPermit[];
+}
+/**
+ * CR 603.7e: the object whose mana ability produced a unit.
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "ManaOrigin".
+ */
+export interface ManaOrigin {
+  card: number;
+  face?: CardFace;
+  incarnation: number;
 }

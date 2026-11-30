@@ -2146,6 +2146,76 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     for a in &d.triggered {
         triggered(d, a)?;
     }
+    mana_spent_triggers(d)?;
+    Ok(())
+}
+
+/// CR 106.6, 603.7a: a "when that mana is spent" trigger is the delayed
+/// trigger one mana ability of this face creates for each unit it adds.
+/// It exists only through that ability, carries no restriction of its own
+/// and is named by exactly one ability; that ability names an existing one.
+fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
+    let creates = |m: &ManaAbility| match m
+        .spend_restriction
+        .as_ref()
+        .and_then(|r| r.on_spend.as_ref())
+    {
+        Some(crate::ManaSpendEffect::Trigger { ability, .. }) => Some(*ability as usize),
+        _ => None,
+    };
+    // CR 603.7e: the source is the activated permanent; a sacrificed one
+    // would name a later incarnation. (No mana ability with a sacrifice
+    // cost executes today; this keeps the trigger closed if one does.)
+    if d.mana_abilities
+        .iter()
+        .any(|m| creates(m).is_some() && m.costs.sacrifice)
+    {
+        return cell("trigger", "mana_spent:sacrifice");
+    }
+    // CR 603.7a: each activation creates one delayed trigger. An admitted
+    // creator adds one unit and no effect here increases it (CR 106.6a),
+    // so each spent unit is one activation's trigger.
+    let one_unit = |p: &ManaProduction| match p {
+        ManaProduction::Fixed { symbols } => symbols.len() == 1,
+        ManaProduction::AnyColor
+        | ManaProduction::SourceChosenColor
+        | ManaProduction::CommanderColor
+        | ManaProduction::LandsCouldProduce { .. } => true,
+        ManaProduction::Choose { amount, .. } => *amount == Quantity::from(1),
+        _ => false,
+    };
+    if d.mana_abilities
+        .iter()
+        .any(|m| creates(m).is_some() && !one_unit(&m.production))
+    {
+        return cell("trigger", "mana_spent:units");
+    }
+    for created in d.mana_abilities.iter().filter_map(creates) {
+        if !d
+            .triggered
+            .get(created)
+            .is_some_and(|a| matches!(a.condition.pattern(), kir::EventPattern::ManaSpent { .. }))
+        {
+            return cell("trigger", "mana_spent:missing");
+        }
+    }
+    for (index, a) in d.triggered.iter().enumerate() {
+        let spent = matches!(a.condition.pattern(), kir::EventPattern::ManaSpent { .. });
+        let creators = d
+            .mana_abilities
+            .iter()
+            .filter(|m| creates(m) == Some(index))
+            .count();
+        if spent
+            && (creators != 1
+                || a.condition.once_each_turn()
+                || a.condition.your_turn()
+                || a.condition.intervening_if().is_some()
+                || a.modal.is_some())
+        {
+            return cell("trigger", "mana_spent:creator");
+        }
+    }
     Ok(())
 }
 

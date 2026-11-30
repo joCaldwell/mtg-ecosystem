@@ -148,8 +148,16 @@ fn quoted_ability(
     if !peeled.is_plain() {
         return Err(quoted());
     }
-    let mana = lower_mana_ability(costs, &peeled.sentences, None, block, kind, &|_| false)?
-        .ok_or_else(quoted)?;
+    let mana = lower_mana_ability(
+        costs,
+        &peeled.sentences,
+        None,
+        block,
+        kind,
+        &|_| false,
+        None,
+    )?
+    .ok_or_else(quoted)?;
     Ok(QuotedAbility::Mana(mana))
 }
 
@@ -1448,6 +1456,7 @@ fn compose_face(
                             block,
                             kind,
                             &|noun| card.is_self(noun),
+                            Some(definition.triggered.len() as u32),
                         )?
                     } else {
                         None
@@ -1473,6 +1482,13 @@ fn compose_face(
                         // CR 602.5, 605.3a: "Activate only if" gates the
                         // mana ability as its activation begins.
                         mana.condition = restriction.and_then(|r| r.condition);
+                        // CR 603.7a: the rider's delayed trigger is carried
+                        // on the face at the index the spend rule names.
+                        if let Some(rider) = spend_trigger_rider(&peeled.sentences) {
+                            let trigger = crate::rules::lower_spend_trigger(rider, block)?;
+                            labels.triggered.push(label);
+                            definition.triggered.push(trigger);
+                        }
                         labels.mana.push(label);
                         definition.mana_abilities.push(mana);
                     } else {
@@ -1762,4 +1778,22 @@ fn compose_face(
     keywords::triggered_instances_printed(&lines, &typed_blocks)?;
     assemble::stars_defined(&definition.static_abilities, &stars)?;
     Ok(assemble::finish(definition, labels))
+}
+
+/// The "when that mana is spent" rider of a printed mana ability.
+fn spend_trigger_rider(
+    sentences: &[ast::Sentence],
+) -> Option<&ast::ManaSpendingRiderDelayedTrigger> {
+    sentences
+        .iter()
+        .flat_map(|s| &s.steps)
+        .filter_map(|step| match step {
+            ast::Effect::AddMana(added) => added.riders.as_deref(),
+            _ => None,
+        })
+        .flatten()
+        .find_map(|rider| match rider {
+            ast::ManaSpendingRider::DelayedTrigger(trigger) => Some(&**trigger),
+            _ => None,
+        })
 }

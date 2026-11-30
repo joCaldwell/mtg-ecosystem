@@ -591,6 +591,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
         | Atom::CommanderOf { .. }
+        | Atom::SharesCreatureTypeWithCommander { .. }
         | Atom::ControllerTookSourceCombatDamage {} => false,
     })
 }
@@ -680,6 +681,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::CommanderOf { .. }
+        | Atom::SharesCreatureTypeWithCommander { .. }
         | Atom::ControllerTookSourceCombatDamage {} => false,
     })
 }
@@ -856,6 +858,7 @@ fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::CommanderOf { .. }
+        | Atom::SharesCreatureTypeWithCommander { .. }
         | Atom::ControllerTookSourceCombatDamage {} => false,
     })
 }

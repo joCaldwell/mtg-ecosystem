@@ -489,6 +489,10 @@ export type Atom =
       player: PlayerExpr;
     }
   | {
+      atom: "shares_creature_type_with_commander";
+      player: PlayerExpr;
+    }
+  | {
       atom: "tapped";
     }
   | {
@@ -1091,10 +1095,25 @@ export type SlotRole =
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "ManaSpendEffect".
  */
-export type ManaSpendEffect = {
-  effect: "cannot_be_countered";
-  spell: Pred;
-};
+export type ManaSpendEffect =
+  | {
+      effect: "cannot_be_countered";
+      spell: Pred;
+    }
+  | {
+      ability: number;
+      effect: "trigger";
+      origin?: ManaOrigin | null;
+    };
+/**
+ * CR 712.8a,d-f and 715.4: a two-part card has its front (or normal)
+ * characteristics until its back face (or Adventure) is chosen for the
+ * stack or battlefield, or the permanent transforms.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "CardFace".
+ */
+export type CardFace = "front" | "back";
 /**
  * CR 601.2h, 602.2b, 608.2d: purchases whose cost a mana unit can pay.
  *
@@ -2255,6 +2274,10 @@ export type EventPattern =
       targets_source?: boolean;
     }
   | {
+      event: "mana_spent";
+      spell: Pred;
+    }
+  | {
       by: PlayerExpr;
       event: "becomes_target";
       kind: TargetingKind;
@@ -2407,15 +2430,6 @@ export type EntrySelection =
       chosen: "player";
       player: number;
     };
-/**
- * CR 712.8a,d-f and 715.4: a two-part card has its front (or normal)
- * characteristics until its back face (or Adventure) is chosen for the
- * stack or battlefield, or the permanent transforms.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "CardFace".
- */
-export type CardFace = "front" | "back";
 /**
  * How the two printed parts of one physical card relate (CR 712, 715).
  * <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
@@ -2701,6 +2715,17 @@ export interface RestrictedMana {
 export interface ManaUnitRule {
   on_spend?: ManaSpendEffect | null;
   permit: ManaSpendPermit[];
+}
+/**
+ * CR 603.7e: the object whose mana ability produced a unit.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ManaOrigin".
+ */
+export interface ManaOrigin {
+  card: number;
+  face?: CardFace;
+  incarnation: number;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
