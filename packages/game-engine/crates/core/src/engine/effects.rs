@@ -3540,10 +3540,10 @@ impl RulesTxn {
             {
                 return Err("prepared damage source changed consumed facts".into());
             }
-            if tx.kind == DamageKind::Combat {
-                if !battlefield_creature || d.source.controller != d.controller {
-                    return Err("invalid assigned combat source".into());
-                }
+            if tx.kind == DamageKind::Combat
+                && (!battlefield_creature || d.source.controller != d.controller)
+            {
+                return Err("invalid assigned combat source".into());
             }
         }
         let mut amounts = tx
