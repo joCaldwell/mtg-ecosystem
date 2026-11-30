@@ -934,7 +934,6 @@ fn lane1_counter_target_rechecks_after_annihilation() {
     );
 }
 
-
 /// Tectonic Hazard's "each creature they control" has an ambiguous "they",
 /// which the block account declines.
 #[test]
