@@ -726,7 +726,7 @@ fn compose_face(
         )?;
         // Every unaccounted step is its own binding blocker; `lower`
         // rejects at the first.
-        match resolution.unaccounted_steps(&printed, &typed_blocks) {
+        match resolution.unaccounted_steps(&typed_blocks) {
             Err(failure) => binding_gate(Err(failure), &mut deferred)?,
             Ok(steps) => {
                 for (_, _, effect) in steps {
@@ -737,10 +737,7 @@ fn compose_face(
                 }
             }
         }
-        binding_gate(
-            resolution.referenced(&printed, &typed_blocks),
-            &mut deferred,
-        )?;
+        binding_gate(resolution.referenced(&typed_blocks), &mut deferred)?;
         binding_gate(resolution.source_exclusions(&typed_blocks), &mut deferred)?;
     }
     let types = type_line::parse(
@@ -756,10 +753,8 @@ fn compose_face(
         CardKind::Land => "land",
         CardKind::Instant | CardKind::Sorcery => "spell",
     };
-    let canonical = resolution.canonical_abilities(result.abilities.get(), noun)?;
-    let original: Vec<Box<RawValue>> = decode(result.abilities.get(), "abilities")?;
-    let blocks: Vec<Box<RawValue>> = decode(&canonical, "abilities")?;
-    if original.len() != result.lines.len() || blocks.len() != original.len() {
+    let canonical = resolution.canonical_blocks(&typed_blocks, noun)?;
+    if typed_blocks.len() != result.lines.len() {
         return Err(invalid("lines", "unaccounted archived ability block"));
     }
     let block_offset = resolution.block_offset();
@@ -780,7 +775,7 @@ fn compose_face(
     };
     // CR 115.3: each printed block announces its own target occurrences.
     let mut slots = BTreeMap::new();
-    for (block, raw) in blocks.iter().enumerate() {
+    for (block, ability) in canonical.into_iter().enumerate() {
         // `lower` stops at the first failing block; `blockers` records the
         // first failure of each block and goes on to the next.
         let lowered = (|| -> Result<(), Failure> {
@@ -788,8 +783,7 @@ fn compose_face(
             let line = &result.lines[block].text;
             resolution.spans(block, line, &typed_blocks[block])?;
             let segments = resolution.segments(block)?;
-            let mut ability: ast::Ability = serde_json::from_str(raw.get())
-                .map_err(|e| unsupported("compose.block", e.to_string()))?;
+            let mut ability = ability;
             if line.contains("you may have ") || line.contains("You may have ") {
                 let effects = match &mut ability {
                     ast::Ability::Chapter(ability) => Some(&mut ability.effects),
