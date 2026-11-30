@@ -1110,3 +1110,113 @@ fn creature_subtype_addition_waits_for_animation() {
     assert!(facts.has_subtype("Sliver"));
     checked(&g);
 }
+
+/// Frozen R7-2 Lieutenant sources: "As long as you control your commander,
+/// this creature gets +2/+2 and other creatures you control get +2/+2 and
+/// have trample." and "... this creature gets +2/+2 and creatures you
+/// control have vigilance."
+const THUNDERFOOT_BALOTH: &str = include_str!(concat!(
+    "../../../../tests/fixtures/phase1-r7/",
+    "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
+    "f55334d9-1ec2-4667-bf28-5a0384d6f053.json"
+));
+const ANGELIC_FIELD_MARSHAL: &str = include_str!(concat!(
+    "../../../../tests/fixtures/phase1-r7/",
+    "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
+    "502575f4-7c56-44bc-a77f-ae28d66c8e1f.json"
+));
+
+/// Baloth, Field Marshal and Grizzly Bears for P0 (cards 0-2), Isamaru
+/// owned by `owner` and controlled by `controller` (card 3), designated a
+/// commander when `designated`, and Act of Treason with three Mountains for
+/// P1 (cards 4-7).
+fn lieutenants(owner: u8, controller: u8, designated: bool) -> Game {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog.definitions.push(lowered(ACT_OF_TREASON));
+    for raw in [THUNDERFOOT_BALOTH, ANGELIC_FIELD_MARSHAL] {
+        let result = mtg_witness::compile_pinned(raw);
+        let mtg_compiler::CompileResult::Lowered { definition } = result else {
+            panic!("Lieutenant witness failed: {result:?}");
+        };
+        definition.validate().unwrap();
+        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
+        catalog.definitions.push(*definition);
+    }
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    catalog.validate().unwrap();
+    let mut board = Board::new(catalog, "lieutenants")
+        .step(TurnStep::PrecombatMain)
+        .permanent_or_hand("Thunderfoot Baloth", 0, 0, false)
+        .permanent_or_hand("Angelic Field Marshal", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Isamaru, Hound of Konda", owner, controller, false)
+        .permanent_or_hand("Act of Treason", 1, 1, true)
+        .permanent_or_hand("Mountain", 1, 1, false)
+        .permanent_or_hand("Mountain", 1, 1, false)
+        .permanent_or_hand("Mountain", 1, 1, false);
+    if designated {
+        board = board.commander(CardId(3));
+    }
+    let mut game = Game::with_trace(board.libraries("Forest", 6).prepare(), TraceMode::Detailed);
+    Driver::request(&mut game, u64::MAX);
+    game
+}
+
+/// Whether P0's Lieutenant bonuses apply: the creatures' powers and the
+/// Bears' granted keywords agree with `applies`.
+fn assert_lieutenants(g: &Game, applies: bool, isamaru_pumped: bool) {
+    let bonus = if applies { 2 } else { 0 };
+    let power = |id: u32| g.characteristics(object(g, id)).unwrap().power.clone();
+    assert_eq!(power(0), Some((5 + bonus).into()));
+    assert_eq!(power(1), Some((3 + 2 * bonus).into()));
+    assert_eq!(power(2), Some((2 + bonus).into()));
+    assert_eq!(
+        power(3),
+        Some((2 + if isamaru_pumped { 2 } else { 0 }).into())
+    );
+    let bears = keywords(g, object(g, 2));
+    assert_eq!(bears.contains(&KeywordAbility::Trample), applies);
+    assert_eq!(bears.contains(&KeywordAbility::Vigilance), applies);
+    checked(g);
+}
+
+/// CR 903.3, 613.4c, 613.1f: a Lieutenant's bonuses apply only while its
+/// controller controls a commander that player owns. "Other creatures you
+/// control" includes the commander itself. An opponent's commander you
+/// control, your commander an opponent controls, or an undesignated card
+/// does not count.
+#[test]
+fn lieutenants_apply_only_while_you_control_your_own_commander() {
+    for (owner, controller, designated, applies) in [
+        (0, 0, true, true),
+        (1, 0, true, false),
+        (0, 1, true, false),
+        (0, 0, false, false),
+    ] {
+        let g = lieutenants(owner, controller, designated);
+        assert_lieutenants(&g, applies, applies);
+    }
+}
+
+/// CR 611.3a, 613.2, 800.4a: the condition is checked continuously. An
+/// opponent who gains control of your commander turns both Lieutenants
+/// off, and they apply again when control returns at end of turn.
+#[test]
+fn lieutenants_follow_control_of_the_commander() {
+    let mut g = lieutenants(0, 0, true);
+    assert_lieutenants(&g, true, true);
+    next_turn(&mut g);
+    while g.state.rules.turn.step != TurnStep::PrecombatMain {
+        Driver::pass(&mut g);
+        Driver::request(&mut g, u64::MAX);
+    }
+    let isamaru = object(&g, 3);
+    cast_on(&mut g, 4, &[target(isamaru)], &[5, 6, 7]);
+    assert_eq!(g.current(isamaru).unwrap().controller, PlayerId(1));
+    assert_lieutenants(&g, false, false);
+    next_turn(&mut g);
+    assert_eq!(g.current(isamaru).unwrap().controller, PlayerId(0));
+    assert_lieutenants(&g, true, true);
+}

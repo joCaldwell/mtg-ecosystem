@@ -2811,7 +2811,10 @@ impl<'a> Walker<'a> {
             };
             self.derive(format!("{path}/{key}"), PlayerRelation::Owner, of);
         }
-        if reference.is_some() && !names_source {
+        // CR 604.2, 608.2c: what a static ability's condition checks ("as
+        // long as you control your commander") is not an object its effect
+        // acts on, so it is no antecedent for a later "other".
+        if reference.is_some() && !names_source && !path.starts_with("/effect/condition/") {
             self.mentioned = true;
         }
         // Later pronouns may name what this instruction introduced, or the
@@ -3071,6 +3074,19 @@ impl<'a> Walker<'a> {
                         && !types
                             .iter()
                             .any(|t| matches!(t.as_str(), "instant" | "sorcery"))))
+            {
+                continue;
+            }
+            // CR 603.2: an object the trigger condition names besides its
+            // subject ("attacks you or a planeswalker you control") is not
+            // "that creature" when its description lacks the noun's types.
+            if matches!(named, Named::Event)
+                && !types.is_empty()
+                && self
+                    .paths
+                    .filter(&format!("{at}/filter"))
+                    .and_then(|filter| filter.types.as_deref())
+                    .is_some_and(|described| !types.iter().all(|t| described.contains(t)))
             {
                 continue;
             }
@@ -4360,6 +4376,71 @@ mod tests {
                 .unwrap_err()
                 .0,
             "other:target"
+        );
+    }
+
+    /// CR 603.2, 608.2c: "that creature" after "attacks you or a
+    /// planeswalker you control" names the attacker, not the attacked
+    /// planeswalker; a second object the condition describes as a creature
+    /// would leave it ambiguous.
+    #[test]
+    fn that_noun_skips_a_trigger_object_whose_description_lacks_its_types() {
+        let decree = |attacked: &[&str]| {
+            json!({"kind":"triggered",
+                "trigger":{"trigger":"attacks",
+                    "what":{"ref":"filter","filter":{"types":["creature"]},
+                        "count":{"amount":"fixed","value":1}},
+                    "whom":[{"player":"you"},{"ref":"filter",
+                        "filter":{"types":attacked,"control":"you"},
+                        "count":{"amount":"fixed","value":1}}]},
+                "effects":[{"steps":[{"effect":"lose-life",
+                    "who":{"player":"controller","of":{"ref":"that",
+                        "filter":{"types":["creature"]}}},
+                    "amount":{"amount":"fixed","value":1}}]}]})
+        };
+        let refs = test_refs(decree(&["planeswalker"]), true).unwrap();
+        assert!(
+            refs.iter()
+                .any(|entry| entry["path"] == "/effects/0/steps/0/who/of"
+                    && entry["ref"]["ref"] == "event-object"),
+            "{refs:?}"
+        );
+        assert_eq!(
+            test_refs(decree(&["creature"]), true).unwrap_err().0,
+            "pronoun:ambiguous"
+        );
+    }
+
+    /// CR 201.5, 604.2: what a static ability's condition checks is no
+    /// antecedent for "other"; an object its effect names still is.
+    #[test]
+    fn other_skips_a_static_conditions_object() {
+        let commander = json!({"ref":"commander","owner":{"player":"you"},
+            "count":{"amount":"fixed","value":1}});
+        let pump = |what: Value| {
+            json!({"static":"modify","what":what,
+            "modifiers":[{"modifier":"pt",
+                "power":{"sign":1,"amount":{"amount":"fixed","value":2}},
+                "toughness":{"sign":1,"amount":{"amount":"fixed","value":2}}}]})
+        };
+        let others = pump(json!({"ref":"each","filter":{"other":true,
+            "types":["creature"],"control":"you"}}));
+        let lieutenant = |effect: Value| {
+            json!({"kind":"static","effect":{
+            "static":"conditional",
+            "condition":{"condition":"control","who":{"player":"you"},"what":commander},
+            "effect":effect}})
+        };
+        let refs = test_refs(lieutenant(others.clone()), true).unwrap();
+        assert!(
+            refs.contains(&json!({"path":"/effect/effect/what/filter/other",
+            "ref":{"ref":"source"}})),
+            "{refs:?}"
+        );
+        let named = json!({"static":"group","effects":[pump(commander.clone()), others]});
+        assert_eq!(
+            test_refs(lieutenant(named), true).unwrap_err().0,
+            "other:context"
         );
     }
 

@@ -620,7 +620,11 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::NotToken => true,
         Atom::Color { .. } | Atom::NotColor { .. } => layer > Layer::Color,
         Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => layer > Layer::Ability,
-        Atom::ControlledBy { player } | Atom::OwnedBy { player } => player_is_bound(player),
+        // CR 903.3: commander designation belongs to the card; no layer
+        // changes it.
+        Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
+            player_is_bound(player)
+        }
         Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
         // CR 122.1, 613.1f: a keyword grant can read the count of a
         // named counter without inspecting the recipient's abilities.
@@ -638,7 +642,6 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
-        | Atom::CommanderOf { .. }
         | Atom::SharesCreatureTypeWithCommander { .. }
         | Atom::ControllerTookSourceCombatDamage {} => false,
     })

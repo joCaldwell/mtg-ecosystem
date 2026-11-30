@@ -381,6 +381,16 @@ impl RulesTxn {
                 .cards
                 .get(&target.id.card)
                 .is_some_and(|card| self.static_player(player, source.controller, card.owner)),
+            // CR 903.3: commander designation belongs to the card and no
+            // layer changes it.
+            Atom::CommanderOf { player } => self
+                .state
+                .rules
+                .commanders
+                .history(target.id.card)
+                .is_some_and(|history| {
+                    self.static_player(player, source.controller, history.owner)
+                }),
             Atom::Token => self.state.rules.tokens.contains_key(&target.id.card),
             Atom::NotToken => !self.state.rules.tokens.contains_key(&target.id.card),
             Atom::Tapped => target.tapped,
@@ -410,7 +420,6 @@ impl RulesTxn {
             | Atom::NotKeyword { .. }
             | Atom::Is { .. }
             | Atom::ControllerTookSourceCombatDamage {}
-            | Atom::CommanderOf { .. }
             | Atom::SharesCreatureTypeWithCommander { .. }
             | Atom::Counters { counter: None, .. } => false,
         }

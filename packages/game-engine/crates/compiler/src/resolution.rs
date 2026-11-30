@@ -1460,6 +1460,18 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
     {
         return resolved.is_none();
     }
+    // CR 604.2, 903.3d: a static ability's condition that you control your
+    // commander checks the game state; it names no object to resolve.
+    if at.kind == BlockKind::Static
+        && at.path == "/effect/condition/what"
+        && at.scope.is_none()
+        && word == Some(Word::Commander)
+        && matches!(at.ability, ast::Ability::Static(block)
+            if matches!(&*block.effect, ast::StaticEffect::Conditional(clause)
+                if matches!(&*clause.condition, ast::Condition::Control(_))))
+    {
+        return resolved.is_none();
+    }
     let reflexive = matches!(
         first_step(at.ability, 1),
         Some(ast::Effect::CreateReflexiveTrigger(_))

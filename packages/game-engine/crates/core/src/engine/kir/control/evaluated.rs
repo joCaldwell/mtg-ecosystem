@@ -557,7 +557,8 @@ impl RulesTxn {
         if targets.is_empty()
             || !self.is_live(recipient)
             || (*until == Until::SourceLeaves
-                && !self.control_source_remains(self.entry(self.kernel_root()?.stack_id)?.source_id()?))
+                && !self
+                    .control_source_remains(self.entry(self.kernel_root()?.stack_id)?.source_id()?))
         {
             return Ok(None);
         }

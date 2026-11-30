@@ -1171,6 +1171,25 @@ fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
                     set: counted_set(&f.filter, Some(player(&x.who)?))?,
                 })
             }
+            // CR 903.3: "as long as you control your commander".
+            ast::ObjectRef::Commander(commander)
+                if matches!(&*x.who, ast::PlayerRef::You(_))
+                    && matches!(&*commander.owner, ast::PlayerRef::You(_))
+                    && fixed_value(&commander.count)? == 1 =>
+            {
+                let you = player(&x.who)?;
+                Ok(Cond::Exists {
+                    set: SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter: Pred(vec![
+                            Atom::ControlledBy {
+                                player: you.clone(),
+                            },
+                            Atom::CommanderOf { player: you },
+                        ]),
+                    },
+                })
+            }
             _ => Err(gap("conditional:control")),
         },
         other => Err(gap(&format!("conditional:{}", variant(other)))),

@@ -578,6 +578,65 @@ fn static_hand_count_requires_unfiltered_cards() {
     );
 }
 
+/// CR 903.3: "as long as you control your commander" is a battlefield
+/// permanent you control that is a commander you own. Another player's
+/// commander, a commander another player controls, or a count other than
+/// one rejects.
+#[test]
+fn static_commander_control_reads_your_own_commander() {
+    let site = StaticSite {
+        quoted: &|_| unreachable!("no quoted ability"),
+    };
+    let raw = json!({
+        "static":"conditional",
+        "condition":{
+            "condition":"control",
+            "who":{"player":"you"},
+            "what":{"ref":"commander","owner":{"player":"you"},"count":{"amount":"fixed","value":1}}
+        },
+        "effect":{"static":"cant","what":{"ref":"self"},"action":"attack"}
+    });
+    let you = kir::PlayerExpr::static_controller();
+    let lowered = lower_static_fixture(&raw, &site).unwrap();
+    let [
+        StaticAbility {
+            effect:
+                StaticEffect::Rule {
+                    condition: Some(kir::Cond::Exists { set }),
+                    ..
+                },
+            ..
+        },
+    ] = lowered.as_slice()
+    else {
+        panic!("{lowered:?}");
+    };
+    assert_eq!(
+        set,
+        &kir::SetExpr::Matching {
+            zone: kir::ZoneExpr::Battlefield,
+            filter: kir::Pred(vec![
+                kir::Atom::ControlledBy {
+                    player: you.clone()
+                },
+                kir::Atom::CommanderOf { player: you },
+            ]),
+        }
+    );
+    for (field, value) in [
+        ("/condition/who", json!({"player":"opponent"})),
+        ("/condition/what/owner", json!({"player":"opponent"})),
+        ("/condition/what/count", json!({"amount":"fixed","value":2})),
+    ] {
+        let mut neighbour = raw.clone();
+        *neighbour.pointer_mut(field).unwrap() = value;
+        assert!(
+            lower_static_fixture(&neighbour, &site).is_err(),
+            "{field} lowered"
+        );
+    }
+}
+
 #[test]
 fn entry_reveal_lowers_one_filtered_hand_card_or_rejects() {
     let reveal = |what: serde_json::Value| {
