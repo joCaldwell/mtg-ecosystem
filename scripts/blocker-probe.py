@@ -4,9 +4,11 @@
 `run` probes this checkout (the `blocker_probe` test in mtg-compiler, which
 reads cards through test-only hooks and changes nothing the compiler accepts)
 and writes OUT/blockers.jsonl and OUT/summary.md. With `--base REF` it also
-probes REF, caching that run in the main checkout's generated/blocker-probe/,
-and writes OUT/compare.md: blocker instances removed and added per concept
-and per code, the table a foundation PR pastes into its body.
+probes REF, caching that run in the main checkout's
+generated/blocker-probe-cache/, and writes OUT/compare.md: blocker instances
+removed and added per concept and per code. The probe is a diagnostic, not a
+per-PR metric: use summary.md and compare.md to see where blockers cluster,
+and blockers.jsonl to find example cards for a concept or code.
 
 `label PROBE` relabels a raw probe file (after editing the concept table)
 and `compare OLD NEW` compares two blockers.jsonl files. Both relabel with
@@ -368,7 +370,7 @@ def main():
     labels.add_argument('probe', type=Path)
     labels.add_argument('--out', type=Path, required=True)
     labels.add_argument('--decks', default=DEFAULT_DECKS)
-    compared = commands.add_parser('compare', help='blocker instances removed and added between two runs')
+    compared = commands.add_parser('compare', help='where blocker instances moved between two runs, per concept and code (diagnostic)')
     compared.add_argument('old', type=Path)
     compared.add_argument('new', type=Path)
     compared.add_argument('--top', type=int, default=15)
