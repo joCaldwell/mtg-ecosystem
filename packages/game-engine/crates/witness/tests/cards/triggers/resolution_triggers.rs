@@ -177,5 +177,5 @@ fn resolution_created_reflexive_targets_after_the_payment() {
 /// "it" ambiguous for the block account, so it rejects whole.
 #[test]
 fn resolution_created_departure_rejects_its_exile_zone_reference() {
-    crate::account_rejects(LUCIUS, "account:pronoun:ambiguous");
+    crate::account_rejects(LUCIUS, "account:ref:ambiguous");
 }

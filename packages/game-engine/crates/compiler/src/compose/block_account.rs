@@ -128,7 +128,9 @@ use crate::resolution::{
 };
 use crate::rules::each_other_player;
 
+mod discourse;
 mod object_evidence;
+use discourse::{Anaphor, Candidate, Named};
 
 /// The account Rust proves for `card` with each face's typed abilities,
 /// decoded once, or the located shape it declines, which rejects the card.
@@ -1262,41 +1264,6 @@ enum You {
     Prospective,
 }
 
-#[derive(Clone, PartialEq)]
-enum Named {
-    Source,
-    Target(i64),
-    /// Named in the trigger condition but not its subject.
-    Event,
-    /// The trigger's subject (CR 603.2): the source or what it is attached
-    /// to (an alias, meant only when nothing else is named), or a described
-    /// object.
-    EventObject {
-        alias: bool,
-    },
-    Selection,
-    /// The objects an instruction moved, made or looked at (CR 400.7), and
-    /// what it named.
-    Produced {
-        moved: Vec<(Named, String)>,
-        onto_battlefield: bool,
-    },
-    Player,
-    Attached,
-}
-
-/// A player "that player" may name (CR 603.2, 608.2h).
-#[derive(Clone, PartialEq)]
-enum Candidate {
-    /// The trigger's player or a target player.
-    Named(ResolvedRef),
-    /// The player a named object's description relates to it: "a creature
-    /// an opponent controls" names the opponent who controlled it as the
-    /// event occurred or as it was targeted, and "target card from an
-    /// opponent's graveyard" the opponent who owns it.
-    Related(PlayerRelation, ResolvedRef),
-}
-
 #[derive(Clone)]
 struct Walker<'a> {
     paths: &'a AbilityPaths<'a>,
@@ -2413,7 +2380,13 @@ impl<'a> Walker<'a> {
                     let types = description
                         .and_then(|filter| filter.types.as_deref())
                         .unwrap_or_default();
-                    let named = self.antecedent(path, it, one, cls, types)?;
+                    let named = self.antecedent(&Anaphor {
+                        path,
+                        it,
+                        one,
+                        cls,
+                        types,
+                    })?;
                     // CR 608.2c: "reveal a card from among them" ("put one
                     // of them") selects one of the instruction's objects,
                     // or of the cards a search found (CR 701.23a).
@@ -2494,7 +2467,13 @@ impl<'a> Walker<'a> {
                 }
                 // "They gain haste": a recipient pronoun is "them".
                 Reference::Recipient => {
-                    let named = self.antecedent(path, false, false, None, &[])?;
+                    let named = self.antecedent(&Anaphor {
+                        path,
+                        it: false,
+                        one: false,
+                        cls: None,
+                        types: &[],
+                    })?;
                     self.refer(path.to_owned(), named);
                     return Ok(());
                 }
@@ -2877,461 +2856,6 @@ impl<'a> Walker<'a> {
             }
         }
         (self.bound_x, self.payer) = scope;
-        Ok(())
-    }
-
-    /// CR 603.2: "that player" is the trigger's player, or the one target
-    /// player the block named, while no instruction evaluated a player
-    /// selection.
-    fn that_player(&self) -> Proof<Candidate> {
-        let [player] = self.players.as_slice() else {
-            return Err(no("player:that-player:ambiguous"));
-        };
-        if self.evaluated_players {
-            return Err(no("player:that-player:selection"));
-        }
-        Ok(player.clone())
-    }
-
-    /// CR 608.2c: the one object the block named before `path`: the
-    /// trigger's subject (CR 603.2) or the direct object of an earlier
-    /// instruction. The trigger's own source, and the source named by an
-    /// instruction of a permanent's ability, are meant only when nothing
-    /// else is named.
-    fn antecedent(
-        &self,
-        path: &str,
-        singular: bool,
-        one: bool,
-        cls: Option<ast::ObjectFilterCls>,
-        types: &[String],
-    ) -> Proof<ResolvedRef> {
-        let card = cls == Some(ast::ObjectFilterCls::Card);
-        // CR 700.2: a mode's instructions are read within the mode.
-        let local = |p: &'_ str| -> (String, String) {
-            let (option, rest) = mode_split(p);
-            (option.to_owned(), rest.to_owned())
-        };
-        let sentence_of = |p: &str| {
-            let (option, rest) = local(p);
-            option + &rest.split('/').take(3).collect::<Vec<_>>().join("/")
-        };
-        let next_sentence = |p: &str| {
-            let sentence = sentence_of(p);
-            let (head, n) = sentence.rsplit_once('/')?;
-            Some(format!("{head}/{}", n.parse::<usize>().ok()? + 1))
-        };
-        // "If it's a permanent card": a condition testing its object as a card.
-        let tests_card = path
-            .strip_suffix("/what")
-            .and_then(|condition| self.paths.condition(condition))
-            .is_some_and(|condition| {
-                matches!(condition, ast::Condition::IsFilter(test)
-                    if test.time.is_none() && test.filter.cls == Some(ast::ObjectFilterCls::Card))
-            });
-        let mut found: Vec<ResolvedRef> = vec![];
-        let mut near = false;
-        let mut cost_objects = false;
-        let (option, path_local) = local(path);
-        // CR 603.7c: a delayed trigger's instructions may name its own
-        // event's object, which the account does not model.
-        if self
-            .delayed_events
-            .iter()
-            .any(|d| path.starts_with(d.as_str()))
-        {
-            return Err(no("pronoun:delayed-event"));
-        }
-        let mut candidates: Vec<(ResolvedRef, bool)> = vec![];
-        // Candidates whose descriptions name other card types than the
-        // pronoun's noun ("that creature").
-        let mut disagree: Vec<ResolvedRef> = vec![];
-        let mut agree = false;
-        let mut superseded: Vec<ResolvedRef> = vec![];
-        // Candidates whose printed number is not the pronoun's ("all
-        // creatures ... it", "a land ... them").
-        let mut miscounted: Vec<ResolvedRef> = vec![];
-        for (named, at) in &self.named {
-            // An object's own description ("from among them") cannot name
-            // the object it describes.
-            if path
-                .strip_prefix(at.as_str())
-                .is_some_and(|rest| rest.starts_with('/'))
-            {
-                continue;
-            }
-            // CR 700.2: another mode's objects are not this mode's.
-            let (at_option, at_local) = local(at);
-            if !at_option.is_empty() && at_option != option {
-                continue;
-            }
-            if matches!(named, Named::Selection) {
-                // CR 603.4, 608.2c: a condition's objects are what it
-                // checks, not objects its instructions act on.
-                if at.contains("/condition/") || at.starts_with("/trigger/condition") {
-                    continue;
-                }
-                // CR 701.21a: the player an instruction names chooses what
-                // it selects, so does not refer to it.
-                if let Some(step) = step_of(path)
-                    && step_of(at) == Some(step)
-                    && ["who", "chosenBy"]
-                        .iter()
-                        .any(|f| path.starts_with(&format!("{step}/{f}/")))
-                {
-                    continue;
-                }
-            }
-            // CR 601.2h, 602.2b: an object a cost names is an antecedent
-            // only where the instructions name none.
-            if matches!(named, Named::Target(_) | Named::Selection) && at.starts_with("/costs/") {
-                cost_objects = true;
-                continue;
-            }
-            // "It deals 3 damage to target opponent and 3 damage to …": a
-            // recipient is not a later instruction's damage source.
-            let recipient_as_source = at.ends_with("/to/ref") && path.ends_with("/source");
-            // CR 608.2c: "The owner of target permanent shuffles it": the
-            // target the instruction's player is read from is the one
-            // object its own operand can name.
-            // CR 400.2, 608.2h: nor an object a move hid, which a later
-            // instruction cannot act on and whose last known information is
-            // not a card's (CR 109.2).
-            if let Named::Target(slot) = named
-                && (direct(&path_local) || tests_card)
-                && self
-                    .hidden
-                    .iter()
-                    .any(|(hidden, by)| *hidden == target_ref(*slot) && after(by, path))
-            {
-                continue;
-            }
-            let possessor = matches!(named, Named::Target(_))
-                && step_of(path).is_some_and(|step| {
-                    at.strip_prefix(step) == Some("/who/of")
-                        && path[step.len()..].starts_with("/what/")
-                });
-            if matches!(named, Named::Target(_) | Named::Selection)
-                && !possessor
-                && (!direct(&at_local)
-                    || (if at_option.is_empty() {
-                        step_of(at) == step_of(path)
-                    } else {
-                        step_of(&at_local) == step_of(&path_local)
-                    })
-                    || recipient_as_source)
-            {
-                return Err(no("pronoun:not-direct"));
-            }
-            // CR 608.2c: an instruction's objects exist only for the
-            // instructions after it, not its own sentence's definitions.
-            if matches!(named, Named::Produced { .. }) && !after(at, path) {
-                continue;
-            }
-            // CR 608.2c: once one object is selected from among an
-            // instruction's objects, "it" names the selected object; any
-            // other pronoun could mean either.
-            if matches!(named, Named::Produced { .. } | Named::Selection)
-                && self.refined.contains(at)
-            {
-                // CR 701.20a: "reveal cards until you reveal a creature
-                // card. Put that card ...": one card named after a reveal
-                // "until" is the card found.
-                if singular
-                    || (one && matches!(self.paths.effect(at), Some(ast::Effect::ScanLibrary(_))))
-                {
-                    continue;
-                }
-                return Err(no("pronoun:refined-group"));
-            }
-            // CR 109.2, 400.7: "that card" names a card, not a targeted
-            // permanent, which is a new object once it leaves the battlefield.
-            if card && matches!(named, Named::Target(slot) if self.permanent_targets.contains(slot))
-            {
-                continue;
-            }
-            // CR 109.2: nor the permanent a battlefield event's object is.
-            if card
-                && matches!(named, Named::EventObject { .. })
-                && matches!(
-                    self.trigger,
-                    Some(
-                        ast::Trigger::Enters(_)
-                            | ast::Trigger::Attacks(_)
-                            | ast::Trigger::Blocks(_)
-                            | ast::Trigger::BecomesBlocked(_)
-                    )
-                )
-            {
-                continue;
-            }
-            // CR 112.1, 304.1: an instant or sorcery spell is one object of
-            // its own types, not "them" or "that creature".
-            if matches!(named, Named::Source)
-                && (self.kind == "spell" || !self.permanent)
-                && (!one
-                    || (!types.is_empty()
-                        && !types
-                            .iter()
-                            .any(|t| matches!(t.as_str(), "instant" | "sorcery"))))
-            {
-                continue;
-            }
-            // CR 603.2: an object the trigger condition names besides its
-            // subject ("attacks you or a planeswalker you control") is not
-            // "that creature" when its description lacks the noun's types.
-            if matches!(named, Named::Event)
-                && !types.is_empty()
-                && self
-                    .paths
-                    .filter(&format!("{at}/filter"))
-                    .and_then(|filter| filter.types.as_deref())
-                    .is_some_and(|described| !types.iter().all(|t| described.contains(t)))
-            {
-                continue;
-            }
-
-            let candidate = match named {
-                Named::Target(slot) => (target_ref(*slot), false),
-                Named::Selection => (step_result(at, StepResultRole::Selection), false),
-                // CR 509.1h: with a blocker as the event's object, the
-                // blocked source is the source.
-                Named::EventObject { alias: true }
-                    if self.blocked_by
-                        && matches!(self.trigger, Some(ast::Trigger::BecomesBlocked(_))) =>
-                {
-                    (source(), true)
-                }
-                Named::EventObject { alias } => {
-                    let role = crate::resolution::event_tag(
-                        self.trigger.ok_or_else(|| no("pronoun:event"))?,
-                    );
-                    // CR 603.2c: "one or more" names a group, not one object.
-                    if self.grouped {
-                        return Err(no("pronoun:event-group"));
-                    }
-                    (event_object(role), *alias)
-                }
-                Named::Source if self.permanent && self.kind != "spell" => {
-                    if self.left {
-                        return Err(no("pronoun:source-left"));
-                    }
-                    // An earlier sentence's instruction that acts on the
-                    // source makes it a pronoun's antecedent as much as the
-                    // event's object.
-                    // A damage source is not what its instruction acts on.
-                    let earlier = direct(at)
-                        && !at.ends_with("/source")
-                        && sentence_of(at) != sentence_of(path)
-                        && !path.starts_with(&format!("{}/", sentence_of(at)));
-                    (source(), !earlier)
-                }
-                // CR 109.2, 608.2h: "that card" is not the permanent a card
-                // became on the battlefield, but the card it was.
-                Named::Produced {
-                    moved,
-                    onto_battlefield: true,
-                } if card => match moved.as_slice() {
-                    [(Named::Target(slot), _)] if !self.permanent_targets.contains(slot) => {
-                        (target_ref(*slot), false)
-                    }
-                    _ => continue,
-                },
-                // A later instruction acts on the new objects; another
-                // reference reads what the instruction named (CR 608.2h).
-                Named::Produced {
-                    moved,
-                    onto_battlefield: false,
-                } if !operand(&path_local) && !moved.is_empty() => match moved.as_slice() {
-                    [(Named::Target(slot), _)] => (target_ref(*slot), false),
-                    _ => return Err(no("pronoun:moved-object")),
-                },
-                Named::Produced { .. } => (step_result(at, StepResultRole::Objects), false),
-                Named::Player => continue,
-                _ => return Err(no("pronoun:ambiguous")),
-            };
-            // CR 400.7: a found card a later instruction put onto the
-            // battlefield is known afterwards only as that permanent.
-            if matches!(
-                named,
-                Named::Produced {
-                    onto_battlefield: true,
-                    ..
-                }
-            ) && let Some(RefEntry::Ref(row)) = self
-                .out
-                .iter()
-                .rev()
-                .find(|entry| entry_path(entry) == format!("{at}/what"))
-                && let ResolvedRef::StepResult(moved) = row.r#ref.as_ref()
-                && moved.role == StepResultRole::Selection
-            {
-                superseded.push(step_result(&moved.step, StepResultRole::Selection));
-            }
-            if one
-                && matches!(named, Named::Selection)
-                && (at.ends_with("/for")
-                    && sentence_of(at) == sentence_of(path)
-                    && after(step_of(at).unwrap_or_default(), path)
-                    || at.ends_with("/until") && next_sentence(at) == Some(sentence_of(path)))
-            {
-                found.push(candidate.0.clone());
-            } else if sentence_of(at) == sentence_of(path) {
-                near = true;
-            }
-            if !types.is_empty()
-                && let Some(described) = self
-                    .paths
-                    .filter(&format!("{at}/filter"))
-                    .and_then(|filter| filter.types.as_deref())
-            {
-                if types.iter().all(|t| described.contains(t)) {
-                    agree = true;
-                } else {
-                    disagree.push(candidate.0.clone());
-                }
-            }
-            if matches!(named, Named::Selection)
-                && let Some(number) = self.paths.object(at).and_then(printed_number)
-                && number != one
-            {
-                miscounted.push(candidate.0.clone());
-            }
-            if !candidates.contains(&candidate) {
-                candidates.push(candidate);
-            }
-        }
-        // "Whenever you cast a spell, ... that spell's mana value": a noun
-        // restating the described class names the event's object.
-        if cls.is_some()
-            && cls == self.event_class
-            && let Some(trigger) = self.trigger
-            && !self.grouped
-        {
-            let candidate = (event_object(crate::resolution::event_tag(trigger)), false);
-            if !candidates.contains(&candidate) {
-                candidates.push(candidate);
-            }
-        }
-        // "Put a counter on target creature. That creature gains flying":
-        // the noun restates an antecedent's described type.
-        if agree {
-            candidates.retain(|(c, _)| !disagree.contains(c));
-        }
-        candidates.retain(|(c, _)| !superseded.contains(c));
-        // CR 608.2c: "destroy all creatures, then return a creature card
-        // ... It's a black Zombie": a singular pronoun cannot name a group
-        // an instruction printed, nor a plural one a single object.
-        candidates.retain(|(c, _)| !miscounted.contains(c));
-        if candidates.iter().any(|(_, fallback)| !fallback) {
-            candidates.retain(|(_, fallback)| !fallback);
-        } else if cost_objects {
-            return Err(no("pronoun:not-direct"));
-        }
-        // CR 701.23a: "search their library for a card, put that card (it)
-        // onto the battlefield": the pronoun names the card the sentence's
-        // search found, over objects an earlier sentence named; an object a
-        // later instruction of the sentence made (CR 400.7) may be meant.
-        // CR 701.20a: "reveal cards ... until you reveal a creature card. Put
-        // that card onto the battlefield" names the card the reveal found.
-        if let [card] = found.as_slice()
-            && candidates.len() > 1
-            && !near
-        {
-            candidates.retain(|(c, _)| c == card);
-        }
-        let [(entry, _)] = candidates.as_slice() else {
-            return Err(no("pronoun:ambiguous"));
-        };
-        // "This creature deals damage equal to its power": an amount may
-        // read the object its own instruction names; "it deals damage equal
-        // to its power" reads the damage source both pronouns name.
-        let step = step_of(path);
-        let subject = step.and_then(|step| {
-            let source = format!("{step}/source");
-            self.out
-                .iter()
-                .find(|entry| entry_path(entry) == source)
-                .and_then(|entry| match entry {
-                    RefEntry::Ref(row) => Some(row.r#ref.as_ref()),
-                    _ => None,
-                })
-        });
-        if path.contains("/amount")
-            && subject != Some(entry)
-            && self
-                .named
-                .iter()
-                .any(|(_, at)| step_of(at).is_some() && step_of(at) == step)
-        {
-            return Err(no("pronoun:amount"));
-        }
-        // CR 400.7, 608.2c: an object an instruction selected or found
-        // after the last move ("sacrifice a land. If you do, search ... put
-        // them onto the battlefield", "shuffles it ..., then reveals the top
-        // card") is not an object that move could have named.
-        let reaches = |at: &&String| in_scope(at, path);
-        let last_move = self.moves.iter().rfind(reaches);
-        let selected_after_move = matches!(entry, ResolvedRef::StepResult(result)
-        if matches!(result.role, StepResultRole::Selection | StepResultRole::Objects)
-            && last_move.is_some_and(|moved| {
-                after(moved, &result.step) && step_of(&result.step) != Some(moved.as_str())
-            }));
-        if last_move.is_some() && !selected_after_move {
-            return Err(no("pronoun:after-move"));
-        }
-        if self.introduced.iter().any(|at| reaches(&at)) {
-            return Err(no("pronoun:after-new-object"));
-        }
-        // CR 400.7, 608.2h: a source a cost moved is known only by its last
-        // known information, as a damage source.
-        if self.source_moved
-            && matches!(entry, ResolvedRef::Source(_))
-            && !path.ends_with("/source")
-        {
-            return Err(no("pronoun:source-moved"));
-        }
-        Ok(entry.clone())
-    }
-
-    /// CR 201.5: "other"/"another" in a permanent's ability excludes the
-    /// permanent itself.
-    fn other(&mut self, parent: &str, path: &str) -> Proof<()> {
-        if self.kind == "spell"
-            || !self.permanent
-            || self.mentioned
-            || self.unordered > 0
-            || ((self.moved || self.left) && !path.starts_with("/trigger"))
-        {
-            return Err(no("other:context"));
-        }
-        if let Some((sentence, rest)) = path
-            .strip_prefix("/effects/")
-            .and_then(|rest| rest.split_once('/'))
-            && (sentence != "0"
-                || rest
-                    .strip_prefix("steps/")
-                    .and_then(|rest| rest.split_once('/'))
-                    .is_some_and(|(step, _)| step != "0"))
-        {
-            return Err(no("other:later-instruction"));
-        }
-        if let Some((_, relative)) = path
-            .strip_prefix("/costs/")
-            .and_then(|rest| rest.split_once('/'))
-            && relative != "what/filter/other"
-        {
-            return Err(no("other:cost"));
-        }
-        // CR 601.2c: "two other targets" are other than the instruction's
-        // first target, not the source.
-        if matches!(
-            self.paths.object(parent),
-            Some(ast::ObjectRef::AnyTarget(_))
-        ) {
-            return Err(no("other:target"));
-        }
-        self.refer(path.to_owned(), source());
         Ok(())
     }
 }
@@ -4407,7 +3931,7 @@ mod tests {
         );
         assert_eq!(
             test_refs(decree(&["creature"]), true).unwrap_err().0,
-            "pronoun:ambiguous"
+            "ref:ambiguous"
         );
     }
 
@@ -4560,7 +4084,7 @@ mod tests {
     fn whole_cards_with_unproved_references_reject_at_the_account() {
         let neighbours = [
             (
-                "account:pronoun:after-move",
+                "account:ref:moved",
                 cuts!("2244bef9-1e4e-44ed-9b27-810f04f9e611"),
             ), // Entrapment Maneuver
             (

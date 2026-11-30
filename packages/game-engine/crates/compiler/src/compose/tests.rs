@@ -3161,11 +3161,12 @@ fn typed_delayed_departure_requires_an_event_and_capture() {
     let lucius = include_str!(
         "../../../../tests/fixtures/phase1-r5/fa726aac-f4ae-4e34-ac08-36c1f50215f3.json"
     );
-    assert!(matches!(
-        compile(R5, lucius),
-        CompileResult::Unsupported { path, reason }
-            if path == "account" && reason == "account:pronoun:ambiguous"
-    ));
+    let result = compile(R5, lucius);
+    assert!(
+        matches!(&result, CompileResult::Unsupported { path, reason }
+            if path == "account" && reason == "account:ref:ambiguous"),
+        "{result:?}"
+    );
     let row: serde_json::Value = serde_json::from_str(lucius).unwrap();
     let ast::Effect::CreateDelayedTrigger(delayed) = serde_json::from_value(
         row["faces"][0]["result"]["abilities"][1]["effects"][1]["steps"][0].clone(),
