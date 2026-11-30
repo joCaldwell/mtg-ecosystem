@@ -89,6 +89,7 @@ pub enum Payment {
 pub enum ChoiceSubjects {
     Objects { set: SetExpr },
     CounterHolders,
+    PreviousTokenCreation,
 }
 
 /// The instruction performed on the selected subjects.
@@ -98,6 +99,7 @@ pub enum SubjectChoiceAction {
     ReturnToOwnerHand,
     CopyToken,
     AddExistingCounters { amount: u32 },
+    AttachSource,
 }
 
 /// Control over verbs. A node is performed in written order (CR 608.2c).

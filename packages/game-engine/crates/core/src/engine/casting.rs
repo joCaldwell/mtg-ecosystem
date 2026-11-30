@@ -688,10 +688,13 @@ impl RulesTxn {
             destination
         }
     }
-    /// CR 800.4a: a departed player casts nothing.
+    /// CR 800.4a, 702.61a: casting prohibitions apply to every permission.
     pub(crate) fn validate_cast_permission(&self, player: PlayerId) -> Result<(), String> {
         if !self.is_live(player) {
             return Err("departed player cannot cast spells".into());
+        }
+        if self.stack_restricts_actions() {
+            return Err("a spell on the stack prohibits casting".into());
         }
         Ok(())
     }

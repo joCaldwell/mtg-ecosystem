@@ -390,6 +390,12 @@ IDs or map iteration; simultaneous competing attachments reject (CR 613.7m).
 Equip announces one controlled creature at sorcery timing and moves the
 Equipment if both incarnations remain legal. Equip can require a legendary
 creature or a creature of one supported subtype when targeting (CR 702.6c).
+Living weapon, For Mirrodin! and job select trigger on their Equipment's
+entry. Each uses ordinary token creation and attaches in the same
+resolution to one creature from the resulting batch (CR 702.92, 702.163,
+702.182). If a replacement creates multiple eligible tokens, their controller
+chooses one. The Equipment can leave before resolution and the trigger
+still creates the token.
 Enchant permanent, one permanent type or a union of permanent types uses
 the same type test for targeting, entry and ongoing legality. Enchant player
 rejects at the player host boundary. Protection or an ineligible host sends an
