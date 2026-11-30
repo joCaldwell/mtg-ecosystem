@@ -309,6 +309,75 @@ fn scar_annihilates_with_plus_one_counters_and_bounds_their_removal_cost() {
     assert_eq!(zone(&g, 0), Zone::Graveyard { owner: PlayerId(0) });
 }
 
+#[test]
+fn counter_threshold_matches_actual_entry_and_all_counters_in_one_placement() {
+    use mtg_contracts::kir::{EventPattern, Node, Pred};
+
+    let mut prepared = board(&[(SPIKE_FEEDER, None)])
+        .permanent_or_hand("Spike Feeder", 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .libraries("Island", 4)
+        .prepare();
+    let catalog = std::sync::Arc::make_mut(&mut prepared.catalog);
+    let feeder = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Spike Feeder")
+        .unwrap();
+    // Synthetic threshold observers share the entry's committed counter
+    // change. One count is crossed and the other has yet to be reached.
+    for threshold in [2, 3] {
+        feeder.triggered.push(TriggeredAbility {
+            modal: None,
+            functioning_zone: FunctioningZone::Battlefield,
+            condition: TriggerCondition::on(EventPattern::CounterThreshold {
+                object: Pred::source(),
+                counter: CounterKind::PlusOnePlusOne,
+                threshold,
+                increasing: true,
+            }),
+            program: SpellProgram {
+                instructions: vec![Instruction::Kernel {
+                    source_block: threshold,
+                    node: Node::Do(Verb::Draw {
+                        player: PlayerExpr::you(Context::Triggered),
+                        amount: Amount::fixed(1),
+                    }),
+                }],
+                ..SpellProgram::instructions(SpellTiming::Instant)
+            },
+        });
+    }
+    feeder.source_labels = None;
+    feeder.capabilities = feeder.requirements();
+    let prepared = witness_scenario(catalog.clone(), prepared.config);
+    let mut game = Game::with_trace(prepared, TraceMode::Detailed);
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[1, 2, 3]);
+    settle(&mut game);
+    let seen = game
+        .trace()
+        .diagnostics()
+        .filter_map(|event| {
+            let Event::TriggerCollected {
+                witness: TriggerEventWitness::CounterChanged { change, .. },
+                ..
+            } = event
+            else {
+                return None;
+            };
+            Some(change.as_ref())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].previous, Quantity::zero());
+    assert_eq!(seen[0].current, Quantity::from(2));
+    assert!(seen[0].with_entry.is_some());
+    assert_recoverable((&game).into());
+}
+
 fn next_turn(g: &mut Game) {
     let turn = g.state.rules.turn.number;
     for _ in 0..100 {

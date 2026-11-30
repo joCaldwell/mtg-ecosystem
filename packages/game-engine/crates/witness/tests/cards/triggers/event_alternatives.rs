@@ -11,6 +11,7 @@ const MACH_1: &str = record!("75810ce7-328c-4512-8e36-fd3badbd3997");
 const ZULAPORT_CUTTHROAT: &str = record!("76b003e0-15af-4f22-bdf2-1ade5430964a");
 const BLOOD_ARTIST: &str = record!("blood-artist");
 const FALKENRATH_NOBLE: &str = record!("3739b179-bc81-4737-8376-66a57e16b942");
+const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
 
 fn tokens(g: &Game, seat: u8) -> usize {
     g.state
@@ -77,6 +78,76 @@ fn event_alternatives_attack_or_block_trigger_once_each() {
     assert_eq!((collected(&g, attacker), collected(&g, blocker)), (1, 1));
     settle(&mut g);
     assert_recoverable((&g).into());
+}
+
+#[test]
+fn event_alternatives_match_the_committed_destination_once() {
+    use mtg_contracts::kir::{Atom, Pred};
+
+    for unearth in [false, true] {
+        let mut definitions = compiled(&[VELA, DREGSCAPE_ZOMBIE], false);
+        let observer = &mut definitions[0];
+        let creature = Pred(vec![Atom::Type {
+            kind: CardKind::Creature,
+        }]);
+        let dies = EventPattern::Dies {
+            object: creature.clone(),
+        };
+        let mut death_only = observer.triggered[0].clone();
+        death_only.condition = TriggerCondition::on(dies.clone());
+        observer.triggered[0].condition = TriggerCondition::on(EventPattern::AnyOf {
+            first: Box::new(dies),
+            second: Box::new(EventPattern::LeavesBattlefield {
+                object: creature,
+                without_dying: false,
+            }),
+        });
+        observer.triggered.push(death_only);
+        observer.source_labels = None;
+        observer.capabilities = observer.requirements();
+        let owner = PlayerId(0);
+        let prepared = prepare(
+            board_with(definitions, TurnStep::PrecombatMain)
+                .permanent_or_hand("Vela the Night-Clad", 0, 0, false)
+                .card(
+                    "Dregscape Zombie",
+                    0,
+                    0,
+                    if unearth {
+                        Zone::Graveyard { owner }
+                    } else {
+                        Zone::Battlefield
+                    },
+                )
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Lightning Bolt", 0, 0, true)
+                .permanent_or_hand("Mountain", 0, 0, false),
+        );
+        let mut game = Game::with_trace(prepared, TraceMode::Detailed);
+        let observer = Driver::object(&game, 0);
+        if unearth {
+            let object = Driver::object(&game, 1);
+            Driver::action(&mut game, Action::ActivateAbility { object, ability: 0 });
+            Driver::pay(&mut game, &[2]);
+            settle(&mut game);
+        }
+        let subject = Driver::object(&game, 1);
+        Driver::cast(&mut game, CardId(3));
+        Driver::pick_object(&mut game, subject);
+        Driver::pay(&mut game, &[4]);
+        settle(&mut game);
+        let successor = Driver::object(&game, 1);
+        assert_eq!(
+            game.zone(successor),
+            Some(if unearth {
+                Zone::Exile
+            } else {
+                Zone::Graveyard { owner }
+            })
+        );
+        assert_eq!(collected(&game, observer), if unearth { 1 } else { 2 });
+        assert_recoverable((&game).into());
+    }
 }
 
 /// Vela the Night-Clad: "Whenever Vela or another creature you control
@@ -597,7 +668,10 @@ fn event_alternatives_becomes_blocked_by_a_creature_triggers_per_blocker() {
         g.definition(CardId(0)).unwrap().triggered[0]
             .condition
             .pattern(),
-        EventPattern::BlockedByCreature { .. }
+        EventPattern::BlockingPair {
+            subject: mtg_contracts::kir::BlockingSubject::Attacker,
+            ..
+        }
     ));
     declare(&mut g, &[tiger], &[(a, tiger), (b, tiger)], 2);
     checked(&g);

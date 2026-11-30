@@ -106,6 +106,7 @@ fn board() -> Board {
         profile_digest: digest(&config).unwrap(),
         config,
         match_source: None,
+        stack_limit: None,
     };
     let mut game = Game::new(prepared);
     to_step(&mut game, 1, TurnStep::DeclareAttackers);

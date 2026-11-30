@@ -4,7 +4,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-// See docs/game-engine-board-mechanics.md#movement-sacrifice-and-board-wide-effects.
+// See docs/game-engine-architecture.md#runtime-invariants.
 // Historical derivations remain linked from docs/game-engine-evidence.md.
 
 /// Current facts refresh while the exact target remains in its expected public

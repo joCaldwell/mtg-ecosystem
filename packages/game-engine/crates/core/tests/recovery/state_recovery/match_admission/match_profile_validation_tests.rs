@@ -106,14 +106,6 @@ fn embedded_profiles_fit_shared_stack_and_trigger_capacities() {
             "{}: basic triggered sources invalidate singleton sizing",
             profile.name
         );
-        let cast_wave = catalog
-            .cast_trigger_fanout_bound(400)
-            .expect("cast trigger sizing overflow");
-        assert!(
-            cast_wave < STACK_LIMIT / 2,
-            "{}: cast trigger bound {cast_wave} exceeds shared stack policy",
-            profile.name
-        );
         let sources = 4 * catalog
             .definitions
             .iter()

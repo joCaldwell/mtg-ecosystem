@@ -11,8 +11,8 @@ pub(crate) enum SetMove {
     Exile,
     Hand,
 }
-// Set semantics: docs/game-engine-board-mechanics.md#movement-sacrifice-and-board-wide-effects.
-// Shared resource bounds: docs/game-engine-capacity-policy.md.
+// Set semantics: docs/game-engine-architecture.md#runtime-invariants.
+// Shared resource bounds: docs/game-engine-architecture.md#capacity-faults.
 
 impl RulesTxn {
     pub(crate) fn stack_mana_value(&self, entry: &StackInstance) -> Result<Quantity, String> {
