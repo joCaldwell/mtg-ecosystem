@@ -440,6 +440,24 @@ pub(crate) fn lower_spend_rule(
     Ok(Some(rule))
 }
 
+/// "Shares a creature type with your commander" (CR 903.3): the shared
+/// creature type of exactly one commander you own, with no "among" scope.
+fn shares_creature_type_with_your_commander(relation: &ast::CharacteristicRelation) -> bool {
+    let ast::CharacteristicRelation::SharedValue(shared) = relation else {
+        return false;
+    };
+    let ast::CharacteristicOperand::Object(operand) = shared.with.as_ref() else {
+        return false;
+    };
+    let ast::ObjectRef::Commander(commander) = operand.what.as_ref() else {
+        return false;
+    };
+    shared.characteristic == ast::SharedCharacteristic::CreatureType
+        && shared.among.is_none()
+        && matches!(*commander.owner, ast::PlayerRef::You(_))
+        && matches!(commander.count.as_ref(), ast::Amount::Fixed(fixed) if fixed.value == 1)
+}
+
 /// CR 106.6, 603.7a: "When that mana is spent to cast [spell], [effects]."
 /// The spell is read as cast (CR 601.2i); "shares a creature type with your
 /// commander" compares it with that player's commanders (CR 903.3,
@@ -459,15 +477,8 @@ pub(crate) fn lower_spend_trigger(
     filter.cls = None;
     let relations = filter.characteristic_relations.take().unwrap_or_default();
     let mut spell = spend_filter(filter, kir::Context::Triggered)?;
-    let commander = serde_json::json!({
-        "relation": "shared-value",
-        "characteristic": "creature-type",
-        "with": {"operand": "object",
-            "what": {"ref": "commander", "owner": {"player": "you"},
-                "count": {"amount": "fixed", "value": 1}}},
-    });
     for relation in &relations {
-        if serde_json::to_value(relation).ok().as_ref() != Some(&commander)
+        if !shares_creature_type_with_your_commander(relation)
             || !spell.0.contains(&Atom::Type {
                 kind: CardKind::Creature,
             })
