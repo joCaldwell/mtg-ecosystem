@@ -1652,3 +1652,19 @@ def guardrails(crates):
                                     for group, members in names.items()},
         'single_producer_kir_variants': {'count': len(single_producers), 'sites': single_producers},
     }
+
+
+if __name__ == '__main__':
+    # Rust and binder guardrail counts. Lanes run this on the PR base and head;
+    # every count must stay at or below base.
+    # Usage: python3 -B scripts/rework_sweep_guardrails.py [locked-archive-name] > out.json
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    name = sys.argv[1] if len(sys.argv) > 1 else 'oracle-ast-r7-grammar-b2-candidate.jsonl'
+    archive = Path(subprocess.check_output(
+        [sys.executable, '-B', 'scripts/inputs.py', 'path', name], text=True).strip())
+    counts = {**guardrails(Path('packages/game-engine/crates')), **binder_guardrails(archive)}
+    print(json.dumps(counts, indent=1, sort_keys=True, default=str))

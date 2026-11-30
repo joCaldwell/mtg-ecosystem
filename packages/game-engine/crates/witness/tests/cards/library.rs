@@ -3352,11 +3352,11 @@ fn private_top_selection_rejects_adjacent_destination() {
 }
 
 /// Pictures of Spider-Man's "reveal up to two creature cards from among
-/// them" refines the looked-at group through a pronoun the block account
-/// declines, so the card rejects whole.
+/// them" refines the looked-at group through a reference the block account
+/// cannot resolve to one antecedent, so the card rejects whole.
 #[test]
 fn private_top_selection_up_to_two_rejects_its_refined_group() {
-    crate::account_rejects(PICTURES_OF_SPIDER_MAN, "account:pronoun:refined-group");
+    crate::account_rejects(PICTURES_OF_SPIDER_MAN, "account:ref:ambiguous");
 }
 
 #[test]

@@ -365,9 +365,10 @@ fn vile_deacon_pumps_itself_by_every_cleric() {
 
 /// A spell's "other" names its announced target, which no board set
 /// excludes: the block account declines Sigil Blessing's "other" context
-/// and Chandra's Ignition's "its power", whose pronoun is not direct.
+/// and Chandra's Ignition's "each other creature", whose "other" has no
+/// board set to exclude its target from.
 #[test]
 fn spell_other_rejects_by_name() {
     crate::account_rejects(SIGIL, "account:other:context");
-    crate::account_rejects(IGNITION, "account:pronoun:not-direct");
+    crate::account_rejects(IGNITION, "account:other:context");
 }

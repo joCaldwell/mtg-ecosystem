@@ -239,7 +239,7 @@ fn behold_the_beyond_puts_the_found_cards_into_the_hand_it_discarded() {
 /// moved permanent.
 #[test]
 fn antecedents_a_move_may_have_named_or_a_lowering_lacks_still_reject() {
-    crate::account_rejects_in(R7, BIRTHING_RITUAL, "account:pronoun:after-move");
+    crate::account_rejects_in(R7, BIRTHING_RITUAL, "account:ref:moved");
     crate::rejects_at(
         R7,
         NECROMANTIC_SELECTION,
