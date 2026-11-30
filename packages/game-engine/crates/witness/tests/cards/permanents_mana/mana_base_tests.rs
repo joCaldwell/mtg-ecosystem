@@ -847,7 +847,7 @@ fn unsupported_named_mana_riders_and_restrictions_reject() {
             "Hall of the Bandit Lord",
             record!("32fe7ac4-86f5-44af-9f73-ee8f6a9ce2ba"),
             "account",
-            "account:pronoun:ambiguous",
+            "account:ref:unbound",
         ),
         (
             "Boreal Outrider",

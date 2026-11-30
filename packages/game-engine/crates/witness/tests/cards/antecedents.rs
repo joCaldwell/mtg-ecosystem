@@ -201,11 +201,12 @@ fn caldera_pyremaw_deals_its_own_power_after_the_counter() {
     assert!(game.current(bears).is_err());
 }
 
-/// "Kaervek deals damage equal to that spell's mana value": the block
-/// account does not prove the amount's pronoun, so Kaervek rejects whole.
+/// "Kaervek deals damage equal to that spell's mana value to any target":
+/// an amount in a step that also names a target is not proved to read the
+/// trigger's spell rather than that target, so Kaervek rejects whole.
 #[test]
 fn kaervek_rejects_its_unproved_spell_mana_value_pronoun() {
-    crate::account_rejects(KAERVEK, "account:pronoun:amount");
+    crate::account_rejects(KAERVEK, "account:ref:ambiguous");
 }
 
 /// "Whenever you cast a Spirit or Arcane spell, you may gain life equal to

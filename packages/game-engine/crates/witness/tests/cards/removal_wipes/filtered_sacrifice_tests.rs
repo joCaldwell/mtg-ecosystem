@@ -140,19 +140,32 @@ fn filtered_sacrifice_apnap_suspends_before_any_move() {
 }
 
 /// Planar Engineering: "Sacrifice two lands. Search your library for four
-/// basic land cards, put them onto the battlefield tapped": "them" agrees in
-/// number with both the sacrificed and the found lands, an ambiguity the
-/// block account declines. Roiling Regrowth's single sacrificed land cannot
-/// be "them" (witnessed in `library::pronoun_antecedents`). A land with
-/// hexproof keeps its own located rejection.
+/// basic land cards, put them onto the battlefield tapped": "them" is the
+/// operand of its own sentence's put, so it names that sentence's found
+/// lands, not the earlier sacrifice (CR 608.2c). A land with hexproof keeps
+/// its own located rejection.
 #[test]
-fn sacrifice_then_search_rejects_its_ambiguous_found_lands_pronoun() {
-    crate::account_rejects(
-        include_str!(
-            "../../../../../tests/fixtures/phase1-r5/dc48079a-b1c4-4c43-a989-418c78a264ec.json"
-        ),
-        "account:pronoun:ambiguous",
+fn sacrifice_then_search_puts_its_own_sentences_found_lands() {
+    let result = compile(include_str!(
+        "../../../../../tests/fixtures/phase1-r5/dc48079a-b1c4-4c43-a989-418c78a264ec.json"
+    ));
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("Planar Engineering must lower: {result:?}");
+    };
+    let spell = serde_json::to_value(&definition).unwrap()["spell"]["instructions"].clone();
+    let verb = |i: usize| spell[i]["node"]["do"]["verb"].as_str().map(str::to_owned);
+    assert_eq!(
+        (verb(0), verb(1), verb(2)),
+        (
+            Some("sacrifice".into()),
+            Some("search".into()),
+            Some("shuffle".into())
+        )
     );
+    let search = &spell[1]["node"]["do"]["search"];
+    assert_eq!(search["maximum"]["value"], "4");
+    assert_eq!(search["to"]["to"], "battlefield");
+    assert_eq!(search["to"]["tapped"], true);
     assert!(matches!(compile(include_str!(
         "../../../../../tests/fixtures/phase1-r5/134d5b82-7940-4b33-a922-7f9d1f403e50.json"
     )), mtg_compiler::CompileResult::Unsupported { reason, .. } if reason == "cell:keyword:hexproof:land"));
