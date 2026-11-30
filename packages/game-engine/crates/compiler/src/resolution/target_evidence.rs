@@ -17,6 +17,18 @@ impl<'a> Paths<'a> {
         Self(nodes)
     }
 
+    /// Every typed node of the original ability, operands included: the
+    /// innermost node printed at each path.
+    pub(crate) fn operands(ability: &'a ast::Ability) -> Self {
+        let mut nodes = BTreeMap::new();
+        ability.visit_operands(|path, node| {
+            if !matches!(node, ast::AbilityNode::Step(_)) {
+                nodes.insert(path.to_owned(), node);
+            }
+        });
+        Self(nodes)
+    }
+
     pub(crate) fn omit_subtree(&mut self, path: &str) {
         self.0.retain(|at, _| {
             at != path
@@ -74,6 +86,20 @@ impl<'a> Paths<'a> {
     pub(crate) fn object(&self, path: &str) -> Option<&'a ast::ObjectRef> {
         match self.0.get(path)? {
             ast::AbilityNode::Object(object) => Some(object),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn static_effect(&self, path: &str) -> Option<&'a ast::StaticEffect> {
+        match self.0.get(path)? {
+            ast::AbilityNode::StaticEffect(effect) => Some(effect),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn gained(&self, path: &str) -> Option<&'a ast::GainedAbility> {
+        match self.0.get(path)? {
+            ast::AbilityNode::GainedAbility(gained) => Some(gained),
             _ => None,
         }
     }

@@ -67,14 +67,18 @@ pub(super) fn closed_rider(ability: &ast::Ability) -> Option<&'static str> {
 /// CR 608.2d, 205.3m: the local creature type choice used by the next
 /// instruction. The evaluator independently proves the type and scope.
 fn local_creature_type_choice(site: &Site<'_>, result: &vocabulary::ResolvedRefStepResult) -> bool {
-    if result.role.as_str() != "choice"
-        || !site.path.ends_with("/chosenType")
-        || site.operand != Some(&serde_json::json!({"choice":"chosen-type"}))
-        || !site.ability.pointer(&result.step).is_some_and(|producer| {
-            producer["effect"] == "choose-value"
-                && producer["category"] == "creature-type"
-                && producer["who"] == serde_json::json!({"player":"you"})
-        })
+    let chosen = site.path.strip_suffix("/chosenType").is_some_and(|filter| {
+        let chosen = match site.nodes.node(filter) {
+            Some(ast::AbilityNode::Filter(filter)) => filter.chosen_type.as_deref(),
+            Some(ast::AbilityNode::CastFilter(filter)) => filter.chosen_type.as_deref(),
+            _ => None,
+        };
+        chosen.is_some_and(|chosen| chosen.kind.is_none())
+    });
+    if result.role != vocabulary::StepResultRole::Choice
+        || !chosen
+        || !matches!(site.nodes.effect(&result.step), Some(ast::Effect::CreatureType(choice))
+            if matches!(*choice.who, ast::PlayerRef::You(_)))
     {
         return false;
     }
@@ -96,10 +100,10 @@ fn local_creature_type_choice(site: &Site<'_>, result: &vocabulary::ResolvedRefS
     let Some(sentence) = sentence.parse::<usize>().ok() else {
         return false;
     };
-    site.ability
-        .pointer(&format!("{producer_sentence}/steps"))
-        .and_then(Value::as_array)
-        .is_some_and(|steps| index + 1 == steps.len())
+    // The producer ends its step list: no member follows it.
+    site.nodes
+        .node(&format!("{producer_sentence}/steps/{}", index + 1))
+        .is_none()
         && site
             .path
             .starts_with(&format!("{effects}/{}/steps/0/", sentence + 1))
@@ -163,25 +167,30 @@ impl Resolution {
     /// has a lowering or is rejected under `ref:<role>:<block kind>`.
     #[cfg(test)]
     pub(super) fn references(&self, abilities: &Value) -> Result<(), Failure> {
-        self.references_with_types(abilities, &[])
+        let typed: Vec<ast::Ability> = decode(&abilities.to_string(), "abilities")?;
+        self.references_with_types(&typed)
     }
 
-    pub(super) fn references_with_types(
-        &self,
-        abilities: &Value,
-        typed: &[ast::Ability],
-    ) -> Result<(), Failure> {
-        for (index, block) in self.blocks()?.iter().enumerate() {
-            let ability = &abilities[index];
+    pub(super) fn references_with_types(&self, typed: &[ast::Ability]) -> Result<(), Failure> {
+        let blocks = self.blocks()?;
+        if typed.len() != blocks.len() {
+            return Err(unsupported(
+                "resolution",
+                "resolution does not cover the AST blocks",
+            ));
+        }
+        for (block, ability) in blocks.iter().zip(typed) {
             let kind = BlockKind::of(ability);
-            let typed_ability = typed.get(index);
-            let inspection = typed_ability.is_some_and(certified_inspection);
-            let movement = typed_ability.filter(|_| {
-                block.refs.iter().any(|entry| {
+            let nodes = target_evidence::Paths::operands(ability);
+            let inspection = certified_inspection(ability);
+            let movement = block
+                .refs
+                .iter()
+                .any(|entry| {
                     matches!(entry, RefEntry::Ref(r) if matches!(&*r.r#ref,
                         ResolvedRef::StepResult(s) if s.role == vocabulary::StepResultRole::Objects))
                 })
-            }).map(target_evidence::Paths::new);
+                .then(|| target_evidence::Paths::new(ability));
             for entry in &block.refs {
                 let (path, scope, role) = match entry {
                     RefEntry::Ref(r) => (&r.path, r.scope.as_deref(), Role::Resolved(&r.r#ref)),
@@ -201,22 +210,21 @@ impl Resolution {
                 let site = Site {
                     kind,
                     ability,
-                    typed_ability,
+                    nodes: &nodes,
                     movement: movement.as_ref(),
                     block,
                     path,
                     scope,
-                    operand: ability.pointer(path),
                 };
                 if inspection && path.starts_with("/effects/") {
                     continue;
                 }
                 if let Role::Resolved(ResolvedRef::LinkedResult(link)) = role
-                    && linked_entry_choice(abilities, &site, link)
+                    && linked_entry_choice(typed, &site, link)
                 {
                     continue;
                 }
-                let evaluated = typed_ability.and_then(|block| evaluated_site(block, path));
+                let evaluated = evaluated_site(ability, path);
                 let admitted = match (evaluated, role) {
                     (Some(kind), Role::Resolved(reference)) => {
                         evaluated_reference(reference, kind, &site)
@@ -503,7 +511,7 @@ impl Resolution {
     pub(super) fn control_player(
         &self,
         index: usize,
-        ability: &Value,
+        ability: &ast::Ability,
         path: &str,
         context: kir::Context,
     ) -> Result<Option<kir::PlayerExpr>, Failure> {
@@ -512,6 +520,7 @@ impl Resolution {
             .get(index)
             .ok_or_else(|| invalid("resolution", "missing block"))?;
         let kind = BlockKind::of(ability);
+        let nodes = target_evidence::Paths::operands(ability);
         let of = format!("{path}/of");
         Ok(block.refs.iter().find_map(|entry| match entry {
             // CR 608.2h: "its controller" the account evaluates, whose
@@ -519,8 +528,7 @@ impl Resolution {
             RefEntry::Evaluated(e)
                 if e.path == path
                     && e.scope.is_none()
-                    && ability.pointer(path).and_then(|who| who.get("player"))
-                        == Some(&Value::from("controller")) =>
+                    && matches!(nodes.player(path), Some(ast::PlayerRef::Controller(_))) =>
             {
                 block.refs.iter().find_map(|entry| match entry {
                     RefEntry::Ref(r) if r.path == of && r.scope.is_none() => {
@@ -542,7 +550,7 @@ impl Resolution {
                 }
                 ResolvedRef::EventPlayer(e) if kind == BlockKind::Triggered => {
                     kernel_event_player(&e.role)
-                        .filter(|(_, trigger)| ability["trigger"]["trigger"] == *trigger)
+                        .filter(|(_, trigger)| trigger_tag(ability) == Some(*trigger))
                         .map(|(role, _)| kir::PlayerExpr::event(role))
                 }
                 _ => None,
@@ -694,12 +702,12 @@ enum BlockKind {
 }
 
 impl BlockKind {
-    fn of(ability: &Value) -> Self {
-        match ability["kind"].as_str() {
-            Some("spell") => Self::Spell,
-            Some("activated" | "loyalty") => Self::Activated,
-            Some("triggered" | "chapter") => Self::Triggered,
-            Some("static") => Self::Static,
+    fn of(ability: &ast::Ability) -> Self {
+        match ability {
+            ast::Ability::Spell(_) => Self::Spell,
+            ast::Ability::Activated(_) | ast::Ability::Loyalty(_) => Self::Activated,
+            ast::Ability::Triggered(_) | ast::Ability::Chapter(_) => Self::Triggered,
+            ast::Ability::Static(_) => Self::Static,
             _ => Self::Other,
         }
     }
@@ -728,40 +736,70 @@ impl BlockKind {
 /// CR 607.2d: the consuming term reads the unique printed choice on this
 /// face. Verify the account's producer against the actual source AST.
 fn linked_entry_choice(
-    abilities: &Value,
+    abilities: &[ast::Ability],
     site: &Site<'_>,
     link: &vocabulary::ResolvedRefLinkedResult,
 ) -> bool {
+    #[derive(PartialEq)]
+    enum Category {
+        CreatureType,
+        Color,
+    }
     if site.scope.is_some() || link.role != vocabulary::StepResultRole::Choice {
         return false;
     }
+    let mana = first_step(site.ability, 0).and_then(|step| match step {
+        ast::Effect::AddMana(mana) => Some(mana),
+        _ => None,
+    });
     let category = match (site.kind, site.path) {
         (
             BlockKind::Activated,
             "/effects/0/steps/0/restriction/uses/0/filter/chosenType"
             | "/effects/0/steps/0/restriction/uses/1/source/chosenType"
             | "/effects/0/steps/0/riders/0/spentOn/0/filter/chosenType",
-        ) if site.ability["effects"][0]["steps"][0]["effect"] == "add-mana" => "creature-type",
-        (BlockKind::Static, "/effect/what/filter/chosenType") => "creature-type",
+        ) if mana.is_some() => Category::CreatureType,
+        (BlockKind::Static, "/effect/what/filter/chosenType") => Category::CreatureType,
         (BlockKind::Activated, "/effects/0/steps/0/mana/choice")
-            if site.ability["effects"][0]["steps"][0]["mana"]["mana"] == "chosen-color" =>
+            if mana
+                .is_some_and(|mana| matches!(*mana.mana, ast::ManaProduction::ChosenColor(_))) =>
         {
-            "color"
+            Category::Color
         }
-        (BlockKind::Static, "/effect/what/filter/chosenColor") => "color",
+        (BlockKind::Static, "/effect/what/filter/chosenColor") => Category::Color,
         _ => return false,
     };
-    let Ok(index) = usize::try_from(link.block) else {
+    let Some(ast::Ability::Static(producer)) = usize::try_from(link.block)
+        .ok()
+        .and_then(|index| abilities.get(index))
+    else {
         return false;
     };
-    let producer = &abilities[index];
-    let path = "/effect/effects/0/steps/0";
-    producer["kind"] == "static"
-        && producer["effect"]["static"] == "as-enters"
-        && link.step == path
-        && producer
-            .pointer(path)
-            .is_some_and(|step| step["effect"] == "choose-value" && step["category"] == category)
+    let ast::StaticEffect::AsEnters(entry) = &*producer.effect else {
+        return false;
+    };
+    let step = entry
+        .effects
+        .first()
+        .and_then(|sentence| sentence.steps.first());
+    link.step == "/effect/effects/0/steps/0"
+        && match category {
+            Category::CreatureType => matches!(step, Some(ast::Effect::CreatureType(_))),
+            Category::Color => matches!(step, Some(ast::Effect::Color(_))),
+        }
+}
+
+/// The first instruction of root sentence `sentence`.
+fn first_step(ability: &ast::Ability, sentence: usize) -> Option<&ast::Effect> {
+    root_sentences(ability)?.get(sentence)?.steps.first()
+}
+
+/// The discriminant of a triggered block's event (CR 603.1).
+fn trigger_tag(ability: &ast::Ability) -> Option<&'static str> {
+    match ability {
+        ast::Ability::Triggered(block) => Some(block.trigger.tag()),
+        _ => None,
+    }
 }
 
 /// A reference entry's role: resolved in the closed vocabulary, or a
@@ -775,40 +813,39 @@ enum Role<'a> {
 /// Where one reference is printed.
 struct Site<'a> {
     kind: BlockKind,
-    ability: &'a Value,
-    typed_ability: Option<&'a ast::Ability>,
+    ability: &'a ast::Ability,
+    /// Every typed node of the block ([`target_evidence::Paths::operands`]).
+    nodes: &'a target_evidence::Paths<'a>,
     movement: Option<&'a target_evidence::Paths<'a>>,
     block: &'a BlockResolution,
     path: &'a str,
     scope: Option<&'a str>,
-    /// The AST operand at `path`, when it exists.
-    operand: Option<&'a Value>,
 }
 
 impl Site<'_> {
     /// CR 614.12: the incoming controller binds the printed entry condition
     /// and the count its entry counters are multiplied by.
     fn controller(&self) -> Option<ControllerRole> {
-        if self.kind == BlockKind::Static
-            && ((self.path.starts_with("/effect/condition/")
-                && self.ability["effect"]["static"] == "enters-tapped")
-                || (matches!(
-                    self.path,
-                    "/effect/who"
-                        | "/effect/costs/0/payer"
-                        | "/effect/costs/0/what/filter/zone/owner"
-                ) && self.ability["effect"]["static"] == "entry-choice")
-                || (self.path.starts_with("/effect/multiplier/")
-                    && self.ability["effect"]["static"] == "enters-with-counters")
-                || self
-                    .path
-                    .strip_suffix("/effects/0/steps/0/who")
-                    .is_some_and(|parent| {
-                        self.ability
-                            .pointer(parent)
-                            .is_some_and(|effect| effect["static"] == "as-enters")
-                    }))
-        {
+        use ast::StaticEffect as Static;
+        let effect = match self.ability {
+            ast::Ability::Static(block) => Some(&*block.effect),
+            _ => None,
+        };
+        let entering = match effect {
+            Some(Static::EntersTapped(_)) => self.path.starts_with("/effect/condition/"),
+            Some(Static::EntryChoice(_)) => matches!(
+                self.path,
+                "/effect/who" | "/effect/costs/0/payer" | "/effect/costs/0/what/filter/zone/owner"
+            ),
+            Some(Static::EntersWithCounters(_)) => self.path.starts_with("/effect/multiplier/"),
+            _ => false,
+        } || self
+            .path
+            .strip_suffix("/effects/0/steps/0/who")
+            .is_some_and(|parent| {
+                matches!(self.nodes.static_effect(parent), Some(Static::AsEnters(_)))
+            });
+        if self.kind == BlockKind::Static && entering {
             Some(ControllerRole::EnteringController)
         } else if self.quoted_ability() {
             // CR 109.5, 113.10a: "you" in a granted activated ability is
@@ -827,8 +864,8 @@ impl Site<'_> {
                 self.path.starts_with(&format!("{scope}/"))
                     && scope
                         .strip_suffix("/ability")
-                        .and_then(|grant| self.ability.pointer(grant))
-                        .is_some_and(|grant| grant["gained"] == "quoted")
+                        .and_then(|grant| self.nodes.gained(grant))
+                        .is_some_and(|grant| matches!(grant, ast::GainedAbility::Quoted(_)))
             })
     }
 
@@ -836,20 +873,127 @@ impl Site<'_> {
     fn effects_operand(&self) -> bool {
         self.path.starts_with("/effects/") && !self.path.ends_with("/of")
     }
-    /// The `ref` word the AST prints here.
-    fn word(&self) -> Option<&str> {
-        self.operand.and_then(|e| e["ref"].as_str())
+    /// The reference word the AST prints here.
+    fn word(&self) -> Option<Word> {
+        self.nodes.node(self.path).and_then(Word::of)
     }
     /// A printed target carries its selection identity (CR 601.2c).
     fn selection(&self) -> bool {
-        self.operand.is_some_and(|e| e.get("selectionId").is_some())
+        self.nodes.selection_id(self.path).is_some()
+            || self.path.strip_suffix("/between").is_some_and(|step| {
+                matches!(self.nodes.effect(step), Some(ast::Effect::ExchangeLifeTotals(exchange))
+                    if matches!(&*exchange.between, ast::EffectExchangeLifeTotalsBetween::Players(players)
+                        if players.selection_id.is_some()))
+            })
     }
     /// The bare printed player "you".
     fn you(&self) -> bool {
-        self.operand.is_some_and(|e| {
-            e.as_object()
-                .is_some_and(|o| o.len() == 1 && o.get("player") == Some(&Value::from("you")))
+        matches!(self.nodes.player(self.path), Some(ast::PlayerRef::You(_)))
+    }
+    /// The block's own trigger discriminant.
+    fn trigger(&self) -> Option<&'static str> {
+        trigger_tag(self.ability)
+    }
+}
+
+/// The reference word an operand prints (its `ref`), classified as the
+/// reference table reads it: the source, a printed target, a set, a pronoun
+/// naming an antecedent (CR 608.2c), an attached host, or any other noun.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Word {
+    This,
+    Target,
+    SelfObject,
+    /// "filter", "each" and "all": a set read operand by operand.
+    Set,
+    It,
+    That,
+    Them,
+    Rest,
+    /// "equipped" or "enchanted" (CR 301.5, 303.4).
+    Attached,
+    Commander,
+    Other,
+}
+
+impl Word {
+    fn of(node: ast::AbilityNode<'_>) -> Option<Self> {
+        use ast::{AbilityNode as Node, ObjectRef as Object};
+        Some(match node {
+            Node::Object(object) => match object {
+                Object::This(_) => Self::This,
+                Object::Target(_) => Self::Target,
+                Object::SelfObject(_) => Self::SelfObject,
+                Object::Filter(_) | Object::Each(_) | Object::All(_) => Self::Set,
+                Object::It(_) => Self::It,
+                Object::That(_) => Self::That,
+                Object::Them(_) => Self::Them,
+                Object::Rest(_) => Self::Rest,
+                Object::Variant29(_) => Self::Attached,
+                Object::Commander(_) => Self::Commander,
+                Object::PreventionEventObject(_)
+                | Object::ReplacementEventObject(_)
+                | Object::CopyResult(_)
+                | Object::ChoiceResult(_)
+                | Object::TriggerEventObject(_)
+                | Object::LibraryCards(_)
+                | Object::GraveyardCards(_)
+                | Object::Variant(_)
+                | Object::FromPool(_)
+                | Object::CardExtractionGroup(_)
+                | Object::AnyTarget(_)
+                | Object::TargetedBy(_)
+                | Object::Related(_)
+                | Object::SoulbondPair(_)
+                | Object::ZoneCards(_)
+                | Object::AmassedArmy(_)
+                | Object::VoteLeaders(_)
+                | Object::HauntedCreature(_)
+                | Object::Fortified(_) => Self::Other,
+            },
+            Node::CastRestrictionObject(ast::StaticEffectCastRestrictionWhat::This(_))
+            | Node::PaymentRestrictionObject(_) => Self::This,
+            Node::CastRestrictionObject(ast::StaticEffectCastRestrictionWhat::SelfObject(_))
+            | Node::PregameChoiceObject(_)
+            | Node::UnanimousChoiceSource(_) => Self::SelfObject,
+            Node::EntryObject(_) => Self::It,
+            // An object variant of these wrappers is the innermost node.
+            Node::OtherThan(_)
+            | Node::TargetedBySource(_)
+            | Node::TargetCountOf(_)
+            | Node::TimesCastWhat(_)
+            | Node::CountersRef(_)
+            | Node::CascadeExiledCards(_)
+            | Node::TriggerSpell(_) => Self::Other,
+            Node::Ability(_)
+            | Node::Sentence(_)
+            | Node::Condition(_)
+            | Node::Cost(_)
+            | Node::Trigger(_)
+            | Node::Step(_)
+            | Node::Effect(_)
+            | Node::Filter(_)
+            | Node::CastFilter(_)
+            | Node::AbilityRecipient(_)
+            | Node::CastKeywordRecipient(_)
+            | Node::Player(_)
+            | Node::PlayerFilter(_)
+            | Node::VotePlayers(_)
+            | Node::DamageTarget(_)
+            | Node::ZoneOwner(_)
+            | Node::Amount(_)
+            | Node::KeywordAmount(_)
+            | Node::LoyaltyCostAmount(_)
+            | Node::GainedAbility(_)
+            | Node::TextReplacement(_)
+            | Node::StaticEffect(_) => return None,
         })
+    }
+
+    /// A word naming an antecedent rather than a set, the source or a
+    /// printed target.
+    fn pronoun(self) -> bool {
+        matches!(self, Self::It | Self::That | Self::Them | Self::Rest)
     }
 }
 
@@ -1030,7 +1174,7 @@ fn evaluated_reference(reference: &ResolvedRef, kind: SiteKind<'_>, at: &Site<'_
     if at.scope.is_some() {
         return false;
     }
-    let trigger = at.ability["trigger"]["trigger"].as_str();
+    let trigger = at.trigger();
     match (class_of(reference, kind), reference) {
         (Some(Class::Controller), _) => controller_row(Some(reference), at),
         (Some(Class::EventPlayer), ResolvedRef::EventPlayer(event)) => {
@@ -1055,17 +1199,12 @@ fn evaluated_reference(reference: &ResolvedRef, kind: SiteKind<'_>, at: &Site<'_
                     .and_then(|cost| cost.strip_suffix("/what"))
                     .and_then(|index| index.parse::<usize>().ok())
                     .is_some_and(|index| {
-                        let costs = at.ability["costs"].as_array();
-                        costs.is_some_and(|costs| {
-                            costs
-                                .get(index)
-                                .is_some_and(|cost| cost["cost"] == "sacrifice")
-                                && costs
-                                    .iter()
-                                    .filter(|cost| cost["cost"] == "sacrifice")
-                                    .count()
-                                    == 1
-                        })
+                        let ast::Ability::Activated(block) = at.ability else {
+                            return false;
+                        };
+                        let sacrifice = |cost: &ast::Cost| matches!(cost, ast::Cost::Sacrifice(_));
+                        block.costs.get(index).is_some_and(sacrifice)
+                            && block.costs.iter().filter(|cost| sacrifice(cost)).count() == 1
                     })
         }
         (Some(Class::EventAmount), _) => {
@@ -1102,19 +1241,18 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
             at.path,
             "/effects/1/steps/0/mana/choice" | "/effects/1/steps/0/mana/amount/colors"
         )
-        && at.ability.pointer("/effects/0/steps/0/category") == Some(&Value::from("color"))
-        && at.ability.pointer("/effects/1/steps/0/mana/mana") == Some(&Value::from("chosen-color"))
+        && matches!(first_step(at.ability, 0), Some(ast::Effect::Color(_)))
+        && matches!(first_step(at.ability, 1), Some(ast::Effect::AddMana(mana))
+            if matches!(*mana.mana, ast::ManaProduction::ChosenColor(_)))
     {
         return matches!(resolved, Some(ResolvedRef::StepResult(result))
-            if result.step == "/effects/0/steps/0" && result.role == vocabulary::StepResultRole::Choice
-                && at.ability.pointer("/effects/0/steps/0/effect") == Some(&Value::from("choose-value")));
+            if result.step == "/effects/0/steps/0" && result.role == vocabulary::StepResultRole::Choice);
     }
     // Rows every operand word shares: a printed selection is an announced
     // target, a bare "you" the block's controller, and a pronoun an
     // announced target or an earlier step's result (CR 601.2c, 608.2c).
-    if matches!(at.word(), Some("equipped" | "enchanted"))
-        && !matches!(resolved, Some(ResolvedRef::AttachedTo(_)))
-    {
+    let word = at.word();
+    if word == Some(Word::Attached) && !matches!(resolved, Some(ResolvedRef::AttachedTo(_))) {
         return false;
     }
     if at.selection() && !matches!(resolved, Some(ResolvedRef::Target(_))) {
@@ -1124,44 +1262,47 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
         return matches!(resolved, Some(ResolvedRef::Controller(c)) if Some(c.role) == at.controller())
             && controller_row(resolved, at);
     }
-    let word = at.word();
     if at.kind == BlockKind::Triggered
         && at.path == "/condition/what"
         && at.scope.is_none()
-        && word == Some("commander")
-        && at.ability["condition"]["condition"] == "control"
+        && word == Some(Word::Commander)
+        && matches!(at.ability, ast::Ability::Triggered(block)
+            if matches!(block.condition.as_deref(), Some(ast::Condition::Control(_))))
     {
         return resolved.is_none();
     }
-    let reflexive = at.ability.pointer("/effects/1/steps/0/effect")
-        == Some(&Value::from("create-reflexive-trigger"));
+    let reflexive = matches!(
+        first_step(at.ability, 1),
+        Some(ast::Effect::CreateReflexiveTrigger(_))
+    );
     if let Some(ResolvedRef::EventObject(event)) = resolved {
         // The unmigrated pump reads the exact invocation source.
+        let own_event = at.trigger() == Some(event.role.as_str());
         if at.kind == BlockKind::Triggered
             && at.scope.is_none()
-            && word == Some("it")
+            && word == Some(Word::It)
             && matches!(event.role.as_str(), "enters" | "attacks")
-            && at.ability["trigger"]["trigger"] == event.role
+            && own_event
             && at.path == "/effects/0/steps/0/what"
-            && at.ability["effects"][0]["steps"][0]["effect"] == "pump"
+            && matches!(first_step(at.ability, 0), Some(ast::Effect::Pump(_)))
         {
             return true;
         }
         let self_event = at
-            .ability
-            .pointer("/trigger/what/ref")
-            .and_then(Value::as_str)
-            .is_some_and(|kind| matches!(kind, "this" | "self"));
+            .nodes
+            .node("/trigger/what")
+            .and_then(Word::of)
+            .is_some_and(|word| matches!(word, Word::This | Word::SelfObject));
         let reflexive_source = reflexive
             && at.path == "/effects/1/steps/0/effects/0/steps/0/source"
-            && at.ability.pointer("/trigger/trigger") == Some(&Value::from(event.role.as_str()))
+            && own_event
             && matches!(event.role.as_str(), "enters" | "dies" | "attacks")
             && self_event;
-        if word == Some("it") && reflexive_source {
+        if word == Some(Word::It) && reflexive_source {
             return true;
         }
     }
-    if word.is_some_and(|w| PRONOUNS.contains(&w))
+    if word.is_some_and(Word::pronoun)
         && !matches!(
             resolved,
             Some(ResolvedRef::Target(_) | ResolvedRef::StepResult(_))
@@ -1173,14 +1314,14 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
         None => word_row(word, at, |at| at.effects_operand()),
         Some(ResolvedRef::Source(_)) => match word {
             None => true,
-            Some("this") => at.scope.is_none(),
-            Some("target") => false,
+            Some(Word::This) => at.scope.is_none(),
+            Some(Word::Target) => false,
             _ => shared_word(word, at),
         },
         Some(ResolvedRef::Target(_)) => match word {
             None => true,
-            Some("this") => false,
-            Some("target") => {
+            Some(Word::This) => false,
+            Some(Word::Target) => {
                 at.scope.is_none()
                     || (reflexive
                         && at.scope == Some("/effects/1/steps/0")
@@ -1191,16 +1332,15 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
         },
         // CR 608.2c: "the rest" names exactly a remainder.
         Some(ResolvedRef::StepResult(s)) => {
-            word.is_none_or(|w| (w == "rest") == (s.role.as_str() == "remainder"))
-                && word_row(word, at, |at| {
-                    at.effects_operand()
-                        && (at
-                            .movement
-                            .is_some_and(|paths| paths.movement_result(at.path, s))
-                            || at.typed_ability.is_some_and(|ability| {
-                                step_producers::proves_link(at.block, ability, at.path, s)
-                            }))
-                })
+            word.is_none_or(|w| {
+                (w == Word::Rest) == (s.role == vocabulary::StepResultRole::Remainder)
+            }) && word_row(word, at, |at| {
+                at.effects_operand()
+                    && (at
+                        .movement
+                        .is_some_and(|paths| paths.movement_result(at.path, s))
+                        || step_producers::proves_link(at.block, at.ability, at.path, s))
+            })
         }
         Some(ResolvedRef::BoundVar(v)) => word_row(word, at, |at| {
             at.effects_operand() && v.id.starts_with("/effects/")
@@ -1216,7 +1356,7 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
             kernel_event_player(&e.role).is_none_or(|(_, trigger)| {
                 at.scope.is_none()
                     && at.kind == BlockKind::Triggered
-                    && at.ability["trigger"]["trigger"] == trigger
+                    && at.trigger() == Some(trigger)
             }) && word_row(word, at, |_| false)
         }
         // CR 301.5 and 303.4: only host scopes and host event subjects bind here.
@@ -1224,7 +1364,7 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
             (at.kind == BlockKind::Static
                 || (at.kind == BlockKind::Triggered && at.path == "/trigger/what"))
                 && at.scope.is_none()
-                && matches!(word, Some("equipped" | "enchanted"))
+                && word == Some(Word::Attached)
         }
         Some(ResolvedRef::EventObject(_) | ResolvedRef::AnnouncedX(_)) => {
             word_row(word, at, |_| false)
@@ -1245,17 +1385,17 @@ fn controller_row(resolved: Option<&ResolvedRef>, at: &Site<'_>) -> bool {
 
 /// Words every role reads the same way: a set, filter or self operand, and
 /// the source operand of a damage step.
-fn shared_word(word: Option<&str>, at: &Site<'_>) -> bool {
-    matches!(word, Some("self" | "filter" | "each" | "all")) || at.path.ends_with("/source")
+fn shared_word(word: Option<Word>, at: &Site<'_>) -> bool {
+    matches!(word, Some(Word::SelfObject | Word::Set)) || at.path.ends_with("/source")
 }
 
 /// A role read through its operand word: no word, or a shared word, is
 /// read operand by operand; "this" and "target" name their own roles;
 /// any other word follows the role's own `rest` rule.
-fn word_row(word: Option<&str>, at: &Site<'_>, rest: impl Fn(&Site<'_>) -> bool) -> bool {
+fn word_row(word: Option<Word>, at: &Site<'_>, rest: impl Fn(&Site<'_>) -> bool) -> bool {
     match word {
         None => true,
-        Some("this" | "target") => false,
+        Some(Word::This | Word::Target) => false,
         _ if shared_word(word, at) => true,
         _ => rest(at),
     }
@@ -1361,10 +1501,6 @@ fn canonical(
         Ok(raw.to_owned())
     }
 }
-
-/// AST reference words that name an antecedent rather than a set, the
-/// source or a printed target.
-const PRONOUNS: [&str; 4] = ["it", "that", "them", "rest"];
 
 /// Every operand object that names a reference (`ref`) or a player.
 fn collect_operands(value: &Value, path: String, out: &mut Vec<String>) {

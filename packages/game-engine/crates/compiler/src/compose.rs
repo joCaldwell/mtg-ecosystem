@@ -721,7 +721,7 @@ fn compose_face(
     let typed_blocks: Vec<ast::Ability> = decode(result.abilities.get(), "abilities")?;
     {
         binding_gate(
-            resolution.references_with_types(&printed, &typed_blocks),
+            resolution.references_with_types(&typed_blocks),
             &mut deferred,
         )?;
         // Every unaccounted step is its own binding blocker; `lower`
@@ -1306,7 +1306,7 @@ fn compose_face(
                         activation_restrictions::lower(restriction.as_deref(), &|path| {
                             resolution.control_player(
                                 block,
-                                &printed[block],
+                                &typed_blocks[block],
                                 path,
                                 Context::Activated,
                             )
@@ -1360,7 +1360,7 @@ fn compose_face(
                         conditional_mana::lower(&effects, &costs, kind, block, &|path| {
                             resolution.control_player(
                                 block,
-                                &printed[block],
+                                &typed_blocks[block],
                                 path,
                                 Context::Activated,
                             )
