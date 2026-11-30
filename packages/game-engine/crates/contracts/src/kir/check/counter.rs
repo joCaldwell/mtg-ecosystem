@@ -56,7 +56,9 @@ impl Walk<'_, '_> {
                             && !mana.colored.is_empty()
                             && !mana.colored.contains(&crate::Color::C)
                     }
-                    Payment::Sacrifice { .. } | Payment::Discard { .. } => false,
+                    Payment::Sacrifice { .. }
+                    | Payment::Discard { .. }
+                    | Payment::HybridMana { .. } => false,
                 };
         }
         matches!(

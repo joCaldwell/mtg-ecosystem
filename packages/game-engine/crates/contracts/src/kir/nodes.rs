@@ -79,6 +79,7 @@ pub enum Payment {
     Generic { amount: Amount },
     Life { amount: Amount },
     Mana { mana: ManaCost },
+    HybridMana { colors: [Color; 2] },
     Sacrifice { count: u32, filter: Pred },
     Discard { count: u32, filter: Pred },
 }

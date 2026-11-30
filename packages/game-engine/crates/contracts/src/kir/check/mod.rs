@@ -1498,6 +1498,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                     Payment::Mana { mana: cost }
                         if !cost.generic.is_negative() && !cost.colored.is_empty() => {}
                     Payment::Mana { .. } => return unaudited("invalid fixed mana payment"),
+                    Payment::HybridMana { colors: [first, second] }
+                        if first != second
+                            && ![*first, *second].contains(&Color::C)
+                            && payer.is_you() => {}
+                    Payment::HybridMana { .. } => {
+                        return unaudited("invalid hybrid resolution payment");
+                    }
                     Payment::Sacrifice { count: 1, filter }
                         if payer.is_you() && *filter == Pred::creatures() => {}
                     Payment::Sacrifice { .. } => return unaudited("unsupported sacrifice payment"),

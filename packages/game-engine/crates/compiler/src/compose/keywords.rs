@@ -5,6 +5,9 @@
 //! a matching set. Affinity and escape share their existing lowerers'
 //! printed operand proof. Devoid's all-zone color is part of the copiable
 //! characteristics.
+//! Spectacle (702.137) offers fixed alternative mana after an opponent's
+//! settled life loss this turn. Extort (702.101) offers one hybrid mana
+//! payment and links life gain to the resulting actual loss.
 //!
 //! Located gaps:
 //! - Madness (702.35) needs a discard replacement and a resolving trigger
@@ -24,10 +27,6 @@
 //!   triggered cast offer during resolution.
 //! - Storm (702.40) needs the count of earlier casts by all players and
 //!   retargetable spell copies of its exact spell.
-//! - Extort (702.101) needs an optional hybrid mana payment and life gain
-//!   linked to the total life actually lost by opponents.
-//! - Spectacle (702.137) needs turn life-loss history and a cost offer
-//!   bound to the eligible opponents at announcement.
 //! - Squad (702.157) and offspring (702.175) need a paid-cost entry
 //!   trigger that can copy the entrant's current or last known copiable
 //!   values, including the offspring power and toughness exception.
@@ -57,8 +56,6 @@ pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
         "suspend" => Some("keyword:suspend:exile-special-action-and-last-counter-cast"),
         "miracle" => Some("keyword:miracle:first-draw-reveal-and-triggered-cast"),
         "storm" => Some("keyword:storm:earlier-casts-and-retargetable-copies"),
-        "extort" => Some("keyword:extort:hybrid-payment-and-actual-opponent-life-loss"),
-        "spectacle" => Some("keyword:spectacle:turn-life-loss-and-cost-offer"),
         "squad" => Some("keyword:squad:entry-payment-count-and-permanent-copies"),
         "offspring" => Some("keyword:offspring:entry-payment-and-copiable-base-stats"),
         "replicate" => Some("keyword:replicate:cast-payment-count-and-retargetable-copies"),
@@ -358,6 +355,7 @@ const NAMED: &[&str] = &[
     "entwine",
     "escalate",
     "overload",
+    "spectacle",
     "split second",
     "outlast",
     "living weapon",
@@ -388,6 +386,7 @@ const NAMED: &[&str] = &[
     "changeling",
     "landwalk",
     "prowess",
+    "extort",
     "crew",
     "bushido",
     "afterlife",
@@ -480,7 +479,7 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
     let allowed: &[&str] = match name {
         "kicker" | "multikicker" | "buyback" | "evoke" | "echo" | "entwine" | "escalate"
         | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback"
-        | "morph" | "megamorph" | "outlast" => &["cost"],
+        | "morph" | "megamorph" | "outlast" | "spectacle" => &["cost"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],
         "equip" | "typecycling" => &["cost", "filter"],
@@ -1345,6 +1344,20 @@ pub(super) fn overload(
     })
 }
 
+pub(super) fn spectacle(
+    keyword: &ast::KeywordInstance,
+    block: u32,
+    text: &str,
+) -> Result<OptionalAdditionalManaCost, Failure> {
+    Ok(OptionalAdditionalManaCost {
+        identity: mtg_contracts::SPECTACLE_COST.into(),
+        source_block: block,
+        mana: keyword_mana(keyword, "Spectacle", text)?,
+        repeatable: false,
+        permanent_completion: None,
+    })
+}
+
 /// CR 702.42a, 702.120a: a fixed mana cost applies to the selected modes.
 pub(super) fn mode_cost(
     blocks: &[ast::Ability],
@@ -1523,6 +1536,7 @@ pub(super) fn enchant(keyword: &ast::KeywordInstance, text: &str) -> Result<Targ
 /// whether the keyword prints a fixed N.
 const TRIGGERED: &[(&str, bool)] = &[
     ("prowess", false),
+    ("extort", false),
     ("bushido", true),
     ("afterlife", true),
     ("soulshift", true),
@@ -2138,6 +2152,43 @@ pub(super) fn triggered(
         object: Ref::Source,
     };
     let pattern = match keyword.keyword.as_str() {
+        // CR 702.101a–b: one white or black mana per trigger, followed by
+        // simultaneous loss and gain from the amount actually lost.
+        "extort" if permanent => {
+            let you = PlayerExpr::you(Context::Triggered);
+            program.instructions.push(kernel(
+                Node::IfPays {
+                    payer: you.clone(),
+                    payment: kir::Payment::HybridMana {
+                        colors: [Color::W, Color::B],
+                    },
+                    required: false,
+                    node: Box::new(Node::Seq(vec![
+                        Node::Do(Verb::LoseLife {
+                            player: PlayerExpr::EachOpponent,
+                            amount: kir::Amount::fixed(1),
+                        }),
+                        Node::Do(Verb::GainLife {
+                            player: you.clone(),
+                            amount: kir::Amount::Var {
+                                of: Ref::StepResult {
+                                    step: 0,
+                                    role: kir::StepRole::Amount,
+                                },
+                            },
+                        }),
+                    ])),
+                },
+                block,
+            ));
+            EventPattern::Cast {
+                caster: you,
+                spell: Pred::default(),
+                nth: None,
+                targets_source: false,
+                target: Pred::default(),
+            }
+        }
         // CR 702.108a: "Whenever you cast a noncreature spell, this
         // creature gets +1/+1 until end of turn."
         "prowess" if creature => {

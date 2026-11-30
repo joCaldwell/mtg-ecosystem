@@ -2044,6 +2044,16 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                             && alternate.additional_sacrifice == base.additional_sacrifice
                             && alternate.optional_additional_costs == base.optional_additional_costs
                     }) => {}
+        Some(cost)
+            if cost.identity == crate::SPECTACLE_COST
+                && !cost.repeatable
+                && cost.permanent_completion.is_none()
+                && evoke_triggers.is_empty()
+                && d.spell.is_some()
+                && !d.x_mana_cost
+                && c.hybrid_mana.is_empty()
+                && !cost.mana.generic.is_negative()
+                && !cost.mana.colored.contains(&Color::C) => {}
         _ => return cell("keyword", "alternative-cost"),
     }
     // CR 702.30a: an echo trigger is exactly the keyword's own ability on a

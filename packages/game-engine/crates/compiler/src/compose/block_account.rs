@@ -1109,7 +1109,7 @@ fn keyword_cost(keyword: &str) -> KeywordCost {
         // CR 601.2b, 601.2f-h: the player casting the card pays an
         // alternative or additional cost a keyword prints.
         "buyback" | "dash" | "entwine" | "escalate" | "escape" | "evoke" | "flashback"
-        | "kicker" | "multikicker" | "overload" => {
+        | "kicker" | "multikicker" | "overload" | "spectacle" => {
             KeywordCost::Payer(You::Role(ControllerRole::ProspectiveCaster))
         }
         // CR 116.2c, 702.37c: turning a face-down permanent up is the

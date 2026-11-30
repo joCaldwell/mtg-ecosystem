@@ -78,7 +78,7 @@ impl RulesTxn {
         {
             match &definition.alternative_spell {
                 Some(alternate)
-                    if optional_costs::alternative_cost_in_zone(definition, object.zone)
+                    if self.alternative_cost_offer(definition, object.zone, player)
                         .is_some()
                         && self
                             .spell_proposal_obstacle(
@@ -418,7 +418,7 @@ impl RulesTxn {
         };
         let definition = self.copiable_definition(source)?;
         let Some(alternative) =
-            optional_costs::alternative_cost_in_zone(definition, proposal.cast_from)
+            self.alternative_cost_offer(definition, proposal.cast_from, viewer)
         else {
             return Ok(None);
         };

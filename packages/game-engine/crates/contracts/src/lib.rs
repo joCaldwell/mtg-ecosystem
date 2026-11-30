@@ -942,6 +942,8 @@ pub const EVOKE_COST: &str = "evoke";
 pub const DASH_COST: &str = "dash";
 /// CR 702.96a: the alternative cost that changes "target" to "each".
 pub const OVERLOAD_COST: &str = "overload";
+/// CR 702.137a: the alternative cost offered after an opponent lost life.
+pub const SPECTACLE_COST: &str = "spectacle";
 
 /// CR 702.138a: "Escape—[mana], Exile [N] other cards from your graveyard":
 /// an alternative cost of a cast from its owner's graveyard.

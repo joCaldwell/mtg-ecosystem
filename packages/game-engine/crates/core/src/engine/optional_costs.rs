@@ -8,7 +8,11 @@ pub(super) fn alternative_cost_in_zone(
     zone: Zone,
 ) -> Option<&OptionalAdditionalManaCost> {
     if matches!(zone, Zone::Hand { .. } | Zone::Command { .. })
-        || (zone == Zone::Exile && definition.alternative_spell.is_some())
+        || (zone == Zone::Exile
+            && definition.alternative_cost.as_ref().is_some_and(|cost| {
+                cost.identity == mtg_contracts::SPECTACLE_COST
+                    || definition.alternative_spell.is_some()
+            }))
     {
         definition.alternative_cost.as_ref()
     } else {
@@ -37,6 +41,23 @@ pub(super) fn validate_cost_selections<'a>(
 }
 
 impl RulesTxn {
+    /// CR 702.137a, 800.4: count settled loss by any opponent this turn,
+    /// including one who has subsequently left the game.
+    /// https://magic.wizards.com/en/news/feature/ravnica-remastered-release-notes
+    pub(super) fn alternative_cost_offer<'a>(
+        &self,
+        definition: &'a Definition,
+        zone: Zone,
+        player: PlayerId,
+    ) -> Option<&'a OptionalAdditionalManaCost> {
+        alternative_cost_in_zone(definition, zone).filter(|cost| {
+            cost.identity != mtg_contracts::SPECTACLE_COST
+                || self.state.rules.cast_history.iter().enumerate().any(|(seat, row)| {
+                    seat != player.0 as usize && row.life_lost > Quantity::zero()
+                })
+        })
+    }
+
     /// CR 118.9, 601.2b: the printed alternative cost an original cast may
     /// announce under its zone permission. A graveyard cast already uses
     /// its casting route (CR 118.9a). A copy retains the original's
@@ -52,7 +73,7 @@ impl RulesTxn {
         Ok(if self.is_spell_copy(entry) {
             definition.alternative_cost.as_ref()
         } else {
-            alternative_cost_in_zone(definition, entry.cast_from)
+            self.alternative_cost_offer(definition, entry.cast_from, entry.controller)
         })
     }
 

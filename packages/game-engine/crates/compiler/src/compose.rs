@@ -856,6 +856,13 @@ fn compose_face(
                             definition.alternative_cost =
                                 Some(keywords::overload(one, label, text)?);
                         }
+                        [one] if one.keyword == mtg_contracts::SPECTACLE_COST => {
+                            if definition.alternative_cost.is_some() {
+                                return Err(unsupported("keyword", "keyword:spectacle:source"));
+                            }
+                            definition.alternative_cost =
+                                Some(keywords::spectacle(one, label, text)?);
+                        }
                         // CR 702.114a and 604.3: devoid applies in every zone.
                         // The frozen colors include the CDA. Preserve the mana
                         // symbols and color identity independently (CR 903.4).

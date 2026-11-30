@@ -135,6 +135,8 @@ pub struct TurnCastHistory {
     pub combat_damage_sources: BTreeSet<ObjectId>,
     #[serde(default, skip_serializing_if = "TurnCastHistory::quantity_is_zero")]
     pub life_gained: Quantity,
+    #[serde(default, skip_serializing_if = "TurnCastHistory::quantity_is_zero")]
+    pub life_lost: Quantity,
     /// CR 603.6a: each entry counts by its controller and resulting types.
     #[serde(default, skip_serializing_if = "TurnCastHistory::quantity_is_zero")]
     pub artifacts_entered: Quantity,
@@ -2307,6 +2309,7 @@ impl RulesTxn {
                 || row.artifacts_entered.is_negative()
                 || row.creatures_entered.is_negative()
                 || row.nonlands_entered.is_negative()
+                || row.life_lost.is_negative()
                 || row.life_gained < Quantity::from(i64::from(row.life_gains))
                 || (row.life_gained == Quantity::zero()) != (row.life_gains == 0)
             {
