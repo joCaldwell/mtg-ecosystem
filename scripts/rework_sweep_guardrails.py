@@ -71,6 +71,60 @@ def retired_cut_references(crates, sources, literals):
     return {'count': len(names), 'names': names}
 
 
+OLD_CUT_ROUTES = (r'\b(?:ArchiveCut::R[456]|ArchiveEvidence|CardInput::(?:R5|frozen_fixture|fixture)'
+                  r'|frozen::\w+|read_r[456]|frozen_schema5_reader|verify_(?:pinned_)?fixture'
+                  r'|lower_frozen_fixture|compile_frozen_witness|is_schema5)\b')
+
+
+def old_cut_whole_archive_sites(crates, sources):
+    """Count old-cut routes reachable from whole-archive compile, bulk and coverage.
+
+    Those paths read an archive only through the ingest fence
+    (`current_cut`, `current_manifest`, `CurrentEvidence`), which admits the
+    current cut alone. Count frozen-cut names in their production code and
+    the `composition_gaps` example, in the fence and the evidence and row
+    methods it reaches, and every live script that still defaults to the R5
+    archive. Frozen tools (`catalog verify`/`extract`, single-row witnesses)
+    keep their cuts outside this set.
+    """
+    def production(code):
+        for gate in re.finditer(r'#\[cfg\(test\)\]\s*mod\s+\w+\s*\{', code):
+            end = gate.end() + len(body(code, gate.end() - 1))
+            code = code[:gate.start()] + ' ' * (end - gate.start()) + code[end:]
+        return code
+
+    # Whole-archive code may not open the registry itself; the fence does.
+    bypass = OLD_CUT_ROUTES + r'|\baccepted_manifest\b'
+    names = []
+    for path in ('compiler/src/compile.rs', 'compiler/src/bulk.rs', 'compiler/src/coverage.rs'):
+        names.extend(f'{path}:{match.group()}'
+                     for match in re.finditer(bypass, production(sources.get(path, ''))))
+    example = Path(crates) / 'compiler/examples/composition_gaps.rs'
+    if example.exists():
+        code, _, _ = rust_source(example.read_text())
+        names.extend(f'compiler/examples/composition_gaps.rs:{match.group()}'
+                     for match in re.finditer(bypass, code))
+    path = 'compiler/src/ingest/r6.rs'
+    code = sources.get(path, '')
+    fence = (r'\bfn\s+(current_cut|current_manifest|verify_schema5_row)\b'
+             r'|\bimpl\b[^{;]*?\b(CurrentEvidence|Schema5Evidence|VerifiedRow)\b[^{;]*\{')
+    for item in re.finditer(fence, code):
+        names.extend(f'{path}:{item[1] or item[2]}:{match.group()}'
+                     for match in re.finditer(OLD_CUT_ROUTES, body(code, item.start())))
+    root = Path(crates).resolve().parents
+    scripts = root[2] / 'scripts' if len(root) > 2 else None
+    if scripts and scripts.is_dir():
+        for script in sorted(scripts.iterdir()):
+            if (script.suffix not in ('.py', '.sh', '.ts') or script.name.startswith('test-')
+                    or script.name.endswith('.test.ts')):
+                continue
+            for number, line in enumerate(script.read_text().splitlines(), 1):
+                if re.search(r'oracle-ast-phase1-r5\.jsonl', line) and re.search(
+                        r'\bdefault\s*=|^\s*(?:export\s+)?\w+=|^\s*[A-Z_]+\s*=', line):
+                    names.append(f'scripts/{script.name}:{number}')
+    return {'count': len(names), 'names': names}
+
+
 # Ignore comments and literal contents when looking for Rust declarations and braces.
 LEXICAL_NOISE = re.compile(
     r'(?P<comment>//[^\n]*|/\*)|(?P<raw>(?:br|cr|r)(?P<hashes>\#*)".*?"(?P=hashes))'
@@ -947,12 +1001,10 @@ COMPILER_JSON_BOUNDARY_MODULES = (
 )
 COMPILER_JSON_BOUNDARY_FUNCTIONS = {
     # schema and hashing: manifest keys and inputs, archive header bytes, identities
-    'compiler/src/compile.rs': {'check_keys', 'read', 'logical', 'check_header_bytes', 'identity',
-                                'IdentityReport', 'CompileManifest'},
-    # schema: coverage records and their raw-row diagnostics (old cuts fence in T8)
-    'compiler/src/coverage.rs': {'fmt', 'reason_code', 'archive_exclusion', 'source', 'first_face_ast',
-                                 'blocks', 'failed_face_line', 'record_blockers', 'row_identity',
-                                 'coverage_selected', 'AssessmentRow'},
+    'compiler/src/compile.rs': {'check_keys', 'read', 'logical', 'check_header_bytes', 'IdentityReport',
+                                'CompileManifest'},
+    # schema: coverage records and their raw-row diagnostics
+    'compiler/src/coverage.rs': {'fmt', 'reason_code', 'coverage_selected'},
     # schema: the JSON string spelling of normalized names
     'compiler/src/normalization.rs': {'replace', 'literal_spelling'},
     # integrity: the archive null scan
@@ -1529,6 +1581,7 @@ def guardrails(crates):
         'sampled_world_shortcuts': sampled_world_shortcuts(sources),
         'closed_mana_restrictions': {'count': len(mana_restrictions), 'names': sorted(mana_restrictions)},
         'retired_cut_references': retired_cut_references(crates, sources, literals),
+        'old_cut_whole_archive_sites': old_cut_whole_archive_sites(crates, sources),
         'closed_group_node_references': closed_group_sites(sources),
         'closed_kir_vocabulary': closed_kir_vocabulary(enums),
         'direct_kernel_routes': direct_kernel_routes(dispatch_body),

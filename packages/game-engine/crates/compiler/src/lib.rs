@@ -79,15 +79,9 @@ fn decode<T: serde::de::DeserializeOwned>(s: &str, path: &str) -> Result<T, Fail
 /// Compile a pinned record from the current archive cut.
 pub fn compile(manifest: &str, record: &str) -> CompileResult {
     compile_result(
-        accepted_manifest(manifest)
+        ingest::current_manifest(manifest)
             .map_err(|e| invalid("manifest", e))
             .and_then(|archive| {
-                if archive.cut != ArchiveCut::R7 {
-                    return Err(invalid(
-                        "manifest",
-                        "compile requires the current archive cut",
-                    ));
-                }
                 let verified = ingest::verify_current_fixture(archive, record)?;
                 compose::lower(archive, verified.card_input())
             }),

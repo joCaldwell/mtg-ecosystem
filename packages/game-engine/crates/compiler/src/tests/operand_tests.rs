@@ -5,7 +5,7 @@ use super::*;
 use serde_json::json;
 
 fn code(failure: Failure) -> String {
-    crate::coverage::reason_code(&failure.path, &failure.reason, &serde_json::Value::Null)
+    crate::coverage::reason_code(&failure.path, &failure.reason, None)
 }
 
 fn program() -> SpellProgram {

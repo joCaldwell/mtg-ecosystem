@@ -6,8 +6,9 @@ owns the pinned environment and per-worktree Cargo lock.
 
 ## Catalog source and commands
 
-The compiler's single-record entry accepts Archive R7. Frozen verification
-and bulk archive tools also accept the registered R5 and R6 cuts. The retained
+The compiler's single-record entry and the whole-archive compile, bulk and
+coverage tools accept only Archive R7. R5 and R6 are frozen: `catalog verify` and
+`extract` check their registered pins, and witnesses lower their extracted rows. The retained
 profiles use checked-in IR compiled from R5. The full archives stay outside Git;
 `tests/fixtures/phase1-r5/` holds only the extracted records a manifest, witness
 or compiler test uses. `accepted-archives.json` pins the whole file, header,
@@ -613,21 +614,21 @@ except `compiler.buildId`, which must equal the binary when present. Later cuts
 of a format require `r6.legacyRows: "changed"` as a logical input to select listed-change generation;
 the first R6 and first R7 cut reject that field. Unknown keys reject as unpinned inputs.
 Source paths resolve relative to the manifest and must
-be regular files or hard links. Input schema 1 uses the retained schema-4 archive.
-Input schema 2 requires a promoted schema-5 archive, its exact registered header
+be regular files or hard links. The R5 (input schema 1), R6 and grammar batch 2
+manifests stay as frozen pins and reject: whole-archive intake reads only the current cut.
+Input schema 2 requires a promoted current-cut archive, its exact registered header
 file, the printed schema, vocabulary, generator and record digests, and the
-pre-scope name catalog digest and count; the R6 header also binds the R5 control
-archive hashes, and R7 its R6 baseline, for fresh generation. For schema 5, `--reader auto` (the default)
+pre-scope name catalog digest and count; the R7 header binds its R6 baseline
+archive hashes for fresh generation. For schema 5, `--reader auto` (the default)
 generates only when the cache entry (named by the archive basename) is absent;
 a present entry must match its pins. `--reader cached` requires that entry, and
 `--reader fresh` generates from the manifest's exact Oracle, paper evidence,
-rules and control (R5 or R6 baseline) archive paths with the pinned TypeScript producer in a private
+rules and R6 baseline archive paths with the pinned TypeScript producer in a private
 temporary directory. Both paths use the same Rust intake and full-file
 verification. Fresh generation passes the pinned reader source and printed
 generator digests to the writer, which exits before parsing when the checkout
 differs, failing the compile as a `reader` error; after any grammar change the
-registered cut is readable in cached mode only, like R5, until a new cut is
-registered.
+registered cut is readable in cached mode only until a new cut is registered.
 
 One stage writes the three bulk format-2 files byte-identical to `build-ir` from
 the same binary, `outcomes.jsonl` and `compile-manifest.json`. Each outcome row
