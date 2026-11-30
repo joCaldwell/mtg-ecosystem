@@ -182,9 +182,6 @@ Paths are under `packages/game-engine/crates/`.
   recipient, grantor, granting ability and instance, with per-instance layer-6
   membership and last-known grants for look-back; generalize the layer-4
   dependency sorter to layer 6 (S4).
-- **Static fan-out proof.** Keep the runtime atomic capacity ceilings and drop
-  the static cast-trigger fan-out admission proof
-  ([capacities](game-engine-architecture.md#cast-trigger-fanout-preflight)).
 - **Search reconstruction.** Sampled worlds must preserve public counters,
   attachments, relative timestamps, mana permissions and turn facts from the
   [root projection](game-engine-architecture.md#permitted-capture-and-information-constraints);
