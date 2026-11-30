@@ -1,6 +1,6 @@
-//! Replacement before commit: static quantity replacements of draw
-//! instructions, life gains, token creation and counter placement (CR 119.10, 121.2a, 614.1a,
-//! 614.5, 614.6, 614.16, 616.1).
+//! Replacement before commit: destruction shields, destination redirects and
+//! static quantity changes to draws, life gain, tokens and counters (CR
+//! 119.10, 121.2a, 614.1a, 614.5, 614.6, 614.16, 616.1, 701.19, 702.84a).
 //! The proposal (the instruction's count, a permanent's entry counters, a
 //! cost's loyalty) stays the original fact. Each leaf reads the live
 //! replacement instances on the common prior battlefield, applies each
@@ -23,6 +23,137 @@ use mtg_contracts::QuantityModification;
 use mtg_contracts::kir::{
     CounterKind, CounterRecipients, EntryChoiceSpec, QuantityEvent, ReplacementOrigin, StaticRule,
 };
+
+/// Choose one of the effects eligible for this member of the event (CR
+/// 614.5, 616.1e). The caller offers the applicable effects for the current
+/// state and invokes this again after applying the chosen effect (616.1f).
+fn next_replacement<C, K: PartialEq>(
+    candidates: impl IntoIterator<Item = C>,
+    applied: &[K],
+    key: impl Fn(&C) -> K,
+    choose: impl FnOnce(&[C]) -> Result<usize, RuleError>,
+) -> Result<Option<C>, RuleError> {
+    let mut eligible = candidates
+        .into_iter()
+        .filter(|candidate| !applied.contains(&key(candidate)))
+        .peekable();
+    let Some(first) = eligible.next() else {
+        return Ok(None);
+    };
+    if eligible.peek().is_none() {
+        return Ok(Some(first));
+    }
+    let mut eligible: Vec<_> = std::iter::once(first).chain(eligible).collect();
+    let index = choose(&eligible)?;
+    if index >= eligible.len() {
+        return Err("replacement answer outside its offer".into());
+    }
+    Ok(Some(eligible.swap_remove(index)))
+}
+
+/// Regeneration can replace a destruction only when the batch's producer
+/// provides its permission. Its shield is selected on the common prior.
+#[derive(Clone, Copy)]
+pub(super) enum RegenerationPermission {
+    Allowed,
+    Forbidden,
+}
+
+fn shield_target(effect: &ResolvedEffect) -> Option<ObjectId> {
+    match effect.kind {
+        ResolvedEffectKind::RegenerationShield { target } => Some(target),
+        _ => None,
+    }
+}
+
+impl RulesTxn {
+    /// Preserve the separate rule boundary for a wave with a live shield. No
+    /// per-member choice needs storing because all shields on one object are
+    /// equivalent and the batch will select from its common prior.
+    pub(super) fn destruction_wave_has_shield(
+        &self,
+        leaves: &[ProposedEvent],
+    ) -> Result<bool, String> {
+        let targets: BTreeSet<_> = leaves
+            .iter()
+            .filter_map(regeneration::destruction_object)
+            .collect();
+        for object in self.state.rules.effects.iter().filter_map(shield_target) {
+            if targets.contains(&object)
+                && self.current(object)?.present_on_battlefield()
+                && !self.has_keyword(object, KeywordAbility::Indestructible)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// CR 616.1g: settle destruction before considering any replacement of
+    /// the contained move. All admitted shields on this incarnation have
+    /// the same result and expiry, so use the oldest equivalent instance.
+    pub(super) fn settle_destruction(
+        &self,
+        object: ObjectId,
+        permission: Option<RegenerationPermission>,
+        before: Option<&PreEventFacts>,
+    ) -> Result<Option<EffectId>, String> {
+        let live = self
+            .state
+            .rules
+            .effects
+            .iter()
+            .find(|effect| shield_target(effect) == Some(object));
+        let Some(live) = live else {
+            return Ok(None);
+        };
+        match permission.ok_or("regeneration requires its prepared destruction wave")? {
+            RegenerationPermission::Forbidden => return Ok(None),
+            RegenerationPermission::Allowed => {}
+        }
+        let prior = before.ok_or("missing common-prior regeneration shield")?;
+        let candidates = prior
+            .effects
+            .iter()
+            .filter(|effect| shield_target(effect) == Some(object))
+            .map(|effect| effect.id);
+        let settled = next_replacement(candidates, &[], |id| *id, |_| Ok(0))?;
+        if settled != Some(live.id) {
+            return Err("missing common-prior regeneration shield".into());
+        }
+        Ok(settled)
+    }
+
+    /// CR 614.6, 702.84a: unearth's replacement applies to a move out of the
+    /// battlefield other than exile. Commander choices have already settled
+    /// the possibly replaced destination of the proposed move (CR 903.9b).
+    pub(super) fn settle_move(
+        &self,
+        object: ObjectId,
+        destination: Zone,
+    ) -> Result<Option<ZoneRedirect>, String> {
+        let prior = self.current(object)?;
+        if prior.zone != Zone::Battlefield
+            || !prior.exile_on_leave
+            || matches!(
+                destination,
+                Zone::Battlefield | Zone::Exile | Zone::Command { .. }
+            )
+        {
+            return Ok(None);
+        }
+        Ok(next_replacement(
+            [ZoneRedirect {
+                proposed_destination: destination,
+                destination: Zone::Exile,
+                effect: None,
+            }],
+            &[],
+            |redirect| redirect.effect,
+            |_| Ok(0),
+        )?)
+    }
+}
 
 /// The member a quantity replacement may modify.
 #[derive(Clone, Copy, Debug)]
@@ -248,48 +379,51 @@ impl RulesTxn {
             let rules = self.live_quantity_rules()?;
             loop {
                 let effect = produced_by_effect || !applied.is_empty();
-                let eligible: Vec<&LiveRule<'_>> = rules
-                    .iter()
-                    .filter(|rule| !applied.contains(&rule.key) && applies(rule, &member, effect))
-                    .collect();
-                let Some(first) = eligible.first() else {
+                let eligible = rules.iter().filter(|rule| applies(rule, &member, effect));
+                let chosen = next_replacement(
+                    eligible,
+                    &applied,
+                    |rule| rule.key,
+                    |eligible| {
+                        if eligible
+                            .iter()
+                            .all(|rule| rule.change.commutes_with(eligible[0].change))
+                        {
+                            return Ok(0);
+                        }
+                        let QuantityMember::Counters {
+                            holder,
+                            controller,
+                            counter,
+                            shown,
+                            ..
+                        } = member
+                        else {
+                            return Err("non-counter quantity replacements must commute".into());
+                        };
+                        let request = OrderRequest {
+                            chooser: controller,
+                            holder,
+                            shown,
+                            choice: ReplacementChoice::Order {
+                                counter: counter.clone(),
+                                amount: amount.clone(),
+                                applied: applied.clone(),
+                                offered: eligible.iter().map(|rule| rule.key).collect(),
+                            },
+                        };
+                        let ReplacementAnswer::Order { key } = self.replacement_answer(request)?
+                        else {
+                            return Err("expected a replacement order answer".into());
+                        };
+                        eligible
+                            .iter()
+                            .position(|rule| rule.key == key)
+                            .ok_or_else(|| "replacement answer outside its offer".into())
+                    },
+                )?;
+                let Some(chosen) = chosen else {
                     break;
-                };
-                let chosen = if eligible
-                    .iter()
-                    .all(|r| r.change.commutes_with(first.change))
-                {
-                    first
-                } else {
-                    let QuantityMember::Counters {
-                        holder,
-                        controller,
-                        counter,
-                        shown,
-                        ..
-                    } = member
-                    else {
-                        return Err("non-counter quantity replacements must commute".into());
-                    };
-                    let offered: Vec<ReplacementKey> = eligible.iter().map(|r| r.key).collect();
-                    let request = OrderRequest {
-                        chooser: controller,
-                        holder,
-                        shown,
-                        choice: ReplacementChoice::Order {
-                            counter: counter.clone(),
-                            amount: amount.clone(),
-                            applied: applied.clone(),
-                            offered,
-                        },
-                    };
-                    let ReplacementAnswer::Order { key } = self.replacement_answer(request)? else {
-                        return Err("expected a replacement order answer".into());
-                    };
-                    eligible
-                        .iter()
-                        .find(|r| r.key == key)
-                        .ok_or("replacement answer outside its offer")?
                 };
                 amount = chosen.change.apply(&amount);
                 applied.push(chosen.key);

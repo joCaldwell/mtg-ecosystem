@@ -296,9 +296,8 @@ fn counter_regeneration_ability_counter_removes_only_the_invocation() {
 
 #[test]
 fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
-    let mut board = board();
+    let mut board = add(board().seats(3), "Colossal Dreadmaw", P1, false);
     for (name, hand) in [
-        ("Colossal Dreadmaw", false),
         ("Lightning Bolt", true),
         ("Mending Touch", true),
         ("Murder", true),
@@ -308,6 +307,8 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
         ("Swamp", false),
         ("Swamp", false),
         ("Grizzly Bears", false),
+        ("Mending Touch", true),
+        ("Forest", false),
     ] {
         board = add(board, name, P0, hand);
     }
@@ -350,6 +351,10 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
         "snapshot is not reachable from this scenario's accepted inputs",
     );
     let shield = game.state.rules.effects[0].id;
+    cast_on(&mut game, 10, &[11], target);
+    resolve(&mut game);
+    assert_eq!(game.state.rules.effects.len(), 2);
+    let next_shield = game.state.rules.effects[1].id;
     game.actual_journal = Some(Box::default());
     cast_on(&mut game, 3, &[6, 7, 8], target);
     pass_round(&mut game);
@@ -369,16 +374,25 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
         |state| {
             state["frame"]["tx"]["group"]["occurrences"][0]["object"] =
                 serde_json::to_value(other).unwrap();
-            state["frame"]["tx"]["shields"] = serde_json::json!([]);
         },
         "zone change group producer mismatch",
     );
+    let mut departed =
+        Game::restore(game.prepared.as_ref().clone(), &game.snapshot().unwrap()).unwrap();
+    departed.concede(P1).unwrap();
+    assert_recoverable((&departed).into());
+    assert_eq!(Driver::request(&mut departed, Q).reason, Reason::Priority);
+    assert!(!departed.is_live(P1));
+    assert_eq!(departed.zone(target), None);
+    assert!(departed.state.rules.effects.is_empty());
+    assert_recoverable((&departed).into());
+
     assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
     let creature = game.current(target).unwrap();
     assert_eq!(creature.zone, Zone::Battlefield);
     assert!(creature.tapped);
     assert_eq!(creature.marked_damage, Quantity::zero());
-    assert!(game.state.rules.effects.is_empty());
+    assert!(matches!(&game.state.rules.effects[..], [effect] if effect.id == next_shield));
     let journal = game.actual_journal.take().unwrap();
     let regeneration_tap = journal
         .actuals

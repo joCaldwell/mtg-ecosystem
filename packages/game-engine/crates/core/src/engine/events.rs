@@ -475,7 +475,7 @@ enum BatchAuthority<'a> {
         face: CardFace,
         face_down: bool,
     },
-    ZoneChange(&'a [regeneration::ShieldMember]),
+    Regeneration(replacement::RegenerationPermission),
     CreateRegenerationShield,
     CounterStackObject,
     PlaceCounters,
@@ -1670,7 +1670,6 @@ impl RulesTxn {
         }
 
         let placing = matches!(&self.state.rules.frame, Frame::CounterPlacement { transaction } if transaction.cause == cause);
-        let regeneration_members;
         let land = match &cause {
             BatchCause::LandPlay {
                 player,
@@ -1814,9 +1813,8 @@ impl RulesTxn {
         {
             self.authorize_counter(&cause, &group)?;
             BatchAuthority::CounterStackObject
-        } else if let Some(shields) = replacement {
-            regeneration_members = shields.to_vec();
-            BatchAuthority::ZoneChange(&regeneration_members)
+        } else if let Some(permission) = replacement {
+            BatchAuthority::Regeneration(permission)
         } else if let (
             BatchCause::Casting {
                 player,
@@ -2144,7 +2142,7 @@ impl RulesTxn {
         let object = &object;
         let redirect = entry_state
             .unwrap_or(self)
-            .zone_redirect(*object, destination)?;
+            .settle_move(*object, destination)?;
         let destination = &redirect
             .as_ref()
             .map_or(destination, |redirect| redirect.destination);
@@ -2384,9 +2382,9 @@ impl RulesTxn {
         authority: BatchAuthority<'_>,
         entry_state: Option<&Self>,
     ) -> Result<EventFacts, String> {
-        let shields = match authority {
-            BatchAuthority::ZoneChange(shields) => shields,
-            _ => &[][..],
+        let regeneration = match authority {
+            BatchAuthority::Regeneration(permission) => Some(permission),
+            _ => None,
         };
         if regeneration::creates_shield(proposed)
             && !matches!(authority, BatchAuthority::CreateRegenerationShield)
@@ -2505,8 +2503,8 @@ impl RulesTxn {
                         ..Default::default()
                     });
                 }
-                if let Some(actual) = self.replace_destruction(*object, shields, before)? {
-                    return Ok(actual);
+                if let Some(shield) = self.settle_destruction(*object, regeneration, before)? {
+                    return self.apply_regeneration(*object, shield);
                 }
                 self.apply_occurrence_leaf(
                     &ProposedEvent::Move {
@@ -3102,9 +3100,9 @@ impl RulesTxn {
                     return Err("indestructible creature ignores destruction SBA".into());
                 }
                 if *reason != CreatureLossReason::ZeroToughness
-                    && let Some(actual) = self.replace_destruction(*object, shields, before)?
+                    && let Some(shield) = self.settle_destruction(*object, regeneration, before)?
                 {
-                    return Ok(actual);
+                    return self.apply_regeneration(*object, shield);
                 }
                 let destination = Zone::Graveyard {
                     owner: self.state.rules.cards[&object.card].owner,
