@@ -11,16 +11,6 @@ pub struct SeatSampleProgress {
     pub selected: Vec<ObjectId>,
 }
 
-/// Frozen candidate pool and progress of a private random selection.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SearchSample {
-    pub(in crate::engine) player: PlayerId,
-    pub(in crate::engine) pool: Vec<ObjectId>,
-    pub(in crate::engine) count: Quantity,
-    pub(in crate::engine) progress: Option<SeatSampleProgress>,
-}
-
 impl RulesTxn {
     pub(super) fn validate_seat_sample(
         &self,

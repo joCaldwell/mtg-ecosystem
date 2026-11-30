@@ -33,7 +33,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "21a4aeca272d658cc961f3650d29f57d11a7dececc9700ded73884e3b6f02814",
+    "70c55a7eb2a4e8c95c1af93519a5ffb38ea67eef00187016ec04070763387559",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1850,22 +1850,19 @@ fn trigger_event_binding_shape() -> String {
     serde_json::to_string(&sample).unwrap()
 }
 
-// Cover the private continuation shape even for a catalog without a
+// Cover the captured evaluator step even for a catalog without a
 // random-search fixture in this fingerprint suite.
 fn suspended_random_selection_shape() -> String {
     let game = mid_resolution();
     let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     let objects = [0, 1, 2].map(|card| Driver::object(&game, card));
-    let saved = sample["state"]["frames"][0]["frame"].clone();
-    let frame = serde_json::json!({
-        "stage": "sample_search",
-        "frame": saved,
-        "sample": {
-            "player": PlayerId(0),
-            "pool": objects,
-            "count": Quantity::from(2),
-            "progress": { "stream": 5, "selected": [objects[0]] },
-        }
+    let mut frame = serde_json::to_value(&game.state.rules.frame).unwrap();
+    frame["task"]["stage"] = serde_json::json!({
+        "stage": "step",
+        "progress": "sample_cards",
+        "player": PlayerId(0),
+        "pool": objects,
+        "sampling": { "stream": 5, "selected": [objects[0]] },
     });
     let decoded: Frame = serde_json::from_value(frame.clone()).unwrap();
     assert_eq!(frame, serde_json::to_value(decoded).unwrap());
@@ -1876,18 +1873,25 @@ fn suspended_random_selection_shape() -> String {
 /// A native procedure continues the checked step in its parent frame.
 /// Whole-card witnesses exercise the same link in valid snapshots.
 fn suspended_evaluated_procedure_shape() -> String {
-    let mut sample: Value = serde_json::from_str(&suspended_random_selection_shape()).unwrap();
-    let mut task = serde_json::to_value(&mid_resolution().state.rules.frame).unwrap();
+    let game = mid_resolution();
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let mut task = serde_json::to_value(&game.state.rules.frame).unwrap();
     task["task"]["stage"] = serde_json::json!({"stage": "await_procedure"});
     let parent: Frame = serde_json::from_value(task.clone()).unwrap();
     assert_eq!(task, serde_json::to_value(parent).unwrap());
     let frames = sample["state"]["frames"].as_array_mut().unwrap();
     let link = FrameLink(frames.len());
     frames.push(task);
-    let frame = &mut sample["state"]["frame"];
-    frame["frame"]["procedure"] = serde_json::to_value(link).unwrap();
+    let mut resolving = sample["state"]["frames"][0]["frame"].clone();
+    resolving["procedure"] = serde_json::to_value(link).unwrap();
+    let frame = serde_json::json!({
+        "stage": "resolution_choice",
+        "frame": resolving,
+        "choice": { "choice": "search", "player": PlayerId(0) },
+    });
     let child: Frame = serde_json::from_value(frame.clone()).unwrap();
-    assert_eq!(*frame, serde_json::to_value(child).unwrap());
+    assert_eq!(frame, serde_json::to_value(child).unwrap());
+    sample["state"]["frame"] = frame;
     serde_json::to_string(&sample).unwrap()
 }
 

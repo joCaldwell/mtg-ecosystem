@@ -16,7 +16,7 @@
 //! resolving frame.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
-use crate::engine::{battlefield_entry::EntryChoice, seat_sample::SearchSample};
+use crate::engine::battlefield_entry::EntryChoice;
 use mtg_contracts::kir::{
     Destination, LibraryPartitionDestination, Node, PlayerExpr, SearchGroup, SearchSpec,
     SelectionZone,
@@ -217,26 +217,6 @@ impl RulesTxn {
                     },
                 )
             }
-            Verb::Search { search, .. } if search.random => {
-                let entry = self.entry(frame.stack_id)?;
-                if self.state.rules.match_state.is_none() {
-                    return Err("random selection requires a seeded match".into());
-                }
-                if entry.paid.as_ref() != Some(&entry.total_cost) {
-                    return Err("random selection requires a paid invocation".into());
-                }
-                let sample = SearchSample {
-                    player: actor,
-                    pool: self.search_bounds(actor, &search)?.candidates,
-                    count: search
-                        .maximum
-                        .as_fixed()
-                        .ok_or("nonfixed sample count")?
-                        .clone(),
-                    progress: None,
-                };
-                self.sample_search_step(frame, sample)
-            }
             Verb::Search { search, .. } => {
                 let bounds = self.search_bounds(actor, &search)?;
                 // CR 701.23a, d: nothing to choose when every card must be
@@ -274,57 +254,6 @@ impl RulesTxn {
             }
             _ => Err("not a library verb".into()),
         }
-    }
-
-    /// CR 608.2d: the selection reads its candidate pool once. Rejected
-    /// random words and accepted picks both resume this same captured pool.
-    pub(in crate::engine) fn sample_search_step(
-        &mut self,
-        frame: Resolving,
-        mut sample: SearchSample,
-    ) -> Result<(), String> {
-        if let Some(found) = self.advance_seat_sample(
-            sample.player,
-            sample.pool.clone(),
-            &sample.count,
-            &mut sample.progress,
-        )? {
-            return self.complete_search(frame, sample.player, found);
-        }
-        self.rules_mut().frame = Frame::SampleSearch {
-            frame,
-            sample: Box::new(sample),
-        };
-        Ok(())
-    }
-
-    pub(in crate::engine) fn validate_search_sample(
-        &self,
-        frame: &Resolving,
-        sample: &SearchSample,
-    ) -> Result<(), String> {
-        let Verb::Search { player, search } = self.library_verb(frame)? else {
-            return Err("snapshot sample lost its checked search".into());
-        };
-        let entry = self.entry(frame.stack_id)?;
-        if !search.random
-            || entry.paid.as_ref() != Some(&entry.total_cost)
-            || self.library_actor(frame, &player)? != Some(sample.player)
-            || search.maximum.as_fixed() != Some(&sample.count)
-            || self.search_bounds(sample.player, &search)?.candidates != sample.pool
-            || frame
-                .condition_check
-                .as_ref()
-                .is_some_and(|check| !check.passed())
-            || (!frame.legal_targets.is_empty() && !frame.legal_targets.iter().any(|legal| *legal))
-        {
-            return Err("snapshot search sample invariant".into());
-        }
-        let progress = sample
-            .progress
-            .as_ref()
-            .ok_or("snapshot search sample missing progress")?;
-        self.validate_seat_sample(sample.player, &sample.pool, &sample.count, progress)
     }
 
     /// The audited search at this frame's cursor and the zone its found
