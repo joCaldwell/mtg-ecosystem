@@ -244,6 +244,18 @@ fn a_reference_addresses_a_typed_member_or_an_implicit_member_of_an_object() {
         "/effects/0/steps/0/who/filter/other",
         &block(json!({}))
     ));
+    // A list of strings is not an object: only its printed items exist.
+    let excluding = typed(
+        json!([{"kind":"spell","effects":[{"steps":[{"effect":"choose-value",
+        "who":{"player":"you"},"category":"creature-type","excluding":["Human"]}]}]}]),
+    );
+    assert!(covers("/effects/0/steps/0/excluding/0", &excluding));
+    for path in [
+        "/effects/0/steps/0/excluding/1",
+        "/effects/0/steps/0/excluding/bogus",
+    ] {
+        assert!(!covers(path, &excluding), "{path}");
+    }
 }
 
 #[test]

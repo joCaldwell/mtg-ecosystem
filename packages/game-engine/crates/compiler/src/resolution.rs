@@ -1454,7 +1454,7 @@ fn describe(entry: &RefEntry) -> String {
 /// object and an owner's destination) at the relation's own path.
 fn reference_operands(ability: &ast::Ability) -> Vec<String> {
     let mut operands = BTreeSet::new();
-    ability.visit_scalars(|path, value| {
+    ability.visit_scalars(|path, value, _| {
         let (object, key) = path.rsplit_once('/').unwrap_or(("", path));
         match (key, value) {
             ("ref" | "player", _) => {
@@ -1488,7 +1488,8 @@ struct Members<'a> {
     nodes: target_evidence::Paths<'a>,
     /// Every archived string member ([`ast::Ability::visit_scalars`]).
     scalars: BTreeSet<String>,
-    /// Every archive object holding a string member.
+    /// Every archive object holding a string member; a list holding
+    /// strings is not an object.
     holders: BTreeSet<String>,
 }
 
@@ -1496,13 +1497,15 @@ impl<'a> Members<'a> {
     fn new(ability: &'a ast::Ability) -> Self {
         let mut scalars = BTreeSet::new();
         let mut holders = BTreeSet::new();
-        ability.visit_scalars(|path, _| {
+        ability.visit_scalars(|path, _, place| {
             scalars.insert(path.to_owned());
-            holders.insert(
-                path.rsplit_once('/')
-                    .map_or("", |(object, _)| object)
-                    .to_owned(),
-            );
+            if place == ast::ScalarPlace::Member {
+                holders.insert(
+                    path.rsplit_once('/')
+                        .map_or("", |(object, _)| object)
+                        .to_owned(),
+                );
+            }
         });
         Self {
             nodes: target_evidence::Paths::operands(ability),

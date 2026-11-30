@@ -11,8 +11,8 @@ pub use generated::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 pub use steps::{
-    AbilityNode, PrintedBlock, PrintedCarrier, PrintedClause, PrintedSymbol, SelfReference,
-    TriggerModifiers,
+    AbilityNode, PrintedBlock, PrintedCarrier, PrintedClause, PrintedSymbol, ScalarPlace,
+    SelfReference, TriggerModifiers,
 };
 
 // Generated layout is the generator's; rustfmt leaves it alone.

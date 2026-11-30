@@ -458,6 +458,14 @@ pub enum AbilityNode<'a> {
 ${[...operandNodes].map(([type, node]) => `    ${node}(&'a ${type}),`).join("\n")}
 }
 
+/// Where an archived string sits: an object member (a field or a union
+/// tag) or an item of a list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScalarPlace {
+    Member,
+    ListItem,
+}
+
 /// A printed source self-reference (\`{"ref":"self"}\`) and the typed
 /// carrier that holds it, for rewriting in place.
 pub enum SelfReference<'a> {
@@ -539,9 +547,9 @@ ${headers.join("\n")}
         self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut |_, _| {}, printed: Some(&mut fact), scalars: None });
     }
 
-    /// Visit every archived string member (a field, a list item or a union
-    /// tag) at its own path, with the string it spells.
-    pub fn visit_scalars<'a>(&'a self, mut scalar: impl FnMut(&str, &'a str)) {
+    /// Visit every archived string (an object member or union tag, or a
+    /// list item) at its own path, with the string it spells.
+    pub fn visit_scalars<'a>(&'a self, mut scalar: impl FnMut(&str, &'a str, ScalarPlace)) {
         self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, node: &mut |_, _| {}, printed: None, scalars: Some(&mut scalar) });
     }
 
@@ -570,7 +578,7 @@ trait Visit {
 }
 
 type PrintedVisitor<'f, 'a> = &'f mut dyn FnMut(&str, PrintedCarrier<'a>);
-type ScalarVisitor<'f, 'a> = &'f mut dyn FnMut(&str, &'a str);
+type ScalarVisitor<'f, 'a> = &'f mut dyn FnMut(&str, &'a str, ScalarPlace);
 
 struct Walk<'f, 'a> {
     steps_only: bool,
@@ -665,14 +673,18 @@ impl<'a> Walk<'_, 'a> {
 
     fn scalar(&mut self, path: &str, value: &'a str) {
         if let Some(visit) = &mut self.scalars {
-            visit(path, value);
+            visit(path, value, ScalarPlace::Member);
         }
     }
 
     fn scalar_items<T: Spelling + 'a>(&mut self, path: &mut String, items: impl IntoIterator<Item = &'a T>) {
         for (index, item) in items.into_iter().enumerate() {
             if let Some(value) = item.spelling() {
-                at(path, index, |path| self.scalar(path, value));
+                at(path, index, |path| {
+                    if let Some(visit) = &mut self.scalars {
+                        visit(path, value, ScalarPlace::ListItem);
+                    }
+                });
             }
         }
     }
