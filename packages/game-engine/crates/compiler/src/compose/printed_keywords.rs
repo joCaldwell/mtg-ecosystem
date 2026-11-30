@@ -15,6 +15,8 @@
 //! | typecycling for one subtype or basic lands (CR 702.29e) | "[subtype]cycling" and cost | "Plainscycling {2}", "Basic landcycling {1}" |
 //! | affinity for one card type (CR 702.41a) | "affinity for [type]s" | "Affinity for artifacts" |
 //! | affinity for a basic land type (CR 702.41a, 205.3i) | "affinity for [type]s" | "Affinity for Islands" |
+//! | affinity for a supported compound quality (CR 702.41a) | "Affinity for [quality]" | "Affinity for tokens" |
+//! | escape for mana and exiling other cards (CR 702.138a) | exact compound cost | "Escape—{3}{B}{B}, Exile four other cards from your graveyard." |
 //! | enchant one card type, or permanent (CR 702.5a) | "enchant [type]" | "Enchant creature", "Enchant permanent" |
 //! | nonbasic landwalk (CR 702.14c) | "nonbasic landwalk" | "Nonbasic landwalk" |
 //!
@@ -48,7 +50,8 @@ pub(super) fn proved(block: &ast::AbilityKeywords, text: &str) -> Result<bool, F
         return Ok(false);
     };
     let Some(phrases) = keywords.iter().map(phrase).collect::<Option<Vec<_>>>() else {
-        return Ok(false);
+        return Ok(matches!(keywords.as_slice(), [keyword]
+            if keywords::proves_complex_keyword(keyword, text)));
     };
     let spelled = if keywords.iter().any(|k| k.cost.is_some()) {
         let line = phrases.join(", ");

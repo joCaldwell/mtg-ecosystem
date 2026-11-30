@@ -26,6 +26,7 @@ mod alternative_costs;
 mod announced_activations;
 mod chosen_objects;
 mod linked_additional_costs;
+mod modal_and_text_costs;
 mod monocolored_hybrid;
 mod typed_restrictions;
 mod vehicles;

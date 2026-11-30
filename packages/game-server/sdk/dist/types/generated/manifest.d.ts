@@ -748,6 +748,22 @@ export type FunctioningZone = ("hand" | "graveyard" | "battlefield" | "stack") |
  */
 export type HybridPayment = "pay_two_life" | "pay_two_generic" | Color;
 /**
+ * Mana added to the spell's total for its mode announcement (CR 601.2b,
+ * 601.2f, 702.42, 702.120).
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ModeCost".
+ */
+export type ModeCost =
+  | {
+      for: "all";
+      mana: ManaCost;
+    }
+  | {
+      for: "each_beyond_first";
+      mana: ManaCost;
+    };
+/**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "Instruction".
  */
@@ -2429,9 +2445,15 @@ export interface Definition {
   /**
    * CR 118.9, 601.2b: a printed alternative cost (evoke, CR 702.74a) the
    * caster may announce instead of the mana cost when casting from hand
-   * or the command zone. Its identity names the keyword.
+   * or the command zone, or under a normal exile-cast permission when the
+   * alternative changes the program. Its identity names the keyword.
    */
   alternative_cost?: OptionalAdditionalManaCost | null;
+  /**
+   * Instructions and targets for the same spell when its alternative
+   * casting cost changes the rules text (CR 612, 702.96a).
+   */
+  alternative_spell?: SpellProgram | null;
   /**
    * The other printed part of a two-part card: a double-faced card's back
    * face, an adventurer's Adventure, or a split card's right half. Only the root
@@ -2626,6 +2648,7 @@ export interface ModalSpell {
   labels: string[];
   max: number;
   min: number;
+  mode_cost?: ModeCost | null;
   repeat?: boolean;
   selections: {
     [k: string]: SpellProgram;

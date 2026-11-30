@@ -78,7 +78,13 @@ impl RulesTxn {
                     })
                     .collect();
                 let max = candidates.len() as u32;
-                if declarations.iter().any(|c| c.repeatable) {
+                let required = self.required_alternative_cost(entry)?.and_then(|id| {
+                    declarations
+                        .iter()
+                        .position(|cost| cost.identity == id)
+                        .map(|i| i as u32)
+                });
+                if required.is_some() || declarations.iter().any(|c| c.repeatable) {
                     // CR 702.33c: allow any number of selections of the
                     // repeatable cost. Other declarations stay single-use.
                     let singles = declarations
@@ -94,21 +100,38 @@ impl RulesTxn {
                             count: 1,
                         }]
                     };
+                    let allowed: Vec<_> = (0..max).filter(|i| Some(*i) != required).collect();
+                    let repeat = declarations.iter().any(|c| c.repeatable);
+                    let mut slots = Vec::new();
+                    if let Some(index) = required {
+                        slots.push(Slot {
+                            role: SlotRole::Choice,
+                            subject: None,
+                            allowed: vec![index],
+                            min: 1,
+                            max: 1,
+                            repeat: false,
+                        });
+                    }
+                    if !allowed.is_empty() {
+                        slots.push(Slot {
+                            role: SlotRole::Choice,
+                            subject: None,
+                            max: if repeat {
+                                u32::MAX
+                            } else {
+                                allowed.len() as u32
+                            },
+                            allowed,
+                            min: 0,
+                            repeat,
+                        });
+                    }
                     self.decision(
                         entry.controller,
                         Reason::AdditionalCosts,
                         candidates,
-                        Shape::Pick {
-                            slots: vec![Slot {
-                                role: SlotRole::Choice,
-                                subject: None,
-                                allowed: (0..max).collect(),
-                                min: 0,
-                                max: u32::MAX,
-                                repeat: true,
-                            }],
-                            rules,
-                        },
+                        Shape::Pick { slots, rules },
                     )
                 } else {
                     self.pick(

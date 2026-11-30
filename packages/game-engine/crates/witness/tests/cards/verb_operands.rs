@@ -955,11 +955,21 @@ fn lane1_relative_set_rejects_its_ambiguous_they() {
 }
 
 #[test]
-fn lane1_correct_target_filter_does_not_admit_an_unhandled_overload() {
-    crate::account_rejects(
+fn vandalblast_keeps_the_opponent_artifact_target_on_its_normal_cast() {
+    let result = mtg_witness::compile(
+        mtg_witness::R5_MANIFEST,
         record!("3567c3c8-b3c7-45b7-935b-b1fdbc973720"),
-        "account:keyword:static-cost",
     );
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("frozen Vandalblast witness failed: {result:?}");
+    };
+    let normal = definition.spell.as_ref().unwrap();
+    assert_eq!(normal.targets.len(), 1);
+    let filter = normal.targets[0].filter.as_ref().unwrap();
+    assert_eq!(filter.types, [CardKind::Artifact]);
+    assert!(filter.opponent);
+    let alternative = definition.alternative_spell.as_ref().unwrap();
+    assert!(alternative.targets.is_empty());
 }
 
 #[test]

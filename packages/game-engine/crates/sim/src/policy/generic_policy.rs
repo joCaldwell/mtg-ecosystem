@@ -1471,7 +1471,7 @@ impl Strategy<'_> {
         {
             return None;
         }
-        if !self.definition_ready(v, d) {
+        if !self.definition_ready(v, d) && (d.alternative_spell.is_none() || game.is_none()) {
             return None;
         }
         // Keep reactive modes available for their priority window rather than
@@ -1516,10 +1516,10 @@ impl Strategy<'_> {
         } else {
             None
         };
-        let mut cost = match quote {
+        let ordinary_cost = match quote {
             Some((game, card, face)) => game
                 .quote_face_cast_cost(v.viewer, card, face, x.as_ref())
-                .ok()?,
+                .ok(),
             // CR 601.2f, 702.81a, 702.138a: only the engine quote includes
             // the increases and reductions that lock with a retrace or
             // escape cast; an observation alone plans neither.
@@ -1550,7 +1550,7 @@ impl Strategy<'_> {
                     cost.generic.add(&tax);
                     cost.generic.add(&tax);
                 }
-                cost
+                Some(cost)
             }
         };
         let unchanged_cost = d.characteristics.hybrid_mana.is_empty()
@@ -1558,35 +1558,37 @@ impl Strategy<'_> {
                 .as_ref()
                 .is_none_or(|p| p.additional_sacrifice.is_none());
         let mut selected_cost = None;
-        let (choices, mut plan) = match self.casting_mana_plan(
-            v,
-            d,
-            Some(&o.handle),
-            cost.clone(),
-            quote.map(|(game, card, face)| (game, card, face, x.as_ref())),
-        ) {
+        let (mut cost, choices, mut plan) = match ordinary_cost.and_then(|cost| {
+            let (choices, plan) = self.casting_mana_plan(
+                v,
+                d,
+                Some(&o.handle),
+                cost.clone(),
+                quote.map(|(game, card, face)| (game, card, face, x.as_ref())),
+            )?;
+            Some((cost, choices, plan))
+        }) {
             Some(plan) => plan,
-            // CR 118.9, 702.74a: announce the printed alternative cost from
-            // hand or the command zone when only it can be funded.
+            // CR 118.9: try the printed alternative if the ordinary cast
+            // has no legal, funded plan.
             None => {
-                let printed = d.alternative_cost.as_ref().filter(|_| {
-                    matches!(o.zone, Zone::Hand { .. } | Zone::Command { .. })
-                        && d.characteristics.hybrid_mana.is_empty()
-                        && x.is_none()
-                })?;
+                let printed = d
+                    .alternative_cost
+                    .as_ref()
+                    .filter(|_| d.characteristics.hybrid_mana.is_empty() && x.is_none())?;
                 // Only the engine quote includes the tax, increases and
                 // reductions that lock with the alternative (CR 601.2f); an
                 // observation alone never plans one.
-                let (game, card, _) = quote?;
+                let (game, card, face) = quote?;
                 let (identity, alt) = game
-                    .quote_alternative_cast_cost(v.viewer, card)
+                    .quote_face_alternative_cast_cost(v.viewer, card, face)
                     .ok()
                     .flatten()
                     .filter(|(identity, _)| *identity == printed.identity)?;
-                let plan = self.casting_mana_plan(v, d, Some(&o.handle), alt.clone(), None)?;
+                let (choices, plan) =
+                    self.casting_mana_plan(v, d, Some(&o.handle), alt.clone(), None)?;
                 selected_cost = Some(identity);
-                cost = alt;
-                plan
+                (alt, choices, plan)
             }
         };
         // CR 702.33c: Develop buys one repeatable payment when the locked

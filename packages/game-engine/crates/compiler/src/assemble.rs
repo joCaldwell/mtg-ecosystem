@@ -76,6 +76,7 @@ pub(crate) fn shell(
         convoke: false,
         improvise: false,
         alternative_cost: None,
+        alternative_spell: None,
         oracle_id: r.oracle_identity.clone(),
         name: source.name,
         characteristics: Characteristics {

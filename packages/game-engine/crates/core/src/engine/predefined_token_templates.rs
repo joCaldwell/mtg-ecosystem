@@ -33,6 +33,7 @@ pub(super) fn definition(source: &Definition, id: CardId, kind: PredefinedToken)
     };
     d.intrinsic_zone = None;
     d.spell = None;
+    d.alternative_spell = None;
     d.modal_spell = None;
     d.activated.clear();
     d.mana_abilities.clear();

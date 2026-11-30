@@ -1,0 +1,484 @@
+//! CR 601.2b/f–h, 702.41, 702.42, 702.96, 702.114, 702.120 and 702.138.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+use mtg_sim::policy::{Policy, Strategy};
+
+const R7: &str = include_str!(
+    "../../../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
+);
+
+macro_rules! r7 {
+    ($id:literal) => {
+        include_str!(concat!(
+            "../../../../../tests/fixtures/phase1-r7/",
+            $id,
+            ".json"
+        ))
+    };
+}
+
+const RAIN: &str = r7!("074e467e-f574-4b44-b5a3-798b592a5a87");
+const DOZEN_EYES: &str = r7!("b1fbf818-6699-4f05-9a91-19aa296526bf");
+const HOSTILITY: &str = r7!("b45fc33b-0658-4fe1-89da-54a07a12ebd4");
+const RESISTANCE: &str = r7!("bffdfe7b-f17a-41b6-a460-80280fe497d4");
+const VANDALBLAST: &str = r7!("3567c3c8-b3c7-45b7-935b-b1fdbc973720");
+const RIFT: &str = r7!("d75b9c82-1b49-4c3e-a1b5-aeef57d6644b");
+const ELECTRICKERY: &str = r7!("99fd4b51-1698-4168-9366-a6ea2df22361");
+const SCOUT: &str = r7!("385c1208-bfea-44e2-b236-4f38bc90db9f");
+const HEMORRHAGE: &str = r7!("21465dcd-c93a-4a2c-ae10-e22ebd5cae2f");
+const HERALD: &str = r7!("e1890cbc-b15b-44bc-b1c0-ca3d9fd6028a");
+const CLAWS: &str = r7!("499d76c1-97ff-4006-922c-be1684a7754c");
+const SCALES: &str = r7!("655a2b78-6a6c-4b9e-b7c0-48d3768978f5");
+const SENTINELS_EYES: &str = r7!("0a7d6489-b239-4ce8-aea3-7b5d0e436f70");
+const VELOCITY: &str = r7!("2db4c197-982b-4c23-88e7-6ddf17378bb4");
+
+fn frozen(raw: &str) -> Definition {
+    match mtg_witness::compile(R7, raw) {
+        mtg_compiler::CompileResult::Lowered { definition } => *definition,
+        result => panic!("frozen cost witness failed: {result:?}"),
+    }
+}
+
+fn fixture(records: &[&str]) -> Board {
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    for &raw in records {
+        let definition = frozen(raw);
+        if !catalog
+            .definitions
+            .iter()
+            .any(|d| d.oracle_id == definition.oracle_id)
+        {
+            catalog.definitions.push(definition);
+        }
+    }
+    board_with_catalog(&[], catalog)
+}
+
+fn lands(board: Board, name: &str, count: usize) -> Board {
+    (0..count).fold(board, |b, _| b.permanent_or_hand(name, 0, 0, false))
+}
+
+fn zone(game: &Game, card: u32) -> Option<Zone> {
+    game.object_id(CardId(card))
+        .and_then(|object| game.zone(object))
+}
+
+fn yard(owner: u8) -> Zone {
+    Zone::Graveyard {
+        owner: PlayerId(owner),
+    }
+}
+
+fn hand(owner: u8) -> Zone {
+    Zone::Hand {
+        owner: PlayerId(owner),
+    }
+}
+
+fn pending_cast_handle(game: &mut Game) -> mtg_core::ObjectHandle {
+    Driver::request(game, u64::MAX);
+    observation(game, 0)
+        .view
+        .objects
+        .iter()
+        .find(|o| {
+            o.zone == hand(0)
+                && !o
+                    .characteristics
+                    .as_ref()
+                    .unwrap()
+                    .has_type(mtg_contracts::CardKind::Land)
+        })
+        .unwrap()
+        .handle
+        .clone()
+}
+
+fn choose_modes(game: &mut Game, mask: u8, expected: &[u8]) {
+    let d = expect(game, 0, Reason::ChooseModes);
+    let masks: Vec<_> = d
+        .candidates
+        .iter()
+        .map(|c| match c {
+            Candidate::Modes { mask, .. } => *mask,
+            other => panic!("unexpected mode candidate {other:?}"),
+        })
+        .collect();
+    assert_eq!(masks, expected);
+    assert_recoverable((&*game).into());
+    let chosen = d
+        .candidates
+        .iter()
+        .find(|c| matches!(c, Candidate::Modes { mask: offered, .. } if *offered == mask))
+        .unwrap();
+    game.respond(d.player, d.id, d.pick_one(chosen).unwrap())
+        .unwrap();
+}
+
+fn target_objects(game: &mut Game, cards: &[u32]) {
+    let d = Driver::request(game, u64::MAX);
+    let objects = cards.iter().map(|&id| Driver::object(game, id)).collect();
+    game.respond(d.player, d.id, d.targets(objects)).unwrap();
+}
+
+fn check_paid(game: &Game, generic: i64, colored: &[Color], mv: i64) {
+    let spell = game.state.rules.stack.last().unwrap();
+    let paid = spell.paid.as_ref().unwrap();
+    assert_eq!(paid.generic, generic.into());
+    assert_eq!(paid.colored, colored);
+    assert_eq!(game.stack_mana_value(spell).unwrap(), mv.into());
+}
+
+#[test]
+fn entwine_selects_all_modes_and_adds_its_colored_cost_once() {
+    for (mask, mana, tokens) in [(1, 6, 1), (3, 9, 6)] {
+        let board = fixture(&[DOZEN_EYES]).permanent_or_hand("One Dozen Eyes", 0, 0, true);
+        let mut game = Game::new(
+            lands(board, "Forest", mana)
+                .libraries("Forest", 4)
+                .prepare(),
+        );
+        Driver::cast(&mut game, CardId(0));
+        choose_modes(&mut game, mask, &[1, 2, 3]);
+        Driver::pay(&mut game, &(1..=mana as u32).collect::<Vec<_>>());
+        check_paid(&game, 5, &vec![Color::G; mana - 5], 6);
+        settle(&mut game);
+        assert_eq!(game.state.rules.tokens.len(), tokens);
+    }
+}
+
+#[test]
+fn entwined_modes_announce_each_legal_target_before_locking_mana() {
+    let board = fixture(&[RAIN])
+        .permanent_or_hand("Rain of Rust", 0, 0, true)
+        .permanent_or_hand("Sol Ring", 1, 1, false)
+        .permanent_or_hand("Forest", 1, 1, false);
+    let mut game = Game::new(lands(board, "Mountain", 9).libraries("Forest", 4).prepare());
+    Driver::cast(&mut game, CardId(0));
+    choose_modes(&mut game, 3, &[1, 2, 3]);
+    target_objects(&mut game, &[1, 2]);
+    Driver::pay(&mut game, &(3..=11).collect::<Vec<_>>());
+    check_paid(&game, 6, &[Color::R; 3], 5);
+    settle(&mut game);
+    assert_eq!(
+        (zone(&game, 1), zone(&game, 2)),
+        (Some(yard(1)), Some(yard(1)))
+    );
+}
+
+#[test]
+fn escalate_charges_for_each_mode_beyond_the_first() {
+    for (mask, cards, extra) in [(1, &[1][..], 0), (7, &[1, 2, 3][..], 2)] {
+        let board = fixture(&[RESISTANCE])
+            .permanent_or_hand("Collective Resistance", 0, 0, true)
+            .permanent_or_hand("Sol Ring", 1, 1, false)
+            .permanent_or_hand("Glorious Anthem", 1, 1, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false);
+        let mut game = Game::new(lands(board, "Forest", 4).libraries("Forest", 4).prepare());
+        Driver::cast(&mut game, CardId(0));
+        choose_modes(&mut game, mask, &[1, 2, 3, 4, 5, 6, 7]);
+        target_objects(&mut game, cards);
+        Driver::pay(&mut game, &(4..(6 + extra as u32)).collect::<Vec<_>>());
+        check_paid(&game, 1, &vec![Color::G; 1 + extra], 2);
+        settle(&mut game);
+        assert_eq!(zone(&game, 1), Some(yard(1)));
+        assert_eq!(
+            zone(&game, 2),
+            Some(if extra == 0 {
+                Zone::Battlefield
+            } else {
+                yard(1)
+            })
+        );
+    }
+}
+
+#[test]
+fn escalated_modes_can_target_the_same_creature_independently() {
+    let board = fixture(&[HOSTILITY])
+        .permanent_or_hand("Borrowed Hostility", 0, 0, true)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false);
+    let mut game = Game::new(lands(board, "Mountain", 4).libraries("Forest", 4).prepare());
+    Driver::cast(&mut game, CardId(0));
+    choose_modes(&mut game, 3, &[1, 2, 3]);
+    target_objects(&mut game, &[1, 1]);
+    Driver::pay(&mut game, &[2, 3, 4, 5]);
+    check_paid(&game, 3, &[Color::R], 1);
+    settle(&mut game);
+    let view = observation(&game, 0).view;
+    let bear = view
+        .objects
+        .iter()
+        .find(|o| {
+            o.zone == Zone::Battlefield
+                && o.characteristics
+                    .as_ref()
+                    .unwrap()
+                    .has_type(mtg_contracts::CardKind::Creature)
+        })
+        .unwrap();
+    assert_eq!(bear.characteristics.as_ref().unwrap().power, Some(5.into()));
+    assert!(
+        bear.keywords
+            .contains(&mtg_contracts::KeywordAbility::FirstStrike)
+    );
+}
+
+fn choose_overload(game: &mut Game, pay: bool, required: bool) {
+    let d = expect(game, 0, Reason::AdditionalCosts);
+    let Shape::Pick { slots, .. } = &d.shape else {
+        panic!("missing cost slots")
+    };
+    assert_eq!(slots[0].min, u32::from(required));
+    assert!(matches!(d.candidates.as_slice(),
+        [Candidate::AdditionalCost { id, .. }] if id == mtg_contracts::OVERLOAD_COST));
+    if required {
+        assert!(
+            game.respond(
+                d.player,
+                d.id,
+                Answer::Pick {
+                    picks: vec![vec![]]
+                }
+            )
+            .is_err()
+        );
+    }
+    assert_recoverable((&*game).into());
+    game.respond(
+        d.player,
+        d.id,
+        Answer::Pick {
+            picks: vec![if pay { vec![0] } else { vec![] }],
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn overload_preserves_the_ordinary_target_and_changes_only_the_paid_cast() {
+    for overload in [false, true] {
+        let board = fixture(&[VANDALBLAST])
+            .permanent_or_hand("Vandalblast", 0, 0, true)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .permanent_or_hand("Sol Ring", 1, 1, false)
+            .permanent_or_hand("Sol Ring", 1, 1, false);
+        let mut game = Game::new(lands(board, "Mountain", 5).libraries("Forest", 4).prepare());
+        let card = pending_cast_handle(&mut game);
+        let quote = game
+            .quote_alternative_cast_cost(PlayerId(0), &card)
+            .unwrap()
+            .unwrap();
+        assert_eq!(quote.1.generic, 4.into());
+        Driver::cast(&mut game, CardId(0));
+        choose_overload(&mut game, overload, false);
+        if !overload {
+            target_objects(&mut game, &[2]);
+        }
+        Driver::pay(&mut game, if overload { &[4, 5, 6, 7, 8] } else { &[4] });
+        check_paid(&game, if overload { 4 } else { 0 }, &[Color::R], 1);
+        settle(&mut game);
+        assert_eq!(zone(&game, 1), Some(Zone::Battlefield));
+        assert_eq!(zone(&game, 2), Some(yard(1)));
+        assert_eq!(
+            zone(&game, 3),
+            Some(if overload { yard(1) } else { Zone::Battlefield })
+        );
+    }
+}
+
+#[test]
+fn overloaded_rift_uses_current_control_to_return_cards_to_their_owners() {
+    let board = fixture(&[RIFT])
+        .permanent_or_hand("Cyclonic Rift", 0, 0, true)
+        .permanent_or_hand("Sol Ring", 0, 1, false)
+        .permanent_or_hand("Grizzly Bears", 1, 0, false)
+        .permanent_or_hand("Forest", 1, 1, false);
+    let mut game = Game::new(lands(board, "Island", 7).libraries("Forest", 4).prepare());
+    Driver::cast(&mut game, CardId(0));
+    choose_overload(&mut game, true, false);
+    Driver::pay(&mut game, &(4..=10).collect::<Vec<_>>());
+    check_paid(&game, 6, &[Color::U], 2);
+    settle(&mut game);
+    assert_eq!(zone(&game, 1), Some(hand(0)));
+    assert_eq!(zone(&game, 2), Some(Zone::Battlefield));
+    assert_eq!(zone(&game, 3), Some(Zone::Battlefield));
+}
+
+#[test]
+fn overload_is_legal_without_a_target_and_damages_a_hexproof_creature() {
+    let board = fixture(&[ELECTRICKERY, SCOUT])
+        .permanent_or_hand("Electrickery", 0, 0, true)
+        .permanent_or_hand("Gladecover Scout", 1, 1, false);
+    let mut game = Game::new(lands(board, "Mountain", 2).libraries("Forest", 4).prepare());
+    let card = pending_cast_handle(&mut game);
+    assert!(game.quote_cast_cost(PlayerId(0), &card, None).is_err());
+    assert!(
+        game.quote_alternative_cast_cost(PlayerId(0), &card)
+            .unwrap()
+            .is_some()
+    );
+    Driver::cast(&mut game, CardId(0));
+    choose_overload(&mut game, true, true);
+    Driver::pay(&mut game, &[2, 3]);
+    check_paid(&game, 1, &[Color::R], 1);
+    settle(&mut game);
+    assert_eq!(zone(&game, 1), Some(yard(1)));
+}
+
+#[test]
+fn develop_uses_the_alternative_quote_when_only_overload_can_cast() {
+    let board = fixture(&[ELECTRICKERY, SCOUT])
+        .permanent_or_hand("Electrickery", 0, 0, true)
+        .permanent_or_hand("Gladecover Scout", 1, 1, false);
+    let mut game = Game::new(lands(board, "Mountain", 2).libraries("Forest", 4).prepare());
+    let catalog = game.prepared.catalog.clone();
+    let mut strategy = Strategy::new(&catalog, Policy::Develop, [0; 4]);
+    for reason in [Reason::Priority, Reason::AdditionalCosts] {
+        let d = expect(&mut game, 0, reason);
+        let answer = strategy
+            .choose_with_game(&observation(&game, 0), &game)
+            .unwrap();
+        assert!(
+            matches!(&answer, Answer::Pick { picks } if picks.len() == 1 && picks[0].len() == 1
+            && matches!(d.candidates[picks[0][0] as usize],
+                Candidate::Action { action: Action::Cast { .. } } | Candidate::AdditionalCost { .. }))
+        );
+        game.respond(d.player, d.id, answer).unwrap();
+    }
+    Driver::pay(&mut game, &[2, 3]);
+    check_paid(&game, 1, &[Color::R], 1);
+    settle(&mut game);
+    assert_eq!(zone(&game, 1), Some(yard(1)));
+}
+
+#[test]
+fn devoid_preserves_identity_and_qualifies_for_colorless_spell_reduction() {
+    let herald = frozen(HERALD);
+    assert!(herald.characteristics.colors.is_empty());
+    assert_eq!(herald.characteristics.color_identity, [Color::R, Color::U]);
+    let board = fixture(&[HERALD, HEMORRHAGE])
+        .permanent_or_hand("Reality Hemorrhage", 0, 0, true)
+        .permanent_or_hand("Herald of Kozilek", 0, 0, false);
+    let mut game = Game::new(
+        lands(board, "Mountain", 1)
+            .life(PlayerId(1), 40.into())
+            .libraries("Forest", 4)
+            .prepare(),
+    );
+    let card = pending_cast_handle(&mut game);
+    let quote = game.quote_cast_cost(PlayerId(0), &card, None).unwrap();
+    assert_eq!(quote.generic, 0.into());
+    assert_eq!(quote.colored, [Color::R]);
+    Driver::cast(&mut game, CardId(0));
+    let d = Driver::request(&mut game, u64::MAX);
+    let target = d.entity_targets(vec![TargetEntity::Player {
+        player: PlayerId(1),
+    }]);
+    game.respond(d.player, d.id, target).unwrap();
+    Driver::pay(&mut game, &[2]);
+    check_paid(&game, 0, &[Color::R], 2);
+    settle(&mut game);
+    assert_eq!(game.state.rules.players[1].life, 38.into());
+}
+
+#[test]
+fn qualified_affinity_counts_current_permanents_of_the_printed_subtype() {
+    for (record, name, cat, expected) in [
+        (CLAWS, "Claws Out", true, 2),
+        (SCALES, "Scales of Shale", false, 2),
+    ] {
+        let board = fixture(&[record])
+            .permanent_or_hand(name, 0, 0, true)
+            .permanent_or_hand("Leonin Snarecaster", 0, 0, false)
+            .permanent_or_hand("Leonin Snarecaster", 1, 1, false);
+        let mut game = Game::new(
+            lands(board, if cat { "Plains" } else { "Swamp" }, 4)
+                .libraries("Forest", 4)
+                .prepare(),
+        );
+        let handle = pending_cast_handle(&mut game);
+        let quote = game.quote_cast_cost(PlayerId(0), &handle, None).unwrap();
+        assert_eq!(quote.generic, expected.into());
+        Driver::cast(&mut game, CardId(0));
+        if !cat {
+            target_objects(&mut game, &[1]);
+        }
+        Driver::pay(&mut game, if cat { &[3, 4, 5, 6] } else { &[3, 4, 5] });
+        settle(&mut game);
+    }
+}
+
+#[test]
+fn compound_escape_exiles_only_other_cards_from_the_casters_graveyard() {
+    for (record, name, land, mana) in [
+        (SENTINELS_EYES, "Sentinel's Eyes", "Plains", &[5][..]),
+        (VELOCITY, "Escape Velocity", "Mountain", &[5, 6][..]),
+    ] {
+        let board = fixture(&[record])
+            .card(name, 0, 0, yard(0))
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .card("Forest", 0, 0, yard(0))
+            .card("Island", 0, 0, yard(0))
+            .card("Forest", 1, 1, yard(1));
+        let mut game = Game::new(lands(board, land, 2).libraries("Forest", 4).prepare());
+        Driver::cast(&mut game, CardId(0));
+        target_objects(&mut game, &[1]);
+        Driver::pay(&mut game, mana);
+        for card in [2, 3] {
+            let d = expect(
+                &mut game,
+                0,
+                Reason::ChosenObjectCost {
+                    action: mtg_contracts::ChosenCostAction::ExileFromGraveyard,
+                },
+            );
+            assert_eq!(d.candidates.len(), 1);
+            assert!(
+                d.index(&Candidate::Object {
+                    object: Driver::object(&game, 4)
+                })
+                .is_none()
+            );
+            let object = Driver::object(&game, card);
+            Driver::pick_object(&mut game, object);
+        }
+        settle(&mut game);
+        assert_eq!(zone(&game, 0), Some(Zone::Battlefield));
+        assert_eq!(
+            (zone(&game, 2), zone(&game, 3)),
+            (Some(Zone::Exile), Some(Zone::Exile))
+        );
+        assert_eq!(zone(&game, 4), Some(yard(1)));
+    }
+}
+
+#[test]
+fn deferred_cost_keywords_reject_with_their_missing_machinery() {
+    for (record, detail) in [
+        (
+            r7!("116ee88e-9e13-4f21-bc6a-efa994b5bf75"),
+            "discard-replacement",
+        ),
+        (
+            r7!("aedcd2fb-813a-4915-b7b9-ac7479863462"),
+            "cast-characteristics",
+        ),
+        (r7!("d3d61a6a-7870-44df-92e5-513dac2c2c3e"), "private-exile"),
+        (
+            r7!("0f7a7348-3081-4fbb-9386-719a4ae7fa57"),
+            "mode-dependent-nonmana-payment",
+        ),
+        (
+            r7!("02d998a6-0afd-4be1-a209-05618fcc43ea"),
+            "target-text-change",
+        ),
+    ] {
+        let output = mtg_witness::compile(R7, record);
+        assert!(
+            matches!(output, mtg_compiler::CompileResult::Unsupported { ref path, ref reason }
+            if !path.is_empty() && reason.contains(detail)),
+            "{output:?}"
+        );
+    }
+}
