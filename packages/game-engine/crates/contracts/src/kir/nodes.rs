@@ -103,6 +103,15 @@ pub enum SubjectChoiceAction {
     AttachSource,
 }
 
+/// CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
+/// the found cards are also bound as `BoundVar { id: found }`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevealUntil {
+    pub filter: Pred,
+    pub found: u32,
+}
+
 /// Control over verbs. A node is performed in written order (CR 608.2c).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -145,11 +154,15 @@ pub enum Node {
         body: Box<Node>,
     },
     /// CR 701.20a, 701.20b: publicly reveal a library prefix in place and
-    /// bind the cards named by the following instructions.
+    /// bind the cards named by the following instructions. With `until`,
+    /// the prefix runs through the `count`th card matching its filter, or
+    /// is the whole library when fewer match.
     RevealTop {
         var: u32,
         player: PlayerExpr,
         count: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<RevealUntil>,
         body: Box<Node>,
     },
     /// CR 608.2d: the controller chooses from the current public domain.

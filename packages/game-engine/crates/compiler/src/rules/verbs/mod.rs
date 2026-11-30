@@ -890,6 +890,20 @@ pub(crate) fn append_spell_effects(
                 at += 2;
                 continue;
             }
+            // CR 701.20a, 401.4, 608.2c: a reveal "until" ending the
+            // sentence and the next sentence's put of the found cards and
+            // the rest.
+            if at + 1 == sentence.steps.len()
+                && !reads(at..at + 1)
+                && let Some(next) = sentences.peek().copied()
+                && let Some(instruction) = reveal::until_put(&mut cx, s, next)
+            {
+                program.instructions.push(instruction?);
+                prior = prior.join(step_facts(&next.steps[0]).1);
+                sentences.next();
+                at += 1;
+                continue;
+            }
             // CR 701.20a, 608.2c: a one-card reveal ending the sentence and
             // the next sentence's put of that card if it matches.
             if at + 1 == sentence.steps.len()

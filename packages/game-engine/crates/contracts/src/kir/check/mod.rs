@@ -833,6 +833,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Destination::OwnerHand
             | Destination::OwnerLibraryTop
             | Destination::OwnerLibraryBottom
+            | Destination::OwnerLibraryBottomRandom
             | Destination::OwnerLibraryShuffled
             | Destination::OneTappedRestOwnerHand
             | Destination::OwnerGraveyard
@@ -1402,6 +1403,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 var,
                 player,
                 count,
+                until,
                 body,
             } => {
                 self.player(player)?;
@@ -1417,7 +1419,23 @@ impl<'a, 'e> Walk<'a, 'e> {
                     return unaudited("reveal library subject or count");
                 }
                 self.bound.push((*var, RefKind::RevealedLibrary));
+                // CR 701.20a: the found cards are revealed library cards
+                // matching a filter that reads no hidden or private state.
+                if let Some(until) = until {
+                    if until.found == *var {
+                        self.bound.pop();
+                        return kind("reveal binds one variable twice");
+                    }
+                    if let Err(error) = Self::library_card_filter(&until.filter) {
+                        self.bound.pop();
+                        return Err(error);
+                    }
+                    self.bound.push((until.found, RefKind::RevealedLibrary));
+                }
                 let result = self.nested(body, true);
+                if until.is_some() {
+                    self.bound.pop();
+                }
                 self.bound.pop();
                 result
             }

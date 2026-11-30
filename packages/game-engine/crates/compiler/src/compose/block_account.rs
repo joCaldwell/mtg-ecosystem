@@ -805,6 +805,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::ReturnToHand(_)
                 | E::Reveal(_)
                 | E::Sacrifice(_)
+                | E::ScanLibrary(_)
                 | E::Search(_)
                 | E::SelfReplacement(_)
                 | E::SetPt(_)
@@ -2700,6 +2701,13 @@ impl<'a> Walker<'a> {
                 },
                 path.to_owned(),
             ));
+            // CR 701.20a, 608.2c: revealing cards "until" some are found
+            // selects those cards from the group the step produced: "that
+            // card" names the found card and "the rest" the others.
+            if let Some(ast::Effect::ScanLibrary(_)) = effect {
+                self.refined.push(path.to_owned());
+                self.named.push((Named::Selection, format!("{path}/until")));
+            }
         } else if let Some(effect) = effect {
             self.introduced |= evidence::introduces(effect);
             if evidence::blocks_prior_object(effect) {
@@ -2761,6 +2769,11 @@ impl<'a> Walker<'a> {
         let sentence_of = |p: &str| {
             let (option, rest) = local(p);
             option + &rest.split('/').take(3).collect::<Vec<_>>().join("/")
+        };
+        let next_sentence = |p: &str| {
+            let sentence = sentence_of(p);
+            let (head, n) = sentence.rsplit_once('/')?;
+            Some(format!("{head}/{}", n.parse::<usize>().ok()? + 1))
         };
         // "If it's a permanent card": a condition testing its object as a card.
         let tests_card = path
@@ -2875,7 +2888,12 @@ impl<'a> Walker<'a> {
             if matches!(named, Named::Produced { .. } | Named::Selection)
                 && self.refined.contains(at)
             {
-                if singular {
+                // CR 701.20a: "reveal cards until you reveal a creature
+                // card. Put that card ...": one card named after a reveal
+                // "until" is the card found.
+                if singular
+                    || (one && matches!(self.paths.effect(at), Some(ast::Effect::ScanLibrary(_))))
+                {
                     continue;
                 }
                 return Err(no("pronoun:refined-group"));
@@ -2993,9 +3011,10 @@ impl<'a> Walker<'a> {
             }
             if one
                 && matches!(named, Named::Selection)
-                && at.ends_with("/for")
-                && sentence_of(at) == sentence_of(path)
-                && after(step_of(at).unwrap_or_default(), path)
+                && (at.ends_with("/for")
+                    && sentence_of(at) == sentence_of(path)
+                    && after(step_of(at).unwrap_or_default(), path)
+                    || at.ends_with("/until") && next_sentence(at) == Some(sentence_of(path)))
             {
                 found.push(candidate.0.clone());
             } else if sentence_of(at) == sentence_of(path) {
@@ -3054,6 +3073,8 @@ impl<'a> Walker<'a> {
         // onto the battlefield": the pronoun names the card the sentence's
         // search found, over objects an earlier sentence named; an object a
         // later instruction of the sentence made (CR 400.7) may be meant.
+        // CR 701.20a: "reveal cards ... until you reveal a creature card. Put
+        // that card onto the battlefield" names the card the reveal found.
         if let [card] = found.as_slice()
             && candidates.len() > 1
             && !near

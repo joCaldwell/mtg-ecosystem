@@ -1443,7 +1443,19 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
                     && (at
                         .movement
                         .is_some_and(|paths| paths.movement_result(at.path, s))
-                        || step_producers::proves_link(at.block, at.ability, at.path, s))
+                        || step_producers::proves_link(at.block, at.ability, at.path, s)
+                        || (matches!(
+                            s.role,
+                            vocabulary::StepResultRole::Selection
+                                | vocabulary::StepResultRole::Remainder
+                        ) && root_sentences(at.ability).is_some_and(|effects| {
+                            crate::rules::reveal::names_found(
+                                effects,
+                                at.path,
+                                &s.step,
+                                s.role == vocabulary::StepResultRole::Remainder,
+                            )
+                        })))
             })
         }
         Some(ResolvedRef::BoundVar(v)) => word_row(word, at, |at| {

@@ -1536,8 +1536,11 @@ impl RulesTxn {
                     };
                     scope.insert(*var, kind);
                 }
-                Node::RevealTop { var, .. } => {
+                Node::RevealTop { var, until, .. } => {
                     scope.insert(*var, kir::RefKind::RevealedLibrary);
+                    if let Some(until) = until {
+                        scope.insert(until.found, kir::RefKind::RevealedLibrary);
+                    }
                 }
                 Node::ChooseCreatureType { var, .. } => {
                     scope.insert(*var, kir::RefKind::CreatureType);

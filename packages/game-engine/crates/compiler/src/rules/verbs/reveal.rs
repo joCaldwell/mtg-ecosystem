@@ -211,6 +211,7 @@ fn lower(
             var: 0,
             player: kir::PlayerExpr::you(context),
             count,
+            until: None,
             body: Box::new(Node::Choose {
                 var: 1,
                 chooser: kir::PlayerExpr::you(context),
@@ -370,6 +371,7 @@ pub(crate) fn top_card_put(
                 var: 0,
                 player: player.clone(),
                 count: 1,
+                until: None,
                 body: Box::new(Node::Do(Verb::Move {
                     what: SetExpr::Revealed {
                         var: 0,
@@ -381,6 +383,187 @@ pub(crate) fn top_card_put(
                         tapped: false,
                     },
                 })),
+            },
+            source_block: cx.source_block,
+        })
+    })())
+}
+
+/// "Reveal cards from the top of your library until you reveal N [filter]
+/// card(s)": the count of found cards and their filter.
+fn reveal_until(step: &ast::Effect) -> Option<(u32, &ast::ObjectFilter)> {
+    let ast::Effect::ScanLibrary(scan) = step else {
+        return None;
+    };
+    let ast::EffectScanLibrary {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        who,
+        operation: ast::EffectScanLibraryOperation::Reveal,
+        library,
+        until,
+    } = scan.as_ref()
+    else {
+        return None;
+    };
+    let ast::Amount::Fixed(count) = until.count.as_ref() else {
+        return None;
+    };
+    let count = u32::try_from(count.value).ok().filter(|n| *n > 0)?;
+    (matches!(who.as_ref(), ast::PlayerRef::You(_))
+        && matches!(
+            library.as_ref(),
+            ast::ZoneRef {
+                zone: ast::Zone::Library,
+                owner: Some(owner),
+                depth: None,
+                position: None,
+            } if **owner == Owner::Your
+        ))
+    .then_some((count, until.matching.as_ref()))
+}
+
+/// "Put that card (those cards) [into your hand | onto the battlefield
+/// [tapped]] and the rest on the bottom of your library in a random order":
+/// where the found cards go.
+/// Where the found cards go: `None` for the hand, or whether they enter
+/// the battlefield tapped.
+fn found_and_rest(next: &ast::Sentence, count: u32) -> Option<Option<bool>> {
+    let [ast::Effect::Simultaneous(group)] = next.steps.as_slice() else {
+        return None;
+    };
+    let ast::EffectSimultaneous {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        steps,
+    } = group.as_ref()
+    else {
+        return None;
+    };
+    let [found, rest] = steps.as_slice() else {
+        return None;
+    };
+    let found = plain_move(found)?;
+    let rest = plain_move(rest)?;
+    let ast::ObjectRef::That(that) = found.what else {
+        return None;
+    };
+    let that_cards = crate::operands::present_fields(&that.filter) == ["cls"]
+        && that.filter.cls == Some(ast::ObjectFilterCls::Card)
+        && that.plural.is_some() == (count > 1);
+    let rest_bottom = matches!(rest.what, ast::ObjectRef::Rest(r)
+            if matches!(r.as_ref(), ast::ObjectRefRest { of: None, exclude: None }))
+        && rest.order == Some(ast::EffectMoveZoneOrder::Random)
+        && rest.tapped.is_none()
+        && rest.controller.is_none()
+        && rest.who.is_none()
+        && library::zone_is(
+            rest.to,
+            ast::Zone::Library,
+            Some(&Owner::Your),
+            Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Bottom),
+        );
+    if !(plain(next) && that_cards && rest_bottom)
+        || found.order.is_some()
+        || found.controller.is_some()
+        || found.who.is_some()
+    {
+        return None;
+    }
+    match found.to {
+        to if own_zone(to, ast::Zone::Hand) && found.tapped.is_none() => Some(None),
+        ast::ZoneRef {
+            zone: ast::Zone::Battlefield,
+            owner: None,
+            depth: None,
+            position: None,
+        } => Some(Some(found.tapped == Some(true))),
+        _ => None,
+    }
+}
+
+/// `next` puts the cards `sentence` ends by revealing until it found them.
+fn puts_found(sentence: &ast::Sentence, next: &ast::Sentence) -> bool {
+    sentence
+        .steps
+        .last()
+        .and_then(reveal_until)
+        .is_some_and(|(count, _)| found_and_rest(next, count).is_some())
+}
+
+/// CR 608.2c: in a put [`until_put`] lowers, "that card" at the first move's
+/// object names the reveal's found cards (a selection) and "the rest" at
+/// the second move's object the `remainder` of that move.
+pub(crate) fn names_found(
+    effects: &[ast::Sentence],
+    path: &str,
+    step: &str,
+    remainder: bool,
+) -> bool {
+    effects.windows(2).enumerate().any(|(index, pair)| {
+        let group = format!("/effects/{}/steps/0/steps", index + 1);
+        puts_found(&pair[0], &pair[1])
+            && if remainder {
+                path == format!("{group}/1/what") && step == format!("{group}/1")
+            } else {
+                path == format!("{group}/0/what")
+                    && step == format!("/effects/{index}/steps/{}/until", pair[0].steps.len() - 1)
+            }
+    })
+}
+
+/// CR 701.20a, 401.4, 608.2c: a reveal "until" ending a sentence and the
+/// next sentence's simultaneous put of the found cards and of the rest on
+/// the bottom of the library in a random order, or `None` when they are not
+/// that pair. The rest moves first: no card it names can be affected by a
+/// found card entering the battlefield.
+pub(crate) fn until_put(
+    cx: &mut StepCx<'_>,
+    step: &ast::Effect,
+    next: &ast::Sentence,
+) -> Option<Result<Instruction, Failure>> {
+    let (count, filter) = reveal_until(step)?;
+    let to = found_and_rest(next, count)?;
+    Some((|| {
+        let filter = lower_card_filter(filter)?;
+        let to = match to {
+            None => Destination::OwnerHand,
+            Some(tapped) => Destination::Battlefield {
+                controller: kir::PlayerExpr::you(cx.context),
+                tapped,
+            },
+        };
+        let revealed = |var, except| SetExpr::Revealed {
+            var,
+            filter: kir::Pred::default(),
+            except,
+        };
+        Ok(Instruction::Kernel {
+            node: Node::RevealTop {
+                var: 0,
+                player: kir::PlayerExpr::you(cx.context),
+                count,
+                until: Some(kir::RevealUntil { filter, found: 1 }),
+                body: Box::new(Node::Seq(vec![
+                    Node::Do(Verb::Move {
+                        what: revealed(0, Some(1)),
+                        to: Destination::OwnerLibraryBottomRandom,
+                    }),
+                    Node::Do(Verb::Move {
+                        what: revealed(1, None),
+                        to,
+                    }),
+                ])),
             },
             source_block: cx.source_block,
         })
