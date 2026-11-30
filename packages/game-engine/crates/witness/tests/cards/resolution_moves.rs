@@ -109,6 +109,14 @@ fn card_choice(g: &mut Game, offered: &[u32], min: u32, max: u32) -> Decision<Ru
         panic!("{:?}", d.shape)
     };
     assert_eq!((slots.len(), slots[0].min, slots[0].max), (1, min, max));
+    // CR 401.2: choosing from hand or graveyard grants no library look.
+    assert!(
+        observation(g, 0)
+            .view
+            .objects
+            .iter()
+            .all(|object| { !matches!(object.zone, Zone::Library { .. }) })
+    );
     assert!(observation(g, 1).decision.is_none());
     checked(g);
     d
@@ -249,14 +257,9 @@ fn hand_choice_rejects_a_forged_chooser_and_skips_a_departure() {
     let mut g = growth_spiral("Forest");
     card_choice(&mut g, &[3], 0, 1);
     let original = g.state.rules.frame.clone();
-    let Frame::ResolutionChoice {
-        choice: ResolutionChoice::Search { player, .. },
-        ..
-    } = &mut g.state.rules.frame
-    else {
-        panic!("{original:?}")
-    };
-    *player = PlayerId(1);
+    crate::library::forge_search(&mut g, |search| {
+        search["chooser"] = serde_json::json!(PlayerId(1));
+    });
     assert!(g.validate_state().is_err());
     g.state.rules.frame = original;
     checked(&g);
@@ -860,22 +863,22 @@ fn a_random_selection_rejects_a_forged_player_choice() {
     );
     Driver::pay(&mut g, &[1, 2, 3]);
     for _ in 0..4096 {
-        if let Frame::Resolve { frame } = &g.state.rules.frame
-            && !g.state.rules.stack.is_empty()
-        {
-            let resolving = frame.clone();
+        let mut encoded = serde_json::to_value(&g.state.rules.frame).unwrap();
+        if encoded["task"]["stage"]["progress"] == "sample_cards" {
             g.validate_state().unwrap();
             let original = g.state.rules.frame.clone();
-            g.state.rules.frame = Frame::ResolutionChoice {
-                frame: resolving,
-                choice: ResolutionChoice::Search {
-                    player: PlayerId(0),
-                    found: vec![],
+            encoded["task"]["stage"] = serde_json::json!({
+                "stage": "step", "progress": "search",
+                "search": {
+                    "chooser": PlayerId(0), "from": "graveyard",
+                    "phase": { "phase": "pick", "found": [] },
                 },
-            };
-            assert!(
-                g.validate_state().is_err(),
-                "a player chooses a random card"
+            });
+            g.state.rules.frame = serde_json::from_value(encoded).unwrap();
+            assert_eq!(
+                g.validate_state().unwrap_err(),
+                "snapshot search continuation invariant",
+                "a player chooses a random card",
             );
             g.state.rules.frame = original;
             settle(&mut g);
@@ -990,7 +993,7 @@ fn a_paused_random_selection_keeps_exactly_its_sampled_card() {
             let (structural, restored) = forge(&found);
             assert_eq!(
                 structural.unwrap_err(),
-                "snapshot commander search continuation invariant",
+                "snapshot search continuation invariant",
                 "{what}"
             );
             assert!(!restored, "{what}");

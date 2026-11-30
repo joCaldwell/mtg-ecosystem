@@ -6,7 +6,7 @@ impl RulesTxn {
     /// A grouped search offers only legal extensions. Stopping is permitted
     /// even when there are matches (CR 701.23b). No card moves until the set
     /// is complete and the instruction can move the entire group together.
-    pub(super) fn grouped_search_offer(
+    pub(in crate::engine::kir) fn grouped_search_offer(
         &self,
         player: PlayerId,
         group: &SearchGroup,
@@ -32,31 +32,7 @@ impl RulesTxn {
         Ok(())
     }
 
-    pub(super) fn answer_grouped_search(
-        &mut self,
-        frame: Resolving,
-        player: PlayerId,
-        mut found: Vec<ObjectId>,
-        chosen: Vec<ObjectId>,
-        search: &SearchSpec,
-    ) -> Result<(), String> {
-        let bounds = self.search_bounds(player, search)?;
-        let stop = chosen.is_empty();
-        found.extend(chosen);
-        if !self.valid_search_answer(player, search, &bounds, &found)? {
-            return Err("invalid grouped search answer".into());
-        }
-        if stop || found.len() == bounds.maximum {
-            return self.complete_search(frame, player, found);
-        }
-        self.rules_mut().frame = Frame::ResolutionChoice {
-            frame,
-            choice: ResolutionChoice::Search { player, found },
-        };
-        Ok(())
-    }
-
-    pub(super) fn valid_search_answer(
+    pub(in crate::engine::kir) fn valid_search_answer(
         &self,
         player: PlayerId,
         search: &SearchSpec,

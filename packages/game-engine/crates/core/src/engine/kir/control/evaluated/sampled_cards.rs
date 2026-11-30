@@ -56,13 +56,9 @@ impl RulesTxn {
     }
 
     fn sampled_card_spec(&self, task: &Task) -> Result<(&PlayerExpr, &SearchSpec), String> {
-        let Node::Do(verb) = self.node_at(task)?.0 else {
-            return Err("missing random card-selection step".into());
-        };
-        if let Some((_, Evaluated::Search { player, search })) = verb.evaluated()
-            && search.random
-        {
-            return Ok((player, search));
+        let operands = self.search_operands(task)?;
+        if operands.1.random {
+            return Ok(operands);
         }
         Err("missing random card-selection operands".into())
     }
@@ -105,8 +101,7 @@ impl RulesTxn {
         mut sampling: Option<SeatSampleProgress>,
     ) -> Result<(), String> {
         if let Some(found) = self.advance_seat_sample(player, pool.clone(), count, &mut sampling)? {
-            let frame = self.begin_evaluated_procedure(task)?;
-            return self.complete_search(frame, player, found);
+            return self.complete_search(task, player, found);
         }
         task.stage = Stage::Step(StepProgress::SampleCards {
             player,

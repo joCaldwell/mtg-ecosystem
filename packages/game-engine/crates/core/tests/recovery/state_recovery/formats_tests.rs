@@ -33,7 +33,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "32868fa37819fc6ce9d2f7d059b8f787381244c411588356887e6e7bd3ef96cd",
+    "c41677fb39c0219850db70d0eeb525fd1acb1b2c75726f7260df9df203591cf9",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -514,33 +514,49 @@ fn library_entry_shapes() -> Vec<String> {
     let Frame::Resolve { frame } = &game.state.rules.frames[0] else {
         unreachable!("fixture has a saved resolving frame")
     };
-    let choice_frame = frame.clone();
-    let mut search: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    search["state"]["frame"]["choice"] = serde_json::to_value(ResolutionChoice::SearchEntry {
-        player: PlayerId(0),
-        found: vec![object],
-        command_choices: vec![(object, false)],
-        hosts: vec![(object, object)],
-        paid: vec![(object, true)],
-        revealed: vec![(object, Some(object)), (object, None)],
-    })
-    .unwrap();
+    let snapshot: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     let mut entry: Value =
         serde_json::from_str(&suspended_battlefield_entry().snapshot().unwrap()).unwrap();
     entry["state"]["frame"]["entry"]["force_tapped"] = true.into();
-    let capture = |progress: &str, phase: Value| {
-        let mut sample = search.clone();
+    let stage = |progress: &str, field: &str, data: Value| {
+        let mut sample = snapshot.clone();
         let mut current = serde_json::to_value(&game.state.rules.frame).unwrap();
         current["task"]["stage"] = serde_json::json!({
             "stage": "step",
             "progress": progress,
-            "captured": { "chooser": PlayerId(0), "pool": [object], "phase": phase },
+            (field): data,
         });
         let decoded: Frame = serde_json::from_value(current.clone()).unwrap();
         assert_eq!(current, serde_json::to_value(decoded).unwrap());
         sample["state"]["frame"] = current;
         sample
     };
+    let capture = |progress, phase| {
+        stage(
+            progress,
+            "captured",
+            serde_json::json!({
+                "chooser": PlayerId(0), "pool": [object], "phase": phase,
+            }),
+        )
+    };
+    let search = |phase| {
+        stage(
+            "search",
+            "search",
+            serde_json::json!({
+                "chooser": PlayerId(0), "from": "library", "phase": phase,
+            }),
+        )
+    };
+    let search_entry = search(serde_json::json!({
+        "phase": "entry", "found": [object], "choices": [[object, false]],
+        "answers": {
+            "hosts": [[object, object]],
+            "paid": [[object, true]],
+            "revealed": [[object, object], [object, null]],
+        },
+    }));
     let reorder = capture(
         "select_captured",
         serde_json::json!({"phase": "order", "selected": []}),
@@ -560,20 +576,10 @@ fn library_entry_shapes() -> Vec<String> {
             ..Default::default()
         }),
     }];
-    let mut completed = search.clone();
+    let mut completed = snapshot.clone();
     completed["state"]["frame"] = serde_json::to_value(Frame::Resolve { frame }).unwrap();
-    let mut split = search.clone();
-    split["state"]["frame"]["choice"] = serde_json::to_value(ResolutionChoice::SearchSplit {
-        player: PlayerId(0),
-        found: [object, object],
-    })
-    .unwrap();
-    let mut grouped = search.clone();
-    grouped["state"]["frame"]["choice"] = serde_json::to_value(ResolutionChoice::Search {
-        player: PlayerId(0),
-        found: vec![object],
-    })
-    .unwrap();
+    let split = search(serde_json::json!({"phase": "split", "found": [object, object]}));
+    let grouped = search(serde_json::json!({"phase": "pick", "found": [object]}));
     let look = capture("select_captured", serde_json::json!({"phase": "pick"}));
     let order = capture(
         "select_captured",
@@ -588,19 +594,9 @@ fn library_entry_shapes() -> Vec<String> {
             "choices": [[object, false]],
         }),
     );
-    let mut found_commander = search.clone();
-    found_commander["state"]["frame"] = serde_json::to_value(Frame::CommanderReturn {
-        object,
-        destination: Zone::Hand { owner: PlayerId(0) },
-        continuation: CommanderContinuation::Search {
-            frame: choice_frame,
-            player: PlayerId(0),
-            found: vec![object],
-            remaining: vec![object],
-            choices: vec![],
-        },
-    })
-    .unwrap();
+    let found_commander = search(serde_json::json!({
+        "phase": "redirect", "found": [object], "choices": [[object, false]],
+    }));
     let mut bottomed = completed.clone();
     bottomed["state"]["frame"]["frame"]["outcomes"][0] =
         serde_json::to_value(InstructionOutcome::Effect {
@@ -636,7 +632,7 @@ fn library_entry_shapes() -> Vec<String> {
         }),
     );
     [
-        search,
+        search_entry,
         entry,
         reorder,
         completed,
@@ -1898,7 +1894,7 @@ fn suspended_evaluated_procedure_shape() -> String {
     let frame = serde_json::json!({
         "stage": "resolution_choice",
         "frame": resolving,
-        "choice": { "choice": "search", "player": PlayerId(0) },
+        "choice": { "choice": "subjects" },
     });
     let child: Frame = serde_json::from_value(frame.clone()).unwrap();
     assert_eq!(frame, serde_json::to_value(child).unwrap());

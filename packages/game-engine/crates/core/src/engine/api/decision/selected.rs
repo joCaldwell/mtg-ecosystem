@@ -209,19 +209,7 @@ impl RulesTxn {
         // waits, so its complete saved table, unselected rows included, must
         // be the current offer; no remapping applies.
         if !unchanged
-            && (matches!(&self.state.rules.frame, Frame::Kernel { task } if task.private_library_prefix().is_some())
-                || matches!(
-                    &self.state.rules.frame,
-                    Frame::ResolutionChoice {
-                        choice: ResolutionChoice::Search { .. }
-                            | ResolutionChoice::SearchSplit { .. }
-                            | ResolutionChoice::SearchEntry { .. },
-                        ..
-                    } | Frame::CommanderReturn {
-                        continuation: CommanderContinuation::Search { .. },
-                        ..
-                    }
-                ))
+            && matches!(&self.state.rules.frame, Frame::Kernel { task } if task.has_library_choice())
         {
             return Err("library choice offer changed".into());
         }

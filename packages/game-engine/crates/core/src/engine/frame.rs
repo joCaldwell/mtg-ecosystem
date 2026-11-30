@@ -125,7 +125,7 @@ macro_rules! frame_walk {
                     CommanderContinuation::SpellMove {
                         frame,
                         source_block: _,
-                    } | CommanderContinuation::Search { frame, .. } => visit($Held::Invocation(frame.stack_id)),
+                    } => visit($Held::Invocation(frame.stack_id)),
                     CommanderContinuation::ResolutionDraw { .. } => {}
                     CommanderContinuation::Draw { .. } => {}
                     CommanderContinuation::StateBased { resume: _ } => {},
@@ -219,11 +219,7 @@ macro_rules! frame_parent {
                 Some(resume) => Some(resume),
                 None => None,
             },
-            Self::ResolutionChoice { frame, .. }
-            | Self::CommanderReturn {
-                continuation: CommanderContinuation::Search { frame, .. },
-                ..
-            } => procedure_link!($($mutable)? frame),
+            Self::ResolutionChoice { frame, .. } => procedure_link!($($mutable)? frame),
             Self::CommanderReturn { continuation: CommanderContinuation::BoardReturn { .. }
                 | CommanderContinuation::SpellMove { .. }
                 | CommanderContinuation::Draw { .. }, .. }
