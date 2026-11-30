@@ -212,9 +212,6 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             "trigger:final-chapter-ability",
         ));
     }
-    if let Some(grouped) = grouped_event(card, trigger)? {
-        return Ok(grouped);
-    }
     // CR 115.1, 601.2c: "a spell that targets this [permanent]" or "a spell
     // that targets a [filtered permanent]" is the cast event without the
     // target clause, which then names the source or reads some permanent
@@ -365,6 +362,13 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 increasing,
             }))
         }),
+        T::DealsDamage(damage)
+            if (damage.grouping.is_some() || damage.recipients.is_some())
+                && only(trigger, &["what", "combat", "to", "grouping", "recipients"])
+                && damage.combat != Some(false) =>
+        {
+            grouped_damage(card, damage)
+        }
         T::DealsDamage(damage) => {
             let to_any = matches!(damage.to.as_deref(), Some(ast::TriggerDealsDamageTo::Any));
             let to_opponent = matches!(
@@ -504,6 +508,14 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             tiers(None, typed, &none)
         }
         T::PutIntoGraveyard(_) => tiers(None, Err(unbound()), &|| single(trigger)),
+        T::Enters(enters) if enters.grouping.is_some() && only(trigger, &["what", "grouping"]) => {
+            Ok(EventPattern::Grouped {
+                pattern: Box::new(EventPattern::Enters {
+                    object: subject(card, &enters.what)?,
+                }),
+                by: kir::EventGroupBy::Event,
+            })
+        }
         T::Enters(enters) => {
             let what = object(&enters.what);
             let attached = match what {
@@ -716,47 +728,30 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
     }
 }
 
-fn grouped_event(card: &Card<'_>, trigger: &ast::Trigger) -> Result<Option<EventPattern>, Failure> {
+fn grouped_damage(
+    card: &Card<'_>,
+    damage: &ast::TriggerDealsDamage,
+) -> Result<EventPattern, Failure> {
     use kir::EventGroupBy;
 
-    if let ast::Trigger::Enters(enters) = trigger
-        && enters.grouping.is_some()
-        && trigger.first_unread_field(&["what", "grouping"]).is_none()
-    {
-        return Ok(Some(EventPattern::Grouped {
-            pattern: Box::new(EventPattern::Enters {
-                object: subject(card, &enters.what)?,
-            }),
-            by: EventGroupBy::Event,
-        }));
+    let recipient = match damage.to.as_deref() {
+        Some(ast::TriggerDealsDamageTo::Any) => Some(PlayerExpr::EachPlayer),
+        Some(ast::TriggerDealsDamageTo::PlayerRef(player)) => event_player(player),
+        _ => None,
     }
-    if let ast::Trigger::DealsDamage(damage) = trigger
-        && (damage.grouping.is_some() || damage.recipients.is_some())
-        && trigger
-            .first_unread_field(&["what", "combat", "to", "grouping", "recipients"])
-            .is_none()
-        && damage.combat != Some(false)
-    {
-        let recipient = match damage.to.as_deref() {
-            Some(ast::TriggerDealsDamageTo::Any) => Some(PlayerExpr::EachPlayer),
-            Some(ast::TriggerDealsDamageTo::PlayerRef(player)) => event_player(player),
-            _ => None,
-        }
-        .ok_or_else(|| trigger_field(trigger.tag(), "to"))?;
-        return Ok(Some(EventPattern::Grouped {
-            pattern: Box::new(EventPattern::DealsDamage {
-                source: subject(card, &damage.what)?,
-                combat: damage.combat == Some(true),
-                recipient,
-            }),
-            by: if damage.recipients.is_some() {
-                EventGroupBy::Event
-            } else {
-                EventGroupBy::Recipient
-            },
-        }));
-    }
-    Ok(None)
+    .ok_or_else(|| trigger_field("deals-damage", "to"))?;
+    Ok(EventPattern::Grouped {
+        pattern: Box::new(EventPattern::DealsDamage {
+            source: subject(card, &damage.what)?,
+            combat: damage.combat == Some(true),
+            recipient,
+        }),
+        by: if damage.recipients.is_some() {
+            EventGroupBy::Event
+        } else {
+            EventGroupBy::Recipient
+        },
+    })
 }
 
 fn lower_blocks(

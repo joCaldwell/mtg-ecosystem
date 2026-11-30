@@ -232,10 +232,12 @@ fn grouped_combat_damage_keeps_one_trigger_per_recipient_and_only_matching_membe
             else {
                 panic!("missing grouped witness: {:?}", trigger.witness);
             };
-            let sources = members
+            assert!(members.windows(2).all(|pair| pair[0].id < pair[1].id));
+            let mut sources = members
                 .iter()
                 .map(|member| member.witness.subject().unwrap().card.0)
                 .collect::<Vec<_>>();
+            sources.sort_unstable();
             (*player, sources)
         })
         .collect::<std::collections::BTreeMap<_, _>>();

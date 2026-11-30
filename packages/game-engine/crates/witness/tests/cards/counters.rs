@@ -310,7 +310,7 @@ fn scar_annihilates_with_plus_one_counters_and_bounds_their_removal_cost() {
 }
 
 #[test]
-fn counter_threshold_matches_actual_entry_and_all_counters_in_one_placement() {
+fn counter_threshold_matches_entry_and_last_counter_removal() {
     use mtg_contracts::kir::{EventPattern, Node, Pred};
 
     let mut prepared = board(&[(SPIKE_FEEDER, None)])
@@ -328,7 +328,7 @@ fn counter_threshold_matches_actual_entry_and_all_counters_in_one_placement() {
         .unwrap();
     // Synthetic threshold observers share the entry's committed counter
     // change. One count is crossed and the other has yet to be reached.
-    for threshold in [2, 3] {
+    for (threshold, increasing) in [(2, true), (3, true), (1, false)] {
         feeder.triggered.push(TriggeredAbility {
             modal: None,
             functioning_zone: FunctioningZone::Battlefield,
@@ -336,7 +336,7 @@ fn counter_threshold_matches_actual_entry_and_all_counters_in_one_placement() {
                 object: Pred::source(),
                 counter: CounterKind::PlusOnePlusOne,
                 threshold,
-                increasing: true,
+                increasing,
             }),
             program: SpellProgram {
                 instructions: vec![Instruction::Kernel {
@@ -357,6 +357,18 @@ fn counter_threshold_matches_actual_entry_and_all_counters_in_one_placement() {
     Driver::cast(&mut game, CardId(0));
     Driver::pay(&mut game, &[1, 2, 3]);
     settle(&mut game);
+    let feeder = Driver::object(&game, 0);
+    for _ in 0..2 {
+        Driver::action(
+            &mut game,
+            Action::ActivateAbility {
+                object: feeder,
+                ability: 1,
+            },
+        );
+        settle(&mut game);
+    }
+    assert_eq!(zone(&game, 0), Zone::Graveyard { owner: PlayerId(0) });
     let seen = game
         .trace()
         .diagnostics()
@@ -371,10 +383,13 @@ fn counter_threshold_matches_actual_entry_and_all_counters_in_one_placement() {
             Some(change.as_ref())
         })
         .collect::<Vec<_>>();
-    assert_eq!(seen.len(), 1);
+    assert_eq!(seen.len(), 2);
     assert_eq!(seen[0].previous, Quantity::zero());
     assert_eq!(seen[0].current, Quantity::from(2));
     assert!(seen[0].with_entry.is_some());
+    assert_eq!(seen[1].previous, Quantity::from(1));
+    assert_eq!(seen[1].current, Quantity::zero());
+    assert!(seen[1].with_entry.is_none());
     assert_recoverable((&game).into());
 }
 

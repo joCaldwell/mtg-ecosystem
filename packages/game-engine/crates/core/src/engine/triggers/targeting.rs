@@ -50,9 +50,7 @@ impl RulesTxn {
         let actor = entry.controller;
         let is_spell = entry.kind.is_spell();
         let mut drafts = Vec::new();
-        let unreserved = self
-            .stack_limit()
-            .saturating_sub(self.state.rules.stack.len() + self.state.rules.pending_triggers.len());
+        let unreserved = self.remaining_stack_slots();
         for subject in Self::targeted_permanents(entry) {
             if !self
                 .current(subject)
