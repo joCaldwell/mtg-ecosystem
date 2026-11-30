@@ -16,9 +16,9 @@ process; product sign-in grants no Rust seat.
 | Deck behavior, permissions, MCP workflows and public compatibility | [Deck specification](docs/deck-builder-spec.md), [agent method skill](packages/deck-builder/skill/commander-deck-building/SKILL.md) |
 | Backend operations and checks | [Operations](packages/deck-builder/OPERATIONS.md), [test gate](packages/deck-builder/AGENTS.md#focused-test-gate) |
 | Client/session contracts, delivery and acceptance | [Game client](docs/game-client.md), [client setup](packages/game/README.md) |
-| Engine and parser rework: stages, gates and training target | [Rework plan](docs/game-engine-rework.md) |
-| Engine support and source-qualified acceptance | [Current engine map](docs/game-engine-current.md), [core mechanics](docs/game-engine-mechanics.md), [board mechanics](docs/game-engine-board-mechanics.md), [evidence](docs/game-engine-evidence.md) |
-| Engine environment, verification and storage | [Development and verification](docs/game-engine-development.md), [storage](docs/game-engine-storage.md) |
+| Engine and parser goal, foundation systems and measurement | [Foundation plan](docs/game-engine-rework.md) |
+| Engine support and admission | [Current engine map](docs/game-engine-current.md), [core mechanics](docs/game-engine-mechanics.md), [board mechanics](docs/game-engine-board-mechanics.md) |
+| Engine environment, verification, storage and historical evidence | [Development and verification](docs/game-engine-development.md), [storage](docs/game-engine-storage.md) |
 | Parser, archives and ingestion | [Parser](docs/oracle_parser.md), [data contracts](docs/oracle_parser.md#data-contracts), [Scryfall](docs/oracle_parser.md#ingestion) |
 
 Read the target package's `AGENTS.md` before editing and use its locked tools and
@@ -46,9 +46,9 @@ Scryfall → TypeScript parser → nonexecutable source/AST archive
                                           generated TypeScript SDK
 ```
 
-Compile complete supported sources or reject them. Parser acceptance/reference
-binding, compiler support, pod admission, hosting/search review and browser
-qualification are separate claims. Core imports the IR contracts and permitted view
+Compile complete supported sources or reject them. Parser acceptance, Rust
+reference resolution and compiler support, pod admission, hosting/search review
+and browser qualification are separate claims. Core imports the IR contracts and permitted view
 with no host I/O, clocks or OS randomness; profiles select admission data, never
 mechanics. The NumPy gym runs native matches and encodes the choosing seat's
 observation. The host owns HTTP/auth/SQLite, resource groups and exact durable

@@ -86,6 +86,12 @@ Missing scenario digests fail admission without preventing diagnostic CLI builds
 
 ### Promote or re-pin R6
 
+**Transitional.** The direction is one pinned Scryfall source parsed by the
+current parser with regression tests on what changed, retiring R5/R6 as live
+inputs and per-cut D0–D2 registration
+([foundation plan](game-engine-rework.md#archive-cuts-and-certification)).
+Until that follow-up lands, registered cuts still follow this procedure.
+
 After reviewing the candidate's D0 receipt and producer commit, build
 `mtg-sim` from the current checkout and run the promotion script with a new
 scratch directory each time:
@@ -108,7 +114,7 @@ same inputs reproduces the same tracked bytes; the candidate basename becomes
 the frozen compile cache name. For a scratch check of the registered cut, use
 `scripts/compare-archive-cut.py fixtures FIXTURES OUT --sim SIM --archives R5 R6`.
 
-For a deck-ranked grammar cut, pass `--grammar-cut NAME --previous-r6 PATH`
+For a grammar cut, pass `--grammar-cut NAME --previous-r6 PATH`
 and one `--fixture ORACLE_ID` per reviewed witness. Promotion runs D0 in
 listed-change mode, re-extracts and verifies the earlier fixture cohort in
 scratch, and adds the new exact header, registry row, frozen input manifest
@@ -135,7 +141,9 @@ current one, R6 v4 and R6 grammar batch 2. Compiler tests pin all three and
 verify decoder and vocabulary identity with the R6 v4 output, apart from the
 generator identity line. The intake verifier
 (`compiler/src/ingest/r6.rs` and `ingest/printed/`) applies P1–P10 to the
-applicable rows of both R6 and R7 before card assessment. Compilation,
+applicable rows of both R6 and R7 before card assessment. This TS↔Rust
+certification is transitional: it is to become lighter with the archive-cut
+follow-up, and stays enforced until then. Compilation,
 coverage and fixture tools use the verified row's source and face results
 directly. Bulk admission derives index facts from the provenance source read
 during definition validation. The
@@ -174,7 +182,7 @@ sh scripts/engine-env.sh npm run engine:dev -- test -p mtg-compiler --lib frozen
 strict capability/shape validation, with no old decoder, version range,
 per-feature schema gate or duplicate historical expected output. Archive,
 snapshot, bundle, public and query formats have separate identities;
-[evidence](game-engine-evidence.md) retains historical versions.
+[historical evidence](game-engine-storage.md#historical-evidence) records historical versions.
 
 The engine build identity (`mtg_contracts::engine_build_input`) hashes
 production engine Rust sources and Cargo manifests, the root Cargo
@@ -273,11 +281,13 @@ Every branch and leaf must pass the checker. Draw, life gain or loss, damage,
 counters, sacrifice, discard, mill and zone changes use the signature evaluator
 in the resolving task, including under controls. Private top ordering and
 look-to-hand selection use the evaluator at the instruction root and keep the
-captured prefix and answers in that task. Other ordinary leaves use the
-flat executor without task bindings, reading at most one announced target.
+captured prefix and answers in that task. Two side routes remain as debt to
+remove, not standing design: other ordinary leaves still use the flat executor
+without task bindings, reading at most one announced target, and optional
+target destruction keeps a standalone route; both move onto the signature
+evaluator ([open debt](game-engine-rework.md#open-engineering-debt)).
 Token creation and temporary effects need persistent leaf provenance, and set
-damage retains facts tied to the top-level cursor. Optional target destruction
-keeps its standalone route. Counter targets one announced stack entry and can
+damage retains facts tied to the top-level cursor. Counter targets one announced stack entry and can
 read its spell controller for a fixed generic payment. Regenerate records one
 source or announced permanent. Control nodes derive capabilities from their
 leaves; continuation-based nodes also require `KernelControlV1`, outside the
@@ -385,7 +395,7 @@ way") rejects until a `StepRole` is added additively. `Ref::StepResult { step, r
 keeps its wire form; the checker resolves it to one producer among earlier
 siblings of its `Seq`, rejects ambiguity, and requires that step to hold exactly
 one `Do` leaf, directly or under `Optional`, `If` or `IfPays`; nested-body reads
-wait for Stage 2. **Absent is not zero.** A producer that did not run yields
+reject today (S2 resolution flow). **Absent is not zero.** A producer that did not run yields
 `Resolved::Absent` with its reason (illegal target, not chosen, departed player,
 no event member or not performed); one that ran and affected nothing yields an
 empty result.
@@ -456,16 +466,16 @@ Detailed:
 
 ## Compositional lowering
 
-Archive R5 supplies the source, parsed abilities and bound resolution graph.
-`compose` lowers every printed ability to KIR or rejects the complete record;
+The registered archive cut supplies the source and parsed abilities; Rust
+resolves every reference. `compose` lowers every printed ability to KIR or rejects the complete record;
 missing references, unaudited operators and unmatched library procedures
 reject explicitly. Normalized source lines must equal the parsed blocks: a
 regrouping of the same lines (an ability-word "instead" rider kept with the
 block it modifies) is unsupported at path `lines`; unaccounted text is invalid.
 
 Lowerers read pronouns and targets by AST shape, so composition proves their
-assumed edges. Every reference operand needs its resolution entry, including the
-scalar player relations the archive always resolves (`control` you/opponent,
+assumed edges. Every reference operand needs its block-account entry, including
+scalar player relations (`control` you/opponent,
 `owner`/`whose` your, `to` owner). A pronoun (`it`, `that`, `them`, `rest`) must
 resolve to a target or step result, never an evaluated or derived entry. A step
 result names the nearest earlier producer of its role (a search's selection or
@@ -503,8 +513,8 @@ return-to-hand and move-zone) reads only the generated `mtg-oracle-ast` types
 omitted, null, unknown and malformed fields distinct. Rust accounts for every
 operative field, qualifier and printed action on every required face before
 accepting a card; an unprovable reading gets a located read, resolve,
-elaborate, check or admission rejection. Schema-5 printed-evidence spans are the
-Stage 2 obligation.
+elaborate, check or admission rejection. Intake verifies schema-5
+printed-evidence spans.
 
 Hand-built test rows carry no resolution: `tests::synthetic_compile` lowers
 them through the block tables only (`cfg(test)`), and `tests::composed_near_miss`
@@ -512,7 +522,7 @@ asserts `composed` with the exact changed operands. Compiler examples:
 `--example composition_gaps ARCHIVE` lists each remaining card's blockers
 (card-wide binding failures, each block's first failure and other card-wide
 failures; lowering still rejects at the first), and `catalog coverage` publishes
-them as `blockers.tsv` for the [deck scoreboard](game-engine-development.md#measurement-and-deck-work);
+them as `blockers.tsv` for the [deck harness](game-engine-development.md#measurement-and-deck-work);
 `--example ast_decode ARCHIVE` decodes every face and resolution;
 `--example inspect -- ARCHIVE NAME` prints the current cut's compile result.
 New lowerers start IR
@@ -524,7 +534,7 @@ Adding a primitive touches the row that owns it, not every card:
 | Primitive | Files |
 | --- | --- |
 | Cost term, self event, keyword or step shape that lowers to existing IR | One `compose/*.rs` table row and its test; a frozen fixture when it opens a new runtime path |
-| Existing instruction, target route or cost in another kind of stack object | One `contracts/src/kir/tiers/executes.rs` row, a witness in `witness/tests/permanents_mana/composition_tests.rs`, and the core fix if recovery assumed a shape |
+| Existing instruction, target route or cost in another kind of stack object | Today, one `contracts/src/kir/tiers/executes.rs` row (the transitional [surface matrix](game-engine-mechanics.md#derived-capability-tiers)), a witness in `witness/tests/permanents_mana/composition_tests.rs`, and the core fix if recovery assumed a shape |
 | New instruction | A checked [kernel](#kernel-ir) signature or native procedure, its capabilities and executor qualification, the `rules/verbs/` lowerer and a witness |
 
 Capabilities, schema, labels and source blocks come from the shared assembly,

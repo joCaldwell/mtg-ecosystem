@@ -65,7 +65,8 @@ qualification and extra reviews unless requested or needed to diagnose a
 failure. Confirm the selector executed; skipped and unrun checks are omissions.
 
 Choose a witness for the changed boundary: exact frozen source for rules and
-compiler changes, affected harness tests for tooling, and a targeted shape,
+compiler changes (synthetic AST/KIR witnesses for groundwork until real cards
+lower), affected harness tests for tooling, and a targeted shape,
 isolation, atomic rejection or recovery test for those contracts. Prefer shared
 invariant cases to per-card matrices; retain counterexamples and use baselines
 only for behavior that should be preserved.
@@ -110,9 +111,8 @@ without executing. Every debug command shares one feature shape
 (`--workspace --features mtg-core/testkit`) and the root `Cargo.toml` `dev`/`test`
 profile, keeping assertions and overflow checks. The production check builds host
 and simulator without `testkit`, so dead code stays visible. No plan builds release
-or runs `mtg-sim`. Compiler-coverage PRs also run one whole-archive
-`engine:decks coverage --all` before publishing and report its family scoreboard.
-Python suites need explicit filenames (discovery misses hyphens).
+or runs `mtg-sim`. A whole-archive `engine:decks coverage --all` is an optional
+diagnostic, not a required PR check or scoreboard. Python suites need explicit filenames (discovery misses hyphens).
 
 ### Engine test topology
 
@@ -156,23 +156,17 @@ it; do not pin `CARGO_BUILD_JOBS` in lane briefs. `MTG_ENGINE_JOBSERVER=0` falls
 to a quarter of the CPUs per build (at least 4; a cold test build then peaks near
 6 GiB). Full gates still run through the two machine-wide gate slots.
 
-## Bound and publish a batch
+## Bound and publish a PR
 
-Deliver one complete mechanic family through shared systems and exact witnesses,
-never card-name dispatch; keep follow-on admission/policy/consumer qualification
-separate unless correctness requires it. Aim for a focused checkpoint within
-30 minutes and publish provisional draft PRs with exact passed, failed and
-deferred checks. Stage owned files only, disable signing locally (including
-scratch Git fixtures) and freeze measured source/index during Git operations. If
-publication blocks, preserve failures, patches, bases and source snapshots.
-Retire worktrees only through [storage policy](game-engine-storage.md#worktree-lifecycle).
+Deliver one coherent change through shared systems and general primitives
+([work rules](game-engine-rework.md#work-rules)), never card-name dispatch; keep
+follow-on admission/policy/consumer qualification separate unless correctness
+requires it. Stage owned files only and disable signing locally (including
+scratch Git fixtures). If publication blocks, preserve failures, patches and
+bases. Clean up finished worktrees per [storage](game-engine-storage.md#inventory-and-worktree-cleanup).
 
-Hand off branch/worktree/base/HEAD, publication and dirty paths, behavior,
-commands/selectors/results, identities, receipt locations, bridges, omissions,
-live processes/native owner, retained artifacts and remaining work; confirm the
-push and separate implementation, verification, build and lock-wait time.
-Successors recheck identities and ownership. Pass this policy and relevant
-receipts to every delegate brief.
+Hand off three things: a diff summary, the checks run and omitted (with
+results), and open work. Pass this policy to every delegate brief.
 
 ## Batched NumPy environment
 
@@ -217,8 +211,11 @@ npm run engine:decks -- bench SIM --bulk-artifact DIR --manifest-sha SHA --pod-d
 ```
 
 `coverage` joins `catalog coverage` receipts to the deck snapshot (`--all`: the
-whole archive) and ranks blockers by family, counting the deck slots and cards
-each family touches and alone blocks. `stage` runs the registered R7 frozen compile
+whole archive) and groups blockers by family, counting the deck slots and cards
+each family touches and alone blocks. It is a diagnostic; it does not choose
+work. The capability lead owns the blocker/concept taxonomy and the all-blocker
+probe run on merged main ([measurement](game-engine-rework.md#measurement));
+lanes report before/after numbers without reclassifying in the same PR. `stage` runs the registered R7 frozen compile
 from cached inputs and admits four copies of the selected deck through the native
 headless pod template. The new directory retains the bulk bundle, pod deck input
 and admission pins. `play` builds once from detached HEAD, stages the pod and

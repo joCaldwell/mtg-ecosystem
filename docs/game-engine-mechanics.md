@@ -1,12 +1,18 @@
 # Engine mechanics: core, casting and stack
 
-Every executable card lowers completely from Archive R5 to schema-1 KIR.
+Every executable card lowers completely from the registered archive cut (R7) to
+schema-1 KIR.
 `crates/contracts/src/kir/tiers/executes.rs` validates the card shell and
 ability context, `kir::check` the nodes and bindings, and `kir::tiers` derives
 the [tiers](#derived-capability-tiers) the card earns. Admission requires a
 fresh complete lowering and a matching catalog identity; match profiles
 independently select decks and consumer features. Every shape outside the
-contracts below rejects explicitly with a named detail. This file owns runtime
+contracts below rejects explicitly with a named detail. Those contracts record
+**current support status**, not design limits: a listed subset (one verb, one
+count, one wording) is where support stops today. Extend it through general
+composable primitives per the [foundation plan](game-engine-rework.md#work-rules),
+never a single-keyword or single-wording KIR variant, checker arm or parallel
+authority. This file owns runtime
 invariants, turns, card shells, Commander and hidden information, mana, casting,
 costs, targets, the stack, tiers and admission; [board mechanics](game-engine-board-mechanics.md)
 owns combat, permanents, entry, keywords, attachments and triggers.
@@ -631,10 +637,9 @@ members in one simultaneous event using a `Targets` set. P/T, keyword and
 combat-restriction leaves, a spell's own damage and graveyard returns to hand
 or exile can run per member. An unchosen or illegal member skips its leaves.
 If chosen targets are all illegal, the spell or ability does not resolve
-(CR 608.2b). Per-member damage uses separate events. Victimize announces its
-creature-card targets at casting. At resolution, starting the required
-sacrifice payment causes the legal targets to return tapped simultaneously
-(CR 118.11–12). A single battlefield tap, untap,
+(CR 608.2b). Per-member damage uses separate events. A required resolution
+sacrifice gating a return of announced graveyard targets returns the legal
+targets tapped simultaneously once payment starts (CR 118.11–12). A single battlefield tap, untap,
 destroy, exile or return-to-hand batch can announce any number of distinct
 legal targets, exactly the announced X, or up to it (CR 115.3, 601.2b–c);
 exact X is bounded by the candidates offered at announcement, and zero targets
@@ -670,15 +675,17 @@ The three reviews above `Executes` are independent. A rejected hosting or search
 request names the capabilities that need review (`UnreviewedCapabilities`)
 or the definitions with an unqualified execution path (`UnqualifiedExecution`).
 
-Fixed draws of one or two cards by the controller or an announced any-player
-target retain the single-draw qualification and capabilities: `StepProgress::Sequence`
-settles one draw attempt per rules transaction (CR 121.2), with its own
-replacement handling, trigger collection, visibility publication and saved
-cursor, so the second attempt has the decision ownership and visibility of a
-second single draw.
+Foundation work is gated only on `Executes`; higher tiers are earned when
+training or hosting resumes. Today a few shapes keep earlier higher-tier
+reviews, for example fixed draws of one or two cards (`StepProgress::Sequence`
+settles one draw attempt per rules transaction, CR 121.2). Such shape-specific
+carve-outs are current status, not design.
 
-`Executes` is decided per surface, each row independent (CR 113.3, 602.1,
-603.1, 608.2); a surface without a row rejects under `cell:<surface>:<detail>`:
+**Current behavior (transitional).** `Executes` is still decided per surface, each
+row independent (CR 113.3, 602.1, 603.1, 608.2), and a surface without a row
+rejects under `cell:<surface>:<detail>`. The direction is to admit any
+well-typed composition the checker resolves and retire this matrix
+([open debt](game-engine-rework.md#open-engineering-debt)):
 
 | Surface | Executes |
 | --- | --- |
@@ -693,7 +700,7 @@ second single draw.
 Sentences resolve in printed order (CR 608.2c); sorcery-speed activations use
 main-phase timing (CR 602.5d); tokens recover from the creating recipe.
 [Compositional lowering](game-engine-catalogs.md#compositional-lowering) owns
-the R5 source, pronoun and binding checks.
+the source, pronoun and reference checks.
 
 ## Admission and policy boundaries
 
@@ -707,5 +714,5 @@ derived state through a private adapter, a policy reads only `VisibleObject` and
 `PermittedView`, and an unpublished fact answers `Unknown`. Core's own target
 legality remains the authority. Paid accepted-pod prefixes, private board
 setups, synthetic IR controls and fixed-index completion games stay separately
-labeled in [evidence](game-engine-evidence.md), which owns producers, proof
-locations and omissions; [catalogs](game-engine-catalogs.md) own reproduction.
+labeled ([historical evidence](game-engine-storage.md#historical-evidence));
+[catalogs](game-engine-catalogs.md) own reproduction.

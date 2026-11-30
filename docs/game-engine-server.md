@@ -1,6 +1,6 @@
 # Local Rust hosting contract
 
-[Evidence](game-engine-evidence.md) owns source-qualified proof;
+[Historical evidence](game-engine-storage.md#historical-evidence) records source-qualified proof;
 [client delivery](game-client.md) owns browser assets, bootstrap and opening scope.
 Deployment, lobby/matchmaking and account-to-seat provisioning remain unfinished.
 Focused host/SDK checks follow [development](game-engine-development.md#choose-focused-checks).
@@ -166,7 +166,7 @@ Preserve the original executable, schemas, catalog, accepted input journal and b
 build IDs for exact recovery; replacement code cannot silently open old durable
 state. Export only permitted projections and sanitized reports; keep failed
 attempts and original wrapper exit statuses. No older test count is current-HEAD
-acceptance ([evidence](game-engine-evidence.md),
+acceptance ([historical evidence](game-engine-storage.md#historical-evidence),
 [client qualification](game-client.md#reproducibility-and-current-acceptance)).
 
 ## Hosting limits and clocks

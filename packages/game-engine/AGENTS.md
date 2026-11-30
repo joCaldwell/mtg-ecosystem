@@ -8,7 +8,10 @@ before edits. [Core](../../docs/game-engine-mechanics.md) and [board](../../docs
 
 - Lower complete exact archived source or reject, with positive and rejection
   tests; never bless a changed expected outcome without source/rules review. Card
-  names/IDs identify witnesses, never mechanics.
+  names/IDs identify witnesses, never mechanics. Build general composable
+  primitives per the [foundation plan](../../docs/game-engine-rework.md#work-rules):
+  no single-keyword or single-wording KIR variants, checker arms or parallel
+  authorities.
 - Core imports only IR and permitted-view contracts: no compiler/parser
   dependency, I/O, clocks, OS randomness, async inference or unsafe code.
   Compiler test fixtures are development-only. [Structure checks](../../docs/game-engine-catalogs.md#ir-and-build-identity)
@@ -38,10 +41,10 @@ before edits. [Core](../../docs/game-engine-mechanics.md) and [board](../../docs
   use the registered input manifest for cached or fresh reproduction. `build-ir`
   remains its byte-identical legacy control.
 - Iterate and gate per [development](../../docs/game-engine-development.md#inner-loop-and-one-gate).
-  No incidental mechanic or pool expansion.
+  When a change touches shared machinery, generalize it if the generalized
+  semantics are complete and tested; keep each PR one coherent change.
 
 Topical contracts: [catalogs/profiles](../../docs/game-engine-catalogs.md),
 [capacities](../../docs/game-engine-capacity-policy.md),
 [search](../../docs/game-engine-search.md), [hosting](../../docs/game-engine-server.md),
-[storage](../../docs/game-engine-storage.md) and immutable historical
-[evidence](../../docs/game-engine-evidence.md).
+[storage and historical evidence](../../docs/game-engine-storage.md).
