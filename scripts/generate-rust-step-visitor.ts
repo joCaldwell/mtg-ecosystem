@@ -401,10 +401,25 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   });
   const carriers = [...selfCarriers].map(name => `    ${name}(&'a mut ${name}),`);
 
-  const tags = unions.get("Effect")!.map(({ variant, tag }) => {
-    if (!tag) throw new Error(`Effect::${variant} has no archived effect tag`);
-    return `            Self::${variant}(${tag.startsWith('"') ? "_" : "member"}) => ${tag},`;
+  const tagArms = (name: string) => {
+    const variants = unions.get(name);
+    if (!variants?.length) throw new Error(`missing ${name} variants`);
+    return variants.map(({ variant, tag }) => {
+      if (!tag) throw new Error(`${name}::${variant} has no archived tag`);
+      return `            Self::${variant}(${tag.startsWith('"') ? "_" : "member"}) => ${tag},`;
+    }).join("\n");
+  };
+  const stepModifiers = unions.get("Effect")!.map(({ variant, type }) => {
+    const payload = type?.match(/^Box<(\w+)>$/)?.[1];
+    const fields = payload && structs.get(payload);
+    for (const [field, expected] of [["optional", "Option<True>"], ["decided_by", "Option<Box<PlayerRef>>"]]) {
+      if (!fields || fields.find(member => member.field === field)?.type !== expected) {
+        throw new Error(`Effect::${variant} is missing the common ${field} field`);
+      }
+    }
+    return `            Self::${variant}(m) => StepModifiers { optional: m.optional.is_some(), decided_by: m.decided_by.as_deref() },`;
   });
+  const triggerGrouped = unions.get("Trigger")!.map(({ variant }) => `            Self::${variant}(t) => t.grouping.is_some(),`);
 
   const headers = unions.get("Ability")!.map(({ variant, type }) => {
     const payload = type?.match(/^Box<(\w+)>$/)?.[1];
@@ -571,7 +586,40 @@ impl Effect {
     /// The archive spelling of this instruction's discriminant.
     pub fn tag(&self) -> &'static str {
         match self {
-${tags.join("\n")}
+${tagArms("Effect")}
+        }
+    }
+
+    /// The modifiers every instruction may print.
+    pub fn modifiers(&self) -> StepModifiers<'_> {
+        match self {
+${stepModifiers.join("\n")}
+        }
+    }
+}
+
+/// The archived modifiers common to every instruction.
+pub struct StepModifiers<'a> {
+    /// The instruction is printed optional ("may", CR 608.2d).
+    pub optional: bool,
+    /// The player printed as deciding whether it happens.
+    pub decided_by: Option<&'a PlayerRef>,
+}
+
+impl Ability {
+    /// The archive spelling of this block's kind.
+    pub fn tag(&self) -> &'static str {
+        match self {
+${tagArms("Ability")}
+        }
+    }
+}
+
+impl StaticEffect {
+    /// The archive spelling of this static effect's discriminant.
+    pub fn tag(&self) -> &'static str {
+        match self {
+${tagArms("StaticEffect")}
         }
     }
 }
@@ -825,6 +873,13 @@ impl Trigger {
 ${triggerModifiers.join("\n")}
         }
     }
+
+    /// The trigger matches one or more objects at once (its printed grouping).
+    pub fn grouped(&self) -> bool {
+        match self {
+${triggerGrouped.join("\n")}
+        }
+    }
 }
 `;
 }
@@ -897,18 +952,23 @@ for (const [name, variants] of unions) {
   if (missing) throw new Error(`${name}::${missing.variant}: derived payload variants are not archived`);
 }
 
-const encoder = source.match(/^impl Serialize for Effect \{\n[\s\S]+?^\}/m);
-if (!encoder) throw new Error("missing Effect encoder");
-const tags = new Map([...encoder[0].matchAll(/Effect::(\w+)\(member\) => tagged\(member, &\[.*?\("effect", ("(?:[^"\\]|\\.)*")\)/g)]
-  .map(([, variant, encodedTag]) => [variant, JSON.parse(encodedTag) as string]));
-for (const variant of unions.get("Effect") ?? []) {
-  variant.tag = tags.get(variant.variant);
-  if (variant.tag) continue;
-  const payload = variant.type?.match(/^Box<(\w+)>$/)?.[1];
-  const field = payload && structs.get(payload)?.find(field => field.key === "effect");
-  const choices = field && literals.get(field.type);
-  if (!choices?.size) throw new Error(`missing Effect::${variant.variant} discriminant`);
-  variant.tag = choices.size === 1 ? JSON.stringify([...choices][0]) : "member.effect.as_str()";
+// A union's archived discriminant: the literal pair its encoder adds, else
+// its payload's own literal field.
+for (const [name, key] of [["Effect", "effect"], ["Ability", "kind"], ["StaticEffect", "static"]]) {
+  const encoder = source.match(new RegExp(`^impl Serialize for ${name} \\{\\n[\\s\\S]+?^\\}`, "m"));
+  if (!encoder) throw new Error(`missing ${name} encoder`);
+  const pair = new RegExp(`${name}::(\\w+)\\(member\\) => tagged\\(member, &\\[.*?\\("${key}", ("(?:[^"\\\\]|\\\\.)*")\\)`, "g");
+  const tags = new Map([...encoder[0].matchAll(pair)]
+    .map(([, variant, encodedTag]) => [variant, JSON.parse(encodedTag) as string]));
+  for (const variant of unions.get(name) ?? []) {
+    variant.tag = tags.get(variant.variant);
+    if (variant.tag) continue;
+    const payload = variant.type?.match(/^Box<(\w+)>$/)?.[1];
+    const field = payload && structs.get(payload)?.find(field => field.key === key);
+    const choices = field && literals.get(field.type);
+    if (!field || !choices?.size) throw new Error(`missing ${name}::${variant.variant} discriminant`);
+    variant.tag = choices.size === 1 ? JSON.stringify([...choices][0]) : `member.${field.field}.as_str()`;
+  }
 }
 
 const steps = renderSteps(structs, unions);
