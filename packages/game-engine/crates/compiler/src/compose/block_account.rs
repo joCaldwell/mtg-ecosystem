@@ -2242,19 +2242,20 @@ impl<'a> Walker<'a> {
         }
         let mut owners = vec![];
         let (members, deferred) = self.ordered(index);
-        let (early, late) = members.split_at(members.len() - deferred);
-        let unordered = usize::from(
-            !early.is_empty()
-                && late.iter().any(|member| {
-                    matches!(member, Member::Object(child)
-                        if self.mentions(&tree.objects[*child].path))
-                }),
-        );
-        self.unordered += unordered;
+        // A member's printed order against each later deferred member is
+        // unproved: it is walked while any of them names an object.
+        let first_late = members.len() - deferred;
+        let last_mention = members[first_late..]
+            .iter()
+            .rposition(|member| {
+                matches!(member, Member::Object(child)
+                    if self.mentions(&tree.objects[*child].path))
+            })
+            .map(|at| first_late + at);
         for (at, member) in members.iter().enumerate() {
-            if at == early.len() {
-                self.unordered -= unordered;
-            }
+            // A decline ends the walk, so the count is restored only on success.
+            let unordered = usize::from(last_mention.is_some_and(|last| at < last));
+            self.unordered += unordered;
             match member {
                 Member::Word {
                     path: at,
@@ -2284,6 +2285,7 @@ impl<'a> Walker<'a> {
                     self.walk(*child, you)?;
                 }
             }
+            self.unordered -= unordered;
         }
         // CR 201.5: "other"/"another", after the object's own members so
         // that every reference it prints counts as context.

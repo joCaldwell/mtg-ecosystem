@@ -600,15 +600,17 @@ ${headers.join("\n")}
         self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut |_, _| {}, printed: Some(&mut fact), scalars: None });
     }
 
-    /// Visit every archived string (an object member or union tag, or a
-    /// list item) at its own path, with the string it spells.
+    /// Visit each archived string of a spelled type (an object member or
+    /// union tag, or a list item) at its own path, with the string it
+    /// spells. Strings of unspelled types, such as counter kinds and card
+    /// type lists, are not visited.
     pub fn visit_scalars<'a>(&'a self, mut scalar: impl FnMut(&str, &'a str, ScalarPlace)) {
         self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut |_, _| {}, printed: None, scalars: Some(&mut scalar) });
     }
 
-    /// Visit every typed node, operands included, and every archived string
-    /// in one stream, in visit order: a node, then its own strings, then its
-    /// fields' members.
+    /// Visit every typed node, operands included, and the strings
+    /// [\`Self::visit_scalars\`] visits, in one stream in visit order: a node,
+    /// then its own strings, then its fields' members.
     pub fn visit_tree<'a>(&'a self, event: impl FnMut(&str, TreeEvent<'a>)) {
         let event = std::cell::RefCell::new(event);
         let mut node = |path: &str, node| (event.borrow_mut())(path, TreeEvent::Node(node));
