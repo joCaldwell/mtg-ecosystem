@@ -314,14 +314,15 @@ fn each_player_chooses_their_fixed_count_before_the_batch() {
 }
 
 /// Crackling Doom's "the greatest power among creatures that player
-/// controls" reads a control relation the block account declines.
+/// controls" has no single antecedent for "that player" (each opponent is
+/// iterated, not named), so the block account declines it.
 #[test]
 fn crackling_doom_rejects_its_that_player_control() {
     crate::account_rejects(
         include_str!(
             "../../../../../tests/fixtures/phase1-r5/ee81f37b-2a81-46d7-8d2f-9091123846c4.json"
         ),
-        "account:relation:control=that-player",
+        "account:player:that-player:ambiguous",
     );
 }
 
