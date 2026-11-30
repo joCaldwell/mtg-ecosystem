@@ -5,7 +5,8 @@
 //! own filters (CR 115.3, 601.2c), the source deals damage equal to its
 //! power as the spell resolves, and a source that left before resolution
 //! is an illegal target and deals none (CR 608.2b). Each run replays in all
-//! trace modes at quanta 1 and u64::MAX.
+//! trace modes at quanta 1 and u64::MAX. The same slot evidence binds a
+//! mode's anaphor to its own mode's occurrence (Moment of Valor, HONK!).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_core::testkit::*;
 use serde_json::{Value, json};
@@ -42,6 +43,14 @@ const GOBLIN_TINKERER: &str = r7!("0afc2d2f-4fdb-440f-9c35-45bf103c0437");
 /// "Target creature you control deals damage equal to its power to any
 /// target."
 const SOULS_FIRE: &str = r7!("62d7ed6e-c386-477e-b155-982c3790f842");
+/// "Choose one — • Untap target creature. It gets +1/+0 and gains
+/// indestructible until end of turn. • Destroy target creature with power 4
+/// or greater."
+const MOMENT_OF_VALOR: &str = r7!("bfac8072-2bbc-43ca-b141-9cd0799840f7");
+/// "Choose one — • The Goose is Loose — Destroy target artifact or
+/// enchantment. Its controller creates a Food token. • The Goose Laid an Egg
+/// — Put a +1/+1 counter on target creature. You create a Food token."
+const HONK: &str = r7!("f1eb4732-2d96-4398-bc0e-0560b4e3ea3a");
 
 fn lowered(raw: &str) -> mtg_contracts::Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -55,8 +64,8 @@ fn program(raw: &str, path: &[&str]) -> Value {
     let mut value = serde_json::to_value(lowered(raw)).unwrap();
     for key in path {
         value = match key.parse::<usize>() {
-            Ok(index) => value[index].take(),
-            Err(_) => value[*key].take(),
+            Ok(index) if value.is_array() => value[index].take(),
+            _ => value[*key].take(),
         };
     }
     value
@@ -135,6 +144,46 @@ fn differently_filtered_object_targets_announce_independently() {
     let slots = spell["targets"].as_array().unwrap();
     assert_eq!(slots.len(), 2);
     assert_ne!(slots[0]["filter"], slots[1]["filter"]);
+}
+
+/// CR 608.2c, 700.2: every mode announces its own slot 0, and a mode's
+/// anaphor names its own mode's occurrence: "It" is the creature this mode
+/// untapped, and "its controller" the controller of this mode's artifact,
+/// never the other mode's differently filtered target.
+#[test]
+fn a_modes_anaphor_names_its_own_modes_target() {
+    let [untap, pump, indestructible] = steps(&program(
+        MOMENT_OF_VALOR,
+        &["modal_spell", "selections", "1"],
+    ))
+    .try_into()
+    .unwrap();
+    let one = json!({"object": target(0), "set": "one"});
+    assert_eq!(untap["verb"], "untap");
+    assert_eq!(untap["what"], one);
+    assert_eq!(pump["what"], one);
+    assert_eq!(indestructible["what"], one);
+    let [first, second] = ["1", "2"].map(|mode| {
+        let slots =
+            program(MOMENT_OF_VALOR, &["modal_spell", "selections", mode])["targets"].clone();
+        assert_eq!(slots.as_array().unwrap().len(), 1);
+        slots[0].clone()
+    });
+    assert_ne!(first["filter"], second["filter"]);
+    assert_ne!(first["selection_id"], second["selection_id"]);
+
+    let [destroy, food] = steps(&program(HONK, &["modal_spell", "selections", "1"]))
+        .try_into()
+        .unwrap();
+    assert_eq!(destroy["what"], one);
+    assert_eq!(
+        food["controller"],
+        json!({"player": "controller_of", "object": target(0)})
+    );
+    let [_, egg_food] = steps(&program(HONK, &["modal_spell", "selections", "2"]))
+        .try_into()
+        .unwrap();
+    assert_eq!(egg_food["controller"]["player"], "is");
 }
 
 /// Several sources, a source an earlier instruction moved (CR 400.7), and
