@@ -1483,7 +1483,9 @@ function parseObjectRefList(c: Cursor, parseSelection = parseObjectSelection): O
       const startPos = c.pos;
       // "All creatures and graveyards": the determiner "all" distributes over
       // the elided "all graveyards", every card in each graveyard (CR 404.1).
-      const nxt = previous.ref === "all" && c.word("graveyards") !== null
+      // A zone-qualified first member ("all cards from your hand and
+      // graveyards") instead lists zones, which this ellipsis cannot read.
+      const nxt = previous.ref === "all" && !previous.filter.zone && c.word("graveyards") !== null
         ? c.mark<ObjectRef>({ ref: "zone-cards", zone: "graveyard", owner: { player: "each-player" } }, startPos)
         : parseSelection(c);
       if (!nxt) return null;
@@ -2146,7 +2148,15 @@ const parseDiscard: StepParser = transactionalStep((c, ctx) => {
     const count = c.word("cards") !== null ? parseEqualTo(c) : null;
     return count && { ref: "filter", filter: { cls: "card" }, count };
   });
-  const what = counted ?? parseObjectRef(c);
+  // "discard one or more land cards": the discarding player chooses how many.
+  const chosen = counted ? null : c.attempt((c): ObjectRef | null => {
+    const countAt = c.pos;
+    if (!c.words("one", "or", "more")) return null;
+    const count = c.mark({ amount: "chosen" as const, minimum: 1 }, countAt);
+    const filter = parseFilter(c);
+    return filter && filter.cls === "card" && !filter.zone ? { ref: "filter", filter, count } : null;
+  });
+  const what = counted ?? chosen ?? parseObjectRef(c);
   if (!what) return null;
   const random = c.attempt((c) => (c.words("at", "random") ? true : null)) === true;
   return [{ effect: "discard", who, what, random: random || undefined }];

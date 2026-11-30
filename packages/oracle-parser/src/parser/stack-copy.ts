@@ -240,7 +240,8 @@ function retargetReference(c: Cursor): ObjectRef | null {
 export function parseChooseNewTargets(c: Cursor, previousActor?: PlayerRef): RetargetEffect | null {
   return c.attempt(c => {
     const by = actor(c, previousActor, "choose", "chooses");
-    if (!by || !c.words("new", "targets", "for")) return null;
+    // "a new target" is the single-target spelling of CR 707.10c's choice.
+    if (!by || !(c.words("new", "targets", "for") || c.words("a", "new", "target", "for"))) return null;
     const what = retargetReference(c);
     if (!what || ambiguousOptionalTail(c, by.explicitOptional)) return null;
     return { effect: "choose-new-targets", who: by.who, what,

@@ -577,7 +577,9 @@ export type Trigger = {
    * singleSource ("by a single source"): one source dealt that much. */
   | { trigger: "player-dealt-damage"; who: PlayerRef; combat?: boolean; amount?: Comparison; singleSource?: true }
   | { trigger: "gains-life"; who: PlayerRef }
-  | { trigger: "loses-life"; who: PlayerRef }
+  /** grouping "one-or-more" ("one or more opponents lose life"): one
+   * trigger per life-loss event, however many of those players lose life. */
+  | { trigger: "loses-life"; who: PlayerRef; grouping?: "one-or-more" }
   /** except: every draw other than the first card that player draws in each
    * of their own draw steps (same exception as ReplacementEvent "draw"). */
   | { trigger: "draws"; who: PlayerRef; except?: "first-in-each-draw-step" }
@@ -2982,7 +2984,10 @@ export type PlayerDesignation = "monarch" | "initiative" | "city's-blessing"
   | "enduring-story";
 
 export type LinkedChoiceKeyword = "bargain" | "gift" | "collect-evidence" | "tribute" | "escape"
-  | "prowl" | "surge" | "madness" | "spectacle" | "emerge" | "freerunning" | "mayhem" | "sneak" | "teamwork";
+  | "prowl" | "surge" | "madness" | "spectacle" | "emerge" | "freerunning" | "mayhem" | "sneak" | "teamwork"
+  /** CR 702.143e: "if this spell was foretold" asks whether it was cast from
+   * exile after being foretold. */
+  | "foretell";
 
 /** A per-player quantity for player-comparison. `of` has no controller of
  * its own; each compared player supplies it. */
@@ -3202,7 +3207,7 @@ export interface PlayerFilter {
   /** The candidate gained or lost any life during the period (CR 119.3):
    * at least one such event, of any size and from any cause, damage and
    * life payments included; a net change of life total is irrelevant. */
-  lifeChange?: { change: "gained" | "lost"; during: "this-turn" };
+  lifeChange?: { change: "gained" | "lost"; during: "this-turn"; comparison?: Comparison };
   /** "Players who chose war": the candidate's own choice in the named-option
    * choice of this object's linked ability was this printed option (CR
    * 607.2d). A player who made no such choice did not choose it. */

@@ -479,6 +479,10 @@ export function parseZoneRef(c: Cursor): ZoneRef | null {
       owner = "each-player";
     else if (c.attempt((c) => (c.word("that") !== null && c.possessive("player") !== null ? true : null)))
       owner = "that-player";
+    // "the bottom of that library": the personal zone already named, whose
+    // owner is the player referent "that player" would name.
+    else if (c.attempt((c) => (c.word("that") !== null && c.isWord("library") ? true : null)))
+      owner = "that-player";
     else if (c.attempt((c) => (c.word("the") !== null && c.possessive("player") !== null ? true : null)))
       owner = { player: "the-player" };
     else if (c.isWord("target")) {
@@ -839,6 +843,9 @@ export function parseObjectRelationPredicate(c: Cursor): ObjectFilter | null {
       const defender = (c: Cursor): CombatDefender | null => c.attempt((c): CombatDefender | null => {
         // "attacking one of your opponents": whichever single opponent it attacks.
         if (c.words("one", "of", "your", "opponents")) return { defender: "player", who: { player: "an-opponent" } };
+        // "Creatures attacking your opponents": each attacks one of them (CR 506.4c).
+        if (c.attempt(c => c.words("your", "opponents") && !c.isWord("control", "controls", "own", "owns") ? true : null))
+          return { defender: "player", who: { player: "an-opponent" } };
         const who = parsePlayerRef(c);
         if (who) return isPluralPlayerRef(who) ? null : { defender: "player", who };
         const what = parseRelationObject(c);
@@ -1223,8 +1230,11 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
         const memberStatus: (NonNullable<ObjectFilter["status"]>[number] | null)[] = [null];
         let ambiguousAlternative = false;
         let listJoined = false;
+        let lastJoin: ReturnType<typeof parseLogicalJoin> = null;
+        const memberAt: number[] = [c.pos];
         const listStart = c.pos;
         while (c.attempt((c) => {
+          const before = c.pos;
           const scope = nominalOrScope(c, nominal);
           if (scope !== "shared") {
             independentAlternative = scope === "branch";
@@ -1270,9 +1280,19 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
           c.pos += n2.width;
           alternatives.push(n2);
           memberStatus.push(status);
-          if (join) listJoined = true;
+          memberAt.push(before);
+          if (join) { listJoined = true; lastJoin = join; }
           return true;
         })) { /* collect alternatives before assigning their logical scope */ }
+        // Per-member statuses belong to a conjunctive list only ("Auras,
+        // Equipment, and modified creatures"); in an "or" list the members are
+        // independently headed descriptions, which their own grammar reads.
+        const firstStatus = memberStatus.findIndex(Boolean);
+        if (firstStatus > 0 && lastJoin !== "and") {
+          c.pos = memberAt[firstStatus];
+          alternatives.length = positions.length = memberStatus.length = firstStatus;
+          if (alternatives.length === 1) listJoined = false;
+        }
         // A comma-separated list needs its closing conjunction. Otherwise the
         // comma ends this noun phrase: "you control an Island, creatures …".
         const closesLater = () => {
@@ -2003,7 +2023,10 @@ function parsePlayerQualifier(c: Cursor, base?: PlayerRef): PlayerFilter | null 
     const lifeChange = c.attempt(c => {
       if (c.word("who") === null) return null;
       const change = c.word("gained", "lost");
-      return change && c.words("life", "this", "turn") ? { lifeChange: { change: change as "gained" | "lost", during: "this-turn" as const } } : null;
+      // "who lost 3 or more life this turn": the turn's total against a bound.
+      const comparison = change && !c.isWord("life") ? parseComparison(c) : null;
+      if (!change || (comparison === null && !c.isWord("life")) || !c.words("life", "this", "turn")) return null;
+      return { lifeChange: { change: change as "gained" | "lost", during: "this-turn" as const, ...(comparison ? { comparison } : {}) } };
     });
     if (lifeChange) return lifeChange;
     // "who doesn't control an Elf" is "who controls no Elves".
@@ -2097,6 +2120,13 @@ function parsePlayerBase(c: Cursor): PlayerRef | null {
     if (c.attempt(c => c.words("each", "of", "that") && c.possessive("player") !== null
       && c.word("opponents") !== null ? true : null))
       return { player: "each-opponent-of", of: { player: "that-player" } };
+    // "each of its controller's opponents" (Bounty Board).
+    const opponentsOf = c.attempt((c): PlayerRef | null => {
+      if (!c.words("each", "of")) return null;
+      const of = parsePossessivePlayer(c);
+      return of && of.player === "controller" && c.word("opponents") !== null ? { player: "each-opponent-of", of } : null;
+    });
+    if (opponentsOf) return opponentsOf;
     if (c.words("one", "of", "your", "opponents")) return { player: "an-opponent" };
     if (c.words("target", "player")) return { player: "target-player", ...randomTarget(c), ...targetSelectionProvenance(target) };
     if (c.words("target", "opponent")) return { player: "target-opponent", ...randomTarget(c), ...targetSelectionProvenance(target) };
@@ -2879,6 +2909,8 @@ function parseAtomicCondition(c: Cursor): Condition | null {
     if (c.words("you're", "the", "defending", "player") || c.words("you", "are", "the", "defending", "player"))
       return { condition: "is-defending-player", who: { player: "you" } };
     if (c.words("you", "do", "so") || c.words("you", "do")) return { condition: "you-do" };
+    // "you may pay {E}. If you pay, ..." restates the optional payment's "if you do".
+    if (c.attempt(c => c.words("you", "pay") && c.isPunct(",") ? true : null)) return { condition: "you-do" };
     const notCast = c.attempt((c): Condition | null => {
       if (!c.words("you", "don't", "cast")) return null;
       const what = parseObjectRef(c);

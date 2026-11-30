@@ -592,6 +592,14 @@ function parseSingleEvent(c: Cursor): Trigger | null {
     const playerAttack = parsePlayerAttack(c);
     if (playerAttack) return playerAttack;
 
+    // "one or more opponents lose life": a single trigger for the event.
+    const groupedLoss = c.attempt((c): Trigger | null => {
+      if (!c.words("one", "or", "more")) return null;
+      const who: PlayerRef | null = c.word("opponents") !== null ? { player: "an-opponent" } : c.word("players") !== null ? { player: "a-player" } : null;
+      return who && c.words("lose", "life") ? { trigger: "loses-life", who, grouping: "one-or-more" } : null;
+    });
+    if (groupedLoss) return groupedLoss;
+
     // Player life/draw/discard triggers.
     const playerEvent = c.attempt((c): Trigger | null => {
       const who = parseTriggerPlayer(c);

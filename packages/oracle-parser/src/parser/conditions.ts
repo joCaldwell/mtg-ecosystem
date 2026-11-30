@@ -511,6 +511,8 @@ function parseHasKeyword(c: Cursor, g: ConditionGrammar): Condition | null {
     if (negate ? c.word("have") === null : c.word("has", "have", "had") === null) return null;
     const keyword = parseKeywordName(c);
     if (!keyword) return null;
+    // The look-back stays explicit, like "if it had counters on it".
+    if (past) return negated({ condition: "is-filter", what, filter: { withAbility: [keyword] }, time: "previous" }, negate);
     return negated({ condition: "has-keyword", what, keyword }, negate);
   });
 }

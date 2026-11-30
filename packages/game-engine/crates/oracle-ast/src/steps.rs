@@ -908,7 +908,7 @@ spelling! { KeywordInstanceAmount: Self::X => Some("x"), _ => None }
 spelling! { KeywordInstanceEnchantPlayer: Self::Player => Some("player"), Self::Opponent => Some("opponent") }
 spelling! { KeywordInstanceGift: Self::Card => Some("card"), Self::TappedFish => Some("tapped-fish"), Self::Treasure => Some("treasure"), Self::Food => Some("food"), Self::Octopus => Some("octopus"), Self::ExtraTurn => Some("extra-turn") }
 spelling! { LandPlayAllowanceAdditional: Self::Unlimited => Some("unlimited"), _ => None }
-spelling! { LinkedChoiceKeyword: Self::Bargain => Some("bargain"), Self::Gift => Some("gift"), Self::CollectEvidence => Some("collect-evidence"), Self::Tribute => Some("tribute"), Self::Escape => Some("escape"), Self::Prowl => Some("prowl"), Self::Surge => Some("surge"), Self::Madness => Some("madness"), Self::Spectacle => Some("spectacle"), Self::Emerge => Some("emerge"), Self::Freerunning => Some("freerunning"), Self::Mayhem => Some("mayhem"), Self::Sneak => Some("sneak"), Self::Teamwork => Some("teamwork") }
+spelling! { LinkedChoiceKeyword: Self::Bargain => Some("bargain"), Self::Gift => Some("gift"), Self::CollectEvidence => Some("collect-evidence"), Self::Tribute => Some("tribute"), Self::Escape => Some("escape"), Self::Prowl => Some("prowl"), Self::Surge => Some("surge"), Self::Madness => Some("madness"), Self::Spectacle => Some("spectacle"), Self::Emerge => Some("emerge"), Self::Freerunning => Some("freerunning"), Self::Mayhem => Some("mayhem"), Self::Sneak => Some("sneak"), Self::Teamwork => Some("teamwork"), Self::Foretell => Some("foretell") }
 spelling! { LitAbilitiesGrantedByThisEffect: Self::AbilitiesGrantedByThisEffect => Some("abilities-granted-by-this-effect") }
 spelling! { LitActivate: Self::Activate => Some("activate") }
 spelling! { LitAdditionalCostPaid: Self::AdditionalCostPaid => Some("additional-cost-paid") }
@@ -1280,12 +1280,13 @@ rewrite! { ObjectRefFilter, |this, path, f| { at(path, "filter", |path| this.fil
 rewrite! { PlayerFilterDamageHistory, |this, path, f| { at(path, "source", |path| this.source.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterCounterConstraintsItem, |this, path, f| { at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterControls, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayerFilterLifeChange, |this, path, f| { at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterCastHistory, |this, path, f| { at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterAttackHistory, |this, path, f| { at(path, "with", |path| this.with.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterEventResults, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterSearched, |this, path, f| { at(path, "zone", |path| this.zone.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterVotedFor, |this, path, f| { at(path, "as", |path| this.r#as.rewrite(path, f))?; Ok(()) } }
-rewrite! { PlayerFilter, |this, path, f| { at(path, "allOf", |path| this.all_of.rewrite(path, f))?; at(path, "damageHistory", |path| this.damage_history.rewrite(path, f))?; at(path, "handSize", |path| this.hand_size.rewrite(path, f))?; at(path, "lifeTotal", |path| this.life_total.rewrite(path, f))?; at(path, "counterConstraints", |path| this.counter_constraints.rewrite(path, f))?; at(path, "controls", |path| this.controls.rewrite(path, f))?; at(path, "castHistory", |path| this.cast_history.rewrite(path, f))?; at(path, "attackHistory", |path| this.attack_history.rewrite(path, f))?; at(path, "otherThan", |path| this.other_than.rewrite(path, f))?; at(path, "attackingPlayer", |path| this.attacking_player.rewrite(path, f))?; at(path, "eventResults", |path| this.event_results.rewrite(path, f))?; at(path, "searched", |path| this.searched.rewrite(path, f))?; at(path, "votedFor", |path| this.voted_for.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayerFilter, |this, path, f| { at(path, "allOf", |path| this.all_of.rewrite(path, f))?; at(path, "damageHistory", |path| this.damage_history.rewrite(path, f))?; at(path, "handSize", |path| this.hand_size.rewrite(path, f))?; at(path, "lifeTotal", |path| this.life_total.rewrite(path, f))?; at(path, "counterConstraints", |path| this.counter_constraints.rewrite(path, f))?; at(path, "controls", |path| this.controls.rewrite(path, f))?; at(path, "lifeChange", |path| this.life_change.rewrite(path, f))?; at(path, "castHistory", |path| this.cast_history.rewrite(path, f))?; at(path, "attackHistory", |path| this.attack_history.rewrite(path, f))?; at(path, "otherThan", |path| this.other_than.rewrite(path, f))?; at(path, "attackingPlayer", |path| this.attacking_player.rewrite(path, f))?; at(path, "eventResults", |path| this.event_results.rewrite(path, f))?; at(path, "searched", |path| this.searched.rewrite(path, f))?; at(path, "votedFor", |path| this.voted_for.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRefFiltered, |this, path, f| { at(path, "base", |path| this.base.rewrite(path, f))?; at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRefEachOpponentOf, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRefTargetPlayer, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; Ok(()) } }
@@ -3160,9 +3161,10 @@ impl Visit for PlayerFilterControls {
 
 impl Visit for PlayerFilterLifeChange {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if !walk.operands { return; }
+        if walk.steps_only { return; }
         if let Some(value) = self.change.spelling() { at(path, "change", |path| walk.scalar(path, value)); }
         if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
+        at(path, "comparison", |path| self.comparison.visit(path, walk));
     }
 }
 

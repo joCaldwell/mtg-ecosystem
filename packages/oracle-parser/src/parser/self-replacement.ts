@@ -141,6 +141,7 @@ export function parseSelfReplacement(c: Cursor, previous: Sentence, parseBody: B
     if (!single && previous.steps.some(step => step.optional || step.forEach || WHOLE_EXCLUDED.includes(step.effect))) return null;
     let condition: Condition | null;
     let bodyTokens: Token[];
+    let bodyStart: number;
     let end: number;
     let leadingInstead = false;
     if (c.word("if") !== null) {
@@ -167,6 +168,7 @@ export function parseSelfReplacement(c: Cursor, previous: Sentence, parseBody: B
       }
       const trailingInstead = isInstead(c.tokens[end - 1]);
       if (leadingInstead === trailingInstead) return null;
+      bodyStart = c.pos;
       bodyTokens = c.tokens.slice(c.pos, trailingInstead ? end - 1 : end);
     } else {
       end = sentenceEnd(c);
@@ -184,10 +186,14 @@ export function parseSelfReplacement(c: Cursor, previous: Sentence, parseBody: B
       const tail = new Cursor(c.tokens.slice(at + 2, end));
       condition = parseCondition(tail);
       if (!condition || !tail.done()) return null;
+      bodyStart = c.pos;
       bodyTokens = c.tokens.slice(c.pos, at);
     }
     if (!single && !leadingInstead && (!lone || lone.effect === "simultaneous")) return null;
-    const body = new Cursor(bodyTokens);
+    // The body keeps the ability's earlier tokens as left context, so "that
+    // type" still finds the "Choose a creature type" it names (Haunting Voyage).
+    const body = new Cursor(c.tokens.slice(0, bodyStart + bodyTokens.length));
+    body.pos = bodyStart;
     const parsed = parseBody(body);
     const sentence = parsed?.length === 1 && body.done() && !parsed[0].otherwise ? parsed[0] : undefined;
     let instead: Effect[] | undefined;
@@ -248,7 +254,9 @@ export function parseSelfReplacement(c: Cursor, previous: Sentence, parseBody: B
     const printedMay = who && chooser.word("may") !== null;
     const first = instead[0];
     const optional = first.optional || first.effect === "optional-group";
-    if (optionalLone && (!leadingInstead || !printedMay || JSON.stringify(who) !== JSON.stringify({ player: "you" }))) return null;
+    // A trailing "you may Y instead" (Emeria Shepherd) names the same single
+    // replaced instruction as Court of Bounty's leading "instead you may Y".
+    if (optionalLone && (!printedMay || JSON.stringify(who) !== JSON.stringify({ player: "you" }))) return null;
     if (printedMay || optional || instead.some(step => step.optional || step.effect === "optional-group")) {
       // "If ..., you may X instead" makes replacement application optional.
       // The printed chooser is distinct from X's affected player/recipient.

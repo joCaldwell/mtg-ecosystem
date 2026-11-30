@@ -84,6 +84,7 @@ function parseKeywordChoice(c: Cursor, g: ConditionGrammar): Condition | null {
     // CR 702.194b: whether the caster declared the intention to pay the
     // spell's teamwork cost.
     if (was && c.words("cast", "using", "teamwork")) return negated({ condition: "keyword-choice", keyword: "teamwork", what }, was.negate);
+    if (was && c.word("foretold") !== null) return negated({ condition: "keyword-choice", keyword: "foretell", what }, was.negate);
     if (!was || c.word("bargained") === null) return null;
     return negated({ condition: "keyword-choice", keyword: "bargain", what }, was.negate);
   });
