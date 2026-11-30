@@ -530,6 +530,15 @@ Cost keywords with dedicated announcement or payment cells are `Executes`-only.
   after mana; it is not offered with fewer, and the spell leaves the stack
   normally (CR 118.9, 702.138a). Other escape costs and "escapes with" reject.
   Develop plans chosen-payment graveyard casts from the engine quote.
+- **Graveyard play permissions** share spell and land proposals with exile
+  permissions. A targeted permission binds the exact card until cleanup.
+  A permission for a class of spells reads the eligible cards as each cast is
+  announced. A card can also permit casting itself from its owner's graveyard,
+  and a battlefield source can permit one matching cast on each of its
+  controller's turns. Only a successful cast announced using that source
+  spends its permission. These permissions use the card's ordinary timing
+  and costs, independently of printed graveyard routes (CR 400.7, 601.2,
+  611.2–3, 514.2).
 - **Additional sacrifice** ("As an additional cost to cast this spell,
   sacrifice a/an [quality]") is paid after mana and not offered with nothing to
   sacrifice (CR 601.2b, 701.21a). Other additional costs reject as

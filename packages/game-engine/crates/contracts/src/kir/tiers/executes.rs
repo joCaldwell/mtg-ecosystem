@@ -1214,7 +1214,7 @@ fn enchant_target(targets: &[TargetSpec]) -> bool {
         return false;
     }
     match t.domain {
-        TargetDomain::BattlefieldCreature => t.filter.is_none(),
+        TargetDomain::BattlefieldCreature | TargetDomain::AnyPlayer => t.filter.is_none(),
         TargetDomain::BattlefieldPermanent => t.filter.as_ref().is_some_and(|f| {
             f.types
                 .iter()
@@ -1238,6 +1238,17 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     let key = a.condition.reporting_key();
     kir::check_event(pattern, d.characteristics.is_attachment())
         .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
+    if matches!(pattern, kir::EventPattern::AttachedPlayerAttacked)
+        && !(d.characteristics.has_supported_aura_subtypes()
+            && d.spell.as_ref().is_some_and(|spell| {
+                spell
+                    .targets
+                    .first()
+                    .is_some_and(|target| target.domain == TargetDomain::AnyPlayer)
+            }))
+    {
+        return cell("trigger", "attached_player_attacked:aura_host");
+    }
     if matches!(pattern, kir::EventPattern::SagaChapter { .. })
         && (d.characteristics.subtypes != ["Saga"]
             || a.condition.once_each_turn()
@@ -1707,7 +1718,37 @@ fn hybrid_symbol(symbol: &ColorHybridSymbol) -> bool {
 /// earns no tier, regardless of its capability and execution reviews.
 pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     let c = &d.characteristics;
+    if d.static_abilities
+        .iter()
+        .filter(|ability| {
+            matches!(
+                ability.effect,
+                kir::StaticEffect::Rule {
+                    rule: kir::StaticRule::CastFromOwnGraveyardOnceEachTurn { .. },
+                    ..
+                }
+            )
+        })
+        .count()
+        > 1
+    {
+        return cell("static", "duplicate_limited_graveyard_permission");
+    }
+    let mut linked_exiles = 0;
+    let mut linked_returns = 0;
     for ability in &d.triggered {
+        for program in ability.programs() {
+            for Instruction::Kernel { node, .. } in &program.instructions {
+                kir::visit_verbs(node, &mut |verb| match verb {
+                    kir::Verb::Move {
+                        to: kir::Destination::ExileLinkedToSource,
+                        ..
+                    } => linked_exiles += 1,
+                    kir::Verb::ReturnFromLinkedExile => linked_returns += 1,
+                    _ => {}
+                });
+            }
+        }
         let self_cast = ability.condition.pattern().casts_source();
         let copies = matches!(
             ability.program.instructions.as_slice(),
@@ -1758,6 +1799,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     {
         return cell("shell", "saga");
     }
+    if (linked_exiles, linked_returns) != (0, 0) && (linked_exiles, linked_returns) != (1, 1) {
+        return cell("trigger", "linked_exile_pair");
+    }
     // A spell's X and hybrid or
     // Phyrexian symbols are announced while casting (CR 107.3, 107.4e-f,
     // 601.2b/f); a land has no mana cost to announce (CR 305.1).
@@ -1780,7 +1824,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     && matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
                     && c.subtypes == ["Adventure"]))
                 || (s == "Vehicle" && (c.kind != CardKind::Artifact || c.subtypes != ["Vehicle"]))
-                || (s == "Aura" && (c.kind != CardKind::Enchantment || c.subtypes != ["Aura"]))
+                || (matches!(s.as_str(), "Aura" | "Curse") && !c.has_supported_aura_subtypes())
                 || (s == "Equipment"
                     && (c.kind != CardKind::Artifact || c.subtypes != ["Equipment"]))
                 || (c.kind != CardKind::Land && basic_land_color(s).is_some())
@@ -1817,7 +1861,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             && p.resolution == SpellResolution::Permanent
             && !p.optional_target
             && p.variable_target_count().is_none()
-            && (if c.subtypes == ["Aura"] {
+            && (if c.has_supported_aura_subtypes() {
                 enchant_target(&p.targets)
             } else {
                 p.targets.is_empty()

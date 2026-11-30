@@ -12,6 +12,7 @@ pub enum BatchCause {
         ability: u32,
     },
     CommanderReturn,
+    LinkedReturn,
     Combat,
     Cleanup,
     StateBased,
@@ -32,7 +33,8 @@ pub enum BatchCause {
     InstructionDraw {
         stack_id: StackId,
         player: PlayerId,
-        source: ObjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<ObjectId>,
         cursor: u32,
         source_block: u32,
     },
@@ -88,6 +90,7 @@ impl BatchCause {
             Self::Setup => &["103.5", "103.5c", "103.8c", "903.6", "903.7"],
             Self::AbilityActivation { .. } => &["602.2", "701.17", "113.7a"],
             Self::CommanderReturn => &["903.9a", "903.9b"],
+            Self::LinkedReturn => &["303.4f", "400.7", "610.3c", "610.3d"],
             Self::Combat => &["508", "509", "510"],
             Self::Cleanup => &["514.1", "514.2"],
             Self::DeathtouchCheck => &["702.2b", "704.3", "704.5h"],
@@ -165,7 +168,7 @@ pub struct ObjectBefore {
     /// CR 301.5, 303.4: `Object::attached_to` and its attachment timestamp
     /// (CR 613.7e) as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attached_to: Option<ObjectId>,
+    pub attached_to: Option<AttachmentHost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment_timestamp: Option<u64>,
     /// CR 702.26: `Object::phased_out` as last known.
@@ -287,7 +290,7 @@ pub struct PlayerBefore {
 #[serde(deny_unknown_fields)]
 pub struct AttachmentBefore {
     pub object: ObjectId,
-    pub target: Option<ObjectId>,
+    pub target: Option<AttachmentHost>,
     pub timestamp: Option<u64>,
 }
 testkit_fields! {
@@ -434,7 +437,7 @@ enum FactKey {
 pub(super) struct EntryOverride {
     pub(super) tapped: bool,
     pub(super) controller: Option<PlayerId>,
-    pub(super) attached_to: Option<ObjectId>,
+    pub(super) attached_to: Option<AttachmentHost>,
     /// CR 614.12: the entry choice was made (life paid or card revealed)
     /// or declined.
     pub(super) accepted: Option<bool>,
@@ -452,9 +455,11 @@ fn entry_override(entries: EntryOverrides<'_>, entrant: ObjectId) -> EntryOverri
 fn attachment_event(
     event: &ProposedEvent,
     entries: EntryOverrides<'_>,
-) -> Option<(ObjectId, Option<ObjectId>)> {
+) -> Option<(ObjectId, Option<AttachmentHost>)> {
     match event {
-        ProposedEvent::Attach { object, target } => Some((*object, *target)),
+        ProposedEvent::Attach { object, target } => {
+            Some((*object, target.map(AttachmentHost::Object)))
+        }
         ProposedEvent::Move {
             object,
             destination: Zone::Battlefield,
@@ -722,7 +727,9 @@ fn access(
         ProposedEvent::Move { object, .. } | ProposedEvent::LeaveGame { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
             let mut reads = keys.clone();
-            if let Some((_, Some(target))) = attachment_event(event, entries) {
+            if let Some((_, Some(AttachmentHost::Object(target)))) =
+                attachment_event(event, entries)
+            {
                 reads.insert(FactKey::Object(target.card));
             }
             // Zone membership is authoritative (CR 400.7). A battlefield Aura
@@ -761,7 +768,9 @@ fn access(
                 && let Ok(stack) = game.top()
             {
                 reads.insert(FactKey::Stack(stack.id));
-                reads.insert(FactKey::Object(stack.source.card));
+                if let Some(source) = stack.source {
+                    reads.insert(FactKey::Object(source.card));
+                }
             }
             (reads, writes)
         }
@@ -1066,7 +1075,7 @@ impl RulesTxn {
             if let Some((object, target)) = attachment_event(event, entries) {
                 explicit_attachments.insert(object);
                 objects.insert(object);
-                objects.extend(target);
+                objects.extend(target.and_then(AttachmentHost::object));
             }
             match event {
                 ProposedEvent::Mill {
@@ -1266,7 +1275,7 @@ impl RulesTxn {
                     stack.insert(*target);
                     players.insert(entry.controller);
                     if entry.kind.is_spell() {
-                        objects.insert(entry.source);
+                        objects.insert(entry.source_id()?);
                     }
                 }
                 ProposedEvent::Lose { player, reason } => {
@@ -1483,7 +1492,7 @@ impl RulesTxn {
                     .ok_or("missing consumed stack entry")?;
                 Ok(StackBefore {
                     id,
-                    source: entry.source,
+                    source: entry.source_id()?,
                     controller: entry.controller,
                     spell: entry.kind.is_spell(),
                     paid: entry.paid.clone(),
@@ -1657,7 +1666,7 @@ impl RulesTxn {
                 return Err("copy creation requires a token copy action".into());
             }
             if *controller != entry.controller
-                || *source != entry.source
+                || *source != entry.source_id()?
                 || cause != self.instruction_cause(frame, block)?
             {
                 return Err("unbound token copy event".into());
@@ -1683,7 +1692,7 @@ impl RulesTxn {
                     [ProposedEvent::Move { object, destination: Zone::Battlefield }] if object == source) =>
             {
                 let spell = self.entry(*stack_id)?;
-                if spell.source != *source || !spell.kind.is_spell() {
+                if spell.source != Some(*source) || !spell.kind.is_spell() {
                     return Err("permanent spell completion source mismatch".into());
                 }
                 Some((*source, *stack_id))
@@ -1714,7 +1723,7 @@ impl RulesTxn {
                     what: SetExpr::One { object: Ref::Source },
                     to: Destination::BattlefieldWithEffects { haste, exile_on_leave },
                 } @ block),
-                ) if entry.source == *object
+                ) if entry.source_id()? == *object
                     && cause == self.instruction_cause(frame, *block)?
                     && self.current(*object)?.zone
                         == (Zone::Graveyard {
@@ -2454,8 +2463,9 @@ impl RulesTxn {
                     return Err("invalid attachment event".into());
                 }
                 let previous = current.attached_to;
+                let target = target.map(AttachmentHost::Object);
                 let rank = prior.apnap_rank(current.controller);
-                let allocation = if previous != *target && target.is_some() {
+                let allocation = if previous != target && target.is_some() {
                     Some(self.allocate_timestamp(entry_state)?)
                 } else {
                     None
@@ -2465,8 +2475,8 @@ impl RulesTxn {
                     .objects
                     .get_mut(&object.card)
                     .ok_or("missing attachment")?;
-                if previous != *target {
-                    o.attached_to = *target;
+                if previous != target {
+                    o.attached_to = target;
                     o.attachment_timestamp = allocation;
                     if let Some(timestamp) = allocation {
                         o.keyword_timestamp = Some(timestamp);
@@ -2477,7 +2487,7 @@ impl RulesTxn {
                     object: Some(*object),
                     attachment: Some(AttachmentChange {
                         previous,
-                        target: *target,
+                        target,
                         timestamp: None,
                     }),
                     ..Default::default()
@@ -2702,7 +2712,7 @@ impl RulesTxn {
                     });
                 }
                 let spell = entry.kind.is_spell();
-                let source = entry.source;
+                let source = entry.source_id()?;
                 let movement = if spell {
                     let owner = self
                         .state

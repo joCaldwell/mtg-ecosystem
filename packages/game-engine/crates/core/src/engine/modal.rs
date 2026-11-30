@@ -35,6 +35,15 @@ impl RulesTxn {
         &self,
         entry: &StackInstance,
     ) -> Result<Option<&ModalSpell>, String> {
+        if matches!(
+            entry.kind,
+            StackKind::Triggered {
+                ability: EffectiveTriggerAbility::Rule { .. },
+                ..
+            }
+        ) {
+            return Ok(None);
+        }
         // CR 113.7a: an ability keeps the face it came from.
         let definition = self.stack_definition(entry)?;
         Ok(match &entry.kind {
@@ -57,7 +66,8 @@ impl RulesTxn {
             // A follow-up trigger's program comes from its creator and is
             // never modal.
             StackKind::Triggered {
-                ability: EffectiveTriggerAbility::Followup { .. },
+                ability:
+                    EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. },
                 ..
             } => None,
         })
@@ -80,7 +90,12 @@ impl RulesTxn {
         for (mask, program) in &modal.selections {
             legal.insert(
                 *mask,
-                self.has_target_domain(program, entry.controller, &source, Some(entry.source))?,
+                self.has_target_domain(
+                    program,
+                    entry.controller,
+                    &source,
+                    Some(entry.source_id()?),
+                )?,
             );
         }
         let candidates: Vec<_> = modal

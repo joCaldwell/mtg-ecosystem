@@ -59,7 +59,6 @@ pub(super) fn lower(
         riders,
     } = &**permission;
     for (field, present) in [
-        ("from", from.is_some()),
         ("from_among", from_among.is_some()),
         ("alternative_cost", alternative_cost.is_some()),
         (
@@ -86,6 +85,13 @@ pub(super) fn lower(
         return Err(operand("play_permission_holder", variant(&**who)));
     };
     let until = until(duration)?;
+    let action = match action {
+        ast::CardPlayInstructionAction::Play => kir::PlayAction::Play,
+        ast::CardPlayInstructionAction::Cast => kir::PlayAction::Cast,
+    };
+    if let Some(from) = from {
+        return from_graveyard(cx, what, from, action, until);
+    }
     let Some((set, _)) = card_result::movement_result(cx, what)? else {
         return Err(operand("play_permission_subject", variant(&**what)));
     };
@@ -107,12 +113,64 @@ pub(super) fn lower(
             return Err(operand("play_permission_duration", "remains_subject"));
         }
     }
-    let action = match action {
-        ast::CardPlayInstructionAction::Play => kir::PlayAction::Play,
-        ast::CardPlayInstructionAction::Cast => kir::PlayAction::Cast,
-    };
     Ok(cx.act(Verb::GrantPlay {
         what: set,
+        action,
+        until,
+    }))
+}
+
+fn from_graveyard(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    from: &ast::CardPlayInstructionFrom,
+    action: kir::PlayAction,
+    until: kir::Until,
+) -> Result<Instruction, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    let ast::CardPlayInstructionFrom::ZoneRef(from) = from else {
+        return Err(operand("play_permission", "from"));
+    };
+    if from.zone != ast::Zone::Graveyard
+        || from.owner.as_deref() != Some(&Owner::Your)
+        || from.position.is_some()
+        || from.depth.is_some()
+        || until != kir::Until::EndOfTurn
+    {
+        return Err(operand("play_permission", "graveyard_origin_or_duration"));
+    }
+    let what = match what {
+        ast::ObjectRef::Target(target) if target.filter.zone.is_none() => {
+            let mut target = target.clone();
+            target.filter.zone = Some(Box::new(ast::ZoneRef {
+                zone: from.zone,
+                position: None,
+                depth: None,
+                owner: from.owner.clone(),
+            }));
+            let slot =
+                bind_graveyard_target(cx.program, cx.slots, &ast::ObjectRef::Target(target), true)?;
+            SetExpr::One {
+                object: Ref::Target { slot },
+            }
+        }
+        ast::ObjectRef::Each(group)
+            if action == kir::PlayAction::Cast
+                && group.filter.cls == Some(ast::ObjectFilterCls::Spell) =>
+        {
+            let mut filter = (*group.filter).clone();
+            filter.cls = Some(ast::ObjectFilterCls::Card);
+            SetExpr::Matching {
+                zone: kir::ZoneExpr::Graveyard {
+                    of: PlayerExpr::you(cx.context),
+                },
+                filter: crate::operands::lower_card_filter(&filter)?,
+            }
+        }
+        other => return Err(operand("play_permission_subject", variant(other))),
+    };
+    Ok(cx.act(Verb::GrantPlay {
+        what,
         action,
         until,
     }))

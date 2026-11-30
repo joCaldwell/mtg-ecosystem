@@ -39,7 +39,7 @@ impl RulesTxn {
     ) -> Option<(&'a SacrificeFilter, u32, Option<ObjectId>)> {
         match entry.kind {
             StackKind::Spell => {
-                if matches!(entry.cast_from, Zone::Graveyard { .. })
+                if entry.uses_printed_graveyard_route()
                     && let Some(mtg_contracts::GraveyardPayment::Sacrifice { filter, count }) =
                         &self.stack_definition(entry).ok()?.graveyard_payment
                 {
@@ -63,7 +63,7 @@ impl RulesTxn {
                     count,
                     another,
                     ..
-                } => Some((filter, *count, another.then_some(entry.source))),
+                } => Some((filter, *count, entry.source.filter(|_| *another))),
                 _ => None,
             },
             _ => None,
@@ -145,7 +145,7 @@ impl RulesTxn {
         Ok(selected
             .first()
             .copied()
-            .or(self_cost.then_some(stack.source))
+            .or(self_cost.then_some(stack.source_id()?))
             .map(|object| EventGroup::Occurrence {
                 proposed: leaf(object),
             }))

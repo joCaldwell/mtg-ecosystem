@@ -123,6 +123,7 @@ macro_rules! frame_walk {
                 Frame::Resolve { frame } => visit($Held::Invocation(frame.stack_id)),
                 // No invocation, damage transaction or resumed frame.
                 Frame::Setup
+                | Frame::LinkedReturn { group: _ }
                 | Frame::Attackers
                 | Frame::Blockers { remaining: _ }
                 | Frame::Damage
@@ -167,6 +168,7 @@ macro_rules! frame_parent {
                 Some(resume)
             }
             Self::BattlefieldEntry { entry } => Some(&$($mutable)? entry.resume),
+            Self::LinkedReturn { group } => Some(&$($mutable)? group.resume),
             Self::ReplacementOrder { order } => Some(&$($mutable)? order.resume),
             Self::ManaSourceChoice { resume, .. } => Some(resume),
             Self::ManaAbility { activation } => Some(&$($mutable)? activation.resume),
@@ -337,6 +339,7 @@ impl Frame {
             | Frame::Draw
             | Frame::TurnDraw { .. }
             | Frame::BattlefieldEntry { entry: _ }
+            | Frame::LinkedReturn { group: _ }
             | Frame::Priority
             | Frame::Transition
             | Frame::EnterStep
@@ -380,7 +383,7 @@ impl RulesTxn {
         Ok(BatchCause::Instruction {
             stack_id: frame.stack_id,
             player: entry.controller,
-            source: entry.source,
+            source: entry.source_id()?,
             cursor: frame.cursor,
             source_block,
         })

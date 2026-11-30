@@ -768,7 +768,7 @@ impl RulesTxn {
         if let Frame::Mana { cast } | Frame::SpendMana { cast } | Frame::Payment { cast } = f
             && cast.origin == AnnouncementOrigin::Activated
             && let Ok(top) = self.top()
-            && top.source == source
+            && top.source_id()? == source
             && let StackKind::Activated { ability, .. } = top.kind
             && self.copiable_definition(source).is_ok_and(|d| {
                 d.activated.get(ability as usize).is_some_and(|a| {

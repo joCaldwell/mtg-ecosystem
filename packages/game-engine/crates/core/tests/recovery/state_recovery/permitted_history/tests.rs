@@ -74,8 +74,8 @@ fn rich_fixture() -> PermittedView {
         mana_value: None,
         triggered: Some(VisibleTriggered {
             handle: StackHandle("trigger".into()),
-            source: target.clone(),
-            oracle_id: "trigger-source".into(),
+            source: Some(target.clone()),
+            oracle_id: Some("trigger-source".into()),
             ability: VisibleTriggerAbility::Intrinsic { index: 2 },
         }),
         entity_targets: vec![

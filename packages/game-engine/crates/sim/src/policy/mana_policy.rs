@@ -945,6 +945,7 @@ mod tests {
             entered_this_turn: false,
             mana_ability_used: None,
             attached_to: None,
+            attached_player: None,
             attachments: vec![],
             keywords: vec![],
             granted_mana: vec![],

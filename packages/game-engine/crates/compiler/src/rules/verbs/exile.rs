@@ -1,6 +1,51 @@
 //! "Exile" (CR 406.2, 400.3, 400.7).
 use super::*;
 
+/// CR 610.3b–d: one target leaves until the same source incarnation leaves.
+pub(super) fn lower_until(
+    cx: &mut StepCx<'_>,
+    exile: &ast::EffectExileUntil,
+) -> Result<Instruction, Failure> {
+    let ast::EffectExileUntil {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        what,
+        from: None,
+        who: None,
+        until,
+        r#return: _, // The archived return type fixes previous zone and owner.
+    } = exile
+    else {
+        return Err(step("exile-until", "qualifiers"));
+    };
+    let ast::EffectExileUntilUntil::LeavesBattlefield(leave) = until.as_ref() else {
+        return Err(step("exile-until", "linked_return_on_designation"));
+    };
+    if !cx.event_is_source
+        || !matches!(
+            &*leave.what,
+            ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_)
+        )
+    {
+        return Err(step("exile-until", "departing_source_incarnation"));
+    }
+    let [target @ ast::ObjectRef::Target(_)] = what.as_slice() else {
+        return Err(step("exile-until", "single_battlefield_target"));
+    };
+    uncounted(cx)?;
+    let slot = bind_permanent_target(cx.program, cx.slots, target)?;
+    Ok(Instruction::move_target(
+        slot,
+        Destination::ExileUntilSourceLeaves,
+        cx.source_block,
+    ))
+}
+
 /// Every member of an "all"/"each" set, one announced permanent or
 /// graveyard card, or every card in the graveyard of an announced player
 /// (CR 404.1, 406.2). "You may" offers the controller the choice as the

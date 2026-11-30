@@ -129,12 +129,12 @@ fn triggers_from(game: &Game, source: ObjectId) -> usize {
     rules
         .stack
         .iter()
-        .filter(|s| s.source == source && matches!(s.kind, StackKind::Triggered { .. }))
+        .filter(|s| s.source == Some(source) && matches!(s.kind, StackKind::Triggered { .. }))
         .count()
         + rules
             .pending_triggers
             .iter()
-            .filter(|t| t.source == source)
+            .filter(|t| t.source == Some(source))
             .count()
 }
 

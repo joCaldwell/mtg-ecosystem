@@ -21,6 +21,7 @@ use mtg_contracts::kir::{
 
 mod control;
 mod exec;
+pub(super) use exec::library::{EntryQuestion, EntryReveals};
 mod object_choice;
 pub use control::Task;
 
@@ -104,6 +105,17 @@ impl RulesTxn {
             return Err("kernel control node has no audited executor".into());
         };
         match verb {
+            Verb::ReturnFromLinkedExile => {
+                self.release_linked_exile(self.entry(frame.stack_id)?.source_id()?);
+                self.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+            }
+            Verb::SetDesignation {
+                designation,
+                holder,
+            } => {
+                self.designate_player(&frame, designation, &holder)?;
+                self.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+            }
             Verb::GiveCounters {
                 player,
                 counter,
@@ -134,7 +146,7 @@ impl RulesTxn {
                         player: entry.controller,
                         color,
                         amount,
-                        source: entry.source,
+                        source: entry.source_id()?,
                         restriction: None,
                     };
                     Some(self.commit(event, self.instruction_cause(&frame, source_block)?)?)
@@ -227,7 +239,7 @@ impl RulesTxn {
         let other = mtg_contracts::kir::Atom::IsNot {
             object: Ref::Source,
         };
-        let excluded = filter.0.contains(&other).then_some(entry.source);
+        let excluded = entry.source.filter(|_| filter.0.contains(&other));
         fn has_bound(pred: &Pred) -> bool {
             pred.0.iter().any(|atom| {
                 mtg_contracts::kir::mana_value_compares_to_announced_x(atom)
@@ -237,7 +249,7 @@ impl RulesTxn {
         let history = Atom::ControllerTookSourceCombatDamage {};
         let source = filter.0.contains(&history).then_some(ObjectId {
             face: CardFace::Front,
-            ..entry.source
+            ..entry.source_id()?
         });
         let bound;
         let filter = if source.is_some() || excluded.is_some() || has_bound(filter) {
@@ -295,6 +307,19 @@ impl RulesTxn {
                 .role_player(*role)
                 .map_or(Players::Nobody, Players::One),
             PlayerExpr::Is {
+                who:
+                    Ref::EventPlayer {
+                        role: mtg_contracts::kir::EventPlayerRole::AttackingOpponent,
+                    },
+            } => {
+                let entry = self.entry(frame.stack_id)?;
+                entry
+                    .kind
+                    .event_player()?
+                    .filter(|player| *player != entry.controller)
+                    .map_or(Players::Nobody, Players::One)
+            }
+            PlayerExpr::Is {
                 who: Ref::EventPlayer { .. },
             } => self
                 .entry(frame.stack_id)?
@@ -323,6 +348,27 @@ impl RulesTxn {
             PlayerExpr::ControllerOf {
                 object: Ref::EventStackObject,
             } => Players::One(self.event_stack_controller(frame.stack_id)?),
+            PlayerExpr::ControllerOf {
+                object:
+                    Ref::EventObject {
+                        role: mtg_contracts::kir::EventObjectRole::DealtDamage,
+                    },
+            } => {
+                let binding = self.entry(frame.stack_id)?.kind.event_binding()?;
+                let facts = binding
+                    .object
+                    .as_deref()
+                    .ok_or("missing damage source facts")?;
+                let player = self
+                    .current(facts.object)
+                    .ok()
+                    .filter(|o| o.present_on_battlefield())
+                    .map_or_else(
+                        || binding.last_known.as_deref().unwrap_or(facts).controller,
+                        |o| o.controller,
+                    );
+                Players::One(player)
+            }
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },
             } => {
@@ -494,7 +540,7 @@ impl RulesTxn {
                 object: Ref::Source,
                 beyond,
             } => {
-                let source = self.entry(frame.stack_id)?.source;
+                let source = self.entry(frame.stack_id)?.source_id()?;
                 let blocking = self
                     .state
                     .rules

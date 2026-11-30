@@ -24,8 +24,11 @@ const CLAW: &str = r7!("031cfc7d-8bda-454b-b88a-15d3f5fe47e2");
 const REAVER: &str = r7!("85643f9b-49ea-434b-9f27-c1431064345e");
 const CREBAIN: &str = r7!("9dd755a5-0bef-4bde-92fa-14ef2a1a1410");
 const LIVES: &str = record!("84dc94b2-95fb-4d53-aaa2-191cb645639f");
-const DECREE: &str = r7!("e4ab5ee4-4683-4219-9e15-31975e69efbb");
 const TRIBUNAL: &str = r7!("e938ee4c-d5df-4d93-bd61-9e518fb1dc30");
+const BANISHING_LIGHT: &str = r7!("f28b21a6-f7ce-437a-8c5b-0423cb55cefb");
+const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
+const THORN: &str = r7!("a7894a81-8c0a-4015-8bc1-2698cf5306d1");
+const SENTINELS: &str = r7!("d29d3b44-06dd-45dd-bbb2-506a6fce6a8d");
 
 pub(super) fn until_reason(game: &mut Game, reason: Reason<Rules>) -> Decision<Rules> {
     for _ in 0..24 {
@@ -222,20 +225,118 @@ fn qualified_attack_card_retains_its_unread_activation_boundary() {
 }
 
 #[test]
-fn monarch_and_linked_exile_stop_at_their_missing_rules() {
-    for (raw, expected) in [
-        (
-            DECREE,
-            "vocabulary:effect=become-monarch:designation-and-source-independent-triggers",
-        ),
-        (
-            TRIBUNAL,
-            "vocabulary:effect=exile-until:immediate-linked-return-on-departure",
-        ),
+fn monarch_draws_and_transfers_through_source_independent_triggers() {
+    for (raw, name, basic) in [
+        (THORN, "Thorn of the Black Rose", "Swamp"),
+        (SENTINELS, "Palace Sentinels", "Plains"),
     ] {
-        assert!(matches!(mtg_witness::compile_pinned(raw),
-            mtg_compiler::CompileResult::Unsupported { path, reason }
-                if !path.is_empty() && reason.contains(expected)));
+        let mut setup = board_with(compiled(&[raw], false), TurnStep::PostcombatMain)
+            .permanent_or_hand(name, 0, 0, true)
+            .permanent_or_hand("Grizzly Bears", 1, 1, false);
+        for _ in 0..4 {
+            setup = setup.permanent_or_hand(basic, 0, 0, false);
+        }
+        let mut g = Game::new(prepare(setup));
+        assert_eq!(g.state.rules.monarch, None);
+        Driver::cast(&mut g, CardId(0));
+        Driver::pay(&mut g, &[2, 3, 4, 5]);
+        settle(&mut g);
+        assert_eq!(g.state.rules.monarch, Some(PlayerId(0)));
+        drive(&mut g, &[], |g| {
+            g.top().is_ok_and(|entry| entry.source.is_none())
+        });
+        assert!(matches!(
+            g.top().unwrap().kind,
+            StackKind::Triggered {
+                ability: EffectiveTriggerAbility::Rule { .. },
+                ..
+            }
+        ));
+        assert_eq!(g.top().unwrap().controller, PlayerId(0));
+        assert_recoverable((&g).into());
+        settle(&mut g);
+        assert_eq!(hand(&g, 0), 1);
+        drive(&mut g, &[], |g| {
+            g.state.rules.active == Some(PlayerId(1))
+                && g.state.rules.turn.step == TurnStep::BeginningCombat
+        });
+        let bearer = Driver::object(&g, 1);
+        let attack = until_reason(&mut g, Reason::Attackers);
+        g.respond(
+            attack.player,
+            attack.id,
+            attack.attack(vec![(bearer, PlayerId(0))]),
+        )
+        .unwrap();
+        drive(&mut g, &[], |g| {
+            g.top().is_ok_and(|entry| entry.source.is_none())
+        });
+        assert_eq!(g.top().unwrap().controller, PlayerId(0));
+        assert_eq!(g.state.rules.monarch, Some(PlayerId(0)));
+        assert_recoverable((&g).into());
+        settle(&mut g);
+        assert_eq!(g.state.rules.monarch, Some(PlayerId(1)));
+    }
+}
+
+#[test]
+fn linked_exile_returns_at_departure_and_skips_when_source_already_left() {
+    for (raw, name, mana, separately_triggered) in [
+        (BANISHING_LIGHT, "Banishing Light", &[4, 5, 6][..], false),
+        (TRIBUNAL, "Conclave Tribunal", &[4, 5, 6, 7][..], false),
+        (OBLIVION_RING, "Oblivion Ring", &[4, 5, 6][..], true),
+    ] {
+        for remove_before_exile in [false, true] {
+            let mut g = Game::new(prepare(
+                board_with(compiled(&[raw, NATURALIZE], false), TurnStep::PrecombatMain)
+                    .permanent_or_hand(name, 0, 0, true)
+                    .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                    .permanent_or_hand("Naturalize", 0, 0, true)
+                    .permanent_or_hand("Forest", 0, 0, false)
+                    .permanent_or_hand("Plains", 0, 0, false)
+                    .permanent_or_hand("Plains", 0, 0, false)
+                    .permanent_or_hand("Plains", 0, 0, false)
+                    .permanent_or_hand("Plains", 0, 0, false)
+                    .permanent_or_hand("Forest", 0, 0, false),
+            ));
+            let original = Driver::object(&g, 1);
+            Driver::cast(&mut g, CardId(0));
+            Driver::pay(&mut g, mana);
+            loop {
+                let d = Driver::request(&mut g, 1);
+                if matches!(d.reason, Reason::Targets { .. }) {
+                    break;
+                }
+                assert_eq!(d.reason, Reason::Priority);
+                Driver::pass(&mut g);
+            }
+            Driver::pick_object(&mut g, original);
+            if !remove_before_exile {
+                settle(&mut g);
+                assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Exile));
+                assert_recoverable((&g).into());
+            }
+            let source = Driver::object(&g, 0);
+            Driver::cast(&mut g, CardId(2));
+            let d = Driver::request(&mut g, 1);
+            let answer = d.entity_targets(vec![TargetEntity::Object { object: source }]);
+            g.respond(d.player, d.id, answer).unwrap();
+            Driver::pay(&mut g, &[3, 8]);
+            settle(&mut g);
+            let returned = Driver::object(&g, 1);
+            if separately_triggered && remove_before_exile {
+                assert_eq!(g.zone(returned), Some(Zone::Exile));
+                assert_eq!(returned.incarnation, original.incarnation + 1);
+            } else {
+                assert_eq!(g.zone(returned), Some(Zone::Battlefield));
+                assert_eq!(g.current(returned).unwrap().controller, PlayerId(1));
+                assert_eq!(
+                    returned.incarnation,
+                    original.incarnation + if remove_before_exile { 0 } else { 2 }
+                );
+            }
+            assert_recoverable((&g).into());
+        }
     }
 }
 
@@ -281,5 +382,337 @@ fn amass_chooses_an_army_in_resolution_and_adds_a_second_subtype() {
     );
     assert_eq!(zombie_orc.power, Some(3.into()));
     assert_eq!(game.state.rules.tokens.len(), 2);
+    assert_recoverable((&game).into());
+}
+
+const FIEND_HUNTER: &str = r7!("cb9d557a-fc06-428c-8be6-7d28add33028");
+const OBLIVION_RING: &str = r7!("bd9b9772-f5f9-4c6b-913e-7193bea5d0a7");
+const GRAVECRAWLER: &str = r7!("09ff28b1-b6c9-48e6-b12e-2f0e644f709f");
+const ZUL_ASHUR: &str = r7!("a7c6c9b3-91f2-4ecf-b2b0-b0edd96974d9");
+const GISA: &str = r7!("20e94d0f-6887-45f8-a137-877011d786c6");
+const LILIANA: &str = r7!("4f66489c-5a19-40ad-9126-461fa8231f1b");
+const BOUNTY: &str = r7!("b6689782-08d8-48e1-a05d-cd040dfe85bc");
+const DISTURBANCE: &str = r7!("6cbd36d9-de47-41b0-9ef4-a72ca01adccd");
+
+#[test]
+fn linked_rules_compile_the_pinned_pairs_permissions_and_auras() {
+    let failures = [
+        OBLIVION_RING,
+        FIEND_HUNTER,
+        GRAVECRAWLER,
+        ZUL_ASHUR,
+        GISA,
+        LILIANA,
+        BOUNTY,
+        DISTURBANCE,
+    ]
+    .into_iter()
+    .filter_map(|raw| {
+        let result = mtg_witness::compile_pinned(raw);
+        if matches!(result, mtg_compiler::CompileResult::Lowered { .. }) {
+            return None;
+        }
+        let source: serde_json::Value = serde_json::from_str(raw).unwrap();
+        Some(format!("{}: {result:?}", source["source"]["name"]))
+    })
+    .collect::<Vec<_>>();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn graveyard_permissions_cast_at_printed_cost_with_their_required_authority() {
+    let graveyard = Zone::Graveyard { owner: PlayerId(0) };
+    let mut g = Game::new(prepare(
+        board(&[GRAVECRAWLER, ZUL_ASHUR, REAVER], TurnStep::PrecombatMain)
+            .permanent_or_hand("Zul Ashur, Lich Lord", 0, 0, false)
+            .card("Lazotep Reaver", 0, 0, graveyard)
+            .card("Gravecrawler", 0, 0, graveyard)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false),
+    ));
+    let reaver = Driver::object(&g, 1);
+    let crawler = Driver::object(&g, 2);
+    let before = Driver::request(&mut g, 1);
+    assert!(
+        before
+            .index(&Candidate::Action {
+                action: Action::Cast { card: reaver }
+            })
+            .is_none()
+    );
+    assert!(
+        before
+            .index(&Candidate::Action {
+                action: Action::Cast { card: crawler }
+            })
+            .is_some()
+    );
+
+    let zul = Driver::object(&g, 0);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: zul,
+            ability: 0,
+        },
+    );
+    Driver::pick_object(&mut g, reaver);
+    settle(&mut g);
+    let _ = Driver::request(&mut g, 1);
+    assert_recoverable((&g).into());
+
+    Driver::cast(&mut g, CardId(1));
+    Driver::pay(&mut g, &[3, 4]);
+    assert_recoverable((&g).into());
+    let choice = until_reason(&mut g, Reason::ResolveObjectChoice);
+    let army = choice.objects_offered()[0];
+    Driver::answer(&mut g, 1, choice.pick_object(army));
+    settle(&mut g);
+    assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Battlefield));
+
+    Driver::cast(&mut g, CardId(2));
+    Driver::pay(&mut g, &[5]);
+    settle(&mut g);
+    assert_eq!(g.zone(Driver::object(&g, 2)), Some(Zone::Battlefield));
+    assert_recoverable((&g).into());
+}
+
+#[test]
+fn player_auras_trigger_once_for_an_attacked_player_and_only_reward_the_attacker() {
+    for (raw, name, creates) in [
+        (BOUNTY, "Curse of Bounty", false),
+        (DISTURBANCE, "Curse of Disturbance", true),
+    ] {
+        let mut g = Game::new(prepare(
+            board(&[raw], TurnStep::PrecombatMain)
+                .seats(4)
+                .permanent_or_hand(name, 0, 0, true)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Forest", 0, 0, false)
+                .permanent_or_hand("Swamp", 0, 0, false)
+                .permanent_or_hand("Forest", 0, 0, false),
+        ));
+        Driver::cast(&mut g, CardId(0));
+        let target = Driver::request(&mut g, 1);
+        let answer = target
+            .pick_one(&Candidate::Player {
+                player: PlayerId(2),
+            })
+            .unwrap();
+        g.respond(target.player, target.id, answer).unwrap();
+        Driver::pay(&mut g, if creates { &[3, 4, 5] } else { &[3, 5] });
+        settle(&mut g);
+        let aura = Driver::object(&g, 0);
+        assert_eq!(
+            g.current(aura).unwrap().attached_to,
+            Some(AttachmentHost::Player {
+                player: PlayerId(2)
+            })
+        );
+        drive(&mut g, &[], |g| {
+            g.state.rules.active == Some(PlayerId(1))
+                && g.state.rules.turn.step == TurnStep::BeginningCombat
+        });
+        let attack = until_reason(&mut g, Reason::Attackers);
+        let bears = [Driver::object(&g, 1), Driver::object(&g, 2)];
+        let answer = attack.attack(bears.into_iter().map(|bear| (bear, PlayerId(2))).collect());
+        g.respond(attack.player, attack.id, answer).unwrap();
+        let _ = Driver::request(&mut g, 1);
+        assert_eq!(g.state.rules.stack.len(), 1);
+        assert_recoverable((&g).into());
+        settle(&mut g);
+        if creates {
+            let counts = [0, 1, 2, 3].map(|seat| {
+                g.state
+                    .rules
+                    .objects
+                    .values()
+                    .filter(|o| {
+                        o.controller == PlayerId(seat)
+                            && g.state.rules.tokens.contains_key(&o.id.card)
+                    })
+                    .count()
+            });
+            assert_eq!(counts, [1, 1, 0, 0]);
+        } else {
+            assert!(
+                bears
+                    .into_iter()
+                    .all(|bear| !g.current(bear).unwrap().tapped)
+            );
+            assert!(g.current(Driver::object(&g, 3)).unwrap().tapped);
+        }
+        g.concede(PlayerId(2)).unwrap();
+        settle(&mut g);
+        assert_eq!(
+            g.zone(Driver::object(&g, 0)),
+            Some(Zone::Graveyard { owner: PlayerId(0) })
+        );
+        assert_recoverable((&g).into());
+    }
+}
+
+#[test]
+fn a_battlefield_permission_is_spent_only_by_a_successful_cast_using_it() {
+    let graveyard = Zone::Graveyard { owner: PlayerId(0) };
+    let mut game = Game::new(prepare(
+        board(&[GISA, GRAVECRAWLER], TurnStep::PrecombatMain)
+            .permanent_or_hand("Gisa and Geralf", 0, 0, false)
+            .card("Gravecrawler", 0, 0, graveyard)
+            .card("Gravecrawler", 0, 0, graveyard)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false),
+    ));
+    let grant = Driver::object(&game, 0);
+    let candidate = |card| Candidate::Action {
+        action: Action::CastGranted {
+            card,
+            face: CardFace::Front,
+            source: Some(grant),
+        },
+    };
+    let first = Driver::object(&game, 1);
+    let second = Driver::object(&game, 2);
+    let decision = Driver::request(&mut game, 1);
+    assert!(decision.index(&candidate(first)).is_some());
+    assert!(decision.index(&candidate(second)).is_some());
+    assert!(
+        decision
+            .index(&Candidate::Action {
+                action: Action::Cast { card: first }
+            })
+            .is_none()
+    );
+    Driver::answer(&mut game, 1, decision.pick_one(&candidate(first)).unwrap());
+    assert_recoverable((&game).into());
+    Driver::pay(&mut game, &[3]);
+    assert_recoverable((&game).into());
+    settle(&mut game);
+
+    let used = Driver::request(&mut game, 1);
+    assert!(used.index(&candidate(second)).is_none());
+    assert!(
+        used.index(&Candidate::Action {
+            action: Action::Cast { card: second }
+        })
+        .is_some()
+    );
+    drive(&mut game, &[], |game| {
+        game.state.rules.active == Some(PlayerId(0))
+            && game.state.rules.turn.number > 1
+            && game.state.rules.turn.step == TurnStep::PrecombatMain
+    });
+    let next = Driver::request(&mut game, 1);
+    assert!(next.index(&candidate(second)).is_some());
+    assert_recoverable((&game).into());
+}
+
+#[test]
+fn an_until_cleanup_graveyard_grant_applies_to_all_current_matching_cards() {
+    let graveyard = Zone::Graveyard { owner: PlayerId(0) };
+    let mut game = Game::new(prepare(
+        board(&[LILIANA, GRAVECRAWLER], TurnStep::PrecombatMain)
+            .permanent_or_hand("Liliana, Untouched by Death", 0, 0, false)
+            .card("Gravecrawler", 0, 0, graveyard)
+            .card("Gravecrawler", 0, 0, graveyard)
+            .card("Grizzly Bears", 0, 0, graveyard)
+            .permanent_or_hand("Swamp", 0, 0, false),
+    ));
+    let walker = Driver::object(&game, 0);
+    let cast = |card| Candidate::Action {
+        action: Action::Cast { card },
+    };
+    let crawler = Driver::object(&game, 1);
+    let second = Driver::object(&game, 2);
+    let bears = Driver::object(&game, 3);
+    let before = Driver::request(&mut game, 1);
+    assert!(before.index(&cast(crawler)).is_none());
+    assert!(before.index(&cast(second)).is_none());
+    Driver::action(
+        &mut game,
+        Action::ActivateAbility {
+            object: walker,
+            ability: 2,
+        },
+    );
+    settle(&mut game);
+    let after = Driver::request(&mut game, 1);
+    assert!(after.index(&cast(crawler)).is_some());
+    assert!(after.index(&cast(second)).is_some());
+    assert!(after.index(&cast(bears)).is_none());
+    assert_recoverable((&game).into());
+    Driver::cast(&mut game, CardId(1));
+    Driver::pay(&mut game, &[4]);
+    assert_recoverable((&game).into());
+    settle(&mut game);
+    assert_eq!(game.zone(Driver::object(&game, 1)), Some(Zone::Battlefield));
+}
+
+#[test]
+fn linked_return_asks_the_auras_owner_to_choose_a_player_before_entry() {
+    let mut game = Game::new(prepare(
+        board(
+            &[BANISHING_LIGHT, BOUNTY, NATURALIZE],
+            TurnStep::PrecombatMain,
+        )
+        .seats(4)
+        .permanent_or_hand("Curse of Bounty", 0, 0, true)
+        .permanent_or_hand("Banishing Light", 1, 1, true)
+        .permanent_or_hand("Naturalize", 1, 1, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Plains", 1, 1, false)
+        .permanent_or_hand("Plains", 1, 1, false)
+        .permanent_or_hand("Plains", 1, 1, false)
+        .permanent_or_hand("Forest", 1, 1, false)
+        .permanent_or_hand("Forest", 1, 1, false),
+    ));
+    let pick_player = |game: &mut Game, target| {
+        let choice = Driver::request(game, 1);
+        let answer = choice
+            .pick_one(&Candidate::Player { player: target })
+            .unwrap();
+        game.respond(choice.player, choice.id, answer).unwrap();
+    };
+    Driver::cast(&mut game, CardId(0));
+    pick_player(&mut game, PlayerId(2));
+    Driver::pay(&mut game, &[3, 4]);
+    settle(&mut game);
+
+    drive(&mut game, &[], |g| {
+        g.state.rules.active == Some(PlayerId(1))
+            && g.state.rules.turn.step == TurnStep::PrecombatMain
+    });
+    Driver::cast(&mut game, CardId(1));
+    Driver::pay(&mut game, &[5, 6, 7]);
+    let aura = Driver::object(&game, 0);
+    let _ = Driver::request(&mut game, 1);
+    Driver::pick_object(&mut game, aura);
+    settle(&mut game);
+    let exiled = Driver::object(&game, 0);
+    assert_eq!(game.zone(exiled), Some(Zone::Exile));
+
+    Driver::cast(&mut game, CardId(2));
+    let source = Driver::object(&game, 1);
+    let target = Driver::request(&mut game, 1);
+    let answer = target.entity_targets(vec![TargetEntity::Object { object: source }]);
+    game.respond(target.player, target.id, answer).unwrap();
+    Driver::pay(&mut game, &[8, 9]);
+    let choice = until_reason(&mut game, Reason::EntryAttachment);
+    assert_eq!(choice.player, PlayerId(0));
+    assert_eq!(game.zone(exiled), Some(Zone::Exile));
+    assert_recoverable((&game).into());
+    pick_player(&mut game, PlayerId(3));
+    settle(&mut game);
+    let returned = Driver::object(&game, 0);
+    assert_eq!(returned.incarnation, aura.incarnation + 2);
+    assert_eq!(
+        game.current(returned).unwrap().attached_to,
+        Some(AttachmentHost::Player {
+            player: PlayerId(3)
+        })
+    );
     assert_recoverable((&game).into());
 }

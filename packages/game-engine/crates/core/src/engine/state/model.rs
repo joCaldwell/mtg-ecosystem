@@ -10,6 +10,30 @@ pub struct ObjectId {
     #[serde(default, skip_serializing_if = "CardFace::is_front")]
     pub face: CardFace,
 }
+/// CR 701.3a: an attachment has exactly one object or player as host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum AttachmentHost {
+    Object(ObjectId),
+    Player { player: PlayerId },
+}
+
+impl AttachmentHost {
+    pub fn object(self) -> Option<ObjectId> {
+        match self {
+            Self::Object(object) => Some(object),
+            Self::Player { .. } => None,
+        }
+    }
+
+    pub fn player(self) -> Option<PlayerId> {
+        match self {
+            Self::Player { player } => Some(player),
+            Self::Object(_) => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Player {
@@ -54,7 +78,7 @@ pub struct Object {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phased_out: Option<PhaseReturn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attached_to: Option<ObjectId>,
+    pub attached_to: Option<AttachmentHost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment_timestamp: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -119,7 +143,7 @@ impl StackInstance {
     /// CR 113.7a: the face whose program this spell or ability runs.
     pub fn program_face(&self) -> CardFace {
         if self.kind.is_spell() {
-            self.source.face
+            self.source.map_or(CardFace::Front, |source| source.face)
         } else {
             self.source_face
         }
@@ -325,7 +349,8 @@ pub struct StackInstance {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub player_targets: Vec<PlayerId>,
     pub id: StackId,
-    pub source: ObjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<ObjectId>,
     pub controller: PlayerId,
     pub targets: Vec<ObjectId>,
     pub announced_targets: Vec<Vec<publish::StoredObjectHandle>>,
@@ -334,6 +359,19 @@ pub struct StackInstance {
     pub mana_uncounterable: bool,
     pub total_cost: ManaCost,
     pub cast_from: Zone,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::engine) graveyard_grant: Option<casting::GraveyardGrant>,
+}
+
+impl StackInstance {
+    pub(in crate::engine) fn uses_printed_graveyard_route(&self) -> bool {
+        matches!(self.cast_from, Zone::Graveyard { .. }) && self.graveyard_grant.is_none()
+    }
+
+    pub(crate) fn source_id(&self) -> Result<ObjectId, String> {
+        self.source
+            .ok_or_else(|| "this invocation has no object source".into())
+    }
 }
 
 #[cfg(test)]
@@ -458,7 +496,7 @@ mod tests {
     fn captured_rows_restore_the_complete_object() {
         let mut o = permanent(4, 1);
         o.loyalty_used_turn = Some(3);
-        o.attached_to = Some(id(7, 2));
+        o.attached_to = Some(AttachmentHost::Object(id(7, 2)));
         o.attachment_timestamp = Some(9);
         o.phased_out = Some(PhaseReturn::Indirect {
             attached_to: id(7, 2),

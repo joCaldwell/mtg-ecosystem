@@ -231,7 +231,7 @@ pub enum Facet {
         controller: PlayerId,
         tapped: bool,
         token: bool,
-        attached_to: Option<ObjectId>,
+        attached_to: Option<AttachmentHost>,
         face: CardFace,
     },
     Counters(CounterChange),
@@ -615,6 +615,7 @@ impl Origin {
             C::Setup | C::Departure { .. } | C::ControlReconciliation | C::Fixture => {
                 (Root::Rule, None)
             }
+            C::LinkedReturn => (Root::Effect, None),
         };
         let step = match cause {
             C::Instruction {
@@ -1344,6 +1345,7 @@ impl RulesTxn {
         }
         // 4. Trigger matching and delayed watchers read the facets.
         self.collect_triggers(before, occurrences, &actuals)?;
+        self.collect_linked_returns();
         // 5. Bounded procedures and the resolving counter step bind the
         // members from this publication.
         if let Some(journal) = self.actual_journal.as_deref_mut() {

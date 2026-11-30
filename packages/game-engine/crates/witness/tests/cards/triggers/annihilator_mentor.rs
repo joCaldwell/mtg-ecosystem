@@ -33,7 +33,7 @@ fn triggers_of(g: &Game, source: ObjectId) -> usize {
         .rules
         .stack
         .iter()
-        .filter(|s| s.source == source && matches!(s.kind, StackKind::Triggered { .. }))
+        .filter(|s| s.source == Some(source) && matches!(s.kind, StackKind::Triggered { .. }))
         .count()
 }
 

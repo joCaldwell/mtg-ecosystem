@@ -10,7 +10,7 @@ use super::*;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, CharacteristicSet, ChoiceSubjects, Cmp,
     CombatProhibitionScope, CombatRequirement, Cond, CreatureType, HandSizeChange, Layer, Node,
-    PlayAction, PlayerExpr, Pred, Ref, Scope, SetExpr, SpellCostChange, StaticRule,
+    PlayAction, PlayZone, PlayerExpr, Pred, Ref, Scope, SetExpr, SpellCostChange, StaticRule,
     SubjectChoiceAction, Until, Verb, ZoneExpr,
 };
 
@@ -109,17 +109,6 @@ impl ResolvedEffect {
         }
     }
 
-    /// CR 611.2a-b, 400.7: this effect lets `player` play the exact exiled
-    /// incarnation `object` as `action` permits.
-    pub(super) fn play_permission(&self, player: PlayerId, object: ObjectId) -> Option<PlayAction> {
-        match &self.kind {
-            ResolvedEffectKind::PlayPermission {
-                objects, action, ..
-            } if self.origin.controller == player && objects.contains(&object) => Some(*action),
-            _ => None,
-        }
-    }
-
     pub(super) fn additional_land_plays(&self, player: PlayerId, turn: u64) -> Option<&Quantity> {
         match &self.kind {
             ResolvedEffectKind::AdditionalLandPlays { count }
@@ -194,10 +183,14 @@ pub enum ResolvedEffectKind {
     AdditionalLandPlays {
         count: Quantity,
     },
-    /// CR 611.2a-b, 400.7: the controller may play or cast these exact
-    /// exiled incarnations until `until`.
+    /// CR 611.2c, 400.7: a named card is incarnation-bound. A
+    /// characteristic-defined permission reads the current matching cards.
     PlayPermission {
+        #[serde(default, skip_serializing_if = "PlayZone::is_exile")]
+        zone: PlayZone,
         objects: Vec<ObjectId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter: Option<Pred>,
         action: PlayAction,
         until: Until,
     },
@@ -479,7 +472,8 @@ impl RulesTxn {
         match scope {
             Scope::Source => Ok(source.id == target && self.current(target).is_ok()),
             Scope::Matching { filter } => self.declaration_matches(filter, source, target),
-            Scope::Attachment { filter, .. } => Ok(source.attached_to == Some(target)
+            Scope::Attachment { filter, .. } => Ok(source.attached_to
+                == Some(AttachmentHost::Object(target))
                 && self.declaration_matches(filter, source, target)?),
         }
     }
@@ -523,7 +517,7 @@ impl RulesTxn {
                 self.static_predicate(filter, source, target, characteristics, controller)
             }
             Scope::Attachment { filter, .. } => {
-                source.attached_to == Some(target.id)
+                source.attached_to == Some(AttachmentHost::Object(target.id))
                     && self.static_predicate(filter, source, target, characteristics, controller)
             }
         }
@@ -1040,18 +1034,21 @@ impl RulesTxn {
         self.state.rules.stack.iter().any(|entry| {
             entry.kind.is_spell()
                 && self.stack_entry_complete(entry)
-                && self.current(entry.source).is_ok_and(|source| {
-                    self.static_abilities_in(source, FunctioningZone::Stack)
-                        .any(|effect| {
-                            matches!(
-                                effect,
-                                StaticEffect::Rule {
-                                    rule: StaticRule::RestrictStackActions,
-                                    condition: None,
-                                }
-                            )
-                        })
-                })
+                && entry
+                    .source
+                    .and_then(|source| self.current(source).ok())
+                    .is_some_and(|source| {
+                        self.static_abilities_in(source, FunctioningZone::Stack)
+                            .any(|effect| {
+                                matches!(
+                                    effect,
+                                    StaticEffect::Rule {
+                                        rule: StaticRule::RestrictStackActions,
+                                        condition: None,
+                                    }
+                                )
+                            })
+                    })
         })
     }
 
@@ -1113,6 +1110,80 @@ impl RulesTxn {
             }
         }
         Ok(changes)
+    }
+
+    pub(super) fn limited_graveyard_grants(
+        &self,
+        player: PlayerId,
+        object: &Object,
+        face: CardFace,
+    ) -> Result<Vec<ObjectId>, String> {
+        if self.state.rules.active != Some(player)
+            || object.zone != (Zone::Graveyard { owner: player })
+        {
+            return Ok(vec![]);
+        }
+        let card = Object {
+            id: ObjectId { face, ..object.id },
+            ..object.clone()
+        };
+        let printed = &self.copiable_definition(card.id)?.characteristics;
+        let used = &self.state.rules.cast_history[player.0 as usize].limited_graveyard_grants;
+        let mut grants = Vec::new();
+        for (source, rule) in self.live_static_rules(self.battlefield_statics(None)?)? {
+            if source.controller == player
+                && !used.contains(&source.id)
+                && let StaticRule::CastFromOwnGraveyardOnceEachTurn { filter } = rule
+                && self.static_predicate(filter, source, &card, printed, player)
+            {
+                grants.push(source.id);
+            }
+        }
+        Ok(grants)
+    }
+
+    pub(super) fn valid_limited_graveyard_grant(&self, source: ObjectId) -> bool {
+        self.state.rules.cards.contains_key(&source.card)
+            && self
+                .definition(source.card)
+                .ok()
+                .and_then(|def| def.face(source.face))
+                .is_some_and(|def| {
+                    def.static_abilities.iter().any(|ability| {
+                        matches!(
+                            ability.effect,
+                            StaticEffect::Rule {
+                                rule: StaticRule::CastFromOwnGraveyardOnceEachTurn { .. },
+                                ..
+                            }
+                        )
+                    })
+                })
+    }
+
+    pub(super) fn has_self_graveyard_grant(
+        &self,
+        player: PlayerId,
+        object: &Object,
+    ) -> Result<bool, String> {
+        if object.zone != (Zone::Graveyard { owner: player }) || object.controller != player {
+            return Ok(false);
+        }
+        for effect in self.static_abilities_in(object, FunctioningZone::Graveyard) {
+            if let StaticEffect::Rule {
+                rule: StaticRule::CastSourceFromOwnGraveyard,
+                condition,
+            } = effect
+            {
+                if let Some(condition) = condition {
+                    if !self.static_condition(object, condition)? {
+                        continue;
+                    }
+                }
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn has_flash_permission(
@@ -1598,7 +1669,7 @@ impl RulesTxn {
                 activated_ability: self.entry(frame.stack_id)?.kind.activated_index(),
                 source_face: self.entry(frame.stack_id)?.program_face(),
                 stack_id: frame.stack_id,
-                source: self.entry(frame.stack_id)?.source,
+                source: self.entry(frame.stack_id)?.source_id()?,
                 controller: self.entry(frame.stack_id)?.controller,
                 source_handles: handles,
                 cursor: frame.cursor,
@@ -2003,7 +2074,7 @@ impl RulesTxn {
                 };
                 let entry = self.entry(frame.stack_id)?;
                 if entry.kind.activated_index() != effect.origin.activated_ability
-                    || entry.source != effect.origin.source
+                    || entry.source_id()? != effect.origin.source
                     || entry.program_face() != effect.origin.source_face
                     || frame.stack_id != effect.origin.stack_id
                     || entry.controller != effect.origin.controller
@@ -2072,9 +2143,11 @@ impl RulesTxn {
                             && self.continuous_kind(frame, verb)?.as_ref() == Some(kind)
                     }
                     (
-                        kernel!(GrantPlay { action, until, .. } @ source_block),
+                        kernel!(GrantPlay { what, action, until } @ source_block),
                         ResolvedEffectKind::PlayPermission {
+                            zone,
                             objects,
+                            filter,
                             action: granted,
                             until: lasts,
                         },
@@ -2083,7 +2156,14 @@ impl RulesTxn {
                             && *source_block == effect.origin.source_block
                             && action == granted
                             && until == lasts
-                            && self.exiled_own_cards(effect.origin.controller, objects)
+                            && self.valid_play_scope(
+                                what,
+                                effect.origin.controller,
+                                *zone,
+                                objects,
+                                filter.as_ref(),
+                                true,
+                            )
                     }
                     (
                         kernel!(AdditionalLandPlays { amount, .. } @ source_block),
@@ -2417,17 +2497,19 @@ impl RulesTxn {
                     (
                         Instruction::Kernel { node, source_block },
                         ResolvedEffectKind::PlayPermission {
+                            zone,
                             objects,
+                            filter,
                             action: granted,
                             until: lasts,
                         },
                     ) => {
                         *source_block == e.origin.source_block
                             && local_node(node, &|node| {
-                                matches!(node, Node::Do(Verb::GrantPlay { action, until, .. })
-                                    if action == granted && until == lasts)
+                                matches!(node, Node::Do(Verb::GrantPlay { what, action, until })
+                                    if action == granted && until == lasts
+                                        && self.valid_play_scope(what, e.origin.controller, *zone, objects, filter.as_ref(), false))
                             })
-                            && !objects.is_empty()
                             && objects.len() <= self.event_group_limit()
                             && objects.windows(2).all(|pair| pair[0] < pair[1])
                     }
@@ -3135,13 +3217,17 @@ impl RulesTxn {
                 }
             }
             ResolvedEffectKind::PlayPermission {
+                zone,
                 objects,
+                filter,
                 action,
                 until,
             } => VisibleEffect::PlayPermission {
                 handle,
                 origin,
                 targets: set_views(objects)?,
+                zone: *zone,
+                filter: filter.clone(),
                 action: *action,
                 expires_in_cleanup_of_turn: (*until == Until::EndOfTurn)
                     .then_some(e.expires_in_cleanup_of_turn),

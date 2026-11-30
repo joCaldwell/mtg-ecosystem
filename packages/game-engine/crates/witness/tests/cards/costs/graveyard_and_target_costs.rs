@@ -269,7 +269,10 @@ fn equip_qualifiers_filter_current_hosts_but_plain_equip_can_move_the_attachment
         Driver::pick_object(&mut g, qualified);
         Driver::pay(&mut g, &(4..4 + qualified_mana as u32).collect::<Vec<_>>());
         settle(&mut g);
-        assert_eq!(g.current(equipment).unwrap().attached_to, Some(qualified));
+        assert_eq!(
+            g.current(equipment).unwrap().attached_to,
+            Some(AttachmentHost::Object(qualified))
+        );
         Driver::action(&mut g, activate(equipment, 1));
         Driver::pick_object(&mut g, ordinary);
         Driver::pay(
@@ -278,7 +281,10 @@ fn equip_qualifiers_filter_current_hosts_but_plain_equip_can_move_the_attachment
                 .collect::<Vec<_>>(),
         );
         settle(&mut g);
-        assert_eq!(g.current(equipment).unwrap().attached_to, Some(ordinary));
+        assert_eq!(
+            g.current(equipment).unwrap().attached_to,
+            Some(AttachmentHost::Object(ordinary))
+        );
     }
 }
 
@@ -316,7 +322,7 @@ fn enchant_unions_apply_to_both_targeting_and_ongoing_attachment() {
         );
         assert_eq!(
             g.current(Driver::object(&g, 0)).unwrap().attached_to,
-            Some(creature)
+            Some(AttachmentHost::Object(creature))
         );
     }
 }

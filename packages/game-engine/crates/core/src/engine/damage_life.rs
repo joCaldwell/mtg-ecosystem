@@ -16,7 +16,7 @@ fn update_entry(entry: &mut StackInstance, fact: &ObjectBefore) {
     {
         binding.refresh(witness, fact);
     }
-    if entry.source == fact.object && entry.source_facts.is_some() {
+    if entry.source == Some(fact.object) && entry.source_facts.is_some() {
         entry.source_facts = Some(fact.clone());
     }
 }
@@ -26,7 +26,7 @@ fn reads_last_known(entry: &StackInstance, fact: &ObjectBefore) -> bool {
         .target_triggers
         .iter()
         .any(|target| target.source() == fact.object)
-        || (entry.source == fact.object && entry.source_facts.is_some())
+        || (entry.source == Some(fact.object) && entry.source_facts.is_some())
         || matches!(&entry.kind, StackKind::Triggered { witness, binding, .. }
             if binding.reads_departure(witness, fact))
 }
@@ -124,8 +124,8 @@ impl RulesTxn {
         }
         for trigger in &mut rules.pending_triggers {
             trigger.binding.refresh(&trigger.witness, fact);
-            if trigger.source == object {
-                trigger.source_facts = fact.clone();
+            if trigger.source == Some(object) {
+                trigger.source_facts = Some(fact.clone());
             }
         }
         // The stack is shared with the staged copy's origin: write it only
@@ -163,7 +163,7 @@ impl RulesTxn {
     }
 
     pub(crate) fn source_facts(&self, entry: &StackInstance) -> Result<ObjectBefore, String> {
-        self.current_source_facts(entry.source).or_else(|_| {
+        self.current_source_facts(entry.source_id()?).or_else(|_| {
             entry
                 .source_facts
                 .clone()
@@ -333,7 +333,7 @@ impl RulesTxn {
                         BatchCause::AbilityActivation {
                             stack_id: entry.id,
                             player: entry.controller,
-                            source: entry.source,
+                            source: entry.source_id()?,
                             decision_id,
                             ability,
                         },
@@ -343,10 +343,10 @@ impl RulesTxn {
                         .stack
                         .last_mut()
                         .ok_or("missing activated invocation")?
-                        .paid = Some(entry.total_cost);
+                        .paid = Some(entry.total_cost.clone());
                     self.record_ability_activated(
                         entry.id,
-                        entry.source,
+                        entry.source_id()?,
                         entry.controller,
                         ability,
                     )?;
@@ -405,7 +405,7 @@ impl RulesTxn {
         // CR 602.2b/601.2c,h: announce targets before paying the tap cost;
         // there is no mana window when this cost contains no mana.
         // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-        let source_payable = if let Ok(source) = self.current(entry.source) {
+        let source_payable = if let Ok(source) = self.current(entry.source_id()?) {
             source.present_on_battlefield()
                 && source.controller == entry.controller
                 && !source.tapped
@@ -421,12 +421,12 @@ impl RulesTxn {
         }
         self.commit(
             ProposedEvent::Tap {
-                object: entry.source,
+                object: entry.source_id()?,
             },
             BatchCause::AbilityActivation {
                 stack_id: entry.id,
                 player: entry.controller,
-                source: entry.source,
+                source: entry.source_id()?,
                 decision_id,
                 ability,
             },
@@ -435,15 +435,15 @@ impl RulesTxn {
             .stack
             .last_mut()
             .ok_or("missing activated invocation")?
-            .paid = Some(entry.total_cost);
-        self.record_ability_activated(entry.id, entry.source, entry.controller, ability)?;
+            .paid = Some(entry.total_cost.clone());
+        self.record_ability_activated(entry.id, entry.source_id()?, entry.controller, ability)?;
         self.rules_mut().priority = entry.controller;
         self.rules_mut().frame = Frame::Priority;
         Ok(self.stabilize()?)
     }
     pub(super) fn validate_damage_bindings(&self, entry: &StackInstance) -> Result<(), String> {
         if let Some(fact) = &entry.source_facts {
-            if fact.object != entry.source {
+            if fact.object != entry.source_id()? {
                 return Err("stack source fact identity mismatch".into());
             }
             self.validate_fact_identity(fact)?;
@@ -462,7 +462,7 @@ impl RulesTxn {
                 TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
             )
         });
-        {
+        if entry.source.is_some() {
             let fact = entry
                 .source_facts
                 .as_ref()
@@ -471,9 +471,9 @@ impl RulesTxn {
                 .state
                 .rules
                 .cards
-                .get(&entry.source.card)
+                .get(&entry.source_id()?.card)
                 .ok_or("snapshot unknown source")?;
-            if fact.object != entry.source
+            if fact.object != entry.source_id()?
                 || fact.owner != card.owner
                 || fact.controller.0 >= 4
                 || fact.default_controller.0 >= 4

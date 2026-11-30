@@ -129,7 +129,7 @@ fn resolution_created_end_step_token_survives_the_activated_sources_sacrifice() 
     );
     recover_pending_step_watcher(&g);
     drive(&mut g, &[], triggered);
-    assert_eq!(g.state.rules.stack[0].source, source);
+    assert_eq!(g.state.rules.stack[0].source, Some(source));
     assert_eq!(g.state.rules.turn.step, TurnStep::End);
     settle(&mut g);
     assert_eq!(g.state.rules.tokens.len(), 1);

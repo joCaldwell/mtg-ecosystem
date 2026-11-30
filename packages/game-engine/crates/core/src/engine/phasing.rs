@@ -64,7 +64,7 @@ impl PhasingSchedule {
             if selected {
                 direct.insert(o.id);
             }
-            if let Some(parent) = o.attached_to {
+            if let Some(parent) = o.attached_to.and_then(AttachmentHost::object) {
                 attachments.entry(parent).or_default().push(o.id);
             }
         }
@@ -82,7 +82,7 @@ impl PhasingSchedule {
         let mut changes = BTreeMap::new();
         for &id in &selected {
             let o = game.current(id)?;
-            let status = match o.attached_to {
+            let status = match o.attached_to.and_then(AttachmentHost::object) {
                 Some(parent) if selected.contains(&parent) => PhaseReturn::Indirect {
                     attached_to: parent,
                 },
@@ -198,7 +198,7 @@ impl RulesTxn {
                     return Err("invalid phasing return seat".into());
                 }
                 PhaseReturn::Indirect { attached_to } => {
-                    if object.attached_to != Some(attached_to) {
+                    if object.attached_to != Some(AttachmentHost::Object(attached_to)) {
                         return Err("invalid indirect phasing attachment".into());
                     }
                     let mut seen = BTreeSet::from([object.id]);
@@ -268,9 +268,10 @@ impl RulesTxn {
         for id in &ids {
             let object = self.current(*id)?;
             let lost_host = matches!(object.phased_out, Some(PhaseReturn::Direct { .. }))
-                && object
-                    .attached_to
-                    .is_some_and(|host| self.zone(host) != Some(Zone::Battlefield));
+                && object.attached_to.is_some_and(|host| match host {
+                    AttachmentHost::Object(host) => self.zone(host) != Some(Zone::Battlefield),
+                    AttachmentHost::Player { player } => !self.is_live(player),
+                });
             let returning = self.rules_mut().objects.get_mut(&id.card).unwrap();
             returning.phased_out = None;
             if lost_host {

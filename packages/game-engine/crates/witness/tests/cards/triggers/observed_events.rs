@@ -502,7 +502,7 @@ fn observed_events_countering_the_trigger_does_not_target_its_permanent() {
         g.trace()
             .diagnostics()
             .filter(|event| matches!(event,
-                Event::TriggerCollected { source, .. } if *source == thorn
+                Event::TriggerCollected { source, .. } if *source == Some(thorn)
             ))
             .count(),
         1

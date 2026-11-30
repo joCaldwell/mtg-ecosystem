@@ -103,6 +103,7 @@ pub struct TriggerHandle(pub String);
 pub enum VisibleTriggerAbility {
     Intrinsic { index: u32 },
     Followup {},
+    Rule { label: String },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -110,8 +111,10 @@ pub enum VisibleTriggerAbility {
 #[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>"))]
 pub struct VisibleTriggered<H = StackHandle, O = ObjectHandle> {
     pub handle: H,
-    pub source: VisibleTarget<O>,
-    pub oracle_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<VisibleTarget<O>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oracle_id: Option<String>,
     pub ability: VisibleTriggerAbility,
 }
 impl<H, O> VisibleTriggered<H, O> {
@@ -121,7 +124,7 @@ impl<H, O> VisibleTriggered<H, O> {
     ) -> VisibleTriggered<T, P> {
         VisibleTriggered {
             handle: convert(self.handle),
-            source: self.source.convert(),
+            source: self.source.map(VisibleTarget::convert),
             oracle_id: self.oracle_id,
             ability: self.ability,
         }
@@ -134,8 +137,10 @@ pub struct VisiblePendingTrigger {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     pub handle: TriggerHandle,
-    pub source: VisibleTarget,
-    pub oracle_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<VisibleTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oracle_id: Option<String>,
     pub ability: VisibleTriggerAbility,
 }
 fn is_zero(value: &u64) -> bool {
@@ -149,6 +154,8 @@ pub struct DecisionToken(pub String);
 #[schemars(rename = "VisiblePlayer")]
 #[serde(bound(deserialize = "O: Deserialize<'de>"))]
 pub struct VisiblePlayer<O = ObjectHandle> {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub monarch: bool,
     /// Public viewer handles, grouped by physical owner (CR406.1–3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exile: Vec<O>,
@@ -182,6 +189,7 @@ impl<O> VisiblePlayer<O> {
     }
     pub fn convert<T: for<'a> From<&'a O>>(self) -> VisiblePlayer<T> {
         VisiblePlayer {
+            monarch: self.monarch,
             exile: self.exile.iter().map(T::from).collect(),
             library_shuffles: self.library_shuffles,
             poison_counters: self.poison_counters,
@@ -234,6 +242,8 @@ pub struct VisibleObject<H = ObjectHandle> {
     pub mana_ability_used: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attached_to: Option<H>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attached_player: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<H>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -279,6 +289,7 @@ impl<H> VisibleObject<H> {
             entered_this_turn: self.entered_this_turn,
             mana_ability_used: self.mana_ability_used,
             attached_to: self.attached_to.map(&mut convert),
+            attached_player: self.attached_player,
             attachments: self.attachments.into_iter().map(&mut convert).collect(),
             keywords: self.keywords,
             granted_mana: self.granted_mana,

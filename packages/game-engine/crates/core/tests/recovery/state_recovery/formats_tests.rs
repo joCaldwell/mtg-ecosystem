@@ -1841,6 +1841,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             trigger_event_binding_shape(),
         ])
         .chain(new_trigger_evidence_shapes())
+        .chain(linked_return_shapes())
         .chain([{
             let mut sample: Value =
                 serde_json::from_str(&mid_resolution().snapshot().unwrap()).unwrap();
@@ -1869,6 +1870,9 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             }
             history["life_gained"] = serde_json::to_value(Quantity::from(2)).unwrap();
             history["life_lost"] = serde_json::to_value(Quantity::from(3)).unwrap();
+            history["limited_graveyard_grants"] =
+                serde_json::json!([Driver::object(&mid_resolution(), 0)]);
+            sample["state"]["monarch"] = serde_json::json!(PlayerId(0));
             sample["state"]["frames"][0]["frame"]["condition_check"] =
                 serde_json::to_value(InterveningCheck::TurnHistory {
                     controller: PlayerId(0),
@@ -2069,7 +2073,7 @@ fn trigger_event_binding_shape() -> String {
 
 /// Sample the two witness payloads through the native snapshot serializers.
 /// Card witnesses exercise the same shapes with actual declarations and moves.
-fn new_trigger_evidence_shapes() -> [String; 2] {
+fn new_trigger_evidence_shapes() -> [String; 3] {
     let mut sample: Value = serde_json::from_str(&trigger_event_binding_shape()).unwrap();
     let change: MoveOutcome =
         serde_json::from_value(sample["state"]["pending_triggers"][0]["witness"]["change"].clone())
@@ -2099,10 +2103,48 @@ fn new_trigger_evidence_shapes() -> [String; 2] {
             redirect: None,
         },
     };
-    [declaration, movement].map(|witness| {
+    let attacked = TriggerEventWitness::PlayerAttacked {
+        attacker: PlayerId(0),
+        defender: PlayerId(1),
+    };
+    [declaration, movement, attacked].map(|witness| {
         sample["state"]["pending_triggers"][0]["witness"] = serde_json::to_value(witness).unwrap();
         serde_json::to_string(&sample).unwrap()
     })
+}
+
+/// Pin the queued incarnation pair and its suspended battlefield-entry choices.
+fn linked_return_shapes() -> [String; 2] {
+    let game = mid_resolution();
+    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let source = Driver::object(&game, 0);
+    let exiled = Driver::object(&game, 1);
+    let link = serde_json::json!({
+        "source": source,
+        "exiled": exiled,
+        "movement": OccurrenceId { batch: 1, path: vec![] },
+        "waits_for_trigger": true,
+    });
+    sample["state"]["linked_exile"] = serde_json::json!([link]);
+    let retained = serde_json::to_string(&sample).unwrap();
+    sample["state"]
+        .as_object_mut()
+        .unwrap()
+        .remove("linked_exile");
+    sample["state"]["linked_returns"] = serde_json::json!([[link]]);
+    let frame: Frame = serde_json::from_value(serde_json::json!({
+        "frame": "linked_return",
+        "group": {
+            "resume": 0,
+            "links": [link],
+            "hosts": [[exiled, AttachmentHost::Player { player: PlayerId(1) }]],
+            "paid": [],
+            "revealed": [],
+        },
+    }))
+    .unwrap();
+    sample["state"]["frame"] = serde_json::to_value(frame).unwrap();
+    [retained, serde_json::to_string(&sample).unwrap()]
 }
 
 // Cover the captured evaluator step even for a catalog without a

@@ -86,6 +86,14 @@ impl RulesTxn {
             && definition.capabilities.contains(&Capability::LandPlayV1)
             && self.state.rules.cards[&card].owner == player
             && (object.zone == (Zone::Hand { owner: player })
+                || self
+                    .resolved_play_grant(
+                        player,
+                        object,
+                        mtg_contracts::kir::PlayZone::OwnGraveyard,
+                        true,
+                    )
+                    .is_some()
                 || self.exile_permission(player, object, face, true)))
     }
     pub(super) fn play_land(

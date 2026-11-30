@@ -137,7 +137,7 @@ pub(super) enum StepProgress {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         controller: Option<PlayerId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        hosts: Vec<(ObjectId, ObjectId)>,
+        hosts: Vec<(ObjectId, AttachmentHost)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         paid: Vec<(ObjectId, bool)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -395,7 +395,7 @@ impl RulesTxn {
         let frame = self.kernel_root()?;
         let entry = self.entry(frame.stack_id)?;
         Ok(Resolved::Present(match object {
-            Ref::Source => entry.source,
+            Ref::Source => entry.source_id()?,
             Ref::CostResult {
                 role: StepRole::Objects,
             } => {
@@ -481,13 +481,27 @@ impl RulesTxn {
         until: Until,
         block: u32,
     ) -> Result<(), String> {
-        let mut objects = match self.evaluated_objects(&task, what)? {
-            Resolved::Present(objects) => objects,
-            Resolved::Absent(_) => vec![],
+        use mtg_contracts::kir::PlayZone;
+        let zone = match what {
+            SetExpr::LiveResult {
+                zone: ResultZone::Exile,
+                ..
+            } => PlayZone::Exile,
+            _ => PlayZone::OwnGraveyard,
+        };
+        let (mut objects, filter) = match what {
+            SetExpr::Matching { filter, .. } => (vec![], Some(filter.clone())),
+            _ => (
+                match self.evaluated_objects(&task, what)? {
+                    Resolved::Present(objects) => objects,
+                    Resolved::Absent(_) => vec![],
+                },
+                None,
+            ),
         };
         objects.sort();
         objects.dedup();
-        if objects.is_empty() {
+        if objects.is_empty() && filter.is_none() {
             return self.complete_evaluated(
                 &task,
                 None,
@@ -498,7 +512,9 @@ impl RulesTxn {
         let actual = self.create_resolved_effect(
             &frame,
             ResolvedEffectKind::PlayPermission {
+                zone,
                 objects,
+                filter,
                 action,
                 until,
             },

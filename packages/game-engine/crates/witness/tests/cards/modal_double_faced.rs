@@ -350,7 +350,10 @@ fn modal_double_faced_cast_choice_uses_the_selected_spell_and_cost() {
     };
     assert_eq!(cost.generic, 0.into());
     assert_eq!(cost.colored, [Color::U, Color::U]);
-    assert_eq!(game.state.rules.stack[0].source.face, CardFace::Back);
+    assert_eq!(
+        game.state.rules.stack[0].source.unwrap().face,
+        CardFace::Back
+    );
     assert_eq!(view(&game, 1).view.stack[0].mana_value, Some(2.into()));
     assert_recoverable((&game).into());
 

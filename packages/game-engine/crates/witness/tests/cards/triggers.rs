@@ -220,7 +220,7 @@ fn howling_mines_trigger_in_apnap_order_for_the_active_player() {
             .rules
             .stack
             .iter()
-            .map(|s| s.source)
+            .map(|s| s.source.unwrap())
             .collect::<Vec<_>>(),
         mines
     );
@@ -399,13 +399,22 @@ fn enchantments_put_into_a_graveyard_trigger_their_observers() {
     Driver::pay(&mut g, &[4, 5, 6, 7]);
     settle(&mut g);
     let aura = g.object_id(CardId(2)).unwrap();
-    assert_eq!(g.current(aura).unwrap().attached_to, Some(bears));
+    assert_eq!(
+        g.current(aura).unwrap().attached_to,
+        Some(AttachmentHost::Object(bears))
+    );
     let before = hand(&g, 0);
     Driver::cast(&mut g, CardId(3));
     Driver::pick_object(&mut g, bears);
     Driver::pay(&mut g, &[8, 9, 10]);
     drive(&mut g, &[], |g| g.state.rules.stack.len() == 2);
-    let sources: Vec<_> = g.state.rules.stack.iter().map(|s| s.source.card).collect();
+    let sources: Vec<_> = g
+        .state
+        .rules
+        .stack
+        .iter()
+        .map(|s| s.source.unwrap().card)
+        .collect();
     assert!(sources.contains(&CardId(0)) && sources.contains(&CardId(2)));
     checked(&g);
     settle(&mut g);
@@ -637,7 +646,7 @@ fn noncreature_damage_sources_validate_for_an_admitted_observer() {
             .rules
             .stack
             .iter()
-            .any(|s| s.source.card == CardId(1))
+            .any(|s| s.source.unwrap().card == CardId(1))
     });
     checked(&g);
     let observed = g
@@ -645,7 +654,7 @@ fn noncreature_damage_sources_validate_for_an_admitted_observer() {
         .rules
         .stack
         .iter()
-        .filter(|s| s.source.card == CardId(1))
+        .filter(|s| s.source.unwrap().card == CardId(1))
         .count();
     assert!(observed > 0);
     settle(&mut g);
@@ -776,7 +785,7 @@ fn a_departed_sources_damage_triggers_an_identity_observer() {
             .rules
             .stack
             .iter()
-            .any(|s| s.source.card == CardId(1))
+            .any(|s| s.source.unwrap().card == CardId(1))
             || (g.state.rules.stack.is_empty()
                 && g.state.rules.pending_triggers.is_empty()
                 && matches!(g.state.rules.frame, Frame::Priority))
@@ -786,7 +795,7 @@ fn a_departed_sources_damage_triggers_an_identity_observer() {
             .rules
             .stack
             .iter()
-            .any(|s| s.source.card == CardId(1)),
+            .any(|s| s.source.unwrap().card == CardId(1)),
         "the observer did not trigger"
     );
     checked(&g);
@@ -801,7 +810,7 @@ fn a_departed_sources_damage_triggers_an_identity_observer() {
         .rules
         .stack
         .iter_mut()
-        .find(|s| s.source.card == CardId(1))
+        .find(|s| s.source.unwrap().card == CardId(1))
         .unwrap()
         .kind
     else {

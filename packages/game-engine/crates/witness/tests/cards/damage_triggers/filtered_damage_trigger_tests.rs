@@ -199,9 +199,9 @@ fn filtered_damage_exact_sources_separate_observer_damager_and_owner() {
     pending(&mut g);
     assert_eq!(g.state.rules.pending_triggers.len(), 1);
     let trigger = &g.state.rules.pending_triggers[0];
-    assert_eq!(trigger.source, Driver::object(&g, 0));
+    assert_eq!(trigger.source, Some(Driver::object(&g, 0)));
     assert_eq!(trigger.controller, PlayerId(0));
-    assert_eq!(trigger.source_facts.owner, PlayerId(2));
+    assert_eq!(trigger.source_facts.as_ref().unwrap().owner, PlayerId(2));
     assert!(
         matches!(witness(trigger),TriggerEventWitness::DamageDealt {damage,..} if damage.source.object==Driver::object(&g,1) && damage.source.owner==PlayerId(3) && damage.source.controller==PlayerId(0))
     );

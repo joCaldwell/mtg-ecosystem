@@ -7,7 +7,7 @@ impl RulesTxn {
         source_block: u32,
     ) -> Result<(), String> {
         let entry = self.entry(frame.stack_id)?;
-        let source = entry.source;
+        let source = entry.source_id()?;
         let target = *entry.targets.first().ok_or("missing equip target")?;
         let actual = if frame.legal_targets.first() == Some(&true) {
             self.attach_during_resolution(&frame, source, target, source_block)?
@@ -25,7 +25,7 @@ impl RulesTxn {
         source_block: u32,
     ) -> Result<Option<EventFacts>, String> {
         if self.resolution_attachment_legal(source, target)?
-            && self.current(source)?.attached_to != Some(target)
+            && self.current(source)?.attached_to != Some(AttachmentHost::Object(target))
         {
             self.commit(
                 ProposedEvent::Attach {

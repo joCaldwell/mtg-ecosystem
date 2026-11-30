@@ -192,6 +192,11 @@ impl RulesTxn {
                     Action::CastBackFace { card } => Action::CastBackFace {
                         card: handle(card)?,
                     },
+                    Action::CastGranted { card, face, source } => Action::CastGranted {
+                        card: handle(card)?,
+                        face,
+                        source: source.map(handle).transpose()?,
+                    },
                     Action::CastFaceDown { card } => Action::CastFaceDown {
                         card: handle(card)?,
                     },

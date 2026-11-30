@@ -25,7 +25,7 @@ impl RulesTxn {
                         .tokens
                         .get(&object.card)
                         .is_none_or(|identity| {
-                            identity.source != entry.source
+                            Some(identity.source) != entry.source
                                 || !matches!(&identity.spec, tokens::TokenTemplate::Created(spec)
                                 if creation.token.as_deref() == Some(spec))
                         })
@@ -35,7 +35,7 @@ impl RulesTxn {
         }
         let mut subjects = Vec::new();
         for &object in &creation.objects {
-            if self.resolution_attachment_legal(entry.source, object)? {
+            if self.resolution_attachment_legal(entry.source_id()?, object)? {
                 subjects.push(object);
             }
         }
@@ -126,7 +126,7 @@ impl RulesTxn {
                 }
             };
             let actual = if let Some(target) = selected {
-                let source = self.entry(frame.stack_id)?.source;
+                let source = self.entry(frame.stack_id)?.source_id()?;
                 self.attach_during_resolution(&frame, source, target, source_block)?
             } else {
                 None
@@ -154,7 +154,7 @@ impl RulesTxn {
                 let actual = self.commit(
                     ProposedEvent::CreateTokens {
                         controller: request.player,
-                        source: self.entry(frame.stack_id)?.source,
+                        source: self.entry(frame.stack_id)?.source_id()?,
                         count: 1,
                         spec: TokenCreationSpec::Copy {
                             original: pending.object()?,

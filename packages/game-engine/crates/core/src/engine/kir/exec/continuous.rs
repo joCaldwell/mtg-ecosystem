@@ -42,7 +42,7 @@ impl RulesTxn {
         let mut targets = match what {
             SetExpr::One {
                 object: Ref::Source,
-            } => vec![entry.source],
+            } => vec![entry.source_id()?],
             SetExpr::One {
                 object: Ref::Target { slot },
             } => {
@@ -81,7 +81,7 @@ impl RulesTxn {
                 };
                 if !self.is_live(controller)
                     || (*until == mtg_contracts::kir::Until::SourceLeaves
-                        && !self.control_source_remains(entry.source))
+                        && !self.control_source_remains(entry.source_id()?))
                 {
                     return Ok(None);
                 }
@@ -93,7 +93,7 @@ impl RulesTxn {
             }
             Verb::SetCharacteristics { values, until, .. } => {
                 if *until == mtg_contracts::kir::Until::SourceLeaves
-                    && !self.control_source_remains(entry.source)
+                    && !self.control_source_remains(entry.source_id()?)
                 {
                     return Ok(None);
                 }
