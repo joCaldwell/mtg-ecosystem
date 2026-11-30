@@ -12,7 +12,7 @@
     "esbuild": "0.28.2",
     "playwright": "1.65.0"
   },
-  "generation_manifest_sha256": "964c55aa64f3d1986e19f8df78a2f6064774ef49076096a2474773a1b579c035",
+  "generation_manifest_sha256": "27441b663fe4ab9127854265043e9fe9b10c4fdd194d42ae2f4a9abe61dd11c6",
   "generation": {
     "protocol_version": 2,
     "routes": [
@@ -73,15 +73,15 @@
       "unreachableDefinitions": true
     },
     "schema_dialect": "Draft7",
-    "schema_sha256": "220ec928c60d89e5c742769d729ee7eb48b02545560c43e03b5eef0af9df0614",
+    "schema_sha256": "99af72c00cdd705dfed84bb41a9409309c70d292a547e209b72d3e20562e0faa",
     "files": [
       {
         "path": "command.d.ts",
-        "sha256": "77fecdd50c3cf06c99dcb9ef3e86325246c4c7c4bc5df15b9efe1cc4f7c0fb3d"
+        "sha256": "47a13d7959ee01983f3c939c9ae75fb1f8530d3b5e04748d590ba24837051d3a"
       },
       {
         "path": "stream.d.ts",
-        "sha256": "5a811ed612fc4aef6e83008b94a4afc0a4d9e78d9b77f728e2c5214dd637aeb5"
+        "sha256": "4864455e71eb99f5ecb8e06e9cad1a12b08db277251143abc74b8987a246fa54"
       },
       {
         "path": "submission.d.ts",
@@ -93,11 +93,11 @@
       },
       {
         "path": "manifest.d.ts",
-        "sha256": "f2e7998c15404c148da10d40bb64561b94ec7af4055c1beeab9d76b958aea52a"
+        "sha256": "59cfd1fd85a2e0d7d3bde25df24df471ea6e3a37daa9be7a6947d867e6e9f454"
       },
       {
         "path": "resume.d.ts",
-        "sha256": "02795f0763f904b5d3d50fb09248bbda76b5c14c980567dd5930ea368eec422c"
+        "sha256": "814ff93d18ff29f7e481c70e422ee3a8860f8e3f91588f8d9f8b62952a91a91a"
       },
       {
         "path": "bootstrap.d.ts",
@@ -121,7 +121,7 @@
       },
       {
         "path": "validators.js",
-        "sha256": "4f756c334ce7d140de4de2243a370a69305590cdba2520d24d2d550d28713167"
+        "sha256": "de8e5d4559dec0da49e5e0428dc58834470d639b7abe8d04b6e4e4c90704ee4f"
       },
       {
         "path": "validators.d.ts",
@@ -305,7 +305,7 @@
       "signal": null
     }
   ],
-  "log_sha256": "25cff2a627f69cff307bff18da5efb557722bd1469acbed3af32dfe3cce343d2",
+  "log_sha256": "28d72f218373505d75f519c0cc3353d0f7971e1e783d033b27144d70b9ef828c",
   "source_files": [
     {
       "path": ".gitignore",

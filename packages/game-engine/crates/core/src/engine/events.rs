@@ -3168,6 +3168,7 @@ impl RulesTxn {
                 let p = &mut self.rules_mut().players[player.0 as usize];
                 let previous = std::mem::take(&mut p.mana);
                 let previous_restricted = std::mem::take(&mut p.restricted_mana);
+                triggers::forget_spent_origins(self.rules_mut());
                 EventFacts {
                     player: Some(*player),
                     mana: Some(ManaChange {

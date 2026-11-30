@@ -97,6 +97,13 @@ pub enum EventPattern {
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         target: Pred,
     },
+    /// CR 106.6, 603.7: the delayed trigger a mana ability created for each
+    /// unit, "when that mana is spent to cast [spell]". Only spending a unit
+    /// whose rule names this ability raises it (see
+    /// [`crate::ManaSpendEffect::Trigger`]); no other event matches. The spell
+    /// is matched on its frozen characteristics on the stack, as for
+    /// [`Self::Cast`].
+    ManaSpent { spell: Pred },
     /// CR 115.1, 601.2c, 602.2b, 603.3d: a stack object targets a permanent.
     BecomesTarget {
         object: Pred,
@@ -217,6 +224,7 @@ impl EventPattern {
             Self::AttacksPlayerWithMostLife { .. } => "attacks_player_with_most_life",
             Self::AttacksUnblocked { .. } => "attacks_unblocked",
             Self::Cast { .. } => "cast",
+            Self::ManaSpent { .. } => "mana_spent",
             Self::BecomesTarget { .. } => "becomes_target",
             Self::Draws { .. } => "draws",
             Self::GainsLife { .. } => "gains_life",
@@ -273,7 +281,7 @@ impl EventPattern {
             | Self::AttacksWithGreaterPower { attacker }
             | Self::AttacksPlayerWithMostLife { attacker }
             | Self::AttacksUnblocked { attacker } => Some(attacker),
-            Self::Cast { spell, .. } => Some(spell),
+            Self::Cast { spell, .. } | Self::ManaSpent { spell } => Some(spell),
             Self::DealsDamage { source, .. } => Some(source),
             Self::SagaChapter { .. }
             | Self::StepBegins { .. }
@@ -448,6 +456,7 @@ fn event_atom(atom: &Atom, depth: usize) -> Result<(), KirError> {
         }
         Atom::OwnedBy { .. }
         | Atom::CommanderOf { .. }
+        | Atom::SharesCreatureTypeWithCommander { .. }
         | Atom::Attacking
         | Atom::Blocking
         | Atom::Counters { .. }
@@ -595,7 +604,28 @@ pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirEr
             return Err(KirError::Unaudited("blocking pair creature".into()));
         }
     }
-    if let Some(object) = pattern.object() {
+    // CR 106.6, 903.3: the spell a mana-spent trigger names may share a
+    // creature type with its controller's commander. The frozen witness
+    // records that comparison; every other atom is an event atom.
+    let compared;
+    let object = match pattern {
+        EventPattern::ManaSpent { spell } => {
+            compared = Pred(
+                spell
+                    .0
+                    .iter()
+                    .filter(|atom| {
+                        !matches!(atom, Atom::SharesCreatureTypeWithCommander { player }
+                            if *player == PlayerExpr::you(Context::Triggered))
+                    })
+                    .cloned()
+                    .collect(),
+            );
+            Some(&compared)
+        }
+        _ => pattern.object(),
+    };
+    if let Some(object) = object {
         event_pred(object, 0)?;
         if !attachment && mentions(object, Ref::AttachedTo) {
             return Err(KirError::Scope(
@@ -603,8 +633,10 @@ pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirEr
             ));
         }
         // CR 601.2i: a spell is never this permanent or its host.
-        if matches!(pattern, EventPattern::Cast { .. })
-            && (mentions(object, Ref::Source) || mentions(object, Ref::AttachedTo))
+        if matches!(
+            pattern,
+            EventPattern::Cast { .. } | EventPattern::ManaSpent { .. }
+        ) && (mentions(object, Ref::Source) || mentions(object, Ref::AttachedTo))
         {
             return Err(KirError::Unaudited("cast event identity".into()));
         }
@@ -614,6 +646,7 @@ pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirEr
         if matches!(
             pattern,
             EventPattern::Cast { .. }
+                | EventPattern::ManaSpent { .. }
                 | EventPattern::Attacks { .. }
                 | EventPattern::AttacksAlone { .. }
                 | EventPattern::AttacksWithGreaterPower { .. }

@@ -108,6 +108,15 @@ impl RulesTxn {
     pub(crate) fn retain_source_facts(&mut self, fact: &ObjectBefore) {
         let object = fact.object;
         let rules = self.rules_mut();
+        // CR 603.7e: a departing producer's trigger mana still in a pool
+        // keeps the facts its delayed trigger's source is read with.
+        if triggers::pools_mana_from(rules, object) {
+            let ledger = &mut rules.mana_origin_facts;
+            match ledger.binary_search_by_key(&object, |kept| kept.object) {
+                Ok(at) => ledger[at] = fact.clone(),
+                Err(at) => ledger.insert(at, fact.clone()),
+            }
+        }
         if !rules.resolution_triggers.is_empty() {
             for row in rules.resolution_triggers.values_mut() {
                 row.refresh_source(fact);
