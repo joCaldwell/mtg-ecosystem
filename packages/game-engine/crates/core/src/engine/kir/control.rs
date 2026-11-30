@@ -1325,6 +1325,9 @@ impl RulesTxn {
                             self.paid(task, &node, false)?;
                         }
                     }
+                    Payment::HybridMana { .. } => {
+                        self.begin_kernel_payment(task, player, zero_mana_cost())?;
+                    }
                     Payment::Generic { amount } => {
                         let amount = self.control_amount(&task, amount)?;
                         self.begin_kernel_payment(
@@ -1350,7 +1353,9 @@ impl RulesTxn {
                     self.return_kernel(task.resume)?;
                 }
             }
-            Node::Delayed { .. } | Node::ChooseSubjects { .. } => {
+            Node::Delayed { .. }
+            | Node::ChooseSubjects { .. }
+            | Node::CopySourceForEarlierCasts => {
                 return Err("unsupported kernel trigger control".into());
             }
         }
@@ -1395,7 +1400,8 @@ impl RulesTxn {
     pub(in crate::engine) fn kernel_payment_terms(
         &self,
         resume: FrameLink,
-    ) -> Result<(PlayerId, u32, ManaCost), String> {
+    ) -> Result<(PlayerId, u32, resolution_payment::ManaTerms), String> {
+        use resolution_payment::ManaTerms;
         let Frame::Kernel { task } = self.saved_frame(resume)? else {
             return Err("missing kernel payment parent".into());
         };
@@ -1404,7 +1410,7 @@ impl RulesTxn {
             Node::Reflexive { payment, .. } => Ok((
                 self.entry(self.kernel_root()?.stack_id)?.controller,
                 block,
-                payment.clone(),
+                ManaTerms::Fixed(payment.clone()),
             )),
             Node::UnlessPays { payer, payment, .. } | Node::IfPays { payer, payment, .. } => {
                 let players = self.control_players(task, payer)?;
@@ -1412,11 +1418,12 @@ impl RulesTxn {
                     return Err("invalid kernel payer".into());
                 };
                 let cost = match payment {
-                    Payment::Generic { amount } => ManaCost {
+                    Payment::Generic { amount } => ManaTerms::Fixed(ManaCost {
                         generic: self.control_amount(task, amount)?,
                         colored: vec![],
-                    },
-                    Payment::Mana { mana: cost } => cost.clone(),
+                    }),
+                    Payment::Mana { mana: cost } => ManaTerms::Fixed(cost.clone()),
+                    Payment::HybridMana { colors } => ManaTerms::Hybrid(*colors),
                     Payment::Life { .. } | Payment::Sacrifice { .. } | Payment::Discard { .. } => {
                         return Err("invalid kernel mana payment".into());
                     }

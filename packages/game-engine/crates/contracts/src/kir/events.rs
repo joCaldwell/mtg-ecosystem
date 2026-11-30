@@ -192,6 +192,12 @@ pub enum EventPattern {
 }
 
 impl EventPattern {
+    pub fn casts_source(&self) -> bool {
+        matches!(self, Self::Cast { caster, spell, nth: None, targets_source: false, target }
+            if *caster == PlayerExpr::you(Context::Triggered)
+                && *spell == Pred::source() && target.is_empty())
+    }
+
     /// CR 702.29c: "when you discard (or cycle) this card", which triggers
     /// from the graveyard the card was put into.
     pub fn discards_source(&self) -> bool {
@@ -636,7 +642,8 @@ pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirEr
         if matches!(
             pattern,
             EventPattern::Cast { .. } | EventPattern::ManaSpent { .. }
-        ) && (mentions(object, Ref::Source) || mentions(object, Ref::AttachedTo))
+        ) && !pattern.casts_source()
+            && (mentions(object, Ref::Source) || mentions(object, Ref::AttachedTo))
         {
             return Err(KirError::Unaudited("cast event identity".into()));
         }

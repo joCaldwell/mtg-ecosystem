@@ -1266,7 +1266,44 @@ fn evaluated_reference(reference: &ResolvedRef, kind: SiteKind<'_>, at: &Site<'_
 /// (CR 608.2c, 608.2h); sets, filters and the resolving object itself are
 /// consumed operand by operand and a damage source's pronoun is proven by
 /// its operator. A role a wave opens changes its own row only.
+/// CR 614.1a: the affected object of the source's proposed move is the
+/// source itself. The static lowerer proves the complete replacement.
+pub(crate) fn affected_source(ability: &ast::Ability, path: &str) -> bool {
+    if path != "/effect/replacement/replace/effects/0/steps/0/what" {
+        return false;
+    }
+    let ast::Ability::Static(block) = ability else {
+        return false;
+    };
+    let ast::StaticEffect::Replacement(replacement) = block.effect.as_ref() else {
+        return false;
+    };
+    let ast::ReplacementEvent::MoveZone(event) = replacement.replacement.event.as_ref() else {
+        return false;
+    };
+    let ast::ReplacementInstructionReplace::Effects(effect) =
+        replacement.replacement.replace.as_ref()
+    else {
+        return false;
+    };
+    matches!(
+        event.what.as_ref(),
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+    ) && effect
+        .effects
+        .first()
+        .and_then(|sentence| sentence.steps.first())
+        .is_some_and(|step| {
+            matches!(step, ast::Effect::Exile(exile) if matches!(exile.what.as_ref(),
+                ast::ObjectRef::ReplacementEventObject(object)
+                    if object.role == ast::ObjectRefReplacementEventObjectRole::Affected))
+        })
+}
+
 fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
+    if at.scope.is_none() && affected_source(at.ability, at.path) {
+        return matches!(role, Role::Resolved(ResolvedRef::Source(_)));
+    }
     let resolved = match role {
         Role::Resolved(r) => Some(r),
         Role::Unbound => None,

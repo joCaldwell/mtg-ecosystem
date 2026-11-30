@@ -163,6 +163,7 @@ fn row(seat: PlayerId) -> SeatDelta {
         tokens_created: 0,
         life_gains: 0,
         life_gained: Quantity::zero(),
+        life_lost: Quantity::zero(),
         cycles: 0,
         draws: 0,
         combat_damage_sources: Default::default(),

@@ -1109,7 +1109,7 @@ fn keyword_cost(keyword: &str) -> KeywordCost {
         // CR 601.2b, 601.2f-h: the player casting the card pays an
         // alternative or additional cost a keyword prints.
         "buyback" | "dash" | "entwine" | "escalate" | "escape" | "evoke" | "flashback"
-        | "kicker" | "multikicker" | "overload" => {
+        | "kicker" | "multikicker" | "overload" | "spectacle" | "disturb" => {
             KeywordCost::Payer(You::Role(ControllerRole::ProspectiveCaster))
         }
         // CR 116.2c, 702.37c: turning a face-down permanent up is the
@@ -2254,6 +2254,16 @@ impl<'a> Walker<'a> {
                     let named = self.antecedent(path, false, false, None, &[])?;
                     self.refer(path.to_owned(), named);
                     return Ok(());
+                }
+                // CR 614.1a: this static replacement's affected object is
+                // the object named in the replaced move.
+                Reference::Object(ObjectRef::ReplacementEventObject(_))
+                    if self
+                        .paths
+                        .ability("")
+                        .is_some_and(|block| resolution::affected_source(block, path)) =>
+                {
+                    self.refer(path.to_owned(), source());
                 }
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }

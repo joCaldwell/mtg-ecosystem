@@ -387,6 +387,8 @@ pub struct SeatDelta {
     pub life_gains: u32,
     #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
     pub life_gained: Quantity,
+    #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
+    pub life_lost: Quantity,
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     pub cycles: u32,
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
@@ -406,6 +408,7 @@ impl SeatDelta {
             tokens_created: 0,
             life_gains: 0,
             life_gained: Quantity::zero(),
+            life_lost: Quantity::zero(),
             cycles: 0,
             draws: 0,
             combat_damage_sources: BTreeSet::new(),
@@ -465,6 +468,7 @@ impl LedgerDelta {
                 *a = a.checked_add(b).ok_or("turn history count limit")?;
             }
             into.life_gained.add(&row.life_gained);
+            into.life_lost.add(&row.life_lost);
             into.combat_damage_sources
                 .extend(row.combat_damage_sources.iter().copied());
         }
@@ -489,6 +493,7 @@ impl LedgerDelta {
                 .checked_add(row.life_gains)
                 .ok_or("turn history count limit")?;
             h.life_gained.add(&row.life_gained);
+            h.life_lost.add(&row.life_lost);
             h.cycles = h
                 .cycles
                 .checked_add(row.cycles)
@@ -516,6 +521,7 @@ impl LedgerDelta {
             h.tokens_created -= row.tokens_created;
             h.life_gains -= row.life_gains;
             h.life_gained.subtract(&row.life_gained);
+            h.life_lost.subtract(&row.life_lost);
             h.cycles -= row.cycles;
             h.draws -= row.draws;
             h.combat_damage_sources
@@ -542,6 +548,8 @@ impl LedgerDelta {
                 || row.tokens_created > h.tokens_created
                 || row.life_gains > h.life_gains
                 || row.life_gained > h.life_gained
+                || row.life_lost.is_negative()
+                || row.life_lost > h.life_lost
                 || row.life_gained < q(row.life_gains)
                 || (row.life_gains == 0) != (row.life_gained == Quantity::zero())
                 || row.cycles > h.cycles
@@ -1215,12 +1223,14 @@ impl RulesTxn {
             if let Some(Facet::Created { creator, .. }) = actual.facet(FacetKind::Created) {
                 LedgerDelta::count(&mut delta.seat(*creator).tokens_created)?;
             }
-            if let Some(Facet::Life(change)) = actual.facet(FacetKind::Life)
-                && change.current > change.previous
-            {
+            if let Some(Facet::Life(change)) = actual.facet(FacetKind::Life) {
                 let row = delta.seat(change.player);
-                LedgerDelta::count(&mut row.life_gains)?;
-                row.life_gained.add(&change.amount());
+                if change.current > change.previous {
+                    LedgerDelta::count(&mut row.life_gains)?;
+                    row.life_gained.add(&change.amount());
+                } else if change.current < change.previous {
+                    row.life_lost.add(&change.amount());
+                }
             }
             if let Some(Facet::ZoneAction(ZoneAction::Discard {
                 player,

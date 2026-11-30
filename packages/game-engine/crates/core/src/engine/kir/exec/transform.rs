@@ -21,7 +21,7 @@ impl RulesTxn {
         let definition = self.definition(entry.source.card)?;
         Ok(object.present_on_battlefield()
             && !object.face_down
-            && definition.transforms()
+            && definition.supports_permanent_face_change()
             && object.transforms == entry.source_transforms
             && definition.face(object.face().other()).is_some_and(|face| {
                 !matches!(
