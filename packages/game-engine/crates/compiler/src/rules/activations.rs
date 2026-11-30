@@ -381,9 +381,13 @@ fn rider(effect: &ast::Effect, is_self: &dyn Fn(&str) -> bool) -> Result<kir::No
 }
 
 /// CR 106.6: prove the permit and spend-time rider for each unit of mana.
+/// A printed mana ability's "when that mana is spent" rider names the
+/// delayed trigger its face carries at index `trigger` (CR 603.7a); with
+/// no index the rider rejects.
 pub(crate) fn lower_spend_rule(
     restriction: Option<&ast::ManaSpendingRestriction>,
     riders: Option<&[ast::ManaSpendingRider]>,
+    trigger: Option<u32>,
 ) -> Result<Option<ManaUnitRule>, Failure> {
     let permit = match restriction {
         None if riders.is_none() => return Ok(None),
@@ -422,6 +426,11 @@ pub(crate) fn lower_spend_rule(
             };
             Some(ManaSpendEffect::CannotBeCountered { spell: filter })
         }
+        Some([ast::ManaSpendingRider::DelayedTrigger(_)]) => Some(ManaSpendEffect::Trigger {
+            ability: trigger
+                .ok_or_else(|| unsupported("mana", "mana-spent trigger outside a mana ability"))?,
+            origin: None,
+        }),
         Some(_) => return Err(unsupported("mana", "unsupported spend-time rider")),
     };
     let rule = ManaUnitRule::new(permit, on_spend);
@@ -429,6 +438,63 @@ pub(crate) fn lower_spend_rule(
         return Err(unsupported("mana", "unsupported spend predicate"));
     }
     Ok(Some(rule))
+}
+
+/// CR 106.6, 603.7a: "When that mana is spent to cast [spell], [effects]."
+/// The spell is read as cast (CR 601.2i); "shares a creature type with your
+/// commander" compares it with that player's commanders (CR 903.3,
+/// 702.124e: with two, either one). Other relations reject.
+pub(crate) fn lower_spend_trigger(
+    rider: &ast::ManaSpendingRiderDelayedTrigger,
+    block: usize,
+) -> Result<TriggeredAbility, Failure> {
+    let reject = |detail: &str| unsupported("mana", format!("mana-spent trigger: {detail}"));
+    let [ast::ManaSpendingUse::Cast(cast)] = rider.spent_on.as_slice() else {
+        return Err(reject("purchase"));
+    };
+    if cast.from.is_some() || cast.filter.cls != Some(ast::ObjectFilterCls::Spell) {
+        return Err(reject("purchase"));
+    }
+    let mut filter = cast.filter.as_ref().clone();
+    filter.cls = None;
+    let relations = filter.characteristic_relations.take().unwrap_or_default();
+    let mut spell = spend_filter(filter, kir::Context::Triggered)?;
+    let commander = serde_json::json!({
+        "relation": "shared-value",
+        "characteristic": "creature-type",
+        "with": {"operand": "object",
+            "what": {"ref": "commander", "owner": {"player": "you"},
+                "count": {"amount": "fixed", "value": 1}}},
+    });
+    for relation in &relations {
+        if serde_json::to_value(relation).ok().as_ref() != Some(&commander)
+            || !spell.0.contains(&Atom::Type {
+                kind: CardKind::Creature,
+            })
+        {
+            return Err(reject("spell relation"));
+        }
+        spell.0.push(Atom::SharesCreatureTypeWithCommander {
+            player: PlayerExpr::you(kir::Context::Triggered),
+        });
+    }
+    if relations.len() > 1 {
+        return Err(reject("spell relation"));
+    }
+    let condition = TriggerCondition::Event {
+        pattern: EventPattern::ManaSpent { spell },
+        intervening_if: None,
+        once_each_turn: false,
+        your_turn: false,
+    };
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    super::triggered_effects(&condition, None, &rider.effects, block, &mut program)?;
+    Ok(TriggeredAbility {
+        modal: None,
+        functioning_zone: FunctioningZone::Battlefield,
+        condition,
+        program,
+    })
 }
 
 fn cannot_counter_purchased_spell(effects: &[ast::Sentence]) -> bool {
@@ -563,6 +629,7 @@ pub(crate) fn lower_mana_ability(
     block: usize,
     kind: CardKind,
     is_self: &dyn Fn(&str) -> bool,
+    trigger: Option<u32>,
 ) -> Result<Option<ManaAbility>, Failure> {
     if !effects
         .iter()
@@ -637,8 +704,11 @@ pub(crate) fn lower_mana_ability(
     } else {
         production(mana)?
     };
-    let spend_restriction =
-        lower_spend_rule(added.restriction.as_deref(), added.riders.as_deref())?;
+    let spend_restriction = lower_spend_rule(
+        added.restriction.as_deref(),
+        added.riders.as_deref(),
+        trigger,
+    )?;
     let riders = steps
         .map(|step| {
             if matches!(step, ast::Effect::AddMana(_)) {
@@ -701,7 +771,7 @@ mod spending_tests {
 
     fn lower(uses: serde_json::Value) -> Result<Option<ManaUnitRule>, Failure> {
         let restriction = typed(&json!({"restriction": "only", "uses": uses}), "restriction")?;
-        lower_spend_rule(Some(&restriction), None)
+        lower_spend_rule(Some(&restriction), None, None)
     }
 
     #[test]
@@ -715,7 +785,7 @@ mod spending_tests {
         });
         let lower = |value| {
             let rider = serde_json::from_value(value).unwrap();
-            lower_spend_rule(None, Some(&[rider]))
+            lower_spend_rule(None, Some(&[rider]), None)
         };
         assert!(lower(rider.clone()).is_ok());
 

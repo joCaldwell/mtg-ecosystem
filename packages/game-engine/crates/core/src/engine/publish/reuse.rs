@@ -135,6 +135,7 @@ impl Published {
             next_effect_id,
             next_damage_transaction_id,
             pending_triggers,
+            mana_origin_facts,
             resolution_triggers: _,
             resolution_trigger_clock: _,
             next_trigger_id,
@@ -197,6 +198,7 @@ impl Published {
             && *turn_owner == was.turn_owner
             && *players == was.players
             && *pending_triggers == was.pending_triggers
+            && *mana_origin_facts == was.mana_origin_facts
             && *combat == was.combat
             && *combat_declared == was.combat_declared
             && *combat_defenders == was.combat_defenders

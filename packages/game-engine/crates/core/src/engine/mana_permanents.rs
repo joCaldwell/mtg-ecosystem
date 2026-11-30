@@ -1440,7 +1440,19 @@ impl RulesTxn {
             .ability
             .spend_restriction
             .clone()
-            .map(|rule| rule.bind_creature_type(kind));
+            // CR 603.7e: the activated object is the delayed trigger's source.
+            .map(|rule| {
+                rule.bind_creature_type(kind)
+                    .bind_origin(triggers::mana_origin(a.source))
+            });
+        // CR 603.7a: an admitted delayed-trigger ability adds one unit.
+        if restriction
+            .as_ref()
+            .is_some_and(|rule| rule.spend_trigger().is_some())
+            && !matches!(units.as_slice(), [(_, amount)] if *amount == Quantity::from(1))
+        {
+            return Err("mana-spent trigger ability added other than one unit".into());
+        }
         for (color, amount) in units {
             if let Some(restriction) = &restriction {
                 restricted_mana::credit(

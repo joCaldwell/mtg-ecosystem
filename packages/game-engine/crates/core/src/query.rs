@@ -265,6 +265,8 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
         Atom::ControlledBy { player } => controlled_by(object, you, player),
         Atom::CommanderOf { player } if player.is_you() => object.commander_for(you),
         Atom::CommanderOf { .. } => Tri::Unknown,
+        // CR 106.6, 903.3: only a mana-spent trigger's frozen witness answers it.
+        Atom::SharesCreatureTypeWithCommander { .. } => Tri::Unknown,
         Atom::OwnedBy { player } => match (object.owner(), player) {
             (
                 Some(owner),

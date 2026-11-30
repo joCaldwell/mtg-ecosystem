@@ -64,9 +64,10 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
 
 fn pred_names(pred: &Pred, named: Ref) -> bool {
     pred.0.iter().any(|atom| match atom {
-        Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
-            player_names(player, named)
-        }
+        Atom::ControlledBy { player }
+        | Atom::OwnedBy { player }
+        | Atom::CommanderOf { player }
+        | Atom::SharesCreatureTypeWithCommander { player } => player_names(player, named),
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
         | Atom::ManaValue { value, .. } => amount_names(value, named),

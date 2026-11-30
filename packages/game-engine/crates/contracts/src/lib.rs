@@ -10,7 +10,7 @@ pub use cycling::hand_discard_activation;
 
 pub mod mana_spend;
 
-pub use mana_spend::{ManaSpendEffect, ManaSpendPermit, ManaUnitRule, RestrictedMana};
+pub use mana_spend::{ManaOrigin, ManaSpendEffect, ManaSpendPermit, ManaUnitRule, RestrictedMana};
 
 pub mod cast_subtype;
 

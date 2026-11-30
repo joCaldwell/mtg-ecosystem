@@ -786,7 +786,7 @@ impl RulesTxn {
                 stack_id: cast.stack_id,
             })?;
             self.finish_target_triggers(stack.id)?;
-            self.collect_cast_triggers(&stack)?;
+            self.collect_cast_triggers(&stack, &cast.spending_restricted)?;
             self.rules_mut().commanders.record_cast(
                 stack.source.card,
                 stack.controller,

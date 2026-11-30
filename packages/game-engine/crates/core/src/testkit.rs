@@ -594,7 +594,7 @@ impl GameTestkit for Game {
         RulesTxn::check_stack_capacity(self, additional)
     }
     fn collect_cast_triggers(&mut self, entry: &StackInstance) -> Result<(), String> {
-        RulesTxn::collect_cast_triggers(self, entry)
+        RulesTxn::collect_cast_triggers(self, entry, &[])
     }
     fn canonical_actuals(
         &self,
