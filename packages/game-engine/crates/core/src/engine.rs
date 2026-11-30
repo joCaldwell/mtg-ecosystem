@@ -171,7 +171,7 @@ pub use actions::{ResolutionChoice, StackKind};
 pub use stack_costs::AnnouncementOrigin;
 pub mod commander;
 pub mod payments;
-pub use commander::{CommanderContinuation, LookPartition};
+pub use commander::CommanderContinuation;
 pub mod combat;
 pub mod legend;
 pub mod scenarios;

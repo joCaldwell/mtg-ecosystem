@@ -33,7 +33,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "7c4d6592b37c6e27dee9794430248ffd8230bea30b4ec355caeba9ee3a308be7",
+    "21a4aeca272d658cc961f3650d29f57d11a7dececc9700ded73884e3b6f02814",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -528,13 +528,20 @@ fn library_entry_shapes() -> Vec<String> {
     let mut entry: Value =
         serde_json::from_str(&suspended_battlefield_entry().snapshot().unwrap()).unwrap();
     entry["state"]["frame"]["entry"]["force_tapped"] = true.into();
-    let mut reorder = search.clone();
-    reorder["state"]["frame"]["choice"] =
-        serde_json::to_value(ResolutionChoice::ReorderLibraryTop {
-            player: PlayerId(0),
-            looked: vec![object],
-        })
-        .unwrap();
+    let capture = |phase: Value| {
+        let mut sample = search.clone();
+        let mut current = serde_json::to_value(&game.state.rules.frame).unwrap();
+        current["task"]["stage"] = serde_json::json!({
+            "stage": "step",
+            "progress": "select_captured",
+            "captured": { "chooser": PlayerId(0), "pool": [object], "phase": phase },
+        });
+        let decoded: Frame = serde_json::from_value(current.clone()).unwrap();
+        assert_eq!(current, serde_json::to_value(decoded).unwrap());
+        sample["state"]["frame"] = current;
+        sample
+    };
+    let reorder = capture(serde_json::json!({"phase": "order", "selected": []}));
     let mut frame = frame.clone();
     frame.cursor = 1;
     frame.outcomes = vec![InstructionOutcome::Effect {
@@ -564,35 +571,14 @@ fn library_entry_shapes() -> Vec<String> {
         found: vec![object],
     })
     .unwrap();
-    let mut look = search.clone();
-    look["state"]["frame"]["choice"] = serde_json::to_value(ResolutionChoice::LookChooseHand {
-        player: PlayerId(0),
-        looked: vec![object],
-    })
-    .unwrap();
-    let mut order = search.clone();
-    order["state"]["frame"]["choice"] = serde_json::to_value(ResolutionChoice::LookOrderBottom {
-        player: PlayerId(0),
-        looked: vec![object],
-        selected: vec![object],
-    })
-    .unwrap();
-    let mut commander = search.clone();
-    commander["state"]["frame"] = serde_json::to_value(Frame::CommanderReturn {
-        object,
-        destination: Zone::Hand { owner: PlayerId(0) },
-        continuation: CommanderContinuation::LookHand {
-            frame: choice_frame.clone(),
-            player: PlayerId(0),
-            partition: LookPartition {
-                looked: vec![object],
-                selected: vec![object],
-                bottom: vec![object],
-            },
-            choices: vec![(object, false)],
-        },
-    })
-    .unwrap();
+    let look = capture(serde_json::json!({"phase": "pick"}));
+    let order = capture(serde_json::json!({"phase": "order", "selected": [object]}));
+    let commander = capture(serde_json::json!({
+        "phase": "redirect",
+        "selected": [object],
+        "ordered": [],
+        "choices": [[object, false]],
+    }));
     let mut found_commander = search.clone();
     found_commander["state"]["frame"] = serde_json::to_value(Frame::CommanderReturn {
         object,

@@ -248,6 +248,29 @@ def library_continuation_block_copies(sources):
     return {'count': len(names), 'names': sorted(names)}
 
 
+def runtime_private_library_continuation_sites(sources):
+    """Count native library re-dispatch and its private frame branches."""
+    routes = (
+        r'\.\s*kernel_library\s*\('
+        r'|\bResolutionChoice::(?:Search|SearchSplit|SearchEntry|ReorderLibraryTop|'
+        r'LookChooseHand|LookOrderBottom|PartitionLibraryTop)\b'
+        r'|\bCommanderContinuation::(?:Search|LookHand)\b|\bFrame::SampleSearch\b'
+    )
+    sites = []
+    for name, code in sources.items():
+        if not name.startswith('core/src/engine/'):
+            continue
+        pattern = routes
+        if name == 'core/src/engine/kir/exec/library.rs':
+            pattern += (r'|\bfn\s+library_verb\b|\.\s*library_verb\s*\('
+                        r'|\bVerb::(?:ReorderLibraryTop|LookChooseHand|PartitionLibraryTop)\b')
+        if test_module := re.search(r'#\[cfg\(test\)\]\s*mod\s+\w+\s*\{', code):
+            code = code[:test_module.start()]
+        sites.extend(f'{name}:{code.count(chr(10), 0, match.start()) + 1}'
+                     for match in re.finditer(pattern, code))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_wording_duplication(sources):
     root = 'compiler/src/compose/'
     patterns = {
@@ -1184,6 +1207,7 @@ def guardrails(crates):
         },
         'runtime_bridge_references': runtime_bridge_sites(crates, sources, literals),
         'library_continuation_block_copies': library_continuation_block_copies(sources),
+        'runtime_private_library_continuation_sites': runtime_private_library_continuation_sites(sources),
         'compiler_wording_duplication': compiler_wording_duplication(sources),
         'compiler_step_table_sites': compiler_step_table_sites(sources),
         'compiler_trigger_dispatch_sites': compiler_trigger_dispatch_sites(sources, literals),

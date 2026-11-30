@@ -142,8 +142,7 @@ impl RulesTxn {
             Frame::CommanderReturn { continuation, .. } => match continuation {
                 CommanderContinuation::BoardReturn { frame, .. }
                 | CommanderContinuation::SpellMove { frame, .. }
-                | CommanderContinuation::Search { frame, .. }
-                | CommanderContinuation::LookHand { frame, .. } => Some(frame),
+                | CommanderContinuation::Search { frame, .. } => Some(frame),
                 CommanderContinuation::StateBased { .. }
                 | CommanderContinuation::StateBasedBatch { .. } => None,
 

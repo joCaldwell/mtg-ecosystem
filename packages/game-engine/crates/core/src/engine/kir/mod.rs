@@ -100,13 +100,6 @@ impl RulesTxn {
         let Node::Do(verb) = node else {
             return Err("kernel control node has no audited executor".into());
         };
-        // CR 701.22-701.25: library verbs and their private choices.
-        if matches!(
-            verb,
-            Verb::ReorderLibraryTop { .. } | Verb::LookChooseHand { .. }
-        ) {
-            return self.kernel_library(frame, verb);
-        }
         match verb {
             Verb::GiveCounters {
                 player,

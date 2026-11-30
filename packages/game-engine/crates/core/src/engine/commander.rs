@@ -1,14 +1,6 @@
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LookPartition {
-    pub looked: Vec<ObjectId>,
-    pub selected: Vec<ObjectId>,
-    pub bottom: Vec<ObjectId>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "continuation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CommanderContinuation {
     BoardReturn {
@@ -33,14 +25,6 @@ pub enum CommanderContinuation {
         player: PlayerId,
         found: Vec<ObjectId>,
         remaining: Vec<ObjectId>,
-        choices: Vec<(ObjectId, bool)>,
-    },
-    /// CR 903.9b: each selected commander can go to the command zone
-    /// instead of hand. The unselected cards still go to the bottom.
-    LookHand {
-        frame: Resolving,
-        player: PlayerId,
-        partition: LookPartition,
         choices: Vec<(ObjectId, bool)>,
     },
     Draw {
@@ -296,15 +280,6 @@ impl RulesTxn {
                 choices.push((object, to_command));
                 self.continue_search(frame, player, found, remaining, choices)?;
             }
-            CommanderContinuation::LookHand {
-                frame,
-                player,
-                partition,
-                mut choices,
-            } => {
-                choices.push((object, to_command));
-                self.route_look_selection(frame, player, partition, choices)?;
-            }
             CommanderContinuation::Draw { player, remaining } => {
                 if present {
                     self.finish_turn_draw_attempt(player, remaining, to_command)?;
@@ -498,20 +473,6 @@ impl RulesTxn {
                         )?
                     {
                         return Err("snapshot commander search continuation invariant".into());
-                    }
-                }
-                CommanderContinuation::LookHand {
-                    frame,
-                    player,
-                    partition,
-                    choices,
-                } => {
-                    self.validate_resolving(frame)?;
-                    if *player != owner
-                        || *destination != (Zone::Hand { owner })
-                        || !self.valid_look_commander(frame, owner, partition, choices, *object)?
-                    {
-                        return Err("snapshot commander library selection invariant".into());
                     }
                 }
                 CommanderContinuation::Draw { player, remaining } => {

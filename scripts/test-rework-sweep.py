@@ -237,6 +237,7 @@ class SweepTests(unittest.TestCase):
         report = {'pools': {}, 'guardrails': {
             **{key: {'count': 1} for key in ('kernel_cells', 'undeclared_or_decomposable_builtins',
                                             'mirrored_shape_guards', 'routing_ladder_pairs',
+                                            'runtime_private_library_continuation_sites',
                                             'runtime_bridge_references', 'library_continuation_block_copies',
                                             'dead_instruction_contracts', 'dead_effect_carriers', 'redundant_loss_trace_records',
                                             'compiler_wording_duplication',
@@ -351,6 +352,29 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(groups['interpreter stages']['count'], 1)
         self.assertIn('Fight', groups['Verb']['all_variants'])
         self.assertEqual(groups['EventOutcome']['names'], ['DeathtouchWindowConsumed'])
+
+    def test_private_library_routes_exclude_tests_and_event_vocabulary(self):
+        self.write_guardrail_sources(self.out)
+        kir = self.out / 'core/src/engine/kir'
+        (kir / 'mod.rs').write_text(
+            '#[cfg(test)] mod tests;\n'
+            'fn execute_kernel() { self.kernel_library(frame, verb); }\n'
+            '#[cfg(test)] mod local { fn test() { self.kernel_library(frame, verb); } }\n')
+        (kir / 'control').mkdir()
+        (kir / 'control/procedure.rs').write_text(
+            'fn procedure() { self.kernel_library(frame, verb); }\n')
+        (kir / 'exec').mkdir()
+        (kir / 'exec/library.rs').write_text(
+            'fn library_verb() { }\n'
+            'fn offer() { let _ = ResolutionChoice::LookChooseHand; }\n'
+            'fn sample() { let _ = Frame::SampleSearch; }\n'
+            'fn settled() { let _ = ProposedEvent::ReorderLibraryTop; }\n')
+        self.assertEqual(guardrails(self.out)['runtime_private_library_continuation_sites'], {
+            'count': 5,
+            'sites': ['core/src/engine/kir/control/procedure.rs:1',
+                      *(f'core/src/engine/kir/exec/library.rs:{line}' for line in range(1, 4)),
+                      'core/src/engine/kir/mod.rs:2'],
+        })
 
     def test_rust_guardrails_accept_zero_cells_after_table_removal(self):
         self.write_guardrail_sources(self.out)

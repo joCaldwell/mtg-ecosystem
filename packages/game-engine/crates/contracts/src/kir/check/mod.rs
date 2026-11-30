@@ -1858,6 +1858,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::Search { .. }
             | Verb::Shuffle { .. }
             | Verb::PartitionLibraryTop { .. }
+            | Verb::ReorderLibraryTop { .. }
+            | Verb::LookChooseHand { .. }
             | Verb::ChangeFace { .. } => unreachable!("evaluated verbs have signatures"),
             Verb::GiveCounters { player, amount, .. } => self.audit_player_counters(player, amount),
             Verb::Fight { first, second } => self.audit_fight(first, second),
@@ -1912,21 +1914,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                     unaudited("destruction replacement duration")
                 }
             },
-            Verb::ReorderLibraryTop { player, amount } => self.audit_look(player, amount),
-            Verb::LookChooseHand {
-                player,
-                amount,
-                selection,
-            } => {
-                Self::library_card_filter(&selection.filter)?;
-                if selection.maximum == 0
-                    || (selection.reveal && !selection.optional)
-                    || (!selection.filter.is_empty() && !selection.optional)
-                {
-                    return unaudited("private library selection bounds or reveal");
-                }
-                self.audit_look(player, amount)
-            }
             Verb::Attach {
                 what: Ref::Source,
                 to: Ref::Target { slot: 0 },

@@ -281,7 +281,9 @@ supply no targets until cost-dependent target declarations exist (CR 601.2c).
 
 Every branch and leaf must pass the checker. Draw, life gain or loss, damage,
 counters, sacrifice, discard, mill and zone changes use the signature evaluator
-in the resolving task, including under controls. Other ordinary leaves use the
+in the resolving task, including under controls. Private top ordering and
+look-to-hand selection use the evaluator at the instruction root and keep the
+captured prefix and answers in that task. Other ordinary leaves use the
 flat executor without task bindings, reading at most one announced target.
 Token creation and temporary effects need persistent leaf provenance, and set
 damage retains facts tied to the top-level cursor. Optional target destruction
@@ -297,7 +299,7 @@ capability and tested rules operation only where the algebra cannot express it.
 
 Draw, life, damage, permanent counter placement, sacrifice, discard, mill,
 token creation (`CreateTokens`), zone changes (`Move`), temporary additional
-land plays, search, shuffle, library partition, countering, tap, untap,
+land plays, search, shuffle, library partition, private prefix choices, countering, tap, untap,
 destruction and face changes use `kir::signatures`. Native transactions
 that suspend inside a control node resume at the original checked KIR step.
 The resolving spell shuffling itself (CR 608.2n) and the resolution object

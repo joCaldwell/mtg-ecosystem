@@ -1375,13 +1375,12 @@ impl RulesTxn {
             // A library card can be visible only through a resolving look, reveal
             // or entry choice. Keep the reference scan independent of the index.
             let current: Vec<_> = if reference
+                || self
+                    .active_captured_selection()
+                    .is_some_and(|(_, capture)| capture.chooser == viewer)
                 || matches!(
                     self.state.rules.frame,
                     Frame::ResolutionChoice { .. }
-                        | Frame::CommanderReturn {
-                            continuation: CommanderContinuation::LookHand { .. },
-                            ..
-                        }
                         | Frame::ZoneChangeGroup { .. }
                         | Frame::BattlefieldEntry { .. }
                 ) {
