@@ -1,33 +1,53 @@
-use mtg_contracts::canonical;
-use mtg_core::{BuildIdentity, DynamicPodTemplate};
-use mtg_sim::pods::{Options, PodSource, USAGE, bulk_input, run};
-use std::{path::Path, time::Instant};
+use mtg_contracts::{canonical, strict_read};
+use mtg_core::{
+    BuildIdentity, DynamicAdmissionIdentity, DynamicMatchConfig, DynamicPodTemplate, PlayerId,
+};
+use mtg_sim::{
+    play,
+    pods::{Options, PodSource, USAGE, bulk_input, run},
+    policy::Policy,
+};
+use serde::{Deserialize, Serialize};
+use std::{fs::File, io::BufReader, path::Path, time::Instant};
+
+#[cfg(test)]
+mod tests;
+
+fn bulk_args<'a>(
+    args: &'a [String],
+    usage: &str,
+) -> Result<(&'a Path, &'a str, &'a Path, &'a [String]), String> {
+    match args {
+        [
+            artifact,
+            directory,
+            manifest_flag,
+            pin,
+            decks_flag,
+            decks,
+            rest @ ..,
+        ] if artifact == "--bulk-artifact"
+            && manifest_flag == "--manifest-sha"
+            && decks_flag == "--pod-decks" =>
+        {
+            Ok((Path::new(directory), pin, Path::new(decks), rest))
+        }
+        _ => Err(usage.into()),
+    }
+}
+
 pub fn bench(build: BuildIdentity, args: &[String]) -> Result<(), String> {
     if args == ["--help"] {
         println!("{USAGE}");
         return Ok(());
     }
     let (report, verified) = if args.first().is_some_and(|arg| arg == "--bulk-artifact") {
-        let [
-            _,
-            directory,
-            manifest_flag,
-            pin,
-            decks_flag,
-            decks_path,
-            options @ ..,
-        ] = args
-        else {
-            return Err(USAGE.into());
-        };
-        if manifest_flag != "--manifest-sha" || decks_flag != "--pod-decks" {
-            return Err(USAGE.into());
-        }
+        let (directory, pin, decks_path, options) = bulk_args(args, USAGE)?;
         let options = Options::parse(options)?;
         options.ensure_new_analytics_out()?;
-        let decks = bulk_input::read_pod_decks(Path::new(decks_path))?;
+        let decks = bulk_input::read_pod_decks(decks_path)?;
         let start = Instant::now();
-        let artifact = bulk_input::load(build, Path::new(directory), pin)?;
+        let artifact = bulk_input::load(build, directory, pin)?;
         let load_ns = start.elapsed().as_nanos();
         let start = Instant::now();
         let template = DynamicPodTemplate::admit(&artifact, &decks)
@@ -52,6 +72,98 @@ pub fn bench(build: BuildIdentity, args: &[String]) -> Result<(), String> {
         run(build, PodSource::Embedded(profile), &options)?
     };
     publish(report, verified)
+}
+
+const MATCH_USAGE: &str = "mtg-sim pod-match --bulk-artifact DIR --manifest-sha SHA --pod-decks JSON
+  admit SEED_DOMAIN | game SEED_DOMAIN INDEX --journal-dir ABSOLUTE_DIR | replay EVIDENCE | replay-live JOURNAL";
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PodMatchConfig {
+    pod: DynamicMatchConfig,
+    admission: DynamicAdmissionIdentity,
+}
+
+impl PodMatchConfig {
+    fn prepare(&self, template: &DynamicPodTemplate<'_>) -> Result<mtg_core::Prepared, String> {
+        let pod = template
+            .prepare(self.pod.starting_player, self.pod.seed, 0)
+            .map_err(|e| e.to_string())?;
+        if pod.normalized_config() != &self.pod || pod.identity != self.admission {
+            return Err("pod replay admission differs from staged inputs".into());
+        }
+        Ok(pod.prepared)
+    }
+}
+
+pub fn match_command(build: BuildIdentity, args: &[String]) -> Result<(), String> {
+    if args == ["--help"] {
+        println!("{MATCH_USAGE}");
+        return Ok(());
+    }
+    let (directory, pin, decks_path, command) = bulk_args(args, MATCH_USAGE)?;
+    let decks = bulk_input::read_pod_decks(decks_path)?;
+    let artifact = bulk_input::load(build, directory, pin)?;
+    let template = DynamicPodTemplate::admit(&artifact, &decks)
+        .map_err(|error| serde_json::to_string(&error).unwrap_or_else(|_| error.to_string()))?;
+    match command {
+        [mode, domain] if mode == "admit" => {
+            let pod = template
+                .prepare(PlayerId(0), play::seed_for(domain, 0), 0)
+                .map_err(|e| e.to_string())?;
+            println!("{}", canonical(&pod.identity)?);
+        }
+        [mode, domain, index, journal_flag, journal_dir]
+            if mode == "game" && journal_flag == "--journal-dir" =>
+        {
+            let index: u32 = index.parse().map_err(|_| "expected a u32 seed index")?;
+            let starting_player = PlayerId((index % 4) as u8);
+            let pod = template
+                .prepare(starting_player, play::seed_for(domain, index), 0)
+                .map_err(|e| e.to_string())?;
+            let config = PodMatchConfig {
+                pod: pod.normalized_config().clone(),
+                admission: pod.identity,
+            };
+            crate::recorded_game(Path::new(journal_dir), |record| {
+                play::run_prepared(
+                    build,
+                    template.catalog().catalog(),
+                    pod.prepared,
+                    config,
+                    starting_player,
+                    index == 0,
+                    Policy::Develop,
+                    std::array::from_fn(|p| ((index as usize + p) % 3) as u8),
+                    1024,
+                    None,
+                    record,
+                )
+            })?;
+        }
+        [mode, evidence] if mode == "replay" => {
+            let text = std::fs::read_to_string(evidence).map_err(|e| e.to_string())?;
+            let evidence: play::Evidence<PodMatchConfig> = strict_read(&text)?;
+            let prepared = evidence.config.prepare(&template)?;
+            play::verify_prepared(prepared, &evidence)?;
+            println!(
+                "{}",
+                canonical(&serde_json::json!({
+                    "status": "match_replay_verified",
+                    "state_sha256": evidence.final_state_sha256,
+                }))?
+            );
+        }
+        [mode, journal] if mode == "replay-live" => {
+            let reader = BufReader::new(File::open(journal).map_err(|e| e.to_string())?);
+            let report = play::replay_live_admitted(build, reader, |config: PodMatchConfig| {
+                config.prepare(&template)
+            })?;
+            println!("{}", canonical(&report)?);
+        }
+        _ => return Err(MATCH_USAGE.into()),
+    }
+    Ok(())
 }
 
 fn publish(report: serde_json::Value, verified: bool) -> Result<(), String> {

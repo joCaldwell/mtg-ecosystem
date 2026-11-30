@@ -39,6 +39,26 @@ fn io(e: std::io::Error) -> CoverageError {
     }
 }
 
+fn pinned_archive(bytes: &[u8]) -> Result<(&str, &'static AcceptedArchive, String), CoverageError> {
+    let text = std::str::from_utf8(bytes).map_err(|e| CoverageError::InvalidRecord {
+        line: 1,
+        reason: e.to_string(),
+    })?;
+    let header = text
+        .lines()
+        .next()
+        .ok_or_else(|| CoverageError::UnknownArchive {
+            reason: "empty archive".into(),
+        })?;
+    let accepted = crate::ingest::current_manifest(header)
+        .map_err(|reason| CoverageError::UnknownArchive { reason })?;
+    let hash = sha256(bytes);
+    if accepted.file_sha256.as_deref() != Some(hash.as_str()) {
+        return Err(CoverageError::ArchiveHashMismatch);
+    }
+    Ok((text, accepted, hash))
+}
+
 fn verified_rows(
     archive: &AcceptedArchive,
     text: &str,
@@ -60,6 +80,36 @@ fn verified_rows(
     }
     evidence.finish().map_err(|reason| invalid(1, reason))
 }
+
+pub struct InspectedRecord {
+    pub name: String,
+    pub oracle_text: Option<String>,
+    pub result: CompileResult,
+}
+
+/// Verify the registered current archive and lower only the named cards.
+pub fn inspect_records(
+    archive: &Path,
+    names: &[String],
+) -> Result<Vec<InspectedRecord>, CoverageError> {
+    let bytes = fs::read(archive).map_err(io)?;
+    let (text, accepted, _) = pinned_archive(&bytes)?;
+    let mut records = Vec::new();
+    verified_rows(accepted, text, |_, row| {
+        if let Some(name) = row.source["name"].as_str()
+            && names.iter().any(|wanted| wanted == name)
+        {
+            records.push(InspectedRecord {
+                name: name.into(),
+                oracle_text: row.source["oracle_text"].as_str().map(str::to_owned),
+                result: compile_result(compose::lower(accepted, row.card_input())),
+            });
+        }
+        Ok(())
+    })?;
+    Ok(records)
+}
+
 #[derive(Debug, Serialize)]
 pub struct ReasonCount {
     pub status: String,
@@ -338,21 +388,7 @@ pub struct CompositionGap {
 /// lower, every blocker composition names ([`record_blockers`]).
 pub fn composition_gaps(archive: &Path) -> Result<Vec<CompositionGap>, CoverageError> {
     let bytes = fs::read(archive).map_err(io)?;
-    let text = std::str::from_utf8(&bytes).map_err(|e| CoverageError::InvalidRecord {
-        line: 1,
-        reason: e.to_string(),
-    })?;
-    let header = text
-        .lines()
-        .next()
-        .ok_or_else(|| CoverageError::UnknownArchive {
-            reason: "empty archive".into(),
-        })?;
-    let accepted = crate::ingest::current_manifest(header)
-        .map_err(|reason| CoverageError::UnknownArchive { reason })?;
-    if accepted.file_sha256.as_deref() != Some(sha256(&bytes).as_str()) {
-        return Err(CoverageError::ArchiveHashMismatch);
-    }
+    let (text, accepted, _) = pinned_archive(&bytes)?;
     let mut gaps = vec![];
     verified_rows(accepted, text, |_, row| {
         if exclusion(row).is_some() || compose::lower(accepted, row.card_input()).is_ok() {
@@ -386,22 +422,7 @@ pub fn coverage_selected(
     only: Option<&BTreeSet<String>>,
 ) -> Result<CoverageSummary, CoverageError> {
     let bytes = fs::read(archive).map_err(io)?;
-    let text = std::str::from_utf8(&bytes).map_err(|e| CoverageError::InvalidRecord {
-        line: 1,
-        reason: e.to_string(),
-    })?;
-    let header = text
-        .lines()
-        .next()
-        .ok_or_else(|| CoverageError::UnknownArchive {
-            reason: "empty archive".into(),
-        })?;
-    let accepted = crate::ingest::current_manifest(header)
-        .map_err(|reason| CoverageError::UnknownArchive { reason })?;
-    let hash = sha256(&bytes);
-    if accepted.file_sha256.as_deref() != Some(hash.as_str()) {
-        return Err(CoverageError::ArchiveHashMismatch);
-    }
+    let (text, accepted, hash) = pinned_archive(&bytes)?;
     let mut summary = CoverageSummary {
         report_version: 1,
         archive_sha256: hash,

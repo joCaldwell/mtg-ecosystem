@@ -27,4 +27,3 @@ workspace = true
 [[bin]]
 name = "mtg-sim"
 path = "src/main.rs"
-test = false

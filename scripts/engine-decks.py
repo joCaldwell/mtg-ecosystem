@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generic Archive R5 deck harness: coverage, staging, play and paired benches.
+"""Commander deck harness: coverage, staging, play and paired benches.
 
   engine-decks.py coverage SIM --out NEW_DIR [--decks SNAPSHOT] [--all] [--archive R7.jsonl] [--baseline REPORT]
-  engine-decks.py stage SIM OUTPUT (--deck NAME | --decklist FILE) [--decks FILE] [--archive R5.jsonl]
-  engine-decks.py play (DECK | --decklist FILE) [SEED] [--decks FILE] [--archive R5.jsonl]
+  engine-decks.py stage SIM OUTPUT (--deck NAME | --decklist FILE) [--decks FILE] [--archive R7.jsonl]
+  engine-decks.py play (DECK | --decklist FILE) [SEED] [--decks FILE] [--archive R7.jsonl]
   engine-decks.py bench SIM --bulk-artifact DIR --manifest-sha SHA --pod-decks A.json --swap SLOT:REMOVE:ADD
                         --blocks N --out NEW_DIR [--seed-start N] [--threads N] [--decision-limit N]
 
@@ -15,8 +15,9 @@ The scoreboard classifies every blocker of every unsupported card (blockers.tsv)
 into a family and reports, per family, the deck slots and unique deck cards it
 touches and those it alone blocks ("sole": fixing the family alone unlocks
 them), and with --all the same for Commander-legal archive cards. --all scans
-the whole archive instead of only the snapshot's Oracle IDs. stage and play wrap stage-deck.py and
-play-deck.sh. bench runs one bench-pair process, saves its report and renders a
+the whole archive instead of only the snapshot's Oracle IDs. stage admits one
+deck into a four-seat R7 pod. play runs and replays that pod from committed HEAD.
+bench runs one bench-pair process, saves its report and renders a
 Markdown summary. Rust owns scheduling, substitutions and statistics.
 Inputs default to this checkout's generated/ file, else the primary checkout's.
 """

@@ -199,20 +199,20 @@ esac
         calls = []
         fake = lambda command, **_: (calls.append(command), type('R', (), {'returncode': 0})())[1]
         with patch.object(decks.subprocess, 'run', fake):
-            self.assertEqual(0, decks.main(['play', '--decklist', 'deck.json', '3', '--archive', 'r4.jsonl']))
+            self.assertEqual(0, decks.main(['play', '--decklist', 'deck.json', '3', '--archive', 'copied-r7.jsonl']))
             self.assertEqual(0, decks.main(['stage', 'SIM', 'OUT', '--decklist', 'deck.json', '--decks', 'd.json']))
-        self.assertEqual(['--decklist', 'deck.json', '3', '--archive', 'r4.jsonl'], calls[0][2:])
+        self.assertEqual(['--decklist', 'deck.json', '3', '--archive', 'copied-r7.jsonl'], calls[0][2:])
         self.assertTrue(calls[0][1].endswith('play-deck.sh'))
         self.assertEqual(['SIM', 'OUT', '--decklist', 'deck.json', '--decks', 'd.json'], calls[1][3:])
 
-    def test_stage_template_is_the_reviewed_current_profile(self):
+    def test_stage_uses_the_registered_r7_compile_inputs(self):
         stage = importlib.util.spec_from_file_location('stage', Path(__file__).with_name('stage-deck.py'))
         module = importlib.util.module_from_spec(stage)
         stage.loader.exec_module(module)
-        template = json.loads(module.TEMPLATE.read_text())
-        self.assertEqual('commander-foundations-v1', template['name'])
-        self.assertTrue((module.TEMPLATE.parent / template['commander_policy']['banned_list']).is_file())
-        self.assertTrue((module.FIXTURES / module.R5_MANIFEST).is_file())
+        inputs = json.loads(module.INPUTS.read_text())
+        self.assertEqual(5, inputs['archive']['schemaVersion'])
+        self.assertEqual('oracle-ast-phase1-r7-candidate.jsonl', inputs['archive']['file'])
+        self.assertTrue((module.INPUTS.parent / inputs['r6']['archiveManifest']).is_file())
 
 
 if __name__ == '__main__':

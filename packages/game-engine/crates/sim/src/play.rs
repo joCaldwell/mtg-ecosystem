@@ -5,7 +5,7 @@ use mtg_core::{
     Advance, Budget, BuildIdentity, Game, MatchConfig, Observation, PlayerId, Prepared,
     QueryResult, QueryValue, ReplayJournal, SnapshotVerifier, TraceMode,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 #[cfg(test)]
 mod replay_reuse_tests;
 pub const DECISION_LIMIT: usize = 100_000;
@@ -20,8 +20,8 @@ pub struct Checkpoint {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Evidence {
-    pub config: MatchConfig,
+pub struct Evidence<C = MatchConfig> {
+    pub config: C,
     pub policy: Policy,
     pub mulligans: [u8; 4],
     pub journal: ReplayJournal,
@@ -104,17 +104,48 @@ pub fn run(
     policy: Policy,
     mulligans: [u8; 4],
     quantum: u64,
+    sink: Option<&mut dyn crate::events::EventSink>,
+    record: impl FnMut(&serde_json::Value) -> Result<(), String>,
+) -> Result<Evidence, String> {
+    let seed_zero = config.seed == seed_for(&config.profile, 0);
+    let starting_player = config.starting_player;
+    let prepared =
+        Prepared::admit_pod(catalog.clone(), config.clone()).map_err(|e| format!("{e:?}"))?;
+    run_prepared(
+        build,
+        catalog,
+        prepared,
+        config,
+        starting_player,
+        seed_zero,
+        policy,
+        mulligans,
+        quantum,
+        sink,
+        record,
+    )
+}
+
+/// Run the same finite driver after the caller admits a fixed or dynamic pod.
+pub fn run_prepared<C: Serialize>(
+    build: BuildIdentity,
+    catalog: &Catalog,
+    prepared: Prepared,
+    config: C,
+    starting_player: PlayerId,
+    seed_zero: bool,
+    policy: Policy,
+    mulligans: [u8; 4],
+    quantum: u64,
     mut sink: Option<&mut dyn crate::events::EventSink>,
     mut record: impl FnMut(&serde_json::Value) -> Result<(), String>,
-) -> Result<Evidence, String> {
+) -> Result<Evidence<C>, String> {
     if quantum == 0 {
         return Err("positive match quantum required".into());
     }
-    let prepared =
-        Prepared::admit_pod(catalog.clone(), config.clone()).map_err(|e| format!("{e:?}"))?;
     let trace_mode = if sink.is_some() {
         TraceMode::Stream
-    } else if config.seed == seed_for(&config.profile, 0) || policy == Policy::DrawOnly {
+    } else if seed_zero || policy == Policy::DrawOnly {
         TraceMode::Detailed
     } else {
         TraceMode::Off
@@ -124,8 +155,7 @@ pub fn run(
         &serde_json::json!({"kind":"header","build_id":build.id,"config":config,"policy":policy,"mulligans":mulligans}),
     )?;
     let mut strategy = Strategy::new(catalog, policy, mulligans);
-    let selected_checkpoints =
-        config.seed == seed_for(&config.profile, 0) && policy == Policy::Develop;
+    let selected_checkpoints = seed_zero && policy == Policy::Develop;
     let mut checkpoints = vec![];
     if selected_checkpoints {
         checkpoints.push(Checkpoint {
@@ -279,7 +309,7 @@ pub fn run(
         sink.finish(&crate::events::PodOutcome {
             index: 0,
             slots: [0, 1, 2, 3],
-            starter: usize::from(config.starting_player.0),
+            starter: usize::from(starting_player.0),
             terminal: matches!(outcome.as_str(), "finished" | "draw"),
             decision_capped: decisions >= DECISION_LIMIT,
             budget_capped: matches!(outcome.as_str(), "advance_limit" | "host_limit"),
@@ -324,7 +354,7 @@ pub fn seed_for(profile: &str, index: u32) -> [u8; 32] {
 
 // Host counters are retained diagnostics. These guards enforce the published
 // ceilings without claiming independent reconstruction of exact query costs.
-fn verify_host_metrics(e: &Evidence) -> Result<(), String> {
+fn verify_host_metrics<C>(e: &Evidence<C>) -> Result<(), String> {
     if e.trace_mode == TraceMode::Compact {
         return Err("match driver never emits compact trace evidence".into());
     }
@@ -349,8 +379,16 @@ fn verify_replay(
     catalog: &Catalog,
     e: &Evidence,
 ) -> Result<Vec<(PlayerId, mtg_core::PlayerLossReason)>, String> {
-    verify_host_metrics(e)?;
     let p = Prepared::admit_pod(catalog.clone(), e.config.clone()).map_err(|e| format!("{e:?}"))?;
+    verify_prepared(p, e)
+}
+/// Verify the full accepted tape and all retained checkpoints against an
+/// independently admitted starting state.
+pub fn verify_prepared<C>(
+    p: Prepared,
+    e: &Evidence<C>,
+) -> Result<Vec<(PlayerId, mtg_core::PlayerLossReason)>, String> {
+    verify_host_metrics(e)?;
     let mut verifier = SnapshotVerifier::new(p.clone(), e.trace_mode);
     for checkpoint in &e.checkpoints {
         let restored = verifier.verify(&checkpoint.snapshot)?;
@@ -400,7 +438,7 @@ fn verify_replay(
     verify_terminal_result(&g, e)?;
     Ok(loss_facts)
 }
-fn verify_terminal_result(game: &Game, e: &Evidence) -> Result<(), String> {
+fn verify_terminal_result<C>(game: &Game, e: &Evidence<C>) -> Result<(), String> {
     let mut probe = game.fork();
     match (e.outcome.as_str(), probe.advance(Budget::new(1)), e.winner) {
         ("finished", Advance::Finished { winner }, Some(reported)) if winner == reported => {}
@@ -434,10 +472,10 @@ fn survivor_counts(game: &Game) -> Result<Vec<usize>, String> {
 // format, never a player-facing observation or a general state import.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum LiveRecord {
+enum LiveRecord<C> {
     Header {
         build_id: String,
-        config: Box<MatchConfig>,
+        config: Box<C>,
         policy: Policy,
         mulligans: [u8; 4],
     },
@@ -457,8 +495,8 @@ fn required_winner<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Option<PlayerId>, D::Error> {
     Option::<PlayerId>::deserialize(deserializer)
 }
-struct LiveHeader {
-    config: MatchConfig,
+struct LiveHeader<C> {
+    config: C,
     policy: Policy,
     mulligans: [u8; 4],
 }
@@ -468,17 +506,17 @@ struct LiveFooter {
     state_sha256: String,
     rule_boundary: u64,
 }
-struct DecodedLive {
-    header: LiveHeader,
+struct DecodedLive<C> {
+    header: LiveHeader<C>,
     inputs: Vec<mtg_core::AcceptedInput>,
     footer: Option<LiveFooter>,
     incomplete_tail: bool,
 }
 const MAX_LIVE_RECORD_BYTES: usize = 1_048_576;
-fn decode_live(
+fn decode_live<C: DeserializeOwned>(
     build: BuildIdentity,
     mut reader: impl std::io::BufRead,
-) -> Result<DecodedLive, String> {
+) -> Result<DecodedLive<C>, String> {
     use std::io::{BufRead, Read};
     let (mut header, mut footer, mut inputs, mut incomplete_tail) = (None, None, vec![], false);
     let mut line_number = 0;
@@ -512,7 +550,7 @@ fn decode_live(
             ));
         }
         let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
-        let record: LiveRecord = strict_read(text)
+        let record: LiveRecord<C> = strict_read(text)
             .map_err(|e| format!("invalid live journal record at line{line_number}: {e}"))?;
         match record {
             LiveRecord::Header {
@@ -573,12 +611,21 @@ pub fn replay_live(
     catalog: &Catalog,
     reader: impl std::io::BufRead,
 ) -> Result<serde_json::Value, String> {
+    replay_live_admitted(build, reader, |config: MatchConfig| {
+        if config.profile != profile {
+            return Err("replay profile mismatch".into());
+        }
+        Prepared::admit_pod(catalog.clone(), config).map_err(|e| format!("{e:?}"))
+    })
+}
+
+pub fn replay_live_admitted<C: DeserializeOwned>(
+    build: BuildIdentity,
+    reader: impl std::io::BufRead,
+    admit: impl FnOnce(C) -> Result<Prepared, String>,
+) -> Result<serde_json::Value, String> {
     let decoded = decode_live(build, reader)?;
-    if decoded.header.config.profile != profile {
-        return Err("replay profile mismatch".into());
-    }
-    let prepared = Prepared::admit_pod(catalog.clone(), decoded.header.config)
-        .map_err(|e| format!("{e:?}"))?;
+    let prepared = admit(decoded.header.config)?;
     let mut game = Game::with_trace(prepared, TraceMode::Off);
     for input in &decoded.inputs {
         let budget = if let Some(footer) = &decoded.footer {
@@ -938,7 +985,9 @@ mod admission_and_host_tests {
             .as_object_mut()
             .unwrap()
             .remove("winner");
-        assert!(decode_live(BUILD, std::io::Cursor::new(live_bytes(&records))).is_err());
+        assert!(
+            decode_live::<MatchConfig>(BUILD, std::io::Cursor::new(live_bytes(&records))).is_err()
+        );
     }
     #[test]
     fn live_decoder_rejects_complete_malformed_unknown_duplicate_and_misordered_records() {
@@ -953,14 +1002,23 @@ mod admission_and_host_tests {
             vec![header.clone(), footer.clone(), accepted.clone()],
             vec![header.clone(), footer.clone(), footer.clone()],
         ] {
-            assert!(decode_live(BUILD, std::io::Cursor::new(live_bytes(&invalid))).is_err());
+            assert!(
+                decode_live::<MatchConfig>(BUILD, std::io::Cursor::new(live_bytes(&invalid)))
+                    .is_err()
+            );
         }
         let mut bad_header = header.clone();
         bad_header["build_id"] = serde_json::json!("other-build");
-        assert!(decode_live(BUILD, std::io::Cursor::new(live_bytes(&[bad_header]))).is_err());
+        assert!(
+            decode_live::<MatchConfig>(BUILD, std::io::Cursor::new(live_bytes(&[bad_header])))
+                .is_err()
+        );
         let mut unknown = header.clone();
         unknown["future_field"] = serde_json::json!(true);
-        assert!(decode_live(BUILD, std::io::Cursor::new(live_bytes(&[unknown]))).is_err());
+        assert!(
+            decode_live::<MatchConfig>(BUILD, std::io::Cursor::new(live_bytes(&[unknown])))
+                .is_err()
+        );
         for tail in [
             b"{not-json}\n".as_slice(),
             b"{\n".as_slice(),
@@ -968,7 +1026,7 @@ mod admission_and_host_tests {
         ] {
             let mut bytes = live_bytes(std::slice::from_ref(&header));
             bytes.extend_from_slice(tail);
-            assert!(decode_live(BUILD, std::io::Cursor::new(bytes)).is_err());
+            assert!(decode_live::<MatchConfig>(BUILD, std::io::Cursor::new(bytes)).is_err());
         }
         assert!(
             replay_live(
@@ -980,7 +1038,7 @@ mod admission_and_host_tests {
             .is_err()
         );
         assert!(
-            decode_live(
+            decode_live::<MatchConfig>(
                 BUILD,
                 std::io::Cursor::new(vec![b' '; MAX_LIVE_RECORD_BYTES + 1])
             )

@@ -24,6 +24,7 @@ const USAGE: &str = "usage: mtg-sim COMMAND
   catalog verify [--promotion] ARCHIVE PROVENANCE
   schema
   deck-inspect --artifact DIR --manifest-sha SHA --decks JSON
+  pod-match --bulk-artifact DIR --manifest-sha SHA --pod-decks JSON COMMAND
   match-game PROFILE INDEX --journal-dir ABSOLUTE_DIR
   match-replay PROFILE EVIDENCE
   match-replay-live PROFILE JOURNAL
@@ -172,6 +173,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             serde_json::to_string_pretty(&mtg_contracts::catalog_schema())?
         ),
         Some("deck-inspect") => pod_cli::inspect(BUILD, &args)?,
+        Some("pod-match") => pod_cli::match_command(BUILD, &args[1..])?,
         Some("bench-pair") => pod_cli::pair(BUILD, &args[1..])?,
         Some("bench-pods") => pod_cli::bench(BUILD, &args[1..])?,
         Some("match-game") if args.len() == 5 && args[3] == "--journal-dir" => {
@@ -181,29 +183,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 play::seed_for(&args[1], index),
                 PlayerId((index % 4) as u8),
             )?;
-            let start = Instant::now();
-            let mut journal: Option<LiveJournal> = None;
-            let mut evidence = play::run(
-                BUILD,
-                mtg_core::match_profile(&args[1])
-                    .ok_or("unknown match profile")?
-                    .catalog(),
-                config,
-                Policy::Develop,
-                std::array::from_fn(|p| ((index as usize + p) % 3) as u8),
-                1024,
-                None,
-                |record| match &mut journal {
-                    Some(journal) => journal.append(record),
-                    None => {
-                        journal = Some(LiveJournal::new(Path::new(&args[4]), record)?);
-                        Ok(())
-                    }
-                },
-            )?;
-            journal.ok_or("missing live journal")?.file.sync_data()?;
-            evidence.elapsed_millis = start.elapsed().as_millis();
-            println!("{}", canonical(&evidence)?);
+            let profile = mtg_core::match_profile(&args[1]).ok_or("unknown match profile")?;
+            recorded_game(Path::new(&args[4]), |record| {
+                play::run(
+                    BUILD,
+                    profile.catalog(),
+                    config,
+                    Policy::Develop,
+                    std::array::from_fn(|p| ((index as usize + p) % 3) as u8),
+                    1024,
+                    None,
+                    record,
+                )
+            })?;
         }
         Some("match-replay") if args.len() == 3 => {
             let profile = mtg_core::match_profile(&args[1]).ok_or("unknown match profile")?;
@@ -234,6 +226,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => return Err(USAGE.into()),
     }
+    Ok(())
+}
+
+fn recorded_game<C: serde::Serialize>(
+    directory: &Path,
+    run: impl FnOnce(
+        &mut dyn FnMut(&serde_json::Value) -> Result<(), String>,
+    ) -> Result<play::Evidence<C>, String>,
+) -> Result<(), String> {
+    let start = Instant::now();
+    let mut journal: Option<LiveJournal> = None;
+    let mut evidence = run(&mut |record| match &mut journal {
+        Some(journal) => journal.append(record),
+        None => {
+            journal = Some(LiveJournal::new(directory, record)?);
+            Ok(())
+        }
+    })?;
+    journal
+        .ok_or("missing live journal")?
+        .file
+        .sync_data()
+        .map_err(|e| e.to_string())?;
+    evidence.elapsed_millis = start.elapsed().as_millis();
+    println!("{}", canonical(&evidence)?);
     Ok(())
 }
 
