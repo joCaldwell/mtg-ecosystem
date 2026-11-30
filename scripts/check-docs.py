@@ -11,9 +11,9 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 # Whole-repository ceilings include manuals, skills, examples and fenced code.
 # Consolidate within canonical owners before considering a deliberate policy change.
-MAX_FILES = 40
-MAX_WORDS = 60_000
-MAX_FILE_WORDS = 9_000
+MAX_FILES = 28
+MAX_WORDS = 32_500
+MAX_FILE_WORDS = 5_500
 
 
 def markdown_source(path):

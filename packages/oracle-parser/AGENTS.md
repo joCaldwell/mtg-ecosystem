@@ -1,11 +1,13 @@
 # Oracle parser
 
+Kind: Agent rules.
+
 Read the root manual and [parser guide](../../docs/oracle_parser.md), which owns
 AST, printed evidence, archive and ingestion contracts. This package owns the TypeScript
 syntax AST and printed evidence. Root scripts own ingestion/archive
 tooling. Rust owns semantic analysis, lowering and executable IR
 ([system ownership](../../README.md#system-architecture),
-[current engine scope](../../docs/game-engine-current.md)). Grammar and AST
+[engine architecture](../../docs/game-engine-architecture.md)). Grammar and AST
 work is general, prioritized by concept generality in the
 [foundation plan](../../docs/game-engine-rework.md#foundation-systems), and
 folds wording-specific AST variants into general shapes. Parse-only or

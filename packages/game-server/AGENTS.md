@@ -1,6 +1,8 @@
 # Local Rust host and generated clients
 
-Read [the current engine map](../../docs/game-engine-current.md),
+Kind: Agent rules.
+
+Read the [engine architecture](../../docs/game-engine-architecture.md),
 [hosting contract](../../docs/game-engine-server.md), [client delivery](../../docs/game-client.md)
 and [focused verification](../../docs/game-engine-development.md#choose-focused-checks).
 Rust DTOs/public core types own the protocol; generated schemas/SDK follow them,

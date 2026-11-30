@@ -1,5 +1,7 @@
 # Generated protocol SDK
 
+Kind: Agent rules.
+
 Read the [parent server manual](../AGENTS.md) and [README](README.md), which owns
 build, verification and browser-proof commands. Rust public DTOs/protocol own wire
 definitions; never handwrite observations, responses, tuples, quantities or

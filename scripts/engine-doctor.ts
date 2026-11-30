@@ -74,7 +74,7 @@ export function inspectEngine(options: Options): Check[] {
       const available = freeBytes(existing);
       const gib = available / 1024 ** 3;
       const status = available < 256 * 1024 ** 2 ? "fail" : available < 2 * 1024 ** 3 ? "warn" : "ok";
-      add(label, status, `${gib.toFixed(2)} GiB available; this is not a native-build budget approval`, status === "ok" ? undefined : "Inspect storage with the build owner; preserve evidence and existing caches. See docs/game-engine-storage.md.");
+      add(label, status, `${gib.toFixed(2)} GiB available; this is not a native-build budget approval`, status === "ok" ? undefined : "Inspect storage with the build owner; preserve evidence and existing caches. See docs/game-engine-development.md#storage-and-cleanup.");
     } catch { add(label, "fail", "Cannot inspect filesystem capacity.", "Check directory access and mount availability."); }
   }
   add("Cargo cache", "ok", env.CARGO_TARGET_DIR ? "Selected target inherited; no cache created or modified. Use engine-cache.py status for the resolved path and budget." : "Cargo default target; coordinate native builds and cache selection with the build owner.");

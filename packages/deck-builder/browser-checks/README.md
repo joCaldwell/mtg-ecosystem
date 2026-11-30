@@ -1,5 +1,7 @@
 # Multiverse browser regressions
 
+Kind: Agent rules.
+
 Disposable source-backed browser fixtures verify focus, layout, stored data and
 accessibility. This nested dev package is outside the root workspace, package
 `check` gates and Docker context. It builds `packages/multiverse`, uses backend
@@ -54,8 +56,7 @@ node check-product-shell.mjs --origin http://127.0.0.1:8830 --out ../.dev/produc
 ```
 
 Hosted native game sessions use `../../game/browser-checks/check-product-session.ts --help`.
-The backend's `scripts/check-deck-editor*.mjs` also consume this fixture. Accepted
-frontend evidence lives in [client evidence](../../../docs/game-client.md#reproducibility-and-current-acceptance).
+The backend's `scripts/check-deck-editor*.mjs` also consume this fixture.
 
 ## Header scroll timing
 

@@ -1,7 +1,9 @@
 # Multiverse game application
 
+Kind: Contract.
+
 Setup, public exports and commands for this package. Ownership rules are in
-[the package manual](AGENTS.md); behavior and remaining gates are in
+[the package manual](AGENTS.md); behavior is in
 [client contracts](../../docs/game-client.md). Multiverse composes `/server` with
 the existing deck/account host in one process; `@multiverse/game-client` preserves
 the former browser exports.
@@ -15,7 +17,7 @@ the former browser exports.
   feedback only. Public declarations need no SDK-generated inputs.
 - Node-only `/verify-preview` exports `verifyPreviewFixtures()` for consumer builds,
   checking recorded fixture hashes and capture/catalog/viewer/source binding without
-  native/SDK generation. Historical fixture provenance is no fresh native acceptance.
+  native/SDK generation. Fixture provenance is no fresh native acceptance.
 - `/session` exports `GameSession({gameId, bootstrapFile, headingLevel, interactive})`
   over a memory-only imported File and the same-origin `/api/games/:id/native`
   endpoint with account cookies plus human seat authorization. Reload requires a
@@ -73,4 +75,4 @@ four human-owned seats with no bots; it starts neither host nor Cargo. It checks
 separate permitted views, duplicate-tab lock ownership, reimport, CSP, empty
 persistence and GET-only traffic; injected faults are labelled. Fixture and opening
 proofs do not qualify full games, Safari or human usability; see
-[acceptance](../../docs/game-client.md#reproducibility-and-current-acceptance).
+[qualification](../../docs/game-client.md#qualification).

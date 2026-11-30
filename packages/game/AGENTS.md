@@ -1,5 +1,7 @@
 # Game application
 
+Kind: Agent rules.
+
 Read root guidance, [client contracts](../../docs/game-client.md) and [setup](README.md).
 This application owns `web/` (decision/session UI and preview), `server/`
 (launch/recovery, native/bot lifetime and human-seat proxy) and `shared/`

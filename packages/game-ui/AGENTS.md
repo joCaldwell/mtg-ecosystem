@@ -1,5 +1,7 @@
 # Shared game presentation
 
+Kind: Agent rules.
+
 This package is the public display boundary used by the unified product and the
 standalone game-client harness. Read the root manual before editing.
 
