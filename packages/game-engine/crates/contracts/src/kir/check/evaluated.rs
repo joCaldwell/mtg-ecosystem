@@ -246,6 +246,7 @@ impl Walk<'_, '_> {
                     },
                 such_that: None,
             } => Ok(()),
+            Amount::TurnCasts { player, .. } if player.is_you() => Ok(()),
             amount => self.audit_verb_amount(amount),
         }
     }

@@ -109,7 +109,7 @@ impl TokenIdentity {
     }
 }
 
-/// CR 111.1: find the audited recipe in a direct or optional instruction.
+/// CR 111.1: find the one audited recipe of a creation instruction.
 pub(super) fn creating_token_recipe(
     instruction: &Instruction,
 ) -> Option<&mtg_contracts::kir::TokenSpec> {
@@ -117,6 +117,11 @@ pub(super) fn creating_token_recipe(
     let Instruction::Kernel { node, .. } = instruction;
     let body = match node {
         Node::Optional { node, .. } => node.as_ref(),
+        Node::If {
+            then,
+            otherwise: None,
+            ..
+        } => then.as_ref(),
         node => node,
     };
     match body {

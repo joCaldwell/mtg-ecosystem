@@ -53,6 +53,7 @@ enum Quantity<'a> {
     Hand,
     PerCounter(i64, &'a str),
     PerPlayer(i64),
+    PerCastThisTurn(i64),
     Expression,
 }
 
@@ -70,6 +71,7 @@ impl<'a> From<&'a ast::Amount> for Quantity<'a> {
                     _ => Self::Expression,
                 },
                 [Fixed(factor), PlayerCount(_)] => Self::PerPlayer(factor.value),
+                [Fixed(factor), CastCount(_)] => Self::PerCastThisTurn(factor.value),
                 _ => Self::Expression,
             },
             _ => Self::Expression,
@@ -286,13 +288,18 @@ fn printed_quantity(action: &Action<'_>, tail: &[&str]) -> (Quantity<'static>, u
     let verb = action.verb;
     if matches!(verb, ActionVerb::Discard) {
         let controller = matches!(action.who, ast::PlayerRef::You(_));
+        // "Discard your hand" or "discard all the cards in your hand".
+        let (lead, tail) = match tail {
+            ["all", "the", "cards", "in", rest @ ..] => (4, rest),
+            _ => (0, tail),
+        };
         let hand = if controller {
             matches!(tail, ["your", "hand", ..])
         } else {
             matches!(tail, ["their", "hand" | "hands", ..])
         };
         if hand {
-            return (Quantity::Hand, 2);
+            return (Quantity::Hand, lead + 2);
         }
     }
     if let [count, noun, ..] = tail {
@@ -334,6 +341,13 @@ fn proved_quantity(action: &Action<'_>, tail: &[&str]) -> Option<usize> {
     let after = &tail[count..];
     let counter = counter_multiplier(after);
     let count = match (action.quantity, counter) {
+        (Quantity::PerCastThisTurn(factor), None)
+            if printed == Quantity::Fixed(factor)
+                && after
+                    .starts_with(&["for", "each", "spell", "you've", "cast", "this", "turn"]) =>
+        {
+            count + 7
+        }
         (Quantity::PerCounter(factor, name), Some(words))
             if printed == Quantity::Fixed(factor) && words.iter().copied().eq(name.split(' ')) =>
         {

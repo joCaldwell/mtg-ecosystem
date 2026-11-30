@@ -110,6 +110,45 @@ pub(super) fn numbers_printed(
     }
 }
 
+/// CR 701.47a: bind the creature type and fixed count to the action's own
+/// certified clause, rather than accepting a number from elsewhere.
+pub(super) fn amass_printed(
+    line: &str,
+    ability: &ast::Ability,
+    segments: &[(Vec<String>, usize, usize)],
+) -> Result<(), Failure> {
+    let mut result = Ok(());
+    ability.visit_nodes(|path, node| {
+        let ast::AbilityNode::Effect(ast::Effect::Amass(amass)) = node else {
+            return;
+        };
+        let ast::Amount::Fixed(value) = amass.amount.as_ref() else {
+            return;
+        };
+        let subtype = format!("{}s", amass.subtype.to_lowercase());
+        let amount = value.value.to_string();
+        let matching = segments
+            .iter()
+            .filter(|(fields, _, _)| fields.iter().any(|field| contains_path(field, path)));
+        let mut clauses = matching.flat_map(|(_, start, end)| {
+            let text = rules_text(&line[*start..*end]);
+            let words: Vec<_> = text
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .collect();
+            words
+                .windows(3)
+                .filter(|phrase| phrase[0] == "amass")
+                .map(|phrase| phrase[1] == subtype && phrase[2] == amount)
+                .collect::<Vec<_>>()
+        });
+        if clauses.next() != Some(true) || clauses.next().is_some() {
+            result = Err(unsupported(path, "printed:amass:subtype-and-count"));
+        }
+    });
+    result
+}
+
 /// CR 109.5, 608.2d: R5 drops the chooser from "you may have [player]
 /// [draw/gain/lose/mill]." Recover it for a single evaluated step from its
 /// certified sentence. The original archived AST remains intact.

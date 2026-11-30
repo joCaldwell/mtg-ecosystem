@@ -110,30 +110,51 @@ pub(super) fn reflexive<'a>(
     let [before, after] = effects else {
         return Err(reject("payment_then_trigger"));
     };
-    let (
-        Some(pay_step @ ast::Effect::PayCost(pay)),
-        Some(trigger_step @ ast::Effect::CreateReflexiveTrigger(trigger)),
-    ) = (sole_step(before), sole_step(after))
+    let (Some(action), Some(trigger_step @ ast::Effect::CreateReflexiveTrigger(trigger))) =
+        (sole_step(before), sole_step(after))
     else {
-        return Err(reject("payment_then_trigger"));
+        return Err(reject("preceding_action"));
     };
-    reads_only(pay_step, &["who", "costs", "optional"])?;
     reads_only(trigger_step, &["event", "effects"])?;
+    if !matches!(trigger.event.as_ref(), ast::EffectCreateReflexiveTriggerEvent::PrecedingAction(action)
+        if action.performed && matches!(action.who.as_ref(), ast::PlayerRef::You(_)))
+    {
+        return Err(reject("preceding_action"));
+    }
+    let [sentence] = trigger.effects.as_slice() else {
+        return Err(reject("body"));
+    };
+    sole_step(sentence).ok_or_else(|| reject("body"))?;
+    let segments = site.resolution.segments(site.index)?;
+    if !certified_sentence(&segments, line, "/effects/1")
+        .is_some_and(|text| text.starts_with("When you do, "))
+    {
+        return Err(reject("printed_preceding_action"));
+    }
+    let printed_action = certified_sentence(&segments, line, "/effects/0");
+    if let ast::Effect::Exile(exile) = action {
+        reads_only(action, &["what", "optional"])?;
+        if exile.optional.is_none()
+            || !matches!(exile.what.as_ref(), ast::ObjectRef::It(_))
+            || printed_action != Some("you may exile it.")
+        {
+            return Err(reject("optional_exile"));
+        }
+        return Ok(Some(TriggerBody::ReflexiveExileAfterDeath(sentence)));
+    }
+    let ast::Effect::PayCost(pay) = action else {
+        return Err(reject("preceding_action"));
+    };
+    reads_only(action, &["who", "costs", "optional"])?;
     let [ast::Cost::Mana(cost)] = pay.costs.as_slice() else {
         return Err(reject("fixed_mana"));
     };
     if pay.optional.is_none()
         || !matches!(pay.who.as_ref(), ast::PlayerRef::You(_))
         || cost.multiplier.is_some()
-        || !matches!(trigger.event.as_ref(), ast::EffectCreateReflexiveTriggerEvent::PrecedingAction(action)
-            if action.performed && matches!(action.who.as_ref(), ast::PlayerRef::You(_)))
     {
         return Err(reject("payment_then_trigger"));
     }
-    let [sentence] = trigger.effects.as_slice() else {
-        return Err(reject("body"));
-    };
-    sole_step(sentence).ok_or_else(|| reject("body"))?;
     let mana = ingest::activation_mana(&cost.symbols, "effects.steps.costs")?;
     if mana.x || !mana.hybrid.is_empty() {
         return Err(reject("fixed_mana"));
@@ -143,15 +164,44 @@ pub(super) fn reflexive<'a>(
         .iter()
         .map(|symbol| format!("{{{symbol}}}"))
         .collect();
-    let segments = site.resolution.segments(site.index)?;
-    if !certified_sentence(&segments, line, "/effects/0")
+    if !printed_action
         .is_some_and(|text| text.eq_ignore_ascii_case(&format!("you may pay {printed_cost}.")))
-        || !certified_sentence(&segments, line, "/effects/1")
-            .is_some_and(|text| text.starts_with("When you do, "))
     {
         return Err(reject("printed_payment_then_trigger"));
     }
     Ok(Some(TriggerBody::Reflexive(mana.base, sentence)))
+}
+
+pub(super) fn lower_exile_reflexive(
+    sentence: &ast::Sentence,
+    condition: &TriggerCondition,
+    source_block: u32,
+) -> Result<Instruction, Failure> {
+    if *condition.pattern() != EventPattern::self_dies() {
+        return Err(reject("death_of_source"));
+    }
+    let [ast::Effect::ReturnToHand(step)] = sentence.steps.as_slice() else {
+        return Err(reject("exile_followup"));
+    };
+    if step.to != ast::EffectReturnToHandTo::Your {
+        return Err(reject("exile_followup_recipient"));
+    }
+    direct_sentence(sentence)?;
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    append_spell_effects(
+        &mut program,
+        std::slice::from_ref(sentence),
+        source_block as usize,
+        &mut BTreeMap::new(),
+        PlayerBinding::Unbound,
+        Context::Triggered,
+    )?;
+    Ok(Instruction::Kernel {
+        node: Node::ReflexiveExileAfterDeath {
+            program: Box::new(program),
+        },
+        source_block,
+    })
 }
 
 fn sole_step(sentence: &ast::Sentence) -> Option<&ast::Effect> {

@@ -632,6 +632,7 @@ fn graveyard_other(set: &SetExpr) -> bool {
 fn condition_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { .. } => true,
+        Amount::CommandZoneCasts { player } => *player == PlayerExpr::static_controller(),
         // CR 122.1: counters of one kind on the source are public. A count of
         // all kinds is rejected first by `counts_all_counter_kinds`.
         Amount::CountersOn {
@@ -726,6 +727,8 @@ fn cda_amount(amount: &Amount) -> bool {
             matches!(set, SetExpr::Matching { zone, .. } if !zone.hidden()) && cda_set(set)
         }
         Amount::CountPlayers { .. }
+        | Amount::CommandZoneCasts { .. }
+        | Amount::TurnCasts { .. }
         | Amount::CountChosenCreatureType { .. }
         | Amount::Var { .. }
         | Amount::StatOf { .. }
@@ -739,6 +742,14 @@ fn cda_amount(amount: &Amount) -> bool {
         | Amount::Half { .. }
         | Amount::UpkeepsInControl { .. }
         | Amount::OtherCastsManaValue { .. } => false,
+    }
+}
+
+fn pt_modifier_amount(amount: &Amount) -> bool {
+    match amount {
+        Amount::CommandZoneCasts { player } => *player == PlayerExpr::static_controller(),
+        Amount::Times { factor, of } => *factor > Quantity::zero() && pt_modifier_amount(of),
+        other => cda_amount(other),
     }
 }
 
@@ -1286,7 +1297,7 @@ impl crate::StaticAbility {
                             creature_scope(affects, kind)
                                 && [power, toughness]
                                     .into_iter()
-                                    .all(|n| n.as_fixed().is_some() || cda_amount(n))
+                                    .all(|n| n.as_fixed().is_some() || pt_modifier_amount(n))
                         }
                         Change::SetPowerToughness { power, toughness } => {
                             creature_scope(affects, kind)

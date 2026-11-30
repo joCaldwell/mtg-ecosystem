@@ -51,8 +51,9 @@
 //! or an unread keyword printing (`keyword:<field>`); another pronoun, or a
 //! relation field's player word (`relation:<field>=<word>`); a
 //! nested ability other than a quoted grant, or a delayed or reflexive
-//! trigger whose instructions take its own targets, relations or bound
-//! values (CR 603.7, 603.12); a pronoun inside a delayed trigger whose event
+//! trigger whose instructions take unproved relations or bound values;
+//! only a reflexive body after fixed mana payment or the source's death-event
+//! exile may name its own targets (CR 603.7, 603.12). A pronoun inside a delayed trigger whose event
 //! has an object (CR 603.7c); more than one binding or an unannounced X; a
 //! keyword cost of a static keyword; a payer chosen at resolution ("unless
 //! any player pays"); intrinsic payment choices; an entry, alternative-cost
@@ -66,7 +67,14 @@
 //! looked-at cards). After a cost moved the source, "it" names the source
 //! only as a damage source, by its last known information (CR 608.2h).
 //! "If you do"/"If you don't" follows exactly one optional instruction of
-//! the preceding sentence (CR 608.2c-d).
+//! the preceding sentence (CR 608.2c-d); "If you do" also follows a bare
+//! mandatory sacrifice, which may find nothing to sacrifice (CR 701.21a;
+//! Victimize). A move or introduced object hides earlier antecedents only
+//! within its own mode (CR 700.2). "That many" after one player's discard
+//! counts the cards that instruction discarded (CR 608.2c; Tolarian Winds,
+//! Heartwarming Redemption); a measured
+//! trigger's "that much" is read only by its first instruction, and an
+//! each-player or up-to producer rejects.
 //!
 //! "That player" names one player (CR 603.2, 603.10a, 608.2c, 608.2h):
 //!
@@ -107,7 +115,7 @@
 //! **Use.** Composition takes this account for every card; a declined card
 //! rejects with no fallback.
 use super::*;
-use crate::resolution::AbilityPaths;
+use crate::resolution::{AbilityPaths, mode_split};
 use crate::resolution::{
     BlockResolutionSpans, ControllerRole, LitBullet, LitSelection, PlayerRelation, RefEntry,
     RefEntryDerived, RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRef,
@@ -680,6 +688,29 @@ fn unadmitted(tree: &Tree<'_>) -> Proof<()> {
                 N::Ability(ability) if !admitted_ability(ability) => return Err(tag("kind")),
                 N::Effect(effect) => {
                     instruction_position(tree, path)?;
+                    match effect {
+                        ast::Effect::Variant53(status)
+                            if status.effect == ast::EffectVariant53Effect::BecomeMonarch =>
+                        {
+                            return Err(Decline(
+                                "vocabulary:effect=become-monarch:designation-and-source-independent-triggers".into(),
+                            ));
+                        }
+                        ast::Effect::ExileUntil(exile) => {
+                            let missing = match exile.until.as_ref() {
+                                ast::EffectExileUntilUntil::LeavesBattlefield(_) => {
+                                    "immediate-linked-return-on-departure"
+                                }
+                                ast::EffectExileUntilUntil::BecomesMonarch(_) => {
+                                    "immediate-linked-return-on-designation"
+                                }
+                            };
+                            return Err(Decline(format!(
+                                "vocabulary:effect=exile-until:{missing}"
+                            )));
+                        }
+                        _ => {}
+                    }
                     if !admitted_effect(effect) {
                         return Err(tag("effect"));
                     }
@@ -770,12 +801,14 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
             effect,
             E::AddMana(_)
                 | E::AdditionalLandPlays(_)
+                | E::Amass(_)
                 | E::Become(_)
                 | E::Cant(_)
                 | E::Color(_)
                 | E::CombatRule(_)
                 | E::Counter(_)
                 | E::CreateDelayedTrigger(_)
+                | E::CreateReflexiveTrigger(_)
                 | E::CreateToken(_)
                 | E::CreatureType(_)
                 | E::Damage(_)
@@ -874,6 +907,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::IsDealtDamage(_)
                 | T::Leaves(_)
                 | T::PhaseInTurn(_)
+                | T::PlayerAttacks(_)
                 | T::PutIntoGraveyard(_)
                 | T::Sacrifices(_)
                 | T::Variant37(_)
@@ -935,6 +969,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
         A::Attribute(_)
             | A::AttributeExtremum(_)
             | A::AttributeSum(_)
+            | A::CastCount(_)
             | A::Chosen(_)
             | A::Count(_)
             | A::CounterCount(_)
@@ -1091,7 +1126,7 @@ fn relation(field: &str, word: &str) -> Relation {
         ("control" | "owner", "that-player") => Relation::ThatPlayer,
         // Words of these fields that name no player of the block: this
         // turn, the next turn, any or every player's, a damage recipient.
-        ("during", "this-turn")
+        ("during", "this-turn" | "this-game")
         | ("owner", "all-opponents" | "all-players" | "any")
         | ("to", "any" | "any-target" | "each" | "object" | "player" | "your")
         | ("turn", "next")
@@ -1203,21 +1238,6 @@ fn letters(key: &str) -> bool {
     !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphabetic())
 }
 
-/// CR 700.2: the mode a path lies in, and the path within it.
-fn mode_split(path: &str) -> (&str, &str) {
-    let (mut end, mut from) = (0, 0);
-    while let Some(at) = path[from..].find("/options/") {
-        let start = from + at + "/options/".len();
-        match index(&path[start..]) {
-            Some((_, rest)) => {
-                end = path.len() - rest.len();
-                from = end;
-            }
-            None => from = start,
-        }
-    }
-    path.split_at(end)
-}
 #[derive(Clone, Copy, PartialEq)]
 enum You {
     Role(ControllerRole),
@@ -1260,6 +1280,7 @@ enum Candidate {
     Related(PlayerRelation, ResolvedRef),
 }
 
+#[derive(Clone)]
 struct Walker<'a> {
     paths: &'a AbilityPaths<'a>,
     tree: &'a Tree<'a>,
@@ -1300,14 +1321,13 @@ struct Walker<'a> {
     delayed_events: Vec<String>,
     /// The trigger names the creature blocking the source.
     blocked_by: bool,
-    moved_before: bool,
-    /// The last instruction that moved an object it named.
-    last_move: Option<String>,
+    /// The instructions that moved an object they named, in order.
+    moves: Vec<String>,
     /// The objects instructions moved into a library, and those
     /// instructions (CR 400.2, 608.2h).
     hidden: Vec<(ResolvedRef, String)>,
-    /// An instruction introduced an object no reference names.
-    introduced: bool,
+    /// The instructions that introduced an object no reference names.
+    introduced: Vec<String>,
     /// A cost moved the source.
     source_moved: bool,
     mentioned: bool,
@@ -1333,9 +1353,26 @@ struct Walker<'a> {
     out: Vec<RefEntry>,
 }
 
+/// CR 700.2: whether the objects of an instruction at `at` can be what
+/// `path`'s reference names: an instruction in another mode of the same
+/// modal choice cannot, even when that mode ran first.
+fn in_scope(at: &str, path: &str) -> bool {
+    let (mode, _) = mode_split(at);
+    let Some(options) = mode.rfind("/options/") else {
+        return true;
+    };
+    let within = |prefix: &str| {
+        path.strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    within(mode) || !within(&mode[..options + "/options".len()])
+}
+
 /// CR 608.2c-d: "If you do"/"If you don't" refers to the one optional
 /// instruction of the preceding sentence: a bare sentence of instructions,
-/// exactly one of them optional and none decided by another player.
+/// exactly one of them optional and none decided by another player. "If
+/// you do" after a bare mandatory sacrifice ("Sacrifice a creature. If you
+/// do, ...") refers to whether that sacrifice was performed.
 fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
     paths.nodes().all(|(path, node)| {
         let ast::AbilityNode::Sentence(sentence) = node else {
@@ -1371,11 +1408,17 @@ fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         else {
             return false;
         };
-        steps
-            .iter()
-            .filter(|step| step.modifiers().optional)
-            .count()
-            == 1
+        let performed = matches!(
+            (sentence.condition.as_deref(), steps.as_slice()),
+            (Some(ast::Condition::YouDo(_)), [ast::Effect::Sacrifice(sacrifice)])
+                if sacrifice.optional.is_none() && matches!(*sacrifice.who, ast::PlayerRef::You(_))
+        );
+        (performed
+            || steps
+                .iter()
+                .filter(|step| step.modifiers().optional)
+                .count()
+                == 1)
             && steps
                 .iter()
                 .all(|step| step.modifiers().decided_by.is_none())
@@ -1546,10 +1589,9 @@ fn refs(
         delayed_events: vec![],
         sacrificed: vec![],
         blocked_by: matches!(trigger, Some(ast::Trigger::BecomesBlocked(t)) if t.by.is_some()),
-        moved_before: false,
-        last_move: None,
+        moves: vec![],
         hidden: vec![],
-        introduced: false,
+        introduced: vec![],
         source_moved: false,
         mentioned: false,
         source_event: false,
@@ -1845,13 +1887,40 @@ impl<'a> Walker<'a> {
         if self.repeats_subject(path, field) {
             return Ok(());
         }
-        // CR 603.7, 603.12: a delayed or reflexive trigger is an ability
-        // of its own; the targets it chooses, its relations and bound
-        // values take its scope, which the account does not model. The
-        // enclosing ability's objects it names keep theirs.
-        if let Some(ast::Effect::CreateDelayedTrigger(_) | ast::Effect::CreateReflexiveTrigger(_)) =
-            effect
-        {
+        // CR 603.12: a reflexive body chooses targets on its own stack
+        // entry. Keep its slots and antecedents local to that ability.
+        if matches!(effect, Some(ast::Effect::CreateReflexiveTrigger(_))) {
+            if self.kind != "triggered" || path != "/effects/1/steps/0" {
+                return Err(no("scope:nested-ability"));
+            }
+            let mut body = self.clone();
+            body.slots.clear();
+            body.players.clear();
+            body.permanent_targets.clear();
+            body.named
+                .retain(|(named, _)| matches!(named, Named::EventObject { .. }));
+            let before = body.out.len();
+            body.object(index, you)?;
+            let inner = format!("{path}/effects/");
+            for mut entry in body.out.drain(before..) {
+                if entry_path(&entry).starts_with(&inner) {
+                    let RefEntry::Ref(row) = &entry else {
+                        return Err(no("scope:nested-ability"));
+                    };
+                    match row.r#ref.as_ref() {
+                        ResolvedRef::Controller(_) | ResolvedRef::EventObject(_) => {}
+                        ResolvedRef::Target(_) if self.paths.selection_id(&row.path).is_some() => {}
+                        _ => return Err(no("scope:nested-ability")),
+                    }
+                    *path_and_scope(&mut entry).1 = Some(path.to_owned());
+                }
+                self.out.push(entry);
+            }
+            return Ok(());
+        }
+        // CR 603.7: a delayed ability may name objects from the enclosing
+        // ability, with independent targets and bindings still unproved.
+        if matches!(effect, Some(ast::Effect::CreateDelayedTrigger(_))) {
             let (before, slots) = (self.out.len(), self.slots.len());
             if tree.filled(&format!("{path}/trigger/what")) {
                 self.delayed_events.push(format!("{path}/effects/"));
@@ -2095,21 +2164,22 @@ impl<'a> Walker<'a> {
             _ => None,
         });
         // CR 603.2, 608.2c: "that much" in the ability's first instruction
-        // is the quantity the triggering event measured; after another
-        // instruction it may count that instruction's result ("discards
-        // their hand, then draws that many cards").
+        // is the quantity the triggering event measured. After one player's
+        // discard it counts the cards that discard moved ("discard all the
+        // cards in your hand, then draw that many cards"); a measured
+        // trigger's later "that much" could name either quantity and stays
+        // rejected.
         if matches!(amount, Some(ast::Amount::ThatMuch(_))) {
-            if self.kind != "triggered"
-                || self.grouped
-                || !self.trigger.is_some_and(measured)
-                || !step_of(path).is_some_and(first_instruction)
-            {
+            let measures = self.kind == "triggered" && self.trigger.is_some_and(measured);
+            let first = step_of(path).is_some_and(first_instruction);
+            let quantity = if measures && first && !self.grouped {
+                step_result("/trigger", StepResultRole::Quantity)
+            } else if !measures && let Some(producer) = self.paths.counted_producer(path) {
+                step_result(producer, StepResultRole::Quantity)
+            } else {
                 return Err(no("amount:that-much"));
-            }
-            self.refer(
-                path.to_owned(),
-                step_result("/trigger", StepResultRole::Quantity),
-            );
+            };
+            self.refer(path.to_owned(), quantity);
         }
         let amount_x = matches!(amount, Some(ast::Amount::X(_)))
             || tree.nodes(&format!("{path}/amount")).any(|node| {
@@ -2355,6 +2425,34 @@ impl<'a> Walker<'a> {
                         path.to_owned(),
                         step_result(step, StepResultRole::Selection),
                     );
+                }
+                // CR 115.1d, 608.2c: "Choose two target creature cards ...
+                // return the chosen cards": the one target group the block
+                // declared, which the target proof ties to its occurrence.
+                Reference::Object(ObjectRef::ChoiceResult(choice))
+                    if choice.which == ast::ObjectFilterChosenColorWhich::Chosen =>
+                {
+                    let declared: Vec<i64> = self
+                        .named
+                        .iter()
+                        .filter_map(|(named, at)| match named {
+                            Named::Target(slot)
+                                if step_of(at).is_some_and(|step| {
+                                    matches!(
+                                        self.paths.effect(step),
+                                        Some(ast::Effect::DeclareTarget(_))
+                                    ) && after(step, path)
+                                }) =>
+                            {
+                                Some(*slot)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    let [slot] = declared.as_slice() else {
+                        return Err(no("ref:choice-result"));
+                    };
+                    self.refer(path.to_owned(), target_ref(*slot));
                 }
                 // "They gain haste": a recipient pronoun is "them".
                 Reference::Recipient => {
@@ -2709,10 +2807,11 @@ impl<'a> Walker<'a> {
                 self.named.push((Named::Selection, format!("{path}/until")));
             }
         } else if let Some(effect) = effect {
-            self.introduced |= evidence::introduces(effect);
+            if evidence::introduces(effect) {
+                self.introduced.push(path.to_owned());
+            }
             if evidence::blocks_prior_object(effect) {
-                self.moved_before = true;
-                self.last_move = Some(path.to_owned());
+                self.moves.push(path.to_owned());
             }
             // CR 400.2, 608.2h: an object an instruction moved into a
             // library is known afterwards only by its last known
@@ -3111,15 +3210,17 @@ impl<'a> Walker<'a> {
         // after the last move ("sacrifice a land. If you do, search ... put
         // them onto the battlefield", "shuffles it ..., then reveals the top
         // card") is not an object that move could have named.
+        let reaches = |at: &&String| in_scope(at, path);
+        let last_move = self.moves.iter().rfind(reaches);
         let selected_after_move = matches!(entry, ResolvedRef::StepResult(result)
         if matches!(result.role, StepResultRole::Selection | StepResultRole::Objects)
-            && self.last_move.as_deref().is_some_and(|moved| {
-                after(moved, &result.step) && step_of(&result.step) != Some(moved)
+            && last_move.is_some_and(|moved| {
+                after(moved, &result.step) && step_of(&result.step) != Some(moved.as_str())
             }));
-        if self.moved_before && !selected_after_move {
+        if last_move.is_some() && !selected_after_move {
             return Err(no("pronoun:after-move"));
         }
-        if self.introduced {
+        if self.introduced.iter().any(|at| reaches(&at)) {
             return Err(no("pronoun:after-new-object"));
         }
         // CR 400.7, 608.2h: a source a cost moved is known only by its last
@@ -4045,7 +4146,56 @@ mod tests {
             you_do.clone()
         ]));
         assert!(!linked(vec![json!({"steps":[draw]}), you_do.clone()]));
-        assert!(!linked(vec![json!({"steps":[decided]}), you_do]));
+        assert!(!linked(vec![json!({"steps":[decided]}), you_do.clone()]));
+        // CR 701.21a: a bare mandatory sacrifice may find nothing, so "If
+        // you do" follows it; "If you don't" and an each-player sacrifice
+        // do not.
+        let sacrifice = json!({"effect":"sacrifice","who":{"player":"you"},
+            "what":{"ref":"filter","filter":{"types":["creature"]},"count":one}});
+        assert!(linked(vec![json!({"steps":[sacrifice]}), you_do.clone()]));
+        assert!(!linked(vec![json!({"steps":[sacrifice]}), you_dont]));
+        let mut each = sacrifice.clone();
+        each["who"] = json!({"player":"each-player"});
+        assert!(!linked(vec![json!({"steps":[each]}), you_do]));
+    }
+
+    #[test]
+    fn a_move_hides_antecedents_only_within_its_own_mode() {
+        let mode = |option: usize, rest: &str| format!("/modes/options/{option}{rest}");
+        let moved = mode(0, "/effects/0/steps/0");
+        // CR 700.2: a later instruction of the same mode, or of the ability
+        // after the modal choice, follows the move; another mode does not.
+        assert!(in_scope(&moved, &mode(0, "/effects/1/steps/0/what")));
+        assert!(!in_scope(&moved, &mode(1, "/effects/0/steps/0/what")));
+        assert!(in_scope(
+            "/effects/0/steps/0",
+            &mode(1, "/effects/0/steps/0/what")
+        ));
+    }
+
+    #[test]
+    fn that_many_counts_the_previous_single_player_move() {
+        let one = json!({"amount":"fixed","value":1});
+        let discard = json!({"effect":"discard","who":{"player":"you"},
+            "what":{"ref":"all","filter":{"cls":"card","zone":{"zone":"hand","owner":"your"}}}});
+        let draw = json!({"effect":"draw","who":{"player":"you"},"amount":{"amount":"that-much"}});
+        let producer = |steps: Vec<Value>| {
+            let ability =
+                ast::Ability::deserialize(json!({"kind":"spell","effects":[{"steps":steps}]}))
+                    .unwrap();
+            AbilityPaths::new(&ability).counted_producer("/effects/0/steps/1/amount")
+        };
+        assert_eq!(
+            producer(vec![discard.clone(), draw.clone()]).as_deref(),
+            Some("/effects/0/steps/0")
+        );
+        // CR 608.2c: each player's discard is a per-player count, and an
+        // instruction that moves nothing is no producer.
+        let mut each = discard.clone();
+        each["who"] = json!({"player":"each-player"});
+        assert_eq!(producer(vec![each, draw.clone()]), None);
+        let gain = json!({"effect":"gain-life","who":{"player":"you"},"amount":one});
+        assert_eq!(producer(vec![gain, draw]), None);
     }
 
     #[test]

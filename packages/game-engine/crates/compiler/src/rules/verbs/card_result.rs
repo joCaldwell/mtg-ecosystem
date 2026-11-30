@@ -10,6 +10,8 @@
 //! name the actual new incarnation. An explicit "exiled this way" names
 //! the unique earlier exile in its sequence. A singular mention needs a
 //! single-object producer.
+//! CR 608.2c: "that many" after the immediately preceding discard is the
+//! number of cards that instruction discarded.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
@@ -299,6 +301,30 @@ pub(super) fn linked_count(
             destination: None,
         },
     }))
+}
+
+/// CR 608.2c: "Discard all the cards in your hand, then draw that many
+/// cards": "that many" counts the cards the immediately preceding
+/// instruction discarded. The account proved that printed
+/// producer; the program's last instruction must be its one lowering.
+pub(super) fn counted(cx: &mut StepCx<'_>) -> Result<Amount, Failure> {
+    let last = cx
+        .program
+        .instructions
+        .last()
+        .and_then(|Instruction::Kernel { node, .. }| node.verb());
+    if !last.is_some_and(|verb| ResultFamily::Discard.produces(verb)) {
+        return Err(operand("result", "unbound_counted_result"));
+    }
+    if link(cx, ResultFamily::Discard)? + 1 != cx.program.instructions.len() {
+        return Err(operand("result", "unbound_counted_result"));
+    }
+    Ok(Amount::Var {
+        of: Ref::StepResult {
+            step: 0,
+            role: kir::StepRole::Amount,
+        },
+    })
 }
 
 fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<usize, Failure> {

@@ -10,6 +10,7 @@ mod continuous;
 mod control;
 mod costs;
 mod counted_amounts;
+mod counted_results;
 mod counter_regeneration;
 mod counters;
 mod damage_triggers;

@@ -481,6 +481,14 @@ export type Amount =
       caster: PlayerExpr;
     }
   | {
+      amount: "command_zone_casts";
+      player: PlayerExpr;
+    }
+  | {
+      amount: "turn_casts";
+      player: PlayerExpr;
+    }
+  | {
       amount: "sum";
       terms: Amount[];
     }

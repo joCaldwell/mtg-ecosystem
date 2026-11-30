@@ -29,11 +29,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "65d4093f346dace7cf691311f316827afed155241b33db8f5e77f93aefeee3a5",
+    "1f5b025e316d11c5adb1a4030e4f30d08ba84ac3c23d2f1d152a0ef247a0e853",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "289d8620b6a55ce7ec8265f026d5e906b12413419797c484df5234625be33f21",
+    "06cd9a789e850966ab6f2f203bb33d79e64cbdd3d8f722e0c5e4b5988037ea24",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1840,6 +1840,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             suspended_evaluated_procedure_shape(),
             trigger_event_binding_shape(),
         ])
+        .chain(new_trigger_evidence_shapes())
         .chain([{
             let mut sample: Value =
                 serde_json::from_str(&mid_resolution().snapshot().unwrap()).unwrap();
@@ -2064,6 +2065,44 @@ fn trigger_event_binding_shape() -> String {
     assert_eq!(handles.as_array().unwrap().len(), 4);
     row["binding"]["object_handles"] = handles;
     serde_json::to_string(&sample).unwrap()
+}
+
+/// Sample the two witness payloads through the native snapshot serializers.
+/// Card witnesses exercise the same shapes with actual declarations and moves.
+fn new_trigger_evidence_shapes() -> [String; 2] {
+    let mut sample: Value = serde_json::from_str(&trigger_event_binding_shape()).unwrap();
+    let change: MoveOutcome =
+        serde_json::from_value(sample["state"]["pending_triggers"][0]["witness"]["change"].clone())
+            .unwrap();
+    let game = Game::new(
+        Board::new(
+            FixtureCatalog::Match.get().clone(),
+            "attack-declaration-shape",
+        )
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .prepare(),
+    );
+    let attacker = game.object_before(Driver::object(&game, 0)).unwrap();
+    let declaration = TriggerEventWitness::AttackDeclared {
+        player: PlayerId(0),
+        attackers: vec![attacker],
+    };
+    let movement = TriggerEventWitness::ResolutionMoved {
+        movement: MoveOutcome {
+            previous: change.successor,
+            successor: ObjectId {
+                incarnation: change.successor.incarnation + 1,
+                ..change.successor
+            },
+            from: change.destination,
+            destination: Zone::Exile,
+            redirect: None,
+        },
+    };
+    [declaration, movement].map(|witness| {
+        sample["state"]["pending_triggers"][0]["witness"] = serde_json::to_value(witness).unwrap();
+        serde_json::to_string(&sample).unwrap()
+    })
 }
 
 // Cover the captured evaluator step even for a catalog without a

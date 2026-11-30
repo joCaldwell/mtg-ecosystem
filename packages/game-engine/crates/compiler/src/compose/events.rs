@@ -52,6 +52,7 @@ use super::*;
 /// | --- | --- |
 /// | `deals-damage` | `what`, `combat`, `to` (required), `grouping` |
 /// | `attacks`, `attacks-and-isnt-blocked` | `what` |
+/// | `player-attacks` | `who`, `per`, `with`, `count` |
 /// | `cast` | `who`, `what`, `notFrom` |
 /// | `draws` | `who` |
 /// | `phase` (no `firstEachTurn`) | `phase`, `whose` |
@@ -88,6 +89,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             shaped(&attack.what, Shape::Attacker)?;
         }
+        T::PlayerAttacks(_) => reads(&["who", "per", "with", "count"])?,
         T::Cast(cast) => {
             reads(&["who", "what", "notFrom"])?;
             cast_operands(cast)?;
@@ -124,6 +126,47 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         _ => return Err(trigger_field(name, "unlowered")),
     }
     Ok(())
+}
+
+/// CR 508.1m, 508.2 and 603.2c: count the matching members of one
+/// completed declaration together, regardless of which players they attack.
+fn attack_declaration(attack: &ast::TriggerPlayerAttacks) -> Result<EventPattern, Failure> {
+    let reject = |field| trigger_field("player-attacks", field);
+    if attack.per != ast::TriggerPlayerAttacksPer::Declaration {
+        return Err(reject("per"));
+    }
+    let player = match attack.who.as_ref() {
+        ast::PlayerRef::You(_) => PlayerExpr::you(Context::Triggered),
+        ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
+        ast::PlayerRef::AnOpponent(_) => PlayerExpr::EachOpponent,
+        _ => return Err(reject("who")),
+    };
+    let attackers = attack
+        .with
+        .as_deref()
+        .map(crate::operands::lower_event_filter)
+        .transpose()?
+        .unwrap_or_default();
+    let (cmp, count) = match attack.count.as_deref() {
+        Some(comparison) => {
+            let (cmp, value) = control::compare_fixed(comparison)?;
+            let count = value
+                .to_u32()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| reject("count"))?;
+            if cmp == kir::Cmp::AtMost {
+                return Err(reject("count"));
+            }
+            (cmp, count)
+        }
+        None => (kir::Cmp::AtLeast, 1),
+    };
+    Ok(EventPattern::AttackDeclaration {
+        player,
+        attackers,
+        cmp,
+        count,
+    })
 }
 
 /// The kind of an object event an alternative names (CR 603.2).
@@ -371,6 +414,11 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             });
             tiers(None, typed, &none)
         }
+        T::PlayerAttacks(attack) => tiers(
+            None,
+            typed_fields(trigger).and_then(|()| attack_declaration(attack)),
+            &none,
+        ),
         T::Cast(cast) => tiers(None, cast_trigger(cast), &none),
         T::Draws(draw) => {
             let typed = match selector(&draw.who) {

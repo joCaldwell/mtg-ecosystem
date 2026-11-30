@@ -474,6 +474,7 @@ fn pilot_amount_relative(
         ast::Amount::ThatMuch(_) if cx.player_binding.supplies_amount() => Ok(Amount::Var {
             of: Ref::EventAmount,
         }),
+        ast::Amount::ThatMuch(_) => card_result::counted(cx),
         ast::Amount::Plus(sum) => Ok(Amount::Sum {
             terms: vec![
                 pilot_amount_relative(cx, &sum.a, subject)?,
@@ -497,6 +498,21 @@ fn pilot_amount_relative(
             crate::operands::fixed_product(factors)
         }
         ast::Amount::Devotion(devotion) => lower_devotion(devotion, cx.context),
+        ast::Amount::CastCount(count) => {
+            if count.during != ast::AmountCastCountDuring::ThisTurn
+                || count.from.is_some()
+                || count.not_from.is_some()
+                || !matches!(count.who.as_ref(), ast::AmountPlayerActionCountWho::PlayerRef(who)
+                    if matches!(who.as_ref(), ast::PlayerRef::You(_)))
+                || count.what.cls != Some(ast::ObjectFilterCls::Spell)
+                || present_fields(&count.what).as_slice() != ["cls"]
+            {
+                return Err(operand("amount", "cast_count:controller_spells_this_turn"));
+            }
+            Ok(Amount::TurnCasts {
+                player: PlayerExpr::you(cx.context),
+            })
+        }
         ast::Amount::CastManaValueSum(sum) => lower_other_casts_mana_value(sum, cx.context),
         ast::Amount::CounterCount(count) => {
             crate::operands::lower_counter_amount(count, |on| pilot_object(cx, on))
@@ -675,6 +691,10 @@ pub(crate) fn append_spell_effects(
     }
     let source_block = source_block(block)?;
     let mut sentences = effects.iter().peekable();
+    // CR 115.1d, 601.2c: a leading declaration of a counted group ("Choose
+    // two target creature cards in your graveyard") is announced by the one
+    // later instruction that acts on "the chosen cards".
+    let mut declared: Option<&ast::ObjectRef> = None;
     // CR 601.2c: a leading standalone declaration announces a target.
     // It contributes to the antecedent scope and emits no resolving instruction.
     if let Some(sentence) = sentences.peek()
@@ -693,7 +713,11 @@ pub(crate) fn append_spell_effects(
         let ast::AmountCounterCountOn::ObjectRef(object) = declaration.what.as_ref() else {
             return Err(reject());
         };
-        bind_permanent_target(program, slots, object)?;
+        if target_group::counted(object) {
+            declared = Some(object);
+        } else {
+            bind_permanent_target(program, slots, object)?;
+        }
         if program.optional_target {
             return Err(reject());
         }
@@ -702,13 +726,17 @@ pub(crate) fn append_spell_effects(
     }
     // CR 608.2d, 701.20e: an optional revealed selection from a private
     // look is the whole block.
-    if let Some(instruction) = look::optional(effects, context, source_block) {
+    if declared.is_none()
+        && let Some(instruction) = look::optional(effects, context, source_block)
+    {
         program.instructions.push(instruction?);
         return Ok(());
     }
     // CR 701.20a-b: a public reveal of the controller's library prefix and
     // the instructions that read it are the whole block.
-    if let Some(instruction) = reveal::block(effects, context, source_block) {
+    if declared.is_none()
+        && let Some(instruction) = reveal::block(effects, context, source_block)
+    {
         program.instructions.push(instruction?);
         return Ok(());
     }
@@ -757,6 +785,15 @@ pub(crate) fn append_spell_effects(
                     after_conditional: None,
                 };
                 &joined
+            }
+            _ => sentence,
+        };
+        let chosen;
+        let sentence = match declared {
+            Some(object) if target_group::names_chosen(sentence) => {
+                chosen = target_group::announce_chosen(sentence, object);
+                declared = None;
+                &chosen
             }
             _ => sentence,
         };
@@ -844,6 +881,69 @@ pub(crate) fn append_spell_effects(
                 }
                 program.instructions.extend(instructions);
                 at += consumed;
+                continue;
+            }
+            if let ast::Effect::Amass(amass) = s {
+                reads_only(s, &["subtype", "amount"])?;
+                let amount = fixed_positive_amount(&amass.amount)?
+                    .to_u32()
+                    .ok_or_else(|| step("amass", "fixed-count-range"))?;
+                let subtype = kir::CreatureType::from_name(&amass.subtype)
+                    .ok_or_else(|| step("amass", "creature-subtype"))?;
+                let player = PlayerExpr::you(context);
+                let armies = kir::SetExpr::Matching {
+                    zone: kir::ZoneExpr::Battlefield,
+                    filter: kir::Pred(vec![
+                        kir::Atom::Type {
+                            kind: CardKind::Creature,
+                        },
+                        kir::Atom::Subtype {
+                            subtype: "Army".into(),
+                        },
+                        kir::Atom::ControlledBy {
+                            player: player.clone(),
+                        },
+                    ]),
+                };
+                // CR 701.47a: creation, choice, counters and the additive
+                // type change occur during one resolution.
+                program.instructions.extend([
+                    Instruction::Kernel {
+                        source_block,
+                        node: kir::Node::If {
+                            condition: kir::Cond::Not {
+                                condition: Box::new(kir::Cond::Exists {
+                                    set: armies.clone(),
+                                }),
+                            },
+                            then: Box::new(kir::Node::Do(Verb::CreateTokens {
+                                controller: player,
+                                count: Amount::fixed(1),
+                                token: kir::TokenSpec::Creature {
+                                    spec: mtg_contracts::CreatureToken {
+                                        additional_types: vec![],
+                                        colors: vec![Color::B],
+                                        subtypes: vec![subtype.name().into(), "Army".into()],
+                                        all_creature_types: false,
+                                        power: 0.into(),
+                                        toughness: 0.into(),
+                                        keywords: vec![],
+                                    },
+                                },
+                                tapped: false,
+                            })),
+                            otherwise: None,
+                        },
+                    },
+                    Instruction::Kernel {
+                        source_block,
+                        node: kir::Node::ChooseSubjects {
+                            from: kir::ChoiceSubjects::Objects { set: armies },
+                            action: kir::SubjectChoiceAction::GrowAndAddType { amount, subtype },
+                        },
+                    },
+                ]);
+                at += 1;
                 continue;
             }
             if matches!(s, ast::Effect::LookAt(_)) {
@@ -976,6 +1076,8 @@ pub(crate) fn append_spell_effects(
         }
         prior = prior.join(pending);
     }
+    // A declaration no instruction announced (a measured prefix) leaves its
+    // slots unbound; the target proof then rejects the block (CR 601.2c).
     Ok(())
 }
 

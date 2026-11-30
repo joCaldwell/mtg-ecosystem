@@ -8,9 +8,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{
-    Allowance, Amount, Atom, Change, CharacteristicSet, Cmp, CombatProhibitionScope,
-    CombatRequirement, Cond, HandSizeChange, Layer, Node, PlayAction, PlayerExpr, Pred, Ref, Scope,
-    SetExpr, SpellCostChange, StaticRule, Until, Verb, ZoneExpr,
+    Allowance, Amount, Atom, Change, CharacteristicSet, ChoiceSubjects, Cmp,
+    CombatProhibitionScope, CombatRequirement, Cond, CreatureType, HandSizeChange, Layer, Node,
+    PlayAction, PlayerExpr, Pred, Ref, Scope, SetExpr, SpellCostChange, StaticRule,
+    SubjectChoiceAction, Until, Verb, ZoneExpr,
 };
 
 macro_rules! effect_id {
@@ -595,6 +596,12 @@ impl RulesTxn {
     ) -> Result<Option<Quantity>, String> {
         Ok(match amount {
             Amount::Fixed { value } => Some(value.clone()),
+            Amount::CommandZoneCasts { player } if *player == PlayerExpr::static_controller() => {
+                Some(
+                    self.commander_ledger()
+                        .casts_from_command(source.controller),
+                )
+            }
             Amount::Count { set } => Some((self.static_count(source, set)? as i64).into()),
             // CR 122.1: counters of one kind on the source; a count of all
             // kinds is rejected at validation (`kir::statics`).
@@ -1221,6 +1228,10 @@ impl RulesTxn {
     fn characteristic_amount(&self, source: &Object, amount: &Amount) -> Result<Quantity, String> {
         Ok(match amount {
             Amount::Fixed { value } => value.clone(),
+            Amount::CommandZoneCasts { player } if *player == PlayerExpr::static_controller() => {
+                self.commander_ledger()
+                    .casts_from_command(source.controller)
+            }
             Amount::Count { set } => {
                 let count = self.characteristic_set(source, set)?.len();
                 Quantity::from(i64::try_from(count).map_err(|_| "CDA count exceeds object limit")?)
@@ -1603,6 +1614,23 @@ impl RulesTxn {
             },
             self.instruction_cause(frame, block)?,
         )
+    }
+
+    pub(super) fn creature_growth_type_change(
+        &self,
+        target: ObjectId,
+        subtype: CreatureType,
+    ) -> Result<Option<ResolvedEffectKind>, String> {
+        if !self.is_battlefield_creature(target)?
+            || self.characteristics(target)?.has_subtype(subtype.name())
+        {
+            return Ok(None);
+        }
+        Ok(Some(ResolvedEffectKind::SetCharacteristics {
+            targets: vec![target],
+            values: added_creature_subtype(subtype),
+            until: Until::Indefinite,
+        }))
     }
     // CR 608.2b / 611.2c: creation rechecks current control; the captured
     // effect subsequently follows only the exact incarnation, never control.
@@ -1995,6 +2023,31 @@ impl RulesTxn {
                 });
                 let instruction = nested.as_ref().unwrap_or(instruction);
                 let valid = match (instruction, &effect.kind) {
+                    (
+                        Instruction::Kernel {
+                            node:
+                                Node::ChooseSubjects {
+                                    from:
+                                        ChoiceSubjects::Objects {
+                                            set: SetExpr::Matching { zone, filter },
+                                        },
+                                    action: SubjectChoiceAction::GrowAndAddType { subtype, .. },
+                                },
+                            source_block,
+                        },
+                        kind @ ResolvedEffectKind::SetCharacteristics { targets, .. },
+                    ) => {
+                        if let [target] = targets.as_slice() {
+                            *source_block == effect.origin.source_block
+                                && self.kernel_set(frame, zone, filter)?.0.contains(target)
+                                && self
+                                    .creature_growth_type_change(*target, *subtype)?
+                                    .as_ref()
+                                    == Some(kind)
+                        } else {
+                            false
+                        }
+                    }
                     (
                         kernel!(InstallReplacement { rule, until: Until::EndOfTurn } @ source_block),
                         kind @ (ResolvedEffectKind::RegenerationShield { .. }
@@ -2389,6 +2442,26 @@ impl RulesTxn {
                             && e.target_handles.is_empty()
                     }
                     (
+                        Instruction::Kernel {
+                            node:
+                                Node::ChooseSubjects {
+                                    from: ChoiceSubjects::Objects { set },
+                                    action: SubjectChoiceAction::GrowAndAddType { subtype, .. },
+                                },
+                            source_block,
+                        },
+                        ResolvedEffectKind::SetCharacteristics {
+                            targets,
+                            values,
+                            until: Until::Indefinite,
+                        },
+                    ) => {
+                        *source_block == e.origin.source_block
+                            && targets.len() == 1
+                            && *values == added_creature_subtype(*subtype)
+                            && self.valid_continuous_capture(e, set, targets)
+                    }
+                    (
                         kernel!(SetCharacteristics { what, values, until } @ source_block),
                         ResolvedEffectKind::SetCharacteristics {
                             targets,
@@ -2692,6 +2765,15 @@ impl RulesTxn {
                 } => targets.windows(2).all(|w| w[0].card < w[1].card),
                 _ => false,
             }
+    }
+}
+
+fn added_creature_subtype(subtype: CreatureType) -> CharacteristicSet {
+    CharacteristicSet {
+        type_change: Some(Change::AddCreatureSubtypes {
+            subtypes: vec![subtype.name().into()],
+        }),
+        ..Default::default()
     }
 }
 

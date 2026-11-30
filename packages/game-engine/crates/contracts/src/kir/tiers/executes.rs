@@ -151,7 +151,9 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a String>) -> Result
         | kir::Node::Choose { body, .. }
         | kir::Node::ChooseCreatureType { body, .. }
         | kir::Node::RevealTop { body, .. } => cost_conditions(body, out),
-        kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => Ok(()),
+        kir::Node::Delayed { .. }
+        | kir::Node::Reflexive { .. }
+        | kir::Node::ReflexiveExileAfterDeath { .. } => Ok(()),
     }
 }
 
@@ -276,7 +278,9 @@ fn validate_program(
             matches!(
                 i,
                 Instruction::Kernel {
-                    node: kir::Node::Delayed { .. } | kir::Node::Reflexive { .. },
+                    node: kir::Node::Delayed { .. }
+                        | kir::Node::Reflexive { .. }
+                        | kir::Node::ReflexiveExileAfterDeath { .. },
                     ..
                 }
             )
@@ -284,7 +288,9 @@ fn validate_program(
         .collect();
     if let [(offset, Instruction::Kernel { node, source_block })] = followups.as_slice() {
         let body = match node {
-            kir::Node::Delayed { program, .. } | kir::Node::Reflexive { program, .. } => program,
+            kir::Node::Delayed { program, .. }
+            | kir::Node::Reflexive { program, .. }
+            | kir::Node::ReflexiveExileAfterDeath { program } => program,
             _ => unreachable!(),
         };
         if let kir::Node::Delayed {
@@ -352,6 +358,8 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
         Amount::Count { .. } | Amount::Greatest { .. } | Amount::Devotion { .. } => return false,
         // These amounts have no evaluator in a standalone group leaf.
         Amount::CountPlayers { .. }
+        | Amount::CommandZoneCasts { .. }
+        | Amount::TurnCasts { .. }
         | Amount::CountChosenCreatureType { .. }
         | Amount::Total { .. }
         | Amount::Distinct { .. }
@@ -946,9 +954,15 @@ fn cost(d: &Definition, a: &ActivatedAbility, p: &SpellProgram) -> Result<(), St
                     || costs.remove_source_counters.is_some())
                 && match route {
                     None | Some(Route::Object | Route::Stack) => true,
-                    // The entity announcement pays a combined cost only
-                    // through its mana window.
-                    Some(Route::Entity) => costs.mana.is_some(),
+                    // CR 119.4, 602.2b: a fixed life-only cost can be paid
+                    // immediately after the entity target is announced.
+                    Some(Route::Entity) => {
+                        costs.mana.is_some()
+                            || (costs.pay_life.is_some()
+                                && !costs.tap
+                                && !costs.sacrifice
+                                && costs.remove_source_counters.is_none())
+                    }
                     Some(Route::Player) => false,
                 }
         }

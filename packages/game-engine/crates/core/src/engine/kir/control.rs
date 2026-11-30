@@ -711,6 +711,11 @@ impl RulesTxn {
             (Stage::Ask(AskKind::Optional { .. }), Node::Optional { node, .. }) => {
                 self.performable(task, node)
             }
+            (Stage::Ask(AskKind::Optional { .. }), Node::ReflexiveExileAfterDeath { .. }) => {
+                Ok(self
+                    .reflexive_exile_candidate(self.kernel_root()?)?
+                    .is_some())
+            }
             (Stage::Ask(AskKind::ObjectPayment { payer }), node)
                 if Self::is_sacrifice_payment(node) =>
             {
@@ -876,6 +881,11 @@ impl RulesTxn {
                 if self.control_players(task, named)? != [*chooser] {
                     return Err("kernel chooser differs from its node".into());
                 }
+                Ok(())
+            }
+            (Stage::Ask(AskKind::Optional { chooser }), Node::ReflexiveExileAfterDeath { .. })
+                if self.entry(root.stack_id)?.controller == *chooser =>
+            {
                 Ok(())
             }
             (
@@ -1088,6 +1098,12 @@ impl RulesTxn {
                 false
             };
             match std::mem::take(&mut task.stage) {
+                Stage::Ask(AskKind::Optional { .. })
+                    if perform && matches!(node, Node::ReflexiveExileAfterDeath { .. }) =>
+                {
+                    self.perform_reflexive_exile()?;
+                    return self.return_kernel(task.resume);
+                }
                 Stage::Ask(AskKind::Optional { .. }) if perform => {
                     self.install_kernel(task.child(0))
                 }
@@ -1381,6 +1397,16 @@ impl RulesTxn {
                 let player = self.entry(self.kernel_root()?.stack_id)?.controller;
                 if self.is_live(player) {
                     self.begin_kernel_payment(task, player, payment.clone())?;
+                } else {
+                    self.return_kernel(task.resume)?;
+                }
+            }
+            Node::ReflexiveExileAfterDeath { .. } => {
+                let frame = self.kernel_root()?;
+                let chooser = self.entry(frame.stack_id)?.controller;
+                if self.is_live(chooser) && self.reflexive_exile_candidate(frame)?.is_some() {
+                    task.stage = Stage::Ask(AskKind::Optional { chooser });
+                    self.install_kernel(task);
                 } else {
                     self.return_kernel(task.resume)?;
                 }
