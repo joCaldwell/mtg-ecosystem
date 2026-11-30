@@ -245,7 +245,7 @@ fn linked_costs_and_counter_mana_decline_unimplemented_riders() {
     for raw in [TITAN, LIGHTKEEPER, PALETTE] {
         let result = mtg_witness::compile(R7, raw);
         assert!(
-            matches!(result, mtg_compiler::CompileResult::Unsupported { .. }),
+            matches!(result, mtg_compiler::CompileResult::Unsupported { ref path, .. } if !path.is_empty()),
             "{result:?}"
         );
     }

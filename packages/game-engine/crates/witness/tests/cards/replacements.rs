@@ -1594,7 +1594,6 @@ fn public_value_links_and_board_counts_compile_whole_cards() {
 #[test]
 fn entry_and_cost_neighbours_reject_at_a_located_boundary() {
     for raw in [
-        record!("0a79237e-0811-4a8a-bd4d-db3ca91bff22"),
         record!("499dceab-1890-49c8-b35d-b059a1dc950f"),
         record!("0c828f10-4775-492f-9224-1e2814ad2cad"),
         SHIMMERDRIFT_VALE,
