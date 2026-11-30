@@ -16,7 +16,13 @@ function property(c: Cursor, plural: boolean): Parity["property"] | null {
 export function parseParityQualifier(c: Cursor): ObjectFilter | null {
   return c.attempt((c): ObjectFilter | null => {
     if (c.word("with") === null) return null;
+    // "with an odd mana value": the singular names one object's value.
+    const article = c.word("an", "a") !== null;
     const literal = c.word("odd", "even") as "odd" | "even" | null;
+    if (article) {
+      const attribute = literal && property(c, false);
+      return attribute ? { parity: { property: attribute, parity: literal } } : null;
+    }
     if (literal) {
       const attribute = property(c, true);
       return attribute && { parity: { property: attribute, parity: literal } };

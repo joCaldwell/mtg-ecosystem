@@ -24,6 +24,7 @@ mod mana_spent;
 mod modal_double_faced;
 mod permanents_mana;
 mod planeswalker;
+mod r7_grammar_batch_two;
 mod removal_wipes;
 mod replacement_prevention;
 mod replacements;

@@ -38,7 +38,7 @@ import time
 sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_ARCHIVE = 'generated/oracle-ast-r7-grammar-b1-candidate.jsonl'
+DEFAULT_ARCHIVE = 'generated/oracle-ast-r7-grammar-b2-candidate.jsonl'
 BINARIES = {'mtg-sim': 'mtg-sim', 'tier-scan': 'examples/compare-archive-tiers'}
 
 

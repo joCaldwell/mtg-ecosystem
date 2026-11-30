@@ -125,9 +125,20 @@ export function parseDiceRoll(c: Cursor, g: DiceGrammar, options?: { previousAct
       if (effect.die.die !== "numeric") return null;
       effect.ignore = ignore;
     }
+    if (!ignore && c.attempt(c => c.words("and", "choose", "one", "result") ? true : null)) {
+      if (effect.die.die !== "numeric" || effect.count.amount !== "fixed" || effect.count.value !== 2) return null;
+      effect.choose = "one-result";
+    }
     if (optional && (c.isPunct(",") || c.isWord("and", "then"))) return null;
     return effect;
   });
+}
+
+function choseOneResultBefore(c: Cursor): boolean {
+  const words = ["choose", "one", "result"];
+  for (let i = 0; i + words.length <= c.pos; i++)
+    if (words.every((w, k) => { const t = c.tokens[i + k]; return t?.kind === "word" && t.value === w; })) return true;
+  return false;
 }
 
 /** These expressions preserve a required roll binding, never the most recent
@@ -138,6 +149,12 @@ export function parseDiceResultAmount(c: Cursor): Amount | null {
       return { amount: "dice-result", roll: { roll: "contextual" }, measure: "total" };
     if (c.words("the", "difference", "between", "those", "results")) return { amount: "dice-result", roll: { roll: "contextual" }, measure: "difference" };
     if (c.words("the", "result")) return { amount: "dice-result", roll: { roll: "contextual" }, measure: "result" };
+    // "the other result" is only ever the unchosen half of "choose one
+    // result"; the roll it names must carry that choice. "That result" also
+    // has other uses ("If both results are the same, … X is that result"),
+    // so it is the chosen half only after a visible "choose one result".
+    if (c.words("the", "other", "result")) return { amount: "dice-result", roll: { roll: "contextual" }, measure: "other" };
+    if (choseOneResultBefore(c) && c.words("that", "result")) return { amount: "dice-result", roll: { roll: "contextual" }, measure: "chosen" };
     return null;
   });
 }

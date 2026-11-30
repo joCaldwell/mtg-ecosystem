@@ -195,6 +195,9 @@ function parsePlayerAction(c: Cursor, who: PlayerRef): Rule | null {
       if (!maximum || !what || what.cls !== "spell" || !c.words("each", "turn")) return null;
       return { limit: { who, what, maximum, period: "turn", count: "each-player-all-casts" } };
     }
+    // "can't cast additional spells this turn": a prohibition created by an
+    // effect only governs later casts (CR 611.2c), so the adjective restates it.
+    if (action === "cast") c.attempt(c => c.word("additional", "more") !== null && c.isWord("spells") ? true : null);
     const parsed = parseEligibleCardRef(c);
     if (!parsed) return null;
     let what = parsed;
