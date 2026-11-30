@@ -88,8 +88,7 @@ pub(super) fn counted(object: &ast::ObjectRef) -> bool {
 fn chosen(object: &ast::ObjectRef) -> bool {
     matches!(object, ast::ObjectRef::ChoiceResult(choice)
         if choice.which == ast::ObjectFilterChosenColorWhich::Chosen
-            && serde_json::to_value(&*choice.filter).ok()
-                == Some(serde_json::json!({"cls": "card"})))
+            && super::card_result::bare_card_filter(&choice.filter))
 }
 
 /// One step of `sentence` acts on "the chosen cards".
