@@ -159,9 +159,9 @@ cache state.
 `python3 -B scripts/blocker-probe.py run --base origin/main` runs that probe: it
 follows every legal card past its first failure through the test-only
 `blocker_probe` and the hooks in `compose/probe.rs`, which are no-ops in product
-builds. It writes `generated/blocker-probe/{blockers.jsonl,summary.md,compare.md}`;
-paste `compare.md` into the PR body. Base runs are caches under
-`generated/blocker-probe-cache/`, built in the shared sweep-baseline target.
+builds. It writes `blockers.jsonl`, `summary.md` and `compare.md` to its `--out`
+directory in the cache; paste `compare.md` into the PR body. Base runs are cached
+by `--cache` and built in the shared sweep-baseline target.
 Concepts come from [blocker-concepts.tsv](../scripts/blocker-concepts.tsv), which
 only the lead and probe owner edit. Codes no row matches count as `unlabelled`,
 and `compare.md` reports unlabelled instances added, so a renamed code shows as
