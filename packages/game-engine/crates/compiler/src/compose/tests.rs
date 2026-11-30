@@ -3850,7 +3850,7 @@ fn a_search_joins_only_a_plain_next_sentence_that_moves_its_cards() {
         );
     };
     // "If it is a permanent card, put those cards ...": the condition keeps
-    // the sentences apart, so "those cards" has no producer.
+    // the sentences apart, so the search has no move of its found cards.
     rejects(
         &changed(LOTUSLIGHT_DANCERS, |row| {
             let next = next(row);
@@ -3858,7 +3858,7 @@ fn a_search_joins_only_a_plain_next_sentence_that_moves_its_cards() {
                 "filter": {"cls": "card", "permanent": true}});
             next["conditionKind"] = json!("if");
         }),
-        "ref:step-result:selection:triggered",
+        "verb:search:found_cards",
     );
     // A substituted draw lacks any printed action in the certified sentence.
     rejects(

@@ -724,8 +724,8 @@ impl RulesTxn {
     /// CR 611.2a-b, 400.7: a spell cast from exile under its controller's
     /// play permission, which named the card's earlier exiled incarnation.
     /// The permission outlives the spell on the stack: it ends only in a
-    /// cleanup step, and the stack is empty before cleanup (CR 514.1).
-    /// Replay authenticates the cast itself.
+    /// cleanup step (CR 514.2), and no step ends while the stack holds an
+    /// object (CR 500.2). Replay authenticates the cast itself.
     pub(super) fn permitted_cast_from_exile(&self, entry: &StackInstance) -> bool {
         entry.kind.is_spell()
             && entry.cast_from == Zone::Exile

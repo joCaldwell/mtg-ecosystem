@@ -169,6 +169,11 @@ fn reckless_impulse_permits_both_cards_through_your_next_turn() {
     assert!(can(&d, Action::Cast { card: bears }));
     Driver::cast(&mut g, CardId(4));
     Driver::pay(&mut g, &[3, 1]);
+    // CR 611.2a-b: the spell cast under the permission is a valid,
+    // restorable stack object.
+    Driver::request(&mut g, u64::MAX);
+    assert!(!g.state.rules.stack.is_empty());
+    checked(&g);
     settle(&mut g);
     assert_eq!(zone(&g, 4), Zone::Battlefield);
     // CR 400.7: the permission named the exiled incarnations only.

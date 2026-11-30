@@ -237,9 +237,9 @@ impl RulesTxn {
         let entry = self.entry(frame.stack_id)?;
         let players = match player {
             PlayerExpr::Is {
-                who: Ref::EventPlayer { .. },
+                who: Ref::EventPlayer { role },
             } => {
-                let Some(player) = entry.kind.event_binding()?.player else {
+                let Some(player) = entry.kind.event_binding()?.role_player(*role) else {
                     return Ok(Resolved::Absent(AbsentReason::NoEventMember));
                 };
                 vec![player]

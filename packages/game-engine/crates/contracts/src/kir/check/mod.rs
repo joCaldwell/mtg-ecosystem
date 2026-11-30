@@ -2280,6 +2280,10 @@ fn event_supplies(event: &TriggerCondition, role: EventPlayerRole) -> bool {
         // annihilator. An attack alone does not bind the pronoun "that player".
         || (role == EventPlayerRole::DefendingPlayer
             && matches!(event.pattern(), EventPattern::Attacks { .. }))
+        // CR 603.2, 608.2h: an event with one object records its controller
+        // as the event occurred.
+        || (role == EventPlayerRole::ControllerOfEventObject
+            && event.pattern().object_role().is_some())
 }
 
 /// CR 603.2, 608.2h: the events whose number "that much" can read: damage

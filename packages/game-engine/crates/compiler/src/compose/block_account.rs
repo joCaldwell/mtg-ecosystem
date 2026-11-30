@@ -68,6 +68,25 @@
 //! "If you do"/"If you don't" follows exactly one optional instruction of
 //! the preceding sentence (CR 608.2c-d).
 //!
+//! "That player" names one player (CR 603.2, 603.10a, 608.2c, 608.2h):
+//!
+//! - the trigger's player, such as the one a combat-damage trigger dealt
+//!   damage to (Balefire Dragon);
+//! - the controller of an ungrouped opponent-controlled event object, as it
+//!   was at the event (Massacre Wurm, Assault Intercessor, Polluted Bonds,
+//!   Sardian Avenger);
+//! - the controller of an opponent-controlled target or the owner of an
+//!   opponent's graveyard card, read from last known information (Dalek
+//!   Drone, Volatile Fault, Carrion Locust);
+//! - the player an earlier "the owner of target permanent" named (Chaos
+//!   Warp).
+//!
+//! Two of these at once, or a per-player "each opponent … that player",
+//! rejects. An object a move put into a library is hidden (CR 400.2) and
+//! is no later instruction's or card test's antecedent. Each alternative of
+//! "this creature or another creature … enters/dies" describes the one
+//! event's object (`resolution::event_tag`).
+//!
 //! **Proof.** Steps are every step's effect, structural effects scoped as
 //! members, nested abilities, iterations, replacements or continuous
 //! effects. Spans read the printed line at its top-level clause boundaries
@@ -1048,6 +1067,8 @@ enum Relation {
     ZoneOwner,
     /// The moved object's owner, accounted with its instruction.
     MovedOwner,
+    /// CR 603.2, 608.2h: "that player", the one player the block named.
+    ThatPlayer,
     /// Another player this account does not prove.
     Other,
     Unrelated,
@@ -1064,6 +1085,7 @@ fn relation(field: &str, word: &str) -> Relation {
         }
         ("control", "not-you") => Relation::Derived(PlayerRelation::OtherPlayers),
         ("owner", "their") => Relation::Their,
+        ("control" | "owner", "that-player") => Relation::ThatPlayer,
         // Words of these fields that name no player of the block: this
         // turn, the next turn, any or every player's, a damage recipient.
         ("during", "this-turn")
@@ -1223,6 +1245,18 @@ enum Named {
     Attached,
 }
 
+/// A player "that player" may name (CR 603.2, 608.2h).
+#[derive(Clone, PartialEq)]
+enum Candidate {
+    /// The trigger's player or a target player.
+    Named(ResolvedRef),
+    /// The player a named object's description relates to it: "a creature
+    /// an opponent controls" names the opponent who controlled it as the
+    /// event occurred or as it was targeted, and "target card from an
+    /// opponent's graveyard" the opponent who owns it.
+    Related(PlayerRelation, ResolvedRef),
+}
+
 struct Walker<'a> {
     paths: &'a AbilityPaths<'a>,
     tree: &'a Tree<'a>,
@@ -1233,7 +1267,7 @@ struct Walker<'a> {
     grouped: bool,
     /// The players "that player" may name: the trigger's, then each target
     /// player.
-    players: Vec<ResolvedRef>,
+    players: Vec<Candidate>,
     /// An instruction evaluated a player selection.
     evaluated_players: bool,
     /// The face's entry choices other blocks make.
@@ -1266,6 +1300,9 @@ struct Walker<'a> {
     moved_before: bool,
     /// The last instruction that moved an object it named.
     last_move: Option<String>,
+    /// The objects instructions moved into a library, and those
+    /// instructions (CR 400.2, 608.2h).
+    hidden: Vec<(ResolvedRef, String)>,
     /// An instruction introduced an object no reference names.
     introduced: bool,
     /// A cost moved the source.
@@ -1371,6 +1408,40 @@ fn event_player(trigger: &ast::Trigger) -> Option<ResolvedRef> {
     Some(event_player_ref(role))
 }
 
+/// CR 603.2, 608.2h: "whenever a creature an opponent controls dies, that
+/// player ...": the one opponent a single event object's description
+/// names is the player who controlled it as the event occurred.
+fn event_controller(paths: &AbilityPaths<'_>, trigger: &ast::Trigger) -> Option<Candidate> {
+    let filter = paths.filter("/trigger/what/filter")?;
+    (filter.control == Some(ast::ObjectFilterControl::Opponent) && !trigger.grouped()).then(|| {
+        Candidate::Related(
+            PlayerRelation::Controller,
+            event_object(crate::resolution::event_tag(trigger)),
+        )
+    })
+}
+
+/// CR 608.2h: the player a target object's description relates to it: the
+/// opponent who controls a target permanent, or who owns a target card in
+/// their graveyard.
+fn target_relation(target: &ast::ObjectRefTarget) -> Option<PlayerRelation> {
+    let filter = &target.filter;
+    if filter.control == Some(ast::ObjectFilterControl::Opponent) {
+        return Some(PlayerRelation::Controller);
+    }
+    filter
+        .zone
+        .as_deref()
+        .filter(|zone| {
+            zone.zone == ast::Zone::Graveyard
+                && matches!(
+                    zone.owner.as_deref(),
+                    Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::AnOpponent)
+                )
+        })
+        .map(|_| PlayerRelation::Owner)
+}
+
 fn controller(you: You) -> Proof<ResolvedRef> {
     match you {
         You::Role(role) => Ok(ResolvedRef::Controller(Box::new(ResolvedRefController {
@@ -1450,7 +1521,11 @@ fn refs(
         trigger,
         grouped: trigger.is_some_and(ast::Trigger::grouped),
         players: match typed {
-            ast::Ability::Triggered(block) => event_player(&block.trigger).into_iter().collect(),
+            ast::Ability::Triggered(block) => event_player(&block.trigger)
+                .map(Candidate::Named)
+                .into_iter()
+                .chain(event_controller(paths, &block.trigger))
+                .collect(),
             _ => vec![],
         },
         linked,
@@ -1470,6 +1545,7 @@ fn refs(
         blocked_by: matches!(trigger, Some(ast::Trigger::BecomesBlocked(t)) if t.by.is_some()),
         moved_before: false,
         last_move: None,
+        hidden: vec![],
         introduced: false,
         source_moved: false,
         mentioned: false,
@@ -1863,6 +1939,10 @@ impl<'a> Walker<'a> {
                 self.derive(path.to_owned(), relation, of);
             }
             Relation::Their => self.their.push(path.to_owned()),
+            Relation::ThatPlayer => match self.that_player()? {
+                Candidate::Named(player) => self.refer(path.to_owned(), player),
+                Candidate::Related(relation, of) => self.derive(path.to_owned(), relation, of),
+            },
             // The library or hand of the moved object's owner.
             Relation::ZoneOwner
                 if path.ends_with("/to/owner") || path.ends_with("/library/owner") => {}
@@ -2096,6 +2176,16 @@ impl<'a> Walker<'a> {
             self.source_moved = true;
         }
         let in_trigger = path.starts_with("/trigger");
+        // CR 603.2: each alternative of "this creature or another creature
+        // you control enters" describes the one event's object.
+        let subject = path == "/trigger/what"
+            || (self
+                .trigger
+                .is_some_and(|t| crate::resolution::union_subject(t).is_some())
+                && path
+                    .strip_prefix("/trigger/events/")
+                    .and_then(|rest| rest.strip_suffix("/what"))
+                    .is_some_and(|index| index.parse::<usize>().is_ok()));
         let printed_ref = tree.word(index, "ref");
         let reference = evidence::reference(self.paths, path);
         // CR 603.2: "whenever you cast a Spirit spell" describes the event's
@@ -2112,8 +2202,11 @@ impl<'a> Walker<'a> {
                     self.source_event |= path == "/trigger/what";
                     // CR 603.2, 603.6c: the event names the source; the
                     // source a trigger mentions otherwise is still the source.
+                    // In a union the event's object may be another.
                     let named = if path == "/trigger/what" {
                         Named::EventObject { alias: true }
+                    } else if subject {
+                        Named::EventObject { alias: false }
                     } else {
                         Named::Source
                     };
@@ -2136,6 +2229,15 @@ impl<'a> Walker<'a> {
                     ) && !self.permanent_targets.contains(&slot)
                     {
                         self.permanent_targets.push(slot);
+                    }
+                    if let ObjectRef::Target(target) = object
+                        && !in_trigger
+                        && let Some(relation) = target_relation(target)
+                    {
+                        let candidate = Candidate::Related(relation, target_ref(slot));
+                        if !self.players.contains(&candidate) {
+                            self.players.push(candidate);
+                        }
                     }
                     self.refer(path.to_owned(), target_ref(slot));
                     let named = if in_trigger {
@@ -2167,7 +2269,7 @@ impl<'a> Walker<'a> {
                     self.evaluated(path.to_owned());
                     // CR 509.1h: the creature a "becomes blocked by"
                     // trigger names is its event's object, the blocker.
-                    let named = if path == "/trigger/what"
+                    let named = if subject
                         || (path == "/trigger/by"
                             && matches!(self.trigger, Some(ast::Trigger::BecomesBlocked(_))))
                     {
@@ -2282,7 +2384,28 @@ impl<'a> Walker<'a> {
                     let slot = self.target(path)?;
                     self.refer(path.to_owned(), target_ref(slot));
                     self.named.push((Named::Player, path.to_owned()));
-                    let candidate = target_ref(slot);
+                    let candidate = Candidate::Named(target_ref(slot));
+                    if !self.players.contains(&candidate) {
+                        self.players.push(candidate);
+                    }
+                }
+                // CR 608.2c: "the owner of target permanent" is one player
+                // a later "that player" or "they" may name.
+                Some(player @ (PlayerRef::Controller(_) | PlayerRef::Owner(_)))
+                    if !path.starts_with("/trigger")
+                        && matches!(
+                            self.paths.object(&format!("{path}/of")),
+                            Some(ObjectRef::Target(_))
+                        ) =>
+                {
+                    self.evaluated(path.to_owned());
+                    let relation = if matches!(player, PlayerRef::Owner(_)) {
+                        PlayerRelation::Owner
+                    } else {
+                        PlayerRelation::Controller
+                    };
+                    let slot = self.target(&format!("{path}/of"))?;
+                    let candidate = Candidate::Related(relation, target_ref(slot));
                     if !self.players.contains(&candidate) {
                         self.players.push(candidate);
                     }
@@ -2312,10 +2435,12 @@ impl<'a> Walker<'a> {
                 }
                 // CR 603.2: "that player" is the trigger's player, or the one
                 // target player the block named.
-                Some(PlayerRef::ThatPlayer(_) | PlayerRef::They(_)) => {
-                    let player = self.that_player()?;
-                    self.refer(path.to_owned(), player);
-                }
+                Some(PlayerRef::ThatPlayer(_) | PlayerRef::They(_)) => match self.that_player()? {
+                    Candidate::Named(player) => self.refer(path.to_owned(), player),
+                    Candidate::Related(relation, of) => {
+                        self.derive(path.to_owned(), relation, of);
+                    }
+                },
                 // CR 506.2, 508.1b: the defending player is the player the
                 // attacking creature attacks: the attacker of an attack or
                 // block trigger's event, or a static's source.
@@ -2328,7 +2453,7 @@ impl<'a> Walker<'a> {
                                 | ast::Trigger::AttacksAndIsntBlocked(_)
                                 | ast::Trigger::BecomesBlocked(_)),
                             ),
-                        ) if !self.grouped => event_object(trigger.tag()),
+                        ) if !self.grouped => event_object(crate::resolution::event_tag(trigger)),
                         ("static", _) => source(),
                         _ => return Err(no("player:defending-player")),
                     };
@@ -2365,7 +2490,10 @@ impl<'a> Walker<'a> {
                 Some(ast::Condition::Pays(pays)) => match &*pays.who {
                     ast::PlayerRef::You(_) => {}
                     ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_) => {
-                        self.payer = Some(self.that_player()?);
+                        let Candidate::Named(payer) = self.that_player()? else {
+                            return Err(no("payer:condition"));
+                        };
+                        self.payer = Some(payer);
                     }
                     // "Unless its controller pays": the controller the
                     // condition evaluates is the payer.
@@ -2565,6 +2693,21 @@ impl<'a> Walker<'a> {
                 self.moved_before = true;
                 self.last_move = Some(path.to_owned());
             }
+            // CR 400.2, 608.2h: an object an instruction moved into a
+            // library is known afterwards only by its last known
+            // information, not as a card a later instruction can act on.
+            if evidence::hides(effect) {
+                let what = format!("{path}/what");
+                for entry in &self.out {
+                    let at = entry_path(entry);
+                    if let RefEntry::Ref(row) = entry
+                        && (at == what || at.starts_with(&format!("{what}/")))
+                    {
+                        self.hidden
+                            .push((row.r#ref.as_ref().clone(), path.to_owned()));
+                    }
+                }
+            }
         }
         (self.bound_x, self.payer) = scope;
         Ok(())
@@ -2573,7 +2716,7 @@ impl<'a> Walker<'a> {
     /// CR 603.2: "that player" is the trigger's player, or the one target
     /// player the block named, while no instruction evaluated a player
     /// selection.
-    fn that_player(&self) -> Proof<ResolvedRef> {
+    fn that_player(&self) -> Proof<Candidate> {
         let [player] = self.players.as_slice() else {
             return Err(no("player:that-player:ambiguous"));
         };
@@ -2606,6 +2749,14 @@ impl<'a> Walker<'a> {
             let (option, rest) = local(p);
             option + &rest.split('/').take(3).collect::<Vec<_>>().join("/")
         };
+        // "If it's a permanent card": a condition testing its object as a card.
+        let tests_card = path
+            .strip_suffix("/what")
+            .and_then(|condition| self.paths.condition(condition))
+            .is_some_and(|condition| {
+                matches!(condition, ast::Condition::IsFilter(test)
+                    if test.time.is_none() && test.filter.cls == Some(ast::ObjectFilterCls::Card))
+            });
         let mut found: Vec<ResolvedRef> = vec![];
         let mut near = false;
         let mut cost_objects = false;
@@ -2671,6 +2822,18 @@ impl<'a> Walker<'a> {
             // CR 608.2c: "The owner of target permanent shuffles it": the
             // target the instruction's player is read from is the one
             // object its own operand can name.
+            // CR 400.2, 608.2h: nor an object a move hid, which a later
+            // instruction cannot act on and whose last known information is
+            // not a card's (CR 109.2).
+            if let Named::Target(slot) = named
+                && (direct(&path_local) || tests_card)
+                && self
+                    .hidden
+                    .iter()
+                    .any(|(hidden, by)| *hidden == target_ref(*slot) && after(by, path))
+            {
+                continue;
+            }
             let possessor = matches!(named, Named::Target(_))
                 && step_of(path).is_some_and(|step| {
                     at.strip_prefix(step) == Some("/who/of")
@@ -2750,7 +2913,9 @@ impl<'a> Walker<'a> {
                     (source(), true)
                 }
                 Named::EventObject { alias } => {
-                    let role = self.trigger.ok_or_else(|| no("pronoun:event"))?.tag();
+                    let role = crate::resolution::event_tag(
+                        self.trigger.ok_or_else(|| no("pronoun:event"))?,
+                    );
                     // CR 603.2c: "one or more" names a group, not one object.
                     if self.grouped {
                         return Err(no("pronoun:event-group"));
@@ -2852,7 +3017,7 @@ impl<'a> Walker<'a> {
             && let Some(trigger) = self.trigger
             && !self.grouped
         {
-            let candidate = (event_object(trigger.tag()), false);
+            let candidate = (event_object(crate::resolution::event_tag(trigger)), false);
             if !candidates.contains(&candidate) {
                 candidates.push(candidate);
             }
@@ -2908,11 +3073,12 @@ impl<'a> Walker<'a> {
         {
             return Err(no("pronoun:amount"));
         }
-        // CR 400.7, 608.2c: an object an instruction selected after the
-        // last move ("sacrifice a land. If you do, search ... put them onto
-        // the battlefield") is not an object that move could have named.
+        // CR 400.7, 608.2c: an object an instruction selected or found
+        // after the last move ("sacrifice a land. If you do, search ... put
+        // them onto the battlefield", "shuffles it ..., then reveals the top
+        // card") is not an object that move could have named.
         let selected_after_move = matches!(entry, ResolvedRef::StepResult(result)
-        if result.role == StepResultRole::Selection
+        if matches!(result.role, StepResultRole::Selection | StepResultRole::Objects)
             && self.last_move.as_deref().is_some_and(|moved| {
                 after(moved, &result.step) && step_of(&result.step) != Some(moved)
             }));
@@ -4068,10 +4234,10 @@ mod tests {
         }
     }
 
-    /// Negative neighbours: a pronoun after its object moved, an ambiguous
-    /// antecedent, an indirect target pronoun, an X no ability announces and
-    /// an ambiguous "that player" each reject the whole card, located at
-    /// `account`, on every cut.
+    /// Negative neighbours: a pronoun after its object moved, an indirect
+    /// target pronoun and an X no ability announces each reject the whole
+    /// card, located at `account`, on every cut. The witness crate's player
+    /// antecedents pin an ambiguous "that player" (Treacherous Terrain).
     #[test]
     fn whole_cards_with_unproved_references_reject_at_the_account() {
         let neighbours = [
@@ -4087,10 +4253,6 @@ mod tests {
                 "account:binding:x-unannounced",
                 cuts!("48e3f6dd-68ab-420a-ad4d-fe7ee39486d3"),
             ), // Arcbound Javelineer
-            (
-                "account:player:that-player:ambiguous",
-                cuts!("3ba19659-461f-482c-b882-b4fca7d5d1f8"),
-            ), // Assault Intercessor
         ];
         for (reason, cuts) in neighbours {
             for (cut, (manifest, raw)) in cuts.into_iter().enumerate() {

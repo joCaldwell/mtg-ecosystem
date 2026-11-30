@@ -12,6 +12,10 @@
 //! yield located rejections. Modes supply independent target and step scopes.
 //! "That player" can also name the previous step's direct announced player
 //! when that was the mode's only target and no event names a player.
+//! It also names the controller or owner a target relation fixes
+//! ([`related_target_player`]): the controller of an opponent-controlled
+//! target (Dalek Drone) or the owner of a card in an opponent's graveyard
+//! (Carrion Locust), read from last known information (CR 608.2h).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 #[cfg(test)]
@@ -313,6 +317,33 @@ pub(super) fn player_target(cx: &StepCx<'_>) -> Option<PlayerExpr> {
         _ => false,
     };
     directly_named.then_some(player)
+}
+
+/// CR 608.2h: "that player" after one target object whose description
+/// names an opponent: the opponent who controls the target permanent (its
+/// last known controller once it left), or who owns the target card in
+/// their graveyard. A trigger's own event player is meant instead.
+pub(super) fn related_target_player(cx: &StepCx<'_>) -> Option<PlayerExpr> {
+    if cx.player_binding.event_role().is_some()
+        || cx.player_binding == PlayerBinding::DeathController
+    {
+        return None;
+    }
+    let [target] = cx.program.targets.get(cx.floor.targets..)? else {
+        return None;
+    };
+    let object = Ref::Target { slot: target.slot };
+    match target.domain {
+        TargetDomain::GraveyardCard {
+            opponents_only: true,
+        } => Some(PlayerExpr::OwnerOf { object }),
+        TargetDomain::BattlefieldPermanent | TargetDomain::BattlefieldCreature
+            if target.filter.as_ref().is_some_and(|filter| filter.opponent) =>
+        {
+            Some(PlayerExpr::ControllerOf { object })
+        }
+        _ => None,
+    }
 }
 
 /// Record a bound pronoun for a tracing witness (test builds only).
