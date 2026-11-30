@@ -92,7 +92,7 @@ impl RulesTxn {
         };
         Ok(o.present_on_battlefield()
             && o.controller == player
-            && !o.tapped
+            && !self.tapped_for_costs(o)
             && (o.attack_ready
                 || !self.is_battlefield_creature(source)?
                 || self.has_keyword(source, KeywordAbility::Haste)?))
@@ -116,7 +116,9 @@ impl RulesTxn {
                 Discard => object.zone == (Zone::Hand { owner: player }),
                 ExileFromGraveyard => object.zone == (Zone::Graveyard { owner: player }),
                 Tap => {
-                    object.present_on_battlefield() && object.controller == player && !object.tapped
+                    object.present_on_battlefield()
+                        && object.controller == player
+                        && !self.tapped_for_costs(object)
                 }
             };
             if matches_zone

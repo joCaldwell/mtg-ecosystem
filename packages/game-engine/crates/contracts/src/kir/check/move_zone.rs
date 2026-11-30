@@ -120,6 +120,7 @@ impl Walk<'_, '_> {
                 &ZoneExpr::Battlefield,
                 &self.without_source_exclusion(filter)?,
                 true,
+                &self.bound,
             )
             .map(|()| Tiers::EXECUTES),
             (

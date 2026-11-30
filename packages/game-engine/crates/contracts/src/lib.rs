@@ -1278,11 +1278,17 @@ pub enum ManaProduction {
     CommanderColor,
     /// `amount` mana of one color its controller chooses from `colors` as
     /// the ability resolves (CR 106.1a, 605.3b): "Add {W} or {U}" and "Add
-    /// three mana of any one color".
+    /// three mana of any one color". With `source_chosen`, the linked
+    /// color chosen as the source entered is also an option (CR 607.2d:
+    /// "Add {G} or one mana of the chosen color"); like
+    /// [`Self::SourceChosenColor`], such a choice is bound by
+    /// [`Self::bind_color`] before anything adds or plans its mana.
     Choose {
         colors: Vec<Color>,
         #[schemars(range(min = 1))]
         amount: Quantity,
+        #[serde(default, skip_serializing_if = "is_false")]
+        source_chosen: bool,
     },
     /// CR 700.5, 605.3b: choose a color and add its current devotion in mana.
     ChooseDevotion {},
@@ -1311,11 +1317,44 @@ pub enum ManaReplacementCondition {
 }
 
 impl ManaProduction {
+    /// Whether the production reads the source's entry color (CR 607.2d)
+    /// and so needs [`Self::bind_color`] before use.
+    pub fn reads_source_chosen(&self) -> bool {
+        matches!(
+            self,
+            Self::SourceChosenColor
+                | Self::Choose {
+                    source_chosen: true,
+                    ..
+                }
+        )
+    }
+
     pub fn bind_color(&self, chosen: Option<Color>) -> Self {
         match self {
             Self::SourceChosenColor => Self::Fixed {
                 symbols: chosen.into_iter().collect(),
             },
+            Self::Choose {
+                colors,
+                amount,
+                source_chosen: true,
+            } => {
+                let mut colors = colors.clone();
+                if let Some(color) = chosen.filter(|color| !colors.contains(color)) {
+                    colors.push(color);
+                }
+                match colors.as_slice() {
+                    [color] => Self::Fixed {
+                        symbols: vec![*color],
+                    },
+                    _ => Self::Choose {
+                        colors,
+                        amount: amount.clone(),
+                        source_chosen: false,
+                    },
+                }
+            }
             production => production.clone(),
         }
     }

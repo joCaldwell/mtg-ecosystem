@@ -3824,6 +3824,109 @@ fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
     );
 }
 
+const COILING_ORACLE: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/69fd4ddf-9ed8-4c56-bef3-9944daf05e4f.json");
+
+/// CR 608.2c: "If it's a land card, put it onto the battlefield. Otherwise,
+/// put that card into your hand." lowers with the one-card reveal: the put
+/// takes the matching card, and the otherwise moves the card only while it
+/// is still in the library. Every other "otherwise" rejects whole.
+#[test]
+fn a_revealed_cards_otherwise_lowers_with_its_put_and_rejects_its_neighbours() {
+    let CompileResult::Lowered { definition } = compile(R5, COILING_ORACLE) else {
+        panic!("{:?}", compile(R5, COILING_ORACLE));
+    };
+    let [Instruction::Kernel { node, .. }] =
+        definition.triggered[0].program.instructions.as_slice()
+    else {
+        panic!("one kernel instruction");
+    };
+    let kir::Node::RevealTop { count: 1, body, .. } = node else {
+        panic!("{node:?}");
+    };
+    let kir::Node::Seq(steps) = body.as_ref() else {
+        panic!("{body:?}");
+    };
+    let [
+        kir::Node::Do(kir::Verb::Move {
+            what:
+                kir::SetExpr::Revealed {
+                    var: 0,
+                    filter,
+                    except: None,
+                },
+            to: kir::Destination::Battlefield { tapped: false, .. },
+        }),
+        kir::Node::Do(kir::Verb::Move {
+            what:
+                kir::SetExpr::Revealed {
+                    var: 0,
+                    filter: rest,
+                    except: None,
+                },
+            to: kir::Destination::OwnerHand,
+        }),
+    ] = steps.as_slice()
+    else {
+        panic!("{steps:?}");
+    };
+    assert_ne!(filter, &kir::Pred::default());
+    assert_eq!(rest, &kir::Pred::default());
+    let rejects = |change: &dyn Fn(&mut serde_json::Value), detail: &str| {
+        let result = compile(
+            R5,
+            &changed(COILING_ORACLE, |row| {
+                change(&mut row["faces"][0]["result"]["abilities"][0]["effects"][1]["otherwise"])
+            }),
+        );
+        assert!(
+            matches!(&result, CompileResult::Unsupported { .. }),
+            "{detail}: {result:?}"
+        );
+    };
+    rejects(
+        &|o| o["on"] = json!("condition-true"),
+        "read when the test is true",
+    );
+    rejects(
+        &|o| o["on"] = json!("action-not-performed"),
+        "read when an action is not performed",
+    );
+    rejects(
+        &|o| o["steps"][0]["to"]["owner"] = json!("their"),
+        "another player's hand",
+    );
+    rejects(&|o| o["steps"][0]["to"]["zone"] = json!("exile"), "exile");
+    rejects(
+        &|o| {
+            o["steps"][0]["to"] = json!({"zone": "library", "owner": "your", "position": "bottom"})
+        },
+        "the library bottom",
+    );
+    rejects(
+        &|o| o["steps"][0]["optional"] = json!(true),
+        "an optional move",
+    );
+    rejects(
+        &|o| o["steps"][0]["who"] = json!({"player": "opponent"}),
+        "another mover",
+    );
+    rejects(
+        &|o| {
+            let step = o["steps"][0].clone();
+            o["steps"].as_array_mut().unwrap().push(step);
+        },
+        "two steps",
+    );
+    rejects(
+        &|o| {
+            o["steps"][0]["what"] =
+                json!({"ref": "that", "filter": {"cls": "card", "types": ["land"]}})
+        },
+        "a qualified card",
+    );
+}
+
 /// CR 701.23a: a search alone in its sentence joins only a plain next
 /// sentence that begins with its reveal or move. A conditional or a
 /// non-move next sentence leaves the search without its run, so the card

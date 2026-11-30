@@ -1346,8 +1346,22 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
         | ManaProduction::CommanderColor
         | ManaProduction::ChooseDevotion {}
         | ManaProduction::LandsCouldProduce { .. } => true,
-        ManaProduction::Choose { colors, amount } => {
-            colors.len() >= 2 && distinct(colors) && *amount >= Quantity::from(1)
+        ManaProduction::Choose {
+            colors,
+            amount,
+            source_chosen: false,
+        } => colors.len() >= 2 && distinct(colors) && *amount >= Quantity::from(1),
+        // CR 105.1, 607.2d: the printed options and one chosen color, which
+        // is never colorless.
+        ManaProduction::Choose {
+            colors,
+            amount,
+            source_chosen: true,
+        } => {
+            !colors.is_empty()
+                && distinct(colors)
+                && !colors.contains(&Color::C)
+                && *amount == Quantity::from(1)
         }
         ManaProduction::Instead { .. } => false,
     }
@@ -1406,14 +1420,9 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
                     })
         })
         || !(mana_production_supported(&a.production) || kir::mana_replacement(a))
-        || matches!(a.production, ManaProduction::SourceChosenColor)
+        || a.production.reads_source_chosen()
             && !d.static_abilities.iter().any(|a| {
-                matches!(
-                    a.effect,
-                    StaticEffect::ChooseOnEntry {
-                        choice: kir::EntryChoiceSpec::Color
-                    }
-                )
+                matches!(&a.effect, StaticEffect::ChooseOnEntry { choice } if choice.is_color())
             })
     {
         return cell("mana", name(&a.production));
@@ -2620,6 +2629,7 @@ mod tests {
             ManaProduction::Choose {
                 colors: vec![Color::G, Color::U],
                 amount: 1.into(),
+                source_chosen: false,
             },
             vec![damage],
             Some(1.into()),
@@ -2655,6 +2665,7 @@ mod tests {
             ManaProduction::Choose {
                 colors: vec![Color::G],
                 amount: 1.into(),
+                source_chosen: false,
             },
             vec![],
             None,

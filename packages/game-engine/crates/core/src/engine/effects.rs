@@ -381,6 +381,16 @@ impl RulesTxn {
                 .cards
                 .get(&target.id.card)
                 .is_some_and(|card| self.static_player(player, source.controller, card.owner)),
+            // CR 903.3: commander designation belongs to the card and no
+            // layer changes it.
+            Atom::CommanderOf { player } => self
+                .state
+                .rules
+                .commanders
+                .history(target.id.card)
+                .is_some_and(|history| {
+                    self.static_player(player, source.controller, history.owner)
+                }),
             Atom::Token => self.state.rules.tokens.contains_key(&target.id.card),
             Atom::NotToken => !self.state.rules.tokens.contains_key(&target.id.card),
             Atom::Tapped => target.tapped,
@@ -410,7 +420,6 @@ impl RulesTxn {
             | Atom::NotKeyword { .. }
             | Atom::Is { .. }
             | Atom::ControllerTookSourceCombatDamage {}
-            | Atom::CommanderOf { .. }
             | Atom::SharesCreatureTypeWithCommander { .. }
             | Atom::Counters { counter: None, .. } => false,
         }
@@ -488,7 +497,9 @@ impl RulesTxn {
             .filter(|(_, rule)| {
                 matches!(
                     rule,
-                    StaticRule::Block { .. } | StaticRule::AttackRestriction { .. }
+                    StaticRule::Block { .. }
+                        | StaticRule::AttackRestriction { .. }
+                        | StaticRule::AttackCost { .. }
                 )
             }))
     }
@@ -2064,13 +2075,19 @@ impl RulesTxn {
                     return Err("invalid effect creation identity".into());
                 }
                 // A play permission may follow an earlier step of its own
-                // kernel instruction, created from the node at the task's
-                // address.
-                let (frame, nested) = match (&self.state.rules.frame, &effect.kind) {
-                    (Frame::Resolve { frame }, _) => (frame, None),
+                // kernel instruction, and a control change may be one
+                // member of a `ForEach`; each is created from the node at
+                // the task's address.
+                let (frame, nested, member) = match (&self.state.rules.frame, &effect.kind) {
+                    (Frame::Resolve { frame }, _) => (frame, None, None),
                     (Frame::Kernel { task }, ResolvedEffectKind::PlayPermission { .. }) => {
-                        (self.kernel_root()?, Some(self.node_at(task)?))
+                        (self.kernel_root()?, Some(self.node_at(task)?), None)
                     }
+                    (Frame::Kernel { task }, ResolvedEffectKind::GainControl { .. }) => (
+                        self.kernel_root()?,
+                        Some(self.node_at(task)?),
+                        Some(task.as_ref()),
+                    ),
                     _ => return Err("effect outside resolving instruction".into()),
                 };
                 let entry = self.entry(frame.stack_id)?;
@@ -2094,6 +2111,16 @@ impl RulesTxn {
                 });
                 let instruction = nested.as_ref().unwrap_or(instruction);
                 let valid = match (instruction, &effect.kind) {
+                    (
+                        Instruction::Kernel {
+                            node: Node::Do(verb),
+                            source_block,
+                        },
+                        kind @ ResolvedEffectKind::GainControl { .. },
+                    ) if let Some(task) = member => {
+                        *source_block == effect.origin.source_block
+                            && self.nested_control_kind(task, verb)?.as_ref() == Some(kind)
+                    }
                     (
                         Instruction::Kernel {
                             node:
@@ -2486,6 +2513,51 @@ impl RulesTxn {
                                 _ => false,
                             }
                             && self.valid_continuous_capture(e, what, targets)
+                            && (*duration != Until::SourceLeaves
+                                || self.control_source_remains(e.origin.source))
+                            && targets.iter().any(|&object| {
+                                self.current(object)
+                                    .is_ok_and(|o| o.zone == Zone::Battlefield)
+                            })
+                    }
+                    // CR 608.2c: one member of a per-player control change
+                    // ("each player gains control of all creatures they
+                    // own") gives that live player the cards they own.
+                    (
+                        Instruction::Kernel {
+                            node:
+                                Node::ForEach {
+                                    var,
+                                    over: mtg_contracts::kir::Domain::Players { .. },
+                                    body,
+                                },
+                            source_block,
+                        },
+                        ResolvedEffectKind::GainControl {
+                            targets,
+                            controller: recipient,
+                            until: duration,
+                        },
+                    ) => {
+                        matches!(&**body, Node::Do(Verb::GainControl {
+                                what: what @ SetExpr::Matching { filter, .. },
+                                controller: PlayerExpr::Is { who: Ref::BoundVar { id } },
+                                until,
+                            }) if id == var
+                                && until == duration
+                                && filter.0.contains(&Atom::OwnedBy {
+                                    player: PlayerExpr::Is { who: Ref::BoundVar { id: *var } },
+                                })
+                                && self.valid_continuous_capture(e, what, targets))
+                            && *source_block == e.origin.source_block
+                            && self.is_live(*recipient)
+                            && targets.iter().all(|object| {
+                                self.state
+                                    .rules
+                                    .cards
+                                    .get(&object.card)
+                                    .is_some_and(|card| card.owner == *recipient)
+                            })
                             && (*duration != Until::SourceLeaves
                                 || self.control_source_remains(e.origin.source))
                             && targets.iter().any(|&object| {

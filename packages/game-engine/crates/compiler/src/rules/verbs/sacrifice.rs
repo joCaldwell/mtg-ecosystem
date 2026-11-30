@@ -32,14 +32,10 @@ pub(super) fn lower(
         return Err(step("sacrifice", "chooser_or_distribution"));
     }
     check_optional_chooser("sacrifice", optional.is_some(), who, decided_by.as_deref())?;
-    if matches!(
-        &**who,
-        ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_)
-    ) && matches!(&**what, ast::ObjectRef::All(set) if set.filter.controlled_by.is_some())
-    {
-        return Err(step("sacrifice", "all_per_player_actuals"));
-    }
     let player = pilot_player(cx, who)?;
+    if let ast::ObjectRef::All(set) = what.as_ref() {
+        return all(cx, who, player, &set.filter, optional.is_some());
+    }
     let ast::ObjectRef::Filter(selection) = what.as_ref() else {
         if !matches!(
             what.as_ref(),
@@ -58,7 +54,7 @@ pub(super) fn lower(
             cx,
             Verb::Sacrifice {
                 player,
-                count: Amount::fixed(1),
+                count: Some(Amount::fixed(1)),
                 filter: Pred(vec![Atom::Is { object }]),
                 greatest_power: false,
             },
@@ -87,11 +83,65 @@ pub(super) fn lower(
         cx,
         Verb::Sacrifice {
             player,
-            count,
+            count: Some(count),
             filter,
             greatest_power,
         },
         optional.is_some(),
+    ))
+}
+
+/// CR 701.21a: "[each player] sacrifices all [permanents] they control":
+/// every qualifying permanent each instructed player controls, without a
+/// choice, in one event. A player sacrifices only what they control, so
+/// the control clause must name the sacrificing player: "they" of an
+/// each-player instruction (CR 608.2c), or "you" of your own.
+fn all(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    player: PlayerExpr,
+    filter: &ast::ObjectFilter,
+    optional: bool,
+) -> Result<Instruction, Failure> {
+    let mut filter = filter.clone();
+    let each = matches!(
+        who,
+        ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_)
+    );
+    let own = match (
+        filter.controlled_by.take().as_deref(),
+        filter.control.take(),
+    ) {
+        (Some(ast::PlayerRef::They(_)), None) => each,
+        (Some(ast::PlayerRef::You(_)), None) | (None, Some(ast::ObjectFilterControl::You)) => {
+            matches!(who, ast::PlayerRef::You(_))
+        }
+        _ => false,
+    };
+    if !own || optional {
+        return Err(step("sacrifice", "all_controller"));
+    }
+    if greatest_power_filter(&mut filter)? {
+        return Err(step("sacrifice", "all_greatest_power"));
+    }
+    let other = filter.other.take();
+    let mut pred = lower_sacrifice_filter(&filter, cx.context)?;
+    match other {
+        Some(true) => pred.0.push(Atom::IsNot {
+            object: Ref::Source,
+        }),
+        Some(false) => return Err(operand("sacrifice_filter", "other:false")),
+        None => {}
+    }
+    Ok(wrap(
+        cx,
+        Verb::Sacrifice {
+            player,
+            count: None,
+            filter: pred,
+            greatest_power: false,
+        },
+        false,
     ))
 }
 

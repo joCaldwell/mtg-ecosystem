@@ -149,7 +149,7 @@ impl RulesTxn {
                                 .iter()
                                 .map(|symbols| symbols.iter().map(|&c| (c, one.clone())).collect()),
                         ),
-                        ManaProduction::Choose { colors, amount } => options
+                        ManaProduction::Choose { colors, amount, .. } => options
                             .extend(colors.iter().map(|&color| vec![(color, amount.clone())])),
                         // This solver uses independent static source bundles. A
                         // counted activation needs the board after earlier taps.
