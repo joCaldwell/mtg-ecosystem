@@ -146,8 +146,8 @@ npm run engine:decks -- bench SIM --bulk-artifact DIR --manifest-sha SHA --pod-d
 
 `coverage` is a diagnostic; it does not choose work. The capability lead owns the
 blocker/concept taxonomy and the all-blocker probe on merged main
-([measurement](game-engine-rework.md#measurement)); lanes report before/after
-numbers without reclassifying in the same PR. `stage` admits four copies of a
+([measurement](game-engine-rework.md#measurement)); it is a diagnostic, not a
+per-PR metric. `stage` admits four copies of a
 deck through the R7 headless pod; `play` plays and replays it from HEAD; `bench`
 runs `mtg-sim bench-pair`, whose statistics live in `sim/src/paired/`. Do not
 rebuild a main baseline per lane: `sh scripts/engine-env.sh python3 -B
@@ -160,7 +160,8 @@ cache state.
 follows every legal card past its first failure through the test-only
 `blocker_probe` and the hooks in `compose/probe.rs`, which are no-ops in product
 builds. It writes `blockers.jsonl`, `summary.md` and `compare.md` to its `--out`
-directory in the cache; paste `compare.md` into the PR body. Base runs are cached
+directory in the cache. Use it to find example cards; never paste its numbers
+into a PR body as evidence. Base runs are cached
 by `--cache` and built in the shared sweep-baseline target.
 Concepts come from [blocker-concepts.tsv](../scripts/blocker-concepts.tsv), which
 only the lead and probe owner edit. Codes no row matches count as `unlabelled`,
