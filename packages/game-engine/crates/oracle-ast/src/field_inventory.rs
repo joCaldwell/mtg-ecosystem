@@ -1966,6 +1966,7 @@ impl Trigger {
             Self::Cranks(_) => "cranks",
             Self::TapsForMana(_) => "taps-for-mana",
             Self::AddsManaFromAbility(_) => "adds-mana-from-ability",
+            Self::DamageToPlayerPrevented(_) => "damage-to-player-prevented",
         }
     }
 
@@ -2931,6 +2932,17 @@ impl Trigger {
                 member.not_occurrence.is_some().then_some("notOccurrence"),
                 member.occurrence.is_some().then_some("occurrence"),
                 Some("quantity"),
+                Some("who"),
+            ], read),
+            Self::DamageToPlayerPrevented(member) => first_unread(&[
+                member.caused_by.is_some().then_some("causedBy"),
+                member.controller.is_some().then_some("controller"),
+                member.during.is_some().then_some("during"),
+                member.group_size.is_some().then_some("groupSize"),
+                member.grouping.is_some().then_some("grouping"),
+                member.in_phase.is_some().then_some("inPhase"),
+                member.not_occurrence.is_some().then_some("notOccurrence"),
+                member.occurrence.is_some().then_some("occurrence"),
                 Some("who"),
             ], read),
         }

@@ -748,7 +748,7 @@ export function hoistSelectionPool(first: ObjectFilter, members: ObjectFilter[],
   return { fromAmong, members: [...members.slice(0, -1), rest] };
 }
 const PRENOMINAL_KEYS = new Set<keyof ObjectFilter>(["cls", "types", "subtypes", "supertypes", "colors", "nonColors", "colorless", "multicolored",
-  "monocolored", "nonTypes", "nonSubtypes", "nonSupertypes", "nonToken", "status", "permanent", "allOf"]);
+  "monocolored", "nonTypes", "nonSubtypes", "nonSupertypes", "nonToken", "nonCommander", "status", "permanent", "allOf"]);
 
 /** CR 113.3, 605.1 and 606.1: ability category, mana-ability status,
  * loyalty-ability status, and source identity are separate constraints. */
@@ -1140,6 +1140,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
       if (v === "multicolored") { c.pos++; f.multicolored = true; continue; }
       if (v === "monocolored") { c.pos++; f.monocolored = true; continue; }
       if (v === "nontoken") { c.pos++; f.nonToken = true; continue; }
+      if (v === "noncommander") { c.pos++; f.nonCommander = true; continue; }
       if (v.startsWith("non")) {
         const rest = v.startsWith("non-") ? v.slice(4) : v.slice(3);
         const restSingular = singularize(rest);
@@ -1219,6 +1220,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
         };
         const alternatives = [nominal];
         const positions = [nominalStart];
+        const memberStatus: (NonNullable<ObjectFilter["status"]>[number] | null)[] = [null];
         let ambiguousAlternative = false;
         let listJoined = false;
         const listStart = c.pos;
@@ -1240,6 +1242,13 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
           if (c.isWord("a", "an", "another") && (plainAnd || join === "and-or"
             || (comma && !(predicate && !join && hasArticleNominalOrTail(c))))) return null;
           if (!plainAnd) c.word("a", "an");
+          // "Auras, Equipment, and modified creatures": in a serial list a
+          // status adjective qualifies only its own member.
+          const memberStart = c.pos;
+          const adjective = c.peek();
+          const status = comma && adjective?.kind === "word" && !adjective.possessive && STATUS_WORDS.has(adjective.value)
+            ? adjective.value as NonNullable<ObjectFilter["status"]>[number] : null;
+          if (status) c.pos++;
           const nt = c.peek();
           if (nt?.kind !== "word" || nt.possessive) return null;
           const n2 = nominalAt(c);
@@ -1256,9 +1265,11 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
               && t.value === nominal.word.toLowerCase() && nt.value === n2.word.toLowerCase();
             if (!sharedHead && !plural && !singularUnion) return null;
           }
-          positions.push(c.pos);
+          if (status && n2.cls === "player") return null;
+          positions.push(memberStart);
           c.pos += n2.width;
           alternatives.push(n2);
+          memberStatus.push(status);
           if (join) listJoined = true;
           return true;
         })) { /* collect alternatives before assigning their logical scope */ }
@@ -1274,6 +1285,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
         if (alternatives.length > 1 && !listJoined && !closesLater()) {
           c.pos = listStart;
           alternatives.length = 1;
+          memberStatus.length = 1;
           ambiguousAlternative = false;
           independentAlternative = false;
         }
@@ -1285,9 +1297,10 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
           if (alternatives.length !== 2 || alternatives.every(n => n.cls === "player")) return c.fail("simple object-or-player union");
           alternatives.forEach(record);
         } else {
-          const branches = alternatives.map((n, index): ObjectFilter => c.mark(
-            n.cls === "type" ? { types: [n.word] } : n.cls === "class" ? { cls: n.word as ObjectFilter["cls"] } : { subtypes: [n.word] },
-            positions[index], positions[index] + n.width));
+          const branches = alternatives.map((n, index): ObjectFilter => c.mark({
+            ...(memberStatus[index] ? { status: [memberStatus[index]] } : {}),
+            ...(n.cls === "type" ? { types: [n.word] } : n.cls === "class" ? { cls: n.word as ObjectFilter["cls"] } : { subtypes: [n.word] }),
+          }, positions[index], positions[index] + n.width + (memberStatus[index] ? 1 : 0)));
           (f.allOf ??= []).push(c.hull({ anyOf: branches }, nominalStart));
           // "artifact, enchantment, or creature with flying": a keyword or
           // power/toughness test after bare card types that end in "creature"
@@ -1305,7 +1318,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
 
     if (exiledPrefix && f.cls !== "card") return c.fail("exiled cards");
     const hasAdjective = f.colors || f.nonColors || f.colorless || f.multicolored || f.monocolored
-      || f.supertypes || f.nonSupertypes || f.nonTypes || f.nonSubtypes || f.nonToken || f.status
+      || f.supertypes || f.nonSupertypes || f.nonTypes || f.nonSubtypes || f.nonToken || f.nonCommander || f.status
       || f.allOf;
     if (!sawNominal && !(predicate && hasAdjective)) return c.fail("filter");
 
@@ -2008,6 +2021,13 @@ function parsePlayerQualifier(c: Cursor, base?: PlayerRef): PlayerFilter | null 
       return filter && comparison ? { controls: { filter, comparison } } : null;
     });
     if (controls) return controls;
+    // "whose life total is less than half their starting life total" (CR 119.1).
+    const lifeTotal = c.attempt(c => {
+      if (!c.words("whose", "life", "total", "is")) return null;
+      const comparison = parseComparison(c);
+      return comparison && { lifeTotal: comparison };
+    });
+    if (lifeTotal) return lifeTotal;
     if (c.word("with") === null && !(c.word("who") !== null && c.word("has", "have") !== null)) return null;
     const comparison: Comparison | null = c.word("no") !== null
       ? { op: "eq", value: { amount: "fixed", value: 0 } } : parseComparison(c);
@@ -2571,6 +2591,8 @@ export function parsePossessivePlayer(c: Cursor): PlayerRef | null {
       return null;
     }
     if (c.word("that") !== null && c.possessive("player", "opponent") !== null) return { player: "that-player" };
+    // CR 724.1: the monarch is a designation one player holds at a time.
+    if (c.attempt(c => c.word("the") !== null && c.possessive("monarch") !== null ? true : null)) return { player: "the-monarch" };
     if (c.word("the") !== null && c.possessive("player") !== null) return { player: "the-player" };
     if (c.word("an") !== null && c.possessive("opponent") !== null) return { player: "an-opponent" };
     if (c.word("each") !== null) {

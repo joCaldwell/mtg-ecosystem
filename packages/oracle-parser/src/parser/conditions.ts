@@ -410,6 +410,12 @@ function parseCombatHistory(c: Cursor, g: ConditionGrammar): Condition | null {
       if (!who) return null;
       const negate = parsePastNegation(c);
       if (c.word("attacked", ...(negate ? ["attack"] : [])) === null) return null;
+      const defending = negate ? null : c.attempt(c => {
+        const defending = g.parsePlayerRef(c);
+        const own = who.player === "you" ? "your" : "their";
+        return defending && c.words("during", own, "last", "turn") ? defending : null;
+      });
+      if (defending) return { condition: "attacked-player", who, defending, during: "own-last-turn" };
       let withFilter: ObjectFilter | undefined;
       let groupConstraints: GroupConstraint[] | undefined;
       let attackerCount: Comparison | undefined;

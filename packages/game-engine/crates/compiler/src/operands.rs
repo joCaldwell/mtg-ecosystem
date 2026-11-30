@@ -337,6 +337,7 @@ pub(crate) fn cast_object(what: &ast::TriggerCastWhatObjectFilter) -> ast::Objec
         attacking_lookup,
         permanent,
         commander,
+        non_commander,
         ring_bearer,
         sticker,
         subtypes,
@@ -1361,6 +1362,7 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         attacking_lookup,
         permanent,
         commander,
+        non_commander,
         ring_bearer,
         sticker,
         subtypes,
@@ -1416,7 +1418,7 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         relation,
         from_among,
     } = filter;
-    let fields: [(&'static str, bool); 77] = [
+    let fields: [(&'static str, bool); 78] = [
         (
             "characteristic_relations",
             characteristic_relations.is_some(),
@@ -1443,6 +1445,7 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         ("attacking_lookup", attacking_lookup.is_some()),
         ("permanent", permanent.is_some()),
         ("commander", commander.is_some()),
+        ("non_commander", non_commander.is_some()),
         ("ring_bearer", ring_bearer.is_some()),
         ("sticker", sticker.is_some()),
         ("subtypes", subtypes.is_some()),

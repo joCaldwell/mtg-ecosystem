@@ -104,7 +104,7 @@ import { foldEntrySentence } from "./entry-sentences.ts";
 import { carriesFreshChoice, parseCoordinatedSubjects, parseCopyPairFollowup } from "./subject-lists.ts";
 import { withConditionDifference } from "./condition-differences.ts";
 import { withinEmblem } from "./emblem-scope.ts";
-import { deferredHalf, parseHalfOwnLibrary, parseHalfOwnLife, parseWithSentenceRounding, resolveDeferredRounding, resolveRoundingHere, roundingFollowsSentence, withDeferredRounding } from "./half-amounts.ts";
+import { deferredHalf, parseHalfOwnLibrary, parseHalfOwnLife, parseThirdOwnLife, parseWithSentenceRounding, resolveDeferredRounding, resolveRoundingHere, roundingFollowsSentence, withDeferredRounding } from "./half-amounts.ts";
 import { splitsSharedScope } from "./shared-scope.ts";
 import {
   attachKeywordCostDefinition, grantsSuspendAfterCounterFilter, parseAbilitiesOf, parseAbilityProhibitionEffect, parseBareSuspendGrant, parseDeferredCostKeyword,
@@ -1478,7 +1478,11 @@ function parseObjectRefList(c: Cursor, parseSelection = parseObjectSelection): O
     const item = (c: Cursor, previous: ObjectRef): { ref: ObjectRef; startPos: number; shared: boolean } | null => {
       const start = c.peek();
       const startPos = c.pos;
-      const nxt = parseSelection(c);
+      // "All creatures and graveyards": the determiner "all" distributes over
+      // the elided "all graveyards", every card in each graveyard (CR 404.1).
+      const nxt = previous.ref === "all" && c.word("graveyards") !== null
+        ? c.mark<ObjectRef>({ ref: "zone-cards", zone: "graveyard", owner: { player: "each-player" } }, startPos)
+        : parseSelection(c);
       if (!nxt) return null;
       // A pronoun followed by a finite verb is the subject of the next
       // instruction ("tap that creature and it doesn't untap ..."), not
@@ -2510,7 +2514,7 @@ const parseLifeGainLoss: StepParser = transactionalStep((c, ctx) => {
   // CR 107.1b, 119.3: a negative result loses zero life. This cannot gain life.
   if (floor) return [{ effect: "lose-life", who,
     amount: { amount: "minus", a: { amount: "life-total", of: who }, b: floor } }];
-  const half = c.attempt(parseHalfOwnLife);
+  const half = c.attempt(parseHalfOwnLife) ?? c.attempt(parseThirdOwnLife);
   if (half) return [{ effect: gained ? "gain-life" : "lose-life", who, amount: half }];
   let amount = c.attempt(parseAmount);
   if (c.word("life") === null) return null;

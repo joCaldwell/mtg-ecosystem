@@ -48,7 +48,10 @@ export function parseOpponentCountAmount(c: Cursor, g: PlayerCountGrammar): Amou
 /** Unit after "for each": "opponent you have". It multiplies one
  * instruction's quantity; the instruction is not repeated per opponent. */
 export function parseOpponentUnit(c: Cursor, g: PlayerCountGrammar): Amount | null {
-  return c.attempt(c => c.word("opponent") !== null ? parseHolder(c, g) : null) ?? c.attempt((c): Amount | null => {
+  return c.attempt(c => c.word("opponent") !== null ? parseHolder(c, g) : null)
+    // "for each player who has lost the game" (CR 104.3, 800.4a).
+    ?? c.attempt((c): Amount | null => c.words("player", "who", "has", "lost", "the", "game") ? { amount: "lost-player-count" } : null)
+    ?? c.attempt((c): Amount | null => {
     // "You gain 1 life for each player.": every player in the game counts once.
     if (c.word("player") === null || !c.isPunct(".")) return null;
     return { amount: "player-count", of: { player: "each-player" } };

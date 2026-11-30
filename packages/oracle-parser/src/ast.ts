@@ -676,7 +676,11 @@ export type Trigger = {
       producingChosenColor?: ChosenValueRef<"color"> }
   /** CR 605.1b: mana production caused by an ability of the specified source. */
   | { trigger: "adds-mana-from-ability"; who: PlayerRef; abilitySource: ObjectRef;
-      color: ChosenValueRef<"color">; quantity: Comparison });
+      color: ChosenValueRef<"color">; quantity: Comparison }
+  /** "Whenever damage that would be dealt to you is prevented": each
+   * prevention of damage that would be dealt to `who` (CR 615.1, 615.5);
+   * "that much" / "that many" is the prevented amount. */
+  | { trigger: "damage-to-player-prevented"; who: PlayerRef });
 
 export type TriggerEventGate =
   | { gate: "condition"; condition: Condition }
@@ -2963,7 +2967,12 @@ export type Condition =
    * 608.2c). The restatement identifies that step, which need not be the
    * directly preceding one; it is neither a new instruction nor a fresh
    * test of whether the action is possible now. */
-  | { condition: "restated-action-unable"; who: PlayerRef; action: { action: "sacrifice"; what: ObjectRef } };
+  | { condition: "restated-action-unable"; who: PlayerRef; action: { action: "sacrifice"; what: ObjectRef } }
+  /** "that player attacked you during their last turn": `who` declared an
+   * attacker attacking the player `defending` itself, not a planeswalker or
+   * battle (CR 506.3, 508.1b), during `who`'s own most recent turn (CR 800.4i
+   * uses "their last turn" this way). */
+  | { condition: "attacked-player"; who: PlayerRef; defending: PlayerRef; during: "own-last-turn" };
 
 export type PlayerDesignation = "monarch" | "initiative" | "city's-blessing"
   /** CR 702.195b: kept for the rest of the game; any number of players. */
@@ -3496,6 +3505,8 @@ export interface ObjectFilter {
   permanent?: true;
   /** CR 903.3: persistent card designation, not a card type or subtype. */
   commander?: true;
+  /** "noncommander": not a commander (CR 903.3). */
+  nonCommander?: true;
   /** CR 701.54b: has the Ring-bearer designation (not a copiable value). */
   ringBearer?: true;
   /** Currently has at least one sticker of this kind on it; "any" is a
@@ -3761,6 +3772,9 @@ export type Amount =
    * (CR 102.2-102.3). `of` is a quantified reference (each player / each
    * opponent, with its eligibility filter), never a selection or a target. */
   | { amount: "player-count"; of: PlayerRef }
+  /** Players who have lost the game. A player who loses leaves the game
+   * (CR 104.3, 800.4a), so these are never counted by `player-count`. */
+  | { amount: "lost-player-count" }
   /** Distinct creature incarnations declared as attackers in this window,
    * across all players. Repeated attacks by the same incarnation count once;
    * leaving the battlefield or ceasing to be a creature does not erase the
@@ -3861,7 +3875,10 @@ export type Amount =
   /** "the chosen number" / "the last chosen number": the value of a linked
    * number choice (CR 607.2d), not a fresh choice. */
   | { amount: "chosen-number"; which: "chosen" | "last-chosen" }
-  | { amount: "that-much" };
+  | { amount: "that-much" }
+  /** "a third of their life, rounded up": one third of `of`, rounded in the
+   * stated direction (CR 107.1a); `exact` as for `half`. */
+  | { amount: "third"; of: Amount; round: "up" | "down" | "exact" };
 
 /** A count taken for one candidate player of a per-player extremum. `of`
  * has no controller or actor of its own; the candidate supplies it. */
