@@ -1344,6 +1344,35 @@ class SweepTests(unittest.TestCase):
             (fixtures / name).unlink()
         self.assertEqual(guardrails(crates)['retired_cut_references'], {'count': 0, 'names': []})
 
+    def test_retired_cut_guardrail_counts_legacy_routes_at_current_boundaries(self):
+        crates = self.out / 'engine/crates'
+        self.write_guardrail_sources(crates)
+        files = {
+            'compiler/src/lib.rs':
+                'fn witness() { CardInput::fixture(raw, checked); }\n'
+                'pub fn compile() { ArchiveEvidence::verify_fixture(archive, raw); }\n',
+            'compiler/src/ingest/r6.rs':
+                'struct Schema5Record { binding: Option<()> }\n',
+            'compiler/src/frozen.rs':
+                'fn read() { match cut { ArchiveCut::R5 => read_r5() } }\n',
+            'contracts/src/archives.rs':
+                'fn baseline() { let old = ArchiveCut::R6; }\n'
+                'fn validate_header() { let old = ["legacy", "bindingSummary"]; }\n',
+            'sim/src/main.rs':
+                'fn replay() { mtg_compiler::catalog::embedded_catalog(name); }\n',
+        }
+        for path, code in files.items():
+            file = crates / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(code)
+        self.assertEqual(guardrails(crates)['retired_cut_references'], {
+            'count': 4,
+            'names': ['compiler/src/lib.rs:compile:ArchiveEvidence::verify_fixture',
+                      'sim/src/main.rs:embedded_catalog',
+                      'compiler/src/ingest/r6.rs:Schema5Record::binding',
+                      'contracts/src/archives.rs:validate_header:bindingSummary'],
+        })
+
 
 if __name__ == '__main__':
     unittest.main()
