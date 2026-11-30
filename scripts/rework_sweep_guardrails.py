@@ -250,15 +250,9 @@ def library_continuation_block_copies(sources):
 
 def runtime_private_library_continuation_sites(sources):
     """Count native library re-dispatch and its private frame branches."""
-    patterns = {
-        'kir/mod.rs': r'\.\s*kernel_library\s*\(',
-        'kir/exec/library.rs': (
-            r'\bfn\s+library_verb\b|\.\s*library_verb\s*\('
-            r'|\bVerb::(?:ReorderLibraryTop|LookChooseHand|PartitionLibraryTop)\b'
-        ),
-    }
-    branches = (
-        r'\bResolutionChoice::(?:Search|SearchSplit|SearchEntry|ReorderLibraryTop|'
+    routes = (
+        r'\.\s*kernel_library\s*\('
+        r'|\bResolutionChoice::(?:Search|SearchSplit|SearchEntry|ReorderLibraryTop|'
         r'LookChooseHand|LookOrderBottom|PartitionLibraryTop)\b'
         r'|\bCommanderContinuation::(?:Search|LookHand)\b|\bFrame::SampleSearch\b'
     )
@@ -266,8 +260,10 @@ def runtime_private_library_continuation_sites(sources):
     for name, code in sources.items():
         if not name.startswith('core/src/engine/'):
             continue
-        path = name.removeprefix('core/src/engine/')
-        pattern = f'{branches}|{patterns[path]}' if path in patterns else branches
+        pattern = routes
+        if name == 'core/src/engine/kir/exec/library.rs':
+            pattern += (r'|\bfn\s+library_verb\b|\.\s*library_verb\s*\('
+                        r'|\bVerb::(?:ReorderLibraryTop|LookChooseHand|PartitionLibraryTop)\b')
         if test_module := re.search(r'#\[cfg\(test\)\]\s*mod\s+\w+\s*\{', code):
             code = code[:test_module.start()]
         sites.extend(f'{name}:{code.count(chr(10), 0, match.start()) + 1}'

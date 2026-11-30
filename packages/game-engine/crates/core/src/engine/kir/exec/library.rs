@@ -1572,7 +1572,7 @@ impl RulesTxn {
             _ => return Ok(false),
         };
         let expected = match &verb {
-            Verb::PartitionLibraryTop { player, .. } => {
+            Verb::Search { player, .. } | Verb::PartitionLibraryTop { player, .. } => {
                 match self.kernel_players(frame, player)? {
                     Players::One(player) => player,
                     _ => return Ok(false),

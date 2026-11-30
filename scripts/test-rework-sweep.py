@@ -360,6 +360,9 @@ class SweepTests(unittest.TestCase):
             '#[cfg(test)] mod tests;\n'
             'fn execute_kernel() { self.kernel_library(frame, verb); }\n'
             '#[cfg(test)] mod local { fn test() { self.kernel_library(frame, verb); } }\n')
+        (kir / 'control').mkdir()
+        (kir / 'control/procedure.rs').write_text(
+            'fn procedure() { self.kernel_library(frame, verb); }\n')
         (kir / 'exec').mkdir()
         (kir / 'exec/library.rs').write_text(
             'fn library_verb() { }\n'
@@ -367,8 +370,9 @@ class SweepTests(unittest.TestCase):
             'fn sample() { let _ = Frame::SampleSearch; }\n'
             'fn settled() { let _ = ProposedEvent::ReorderLibraryTop; }\n')
         self.assertEqual(guardrails(self.out)['runtime_private_library_continuation_sites'], {
-            'count': 4,
-            'sites': [*(f'core/src/engine/kir/exec/library.rs:{line}' for line in range(1, 4)),
+            'count': 5,
+            'sites': ['core/src/engine/kir/control/procedure.rs:1',
+                      *(f'core/src/engine/kir/exec/library.rs:{line}' for line in range(1, 4)),
                       'core/src/engine/kir/mod.rs:2'],
         })
 
