@@ -22,7 +22,6 @@ mod step_inventory;
 mod step_producers;
 mod target_evidence;
 mod vocabulary;
-use serde_json::Value;
 pub(super) use source_exclusions::other_polarity;
 pub(super) use span_fields::SpanFields;
 pub(super) use step_inventory::entries as step_entries;
@@ -166,7 +165,7 @@ impl Resolution {
     /// table ([`reference_row`]): its role, read where it is printed, either
     /// has a lowering or is rejected under `ref:<role>:<block kind>`.
     #[cfg(test)]
-    pub(super) fn references(&self, abilities: &Value) -> Result<(), Failure> {
+    pub(super) fn references(&self, abilities: &serde_json::Value) -> Result<(), Failure> {
         let typed: Vec<ast::Ability> = decode(&abilities.to_string(), "abilities")?;
         self.references_with_types(&typed)
     }
@@ -285,15 +284,10 @@ impl Resolution {
     /// otherwise leave the lowerer reading the operand by shape alone. A
     /// spending rider the mana-rider lowerer reads whole is the exception
     /// ([`closed_rider`]).
-    pub(super) fn referenced(
-        &self,
-        abilities: &Value,
-        typed: &[ast::Ability],
-    ) -> Result<(), Failure> {
+    pub(super) fn referenced(&self, typed: &[ast::Ability]) -> Result<(), Failure> {
         for (index, block) in self.blocks()?.iter().enumerate() {
             let resolved: BTreeSet<&str> = block.refs.iter().map(entry_path).collect();
-            let mut operands = Vec::new();
-            collect_operands(&abilities[index], String::new(), &mut operands);
+            let operands = typed.get(index).map(reference_operands).unwrap_or_default();
             let rider = typed.get(index).and_then(closed_rider);
             if let Some(path) = operands.iter().find(|p| {
                 !resolved.contains(p.as_str()) && !rider.is_some_and(|r| p.starts_with(r))
@@ -344,36 +338,28 @@ impl Resolution {
     /// them all.
     pub(super) fn unaccounted_steps(
         &self,
-        abilities: &Value,
         typed: &[ast::Ability],
     ) -> Result<Vec<(usize, String, String)>, Failure> {
         let mut unaccounted = Vec::new();
         let blocks = self.blocks()?;
-        let printed = abilities
-            .as_array()
-            .ok_or_else(|| invalid("abilities", "expected blocks"))?;
-        if printed.len() != blocks.len() || typed.len() != blocks.len() {
+        if typed.len() != blocks.len() {
             return Err(unsupported(
                 "resolution",
                 "resolution does not cover the AST blocks",
             ));
         }
-        for (index, ((ability, typed), block)) in printed.iter().zip(typed).zip(blocks).enumerate()
-        {
+        for (index, (typed, block)) in typed.iter().zip(blocks).enumerate() {
             let mismatch = |what: &str, path: &str| {
                 unsupported(
                     "resolution",
                     format!("{what} {path} does not cover the AST"),
                 )
             };
+            let members = Members::new(typed);
             let mut seen = BTreeSet::new();
             for entry in &block.refs {
                 let path = entry_path(entry);
-                let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
-                if !seen.insert(path)
-                    || (ability.pointer(path).is_none()
-                        && !ability.pointer(parent).is_some_and(Value::is_object))
-                {
+                if !seen.insert(path) || !members.addresses(path) {
                     return Err(mismatch("reference", path));
                 }
             }
@@ -407,20 +393,52 @@ impl Resolution {
         Ok(unaccounted)
     }
 
-    /// CR 201.5: an AST `{"ref":"self"}` the account resolved to this exact source
-    /// becomes the lowerer's `{"ref":"this","noun":N}`. A damage source's
-    /// `self` keeps its encoding; its operator lowers it to this incarnation.
-    pub(super) fn canonical_abilities(&self, raw: &str, noun: &str) -> Result<String, Failure> {
+    /// CR 201.5: a printed `{"ref":"self"}` the account resolved, unscoped,
+    /// to this exact source becomes the lowerer's typed `this` with the
+    /// face's noun. A damage source's `self` keeps its encoding; its
+    /// operator lowers it to this incarnation. A carrier with no `this`
+    /// form elsewhere declines at its path.
+    pub(super) fn canonical_blocks(
+        &self,
+        typed: &[ast::Ability],
+        noun: &str,
+    ) -> Result<Vec<ast::Ability>, Failure> {
         let blocks = self.blocks()?;
-        let list: Vec<Box<RawValue>> = decode(raw, "abilities")?;
-        let mut out = Vec::with_capacity(list.len());
-        for (index, ability) in list.iter().enumerate() {
+        let mut canonical = typed.to_vec();
+        for (index, ability) in canonical.iter_mut().enumerate() {
             let block = blocks.get(index).ok_or_else(|| {
                 unsupported("resolution", "resolution does not cover the AST blocks")
             })?;
-            out.push(canonical(ability.get(), "", block, noun)?);
+            ability.rewrite_self_references(|path, carrier| {
+                if path.ends_with("/source") {
+                    return Ok(());
+                }
+                let source = block.refs.iter().any(|entry| {
+                    matches!(entry, RefEntry::Ref(r) if r.path == path && r.scope.is_none()
+                        && matches!(&*r.r#ref, ResolvedRef::Source(_)))
+                });
+                if !source {
+                    return Err(unsupported(path, "ref:self:unbound_source"));
+                }
+                let noun = noun.to_owned();
+                match carrier {
+                    ast::SelfReference::ObjectRef(object) => {
+                        *object = ast::ObjectRef::This(Box::new(ast::ObjectRefThis { noun }));
+                    }
+                    ast::SelfReference::StaticEffectCastRestrictionWhat(what) => {
+                        *what = ast::StaticEffectCastRestrictionWhat::This(Box::new(
+                            ast::StaticEffectCastRestrictionWhatThis { noun },
+                        ));
+                    }
+                    ast::SelfReference::UnanimousChoiceDamageSource(_)
+                    | ast::SelfReference::StaticEffectCommanderPregameChoiceWhat(_) => {
+                        return Err(unsupported(path, "ref:self:no_this_form"));
+                    }
+                }
+                Ok(())
+            })?;
         }
-        Ok(format!("[{}]", out.join(",")))
+        Ok(canonical)
     }
 
     /// The certified segments of block `index`: the AST fields each printed
@@ -1429,117 +1447,97 @@ fn describe(entry: &RefEntry) -> String {
     }
 }
 
-/// Rewrite one block's JSON in its original field order.
-fn canonical(
-    raw: &str,
-    path: &str,
-    block: &BlockResolution,
-    noun: &str,
-) -> Result<String, Failure> {
-    #[derive(Default)]
-    struct OrderedObject(Vec<(String, Box<RawValue>)>);
-    impl<'de> Deserialize<'de> for OrderedObject {
-        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-            struct Visitor;
-            impl<'de> serde::de::Visitor<'de> for Visitor {
-                type Value = OrderedObject;
-                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                    f.write_str("object")
-                }
-                fn visit_map<M: serde::de::MapAccess<'de>>(
-                    self,
-                    mut map: M,
-                ) -> Result<Self::Value, M::Error> {
-                    let mut fields = vec![];
-                    while let Some(field) = map.next_entry()? {
-                        fields.push(field);
-                    }
-                    Ok(OrderedObject(fields))
-                }
+/// CR 608.2c: every reference operand block `ability` prints, in archive
+/// order (pre-order, members by key): an object spelling a `ref` or
+/// `player`, a CR 607.2d chosen-value mana choice, and a scalar player
+/// relation the account always resolves (a controlled or owned zone or
+/// object and an owner's destination) at the relation's own path.
+fn reference_operands(ability: &ast::Ability) -> Vec<String> {
+    let mut operands = BTreeSet::new();
+    ability.visit_scalars(|path, value, _| {
+        let (object, key) = path.rsplit_once('/').unwrap_or(("", path));
+        match (key, value) {
+            ("ref" | "player", _) => {
+                operands.insert(object.to_owned());
             }
-            d.deserialize_map(Visitor)
+            ("choice", "chosen-value")
+                if object.ends_with("/mana/choice") || object.ends_with("/mana/amount/colors") =>
+            {
+                operands.insert(object.to_owned());
+            }
+            ("control", "you" | "opponent") | ("owner" | "whose", "your") | ("to", "owner") => {
+                operands.insert(path.to_owned());
+            }
+            _ => {}
         }
-    }
-    let node: Value = decode(raw, "abilities")?;
-    if node == serde_json::json!({"ref":"self"}) {
-        if path.ends_with("/source") {
-            return Ok(raw.to_owned());
-        }
-        let source = block.refs.iter().any(|entry| {
-            matches!(entry, RefEntry::Ref(r) if r.path == path && r.scope.is_none()
-                && matches!(&*r.r#ref, ResolvedRef::Source(_)))
-        });
-        if !source {
-            return Err(unsupported(path, "ref:self:unbound_source"));
-        }
-        return Ok(serde_json::json!({"ref":"this", "noun":noun}).to_string());
-    }
-    if node.is_array() {
-        let items: Vec<Box<RawValue>> = decode(raw, "abilities")?;
-        let values = items
-            .iter()
-            .enumerate()
-            .map(|(i, v)| canonical(v.get(), &format!("{path}/{i}"), block, noun))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(format!("[{}]", values.join(",")))
-    } else if node.is_object() {
-        let object: OrderedObject = decode(raw, "abilities")?;
-        let values = object
-            .0
-            .iter()
-            .map(|(key, v)| {
-                let child = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
-                Ok(format!(
-                    "{}:{}",
-                    serde_json::to_string(key).expect("string key"),
-                    canonical(v.get(), &child, block, noun)?
-                ))
-            })
-            .collect::<Result<Vec<_>, Failure>>()?;
-        Ok(format!("{{{}}}", values.join(",")))
-    } else {
-        Ok(raw.to_owned())
-    }
+    });
+    let mut operands: Vec<String> = operands.into_iter().collect();
+    operands.sort_by(|a, b| archive_order(a, b));
+    operands
 }
 
-/// Every operand object that names a reference (`ref`) or a player.
-fn collect_operands(value: &Value, path: String, out: &mut Vec<String>) {
-    match value {
-        Value::Object(object) => {
-            if object.get("ref").is_some_and(Value::is_string)
-                || object.get("player").is_some_and(Value::is_string)
-                || (object.get("choice").and_then(Value::as_str) == Some("chosen-value")
-                    && (path.ends_with("/mana/choice") || path.ends_with("/mana/amount/colors")))
-            {
-                out.push(path.clone());
+/// Archive path order: a member before its descendants, list items by index
+/// and object members by key.
+fn archive_order(a: &str, b: &str) -> std::cmp::Ordering {
+    let segment = |s: &str| (s.parse::<usize>().ok(), s.to_owned());
+    a.split('/').map(segment).cmp(b.split('/').map(segment))
+}
+
+/// The typed archive members of one block a reference path can address.
+struct Members<'a> {
+    nodes: target_evidence::Paths<'a>,
+    /// Every archived string member ([`ast::Ability::visit_scalars`]).
+    scalars: BTreeSet<String>,
+    /// Every archive object holding a string member; a list holding
+    /// strings is not an object.
+    holders: BTreeSet<String>,
+}
+
+impl<'a> Members<'a> {
+    fn new(ability: &'a ast::Ability) -> Self {
+        let mut scalars = BTreeSet::new();
+        let mut holders = BTreeSet::new();
+        ability.visit_scalars(|path, _, place| {
+            scalars.insert(path.to_owned());
+            if place == ast::ScalarPlace::Member {
+                holders.insert(
+                    path.rsplit_once('/')
+                        .map_or("", |(object, _)| object)
+                        .to_owned(),
+                );
             }
-            for (key, child) in object {
-                // Scalar player relations the account always resolves: a
-                // controlled or owned zone/object and an owner's destination.
-                if matches!(
-                    (key.as_str(), child.as_str()),
-                    ("control", Some("you" | "opponent"))
-                        | ("owner" | "whose", Some("your"))
-                        | ("to", Some("owner"))
-                ) {
-                    out.push(format!("{path}/{key}"));
-                }
-                collect_operands(child, format!("{path}/{key}"), out);
-            }
+        });
+        Self {
+            nodes: target_evidence::Paths::operands(ability),
+            scalars,
+            holders,
         }
-        Value::Array(items) => {
-            for (i, child) in items.iter().enumerate() {
-                collect_operands(child, format!("{path}/{i}"), out);
-            }
-        }
-        _ => {}
+    }
+
+    /// A reference addresses a typed operand node, an archived string
+    /// member or an object holding one, an implicit member of such an
+    /// object (an unprinted payer or recipient), or a filter's printed
+    /// `other` source exclusion.
+    fn addresses(&self, path: &str) -> bool {
+        let (parent, key) = path.rsplit_once('/').unwrap_or(("", path));
+        self.nodes.node(path).is_some()
+            || self.scalars.contains(path)
+            || self.holders.contains(path)
+            || self.holders.contains(parent)
+            || (key == "other"
+                && match self.nodes.node(parent) {
+                    Some(ast::AbilityNode::Filter(filter)) => filter.other.is_some(),
+                    Some(ast::AbilityNode::CastFilter(filter)) => filter.other.is_some(),
+                    Some(ast::AbilityNode::PlayerFilter(filter)) => filter.other.is_some(),
+                    _ => false,
+                })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn modal_step_map_requires_paths_in_order_and_their_expected_scope() {
@@ -1564,8 +1562,7 @@ mod tests {
             let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{
                 "sourceFaceIndex":0,"blocks":[{"refs":[],"steps":steps,"spans":{"certificate":{"bytes":0,"segments":[]}}}]
             }]});
-            Resolution::proved(serde_json::from_value(card).unwrap())
-                .unaccounted_steps(printed, &typed)
+            Resolution::proved(serde_json::from_value(card).unwrap()).unaccounted_steps(&typed)
         };
         assert!(verify(entries.clone()).unwrap().is_empty());
 
