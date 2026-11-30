@@ -26,6 +26,7 @@ mod keywords;
 mod library;
 mod mana_spent;
 mod modal_double_faced;
+mod per_player;
 mod permanents_mana;
 mod planeswalker;
 mod r7_grammar_batch_two;

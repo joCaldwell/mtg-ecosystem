@@ -265,7 +265,7 @@ impl Walk<'_, '_> {
                 atom => rest.push(atom.clone()),
             }
         }
-        Self::audit_set_filter(&ZoneExpr::Battlefield, &Pred(rest), true)
+        Self::audit_set_filter(&ZoneExpr::Battlefield, &Pred(rest), true, &self.bound)
     }
 
     /// A player expression that denotes at most one player when read.
@@ -584,18 +584,22 @@ impl Walk<'_, '_> {
         &self,
         operands: &Evaluated<'_>,
         player: &PlayerExpr,
-        count: &Amount,
+        count: Option<&Amount>,
         filter: &Pred,
         greatest_power: bool,
     ) -> Result<Tiers, KirError> {
         self.audit_evaluated_player(player)?;
         match count {
-            Amount::Fixed { value } if *value >= Quantity::from(1) => {}
-            Amount::Fixed { .. } => return unaudited("sacrifice count"),
+            Some(Amount::Fixed { value }) if *value >= Quantity::from(1) => {}
+            Some(Amount::Fixed { .. }) => return unaudited("sacrifice count"),
+            // CR 701.21a: "sacrifices all" takes every qualifying permanent
+            // each player controls; nobody chooses among them.
+            None if greatest_power => return unaudited("sacrifice all greatest power"),
             _ => {}
         }
+        let count = count.and_then(Amount::as_fixed);
         if let Some(object) = operands.designated() {
-            if count.as_fixed() != Some(&Quantity::from(1)) || greatest_power {
+            if count != Some(&Quantity::from(1)) || greatest_power {
                 return unaudited("designated sacrifice count");
             }
             if !matches!(object, Ref::Source | Ref::EventObject { .. }) {
@@ -611,7 +615,7 @@ impl Walk<'_, '_> {
             return unaudited("sacrifice greatest power");
         }
         if !greatest_power
-            && count.as_fixed() == Some(&Quantity::from(1))
+            && count == Some(&Quantity::from(1))
             && matches!(
                 self.player_target(player)?,
                 Some(TargetDomain::OpponentPlayer | TargetDomain::AnyPlayer)

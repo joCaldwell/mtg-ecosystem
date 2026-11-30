@@ -338,11 +338,50 @@ impl RulesTxn {
         Ok((self.kernel_root()?, node, block))
     }
 
+    /// CR 108.3, 608.2c: a board set whose ownership names the player an
+    /// enclosing `ForEach` binds ("all creatures they own"). The rest of the
+    /// filter is read as performed, then only that player's cards remain.
+    pub(in crate::engine) fn bound_set(
+        &self,
+        task: &Task,
+        zone: &ZoneExpr,
+        filter: &Pred,
+    ) -> Result<Vec<ObjectId>, String> {
+        let mut owners = vec![];
+        let mut rest = filter.clone();
+        rest.0.retain(|atom| match atom {
+            Atom::OwnedBy {
+                player:
+                    PlayerExpr::Is {
+                        who: Ref::BoundVar { id },
+                    },
+            } => {
+                owners.push(*id);
+                false
+            }
+            _ => true,
+        });
+        let mut objects = self.kernel_set(self.kernel_root()?, zone, &rest)?.0;
+        for id in owners {
+            let Some(Binding::Player(owner)) = task.bindings.get(&id) else {
+                return Err("missing kernel owner binding".into());
+            };
+            objects.retain(|object| {
+                self.state
+                    .rules
+                    .cards
+                    .get(&object.card)
+                    .is_some_and(|card| card.owner == *owner)
+            });
+        }
+        Ok(objects)
+    }
+
     fn control_objects(&self, task: &Task, set: &SetExpr) -> Result<Vec<ObjectId>, String> {
         let frame = self.kernel_root()?;
         let entry = self.entry(frame.stack_id)?;
         Ok(match set {
-            SetExpr::Matching { zone, filter } => self.kernel_set(frame, zone, filter)?.0,
+            SetExpr::Matching { zone, filter } => self.bound_set(task, zone, filter)?,
             SetExpr::Revealed {
                 var,
                 filter,
@@ -1359,6 +1398,10 @@ impl RulesTxn {
             }
             Node::Do(verb) if verb.is_evaluated() => {
                 self.evaluate_step(task, verb, block)?;
+            }
+            Node::Do(verb @ Verb::GainControl { .. }) => {
+                let verb = verb.clone();
+                self.nested_gain_control(task, &verb, block)?;
             }
             Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
             Node::Reflexive { payment, .. } => {

@@ -641,10 +641,14 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "is_false")]
         random: bool,
     },
-    /// CR 701.21: each denoted player chooses and sacrifices.
+    /// CR 701.21: each denoted player chooses and sacrifices. Omitting the
+    /// count sacrifices every qualifying permanent each denoted player
+    /// controls, without a choice, in one event (CR 701.21a: "sacrifices
+    /// all ... they control").
     Sacrifice {
         player: PlayerExpr,
-        count: Amount,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        count: Option<Amount>,
         filter: Pred,
         /// CR 608.2h: only the highest-power members of each chooser's
         /// controlled set are eligible, including every tied member.

@@ -18,6 +18,9 @@ impl Walk<'_, '_> {
         if *controller != PlayerExpr::you(self.env.context)
             && !matches!(controller, PlayerExpr::Is { who: Ref::Target { slot } }
                 if matches!(self.domain(*slot)?, TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))
+            // CR 608.2c: the player an enclosing per-player step binds.
+            && !matches!(controller, PlayerExpr::Is { who: Ref::BoundVar { id } }
+                if self.bound_player(*id))
         {
             return unaudited("gain control recipient");
         }
@@ -112,7 +115,7 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => Self::audited_filter(
+            } => self.bound_filter(
                 &ZoneExpr::Battlefield,
                 &self.without_source_exclusion(filter)?,
             ),

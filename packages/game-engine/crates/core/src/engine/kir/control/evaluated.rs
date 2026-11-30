@@ -513,6 +513,61 @@ impl RulesTxn {
         )
     }
 
+    /// CR 611.2c, 613.1b: the control effect one member of an enclosing
+    /// `ForEach` creates, captured from the objects present as it is
+    /// performed, for the one live player its recipient denotes.
+    pub(in crate::engine) fn nested_control_kind(
+        &self,
+        task: &Task,
+        verb: &Verb,
+    ) -> Result<Option<ResolvedEffectKind>, String> {
+        let Verb::GainControl {
+            what: SetExpr::Matching { zone, filter },
+            controller,
+            until,
+        } = verb
+        else {
+            return Err("unexpected nested control effect".into());
+        };
+        let [recipient] = self.control_players(task, controller)?[..] else {
+            return Ok(None);
+        };
+        let mut targets = self.bound_set(task, zone, filter)?;
+        targets.retain(|&object| {
+            self.current(object)
+                .is_ok_and(|o| o.present_on_battlefield())
+        });
+        targets.sort();
+        if targets.is_empty()
+            || !self.is_live(recipient)
+            || (*until == Until::SourceLeaves
+                && !self.control_source_remains(self.entry(self.kernel_root()?.stack_id)?.source))
+        {
+            return Ok(None);
+        }
+        Ok(Some(ResolvedEffectKind::GainControl {
+            targets,
+            controller: recipient,
+            until: *until,
+        }))
+    }
+
+    pub(in crate::engine) fn nested_gain_control(
+        &mut self,
+        task: Task,
+        verb: &Verb,
+        block: u32,
+    ) -> Result<(), String> {
+        let actual = match self.nested_control_kind(&task, verb)? {
+            Some(kind) => {
+                let frame = self.kernel_root()?.clone();
+                Some(self.create_resolved_effect(&frame, kind, block)?)
+            }
+            None => None,
+        };
+        self.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
+    }
+
     fn live_result(
         &self,
         task: &Task,

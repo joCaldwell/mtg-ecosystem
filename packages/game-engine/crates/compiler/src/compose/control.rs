@@ -1443,7 +1443,7 @@ mod tests {
         // check, and nested control is not a verb.
         let sacrifice = Node::Do(Verb::Sacrifice {
             player: you.clone(),
-            count: kir::Amount::fixed(1),
+            count: Some(kir::Amount::fixed(1)),
             filter: kir::Pred(vec![]),
             greatest_power: false,
         });

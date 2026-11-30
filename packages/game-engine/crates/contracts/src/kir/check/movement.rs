@@ -19,7 +19,13 @@ pub(super) fn names(verb: &Verb, named: Ref) -> bool {
             count,
             filter,
             ..
-        } => player_names(player, named) || amount_names(count, named) || pred_names(filter, named),
+        } => {
+            player_names(player, named)
+                || count
+                    .as_ref()
+                    .is_some_and(|count| amount_names(count, named))
+                || pred_names(filter, named)
+        }
         _ => false,
     }
 }

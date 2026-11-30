@@ -22,6 +22,7 @@
 //! | an entry static's filter; what happens as the permanent enters | the static's controller; the entering controller | CR 109.5, 614.12 |
 //! | "under its owner's control", "its owner's library" | the moved object's owner | CR 110.2a |
 //! | defending player | the attacker's defending player | CR 506.2, 508.1b |
+//! | "they" in the object of an each-player or each-opponent instruction | that instruction's own player, read per member | CR 608.2c |
 //! | a cost to attack's payer and counted attackers, read whole by its lowerer | the attacking creatures' controller | CR 508.1d, 508.1h |
 //! | an ability a static grants in quotes | its own block's account, scoped to it | CR 113.10 |
 //! | "it"/"that"/"them" | the one antecedent below | CR 608.2c |
@@ -1733,6 +1734,18 @@ fn after(step: &str, path: &str) -> bool {
 
 /// The instruction at `path`: a sentence's step, or a member step of a
 /// step that groups instructions.
+/// Whether `path` lies in the object operand of an instruction whose
+/// player is "each player" or "each opponent".
+fn each_player_operand(paths: &AbilityPaths<'_>, path: &str) -> bool {
+    step_of(path).is_some_and(|step| {
+        path.starts_with(&format!("{step}/what/"))
+            && matches!(
+                paths.player(&format!("{step}/who")),
+                Some(ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_))
+            )
+    })
+}
+
 fn step_of(path: &str) -> Option<&str> {
     let (_, sentence) = index(path.strip_prefix("/effects/")?)?;
     let (_, mut rest) = index(sentence.strip_prefix("/steps/")?)?;
@@ -2541,6 +2554,12 @@ impl<'a> Walker<'a> {
                         self.evaluated_players = true;
                     }
                     return Ok(());
+                }
+                // CR 608.2c: "each player sacrifices all permanents they
+                // control": "they" in an each-player instruction's object
+                // is that instruction's own player, read per member.
+                Some(PlayerRef::They(_)) if each_player_operand(self.paths, path) => {
+                    self.evaluated(path.to_owned());
                 }
                 // CR 603.2: "that player" is the trigger's player, or the one
                 // target player the block named.

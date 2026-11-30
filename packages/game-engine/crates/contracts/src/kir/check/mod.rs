@@ -886,7 +886,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => Self::audited_filter(
+            } => self.bound_filter(
                 &ZoneExpr::Battlefield,
                 &self.without_source_exclusion(filter)?,
             ),
@@ -1107,7 +1107,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ..
             } => {
                 self.player(player)?;
-                self.amount(count)?;
+                match count {
+                    Some(count) => self.amount(count)?,
+                    // "Sacrifice all" names a set, never one permanent.
+                    None if matches!(filter.0.as_slice(), [Atom::Is { .. }]) => {
+                        return Err(KirError::Type("sacrifice all of one object".into()));
+                    }
+                    None => {}
+                }
                 // CR 701.21a: "sacrifice it" names one permanent, which a
                 // spell's own source never is.
                 if let [Atom::Is { object }] = filter.0.as_slice() {
@@ -1250,6 +1257,20 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     /// A child node with its own step numbering.
+    /// A direct per-player leaf: audited as the instruction's own verb.
+    fn member_leaf(&mut self, verb: &Verb) -> Result<(), KirError> {
+        let steps = std::mem::take(&mut self.steps);
+        let result = self.operands(verb).and_then(|()| {
+            if !self.scan {
+                self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
+                verb_capabilities(verb, &mut self.out.capabilities);
+            }
+            Ok(())
+        });
+        self.steps = steps;
+        result
+    }
+
     fn nested(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         let steps = std::mem::take(&mut self.steps);
         let result = self.node(node, in_control);
@@ -1374,7 +1395,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                 };
                 self.bound.push((*var, bound));
-                let result = self.nested(body, true);
+                let result = match member_control(*var, over, body) {
+                    // The engine validates each member's control effect
+                    // against this instruction (CR 608.2c, 611.2c).
+                    Some(verb) if !in_control => self.member_leaf(verb),
+                    _ => self.nested(body, true),
+                };
                 self.bound.pop();
                 result
             }
@@ -1903,7 +1929,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => Self::audited_filter(
+            } => self.bound_filter(
                 &ZoneExpr::Battlefield,
                 &self.without_source_exclusion(filter)?,
             ),
@@ -2049,7 +2075,13 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     /// The atoms the core can evaluate for a set in this zone (CR 608.2h).
     fn audited_filter(zone: &ZoneExpr, filter: &Pred) -> Result<(), KirError> {
-        Self::audit_set_filter(zone, filter, false)
+        Self::audit_set_filter(zone, filter, false, &[])
+    }
+
+    /// [`Self::audited_filter`], also reading the variables enclosing
+    /// `ForEach` nodes bind.
+    pub(super) fn bound_filter(&self, zone: &ZoneExpr, filter: &Pred) -> Result<(), KirError> {
+        Self::audit_set_filter(zone, filter, false, &self.bound)
     }
 
     /// CR 109.1, 201.5: a permanent's own ability may exclude its exact
@@ -2058,6 +2090,11 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// before reading the rest, which is audited as an ordinary set filter.
     /// A spell's source is never on the battlefield and its "other" names
     /// an antecedent, so a spell never carries the exclusion.
+    /// Whether `id` is a player variable an enclosing `ForEach` binds.
+    pub(super) fn bound_player(&self, id: u32) -> bool {
+        bound_player(&self.bound, id)
+    }
+
     pub(super) fn without_source_exclusion(&self, filter: &Pred) -> Result<Pred, KirError> {
         let other = Atom::IsNot {
             object: Ref::Source,
@@ -2071,7 +2108,12 @@ impl<'a, 'e> Walk<'a, 'e> {
         Ok(rest)
     }
 
-    fn audit_set_filter(zone: &ZoneExpr, filter: &Pred, read_x: bool) -> Result<(), KirError> {
+    fn audit_set_filter(
+        zone: &ZoneExpr,
+        filter: &Pred,
+        read_x: bool,
+        bound: &[(u32, RefKind)],
+    ) -> Result<(), KirError> {
         for atom in &filter.0 {
             match atom {
                 // CR 110.5d, 506.3–4, 109.4: graveyard cards have no
@@ -2106,6 +2148,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                 }
                 Atom::OwnedBy { player } if player.is_you() => {}
+                // CR 608.2c: the player an enclosing per-player step binds.
+                Atom::OwnedBy {
+                    player: PlayerExpr::Is { who: Ref::BoundVar { id } },
+                } if bound_player(bound, *id) => {}
                 Atom::Counters { .. } => battlefield_target_atom(atom, true)?,
                 atom if read_x && *zone == ZoneExpr::Battlefield && mana_value_compares_to_announced_x(atom) => {}
                 Atom::Power { value, .. }
@@ -2118,7 +2164,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Atom::AnyOf { alternatives } => {
                     alternatives
                         .iter()
-                        .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, read_x))?;
+                        .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, read_x, bound))?;
                 }
                 Atom::Blocking | Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWithCommander { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
                 | Atom::ControllerTookSourceCombatDamage {}
@@ -2383,4 +2429,47 @@ pub fn event_supplies_amount(event: &TriggerCondition) -> bool {
 /// The event-player role an event supplies, for lowerers of "that player".
 pub fn event_player_role(event: &TriggerCondition) -> Option<EventPlayerRole> {
     event_player_roles(event).first().copied()
+}
+
+/// Whether `id` is a player variable in `bound`, innermost binding first.
+fn bound_player(bound: &[(u32, RefKind)], id: u32) -> bool {
+    bound
+        .iter()
+        .rev()
+        .find(|(var, _)| *var == id)
+        .is_some_and(|(_, kind)| *kind == RefKind::Player)
+}
+
+/// CR 108.3, 608.2c: "each player gains control of all [permanents] they
+/// own": a top-level `ForEach` over players whose body gives the bound
+/// player control of the board set that player owns. Each permanent has one
+/// owner, so the members' sets are disjoint and each member's effect is
+/// validated against this instruction.
+fn member_control<'a>(var: u32, over: &Domain, body: &'a Node) -> Option<&'a Verb> {
+    let bound = PlayerExpr::Is {
+        who: Ref::BoundVar { id: var },
+    };
+    match (over, body) {
+        (
+            Domain::Players { .. },
+            Node::Do(
+                verb @ Verb::GainControl {
+                    what:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                    controller,
+                    ..
+                },
+            ),
+        ) if *controller == bound
+            && filter.0.contains(&Atom::OwnedBy {
+                player: bound.clone(),
+            }) =>
+        {
+            Some(verb)
+        }
+        _ => None,
+    }
 }

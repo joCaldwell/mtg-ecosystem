@@ -2528,7 +2528,7 @@ pub(super) fn triggered(
             program.instructions.push(kernel(
                 Node::Do(Verb::Sacrifice {
                     player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
-                    count: kir::Amount::fixed(i64::from(n)),
+                    count: Some(kir::Amount::fixed(i64::from(n))),
                     filter: Pred::default(),
                     greatest_power: false,
                 }),
