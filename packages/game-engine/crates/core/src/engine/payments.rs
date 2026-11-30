@@ -50,6 +50,18 @@ pub(super) fn phyrexian_life(choices: &[HybridPayment]) -> Quantity {
 }
 
 impl RulesTxn {
+    fn announcement_life_cost(&self, stack: &StackInstance) -> Result<Quantity, String> {
+        let mut life = phyrexian_life(&stack.hybrid_colors);
+        if stack.kind.is_spell()
+            && matches!(stack.cast_from, Zone::Graveyard { .. })
+            && let Some(mtg_contracts::GraveyardPayment::Life { amount }) =
+                &self.stack_definition(stack)?.graveyard_payment
+        {
+            life.add(amount);
+        }
+        Ok(life)
+    }
+
     #[cfg(any(test, feature = "testkit"))]
     pub(crate) fn can_pay(&self, player: PlayerId, cost: &ManaCost) -> Result<bool, String> {
         match self.payment_pool(player, cost) {
@@ -562,7 +574,7 @@ impl RulesTxn {
             AnnouncementPayment::Unpayable => {
                 let undo = cast.undo_mana;
                 let reason = if self.state.rules.players[self.top()?.controller.0 as usize]
-                    .can_pay_life(&phyrexian_life(&self.top()?.hybrid_colors))
+                    .can_pay_life(&self.announcement_life_cost(self.top()?)?)
                 {
                     "insufficient mana"
                 } else {
@@ -628,7 +640,7 @@ impl RulesTxn {
         {
             return Ok(AnnouncementPayment::Unpayable);
         }
-        let life = phyrexian_life(&stack.hybrid_colors);
+        let life = self.announcement_life_cost(&stack)?;
         if !self.state.rules.players[stack.controller.0 as usize].can_pay_life(&life)
             || !self.can_pay_announced(&stack, &cost)?
         {

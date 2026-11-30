@@ -712,7 +712,8 @@ fn cda_amount(amount: &Amount) -> bool {
         Amount::Distinct { set, .. } => {
             matches!(set, SetExpr::Matching { zone, .. } if !zone.hidden()) && cda_set(set)
         }
-        Amount::CountChosenCreatureType { .. }
+        Amount::CountPlayers { .. }
+        | Amount::CountChosenCreatureType { .. }
         | Amount::Var { .. }
         | Amount::StatOf { .. }
         | Amount::CountersOn { .. }
@@ -734,6 +735,7 @@ fn cda_amount(amount: &Amount) -> bool {
 /// permanents by their current characteristics.
 pub(crate) fn cost_amount(amount: &Amount) -> bool {
     match amount {
+        Amount::CountPlayers { players } => *players == PlayerExpr::EachOpponent,
         Amount::Greatest {
             set:
                 SetExpr::Matching {

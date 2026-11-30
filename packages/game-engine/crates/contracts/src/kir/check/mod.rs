@@ -790,6 +790,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Amount::LifeOf { player }
             | Amount::OtherCastsManaValue { caster: player } => self.player(player),
             // CR 604.3: characteristic-defining values have no kernel reader.
+            Amount::CountPlayers { .. } => kind("live player count outside its cost lock"),
             Amount::Distinct { .. } => kind("characteristic-defining amount outside its static"),
             Amount::Total { .. } => kind("total outside a cost change or trigger predicate"),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),

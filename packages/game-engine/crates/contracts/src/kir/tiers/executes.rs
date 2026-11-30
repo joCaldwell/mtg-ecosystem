@@ -329,7 +329,8 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
     match amount {
         Amount::Count { .. } | Amount::Greatest { .. } | Amount::Devotion { .. } => return false,
         // These amounts have no evaluator in a standalone group leaf.
-        Amount::CountChosenCreatureType { .. }
+        Amount::CountPlayers { .. }
+        | Amount::CountChosenCreatureType { .. }
         | Amount::Total { .. }
         | Amount::Distinct { .. }
         | Amount::UpkeepsInControl { .. } => return false,
@@ -708,6 +709,7 @@ fn validate_target_bindings(
                 t.domain,
                 TargetDomain::BattlefieldPermanent
                     | TargetDomain::ControlledBattlefieldPermanent
+                    | TargetDomain::ControlledBattlefieldCreature
                     | TargetDomain::StackSpell
                     | TargetDomain::GraveyardCard { .. }
                     | TargetDomain::OwnGraveyardCard
@@ -1115,7 +1117,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             && d.characteristics.subtypes == ["Equipment"]
             && matches!(a.cost, ActivationCost::Mana { .. })
             && a.program.timing == SpellTiming::MainPhase
-            && matches!(a.program.targets.as_slice(), [t] if t.filter.is_none())
+            && matches!(a.program.targets.as_slice(), [t] if equip_filter(t.filter.as_ref()))
             && matches!(
                 a.program.instructions.as_slice(),
                 [Instruction::Kernel {
@@ -1145,6 +1147,26 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     Ok(())
 }
 
+/// CR 702.6c: additional equip restrictions apply only while targeting.
+fn equip_filter(filter: Option<&PermanentFilter>) -> bool {
+    filter.is_none_or(|filter| {
+        filter.types.is_empty()
+            && filter.non_types.is_empty()
+            && filter.non_colors.is_empty()
+            && !filter.opponent
+            && !filter.tapped
+            && filter.power.is_none()
+            && filter
+                .predicate
+                .as_ref()
+                .is_some_and(|pred| match pred.0.as_slice() {
+                    [kir::Atom::Legendary] => true,
+                    [kir::Atom::Subtype { subtype }] => kir::is_creature_subtype(subtype),
+                    _ => false,
+                })
+    })
+}
+
 /// CR 303.4a: the Aura's one announced target encodes the enchant predicate.
 fn enchant_target(targets: &[TargetSpec]) -> bool {
     let [t] = targets else { return false };
@@ -1158,10 +1180,11 @@ fn enchant_target(targets: &[TargetSpec]) -> bool {
     match t.domain {
         TargetDomain::BattlefieldCreature => t.filter.is_none(),
         TargetDomain::BattlefieldPermanent => t.filter.as_ref().is_some_and(|f| {
-            matches!(
-                f.types.as_slice(),
-                [] | [CardKind::Artifact | CardKind::Land]
-            ) && f.non_types.is_empty()
+            f.types
+                .iter()
+                .all(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
+                && f.predicate.is_none()
+                && f.non_types.is_empty()
                 && f.non_colors.is_empty()
                 && !f.opponent
                 && !f.tapped
@@ -1459,6 +1482,7 @@ pub(crate) fn validate<T>(
             source["name"] != face.name
                 || face.source_labels.is_none()
                 || face.flashback.is_some()
+                || face.graveyard_payment.is_some()
                 || face.retrace
                 || face.escape.is_some()
         })
@@ -1839,6 +1863,31 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             || cost.colored.contains(&Color::C))
     {
         return cell("keyword", "flashback");
+    }
+    if let Some(payment) = &d.graveyard_payment {
+        let valid = match payment {
+            GraveyardPayment::Life { amount } => {
+                d.flashback.is_some() && *amount > Quantity::zero()
+            }
+            GraveyardPayment::Sacrifice { filter, count } => {
+                d.flashback.is_some() && *count > 0 && sacrifice_filter(filter)
+            }
+            GraveyardPayment::DiscardCard => d.flashback.is_none(),
+        };
+        let competes_for_objects = !matches!(payment, GraveyardPayment::Life { .. })
+            && d.spell
+                .iter()
+                .chain(d.modal_spell.iter().flat_map(|p| p.selections.values()))
+                .any(|p| p.additional_sacrifice.is_some());
+        if !valid
+            || competes_for_objects
+            || !matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
+            || d.retrace
+            || d.escape.is_some()
+            || d.spell.is_none()
+        {
+            return cell("keyword", "graveyard-cast-payment");
+        }
     }
     // CR 702.37a-b: a permanent card of one face with a fixed mana morph
     // cost. An instant or sorcery cast face down would be a creature spell

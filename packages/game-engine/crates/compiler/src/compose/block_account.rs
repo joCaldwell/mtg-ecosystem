@@ -970,7 +970,7 @@ fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
     for (field, printed) in [
         ("additional-costs", additional_costs.is_some()),
         ("companion", companion.is_some()),
-        ("enchant-player", enchant_player.is_some()),
+        ("enchant-player:attachment-host", enchant_player.is_some()),
         ("gift", gift.is_some()),
         ("materials", materials.is_some()),
         ("paired-with", paired_with.is_some()),

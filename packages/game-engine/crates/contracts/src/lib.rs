@@ -951,6 +951,22 @@ pub struct EscapeCost {
     #[schemars(range(min = 1))]
     pub exile_other: u32,
 }
+/// CR 601.2h, 702.34a, 702.133a: a graveyard cast can owe a nonmana
+/// payment in addition to its mana, while the same card in hand does not.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GraveyardPayment {
+    Life {
+        amount: Quantity,
+    },
+    Sacrifice {
+        filter: SacrificeFilter,
+        #[schemars(range(min = 1))]
+        count: u32,
+    },
+    /// Use the printed mana cost and exile the card on stack departure.
+    DiscardCard,
+}
 /// CR 702.33a/e: one source-bound optional fixed mana declaration. The
 /// identity names the exact archived keyword; conditions cannot link by position.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1830,6 +1846,8 @@ pub struct Definition {
     /// and is exiled whenever it would leave the stack.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flashback: Option<ManaCost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graveyard_payment: Option<GraveyardPayment>,
     /// CR 702.37a-b: the morph or megamorph ability of this card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face_down: Option<FaceDownCast>,
@@ -1877,6 +1895,13 @@ pub struct Definition {
     pub provenance: SourceProvenance,
 }
 impl Definition {
+    pub fn can_cast_from_graveyard(&self) -> bool {
+        self.flashback.is_some()
+            || self.retrace
+            || self.escape.is_some()
+            || self.graveyard_payment == Some(GraveyardPayment::DiscardCard)
+    }
+
     pub fn face(&self, face: CardFace) -> Option<&Self> {
         match face {
             CardFace::Front => Some(self),

@@ -770,6 +770,10 @@ export type Amount =
       set: SetExpr;
     }
   | {
+      amount: "count_players";
+      players: PlayerExpr;
+    }
+  | {
       amount: "count_chosen_creature_type";
       set: SetExpr;
       var: number;
