@@ -112,26 +112,29 @@ per keyword, not a new system.
   search and hosting need it later. Foundation work is gated only on `Executes`;
   higher tiers are earned when training or hosting resumes.
 - **System plan first (Josh, 2026-11-30).** Before a system's first PR, its lane
-  writes a plan of at most about 150 lines. It contains:
-  - current debt with file:line locations;
-  - the general invariant with CR cites;
-  - non-goals, and why they stay rejected;
-  - a deletion list mapping each old arm, admission row and code to the PR that deletes it;
-  - at most four slices, each naming the limitation it removes and its consumer;
-  - the two hardest real cards for the design;
-  - one rejected alternative.
+  writes a short plan, in whatever shape fits the work, answering six questions:
+  - **Capability:** what it makes possible, on which CR rules.
+  - **Design:** the general model, why it is not wording-shaped, and one
+    alternative considered.
+  - **Scope:** what it covers and what stays rejected.
+  - **Overlap:** existing code that already handles part of it, replaced (in
+    which slice) or kept (and why). "None, this is new" is valid; the question
+    prevents a parallel authority and is not a deletion quota.
+  - **Slices:** their order and what consumes each.
+  - **Risks:** the hardest real cards and the open questions.
 
   The lead and a fresh one-shot design reviewer, who tries to break the plan on
   random archive cards from the concept, both approve it.
 - **Pre-flight per PR.** Before coding, a short note covers the slice, the
-  limitation removed, the deletions, the consumer, the witnesses and any
-  departure. Only departures need approval: an unplanned KIR variant, a deferred
-  deletion, an extra split or a wire change. Planned deletions are never skipped.
+  limitation removed, the overlap handled, the consumer, the witnesses and any
+  departure. Only departures need approval: an unplanned KIR variant, a replaced
+  path left in place, an extra split or a wire change. No replaced path remains
+  after the slice meant to replace it.
   At most one unconsumed groundwork PR sits ahead of a real consumer.
 - **Reviews and gates.** One review pass and one gate per PR
   ([development](game-engine-development.md#inner-loop-and-one-gate)). The lead
-  assigns reviewers and rotates them at system boundaries. The reviewer checks the
-  planned deletions, reruns the guardrails on the final head and, for a claimed
+  assigns reviewers and rotates them at system boundaries. The reviewer checks that
+  overlap was handled as planned, reruns the guardrails on the final head and, for a claimed
   concept, checks five random archive cards from it: each lowers or rejects with a
   located reason.
 
