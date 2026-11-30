@@ -931,7 +931,9 @@ impl RulesTxn {
             return false;
         };
         let origin = match permission.origin {
-            PlayOrigin::Zone(zone) => object.zone == Self::play_origin(zone, player) && owner == player,
+            PlayOrigin::Zone(zone) => {
+                object.zone == Self::play_origin(zone, player) && owner == player
+            }
             // CR 608.2g: the resolving instruction named these exact cards,
             // wherever it found them, in any player's zone.
             PlayOrigin::Instruction => matches!(
@@ -1243,12 +1245,12 @@ impl RulesTxn {
                     None => owner.0 < entry.id.0 && self.stack_entry_complete(entry),
                 };
                 recorded.then(|| PlayPermission {
-                        id,
-                        origin: PlayOrigin::Instruction,
-                        action: PlayAction::Cast,
-                        scope: PlayScope::Exact(std::slice::from_ref(&prior.id)),
-                        use_limit: None,
-                    })
+                    id,
+                    origin: PlayOrigin::Instruction,
+                    action: PlayAction::Cast,
+                    scope: PlayScope::Exact(std::slice::from_ref(&prior.id)),
+                    use_limit: None,
+                })
             }
         };
         permission.is_some_and(|permission| {
