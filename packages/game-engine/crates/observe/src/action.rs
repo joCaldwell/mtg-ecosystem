@@ -40,7 +40,7 @@ pub(crate) fn paged_creature_types(d: &Decision<Viewer>) -> bool {
     d.candidates.len() > STOP
         && matches!(
             d.reason,
-            Reason::ChooseCreatureType | Reason::ReplacementOrder { .. }
+            Reason::ChooseCreatureType | Reason::Replacement { .. }
         )
         && matches!(&d.shape, Shape::Pick { slots, rules }
             if rules.is_empty()

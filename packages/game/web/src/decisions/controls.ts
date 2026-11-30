@@ -122,7 +122,7 @@ function candidateFallback(c: Candidate): string {
       return 'Stack item';
     case 'object':
     case 'trigger':
-    case 'damage_effect':
+    case 'replacement':
     case 'mana_ability':
     case 'additional_cost':
     case 'hybrid_payment':
@@ -149,20 +149,25 @@ export function decisionSurface(
   const option = (index: number): Option => {
     const c = request.candidates[index];
     const label = context?.candidates?.[index];
-    const identity =
+    const object =
       c?.candidate === 'object'
         ? c.object
-        : c?.candidate === 'action' && 'object' in c.action
-          ? c.action.object
-          : c?.candidate === 'action' && 'card' in c.action
-            ? c.action.card
-            : null;
+        : c?.candidate === 'replacement' && c.choice.kind === 'source'
+          ? c.choice.object
+          : null;
+    const identity = object ?? (
+      c?.candidate === 'action' && 'object' in c.action
+        ? c.action.object
+        : c?.candidate === 'action' && 'card' in c.action
+          ? c.action.card
+          : null
+    );
     const name = identity && labels.find((l) => l.handle === identity)?.name;
-    if (c?.candidate === 'object')
+    if (object !== null)
       return {
         id: String(index),
         label: name || (label?.text !== identity && label?.text) || 'Unidentified object',
-        detail: c.object,
+        detail: object,
       };
     const isBackFaceAction =
       c?.candidate === 'action' &&

@@ -73,9 +73,8 @@ pub enum Candidate<S: Space> {
     Trigger {
         trigger: S::Trigger,
     },
-    DamageEffect {
-        effect: S::Effect,
-        damage: S::Damage,
+    Replacement {
+        choice: ReplacementOption<S>,
     },
     Color {
         color: Color,
@@ -109,6 +108,27 @@ pub enum Candidate<S: Space> {
     },
     Action {
         action: Action<S>,
+    },
+}
+
+/// The offered instance, paired with its hit when a shield may cover several hits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    bound = ""
+)]
+#[schemars(
+    bound = "S: JsonSchema, S::Object: JsonSchema, S::Effect: JsonSchema, S::Damage: JsonSchema"
+)]
+pub enum ReplacementOption<S: Space> {
+    Source {
+        object: S::Object,
+    },
+    Damage {
+        effect: S::Effect,
+        damage: S::Damage,
     },
 }
 
@@ -179,10 +199,6 @@ pub enum Reason<S: Space> {
         destination: Zone,
         previous: Vec<S::PreviousCommanderChoice>,
     },
-    GraveyardReplacementOrder {
-        object: S::Object,
-        offered: Option<GraveyardOrderOption>,
-    },
     OptionalEffect,
     /// CR 101.4b: public choices already made for this same instruction.
     OptionalResolution {
@@ -190,9 +206,6 @@ pub enum Reason<S: Space> {
     },
     /// The destination of an attack. The shape identifies the legal players and permanents.
     AttackDestination,
-    DamageEffect {
-        recipient: S::Entity,
-    },
     OrderTriggers,
     OpeningHand {
         mulligans_taken: u8,
@@ -252,12 +265,11 @@ pub enum Reason<S: Space> {
     /// CR 608.2c-d: choose cards of the decider's own hand or graveyard while
     /// applying an instruction. The shape's bounds say how many must be chosen.
     ResolveCardChoice,
-    /// CR 616.1, 616.1e: choose which replacement applies next to the counters
-    /// put on `subject`; the candidates are the replacements' permanents.
-    /// `subject` is absent when the chooser cannot see the receiving object.
-    ReplacementOrder {
+    /// CR 615.7, 616.1: choose a replacement, a hit for a shield, or a
+    /// value for a replacement already applying. Hidden subjects are omitted.
+    Replacement {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        subject: Option<S::Object>,
+        affected: Option<S::Entity>,
     },
 }
 
@@ -273,9 +285,8 @@ impl<S: Space> Reason<S> {
             Self::CombatDamage { .. } => 5,
             Self::Discard => 6,
             Self::CommanderReturn { .. } => 7,
-            Self::GraveyardReplacementOrder { .. } => 8,
+            // 8, 10 and 40 are reserved for retired replacement reasons.
             Self::OptionalEffect => 9,
-            Self::DamageEffect { .. } => 10,
             Self::OrderTriggers => 11,
             Self::OpeningHand { .. } => 12,
             Self::BottomOpening => 13,
@@ -307,10 +318,10 @@ impl<S: Space> Reason<S> {
             Self::LookChooseHand => 37,
             Self::ResolveCardChoice => 38,
             Self::AttackDestination => 39,
-            Self::ReplacementOrder { .. } => 40,
             Self::ChooseCreatureType => 41,
             Self::OptionalResolution { .. } => 42,
             Self::ResolveEntityChoice => 43,
+            Self::Replacement { .. } => 44,
         }
     }
 }

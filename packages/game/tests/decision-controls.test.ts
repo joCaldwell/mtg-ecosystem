@@ -54,6 +54,28 @@ test('grouped combat damage is visible without a local answer control', () => {
   assert.equal(decisionSurface(decision, []).status, 'unsupported');
   assert.equal(completeDecision(decision, [], emptyDraft), null);
 });
+test('replacement choices preserve source and hit labels and submit the offered index', () => {
+  const decision: DecisionRequest = {
+    ...base,
+    reason: { reason: 'replacement', affected: { entity: 'player', player: 0 } },
+    candidates: [
+      { candidate: 'replacement', choice: { kind: 'source', object: 'copy-a' } },
+      { candidate: 'replacement', choice: { kind: 'damage', effect: 'shield', damage: 'hit' } },
+    ],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [1, 0], min: 1, max: 1, repeat: false }], rules: [] },
+  };
+  const context = { candidates: [{ text: 'copy-a' }, { text: 'Prevent damage to player 1' }] };
+  const surface = decisionSurface(decision, labels, context);
+  if (surface.status !== 'supported' || surface.control.kind !== 'choice') assert.fail('expected a choice');
+  assert.deepEqual(
+    surface.control.options.map(({ id, label }) => [id, label]),
+    [['1', 'Prevent damage to player 1'], ['0', 'Same label']],
+  );
+  assert.deepEqual(
+    completeDecision(decision, labels, { ...emptyDraft, selected: ['1'] }, context),
+    { answer: 'pick', picks: [[1]] },
+  );
+});
 test('number preserves canonical quantities and enforces the declared inclusive bounds', () => {
   const d: DecisionRequest = {...base,reason:{reason:'announce_x'},candidates:[],shape:{shape:'number',min:'2',max:'9007199254740993'}};
   const complete=(quantity:string)=>completeDecision(d,[],{...emptyDraft,quantity});

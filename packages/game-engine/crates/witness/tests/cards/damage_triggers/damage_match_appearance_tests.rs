@@ -70,14 +70,17 @@ fn passive(g: &mut Game, r: Decision<Rules>) {
             }
         }
         found @ Decision {
-            reason: Reason::DamageEffect { .. },
+            reason: Reason::Replacement { .. },
             ..
         } => {
             let candidates = found
                 .candidates
                 .iter()
                 .filter_map(|c| {
-                    if let Candidate::DamageEffect { effect, damage } = c {
+                    if let Candidate::Replacement {
+                        choice: ReplacementOption::Damage { effect, damage },
+                    } = c
+                    {
                         Some(DamageEffectCandidate {
                             effect: effect.clone(),
                             damage: *damage,
@@ -89,9 +92,11 @@ fn passive(g: &mut Game, r: Decision<Rules>) {
                 .collect::<Vec<_>>();
             {
                 let c = &candidates[0];
-                r.select(Candidate::DamageEffect {
-                    effect: c.effect.clone(),
-                    damage: c.damage,
+                r.select(Candidate::Replacement {
+                    choice: ReplacementOption::Damage {
+                        effect: c.effect.clone(),
+                        damage: c.damage,
+                    },
                 })
             }
         }
