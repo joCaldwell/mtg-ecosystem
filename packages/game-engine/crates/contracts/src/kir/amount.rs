@@ -75,6 +75,15 @@ pub enum Amount {
     OtherCastsManaValue {
         caster: PlayerExpr,
     },
+    /// CR 601.2i, 903.8: completed commander casts by one player from
+    /// the command zone during this game.
+    CommandZoneCasts {
+        player: PlayerExpr,
+    },
+    /// CR 601.2i, 608.2h: completed casts by one player this turn.
+    TurnCasts {
+        player: PlayerExpr,
+    },
     /// CR 107.1, 208.2a: the sum of two or more numbers.
     Sum {
         terms: Vec<Amount>,

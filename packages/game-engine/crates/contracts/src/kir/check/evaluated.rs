@@ -204,6 +204,7 @@ impl Walk<'_, '_> {
                 self.audit_quantity(subtrahend)
             }
             Amount::OtherCastsManaValue { caster } if caster.is_you() => Ok(()),
+            Amount::TurnCasts { player, .. } if player.is_you() => Ok(()),
             amount => self.audit_verb_amount(amount),
         }
     }

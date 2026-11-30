@@ -517,6 +517,10 @@ pub enum TriggerEventWitness {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         most_life: bool,
     },
+    AttackDeclared {
+        player: PlayerId,
+        attackers: Vec<ObjectBefore>,
+    },
     AttackerUnblocked {
         attacker: Box<ObjectBefore>,
         defender: PlayerId,
@@ -629,6 +633,9 @@ pub enum TriggerEventWitness {
         player: PlayerId,
         cost: ManaCost,
     },
+    ResolutionMoved {
+        movement: MoveOutcome,
+    },
     StepBegan {
         turn: TurnState,
         owner: PlayerId,
@@ -667,10 +674,12 @@ impl TriggerEventWitness {
             | Self::PermanentDamaged { recipient: o, .. } => Some(o.object),
             Self::Discarded { movement, .. } => Some(movement.previous),
             Self::LifeGained { .. }
+            | Self::AttackDeclared { .. }
             | Self::StepBegan { .. }
             | Self::SpellCast { .. }
             | Self::CardDrawn { .. }
-            | Self::ResolutionPaid { .. } => None,
+            | Self::ResolutionPaid { .. }
+            | Self::ResolutionMoved { .. } => None,
         }
     }
     fn binding_subject(&self) -> Option<ObjectId> {
@@ -899,6 +908,44 @@ fn player_in(expr: &PlayerExpr, player: Option<PlayerId>, you: PlayerId) -> bool
             who: Ref::Controller { .. },
         } => player == Some(you),
         _ => false,
+    }
+}
+
+/// CR 508.3c–d: evaluate the whole declaration, independently of how many
+/// separate attackers also cause ordinary attack triggers.
+fn attack_declaration_holds<'a>(
+    pattern: &EventPattern,
+    witness: &'a TriggerEventWitness,
+    you: PlayerId,
+    facts: impl Fn(&'a ObjectBefore, &Pred) -> bool,
+) -> bool {
+    let EventPattern::AttackDeclaration {
+        player,
+        attackers: pred,
+        cmp,
+        count,
+    } = pattern
+    else {
+        return false;
+    };
+    let TriggerEventWitness::AttackDeclared {
+        player: active,
+        attackers,
+    } = witness
+    else {
+        return false;
+    };
+    if !player_in(player, Some(*active), you) {
+        return false;
+    }
+    let matches = attackers
+        .iter()
+        .filter(|attacker| facts(attacker, pred))
+        .count();
+    match cmp {
+        mtg_contracts::kir::Cmp::AtLeast => matches >= *count as usize,
+        mtg_contracts::kir::Cmp::Exactly => matches == *count as usize,
+        mtg_contracts::kir::Cmp::AtMost => false,
     }
 }
 
@@ -1181,6 +1228,7 @@ impl RulesTxn {
                 ProposedEvent::DeclareAttackers { .. } => {
                     let attacks = &occurrence.actual.attacks;
                     let mut witnesses = Vec::new();
+                    let mut declared = Vec::with_capacity(attacks.len());
                     // CR 508.1m, 603.10, 702.149a, 702.105a: training and
                     // dethrone read the completed declaration, with the
                     // continuous effects that apply once the attackers have
@@ -1192,6 +1240,7 @@ impl RulesTxn {
                     let most = self.apnap_players().into_iter().map(life).max().cloned();
                     for (attacker, defender, planeswalker) in attacks {
                         let prior = before.object_before(*attacker)?;
+                        declared.push(self.object_before(*attacker)?);
                         let mut outpowered = false;
                         if let Some(own) = power(*attacker)? {
                             for (other, _, _) in attacks {
@@ -1217,6 +1266,12 @@ impl RulesTxn {
                             alone: attacks.len() == 1,
                             outpowered,
                             most_life,
+                        });
+                    }
+                    if let Some(first) = declared.first() {
+                        witnesses.push(TriggerEventWitness::AttackDeclared {
+                            player: first.controller,
+                            attackers: declared,
                         });
                     }
                     witnesses
@@ -1449,6 +1504,7 @@ impl RulesTxn {
                         witness,
                         TriggerEventWitness::StepBegan { .. }
                             | TriggerEventWitness::CreatureAttacked { .. }
+                            | TriggerEventWitness::AttackDeclared { .. }
                             | TriggerEventWitness::CardDrawn { .. }
                             | TriggerEventWitness::AttackerUnblocked { .. }
                             | TriggerEventWitness::DamageDealt { .. }
@@ -1852,6 +1908,21 @@ impl RulesTxn {
                                 token: token(attacker.object),
                                 live: observers.is_live(attacker.controller),
                             }), you, attacker.object, &identity))
+                    }
+                    EventPattern::AttackDeclaration { .. } => {
+                        attack_declaration_holds(pattern, &witness, you, |attacker, pred| {
+                            holds(
+                                pred,
+                                Some(&Frozen {
+                                    facts: attacker,
+                                    token: token(attacker.object),
+                                    live: observers.is_live(attacker.controller),
+                                }),
+                                you,
+                                attacker.object,
+                                &identity,
+                            )
+                        })
                     }
                     // CR 506.5, 702.83a: "attacks alone"; CR 702.149a: with a
                     // greater-power attacker; CR 702.105a: the player with
@@ -3125,7 +3196,8 @@ impl RulesTxn {
                     && matches!(pattern, EventPattern::SagaChapter { number }
                         if sagas::crosses_chapter(&change.previous, &change.current, *number))
             }
-            TriggerEventWitness::ResolutionPaid { .. } => false,
+            TriggerEventWitness::ResolutionPaid { .. }
+            | TriggerEventWitness::ResolutionMoved { .. } => false,
             TriggerEventWitness::PermanentLeftGame { object, owner } => {
                 self.state
                     .rules
@@ -3201,6 +3273,31 @@ impl RulesTxn {
                 // Accepted-input replay proves actual member/kind/final amount
                 // and the separately frozen match appearance, including coherent
                 // rehashed lies that satisfy these guards.
+            }
+            TriggerEventWitness::AttackDeclared { player, attackers } => {
+                let mut distinct = BTreeSet::new();
+                for attacker in attackers {
+                    self.validate_fact_identity(attacker)?;
+                    if attacker.zone != Zone::Battlefield
+                        || attacker.controller != *player
+                        || !attacker.characteristics.has_type(CardKind::Creature)
+                        || !distinct.insert(attacker.object)
+                    {
+                        return Err("snapshot attack declaration member invariant".into());
+                    }
+                }
+                !attackers.is_empty()
+                    && self.state.rules.original_seating.contains(player)
+                    && death_controller.is_none()
+                    && attack_declaration_holds(pattern, witness, controller, |attacker, pred| {
+                        holds(
+                            pred,
+                            Some(&frozen(attacker)),
+                            controller,
+                            attacker.object,
+                            &identity(attacker.object),
+                        )
+                    })
             }
             TriggerEventWitness::CreatureAttacked {
                 attacker,

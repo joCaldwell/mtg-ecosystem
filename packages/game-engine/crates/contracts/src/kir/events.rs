@@ -67,6 +67,14 @@ pub enum EventPattern {
     /// CR 508.3a: a creature is declared as an attacker. It is matched on its
     /// facts immediately before the declaration.
     Attacks { attacker: Pred },
+    /// CR 508.1m and 508.2: one completed declaration, with a count of
+    /// all declared attackers matching the ability's predicate.
+    AttackDeclaration {
+        player: PlayerExpr,
+        attackers: Pred,
+        cmp: Cmp,
+        count: u32,
+    },
     /// CR 506.5, 508.3a: a creature is the only creature declared as an
     /// attacker in its declaration. Matched like [`Self::Attacks`].
     AttacksAlone { attacker: Pred },
@@ -225,6 +233,7 @@ impl EventPattern {
             Self::BecomesTapped { .. } => "becomes_tapped",
             Self::TurnedFaceUp { .. } => "turned_face_up",
             Self::Attacks { .. } => "attacks",
+            Self::AttackDeclaration { .. } => "attack_declaration",
             Self::AttacksAlone { .. } => "attacks_alone",
             Self::AttacksWithGreaterPower { .. } => "attacks_with_greater_power",
             Self::AttacksPlayerWithMostLife { .. } => "attacks_player_with_most_life",
@@ -283,6 +292,10 @@ impl EventPattern {
                 Some(attacker)
             }
             Self::Attacks { attacker }
+            | Self::AttackDeclaration {
+                attackers: attacker,
+                ..
+            }
             | Self::AttacksAlone { attacker }
             | Self::AttacksWithGreaterPower { attacker }
             | Self::AttacksPlayerWithMostLife { attacker }
@@ -545,6 +558,7 @@ pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirEr
         EventPattern::Cast { caster, .. } => &[caster],
         EventPattern::StepBegins { active, .. } => &[active],
         EventPattern::Draws { player, .. }
+        | EventPattern::AttackDeclaration { player, .. }
         | EventPattern::GainsLife { player, .. }
         | EventPattern::Sacrifices { player, .. }
         | EventPattern::Discards { player, .. } => &[player],
@@ -554,6 +568,11 @@ pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirEr
     };
     if let Some(player) = players.iter().find(|p| !event_players(p)) {
         return Err(KirError::Unaudited(format!("event player {player:?}")));
+    }
+    if let EventPattern::AttackDeclaration { cmp, count, .. } = pattern
+        && (*count == 0 || *cmp == Cmp::AtMost)
+    {
+        return Err(KirError::Unaudited("attack declaration count".into()));
     }
     // CR 603.2: the first four ordinals are printed; "the Nth ... of a
     // turn" counts every caster's spells, so it names each caster.
@@ -655,6 +674,7 @@ pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirEr
             EventPattern::Cast { .. }
                 | EventPattern::ManaSpent { .. }
                 | EventPattern::Attacks { .. }
+                | EventPattern::AttackDeclaration { .. }
                 | EventPattern::AttacksAlone { .. }
                 | EventPattern::AttacksWithGreaterPower { .. }
                 | EventPattern::AttacksPlayerWithMostLife { .. }

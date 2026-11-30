@@ -3050,8 +3050,7 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
     ] {
         assert!(matches!(
             compile(archive, raw),
-            CompileResult::Unsupported { path, reason }
-                if path == "account" && reason == "account:vocabulary:effect=create-reflexive-trigger"
+            CompileResult::Lowered { .. }
         ));
         let row: serde_json::Value = serde_json::from_str(raw).unwrap();
         let line = row["faces"][0]["result"]["lines"]

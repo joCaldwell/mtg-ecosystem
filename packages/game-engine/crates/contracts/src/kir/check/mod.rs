@@ -791,6 +791,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Amount::OtherCastsManaValue { caster: player } => self.player(player),
             // CR 604.3: characteristic-defining values have no kernel reader.
             Amount::CountPlayers { .. } => kind("live player count outside its cost lock"),
+            Amount::CommandZoneCasts { .. } => kind("command-zone cast count outside its static"),
+            Amount::TurnCasts { player } => self.player(player),
             Amount::Distinct { .. } => kind("characteristic-defining amount outside its static"),
             Amount::Total { .. } => kind("total outside a cost change or trigger predicate"),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
@@ -1294,6 +1296,16 @@ impl<'a, 'e> Walk<'a, 'e> {
                 otherwise,
             } => {
                 self.condition(condition)?;
+                // CR 111.2, 608.2c: a direct condition can guard a single
+                // fixed token recipe. Its child remains the only durable
+                // token provenance of this instruction.
+                if !in_control
+                    && otherwise.is_none()
+                    && matches!(then.verb(), Some(Verb::CreateTokens { controller, count, .. })
+                        if controller.is_you() && count.as_fixed().is_some())
+                {
+                    return self.nested(then, false);
+                }
                 let direct = std::mem::replace(&mut self.direct_sequence_member, false);
                 self.nested(then, true)?;
                 if let Some(otherwise) = otherwise {
@@ -1470,6 +1482,26 @@ impl<'a, 'e> Walk<'a, 'e> {
                     ) => {}
                     (ChoiceSubjects::PreviousTokenCreation, SubjectChoiceAction::AttachSource)
                         if self.env.context == Context::Triggered => {}
+                    (
+                        ChoiceSubjects::Objects {
+                            set:
+                                SetExpr::Matching {
+                                    zone: ZoneExpr::Battlefield,
+                                    filter,
+                                },
+                        },
+                        SubjectChoiceAction::GrowAndAddType { amount, .. },
+                    ) if *amount > 0
+                        && filter.0.contains(&controller)
+                        && filter.0.contains(&Atom::Type {
+                            kind: CardKind::Creature,
+                        }) =>
+                    {
+                        self.out.capabilities.extend([
+                            Capability::PlusOneCountersV1,
+                            Capability::ResolvedCharacteristicsV1,
+                        ]);
+                    }
                     _ => return unaudited("resolution subject choice"),
                 };
                 self.out.tiers = Tiers::EXECUTES;
@@ -1635,6 +1667,41 @@ impl<'a, 'e> Walk<'a, 'e> {
                     )
                 {
                     return unaudited("reflexive trigger body");
+                }
+                self.resolution_trigger_child(program, child)?;
+                self.resolution_trigger();
+                Ok(())
+            }
+            Node::ReflexiveExileAfterDeath { program } => {
+                if self.scan {
+                    if self.event_subject.is_some() {
+                        self.program(program)?;
+                    }
+                    return Ok(());
+                }
+                if in_control
+                    || self.env.context != Context::Triggered
+                    || !self
+                        .env
+                        .event
+                        .is_some_and(|event| *event.pattern() == EventPattern::self_dies())
+                {
+                    return unaudited("reflexive exile requires its source's death event");
+                }
+                let child = resolution_trigger_body(program)?;
+                if !matches!(program.targets.as_slice(), [target]
+                    if target.domain == TargetDomain::OwnGraveyardCreatureCard)
+                    || !matches!(
+                        child,
+                        Node::Do(Verb::Move {
+                            what: SetExpr::One {
+                                object: Ref::Target { slot: 0 }
+                            },
+                            to: Destination::OwnerHand,
+                        })
+                    )
+                {
+                    return unaudited("reflexive exile follow-up body");
                 }
                 self.resolution_trigger_child(program, child)?;
                 self.resolution_trigger();
@@ -2180,11 +2247,20 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
 pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
     let mut out = BTreeSet::new();
     visit_verbs(node, &mut |verb| verb_capabilities(verb, &mut out));
-    if matches!(node, Node::Delayed { .. } | Node::Reflexive { .. }) {
+    if matches!(
+        node,
+        Node::Delayed { .. } | Node::Reflexive { .. } | Node::ReflexiveExileAfterDeath { .. }
+    ) {
         out.insert(Capability::ResolutionTriggerV1);
     }
     if let Node::ChooseSubjects { action, .. } = node {
         out.insert(subject_choice_capability(*action));
+        if matches!(action, SubjectChoiceAction::GrowAndAddType { .. }) {
+            out.extend([
+                Capability::PlusOneCountersV1,
+                Capability::ResolvedCharacteristicsV1,
+            ]);
+        }
     }
     if node.uses_continuation() {
         out.insert(Capability::KernelControlV1);
@@ -2194,7 +2270,9 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
 
 fn subject_choice_capability(action: SubjectChoiceAction) -> Capability {
     match action {
-        SubjectChoiceAction::ReturnToOwnerHand => Capability::ResolutionObjectChoiceV1,
+        SubjectChoiceAction::ReturnToOwnerHand | SubjectChoiceAction::GrowAndAddType { .. } => {
+            Capability::ResolutionObjectChoiceV1
+        }
         SubjectChoiceAction::CopyToken => Capability::PopulateV1,
         SubjectChoiceAction::AddExistingCounters { .. } => Capability::ProliferateV1,
         SubjectChoiceAction::AttachSource => Capability::AttachmentsV1,
@@ -2227,13 +2305,18 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
         | Node::Choose { body, .. }
         | Node::ChooseCreatureType { body, .. }
         | Node::RevealTop { body, .. } => visit_verbs_in(body, enter_triggers, visit),
-        Node::Delayed { program, .. } | Node::Reflexive { program, .. } if enter_triggers => {
+        Node::Delayed { program, .. }
+        | Node::Reflexive { program, .. }
+        | Node::ReflexiveExileAfterDeath { program }
+            if enter_triggers =>
+        {
             for Instruction::Kernel { node, .. } in &program.instructions {
                 visit_verbs_in(node, enter_triggers, visit);
             }
         }
         Node::Delayed { .. }
         | Node::Reflexive { .. }
+        | Node::ReflexiveExileAfterDeath { .. }
         | Node::ChooseSubjects { .. }
         | Node::CopySourceForEarlierCasts => {}
     }

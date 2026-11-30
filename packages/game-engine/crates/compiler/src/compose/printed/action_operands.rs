@@ -52,6 +52,7 @@ enum Quantity<'a> {
     X,
     Hand,
     PerCounter(i64, &'a str),
+    PerCastThisTurn(i64),
     Expression,
 }
 
@@ -68,6 +69,7 @@ impl<'a> From<&'a ast::Amount> for Quantity<'a> {
                     }
                     _ => Self::Expression,
                 },
+                [Fixed(factor), CastCount(_)] => Self::PerCastThisTurn(factor.value),
                 _ => Self::Expression,
             },
             _ => Self::Expression,
@@ -332,6 +334,13 @@ fn proved_quantity(action: &Action<'_>, tail: &[&str]) -> Option<usize> {
     let after = &tail[count..];
     let counter = counter_multiplier(after);
     let count = match (action.quantity, counter) {
+        (Quantity::PerCastThisTurn(factor), None)
+            if printed == Quantity::Fixed(factor)
+                && after
+                    .starts_with(&["for", "each", "spell", "you've", "cast", "this", "turn"]) =>
+        {
+            count + 7
+        }
         (Quantity::PerCounter(factor, name), Some(words))
             if printed == Quantity::Fixed(factor) && words.iter().copied().eq(name.split(' ')) =>
         {

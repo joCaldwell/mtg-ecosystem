@@ -192,7 +192,9 @@ impl RulesTxn {
             .get(&creator)
             .ok_or("missing resolution trigger creator")?;
         match self.resolution_trigger_node(row)? {
-            Node::Delayed { program, .. } | Node::Reflexive { program, .. } => Ok(program),
+            Node::Delayed { program, .. }
+            | Node::Reflexive { program, .. }
+            | Node::ReflexiveExileAfterDeath { program } => Ok(program),
             _ => Err("invalid resolution trigger creator node".into()),
         }
     }
@@ -400,6 +402,66 @@ impl RulesTxn {
         self.fire_resolution_trigger(
             frame.stack_id,
             TriggerOccurrenceId::Batch(occurrence.id.clone()),
+            witness,
+            binding,
+        )
+    }
+
+    /// CR 400.7d,j, 603.6c: the death event names the card in the first
+    /// graveyard it reached. An intervening move loses that reference.
+    pub(in crate::engine) fn reflexive_exile_candidate(
+        &self,
+        frame: &Resolving,
+    ) -> Result<Option<ObjectId>, String> {
+        let entry = self.entry(frame.stack_id)?;
+        let StackKind::Triggered {
+            witness: TriggerEventWitness::ZoneChange { change, .. },
+            ..
+        } = &entry.kind
+        else {
+            return Err("reflexive exile has no death witness".into());
+        };
+        if change.previous != entry.source
+            || change.from != Zone::Battlefield
+            || !matches!(change.destination, Zone::Graveyard { .. })
+        {
+            return Err("reflexive exile requires the source's death".into());
+        }
+        Ok((self.zone(change.successor) == Some(change.destination)).then_some(change.successor))
+    }
+
+    pub(in crate::engine) fn perform_reflexive_exile(&mut self) -> Result<(), String> {
+        let frame = self.kernel_root()?.clone();
+        let object = self
+            .reflexive_exile_candidate(&frame)?
+            .ok_or("missing card to exile")?;
+        let block = self.program_for(self.entry(frame.stack_id)?)?.instructions
+            [frame.cursor as usize]
+            .source_block();
+        let cause = self.instruction_cause(&frame, block)?;
+        let batch = self.state.rules.next_batch_id;
+        let actual = self.commit(
+            ProposedEvent::Move {
+                object,
+                destination: Zone::Exile,
+            },
+            cause,
+        )?;
+        let Some(movement) = actual
+            .movement
+            .filter(|movement| movement.destination == Zone::Exile)
+        else {
+            return Ok(());
+        };
+        self.register_resolution_trigger(&frame, None)?;
+        let witness = TriggerEventWitness::ResolutionMoved { movement };
+        let binding = self.followup_event_binding(&witness)?;
+        self.fire_resolution_trigger(
+            frame.stack_id,
+            TriggerOccurrenceId::Batch(OccurrenceId {
+                batch,
+                path: vec![],
+            }),
             witness,
             binding,
         )
@@ -829,6 +891,44 @@ impl RulesTxn {
                             && *player == row.controller && cost == payment)
                     {
                         return Err("reflexive trigger payment evidence invariant".into());
+                    }
+                }
+                Node::ReflexiveExileAfterDeath { .. } => {
+                    let Some(Firing {
+                        occurrence: TriggerOccurrenceId::Batch(event),
+                        witness: TriggerEventWitness::ResolutionMoved { movement },
+                        ..
+                    }) = &row.firing
+                    else {
+                        return Err("reflexive exile is missing movement evidence".into());
+                    };
+                    if row.capture.is_some()
+                        || !event.path.is_empty()
+                        || event.batch >= row.first_batch
+                        || row.source_facts.zone != Zone::Battlefield
+                        || movement.from
+                            != (Zone::Graveyard {
+                                owner: row.source_facts.owner,
+                            })
+                        || movement.destination != Zone::Exile
+                        || movement.redirect.is_some()
+                        || movement.previous.card != row.source.card
+                        || movement.successor.card != row.source.card
+                        || !movement.previous.face.is_front()
+                        || !movement.successor.face.is_front()
+                        || row.source.incarnation.checked_add(1)
+                            != Some(movement.previous.incarnation)
+                        || row.source.incarnation.checked_add(2)
+                            != Some(movement.successor.incarnation)
+                        || self.current(movement.previous).is_ok()
+                        || rules.objects.get(&row.source.card).is_some_and(|current| {
+                            current.id.incarnation < movement.successor.incarnation
+                                || (current.id.incarnation == movement.successor.incarnation
+                                    && (current.id != movement.successor
+                                        || current.zone != Zone::Exile))
+                        })
+                    {
+                        return Err("reflexive exile movement evidence invariant".into());
                     }
                 }
                 _ => return Err("invalid resolution trigger origin node".into()),

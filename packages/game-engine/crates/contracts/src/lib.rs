@@ -2306,6 +2306,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             Capability::SourceTapTriggerV1
         }
         E::Attacks { .. }
+        | E::AttackDeclaration { .. }
         | E::AttacksAlone { .. }
         | E::AttacksWithGreaterPower { .. }
         | E::AttacksPlayerWithMostLife { .. } => Capability::AttackTriggerV1,
@@ -2550,7 +2551,10 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         let Instruction::Kernel { node, .. } = instruction;
         set.extend(kir::node_capabilities(node));
         add_kernel_leaf_requirements(set, &program.targets, node);
-        if let kir::Node::Delayed { program, .. } | kir::Node::Reflexive { program, .. } = node {
+        if let kir::Node::Delayed { program, .. }
+        | kir::Node::Reflexive { program, .. }
+        | kir::Node::ReflexiveExileAfterDeath { program } = node
+        {
             add_program_requirements(set, program);
         }
     }
