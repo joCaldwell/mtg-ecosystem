@@ -1,5 +1,7 @@
 # Frontend architecture
 
+Kind: Architecture.
+
 The React application lives in `packages/multiverse`; browser paths below are
 relative to `web/src`. [DESIGN.md](DESIGN.md) owns appearance and interaction and
 [the README](../README.md) owns setup and checks.

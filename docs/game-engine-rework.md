@@ -1,5 +1,9 @@
 # Engine and parser foundation plan
 
+Kind: Active plan. Delete it once the eight foundation systems and the open
+engineering debt below have landed, after moving their contracts into the
+[architecture](game-engine-architecture.md) and owning manuals.
+
 One rules compiler from frozen Oracle text to checked Kernel IR. This is the
 canonical plan for engine and parser capability work; update it in place as
 systems land, and move landed contracts into their owning manuals.
@@ -13,8 +17,8 @@ expected.
 
 ## Binding principles
 
-The 2026-11-27 architecture plan (`generated/architecture-rfc/final-plan.md`,
-signed by two agents) binds only through these principles. Its stages, numeric
+The 2026-11-27 architecture plan (signed by two agents, since deleted) binds
+only through these principles. Its stages, numeric
 gates (176/439, 1,000 Rust-only gains, 1,400 projections), stop rules and
 deck-distance ordering are historical.
 
@@ -54,12 +58,11 @@ Record the source, rules, build, catalog and capabilities behind the result.
 
 The transaction kernel, casting, priority, combat, state-based actions and
 trigger placement are the foundation for atomicity, ordering and rollback
-([runtime invariants](game-engine-mechanics.md#runtime-invariants)).
+([runtime invariants](game-engine-architecture.md#runtime-invariants)).
 
 ## Foundation systems
 
-The capability lead's all-blocker probe (`generated/foundation-probe/concepts.md`,
-untracked) groups every compile blocker on the current archive into general
+The capability lead's all-blocker probe groups every compile blocker on the current archive into general
 concepts. Eight systems cover the 29 general concepts; all eight are needed,
 because the long tail of concepts each blocks 300–1,000 cards. Work them in
 dependency order; S8 can run in parallel.
@@ -104,7 +107,7 @@ per keyword, not a new system.
   negatives. One counterexample invalidates it; if evidence cannot choose,
   keep the located rejection.
 - **Tiers.** Keep the `Executes` / `HeadlessQualified` / `Search` / `Hosting`
-  ladder ([tiers](game-engine-mechanics.md#derived-capability-tiers)), because
+  ladder ([tiers](game-engine-architecture.md#derived-capability-tiers)), because
   search and hosting need it later. Foundation work is gated only on `Executes`;
   higher tiers are earned when training or hosting resumes.
 - **Reviews and gates.** One review pass and one gate per PR
@@ -113,7 +116,8 @@ per keyword, not a new system.
 ## Measurement
 
 The capability lead (or probe owner) defines the blocker/concept taxonomy and
-runs the maintained all-blocker probe on merged main. Lanes report their own
+runs the maintained [all-blocker probe](game-engine-development.md#measurement-and-deck-work)
+on merged main. Lanes report their own
 before/after numbers (blocker instances removed per concept, concepts left), but
 never change the classification in the same PR as their work.
 
@@ -138,8 +142,8 @@ per-cut registration) and the TS↔Rust printed-evidence certification
 - The compiler, whole-archive compile, bulk and coverage tools accept only the
   registered R7 cut. A new grammar cut is written, compared and registered as
   the [parser](oracle_parser.md#ast-archive) and
-  [catalog](game-engine-catalogs.md#promote-or-re-pin-r6) contracts describe.
-- Intake applies [P1–P10](game-engine-catalogs.md#rust-printed-evidence) to R6
+  [catalog](game-engine-architecture.md#promote-or-re-pin-r6) contracts describe.
+- Intake applies [P1–P10](game-engine-architecture.md#rust-printed-evidence) to R6
   and R7 rows before lowering.
 - R5 stays byte-pinned and must never be regenerated: tree
   `8f765bb4916314b9d508a4be93e0300267c2bda9`, archive SHA-256
@@ -166,12 +170,12 @@ Paths are under `packages/game-engine/crates/`.
 
 - **Per-surface admission matrix.** `Executes` is still decided per surface,
   and a surface without a row rejects under `cell:<surface>:<detail>`
-  ([tiers](game-engine-mechanics.md#derived-capability-tiers)). Direction: admit
+  ([tiers](game-engine-architecture.md#derived-capability-tiers)). Direction: admit
   any well-typed composition the checker resolves, and retire shape-specific
   tier carve-outs.
 - **One executor.** Some ordinary leaves still use the flat executor, and
   optional target destruction keeps a standalone route beside the shared
-  signature evaluator ([Kernel IR](game-engine-catalogs.md#kernel-ir)). Move
+  signature evaluator ([Kernel IR](game-engine-architecture.md#kernel-ir)). Move
   them onto the evaluator and delete the side routes.
 - **Granted triggers.** Add `EffectiveTriggerAbility::Granted` beside
   `Intrinsic` and `Followup` (`core/src/engine/triggers.rs`), identified by
@@ -180,10 +184,10 @@ Paths are under `packages/game-engine/crates/`.
   dependency sorter to layer 6 (S4).
 - **Static fan-out proof.** Keep the runtime atomic capacity ceilings and drop
   the static cast-trigger fan-out admission proof
-  ([capacities](game-engine-capacity-policy.md#cast-trigger-fanout-preflight)).
+  ([capacities](game-engine-architecture.md#cast-trigger-fanout-preflight)).
 - **Search reconstruction.** Sampled worlds must preserve public counters,
   attachments, relative timestamps, mana permissions and turn facts from the
-  [root projection](game-engine-search.md#permitted-capture-and-information-constraints);
+  [root projection](game-engine-architecture.md#permitted-capture-and-information-constraints);
   unsupported history and visibility reject at capture. Needed when search
   resumes.
 - **Archive cuts.** Retire R5/R6 as live inputs and lighten cut registration
@@ -196,6 +200,3 @@ transfer, binder retirement and legacy retirement landed; legacy retirement
 completed at `3ecedabaf` with every guardrail at 0. Stage tables, measurements,
 the per-PR retirement log and the Sweep 5 sizing analysis are in Git history
 ([last revision](https://github.com/joCaldwell/mtg-ecosystem/blob/8f9a7fef305316c0a5b2281917f64ca2a98cad2a/docs/game-engine-rework.md)).
-The signed analysis, selectors and Sweep 5 receipts are under
-`generated/architecture-rfc/` and `generated/stage2-sweep5/` while retained;
-they are historical and disposable under the [storage policy](game-engine-storage.md).

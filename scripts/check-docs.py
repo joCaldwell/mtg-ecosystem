@@ -11,9 +11,12 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 # Whole-repository ceilings include manuals, skills, examples and fenced code.
 # Consolidate within canonical owners before considering a deliberate policy change.
-MAX_FILES = 40
-MAX_WORDS = 60_000
-MAX_FILE_WORDS = 9_000
+MAX_FILES = 28
+MAX_WORDS = 32_500
+MAX_FILE_WORDS = 5_500
+CACHE_PATH = re.compile(r"(?<![\w./-])(?:\.{1,2}/)*generated/[\w.-]+")
+# The SDK's relative paths refer to its own separately governed outputs.
+SDK_GENERATED = "packages/game-server/sdk/README.md"
 
 
 def markdown_source(path):
@@ -68,6 +71,10 @@ def inspect_docs(root):
     evidence = 0
     for name in docs:
         path = root / name
+        if name != SDK_GENERATED:
+            for number, line in enumerate(path.read_text().splitlines(), 1):
+                if match := CACHE_PATH.search(line):
+                    errors.append(f"{name}:{number}: cite a reproduction command instead of {match[0]}")
         source = sources[path]
         links = list(re.finditer(r"\]\(<?([^\s)>]+)>?(?:\s+\"[^\"]*\")?\)", source))
         # Reference-style definitions have the same target semantics.
@@ -83,8 +90,11 @@ def inspect_docs(root):
             except ValueError:
                 errors.append(f"{name}: link escapes repository: {link[1]}")
                 continue
-            # Explicit ignored evidence locators can be absent from a fresh tree.
-            if relative.parts and relative.parts[0] in {"generated", ".scryfall-cache"}:
+            if relative.parts and relative.parts[0] == "generated":
+                if not CACHE_PATH.search(link[1]) or name == SDK_GENERATED:
+                    errors.append(f"{name}: cite a reproduction command instead of {link[1]}")
+                continue
+            if relative.parts and relative.parts[0] == ".scryfall-cache":
                 evidence += 1
                 continue
             if not destination.exists():

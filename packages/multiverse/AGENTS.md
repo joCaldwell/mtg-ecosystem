@@ -1,5 +1,7 @@
 # Multiverse product application
 
+Kind: Agent rules.
+
 This package owns the product, frontend build and process composition; read the
 root manual, [architecture](web/ARCHITECTURE.md) and [design](web/DESIGN.md) before
 changing browser code. [Application boundaries](web/ARCHITECTURE.md#application-boundaries)

@@ -1,5 +1,7 @@
 # Project Multiverse: agent entry point
 
+Kind: Agent rules.
+
 AI agents perform development. Josh supplies product direction and unresolved
 product decisions; agents own routine implementation, verification, coordination
 and reviewable handoffs. Establish the target package/path/subject (ask only if it
@@ -46,33 +48,41 @@ cannot be inferred) and read its manual before editing code.
 - Follow the [agent workflow](docs/game-engine-development.md#enter-a-task). Configure
   `git config --local commit.gpgsign false` for autonomous engine checkpoints;
   commit and push coherent checkpoints. Never force-push shared branches or merge incidentally.
-- Preserve unrelated changes and meaningful failures. Downloaded/generated
-  outputs (`generated/`, `.scryfall-cache/`, `target/`, `dist/`, backend
-  `data/`/`.dev/`) stay ignored. After a PR merges, only frozen card data, the
-  pinned archives still in use and the toolchains are protected; other
-  `generated/` receipts and finished worktrees are disposable once no running
-  process or open PR uses them ([storage policy](docs/game-engine-storage.md)).
-  Backend `data/` holds user data and is never cleanup material.
+- Top-level `generated/` is a deletable cache. Producers rebuild from tracked
+  code and pinned inputs in `inputs.lock.json`; lock each new external download
+  used as a build input. Cite reproduction commands in docs, briefs and code.
+  Track handwritten scripts and curated data. Put local agent handoffs in
+  `~/.local/share/mtg-ecosystem/agent-state/`. Preserve unrelated work, unique
+  failures and backend user data ([storage policy](docs/game-engine-development.md#storage-and-cleanup)).
 
 [README](README.md) is the documentation map. Engine/server work starts at the
-[current map](docs/game-engine-current.md) and [foundation plan](docs/game-engine-rework.md), then [development](docs/game-engine-development.md)
-(`check:engine`, `check:engine:gate`, `check:engine:tooling`), then
-[mechanics](docs/game-engine-mechanics.md) ([board](docs/game-engine-board-mechanics.md)) and [Kernel IR](docs/game-engine-catalogs.md#kernel-ir).
+[foundation plan](docs/game-engine-rework.md), then [architecture](docs/game-engine-architecture.md)
+(invariants, pipeline, Kernel IR, code map) and [development](docs/game-engine-development.md)
+(`check:engine`, `check:engine:gate`, `check:engine:tooling`).
 
 ## Documentation and handoff
 
 Each contract has one canonical owner in the [README map](README.md#documentation-map).
-Package manuals state local constraints and link that owner; examples explain use
+Keep only these kinds of document, and name the kind in one short line under the
+title: **Goal** (goals and product direction), **Architecture** (invariants,
+boundaries, how the pieces fit and a concise code map), **Agent rules**
+(`AGENTS.md` files, skills), **Active plan** (work being acted on now; the line
+also states when the plan is deleted), **Runbook** (production procedures) and
+**Contract** (public or cross-package contracts others rely on). Delete delivered
+plans, status inventories and history; Git keeps them. Current support lives in
+code and tests: never write per-mechanic support lists or "delivered scope"
+sections.
+
+Package manuals state local constraints and link the owner; examples explain use
 without duplicating types, inventories or current status. Update the owner in
-place; never create per-task plans, progress logs or audit reports. Completed
-plans, task audits and chronological release logs belong in Git history. Evidence
+place; never create per-task plans, progress logs or audit reports. Evidence
 guides retain exact source/acceptance boundaries, not a transcript of every
 check; raw receipts belong in ignored storage, with locations and omissions in
 the handoff, and become disposable once the PR merges.
 
 `npm run check:docs` (or `python3 scripts/check-docs.py`, no Node required) checks
 all maintained `.md`, `.markdown` and `.mdx` files, including package manuals and
-skills: at most **40 files, 60,000 total words and 9,000 words per file**, fenced
+skills: at most **28 files, 32,500 total words and 5,500 words per file**, fenced
 examples included. Run it locally before every PR; engine checks also run it.
 Consolidate before adding a document; routine feature work must not raise these
 ceilings, and any deliberate budget change must explain the durable ownership need

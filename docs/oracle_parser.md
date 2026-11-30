@@ -1,11 +1,13 @@
 # Oracle text parser
 
+Kind: Contract.
+
 The hand-written TypeScript parser at `packages/oracle-parser` owns normalization,
 syntax AST and printed evidence. This guide owns parser syntax, archive
 contracts and ingestion. The [package manual](../packages/oracle-parser/AGENTS.md)
 owns local development constraints and commands. Rust owns semantic analysis,
 lowering and executable Card IR.
-[System architecture](../README.md#system-architecture) · [Catalog admission](game-engine-catalogs.md)
+[System architecture](../README.md#system-architecture) · [Engine architecture](game-engine-architecture.md)
 
 ## Pipeline and public API
 
@@ -134,7 +136,7 @@ types used by Rust. The schema and vocabulary pins hash compact UTF-8 JSON
 descriptors with sorted declarations, fields, cases and vocabulary entries.
 The generator pin hashes the generator source bytes. Before lowering, Rust
 verifies edit replay, token spans, quote order, node locations, fact ownership
-and target scope. [Rust printed evidence](game-engine-catalogs.md#rust-printed-evidence)
+and target scope. [Rust printed evidence](game-engine-architecture.md#rust-printed-evidence)
 owns that intake contract and records the three accepted generator identities.
 
 `PrintedCard::decode` and `PrintedFace::decode` read original JSON and locate
@@ -147,16 +149,15 @@ Write an R7 candidate with the pinned local snapshots and a fresh output path:
 
 ```sh
 sh scripts/engine-env.sh node scripts/archive-parser.ts \
-  --legacy-baseline generated/oracle-ast-grammar-batch2-candidate.v3.jsonl \
-  --output generated/oracle-ast-r7-NEW-candidate.jsonl
+  --legacy-baseline "$(python3 scripts/inputs.py path oracle-ast-grammar-batch2-candidate.v3.jsonl)" \
+  --output NEW-candidate.jsonl
 ```
 
 A later R7 cut adds `--legacy-rows changed`; its D0 lists every changed row.
 
-`--input PATH`, `--paper-evidence PATH` and `--rules PATH` select the frozen
-local inputs. The rules path defaults to
-`.scryfall-cache/ComprehensiveRules-20260925.txt`. Cached R5 and R6 archives
-remain read-only. The writer verifies existing content-addressed snapshots
+`--input PATH`, `--paper-evidence PATH` and `--rules PATH` override the
+[locked](game-engine-development.md#storage-and-cleanup) Oracle snapshot, paper
+evidence and 2026-09-25 rules. The writer verifies existing content-addressed snapshots
 and publishes the candidate exclusively after the header and original source
 and evidence snapshots are visible. A parser or printed generator identity
 change during generation prevents publication.
@@ -178,7 +179,7 @@ rows with the same source and passing hash checks. The header's acceptance
 counts must agree with the candidate rows. The receipt lists each changed row
 in `changedRows`, including its before and after statuses. Exclusions still
 require byte equality. Rust acceptance and registration follow the
-[catalog contract](game-engine-catalogs.md#catalog-source-and-commands).
+[catalog contract](game-engine-architecture.md#archive-cuts).
 
 For cached R6 capture comparisons,
 `python3 scripts/check-printed-regressions.py BASELINE CANDIDATE PREVIOUS`
@@ -191,7 +192,7 @@ coverage follows the canonical occurrence.
 
 Rust owns Card IR schema 1 and its validation; archive schemas are independent.
 `mtg-sim catalog build-ir ARCHIVE --out DIR` publishes whole-archive bulk IR
-([bulk admission](game-engine-catalogs.md#bulk-headless-admission)); per-set output
+([bulk admission](game-engine-architecture.md#profiles-and-admission)); per-set output
 would need complete set membership. Generated `packages/card-data/sets/` is never
 hand-edited or committed; engine catalogs remain small reviewed source fixtures.
 
@@ -208,21 +209,20 @@ The reader supports gzip JSONL manifests and historical JSON arrays without
 reserializing fields or numeric spellings; invalid UTF-8, truncated gzip or
 multiple records per line reject.
 
-Validation and archive require `.scryfall-cache/paper-printing-evidence.json`,
-which ingestion does not create. Scope
+Validation and archive default to the frozen paper evidence in the input store.
+Scope
 `paper-printing-evidence-non-silver-non-acorn-v2` requires an eligible nonsilver,
 nonacorn paper printing of each Oracle identity; a representative's `digital`
 flag alone does not exclude it, and no Un-set is classified wholesale. Token,
 double-faced token, emblem, art-series, planar, vanguard and scheme layouts are
 excluded and counted separately; all other unsupported cards are failures. Empty
-text is valid; missing/null face text fails. Legacy v1 scope misused the digital
-flag and is not comparable.
+text is valid; missing/null face text fails.
 
-Build paper evidence only from an explicitly downloaded, frozen `default_cards`
-JSONL file and bulk manifest:
+Rebuild the locked paper evidence, or supply a newly locked `default_cards`
+JSONL file and its bulk manifest as explicit positional inputs:
 
 ```sh
-sh scripts/engine-env.sh node scripts/build-paper-evidence.ts default-cards.jsonl bulk-manifest.json .scryfall-cache/paper-printing-evidence.json
+sh scripts/engine-env.sh node scripts/build-paper-evidence.ts --locked NEW-evidence.json
 ```
 
 The builder refuses an existing output, records one eligible printing per
@@ -246,11 +246,3 @@ matching, unchanged corpus/scope and review changed ASTs; reduced coverage may
 correct false successes. Before reusing a report, compare its parser source hash to `sourceIdentity()`
 in `scripts/validate-parser.ts`. R7 generation includes the archive writer in
 its parser source hash.
-
-## Historical checkpoint
-
-The 2026-10-16 checkpoint's 92.27% acceptance is historical, not execution
-support. Its pins are in
-[the immutable baseline](https://github.com/joCaldwell/mtg-ecosystem/blob/33dcbe9df5c0cc7fef5f8d67f97adb85a3af4cdb/docs/oracle_parser.md#source-qualified-checkpoint-and-remaining-work)
-and its audits remain under `.scryfall-cache/{checkpoint11-review.json,checkpoint11-grammar-gain-audit-coverage.json,archive-checkpoint11-independent-audit.json}`;
-reused archives identify their checkpoint by manifest hashes, not path.

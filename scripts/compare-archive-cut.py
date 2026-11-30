@@ -423,7 +423,7 @@ def promote_grammar(args, root, source, registry):
         templates = [value for value in templates if value.get('archive', {}).get('headerSha256') == pin]
         require(len(templates) == 1, 'R7 baseline has no unique registered compile inputs')
         inputs = templates[0]
-        inputs['r6']['legacyArchive'] = (Path(inputs['r6']['legacyArchive']).parent / args.previous_r6.name).as_posix()
+        inputs['r6']['legacyArchive'] = (Path(inputs['r6']['legacyArchive']).parent / inputs['archive']['file']).as_posix()
     pin_frozen_inputs(inputs, args.candidate, r6, header)
     if listed:
         inputs['r6']['legacyRows'] = 'changed'

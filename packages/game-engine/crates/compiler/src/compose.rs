@@ -31,6 +31,7 @@ pub(crate) mod linked_exile;
 mod modal;
 mod printed;
 mod printed_keywords;
+pub(crate) mod probe;
 pub(super) mod resolution_triggers;
 mod sagas;
 #[cfg(test)]
@@ -602,9 +603,30 @@ fn binding_gate(
 fn compose(
     archive: &AcceptedArchive,
     record: CardInput<'_>,
+    deferred: Option<&mut Blockers>,
+) -> Result<Definition, Failure> {
+    compose_card(archive, ingest::read_card(record)?, deferred)
+}
+
+/// The blocker probe's entry: the deferred blockers of a card it has already
+/// read (and possibly edited), and the card-wide failure if one stopped it.
+#[cfg(test)]
+pub(crate) fn probe_blockers(
+    archive: &AcceptedArchive,
+    card: ingest::CardSource,
+) -> (Blockers, Option<Failure>) {
+    let mut found = Blockers::default();
+    let failure = compose_card(archive, card, Some(&mut found))
+        .err()
+        .filter(|failure| !(failure.path == "compose" && failure.reason == BLOCKS_FAILED));
+    (found, failure)
+}
+
+fn compose_card(
+    archive: &AcceptedArchive,
+    mut card: ingest::CardSource,
     mut deferred: Option<&mut Blockers>,
 ) -> Result<Definition, Failure> {
-    let mut card = ingest::read_card(record)?;
     // The generated AST, the account and the lowering mirror all read an
     // explicit `null` as an absent term; the archive never prints one, so a
     // `null` anywhere (an object member or an array element) rejects under
@@ -614,7 +636,9 @@ fn compose(
         if let Some(field) = null_field(&printed, "abilities") {
             return Err(unsupported("operand", format!("operand:ast:null:{field}")));
         }
-        printed_lines(source, face, card.verified_faces)?;
+        if !probe::skip_printed_lines() {
+            printed_lines(source, face, card.verified_faces)?;
+        }
     }
     // Rust accounts for every reference; a card it cannot account for is
     // rejected at the shape it declined.

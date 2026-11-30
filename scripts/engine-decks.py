@@ -19,7 +19,7 @@ the whole archive instead of only the snapshot's Oracle IDs. stage admits one
 deck into a four-seat R7 pod. play runs and replays that pod from committed HEAD.
 bench runs one bench-pair process, saves its report and renders a
 Markdown summary. Rust owns scheduling, substitutions and statistics.
-Inputs default to this checkout's generated/ file, else the primary checkout's.
+Coverage defaults to the tracked target decks and the frozen current archive.
 """
 import argparse
 from collections import Counter, defaultdict
@@ -30,6 +30,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from inputs import TARGET_DECKS, current_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 STATUSES = ('lowered_validated', 'unsupported', 'invalid', 'unparsed')
@@ -77,15 +78,6 @@ FAMILIES = (
 )
 LONG_TAIL = 'Long tail'
 _FAMILY_PATTERNS = [(name, [re.compile(p) for p in patterns]) for name, patterns in FAMILIES]
-
-
-def shared_generated(name):
-    local = ROOT / 'generated' / name
-    if local.exists():
-        return local
-    common = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], cwd=ROOT,
-                            capture_output=True, text=True).stdout.strip()
-    return Path(common).parent / 'generated' / name if common else local
 
 
 def require(condition, message):
@@ -316,8 +308,8 @@ def main(argv=None):
     cov = commands.add_parser('coverage')
     cov.add_argument('sim', type=Path)
     cov.add_argument('--out', type=Path, required=True)
-    cov.add_argument('--decks', type=Path, default=shared_generated('phase1-target-decks.json'))
-    cov.add_argument('--archive', type=Path, default=shared_generated('oracle-ast-r7-grammar-b2-candidate.jsonl'))
+    cov.add_argument('--decks', type=Path, default=TARGET_DECKS)
+    cov.add_argument('--archive', type=Path)
     cov.add_argument('--all', action='store_true', help='scan the whole archive, not only snapshot IDs')
     cov.add_argument('--baseline', type=Path)
     commands.add_parser('stage', help='forwarded verbatim to stage-deck.py')
@@ -335,6 +327,8 @@ def main(argv=None):
     pods.add_argument('--out', type=Path, required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == 'coverage' and args.archive is None:
+            args.archive = current_archive()
         return coverage(args) if args.command == 'coverage' else bench(args)
     except (OSError, ValueError, KeyError) as error:
         print(f'engine-decks: {error}', file=sys.stderr)

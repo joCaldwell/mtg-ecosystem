@@ -7,8 +7,8 @@
 #
 # A detached checkout of HEAD under the printed evidence directory runs its own
 # scripts/stage-deck.py and builds release mtg-sim: nothing from the invoking
-# checkout's working tree enters the evidence except the resolved archive and
-# deck inputs. The one build holds the checkout's target lock through the
+# checkout's working tree enters the evidence except explicitly supplied deck
+# and archive files. The one build holds the checkout's target lock through the
 # cache check, Cargo and executable copy. The same binary stages the bulk pod,
 # runs it with a live journal and verifies both the game and journal.
 set -euo pipefail
@@ -17,16 +17,8 @@ if [[ $# -lt 1 ]]; then
     exit 2
 fi
 root=$(git rev-parse --show-toplevel)
-# Default inputs: this checkout's generated/ file, else the primary checkout's.
-shared() {
-    if [[ -e "$root/generated/$1" ]]; then
-        echo "$root/generated/$1"
-    else
-        echo "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/generated/$1"
-    fi
-}
-decks=$(shared phase1-target-decks.json)
-archive=$(shared oracle-ast-r7-grammar-b2-candidate.jsonl)
+decks=
+archive=
 if [[ $1 == --decklist ]]; then
     select=(--decklist "$(realpath -e "$2")")
     shift 2
@@ -47,14 +39,19 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 # Resolve every external input before leaving the invoking checkout.
-archive=$(realpath -e "$archive")
-inputs=(--archive "$archive")
-if [[ ${select[0]} == --deck ]]; then
+inputs=()
+if [[ -n $archive ]]; then
+    inputs+=(--archive "$(realpath -e "$archive")")
+fi
+if [[ ${select[0]} == --deck && -n $decks ]]; then
     inputs+=(--decks "$(realpath -e "$decks")")
 fi
 cd "$root"
-mkdir -p generated
-run=$(mktemp -d "$root/generated/deck-play.XXXXXXXX")
+# Runs are reproducible and each holds a checkout with its own Cargo target, so
+# they default to the deletable generated/ cache.
+evidence=${MTG_ENGINE_EVIDENCE_DIR:-"$root/generated"}
+mkdir -p "$evidence"
+run=$(mktemp -d "$(realpath -e "$evidence")/deck-play.XXXXXXXX")
 echo "Evidence: $run" >&2
 git worktree add --detach "$run/source" HEAD >&2
 cd "$run/source"

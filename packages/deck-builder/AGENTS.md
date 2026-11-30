@@ -1,5 +1,7 @@
 # Deck capabilities and existing account backend
 
+Kind: Agent rules.
+
 Read the [specification](../../docs/deck-builder-spec.md) before changing behavior;
 its section numbers stay stable for source comments. This package owns existing
 authentication/accounts, Actor/SQLite capabilities, deck data, API, CLI and MCP.
