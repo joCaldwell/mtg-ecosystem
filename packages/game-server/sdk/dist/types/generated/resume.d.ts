@@ -749,6 +749,7 @@ export type SetExpr =
       slots: number[];
     }
   | {
+      filter?: Pred;
       set: "live_result";
       step: number;
       zone: ResultZone;
@@ -1861,6 +1862,7 @@ export type Verb =
   | {
       amount: Amount;
       player: PlayerExpr;
+      until?: Pred | null;
       verb: "exile_library_top";
     }
   | {
@@ -1868,6 +1870,18 @@ export type Verb =
       until: Until;
       verb: "grant_play";
       what: SetExpr;
+    }
+  | {
+      action: PlayAction;
+      any_number?: boolean;
+      /**
+       * CR 614.1a: "if that spell would be put into a graveyard, exile it
+       * instead" for each spell cast this way.
+       */
+      graveyard_exile?: boolean;
+      verb: "play";
+      what: SetExpr;
+      without_mana_cost?: boolean;
     }
   | {
       /**

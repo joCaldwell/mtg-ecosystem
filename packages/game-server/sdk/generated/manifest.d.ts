@@ -501,6 +501,7 @@ export type SetExpr =
       slots: number[];
     }
   | {
+      filter?: Pred;
       set: "live_result";
       step: number;
       zone: ResultZone;
@@ -1016,6 +1017,7 @@ export type Verb =
   | {
       amount: Amount;
       player: PlayerExpr;
+      until?: Pred | null;
       verb: "exile_library_top";
     }
   | {
@@ -1023,6 +1025,18 @@ export type Verb =
       until: Until;
       verb: "grant_play";
       what: SetExpr;
+    }
+  | {
+      action: PlayAction;
+      any_number?: boolean;
+      /**
+       * CR 614.1a: "if that spell would be put into a graveyard, exile it
+       * instead" for each spell cast this way.
+       */
+      graveyard_exile?: boolean;
+      verb: "play";
+      what: SetExpr;
+      without_mana_cost?: boolean;
     }
   | {
       /**
@@ -2258,7 +2272,9 @@ export type Capability =
   | "named_counters_v1"
   | "resolution_card_choice_v1"
   | "granted_mana_abilities_v1"
-  | "exile_play_permission_v1";
+  | "exile_play_permission_v1"
+  | "resolution_cast_v1"
+  | "library_exile_until_v1";
 /**
  * The printed keyword that lets a card be cast face down (CR 702.37a-b).
  *

@@ -1415,6 +1415,26 @@ pub(crate) fn affected_source(ability: &ast::Ability, path: &str) -> bool {
         })
 }
 
+/// CR 608.2g, 614.1a: in the "exile it instead" sentence that folds into a
+/// resolution cast, "that spell" and the affected "it" are the spell the
+/// cast made; the account proves the sentences are adjacent.
+fn cast_spell_row(at: &Site<'_>, s: &ResolvedRefStepResult) -> bool {
+    s.role == StepResultRole::Objects
+        && at.scope.is_none()
+        && matches!(at.nodes.effect(&s.step), Some(ast::Effect::PlayCard(_)))
+        && [
+            "/replacement/event/what",
+            "/replacement/replace/effects/0/steps/0/what",
+        ]
+        .iter()
+        .any(|suffix| {
+            at.path.strip_suffix(suffix).is_some_and(|step| {
+                matches!(at.nodes.effect(step), Some(ast::Effect::CreateReplacement(r))
+                    if crate::rules::spell_graveyard_exile(r))
+            })
+        })
+}
+
 fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
     if at.scope.is_none() && affected_source(at.ability, at.path) {
         return matches!(role, Role::Resolved(ResolvedRef::Source(_)));
@@ -1547,27 +1567,28 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
         },
         // CR 608.2c: "the rest" names exactly a remainder.
         Some(ResolvedRef::StepResult(s)) => {
-            word.is_none_or(|w| {
-                (w == Word::Rest) == (s.role == vocabulary::StepResultRole::Remainder)
-            }) && word_row(word, at, |at| {
-                at.effects_operand()
-                    && (at
-                        .movement
-                        .is_some_and(|paths| paths.movement_result(at.path, s))
-                        || step_producers::proves_link(at.block, at.ability, at.path, s)
-                        || (matches!(
-                            s.role,
-                            vocabulary::StepResultRole::Selection
-                                | vocabulary::StepResultRole::Remainder
-                        ) && root_sentences(at.ability).is_some_and(|effects| {
-                            crate::rules::reveal::names_found(
-                                effects,
-                                at.path,
-                                &s.step,
-                                s.role == vocabulary::StepResultRole::Remainder,
-                            )
-                        })))
-            })
+            cast_spell_row(at, s)
+                || word.is_none_or(|w| {
+                    (w == Word::Rest) == (s.role == vocabulary::StepResultRole::Remainder)
+                }) && word_row(word, at, |at| {
+                    at.effects_operand()
+                        && (at
+                            .movement
+                            .is_some_and(|paths| paths.movement_result(at.path, s))
+                            || step_producers::proves_link(at.block, at.ability, at.path, s)
+                            || (matches!(
+                                s.role,
+                                vocabulary::StepResultRole::Selection
+                                    | vocabulary::StepResultRole::Remainder
+                            ) && root_sentences(at.ability).is_some_and(|effects| {
+                                crate::rules::reveal::names_found(
+                                    effects,
+                                    at.path,
+                                    &s.step,
+                                    s.role == vocabulary::StepResultRole::Remainder,
+                                )
+                            })))
+                })
         }
         Some(ResolvedRef::BoundVar(v)) => word_row(word, at, |at| {
             at.effects_operand() && v.id.starts_with("/effects/")

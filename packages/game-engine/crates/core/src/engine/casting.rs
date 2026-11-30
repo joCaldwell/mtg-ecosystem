@@ -8,6 +8,8 @@ pub(in crate::engine) enum PlayPermissionId {
     Resolved(EffectId),
     Static(ObjectId),
     Adventure,
+    /// CR 608.2g: the resolving instruction of this stack entry.
+    Resolution(StackId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,11 +22,25 @@ pub(in crate::engine) struct PlayPermissionUse {
 enum PlayScope<'a> {
     Exact(&'a [ObjectId]),
     Filter(&'a Pred),
+    /// Exact cards, each cast only as a spell the filter admits: the chosen
+    /// face's characteristics decide (CR 601.3e, 709.3a, 715.3a), as in
+    /// cascade's and discover's "if the resulting spell's mana value"
+    /// (CR 702.85a, 701.57a).
+    ExactSpell(&'a [ObjectId], &'a Pred),
+}
+
+/// Where a permission's cards are (CR 400.1). A resolving instruction names
+/// its exact cards wherever it found them (CR 608.2g): the caster's own
+/// hidden or graveyard cards, or exiled cards of any owner (CR 108.3).
+#[derive(Clone, Copy)]
+enum PlayOrigin {
+    Zone(PlayZone),
+    Instruction,
 }
 
 struct PlayPermission<'a> {
     id: PlayPermissionId,
-    zone: PlayZone,
+    origin: PlayOrigin,
     action: PlayAction,
     scope: PlayScope<'a>,
     use_limit: Option<TurnUseLimit>,
@@ -37,7 +53,7 @@ enum GrantChoice {
     Limited(ObjectId),
 }
 
-struct SpellAnnouncement {
+pub(super) struct SpellAnnouncement {
     player: PlayerId,
     original_object: ObjectId,
     cast_from: Zone,
@@ -51,6 +67,15 @@ impl SpellAnnouncement {
     fn ordinary_graveyard(&self) -> bool {
         matches!(self.cast_from, Zone::Graveyard { .. }) && self.play_permission.is_some()
     }
+}
+
+/// CR 608.2g: a spell an effect casts while `owner` resolves. It returns to
+/// the suspended resolution at `resume`; no player receives priority.
+pub(super) struct ResolutionCast {
+    pub owner: StackId,
+    pub resume: FrameLink,
+    pub without_mana_cost: bool,
+    pub graveyard_exile: bool,
 }
 
 impl RulesTxn {
@@ -375,6 +400,7 @@ impl RulesTxn {
             viewer,
             proposal.cast_from,
             x,
+            false,
             proposal.ordinary_graveyard(),
         )
     }
@@ -564,6 +590,7 @@ impl RulesTxn {
             proposal.cast_from,
             None,
             false,
+            false,
         )
     }
 
@@ -587,7 +614,7 @@ impl RulesTxn {
         card: CardId,
     ) -> Result<(), String> {
         let announcement = self.priority_spell_announcement(player, card, CardFace::Front, true)?;
-        self.begin_spell_announcement(announcement)
+        self.begin_spell_announcement(announcement, None)
     }
 
     pub(crate) fn announce_priority_spell(
@@ -597,12 +624,104 @@ impl RulesTxn {
         face: CardFace,
     ) -> Result<(), String> {
         let announcement = self.priority_spell_announcement(player, card, face, false)?;
-        self.begin_spell_announcement(announcement)
+        self.begin_spell_announcement(announcement, None)
+    }
+
+    /// CR 608.2g, 601.2a: whether the instruction resolving as `owner` may
+    /// have `player` cast this exact card now, one of the cards it named
+    /// (`scope`). The instruction is the permission, so timing does not
+    /// apply (CR 608.2g); prohibitions, a castable spell face, legal targets
+    /// and a legal mode selection still do (CR 601.2c, 700.2). A filtered
+    /// instruction tests the face being cast (CR 601.3e).
+    pub(super) fn resolution_spell_announcement(
+        &self,
+        player: PlayerId,
+        (object, face): (ObjectId, CardFace),
+        owner: StackId,
+        scope: &[ObjectId],
+        spell: Option<&Pred>,
+    ) -> Result<Option<SpellAnnouncement>, String> {
+        let Ok(current) = self.current(object) else {
+            return Ok(None);
+        };
+        let permission = PlayPermission {
+            id: PlayPermissionId::Resolution(owner),
+            origin: PlayOrigin::Instruction,
+            action: PlayAction::Cast,
+            scope: spell.map_or(PlayScope::Exact(scope), |spell| {
+                PlayScope::ExactSpell(scope, spell)
+            }),
+            use_limit: None,
+        };
+        let root = self.definition(object.card)?;
+        // CR 709.3, 712.11b, 715.3: the caster chooses a split half, a modal
+        // face or the Adventure. A transforming card is cast front face up
+        // unless a rule casts it transformed (CR 712.11, 712.11a).
+        let castable = face.is_front()
+            || (matches!(
+                root.layout,
+                FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
+            ) && root.back_face.is_some());
+        if !castable
+            || self.validate_cast_permission(player).is_err()
+            || current.face_down
+            || !self.play_permission_matches(&permission, player, current, face, false)
+        {
+            return Ok(None);
+        }
+        let definition = root.face(face).ok_or("missing cast face")?;
+        let Some(program) = definition.spell.as_ref() else {
+            return Ok(None);
+        };
+        if self
+            .spell_proposal_obstacle(program, player, &definition.characteristics)?
+            .is_some()
+        {
+            return Ok(None);
+        }
+        if let Some(modal) = &definition.modal_spell
+            && !self.modal_has_selection(modal, player, &definition.characteristics, None)?
+        {
+            return Ok(None);
+        }
+        Ok(Some(SpellAnnouncement {
+            player,
+            original_object: current.id,
+            cast_from: current.zone,
+            face,
+            face_down: false,
+            play_permission: Some(permission.id),
+        }))
+    }
+
+    /// CR 608.2g: begin casting `object` during the resolution of `owner`.
+    pub(super) fn announce_resolution_spell(
+        &mut self,
+        player: PlayerId,
+        (object, face): (ObjectId, CardFace),
+        spell: Option<&Pred>,
+        resolution: ResolutionCast,
+    ) -> Result<(), String> {
+        let announcement = self
+            .resolution_spell_announcement(
+                player,
+                (object, face),
+                resolution.owner,
+                std::slice::from_ref(&object),
+                spell,
+            )?
+            .ok_or("resolution cast is not offered")?;
+        self.begin_spell_announcement(announcement, Some(resolution))
     }
 
     // CR 601.2a-i: one proposal constructor owns the move, fresh stack identity
     // and unfinished payment marker. No cast occurrence is emitted here.
-    fn begin_spell_announcement(&mut self, announcement: SpellAnnouncement) -> Result<(), String> {
+    fn begin_spell_announcement(
+        &mut self,
+        announcement: SpellAnnouncement,
+        resolution: Option<ResolutionCast>,
+    ) -> Result<(), String> {
+        let without_mana_cost = resolution.as_ref().is_some_and(|r| r.without_mana_cost);
         let ordinary_graveyard = announcement.ordinary_graveyard();
         let SpellAnnouncement {
             player,
@@ -627,6 +746,7 @@ impl RulesTxn {
                 player,
                 cast_from,
                 None,
+                without_mana_cost,
                 ordinary_graveyard,
             )?)
         };
@@ -654,7 +774,14 @@ impl RulesTxn {
             .successor;
         let total_cost = match printed_cost {
             Some(cost) => cost,
-            None => self.casting_cost(source, player, cast_from, None, ordinary_graveyard)?,
+            None => self.casting_cost(
+                source,
+                player,
+                cast_from,
+                None,
+                without_mana_cost,
+                ordinary_graveyard,
+            )?,
         };
         // CR 400.2, 708.4: a face-down departure could have been any hand
         // card, so it consumed one copy of every known identity; a reversal
@@ -663,7 +790,7 @@ impl RulesTxn {
             !face_down && self.known_hand_count(original_object.card) < known_before;
         let effect_source_handles = self.capture_trigger_source_handles(source)?;
         let source_facts = self.object_before(source)?;
-        let entry = StackInstance {
+        let mut entry = StackInstance {
             target_triggers: vec![],
             mode_mask: None,
             hybrid_colors: vec![],
@@ -691,11 +818,31 @@ impl RulesTxn {
             announced_targets: vec![vec![]; 4],
             paid: None,
             mana_uncounterable: false,
+            without_mana_cost,
+            cast_children: vec![],
+            departure: StackDeparture::Unchanged,
             total_cost,
             cast_from,
             play_permission,
         };
+        entry.departure = if resolution.as_ref().is_some_and(|r| r.graveyard_exile) {
+            StackDeparture::ExileInsteadOfGraveyard
+        } else {
+            self.printed_departure(&entry)
+        };
         self.rules_mut().stack.push(entry);
+        // CR 608.2g: the new spell is topmost, above the resolving owner.
+        if let Some(resolution) = &resolution {
+            let rules = self.rules_mut();
+            rules
+                .stack
+                .iter_mut()
+                .chain(rules.detached.values_mut())
+                .find(|entry| entry.id == resolution.owner)
+                .ok_or("missing resolving cast owner")?
+                .cast_children
+                .push(id);
+        }
         let cast = Casting {
             sacrifices: vec![],
             origin: AnnouncementOrigin::Spell,
@@ -709,6 +856,7 @@ impl RulesTxn {
             mana_activations: vec![],
             undo_mana: false,
             revealed_hand_consumed,
+            resume: resolution.map(|r| r.resume),
         };
         self.rules_mut().frame = self.spell_announcement_frame(cast)?;
         self.rules_mut().passes.clear();
@@ -736,7 +884,17 @@ impl RulesTxn {
             return Ok(Frame::HybridCost { cast });
         }
         if definition.x_mana_cost && stack.x.is_none() {
-            return Ok(Frame::AnnounceX { cast });
+            if !stack.without_mana_cost {
+                return Ok(Frame::AnnounceX { cast });
+            }
+            // CR 107.3b: paying neither the mana cost nor an alternative
+            // cost that includes X, the only legal choice for X is 0.
+            self.rules_mut()
+                .stack
+                .last_mut()
+                .ok_or("missing announced spell")?
+                .x = Some(Quantity::zero());
+            return self.spell_announcement_frame(cast);
         }
         let program = self.program_for(stack)?;
         Ok(match program.targets.first().map(|target| target.domain) {
@@ -786,13 +944,21 @@ impl RulesTxn {
         face: CardFace,
         land: bool,
     ) -> bool {
-        if object.zone != Self::play_origin(permission.zone, player)
-            || self
-                .state
-                .rules
-                .cards
-                .get(&object.id.card)
-                .is_none_or(|card| card.owner != player)
+        let Some(owner) = self.state.rules.cards.get(&object.id.card).map(|c| c.owner) else {
+            return false;
+        };
+        let origin = match permission.origin {
+            PlayOrigin::Zone(zone) => {
+                object.zone == Self::play_origin(zone, player) && owner == player
+            }
+            // CR 608.2g: the resolving instruction named these exact cards,
+            // wherever it found them, in any player's zone.
+            PlayOrigin::Instruction => matches!(
+                object.zone,
+                Zone::Hand { .. } | Zone::Graveyard { .. } | Zone::Library { .. } | Zone::Exile
+            ),
+        };
+        if !origin
             || self.state.rules.tokens.contains_key(&object.id.card)
             || (land && permission.action != PlayAction::Play)
             || (permission.id == PlayPermissionId::Adventure && face != CardFace::Front)
@@ -802,20 +968,21 @@ impl RulesTxn {
         {
             return false;
         }
-        match permission.scope {
-            PlayScope::Exact(objects) => objects
+        let exact = |objects: &[ObjectId]| {
+            objects
                 .iter()
-                .any(|id| id.card == object.id.card && id.incarnation == object.id.incarnation),
-            PlayScope::Filter(filter) => {
-                self.face_definition(object.id.card, face).is_ok_and(|def| {
-                    crate::query::matches_pred(
-                        &self.proposed_face_facts(object, def),
-                        player,
-                        filter,
-                    )
+                .any(|id| id.card == object.id.card && id.incarnation == object.id.incarnation)
+        };
+        let admits = |filter| {
+            self.face_definition(object.id.card, face).is_ok_and(|def| {
+                crate::query::matches_pred(&self.proposed_face_facts(object, def), player, filter)
                     .is_yes()
-                })
-            }
+            })
+        };
+        match permission.scope {
+            PlayScope::Exact(objects) => exact(objects),
+            PlayScope::Filter(filter) => admits(filter),
+            PlayScope::ExactSpell(objects, filter) => exact(objects) && admits(filter),
         }
     }
 
@@ -832,7 +999,7 @@ impl RulesTxn {
         };
         Some(PlayPermission {
             id: PlayPermissionId::Resolved(effect.id),
-            zone: *zone,
+            origin: PlayOrigin::Zone(*zone),
             action: *action,
             scope: filter
                 .as_ref()
@@ -861,7 +1028,7 @@ impl RulesTxn {
         };
         Some(PlayPermission {
             id: PlayPermissionId::Static(*source),
-            zone: *zone,
+            origin: PlayOrigin::Zone(*zone),
             action: *action,
             scope,
             use_limit: *use_limit,
@@ -871,7 +1038,7 @@ impl RulesTxn {
     fn adventure_permission(object: &Object) -> PlayPermission<'_> {
         PlayPermission {
             id: PlayPermissionId::Adventure,
-            zone: PlayZone::Exile,
+            origin: PlayOrigin::Zone(PlayZone::Exile),
             action: PlayAction::Play,
             scope: PlayScope::Exact(std::slice::from_ref(&object.id)),
             use_limit: None,
@@ -1081,6 +1248,28 @@ impl RulesTxn {
                 .ok()
                 .filter(|def| def.layout == FaceLayout::Adventurer)
                 .map(|_| Self::adventure_permission(&prior)),
+            // CR 608.2g: an earlier stack entry cast this while resolving.
+            // While that entry remains it records the cast its offer named
+            // exactly; once it has resolved, only the finished cast remains.
+            PlayPermissionId::Resolution(owner) => {
+                let rules = &self.state.rules;
+                let recorded = match rules
+                    .stack
+                    .iter()
+                    .chain(rules.detached.values())
+                    .find(|o| o.id == owner)
+                {
+                    Some(o) => o.cast_children.contains(&entry.id),
+                    None => owner.0 < entry.id.0 && self.stack_entry_complete(entry),
+                };
+                recorded.then(|| PlayPermission {
+                    id,
+                    origin: PlayOrigin::Instruction,
+                    action: PlayAction::Cast,
+                    scope: PlayScope::Exact(std::slice::from_ref(&prior.id)),
+                    use_limit: None,
+                })
+            }
         };
         permission.is_some_and(|permission| {
             self.play_permission_matches(&permission, entry.controller, &prior, source.face, false)
@@ -1146,7 +1335,7 @@ impl RulesTxn {
     ) -> Result<(), String> {
         let choice = source.map_or(GrantChoice::Unlimited, GrantChoice::Limited);
         let proposal = self.priority_spell_with_grant(player, card, face, false, choice)?;
-        self.begin_spell_announcement(proposal)
+        self.begin_spell_announcement(proposal, None)
     }
 
     /// Quote exactly the graveyard authority named by a priority action.
@@ -1168,7 +1357,7 @@ impl RulesTxn {
             ..proposal.original_object
         };
         self.validate_ordinary_cast_quote(self.copiable_definition(spell)?, player)?;
-        self.casting_cost(spell, player, proposal.cast_from, None, true)
+        self.casting_cost(spell, player, proposal.cast_from, None, false, true)
     }
 
     /// CR 715.3b: the spell is on the stack as an Adventure.
@@ -1179,19 +1368,35 @@ impl RulesTxn {
             && entry.source_id()?.face == CardFace::Back
             && self.definition(entry.source_id()?.card)?.layout == FaceLayout::Adventurer)
     }
+    /// CR 614.1a: the departure fixed as the spell was cast.
     pub(super) fn stack_departure(&self, entry: &StackInstance, destination: Zone) -> Zone {
-        // CR 702.34a, 702.133a: flashback and jump-start exile the card when
-        // it would leave the stack. Retrace has no departure replacement.
+        match entry.departure {
+            StackDeparture::Unchanged => destination,
+            StackDeparture::ExileInsteadOfGraveyard
+                if !matches!(destination, Zone::Graveyard { .. }) =>
+            {
+                destination
+            }
+            StackDeparture::ExileInsteadOfGraveyard | StackDeparture::ExileOnLeaveStack => {
+                Zone::Exile
+            }
+        }
+    }
+    /// CR 702.34a, 702.133a: a card cast from its owner's graveyard through
+    /// flashback or jump-start is exiled when it would leave the stack.
+    /// Retrace has no departure replacement.
+    pub(super) fn printed_departure(&self, entry: &StackInstance) -> StackDeparture {
         if entry.kind.is_spell()
+            && !self.is_spell_copy(entry)
             && entry.uses_printed_graveyard_route()
             && self.stack_definition(entry).is_ok_and(|d| {
                 d.flashback.is_some()
                     || d.graveyard_payment == Some(mtg_contracts::GraveyardPayment::DiscardCard)
             })
         {
-            Zone::Exile
+            StackDeparture::ExileOnLeaveStack
         } else {
-            destination
+            StackDeparture::Unchanged
         }
     }
     /// CR 800.4a, 702.61a: casting prohibitions apply to every permission.
@@ -1351,6 +1556,23 @@ impl RulesTxn {
             }
         }
         self.rules_mut().pending = None;
+        // CR 608.2g, 733.1: an illegal cast during resolution rewinds; the
+        // resolution continues as if it had not been cast.
+        if let Some(resume) = cast.resume {
+            let rules = self.rules_mut();
+            let owner = rules
+                .stack
+                .iter_mut()
+                .chain(rules.detached.values_mut())
+                .find(|entry| entry.cast_children.last() == Some(&cast.stack_id))
+                .ok_or("missing resolving cast owner")?;
+            owner.cast_children.pop();
+            self.record_event(Event::CastReversed {
+                stack_id: cast.stack_id,
+                reason: reason.into(),
+            })?;
+            return self.resume_resolution_cast(resume, None);
+        }
         self.rules_mut().priority = stack.controller;
         // CR 117.4: keeping a legal mana activation interrupts the old pass
         // round. Undoing all activations restores the pre-attempt live passes.

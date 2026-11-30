@@ -64,7 +64,11 @@ pub(super) fn movement_result(
     fn family(verb: &Verb) -> Option<(kir::ResultZone, bool, Option<u32>)> {
         let (zone, what) = match verb {
             // CR 401.2: one card from the top of one library.
-            Verb::ExileLibraryTop { player, amount } => {
+            Verb::ExileLibraryTop {
+                player,
+                amount,
+                until: None,
+            } => {
                 let single = matches!(player, PlayerExpr::Is { .. })
                     && amount.as_fixed() == Some(&Quantity::from(1));
                 return Some((kir::ResultZone::Exile, single, None));
@@ -123,7 +127,14 @@ pub(super) fn movement_result(
         return Err(operand("result", "multiple_projections"));
     }
     cx.result_from = Some(index);
-    Ok(Some((SetExpr::LiveResult { step: 0, zone }, slot)))
+    Ok(Some((
+        SetExpr::LiveResult {
+            step: 0,
+            zone,
+            filter: kir::Pred::default(),
+        },
+        slot,
+    )))
 }
 
 /// The action whose result a printed "this way" names.

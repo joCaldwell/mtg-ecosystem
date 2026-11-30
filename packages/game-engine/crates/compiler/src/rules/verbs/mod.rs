@@ -17,6 +17,7 @@ mod destroy;
 mod discard;
 mod draw;
 mod exile;
+pub(crate) use exile::exile_until_cast;
 mod for_each;
 mod gain_abilities;
 mod keyword_actions;
@@ -25,8 +26,10 @@ mod life;
 pub(crate) mod look;
 mod mill;
 mod move_zone;
+mod play_card;
 mod play_permission;
 pub(crate) mod prevention;
+pub(crate) use play_card::spell_graveyard_exile;
 pub(crate) use prevention::damage_kind;
 mod pump;
 mod regenerate;
@@ -1231,6 +1234,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::MoveZone(action) => move_zone::lower(cx, action),
         E::SetPt(action) => continuous::set_pt(cx, action, false),
         E::ExileUntil(e) => exile::lower_until(cx, e),
+        E::Discover(e) => exile::discover(cx, e),
         E::Variant53(e) => {
             reads_only(s, &["who"])?;
             if e.effect != ast::EffectVariant53Effect::BecomeMonarch
@@ -1243,8 +1247,9 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 holder: PlayerExpr::you(cx.context),
             }))
         }
-        E::CreateReplacement(_) => Err(step(name, "replacement")),
+        E::CreateReplacement(e) => play_card::lower_graveyard_exile(cx, e),
         E::GrantPlayPermission(e) => play_permission::lower(cx, e),
+        E::PlayCard(e) => play_card::lower(cx, e),
         E::AdditionalLandPlays(e) => {
             reads_only(s, &["allowance", "duration"])?;
             continuous::land_plays(cx, &e.allowance, &e.duration)
@@ -1362,7 +1367,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::Choice(_)
         | E::VillainousChoice(_)
         | E::PayCost(_)
-        | E::PlayCard(_)
         | E::GrantLookPermission(_)
         | E::TimeTravel(_)
         | E::AssembleContraption(_)
@@ -1384,7 +1388,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::CreateRole(_)
         | E::Recruit(_)
         | E::Blight(_)
-        | E::Discover(_)
         | E::Amass(_)
         | E::Variant76(_)
         | E::Explore(_)

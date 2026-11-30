@@ -10,7 +10,8 @@ systems land, and move landed contracts into their owning manuals.
 
 **Goal (Josh, 2026-11-30).** Build a general, reusable parser, compiler and
 engine foundation, so that getting **any** Commander deck working takes at most a
-couple of hours of card-specific work. This replaces every earlier card-count and
+couple of hours of card-specific work. That is direction, never a target: no work
+is estimated or graded in hours. This replaces every earlier card-count and
 deck-count goal. The Pool B 150-of-157 training gate is off; Josh will set
 training timing later. Groundwork PRs with few or no immediate card gains are
 expected.
@@ -110,23 +111,37 @@ per keyword, not a new system.
   ladder ([tiers](game-engine-architecture.md#derived-capability-tiers)), because
   search and hosting need it later. Foundation work is gated only on `Executes`;
   higher tiers are earned when training or hosting resumes.
+- **System plan first (Josh, 2026-11-30).** Before a system's first PR, its lane
+  writes a plan that the lead and a fresh one-shot design reviewer both approve.
+  What the plan must contain is pending Josh's approval.
+- **Pre-flight per PR.** Before coding, a short note covers the slice, the
+  limitation removed, the consumer, the witnesses and any
+  departure. Only departures need approval: an unplanned KIR variant, an extra
+  split or a wire change.
+  At most one unconsumed groundwork PR sits ahead of a real consumer.
 - **Reviews and gates.** One review pass and one gate per PR
-  ([development](game-engine-development.md#inner-loop-and-one-gate)).
+  ([development](game-engine-development.md#inner-loop-and-one-gate)). The lead
+  assigns reviewers and rotates them at system boundaries. The reviewer reruns the guardrails on the final head and, for a claimed
+  concept, checks five random archive cards from it: each lowers or rejects with a
+  located reason.
 
 ## Measurement
 
-The capability lead (or probe owner) defines the blocker/concept taxonomy and
-runs the maintained [all-blocker probe](game-engine-development.md#measurement-and-deck-work)
-on merged main. Lanes report their own
-before/after numbers (blocker instances removed per concept, concepts left), but
-never change the classification in the same PR as their work.
+There is no per-PR metric (Josh, 2026-11-30). The
+[all-blocker probe](game-engine-development.md#measurement-and-deck-work) is a
+diagnostic for finding example cards and seeing where blockers cluster. No PR,
+review, ranking or report is judged by probe deltas or card counts, and no work
+is framed by them. Lanes never change the probe's classification.
 
-- **Progress** is blocker instances and concepts removed, plus **cold-deck
-  tests**: decks nobody targeted, including at least one from outside Pool B,
-  with a few seeded games each once the systems they need have landed.
-  Compiling is not playing.
-- **Card and deck counts** are reported for information only. Whole-archive
-  coverage (`engine:decks coverage --all`) is an optional diagnostic
+- **Milestone check after each system.** A fresh evaluator with no lane history
+  draws two decks from a private held-out pool, seeded by the merge SHA. It
+  compiles them, plays a few seeded games and spot-checks compiled cards against
+  Oracle text. It sorts every blocked card as an unbuilt system, a hole in a
+  finished system, or card-specific (only if it can be sketched from existing
+  parts). The check has no pass/fail. The report goes to Josh unedited, and the
+  lead decides whether a hole reopens a system. A system is not finished without
+  this report.
+- Whole-archive coverage (`engine:decks coverage --all`) is an optional diagnostic
   ([deck harness](game-engine-development.md#measurement-and-deck-work)).
 
 ## Archive cuts and certification

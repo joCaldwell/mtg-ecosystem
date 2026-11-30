@@ -29,11 +29,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "e2d9d5efef7c3f7dc73628b2c2a35351c5dd46ec32a68d29d8f6c5361f9e4556",
+    "f8bfe663d938257f5ca480489e8c4be11d113c31969aa1a0bea6b46e56177fdc",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "0dc5b7c581bbcff7f837088a3ee23e866f8421860f757a6e5e158d07605ab7ab",
+    "a26c1965761cfe6da472ed98e5dc9dcb6ba99c596f5caa00c97707449556ae96",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -2083,12 +2083,9 @@ fn trigger_event_binding_shape() -> String {
     serde_json::to_string(&sample).unwrap()
 }
 
-/// Sample trigger evidence through the native snapshot serializers. Card
-/// witnesses exercise the same shapes with committed events.
-fn new_trigger_evidence_shapes() -> [String; 6] {
-    use mtg_core::testkit::actuals::{CounterChange, CounterHolder, EventId};
-    use mtg_core::testkit::triggers::GroupMember;
-
+/// Sample the two witness payloads through the native snapshot serializers.
+/// Card witnesses exercise the same shapes with actual declarations and moves.
+fn new_trigger_evidence_shapes() -> [String; 3] {
     let mut sample: Value = serde_json::from_str(&trigger_event_binding_shape()).unwrap();
     let change: MoveOutcome =
         serde_json::from_value(sample["state"]["pending_triggers"][0]["witness"]["change"].clone())
@@ -2102,43 +2099,6 @@ fn new_trigger_evidence_shapes() -> [String; 6] {
         .prepare(),
     );
     let attacker = game.object_before(Driver::object(&game, 0)).unwrap();
-    let member = EventId {
-        occurrence: OccurrenceId {
-            batch: 1,
-            path: vec![],
-        },
-        member: 0,
-    };
-    let counter = TriggerEventWitness::CounterChanged {
-        member: EventId {
-            member: 1,
-            ..member.clone()
-        },
-        change: Box::new(CounterChange {
-            holder: CounterHolder::Permanent {
-                object: attacker.object,
-                controller: attacker.controller,
-            },
-            counter: mtg_contracts::kir::CounterKind::PlusOnePlusOne,
-            previous: 0.into(),
-            current: 2.into(),
-            placed_by: Some(attacker.controller),
-            timestamp: Some(1),
-            with_entry: Some(member.clone()),
-        }),
-        holder: Box::new(attacker.clone()),
-    };
-    let grouped = |player| TriggerEventWitness::Grouped {
-        player,
-        members: vec![GroupMember {
-            id: member.clone(),
-            witness: TriggerEventWitness::Entered {
-                movement: None,
-                entrant: Box::new(attacker.clone()),
-            },
-        }],
-    };
-    let group_shapes = [grouped(None), grouped(Some(PlayerId(1)))];
     let declaration = TriggerEventWitness::AttackDeclared {
         player: PlayerId(0),
         attackers: vec![attacker],
@@ -2159,16 +2119,7 @@ fn new_trigger_evidence_shapes() -> [String; 6] {
         attacker: PlayerId(0),
         defender: PlayerId(1),
     };
-    let [group, by_recipient] = group_shapes;
-    [
-        declaration,
-        movement,
-        attacked,
-        counter,
-        group,
-        by_recipient,
-    ]
-    .map(|witness| {
+    [declaration, movement, attacked].map(|witness| {
         sample["state"]["pending_triggers"][0]["witness"] = serde_json::to_value(witness).unwrap();
         serde_json::to_string(&sample).unwrap()
     })

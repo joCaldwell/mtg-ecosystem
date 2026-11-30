@@ -1074,12 +1074,7 @@ pub(crate) fn lower_player_count(
     else {
         return Err(operand("player_count", "random"));
     };
-    let fields = serde_json::to_value(filter.as_ref())
-        .map_err(|e| unsupported("player_count", e.to_string()))?;
-    let fields: Vec<_> = fields
-        .as_object()
-        .map(|map| map.keys().cloned().collect())
-        .unwrap_or_default();
+    let fields = player_filter_fields(filter);
     let (measure, comparison) = match (&filter.controls, &filter.hand_size) {
         (Some(controls), None) if fields == ["controls"] => {
             let measure = kir::PlayerMeasure::Controls {
@@ -2899,6 +2894,55 @@ pub(crate) fn until_end_of_turn(duration: &ast::Duration) -> Result<(), Failure>
         ast::Duration::EndOfTurn(_) => Ok(()),
         other => Err(operand("duration", variant(other))),
     }
+}
+
+/// The archive spellings of a player filter's present fields, in spelling
+/// order. The destructure is exhaustive, so a new filter field must be named
+/// here before any count can read it.
+fn player_filter_fields(filter: &ast::PlayerFilter) -> Vec<&'static str> {
+    let ast::PlayerFilter {
+        all_of,
+        attack_history,
+        attacking_player,
+        cast_history,
+        chose_option,
+        controls,
+        counter_constraints,
+        damage_history,
+        event_results,
+        friend_or_foe,
+        hand_size,
+        life_change,
+        life_total,
+        other,
+        other_than,
+        preceding_action,
+        searched,
+        voted_for,
+    } = filter;
+    [
+        ("allOf", all_of.is_some()),
+        ("attackHistory", attack_history.is_some()),
+        ("attackingPlayer", attacking_player.is_some()),
+        ("castHistory", cast_history.is_some()),
+        ("choseOption", chose_option.is_some()),
+        ("controls", controls.is_some()),
+        ("counterConstraints", counter_constraints.is_some()),
+        ("damageHistory", damage_history.is_some()),
+        ("eventResults", event_results.is_some()),
+        ("friendOrFoe", friend_or_foe.is_some()),
+        ("handSize", hand_size.is_some()),
+        ("lifeChange", life_change.is_some()),
+        ("lifeTotal", life_total.is_some()),
+        ("other", other.is_some()),
+        ("otherThan", other_than.is_some()),
+        ("precedingAction", preceding_action.is_some()),
+        ("searched", searched.is_some()),
+        ("votedFor", voted_for.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(name, present)| present.then_some(name))
+    .collect()
 }
 
 /// Decode a printed object operand (test fixtures spell operands as JSON).

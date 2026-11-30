@@ -282,6 +282,13 @@ impl RulesTxn {
         amount: &Quantity,
         block: u32,
     ) -> Result<(), String> {
+        let (node, _) = self.node_at(task)?;
+        let Some(kir::Verb::ExileLibraryTop { until, .. }) = node.verb() else {
+            return Err("missing library exile".into());
+        };
+        if let Some(until) = until.clone() {
+            return self.perform_library_exile_until(task, players, amount, &until, block);
+        }
         let mut occurrences = Vec::new();
         let mut owners = BTreeMap::new();
         for player in players {
@@ -324,6 +331,88 @@ impl RulesTxn {
                 self.public_move_characteristics(movement, Some(&batch))?,
             );
             movements.push(movement.clone());
+        }
+        self.complete_evaluated(
+            task,
+            Some(result),
+            [InstructionOutcome::SetMoved {
+                movements,
+                destroyed_creatures: 0,
+            }],
+        )
+    }
+
+    /// CR 701.57a, 702.85a: each top card is exiled before the next one is
+    /// reached, and is tested as it is in exile. The process ends after
+    /// `amount` exiled cards match, or when a library has no card left.
+    fn perform_library_exile_until(
+        &mut self,
+        task: &Task,
+        players: Vec<PlayerId>,
+        amount: &Quantity,
+        until: &Pred,
+        block: u32,
+    ) -> Result<(), String> {
+        let mut result = StepResult {
+            amount: Some(Quantity::zero()),
+            ..StepResult::default()
+        };
+        let mut movements = Vec::new();
+        if let Resolved::Present(until) = self.measured_filter(task, until)? {
+            let you = self.entry(self.kernel_root()?.stack_id)?.controller;
+            for player in players {
+                let mut found = Quantity::zero();
+                // Each card is exiled at most once: a replacement that keeps
+                // a card in the library cannot repeat the process forever.
+                let mut cards = self.state.rules.libraries.get(&player).map_or(0, Vec::len);
+                while found < *amount && cards > 0 {
+                    cards -= 1;
+                    let [object] = self.library_prefix(player, &Quantity::from(1))?[..] else {
+                        break;
+                    };
+                    let cause = self.instruction_cause(self.kernel_root()?, block)?;
+                    let batch = self.commit_batch(
+                        cause,
+                        EventGroup::Simultaneous {
+                            occurrences: vec![ProposedEvent::Move {
+                                object,
+                                destination: Zone::Exile,
+                            }],
+                        },
+                    )?;
+                    let mut moved = false;
+                    for receipt in &batch.occurrences {
+                        let Some(movement) = &receipt.actual.movement else {
+                            return Err("unexpected library exile receipt".into());
+                        };
+                        moved = true;
+                        result.events.push(receipt.id.clone());
+                        result.record_move(
+                            player,
+                            movement,
+                            self.public_move_characteristics(movement, Some(&batch))?,
+                        );
+                        movements.push(movement.clone());
+                        if movement.destination == Zone::Exile
+                            && self.current(movement.successor).is_ok_and(|exiled| {
+                                exiled.zone == Zone::Exile
+                                    && crate::query::matches_pred(
+                                        &self.object_facts(exiled),
+                                        you,
+                                        &until,
+                                    )
+                                    .is_yes()
+                            })
+                        {
+                            found.add(&1.into());
+                        }
+                    }
+                    // A card that stayed in place ends the process.
+                    if !moved {
+                        break;
+                    }
+                }
+            }
         }
         self.complete_evaluated(
             task,

@@ -300,6 +300,26 @@ pub(crate) fn is_zero_count(count: &u32) -> bool {
 pub(crate) fn is_zero_u64(count: &u64) -> bool {
     *count == 0
 }
+/// CR 614.1a, 702.34a, 702.133a: where a spell goes instead when it would
+/// leave the stack, fixed as it is cast.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StackDeparture {
+    #[default]
+    Unchanged,
+    /// An effect that cast it said "if that spell would be put into a
+    /// graveyard, exile it instead"; other destinations are unchanged.
+    ExileInsteadOfGraveyard,
+    /// Flashback and jump-start: exiled wherever it would leave the stack to.
+    ExileOnLeaveStack,
+}
+
+impl StackDeparture {
+    pub(crate) fn is_unchanged(&self) -> bool {
+        *self == Self::Unchanged
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StackInstance {
@@ -357,6 +377,16 @@ pub struct StackInstance {
     pub paid: Option<ManaCost>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mana_uncounterable: bool,
+    /// CR 608.2g, 118.9, 107.3b: cast during a resolution without paying
+    /// its mana cost; X is 0 and no other alternative cost applies.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub without_mana_cost: bool,
+    /// CR 608.2g: the spells cast during this invocation's resolution,
+    /// stacked above it in order while it continues to resolve.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cast_children: Vec<StackId>,
+    #[serde(default, skip_serializing_if = "StackDeparture::is_unchanged")]
+    pub departure: StackDeparture,
     pub total_cost: ManaCost,
     pub cast_from: Zone,
     #[serde(default, skip_serializing_if = "Option::is_none")]

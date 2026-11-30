@@ -98,7 +98,11 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
     if let Some((owner, count)) = library_prefix(what)? {
         let player = library_owner(cx, owner)?;
         let amount = pilot_amount(cx, count)?;
-        return Ok(cx.act(Verb::ExileLibraryTop { player, amount }));
+        return Ok(cx.act(Verb::ExileLibraryTop {
+            player,
+            amount,
+            until: None,
+        }));
     }
     if let ast::ObjectRef::ZoneCards(zone) = what {
         let ast::ObjectRefZoneCards { zone, owner } = &**zone;
@@ -255,4 +259,87 @@ fn library_owner(
             other.map_or_else(|| "none".into(), variant),
         )),
     }
+}
+
+/// CR 701.57a, 702.85a: exile cards from the top of `player`'s library one
+/// at a time until a `found` card is exiled; its controller may cast that
+/// card without paying its mana cost (CR 608.2g, 118.9). Discover then puts
+/// an uncast found card into its owner's hand; every card still exiled goes
+/// beneath its owner's library in a random order (CR 401.4). Each later
+/// step reads the exiled cards still in exile, so a cast card is gone.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+pub(crate) fn exile_until_cast(
+    player: PlayerExpr,
+    found: kir::Pred,
+    uncast_to_hand: bool,
+) -> kir::Node {
+    let exiled = |filter| SetExpr::LiveResult {
+        step: 0,
+        zone: kir::ResultZone::Exile,
+        filter,
+    };
+    let mut nodes = vec![
+        kir::Node::Do(Verb::ExileLibraryTop {
+            player,
+            amount: kir::Amount::fixed(1),
+            until: Some(found.clone()),
+        }),
+        kir::Node::Do(Verb::Play {
+            what: exiled(found.clone()),
+            action: kir::PlayAction::Cast,
+            without_mana_cost: true,
+            any_number: false,
+            graveyard_exile: false,
+        }),
+    ];
+    if uncast_to_hand {
+        nodes.push(kir::Node::Do(Verb::Move {
+            what: exiled(found),
+            to: Destination::OwnerHand,
+        }));
+    }
+    nodes.push(kir::Node::Do(Verb::Move {
+        what: exiled(kir::Pred::default()),
+        to: Destination::OwnerLibraryBottomRandom,
+    }));
+    kir::Node::Seq(nodes)
+}
+
+/// "Discover N" (CR 701.57a): the found card is a nonland card with mana
+/// value N or less, N read as the step resolves (CR 608.2h).
+pub(super) fn discover(
+    cx: &mut StepCx<'_>,
+    discover: &ast::EffectDiscover,
+) -> Result<Instruction, Failure> {
+    let ast::EffectDiscover {
+        optional: None,
+        decided_by: None,
+        starting_with: None,
+        for_each: None,
+        for_each_beyond: None,
+        for_each_vote: None,
+        duration: None,
+        who,
+        amount,
+    } = discover
+    else {
+        return Err(step("discover", "qualified"));
+    };
+    if !matches!(&**who, ast::PlayerRef::You(_)) {
+        return Err(step("discover", "player"));
+    }
+    let value = pilot_amount(cx, amount)?;
+    let found = kir::Pred(vec![
+        kir::Atom::NotType {
+            kind: CardKind::Land,
+        },
+        kir::Atom::ManaValue {
+            cmp: kir::Cmp::AtMost,
+            value,
+        },
+    ]);
+    Ok(Instruction::Kernel {
+        node: exile_until_cast(PlayerExpr::you(cx.context), found, true),
+        source_block: cx.source_block,
+    })
 }

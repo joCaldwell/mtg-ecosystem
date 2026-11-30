@@ -159,6 +159,15 @@ macro_rules! procedure_link {
     };
 }
 
+macro_rules! cast_link {
+    (mut $cast:ident) => {
+        $cast.resume.as_mut()
+    };
+    ($cast:ident) => {
+        $cast.resume.as_ref()
+    };
+}
+
 macro_rules! frame_parent {
     ($name:ident $(, $mutable:tt)?) => {
     fn $name(&$($mutable)? self) -> Option<&$($mutable)? FrameLink> {
@@ -195,6 +204,20 @@ macro_rules! frame_parent {
                 None => None,
             },
             Self::ResolutionChoice { frame, .. } => procedure_link!($($mutable)? frame),
+            // CR 608.2g: a cast during resolution returns to its suspended owner.
+            Self::ChooseModes { cast }
+            | Self::AdditionalCosts { cast }
+            | Self::AnnounceX { cast }
+            | Self::HybridCost { cast }
+            | Self::SacrificeCost { cast }
+            | Self::ChosenObjectCost { cast, .. }
+            | Self::EntityTargets { cast }
+            | Self::StackTargets { cast }
+            | Self::PlayerTargets { cast }
+            | Self::SpendMana { cast }
+            | Self::Targets { cast }
+            | Self::Mana { cast }
+            | Self::Payment { cast } => cast_link!($($mutable)? cast),
             Self::CommanderReturn { continuation: CommanderContinuation::BoardReturn { .. }
                 | CommanderContinuation::SpellMove { .. }
                 | CommanderContinuation::Draw { .. }, .. }
@@ -202,19 +225,9 @@ macro_rules! frame_parent {
 
 
 
-            | Self::ChooseModes { .. }
-            | Self::AdditionalCosts { .. }
-            | Self::AnnounceX { .. }
-            | Self::HybridCost { .. }
-            | Self::SacrificeCost { .. }
-            | Self::ChosenObjectCost { .. }
             | Self::TurnFaceUp { .. }
             | Self::AttackPayment { .. }
             | Self::Setup
-            | Self::EntityTargets { .. }
-            | Self::StackTargets { .. }
-            | Self::PlayerTargets { .. }
-            | Self::SpendMana { .. }
             | Self::Attackers
             | Self::Blockers { .. }
             | Self::Damage
@@ -226,9 +239,6 @@ macro_rules! frame_parent {
             | Self::Priority
             | Self::Transition
             | Self::EnterStep
-            | Self::Targets { .. }
-            | Self::Mana { .. }
-            | Self::Payment { .. }
             | Self::Resolve { .. }
             | Self::Fault { .. }
             | Self::Finished { .. } => None,

@@ -97,8 +97,8 @@ impl RulesTxn {
         task: &Task,
         what: &SetExpr,
     ) -> Result<Resolved<Vec<ObjectId>>, String> {
-        if let SetExpr::LiveResult { step, zone } = what {
-            return self.live_result(task, *step, *zone);
+        if let SetExpr::LiveResult { step, zone, filter } = what {
+            return self.live_result(task, *step, *zone, filter);
         }
         if matches!(what, SetExpr::Revealed { .. }) {
             return self.evaluated_objects(task, what);
