@@ -855,6 +855,9 @@ fn compose_face(
                         // The frozen colors include the CDA. Preserve the mana
                         // symbols and color identity independently (CR 903.4).
                         [one] if one.keyword == "devoid" => {
+                            if !wards.is_empty() {
+                                return Err(unsupported("keyword", "keyword:devoid:combined-line"));
+                            }
                             if !definition.characteristics.colors.is_empty() {
                                 return Err(unsupported("keyword", "keyword:devoid:source-colors"));
                             }
