@@ -6,6 +6,7 @@
 //! 701.25a-d, 800.4a, 903.9b:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 mod grouped_search;
+mod pronoun_antecedents;
 mod revealed_prefix;
 
 use mtg_contracts::kir::{LibraryPartitionDestination, Tiers, definition_tiers};
@@ -1121,11 +1122,12 @@ fn beacon_of_destruction_shuffles_the_resolving_spell() {
 }
 
 /// Oblation: "The owner of target nonland permanent shuffles it into their
-/// library": "it" names the target through a pronoun the block account
-/// declines, so Oblation rejects whole.
+/// library, then draws two cards." "It" binds the target permanent, not its
+/// owner (CR 608.2c), but the draw's subject is the owner left unprinted, so
+/// Oblation still rejects whole at that recipient.
 #[test]
-fn oblation_rejects_its_indirect_target_pronoun() {
-    crate::account_rejects(OBLATION, "account:pronoun:not-direct");
+fn oblation_rejects_its_unprinted_draw_recipient() {
+    crate::account_rejects(OBLATION, "account:printed:recipient:/effects/0/steps/1");
 }
 
 /// CR 601.2c, 608.2b, 701.24c: the declared target is chosen at

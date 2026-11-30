@@ -358,8 +358,13 @@ permissions can pay other costs without protecting them. Linked creature-type pe
 capture the public choice when mana is produced, then test the purchased spell
 or creature ability source at payment, even in a zone such as the hand; mana
 carrying the uncounterable rider applies it when actually spent on the eligible
-spell (CR 106.6, 607.2d). Mana empties at step and phase boundaries (CR 106.4,
-500.4).
+spell (CR 106.6, 607.2d). A "when that mana is spent to cast" rider is a
+triggered ability the face carries: each unit spent on a matching spell
+triggers once as the spell becomes cast, under the caster's control, with its
+producer's last known information if that permanent has left (CR 106.6a,
+603.7a, 608.2h); "shares a creature type with your commander" reads the
+commanders' types as cast (CR 903.3). Mana empties at step and phase boundaries
+(CR 106.4, 500.4).
 
 ## Casting, costs, targets and stack
 

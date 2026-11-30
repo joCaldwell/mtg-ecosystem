@@ -471,7 +471,10 @@ scalar player relations the archive always resolves (`control` you/opponent,
 resolve to a target or step result, never an evaluated or derived entry. A step
 result names the nearest earlier producer of its role (a search's selection or
 objects, a look's objects) or, for `rest` only, the remainder of its own member
-of a simultaneous step after an earlier sibling took from the pool. A printed
+of a simultaneous step after an earlier sibling took from the pool. A singular
+pronoun never names a printed group ("all creatures") nor a plural one a single
+object ("a land"); after an instruction moves an object, a pronoun may name
+only objects selected after that move (CR 400.7, 608.2c). A printed
 target's block-relative slot must be the one announced for its selection.
 Evaluated-verb pronouns, `its controller` and follow-up steps acting on a target
 bind through the [antecedent rule](#verb-signatures). Counters on each of

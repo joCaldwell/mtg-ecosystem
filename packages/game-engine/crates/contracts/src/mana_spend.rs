@@ -2,7 +2,8 @@
 //! Purchase predicates cover spells, activated abilities and resolution
 //! payments (CR 601.2h, 602.2b, 608.2d). They share the KIR characteristic
 //! atoms and linked creature-type choice (CR 205, 607.2d). A spend effect
-//! can prohibit countering the paid spell (CR 101.2, 701.6).
+//! can prohibit countering the paid spell (CR 101.2, 701.6), or carry the
+//! delayed trigger its mana ability created (CR 106.6, 603.7a, 603.7e).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use crate::kir::{Atom, CreatureType, Pred};
@@ -31,7 +32,32 @@ pub enum ManaSpendPermit {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "effect", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaSpendEffect {
-    CannotBeCountered { spell: Pred },
+    CannotBeCountered {
+        spell: Pred,
+    },
+    /// CR 106.6, 603.7a: the one-unit mana ability created a delayed
+    /// triggered ability, "when that mana is spent …". `ability` indexes the
+    /// producing face's triggered abilities; that ability's
+    /// [`crate::kir::EventPattern::ManaSpent`] states the purchase. `origin` is the
+    /// producing object, bound as the mana is added: the trigger's source
+    /// (CR 603.7e).
+    Trigger {
+        ability: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<ManaOrigin>,
+    },
+}
+
+/// CR 603.7e: the object whose mana ability produced a unit.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct ManaOrigin {
+    pub card: u32,
+    pub incarnation: u32,
+    #[serde(default, skip_serializing_if = "CardFace::is_front")]
+    pub face: CardFace,
 }
 
 impl ManaUnitRule {
@@ -60,7 +86,13 @@ impl ManaUnitRule {
     }
 
     fn valid(&self, linked: bool) -> bool {
-        !self.permit.is_empty()
+        // A compiled rule names no producer; a pooled unit names its own.
+        let origin = match &self.on_spend {
+            Some(ManaSpendEffect::Trigger { origin, .. }) => origin.is_some() != linked,
+            _ => true,
+        };
+        origin
+            && !self.permit.is_empty()
             && self.permit.windows(2).all(|pair| pair[0] < pair[1])
             && self.predicates().all(|pred| valid_predicate(pred, linked))
     }
@@ -73,8 +105,9 @@ impl ManaUnitRule {
                 ManaSpendPermit::Activation { source, .. } => Some(source),
                 ManaSpendPermit::Resolution {} => None,
             })
-            .chain(self.on_spend.iter().map(|effect| match effect {
-                ManaSpendEffect::CannotBeCountered { spell } => spell,
+            .chain(self.on_spend.iter().filter_map(|effect| match effect {
+                ManaSpendEffect::CannotBeCountered { spell } => Some(spell),
+                ManaSpendEffect::Trigger { .. } => None,
             }))
     }
 
@@ -98,6 +131,25 @@ impl ManaUnitRule {
             bind_choice(spell, kind);
         }
         Self::new(self.permit, self.on_spend)
+    }
+
+    /// CR 603.7e: the unit's delayed trigger names the object that added it.
+    pub fn bind_origin(mut self, producer: ManaOrigin) -> Self {
+        if let Some(ManaSpendEffect::Trigger { origin, .. }) = &mut self.on_spend {
+            *origin = Some(producer);
+        }
+        self
+    }
+
+    /// CR 603.7a: the delayed trigger each spent unit of this rule carries.
+    pub fn spend_trigger(&self) -> Option<(u32, ManaOrigin)> {
+        match &self.on_spend {
+            Some(ManaSpendEffect::Trigger {
+                ability,
+                origin: Some(origin),
+            }) => Some((*ability, *origin)),
+            _ => None,
+        }
     }
 
     pub fn permits_spell(&self, spell: &Characteristics) -> bool {

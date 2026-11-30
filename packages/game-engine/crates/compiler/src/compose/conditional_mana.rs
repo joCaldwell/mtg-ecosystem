@@ -106,6 +106,7 @@ pub(super) fn lower(
             block,
             kind,
             &|_| false,
+            None,
         )
         .map_err(|_| reject())?
         .ok_or_else(reject)

@@ -62,6 +62,15 @@ pub enum TriggerOccurrenceId {
     Batch(OccurrenceId),
     Cast(CastOccurrenceId),
     Target(TargetOccurrenceId),
+    /// CR 603.7a: one unit of a cast's mana; each carries its own delayed
+    /// trigger, so the spent units are counted apart.
+    ManaSpent(ManaSpentOccurrenceId),
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManaSpentOccurrenceId {
+    pub cast: StackId,
+    pub unit: u32,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -258,7 +267,113 @@ testkit_fields! {
         /// for an observer whose pattern reads them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub(crate) target_facts: Vec<ObjectBefore>,
+        /// CR 903.3: the caster's commanders' creature types as the spell
+        /// became cast, recorded only for an observer whose pattern compares
+        /// the spell with them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub(crate) commander_types: Option<CommanderCreatureTypes>,
     }
+}
+
+/// CR 205.3m, 903.3: the creature types a player's commanders have. Only a
+/// creature has creature types (kindred is not an admitted card type); one
+/// that is every creature type has each of them (CR 702.73a).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommanderCreatureTypes {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub every: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<String>,
+}
+
+impl CommanderCreatureTypes {
+    pub(crate) fn add(&mut self, c: &Characteristics) {
+        if !c.has_type(CardKind::Creature) {
+            return;
+        }
+        self.every |= c.all_creature_types;
+        for subtype in c.subtypes.iter().filter(|s| kir::is_creature_subtype(s)) {
+            if let Err(at) = self.types.binary_search(subtype) {
+                self.types.insert(at, subtype.clone());
+            }
+        }
+    }
+    /// Whether the object has a creature type one of the commanders has.
+    pub(crate) fn shared_by(&self, c: &Characteristics) -> bool {
+        let mut own = CommanderCreatureTypes::default();
+        own.add(c);
+        (own.every && (self.every || !self.types.is_empty()))
+            || (self.every && !own.types.is_empty())
+            || own
+                .types
+                .iter()
+                .any(|t| self.types.binary_search(t).is_ok())
+    }
+    fn valid(&self) -> bool {
+        self.types.windows(2).all(|pair| pair[0] < pair[1])
+            && self.types.iter().all(|t| kir::is_creature_subtype(t))
+    }
+}
+
+/// CR 106.6, 903.3: whether a mana-spent trigger's spell predicate holds of
+/// the cast spell. The commander comparison reads the witness; every other
+/// atom reads the spell's frozen facts on the stack (CR 601.2i).
+fn spent_on(spell: &Pred, cast: &CastOccurrence, you: PlayerId) -> bool {
+    let facts = Frozen {
+        facts: &cast.spell,
+        token: false,
+        live: true,
+    };
+    let identity = |_: &Ref| None;
+    spell.0.iter().all(|atom| match atom {
+        Atom::SharesCreatureTypeWithCommander { .. } => cast
+            .commander_types
+            .as_ref()
+            .is_some_and(|types| types.shared_by(&cast.spell.characteristics)),
+        atom => holds(
+            &Pred(vec![atom.clone()]),
+            Some(&facts),
+            you,
+            cast.spell.object,
+            &identity,
+        ),
+    })
+}
+
+/// CR 603.7e: the producer a unit's delayed trigger names.
+pub(crate) fn mana_origin(object: ObjectId) -> mtg_contracts::ManaOrigin {
+    mtg_contracts::ManaOrigin {
+        card: object.card.0,
+        incarnation: object.incarnation,
+        face: object.face,
+    }
+}
+
+/// Whether some pool holds a unit whose delayed trigger names `object`.
+pub(crate) fn pools_mana_from(rules: &state::RulesTables, object: ObjectId) -> bool {
+    let origin = mana_origin(object);
+    rules.players.iter().any(|p| {
+        p.restricted_mana.iter().any(|unit| {
+            unit.restriction
+                .spend_trigger()
+                .is_some_and(|(_, o)| o == origin)
+        })
+    })
+}
+
+/// CR 106.4: emptied mana takes its delayed triggers with it.
+pub(crate) fn forget_spent_origins(rules: &mut state::RulesTables) {
+    let mut ledger = std::mem::take(&mut rules.mana_origin_facts);
+    ledger.retain(|fact| pools_mana_from(rules, fact.object));
+    rules.mana_origin_facts = ledger;
+}
+
+fn compares_commanders(spell: &Pred) -> bool {
+    spell
+        .0
+        .iter()
+        .any(|atom| matches!(atom, Atom::SharesCreatureTypeWithCommander { .. }))
 }
 /// The occurrence's player and object facts as the ability triggered.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1362,7 +1477,11 @@ impl RulesTxn {
             .iter()
             .filter_map(|t| self.current(*t).ok().filter(|o| o.present_on_battlefield()))
     }
-    pub(crate) fn collect_cast_triggers(&mut self, entry: &StackInstance) -> Result<(), String> {
+    pub(crate) fn collect_cast_triggers(
+        &mut self,
+        entry: &StackInstance,
+        spent: &[RestrictedMana],
+    ) -> Result<(), String> {
         let completed = self.top()?;
         if completed.id != entry.id || !completed.kind.is_spell() || completed.paid.is_none() {
             return Err("cast occurrence requires a completed paid spell".into());
@@ -1389,13 +1508,118 @@ impl RulesTxn {
                 nth: None,
                 targets: Self::targeted_permanents(entry).into_iter().collect(),
                 target_facts: vec![],
+                commander_types: None,
             }),
         };
+        let TriggerEventWitness::SpellCast { cast } = &witness else {
+            return Err("cast occurrence witness invariant".into());
+        };
+        let cast = cast.clone();
         self.collect_trigger_witness(
             None,
             TriggerOccurrenceId::Cast(CastOccurrenceId { cast: entry.id }),
             witness,
-        )
+        )?;
+        let mut staged = self.fork();
+        staged.in_rule_step = self.in_rule_step;
+        match staged.collect_mana_spent_triggers(*cast, spent) {
+            Ok(()) => {
+                self.commit_staged_state(staged);
+                Ok(())
+            }
+            Err(reason) => {
+                self.rules_mut().typed_fault = staged.state.rules.typed_fault.clone();
+                Err(reason)
+            }
+        }
+    }
+
+    /// CR 106.6, 603.7a, 603.7e: each spent unit whose mana ability created
+    /// a delayed trigger triggers it when its spell matches, controlled by
+    /// that ability's controller, the caster whose pool held the unit. Its
+    /// source is the producer, read now or as it last existed (CR 608.2h).
+    fn collect_mana_spent_triggers(
+        &mut self,
+        cast: CastOccurrence,
+        spent: &[RestrictedMana],
+    ) -> Result<(), String> {
+        let mut unit = 0u32;
+        for spent in spent {
+            let Some((ability, origin)) = spent.restriction.spend_trigger() else {
+                continue;
+            };
+            let source = ObjectId {
+                card: CardId(origin.card),
+                incarnation: origin.incarnation,
+                face: origin.face,
+            };
+            let definition = self
+                .face_definition(source.card, source.face)?
+                .triggered
+                .get(ability as usize)
+                .cloned()
+                .ok_or("missing mana-spent trigger")?;
+            let EventPattern::ManaSpent { spell } = definition.condition.pattern() else {
+                return Err("mana-spent trigger pattern invariant".into());
+            };
+            let mut cast = cast.clone();
+            if compares_commanders(spell) {
+                cast.commander_types = Some(self.commander_creature_types(cast.caster)?);
+            }
+            let matched = spent_on(spell, &cast, cast.caster);
+            let count = spent.amount.to_u32().ok_or("mana-spent unit count limit")?;
+            for _ in 0..count {
+                let occurrence = TriggerOccurrenceId::ManaSpent(ManaSpentOccurrenceId {
+                    cast: cast.stack_id,
+                    unit,
+                });
+                unit = unit.checked_add(1).ok_or("mana-spent unit count limit")?;
+                if !matched {
+                    continue;
+                }
+                let ledger = &self.state.rules.mana_origin_facts;
+                let facts = match ledger.binary_search_by_key(&source, |fact| fact.object) {
+                    Ok(at) => ledger[at].clone(),
+                    Err(_) => self.object_before(source)?,
+                };
+                let witness = TriggerEventWitness::SpellCast {
+                    cast: Box::new(cast.clone()),
+                };
+                let binding = self.followup_event_binding(&witness)?;
+                self.enqueue_trigger(
+                    EffectiveTriggerAbility::Intrinsic { index: ability },
+                    cast.caster,
+                    facts,
+                    None,
+                    None,
+                    (occurrence, witness, binding),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// CR 903.3: the creature types of each card designated as `player`'s
+    /// commander, wherever it is now.
+    fn commander_creature_types(&self, player: PlayerId) -> Result<CommanderCreatureTypes, String> {
+        let mut types = CommanderCreatureTypes::default();
+        for (card, history) in &self.state.rules.commanders.records {
+            if history.owner != player {
+                continue;
+            }
+            let object = self
+                .state
+                .rules
+                .objects
+                .get(card)
+                .ok_or("missing commander object")?;
+            let facts = self.object_facts(object);
+            let characteristics = facts
+                .derived()
+                .ok_or_else(|| "missing commander characteristics".to_string())?;
+            types.add(&characteristics);
+        }
+        Ok(types)
     }
     pub(super) fn collect_trigger_witness(
         &mut self,
@@ -1536,6 +1760,8 @@ impl RulesTxn {
                     continue;
                 };
                 let matches = match pattern {
+                    // CR 106.6, 603.7a: only spending the unit raises it.
+                    EventPattern::ManaSpent { .. } => false,
                     EventPattern::SagaChapter { number } => matches!(
                         &witness,
                         TriggerEventWitness::LorePlaced { change, .. }
@@ -3289,7 +3515,21 @@ impl RulesTxn {
                         .target_facts
                         .iter()
                         .all(|f| f.zone == Zone::Battlefield && announced.any(|t| *t == f.object))
-                    && matches!(pattern, EventPattern::Cast { caster, spell, targets_source, target, .. }
+                    && cast
+                        .commander_types
+                        .as_ref()
+                        .is_none_or(CommanderCreatureTypes::valid)
+                    && match pattern {
+                        // CR 106.6, 603.7e: the unit's own caster controls the
+                        // trigger; replay proves the unit was spent.
+                        EventPattern::ManaSpent { spell } => {
+                            controller == cast.caster
+                                && cast.commander_types.is_some() == compares_commanders(spell)
+                                && spent_on(spell, cast, controller)
+                        }
+                        _ => {
+                            cast.commander_types.is_none()
+                                && matches!(pattern, EventPattern::Cast { caster, spell, targets_source, target, .. }
                         if player_in(caster, Some(cast.caster), controller)
                             && (!*targets_source || cast.targets.contains(&source))
                             && (target.is_empty() || cast.target_facts.iter().any(|f| {
@@ -3300,6 +3540,8 @@ impl RulesTxn {
                             && holds(spell, Some(&Frozen { facts: &cast.spell, token: false,
                                 live: true }), controller,
                                 cast.spell.object, &identity(cast.spell.object)))
+                        }
+                    }
                     && death_controller.is_none()
             }
 
@@ -3416,6 +3658,9 @@ impl RulesTxn {
     ) -> bool {
         match (event, witness) {
             (TriggerOccurrenceId::Cast(id), TriggerEventWitness::SpellCast { cast }) => {
+                id.cast == cast.stack_id && id.cast.0 < self.state.rules.next_stack_id
+            }
+            (TriggerOccurrenceId::ManaSpent(id), TriggerEventWitness::SpellCast { cast }) => {
                 id.cast == cast.stack_id && id.cast.0 < self.state.rules.next_stack_id
             }
             (

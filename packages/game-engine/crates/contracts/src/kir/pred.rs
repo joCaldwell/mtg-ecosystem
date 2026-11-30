@@ -65,6 +65,12 @@ pub enum Atom {
     CommanderOf {
         player: PlayerExpr,
     },
+    /// CR 205.3m, 903.3: the object has a creature type that one of that
+    /// player's commanders also has, each read where it is now. An object
+    /// that is every creature type shares each one (CR 205.3d, 702.73a).
+    SharesCreatureTypeWithCommander {
+        player: PlayerExpr,
+    },
     #[serde(deserialize_with = "no_operands")]
     Tapped,
     #[serde(deserialize_with = "no_operands")]

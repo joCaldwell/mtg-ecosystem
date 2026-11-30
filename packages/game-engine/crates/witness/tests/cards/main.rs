@@ -20,6 +20,7 @@ mod face_down;
 mod grammar_batch_two;
 mod keywords;
 mod library;
+mod mana_spent;
 mod modal_double_faced;
 mod permanents_mana;
 mod planeswalker;

@@ -305,6 +305,27 @@ impl RulesTxn {
         self.validate_commander_state()?;
         self.validate_actions_state()?;
 
+        // CR 603.7e: retained producer facts are an earlier incarnation's,
+        // last seen on the battlefield.
+        let ledger = &s.rules.mana_origin_facts;
+        if !ledger
+            .windows(2)
+            .all(|pair| pair[0].object < pair[1].object)
+        {
+            return Err("snapshot mana origin facts invariant".into());
+        }
+        for fact in ledger {
+            let object = fact.object;
+            if fact.zone != Zone::Battlefield
+                || s.rules
+                    .objects
+                    .get(&object.card)
+                    .is_some_and(|o| o.id == object)
+            {
+                return Err("snapshot mana origin facts invariant".into());
+            }
+            self.validate_fact_identity(fact)?;
+        }
         for p in &s.rules.players {
             if (p.status == PlayerStatus::Left) != p.last_known.is_some()
                 || p.last_known.as_ref().is_some_and(|last| {

@@ -57,7 +57,7 @@ pub(super) fn closed_rider(ability: &ast::Ability) -> Option<&'static str> {
     };
     let riders = step.riders.as_deref()?;
     matches!(
-        crate::rules::lower_spend_rule(step.restriction.as_deref(), Some(riders)),
+        crate::rules::lower_spend_rule(step.restriction.as_deref(), Some(riders), Some(0)),
         Ok(Some(_))
     )
     .then_some(RIDERS)
