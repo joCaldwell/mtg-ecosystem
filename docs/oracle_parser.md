@@ -114,7 +114,7 @@ Its schema-5 manifest declares `executable: false` and pins the corpus, paper
 evidence, parser source, rules, scope, printed contract, name catalog and
 capture counts. Its `baseline` pins the header and file hashes of the cached
 R6 grammar-batch-2 cut. Each R7 cut's compile-input fixture owns its input pins; the
-[newest](../packages/game-engine/tests/fixtures/compile-inputs-grammar-batch-r7-2.json)
+[newest](../packages/game-engine/tests/fixtures/compile-inputs-grammar-batch-r7-4.json)
 is the current one.
 
 Each row retains the complete Scryfall object, source index, Oracle identity

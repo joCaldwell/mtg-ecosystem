@@ -2245,5 +2245,35 @@
       "f99ac820b6917c0ce118ade54a78d9d69fe3cbf224e5b36ba4b1eebd9a6533ed",
       "ff0c1fe5a44d1bcbdbf4e717a04641523d265133ca272bab85741ed435581b57"
     ]
+  },
+  {
+    "cut": "r7",
+    "manifest_file": "archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json",
+    "manifest_sha256": "1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42",
+    "file_sha256": "3f6d390f0b8164efa2b8c651801f81c399e899bfbec97ab4952b8281ac87691b",
+    "parser_revision": "4b74fedcc08cbc1ff74d491353d65b3dbd952ad9",
+    "parser_source_sha256": "4cc23aa934fb5bd7d99a3ee9f4b5980b7d9762956e42d9db2de13b96524efd90",
+    "corpus_sha256": "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738",
+    "r6": {
+      "file_bytes": 422853199,
+      "max_line_bytes": 94318,
+      "input_records": 38721,
+      "canonical_records_sha256": "2acb9b7730fb81a944a393dd99303d86617a2a62b22fe77a3fda1c833cf93582",
+      "printed_schema_sha256": "372726596d541248b2b2caf0bfe2797b8b98ab19d513ec4a251044e0585dcf35",
+      "printed_vocabulary_sha256": "b6e23112217e523e273629d2ac8cf4dd481873c342c1c3421b756c56559c943c",
+      "printed_generator_sha256": "d3d6583e1d32a4083faab5117b037c7c14a953d90d0714ecf69c6611b04feada",
+      "printed_records_sha256": "b7b654f1211a9c7a78aa4b55dfa2da90a7ffceab02c943f35a7d0144310352be",
+      "name_catalog_sha256": "101b11ae52b305afab73cca17cd884552f03ad76cbce0c23e54a15195087b193",
+      "name_catalog_names": 40046
+    },
+    "record_sha256": [
+      "2c8ad00d9577a4a5b70be7616c90affff2f51c144ff54fcd7bc03e6825909eb2",
+      "58015caa3615b1a2a3ccfbb8df866006f3093a205c4a40d3efce5df6da71723b",
+      "83c123f98d77c2b1e9b8640ad5f93ee8ff26f434fc7de2009043c413bd37d27f",
+      "b154344bf559278ccdf938ceb9ac6c69918bd9a55a26c268b012379e4877b181",
+      "be2f3ae3d307440356708ded80ef7cf4cc87880f8b0e808af95f0b2e58c09096",
+      "d292a3ddd4c285659de5c61c540b6ad6b6f894892e3332c54cc08a7db1709aca",
+      "f84581001a297caad2ecc297ac2159bf411762d7793cf77d4bde4be816cf0b95"
+    ]
   }
 ]

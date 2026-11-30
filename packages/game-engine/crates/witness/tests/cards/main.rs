@@ -31,6 +31,7 @@ mod per_player;
 mod permanents_mana;
 mod planeswalker;
 mod player_counts;
+mod r7_event_cut;
 mod r7_grammar_batch_two;
 mod ref_salience;
 mod removal_wipes;

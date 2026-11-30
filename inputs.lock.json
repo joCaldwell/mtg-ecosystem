@@ -34,6 +34,14 @@
       "usedBy": "R6/R7 archive writer and historical rules citations",
       "legacyPath": "generated/stage2-sweep4/pinned-cr.txt"
     },
+    "oracle-ast-r7-grammar-b4-candidate.jsonl": {
+      "sha256": "3f6d390f0b8164efa2b8c651801f81c399e899bfbec97ab4952b8281ac87691b",
+      "bytes": 422853199,
+      "origin": "Frozen parser cut with header SHA-256 1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42",
+      "captured": "2026-11-30",
+      "usedBy": "Registered archive admission, frozen witnesses and cut comparisons",
+      "legacyPath": "generated/oracle-ast-r7-grammar-b4-candidate.jsonl"
+    },
     "oracle-ast-r7-grammar-b1-candidate.jsonl": {
       "sha256": "d8ec90fd83fe8467aaaa46b7ca9b5656097cb62a8cfa473ef798ed9e0a362f57",
       "bytes": 422582619,

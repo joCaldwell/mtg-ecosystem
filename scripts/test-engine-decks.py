@@ -212,7 +212,7 @@ esac
         stage.loader.exec_module(module)
         inputs = json.loads(module.INPUTS.read_text())
         self.assertEqual(5, inputs['archive']['schemaVersion'])
-        self.assertEqual('oracle-ast-r7-grammar-b2-candidate.jsonl', inputs['archive']['file'])
+        self.assertEqual('oracle-ast-r7-grammar-b4-candidate.jsonl', inputs['archive']['file'])
         self.assertTrue((module.INPUTS.parent / inputs['r6']['archiveManifest']).is_file())
 
 
