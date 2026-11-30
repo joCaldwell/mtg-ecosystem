@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from rework_sweep_diagnostics import other_class, rejection_phase
+from rework_sweep_diagnostics import UNASSIGNED, families, other_class, rejection_phase
 from rework_sweep_guardrails import binder_guardrails, guardrails
 
 spec = importlib.util.spec_from_file_location('rework_sweep', Path(__file__).with_name('rework-sweep.py'))
@@ -65,12 +65,13 @@ class SweepTests(unittest.TestCase):
             ('read', 'legal', 'unsupported', 'keyword:fuse', {'status': 'unsupported'}),
             ('resolve', 'legal', 'unsupported', 'resolve:unbound', {}),
             ('other', 'legal', 'unsupported', 'compose.step.set-pt', {}),
+            ('account', 'legal', 'unsupported', 'account:account_pronoun_not_direct', {}),
             ('check', 'legal', 'unsupported', 'check:typed-diagnostic', {}),
             ('admission', 'legal', 'unsupported', 'admission:tagged', {}),
             ('nonlegal', 'not_legal', sweep.SUPPORTED, '', {}),
         ]
         archive, receipts = self.write_coverage(cases)
-        measured, _ = sweep.measure_coverage(archive, receipts, Counter(read=4, other=3, missing=2))
+        measured, _ = sweep.measure_coverage(archive, receipts, Counter(read=4, other=3, account=5, missing=2))
         self.assertEqual(measured.report['statuses'][sweep.SUPPORTED], 2)
         self.assertEqual(measured.report['rejections']['read'],
                          {'archive_cards': 1, 'legal_cards': 1, 'rankable_slots': 6})
@@ -82,6 +83,10 @@ class SweepTests(unittest.TestCase):
                          {'legal_cards': 1, 'rankable_slots': 3})
         # A Rust-tagged resolve rejection has no archive residual to explain it.
         self.assertEqual(other['legal_cards'], 3)
+        # A block-account decline has its own family, outside Other.
+        self.assertEqual(measured.report['account_families'],
+                         {'Account: object references and antecedents':
+                          {'legal_cards': 1, 'rankable_slots': 5}})
         archive.write_text(archive.read_text() + '\n')
         with self.assertRaisesRegex(ValueError, 'SHA-256 mismatch'):
             sweep.measure_coverage(archive, receipts, Counter())
@@ -116,6 +121,25 @@ class SweepTests(unittest.TestCase):
         for codes, expected in cases:
             with self.subTest(codes=codes):
                 self.assertEqual(other_class(codes), expected)
+
+    def test_account_declines_have_named_families(self):
+        cases = [
+            ('account:account_pronoun_not_direct', 'Account: object references and antecedents'),
+            ('account:account_rest_group', 'Account: object references and antecedents'),
+            ('account:account_player_that_player_ambiguous', 'Account: player references and relations'),
+            ('account:account_relation_owner_of', 'Account: player references and relations'),
+            ('account:account_binding_x_unannounced', 'Account: bound values, amounts and choices'),
+            ('account:account_spans_sentences', 'Account: printed sentence and symbol coverage'),
+            ('account:account_symbols_unread', 'Account: printed sentence and symbol coverage'),
+            # Codes an earlier family already names keep it.
+            ('account:account_ref_replacement', 'Replacement and prevention'),
+        ]
+        source = {'layout': 'normal', 'type_line': 'Instant'}
+        for code, expected in cases:
+            with self.subTest(code=code):
+                self.assertEqual(families(code, 'primary', None, source, []), {expected})
+        self.assertEqual(families('diagnostic-without-a-known-family', 'primary', None, source, []),
+                         {UNASSIGNED})
 
     def test_held_out_snapshots_only_contribute_aggregate_slots(self):
         a = deck(1, 'Pool A deck', 'supported')

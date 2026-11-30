@@ -1159,7 +1159,8 @@ export type SearchGroup =
       separate: {
         slots: Pred[];
       };
-    };
+    }
+  | "shared_land_type";
 /**
  * How long a continuous effect lasts (CR 611.2a-b).
  *
@@ -1277,6 +1278,11 @@ export type ManaProduction =
       filter: Pred;
       mana: "counted";
       zone: ZoneExpr;
+    }
+  | {
+      color: Color;
+      counter: CounterKind;
+      mana: "source_counters";
     }
   | {
       mana: "bundles";
@@ -2086,6 +2092,14 @@ export type StaticEffect =
       };
     }
   | {
+      enters_with_cost_counters: {
+        count: ExactQuantity;
+        identity: string;
+        kind: CounterKind;
+        per_payment: boolean;
+      };
+    }
+  | {
       continuous: {
         affects: Scope;
         changes: Change[];
@@ -2835,6 +2849,10 @@ export interface OptionalAdditionalManaCost {
    * An effect of resolving a permanent spell whose alternative cost was paid.
    */
   permanent_completion?: PermanentCompletion | null;
+  /**
+   * CR 601.2b, 702.33c: the caster may announce this cost more than once.
+   */
+  repeatable?: boolean;
   source_block: number;
 }
 /**
