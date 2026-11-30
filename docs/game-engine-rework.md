@@ -117,7 +117,8 @@ per keyword, not a new system.
 ## Measurement
 
 The capability lead (or probe owner) defines the blocker/concept taxonomy and
-runs the maintained all-blocker probe on merged main. Lanes report their own
+runs the maintained [all-blocker probe](game-engine-development.md#measurement-and-deck-work)
+on merged main. Lanes report their own
 before/after numbers (blocker instances removed per concept, concepts left), but
 never change the classification in the same PR as their work.
 

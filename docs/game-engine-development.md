@@ -156,6 +156,18 @@ scripts/rework-baseline.py ensure` prints the shared `origin/main` baseline, and
 that will be gated. Compare timings only across matching source, workload and
 cache state.
 
+`python3 -B scripts/blocker-probe.py run --base origin/main` runs that probe: it
+follows every legal card past its first failure through the test-only
+`blocker_probe` and the hooks in `compose/probe.rs`, which are no-ops in product
+builds. It writes `generated/blocker-probe/{blockers.jsonl,summary.md,compare.md}`;
+paste `compare.md` into the PR body. Base runs are caches under
+`generated/blocker-probe-cache/`, built in the shared sweep-baseline target.
+Concepts come from [blocker-concepts.tsv](../scripts/blocker-concepts.tsv), which
+only the lead and probe owner edit. Codes no row matches count as `unlabelled`,
+and `compare.md` reports unlabelled instances added, so a renamed code shows as
+removed and unlabelled rather than as progress. Unblock counts are upper bounds:
+the probe sees only the first lowering failure within a sentence.
+
 `mtg_env.VecEnv` runs batched four-seat games for training, exposing only the
 acting seat's permitted knowledge; the typed stub
 [`mtg_env.pyi`](../packages/game-engine/crates/env/python/mtg_env.pyi) owns its

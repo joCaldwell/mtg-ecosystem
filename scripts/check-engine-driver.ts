@@ -153,6 +153,7 @@ const harnessSelfTests: CheckPhase[] = [
   { label: "rework-sweep-tests", command: "python3", args: ["-B", "scripts/test-rework-sweep.py"] },
   { label: "archive-cut-tests", command: "python3", args: ["-B", "scripts/test-compare-archive-cut.py"] },
   { label: "stage-deck-tests", command: "python3", args: ["-B", "scripts/test-stage-deck.py"] },
+  { label: "blocker-probe-tests", command: "python3", args: ["-B", "scripts/test-blocker-probe.py"] },
   { label: "documentation-tests", command: "python3", args: ["-B", "scripts/test-check-docs.py"] },
 ];
 const liveGuards: CheckPhase[] = [
