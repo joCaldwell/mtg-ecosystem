@@ -701,30 +701,15 @@ fn validate_target_bindings(
             return Err("unbound, duplicate, or noncontiguous target occurrence".into());
         }
     }
-    // CR 115.3, 601.2c: separate fight occurrences choose independently.
-    // This exception stays in the homogeneous object announcement route.
-    let fight_pair = matches!(p.targets.as_slice(), [_, _])
-        && p.instructions.iter().any(|i| {
-            matches!(
-                i.verb(),
-                Some(kir::Verb::Fight {
-                    first: kir::Ref::Target { slot: 0 },
-                    second: kir::Ref::Target { slot: 1 },
-                })
-            )
-        });
-    let simultaneous_targets = p.instructions.iter().any(|instruction| match instruction.verb() {
-        Some(kir::Verb::Destroy { what, .. } | kir::Verb::Tap { what } | kir::Verb::Untap { what }) => {
-            matches!(what, kir::SetExpr::Targets { slots } if slots.iter().copied().eq(0..p.targets.len() as u32))
-        }
-        _ => false,
-    });
-    let independent_objects = (modal || simultaneous_targets)
-        && p.targets
-            .iter()
-            .all(|t| domain(t.domain).is_some_and(|(route, _)| route == Route::Object));
-    if !fight_pair
-        && !independent_objects
+    // CR 115.3, 601.2c: each object occurrence chooses independently, with
+    // its own domain and filter (a fight's two creatures, a bite's source
+    // and recipient, a mode's targets). The runtime keeps one announcement
+    // route per stack entry, so occurrences on other routes stay homogeneous.
+    let independent_objects = p
+        .targets
+        .iter()
+        .all(|t| domain(t.domain).is_some_and(|(route, _)| route == Route::Object));
+    if !independent_objects
         && p.targets
             .windows(2)
             .any(|pair| pair[0].domain != pair[1].domain || pair[0].filter != pair[1].filter)
