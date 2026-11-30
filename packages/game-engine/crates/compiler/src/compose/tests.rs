@@ -1,14 +1,14 @@
 use super::*;
+use crate::compile_frozen_witness as compile;
 use serde_json::json;
 
 fn lower(archive: &AcceptedArchive, raw: &str) -> Result<Definition, Failure> {
-    ArchiveEvidence::verify_fixture(archive, raw)?;
-    super::lower(archive, raw)
+    crate::catalog::lower_frozen_fixture(archive, raw)
 }
 
 fn blockers(archive: &AcceptedArchive, raw: &str) -> Blockers {
-    ArchiveEvidence::verify_fixture(archive, raw).unwrap();
-    super::blockers(archive, raw)
+    let verified = ArchiveEvidence::verify_fixture(archive, raw).unwrap();
+    super::blockers(archive, CardInput::frozen_fixture(raw, verified.as_ref()))
 }
 
 fn card(kind: CardKind) -> Card<'static> {

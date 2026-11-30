@@ -6,8 +6,12 @@ use mtg_contracts::kir::{
 };
 mod hidden;
 mod movement;
+mod partition;
+use partition::CapturedPartition;
 mod perform;
 mod sampled_cards;
+mod search;
+pub(super) use search::SearchProgress;
 mod selection;
 pub(in crate::engine) use selection::CapturedSelection;
 
@@ -71,6 +75,12 @@ impl TryFrom<Vec<(StepKey, StepResult)>> for StepResults {
 pub(super) enum StepProgress {
     SelectCaptured {
         captured: CapturedSelection,
+    },
+    Search {
+        search: SearchProgress,
+    },
+    PartitionCaptured {
+        captured: CapturedPartition,
     },
     Sequence {
         players: Vec<PlayerDrawAttempts>,
@@ -871,13 +881,26 @@ impl RulesTxn {
         {
             return self.begin_captured_selection(task, player, amount, selection);
         }
+        if let Evaluated::PartitionLibrary {
+            player,
+            amount,
+            destination,
+        } = operands
+        {
+            return self.begin_partition(task, player, amount, destination);
+        }
         if let Evaluated::Move { what, to } = operands {
             return self.begin_move(task, what, to, block);
         }
-        if let Evaluated::Search { player, search } = operands
-            && search.random
-        {
-            return self.begin_sampled_cards(task, player, search);
+        if let Evaluated::Search { player, search } = operands {
+            return if search.random {
+                self.begin_sampled_cards(task, player, search)
+            } else {
+                self.begin_search(task, player, search)
+            };
+        }
+        if let Evaluated::Shuffle { player } = operands {
+            return self.evaluate_shuffle(task, player, block);
         }
         if matches!(
             operands,
@@ -885,11 +908,8 @@ impl RulesTxn {
                 | Evaluated::ChangeFace { .. }
                 | Evaluated::Counter { .. }
                 | Evaluated::Destroy { .. }
-                | Evaluated::Search { .. }
-                | Evaluated::Shuffle { .. }
-                | Evaluated::PartitionLibrary { .. }
         ) {
-            return self.evaluate_procedure(task, verb, operands, block);
+            return self.evaluate_procedure(task, operands, block);
         }
         let quantity = signature
             .slots

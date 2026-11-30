@@ -19,8 +19,11 @@ pub(super) use executes::{mana_production_supported, validate_resolution_targets
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every
 /// non-kernel surface has an executor ([`executes`]) and every kernel node
 /// checks in its own context ([`check`](super::check)).
-pub(crate) fn executes(d: &Definition) -> Result<(), String> {
-    executes::validate(d)
+pub(crate) fn inspect_executable_source<T>(
+    d: &Definition,
+    inspect: impl FnOnce(&serde_json::Value) -> T,
+) -> Result<T, String> {
+    executes::validate(d, inspect)
 }
 
 /// One admission tier (see the module table).

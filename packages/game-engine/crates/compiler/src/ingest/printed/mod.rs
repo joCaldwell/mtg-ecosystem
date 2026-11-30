@@ -1,6 +1,6 @@
 //! Shared schema-5 printed evidence verification.
 use super::r6::{FaceStatus, Schema5Face};
-use super::{Failure, RawValue, decode, invalid, sha256};
+use super::{Failure, ParseResult, RawValue, SourceLine, decode, invalid, sha256};
 use mtg_oracle_ast::printed::*;
 use serde::Deserialize;
 use serde_json::Value;
@@ -12,22 +12,54 @@ mod text;
 mod tokens;
 pub(super) use text::{NameCatalog, NameClaims};
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LegacyResult {
+pub(in crate::ingest) struct ArchivedResult {
     name: String,
-    ok: bool,
-    lines: Vec<LegacyLine>,
+    pub(in crate::ingest) ok: bool,
+    pub(in crate::ingest) lines: Vec<ArchivedLine>,
     abilities: Option<Box<RawValue>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LegacyLine {
+pub(in crate::ingest) struct ArchivedLine {
     text: String,
-    ok: bool,
-    ability: Option<Value>,
-    error: Option<String>,
+    pub(in crate::ingest) ok: bool,
+    pub(in crate::ingest) ability: Option<Value>,
+    #[serde(default, deserialize_with = "present_error")]
+    error: Option<Option<String>>,
+}
+
+fn present_error<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+impl ArchivedResult {
+    pub(in crate::ingest) fn complete(&self) -> Result<ParseResult, Failure> {
+        // The evidence accepts null as an absent diagnostic. The successful
+        // compiler result has no diagnostic field at all.
+        if self.lines.iter().any(|line| line.error.is_some()) {
+            return Err(invalid("faces.result", "error field in a successful line"));
+        }
+        let abilities = self.abilities.clone().ok_or_else(super::incomplete_parse)?;
+        Ok(ParseResult {
+            name: self.name.clone(),
+            ok: self.ok,
+            abilities,
+            lines: self
+                .lines
+                .iter()
+                .map(|line| SourceLine {
+                    text: line.text.clone(),
+                    ok: line.ok,
+                    ability: line.ability.clone().unwrap_or(Value::Null),
+                })
+                .collect(),
+        })
+    }
 }
 
 pub(super) fn verify(
@@ -35,7 +67,7 @@ pub(super) fn verify(
     faces: &[Schema5Face],
     printed: &PrintedCard,
     claims: &mut NameClaims,
-) -> Result<Option<String>, Failure> {
+) -> Result<(Option<String>, Vec<Option<ArchivedResult>>), Failure> {
     let source_faces = match &source["card_faces"] {
         Value::Null => std::slice::from_ref(source),
         Value::Array(faces) if !faces.is_empty() => faces,
@@ -49,6 +81,7 @@ pub(super) fn verify(
     }
     let mut all_parsed = true;
     let mut raw_abilities = Vec::new();
+    let mut results = Vec::with_capacity(faces.len());
     for (index, ((source_face, legacy), printed)) in source_faces
         .iter()
         .zip(faces)
@@ -86,11 +119,14 @@ pub(super) fn verify(
                     return Err(reject("P2", "missing-text presence mismatch"));
                 }
                 all_parsed = false;
+                results.push(None);
                 continue;
             }
             _ => return Err(reject("P2", "source oracle_text and face state disagree")),
         };
-        let legacy: LegacyResult = decode(result.get(), &format!("{path}/P2"))?;
+        // The strict row reader has already rejected duplicate JSON keys.
+        let legacy: ArchivedResult = serde_json::from_str(result.get())
+            .map_err(|e| invalid(&format!("{path}/P2"), e.to_string()))?;
         if legacy.name != name {
             return Err(reject("P2", "legacy face name mismatch"));
         }
@@ -122,7 +158,7 @@ pub(super) fn verify(
             .unwrap_or("");
         match printed {
             PrintedFace::Read(value) => {
-                verify_face(original, legacy.lines, value, name, type_line, claims)
+                verify_face(original, &legacy.lines, value, name, type_line, claims)
                     .map_err(|error| invalid(&format!("{path}/{}", error.path), error.reason))?;
             }
             PrintedFace::Unmappable(value)
@@ -134,13 +170,15 @@ pub(super) fn verify(
             PrintedFace::Unmappable(_) => return Err(reject("P2", "unproved unmappable face")),
             PrintedFace::MissingOracleText(_) => unreachable!(),
         }
+        results.push(Some(legacy));
     }
-    Ok(all_parsed.then(|| sha256(format!("[{}]", raw_abilities.join(",")).as_bytes())))
+    let hash = all_parsed.then(|| sha256(format!("[{}]", raw_abilities.join(",")).as_bytes()));
+    Ok((hash, results))
 }
 
 fn verify_face(
     original: &str,
-    legacy: Vec<LegacyLine>,
+    legacy: &[ArchivedLine],
     face: &PrintedFaceRead,
     name: &str,
     type_line: &str,
@@ -191,7 +229,7 @@ fn verify_face(
         match block {
             PrintedBlock::Read(block)
                 if legacy.ok
-                    && legacy.error.is_none()
+                    && legacy.error.as_ref().and_then(Option::as_ref).is_none()
                     && block.lines.0 == partition
                     && block.n.0 == span =>
             {
@@ -214,7 +252,7 @@ fn verify_face(
             PrintedBlock::Failed(block)
                 if !legacy.ok
                     && legacy.ability.is_none()
-                    && legacy.error.as_deref() == Some(&block.error)
+                    && legacy.error.as_ref().and_then(Option::as_deref) == Some(&block.error)
                     && block.lines.0 == partition
                     && block.n.0 == span =>
             {

@@ -444,13 +444,9 @@ fn observed_events_warhound_compares_each_opponents_lands_separately() {
             assert_forgery_rejected(&g, forged, "invalid trigger match condition proof");
 
             drive(&mut g, &[], |g| {
-                matches!(
-                    g.state.rules.frame,
-                    Frame::ResolutionChoice {
-                        choice: ResolutionChoice::Search { .. },
-                        ..
-                    }
-                )
+                g.decision_for(PlayerId(0)).is_ok_and(|decision| {
+                    decision.is_some_and(|d| d.reason == Reason::SearchLibrary)
+                })
             });
             Driver::pick_object(&mut g, plains);
             settle(&mut g);

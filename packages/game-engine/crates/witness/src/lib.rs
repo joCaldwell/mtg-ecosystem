@@ -14,7 +14,7 @@ pub const R5_MANIFEST: &str =
 pub mod equipped;
 pub mod temporary;
 
-/// `mtg_compiler::compile`, memoized per test process. Lowering is a pure
+/// Frozen witness compilation, memoized per test process. Lowering is a pure
 /// function of the exact manifest and source bytes, so every witness that
 /// rebuilds a scenario (per seed, trace mode or case) reuses one result.
 pub fn compile(manifest: &str, raw: &str) -> CompileResult {
@@ -26,7 +26,7 @@ pub fn compile(manifest: &str, raw: &str) -> CompileResult {
         return hit.clone();
     }
     // Compile outside the lock; a concurrent duplicate is identical.
-    let result = mtg_compiler::compile(manifest, raw);
+    let result = mtg_compiler::compile_frozen_witness(manifest, raw);
     cache.lock().unwrap().insert(key, result.clone());
     result
 }

@@ -2075,10 +2075,17 @@ impl Definition {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        self.inspect_source(|_| ())
+    }
+
+    fn inspect_source<T>(
+        &self,
+        inspect: impl FnOnce(&serde_json::Value) -> T,
+    ) -> Result<T, String> {
         if !self.composed {
             return Err("definition requires complete composition".into());
         }
-        kir::executes(self)
+        kir::inspect_executable_source(self, inspect)
     }
 }
 /// The reviewed event rows a triggered ability uses. Each capability names
@@ -2533,6 +2540,13 @@ impl Catalog {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_definitions(Definition::validate)
+    }
+
+    fn validate_definitions(
+        &self,
+        mut validate: impl FnMut(&Definition) -> Result<(), String>,
+    ) -> Result<(), String> {
         if self.schema_version != CURRENT_IR_VERSION
             || self.rules_edition != RULES_EDITION
             || self.rules_sha256 != RULES_SHA256
@@ -2540,7 +2554,7 @@ impl Catalog {
             return Err("unsupported IR version or rules snapshot".into());
         }
         for d in &self.definitions {
-            d.validate()?;
+            validate(d)?;
         }
         if !self
             .definitions

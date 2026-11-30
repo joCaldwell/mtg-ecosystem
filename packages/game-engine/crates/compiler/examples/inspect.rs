@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !names.iter().any(|name| row["source"]["name"] == **name) {
             continue;
         }
-        let result = mtg_compiler::compile(&manifest, &line);
+        let result = mtg_compiler::compile_frozen_witness(&manifest, &line);
         if catalog {
             if let CompileResult::Lowered { definition } = result {
                 definitions.push(*definition);

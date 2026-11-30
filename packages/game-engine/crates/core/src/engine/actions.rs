@@ -54,47 +54,6 @@ impl StackKind {
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolutionChoice {
     Subjects {},
-    /// CR 701.23a: `player` chooses the found cards of the admitted search.
-    Search {
-        player: PlayerId,
-        /// The privately found cards of an in-progress grouped search.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        found: Vec<ObjectId>,
-    },
-    /// CR 608.2d: choose which revealed basic land enters tapped.
-    SearchSplit {
-        player: PlayerId,
-        found: [ObjectId; 2],
-    },
-    /// CR 701.22a, 701.25a: choose the departing cards, then order the
-    /// retained cards and, for the library bottom, the departing cards.
-    PartitionLibraryTop {
-        player: PlayerId,
-        looked: Vec<ObjectId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        selected: Option<Vec<ObjectId>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        top: Option<Vec<ObjectId>>,
-    },
-    /// CR 303.4f, 614.1c, 614.12: the found cards of a search onto the
-    /// battlefield wait while their controller chooses, in object order,
-    /// each found Aura's host and then, entrant by entrant, whether to pay
-    /// each entry life cost (`paid`); then they all enter in one batch.
-    SearchEntry {
-        player: PlayerId,
-        found: Vec<ObjectId>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        command_choices: Vec<(ObjectId, bool)>,
-        /// CR 303.4f: each found Aura's chosen host, Aura first.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        hosts: Vec<(ObjectId, ObjectId)>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        paid: Vec<(ObjectId, bool)>,
-        /// CR 701.20a, 614.12: then, entrant by entrant, the hand card
-        /// revealed for each entry reveal, or `None` when declined.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        revealed: Vec<(ObjectId, Option<ObjectId>)>,
-    },
 }
 impl RulesTxn {
     pub(super) fn opponents(&self, player: PlayerId) -> Vec<PlayerId> {
@@ -378,16 +337,14 @@ impl RulesTxn {
     }
 
     pub(crate) fn actions_request(&self) -> Result<Option<Decision<Rules>>, String> {
-        let Frame::ResolutionChoice { choice, frame } = &self.state.rules.frame else {
+        let Frame::ResolutionChoice {
+            choice: ResolutionChoice::Subjects {},
+            frame,
+        } = &self.state.rules.frame
+        else {
             return Ok(None);
         };
-        Ok(match choice {
-            ResolutionChoice::Subjects {} => self.subject_choice_request(frame)?,
-            ResolutionChoice::Search { .. }
-            | ResolutionChoice::SearchSplit { .. }
-            | ResolutionChoice::PartitionLibraryTop { .. }
-            | ResolutionChoice::SearchEntry { .. } => self.library_request(frame, choice)?,
-        })
+        self.subject_choice_request(frame)
     }
 
     pub(super) fn actions_step(&mut self, frame: Frame) -> Result<(), String> {
@@ -413,11 +370,11 @@ impl RulesTxn {
                     self.rules_mut().frame = self.announcement_mana_frame(cast)?;
                 }
             }
-            Frame::ResolutionChoice { frame, choice } => {
-                if matches!(choice, ResolutionChoice::Subjects {}) {
-                    return self.subject_choice_step(frame);
-                }
-                return self.library_choice_step(frame, choice);
+            Frame::ResolutionChoice {
+                frame,
+                choice: ResolutionChoice::Subjects {},
+            } => {
+                return self.subject_choice_step(frame);
             }
             _ => return Err("action frame invariant".into()),
         }
@@ -581,7 +538,7 @@ impl RulesTxn {
         if (matches!(
             self.state.rules.frame,
             Frame::ResolutionChoice { .. } | Frame::SacrificeCost { .. }
-        ) || matches!(&self.state.rules.frame, Frame::Kernel { task } if task.captured_selection().is_some()))
+        ) || matches!(&self.state.rules.frame, Frame::Kernel { task } if task.has_library_choice()))
             && self
                 .state
                 .rules
@@ -591,39 +548,7 @@ impl RulesTxn {
         {
             self.rules_mut().pending = None;
         }
-        // CR 303.4g, 800.4a: a departure can remove the last host an open
-        // Aura host choice offered. With no question left, the entry
-        // commits now, leaving that Aura in its original zone.
-        if let Frame::ResolutionChoice {
-            frame,
-            choice:
-                ResolutionChoice::SearchEntry {
-                    player,
-                    found,
-                    command_choices,
-                    hosts,
-                    paid,
-                    revealed,
-                },
-        } = &self.state.rules.frame
-            && self.is_live(*player)
-            && self
-                .card_entry_question(frame, *player, found, hosts, paid, revealed)?
-                .is_none()
-        {
-            let (frame, player, found, command_choices, hosts, paid, revealed) = (
-                frame.clone(),
-                *player,
-                found.clone(),
-                command_choices.clone(),
-                hosts.clone(),
-                paid.clone(),
-                revealed.clone(),
-            );
-            self.rules_mut().pending = None;
-            self.continue_card_entry(frame, player, found, command_choices, hosts, paid, revealed)?;
-        }
-        Ok(())
+        self.revalidate_search_departure()
     }
     pub(crate) fn validate_actions_state(&self) -> Result<(), String> {
         for entry in &self.state.rules.stack {
@@ -643,19 +568,13 @@ impl RulesTxn {
                 condition.as_ref(),
             )?;
         }
-        if let Frame::ResolutionChoice { frame, choice } = &self.state.rules.frame {
-            let valid = match choice {
-                ResolutionChoice::Subjects {} => self.subject_choice_spec(frame).is_ok(),
-                ResolutionChoice::Search { .. }
-                | ResolutionChoice::SearchSplit { .. }
-                | ResolutionChoice::PartitionLibraryTop { .. }
-                | ResolutionChoice::SearchEntry { .. } => {
-                    self.valid_library_choice(frame, choice)?
-                }
-            };
-            if !valid {
-                return Err("snapshot resolution choice continuation invariant".into());
-            }
+        if let Frame::ResolutionChoice {
+            frame,
+            choice: ResolutionChoice::Subjects {},
+        } = &self.state.rules.frame
+            && self.subject_choice_spec(frame).is_err()
+        {
+            return Err("snapshot resolution choice continuation invariant".into());
         }
         Ok(())
     }

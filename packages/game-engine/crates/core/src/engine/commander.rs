@@ -17,16 +17,6 @@ pub enum CommanderContinuation {
     ResolutionDraw {
         resume: FrameLink,
     },
-    /// CR 701.23a, 903.9b: a search's `found` cards wait while each found
-    /// commander bound for its owner's hand (`remaining`, the current one
-    /// first) offers the command zone; then they all move together.
-    Search {
-        frame: Resolving,
-        player: PlayerId,
-        found: Vec<ObjectId>,
-        remaining: Vec<ObjectId>,
-        choices: Vec<(ObjectId, bool)>,
-    },
     Draw {
         player: PlayerId,
         remaining: Quantity,
@@ -266,20 +256,6 @@ impl RulesTxn {
             CommanderContinuation::ResolutionDraw { resume } => {
                 self.finish_commander_draw(resume, present.then_some(to_command))?;
             }
-            CommanderContinuation::Search {
-                frame,
-                player,
-                found,
-                mut remaining,
-                mut choices,
-            } => {
-                if remaining.first() != Some(&object) {
-                    return Err("search commander choice order".into());
-                }
-                remaining.remove(0);
-                choices.push((object, to_command));
-                self.continue_search(frame, player, found, remaining, choices)?;
-            }
             CommanderContinuation::Draw { player, remaining } => {
                 if present {
                     self.finish_turn_draw_attempt(player, remaining, to_command)?;
@@ -455,24 +431,6 @@ impl RulesTxn {
                         || self.saved_draw_player(*resume)? != owner
                     {
                         return Err("invalid commander draw continuation".into());
-                    }
-                }
-                CommanderContinuation::Search {
-                    frame,
-                    player,
-                    found,
-                    remaining,
-                    choices,
-                } => {
-                    self.validate_resolving(frame)?;
-                    if *player != owner
-                        || current.zone != self.search_source(frame, owner)?
-                        || *destination != (Zone::Hand { owner })
-                        || !self.valid_search_continuation(
-                            *object, frame, *player, found, remaining, choices,
-                        )?
-                    {
-                        return Err("snapshot commander search continuation invariant".into());
                     }
                 }
                 CommanderContinuation::Draw { player, remaining } => {

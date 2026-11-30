@@ -415,6 +415,7 @@ def compare(baseline, candidate):
                 'compiler_raw_static_carrier_sites',
                 'compiler_serialized_field_admission_sites',
                 'compiler_r5_ingest_bridge_sites',
+                'compiler_duplicate_archive_reader_sites',
                 'compiler_raw_account_resolution_sites', 'compiler_raw_printed_clause_sites',
                 'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                 'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
@@ -566,6 +567,7 @@ def markdown(report):
                               ('Compiler serialized field-admission sites',
                                metrics['compiler_serialized_field_admission_sites']['count']),
                               ('Compiler R5 ingest bridge sites', metrics['compiler_r5_ingest_bridge_sites']['count']),
+                              ('Compiler duplicate archive reader sites', metrics['compiler_duplicate_archive_reader_sites']['count']),
                               ('Compiler raw reveal-prefix sites', metrics['compiler_raw_reveal_prefix_sites']['count']),
                               ('Compiler raw control-peel sites', metrics['compiler_raw_control_peel_sites']['count']),
                               ('Compiler raw activation-restriction sites', metrics['compiler_raw_restriction_sites']['count']),
@@ -587,7 +589,7 @@ def markdown(report):
                               ('Unselected mana payment proposal sites', metrics['unselected_mana_payment_proposal_sites']['count']),
                               ('Closed mana restriction variants', metrics['closed_mana_restrictions']['count']),
                               ('Binder fields', metrics['binder_fields']['count']),
-                              ('Retired R4 cut references', metrics['retired_cut_references']['count']),
+                              ('Retired cut admission references', metrics['retired_cut_references']['count']),
                               *((f'Mechanic-named {group}', data['count'])
                                 for group, data in metrics['mechanic_named_variants'].items())]), ''])
     return '\n'.join(lines)

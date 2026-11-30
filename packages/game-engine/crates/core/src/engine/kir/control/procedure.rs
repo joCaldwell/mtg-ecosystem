@@ -1,7 +1,6 @@
 //! Evaluated procedures share the ordinary rules transactions and choices.
 //! A suspended transaction names the owning checked step by its frame link.
-//! Search, shuffle and partition use CR 701.22–701.25, destruction uses
-//! CR 701.8, countering uses CR 701.6, and status and face changes use
+//! Destruction uses CR 701.8, countering uses CR 701.6, and status and face changes use
 //! CR 701.26–701.27.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
@@ -11,7 +10,6 @@ impl RulesTxn {
     pub(super) fn evaluate_procedure(
         &mut self,
         task: Task,
-        verb: &Verb,
         operands: Evaluated<'_>,
         block: u32,
     ) -> Result<(), String> {
@@ -33,9 +31,6 @@ impl RulesTxn {
                 };
                 self.move_board_objects(frame, objects, wipes::SetMove::Destroy, block, false)
             }
-            Evaluated::Search { .. }
-            | Evaluated::Shuffle { .. }
-            | Evaluated::PartitionLibrary { .. } => self.kernel_library(frame, verb.clone()),
             _ => Err("evaluated procedure requires a procedure verb".into()),
         }
     }
@@ -77,27 +72,6 @@ impl RulesTxn {
             .get(depth + 1)
             .unwrap_or(&self.state.rules.frame);
         let frame = match (next, verb) {
-            (
-                Frame::ResolutionChoice {
-                    frame,
-                    choice:
-                        ResolutionChoice::Search { .. }
-                        | ResolutionChoice::SearchSplit { .. }
-                        | ResolutionChoice::SearchEntry { .. },
-                }
-                | Frame::CommanderReturn {
-                    continuation: CommanderContinuation::Search { frame, .. },
-                    ..
-                },
-                Verb::Search { .. },
-            ) => frame,
-            (
-                Frame::ResolutionChoice {
-                    frame,
-                    choice: ResolutionChoice::PartitionLibraryTop { .. },
-                },
-                Verb::PartitionLibraryTop { .. },
-            ) => frame,
             (Frame::ZoneChangeGroup { tx }, Verb::Destroy { .. }) => {
                 let GroupFinish::Instruction { frame } = &tx.finish else {
                     return false;

@@ -6,7 +6,9 @@ owns the pinned environment and per-worktree Cargo lock.
 
 ## Catalog source and commands
 
-Default consumers use Archive R5. The full archives stay outside Git;
+The compiler's single-record entry accepts Archive R7. Frozen verification
+and bulk archive tools also accept the registered R5 and R6 cuts. The retained
+profiles use checked-in IR compiled from R5. The full archives stay outside Git;
 `tests/fixtures/phase1-r5/` holds only the extracted records a manifest, witness
 or compiler test uses. `accepted-archives.json` pins the whole file, header,
 parser and corpus, and each `provenance.json` row pins its exact card line.
@@ -30,7 +32,8 @@ default controls.
 R7 retires the binder: each row is the R6 row without `binding`, `resolution`
 and their digests, and its header pins the registered R6 grammar batch 2 as
 `baseline` in place of `legacy` and the binder summaries. Its witnesses live
-under `phase1-r7/`. No compiler read of any cut consults binder fields.
+under `phase1-r7/`. R7 admits only the current header and record fields. The
+frozen R6 reader skips binder fields without interpreting them.
 
 From repository root (`engine:dev` builds `mtg-sim` under the target lock):
 
@@ -42,12 +45,14 @@ $SIM catalog extract /path/to/accepted.jsonl packages/game-engine/tests/fixtures
 $SIM catalog verify /path/to/accepted.jsonl packages/game-engine/tests/fixtures/provenance.json
 ```
 
-Filesystem and embedded loaders both lower every selected record through
-composition. `build` checks the schema-1 catalog and digest against the
+Frozen filesystem and embedded catalog builders both lower every selected
+record through composition. `build` checks the schema-1 catalog and digest against the
 committed outputs, `--write` regenerates both, and `mtg-compiler` unit tests
 check every manifest without writing. Base, action and match manifests supply
 the smoke, scenario and Foundations startup fixtures; phase1-r5 and witness-r5
-exercise individual compiler and rules paths. A failed build prints its typed
+exercise individual compiler and rules paths. Match startup and replay use the
+same validated profile catalog, whose source is checked by the fixture builders.
+A failed build prints its typed
 `CatalogError` as JSON on stderr.
 
 `catalogs/*.json` manifests (expected IR lives outside that directory) have
@@ -126,10 +131,13 @@ payload hashes; producer, payload lengths and all decisions must agree.
 Intake accepts a registered schema-5 cut when its printed schema, vocabulary
 and generator pins name the compiled decoder. The accepted generators are the
 current one, R6 v4 and R6 grammar batch 2. Compiler tests pin all three and
-verify that the printed decoder and vocabulary match the R6 v4 output after
-excluding the generator identity line. The intake verifier
+verify decoder and vocabulary identity with the R6 v4 output, apart from the
+generator identity line. The intake verifier
 (`compiler/src/ingest/r6.rs` and `ingest/printed/`) applies P1–P10 to the
-applicable rows of both R6 and R7 before card assessment. The
+applicable rows of both R6 and R7 before card assessment. Compilation,
+coverage and fixture tools use the verified row's source and face results
+directly. Bulk admission derives index facts from the provenance source read
+during definition validation. The
 [parser contract](oracle_parser.md#ast-archive) owns
 the printed wire format and evidence bases. P6 rebuilds quote regions from the
 original text through verified normalization, lexing and punctuation order.
@@ -503,7 +511,8 @@ asserts `composed` with the exact changed operands. Compiler examples:
 failures; lowering still rejects at the first), and `catalog coverage` publishes
 them as `blockers.tsv` for the [deck scoreboard](game-engine-development.md#measurement-and-deck-work);
 `--example ast_decode ARCHIVE` decodes every face and resolution;
-`--example inspect ARCHIVE NAME` prints one compile result. New lowerers start IR
+`--features frozen-witness --example inspect -- ARCHIVE NAME` prints one compile
+result. New lowerers start IR
 structs from `PermanentFilter::any()`, `TargetSpec::new` and
 `SpellProgram::instructions` (`contracts/src/builders.rs`).
 

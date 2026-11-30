@@ -4415,7 +4415,7 @@ mod tests {
     /// The account composition took, and the card's compile result.
     fn whole(manifest: &str, raw: &str) -> (crate::CompileResult, Option<Value>) {
         let (result, trace) =
-            crate::reference_trace::traced_record(|| crate::compile(manifest, raw));
+            crate::reference_trace::traced_record(|| crate::compile_frozen_witness(manifest, raw));
         (result, trace.proved_account)
     }
 

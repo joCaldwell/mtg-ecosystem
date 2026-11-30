@@ -252,6 +252,7 @@ class SweepTests(unittest.TestCase):
                                             'compiler_raw_static_carrier_sites',
                                             'compiler_serialized_field_admission_sites',
                                             'compiler_r5_ingest_bridge_sites',
+                                            'compiler_duplicate_archive_reader_sites',
                                             'compiler_raw_account_resolution_sites', 'compiler_raw_printed_clause_sites',
                                             'compiler_raw_reveal_prefix_sites', 'compiler_raw_control_peel_sites',
                                             'compiler_raw_restriction_sites', 'compiler_raw_trigger_sites', 'compiler_trigger_mirror_sites',
@@ -828,6 +829,33 @@ class SweepTests(unittest.TestCase):
                       'compiler/src/ingest/r6.rs:2', 'compiler/src/ingest/r6.rs:3'],
         })
 
+    def test_duplicate_archive_readers_count_production_rechecks(self):
+        self.write_guardrail_sources(self.out)
+        root = self.out / 'compiler/src'
+        (root / 'ingest/printed').mkdir(parents=True, exist_ok=True)
+        (root / 'ingest/mod.rs').write_text(
+            'fn read() { Schema5Record::read(raw, cut)?.into_card_record(); }\n'
+            'fn source() { decode(r.source.get(), "source"); }\n')
+        (root / 'ingest/r6.rs').write_text(
+            'fn integrity() { sha256(source.get().as_bytes()); }\n'
+            '#[cfg(test)]\nmod tests { fn helper() { decode(row.source.get(), "source"); } }\n')
+        (root / 'ingest/printed/mod.rs').write_text(
+            'struct LegacyResult {}\n'
+            'fn verify() { decode(result.get(), "P2"); }\n')
+        (root / 'bulk.rs').write_text('struct SourceBytes {}\n')
+        (root / 'coverage.rs').write_text('fn assess() { singleton.validate(); }\n')
+        (self.out / 'contracts/src/bulk_catalog.rs').write_text(
+            'fn verify() { validate_index(&manifest, catalog.catalog(), index); }\n'
+            'fn standalone() { validate_index(&manifest, catalog, index); }\n')
+        self.assertEqual(guardrails(self.out)['compiler_duplicate_archive_reader_sites'], {
+            'count': 9,
+            'sites': ['compiler/src/bulk.rs:1', 'compiler/src/coverage.rs:1']
+                     + ['compiler/src/ingest/mod.rs:1'] * 2
+                     + ['compiler/src/ingest/mod.rs:2', 'compiler/src/ingest/printed/mod.rs:1',
+                        'compiler/src/ingest/printed/mod.rs:2', 'compiler/src/ingest/r6.rs:1',
+                        'contracts/src/bulk_catalog.rs:1'],
+        })
+
     def test_json_lowering_guardrail_counts_reads_and_shapes_outside_tests(self):
         self.write_guardrail_sources(self.out)
         verbs = self.out / 'compiler/src/rules/verbs'
@@ -1315,6 +1343,38 @@ class SweepTests(unittest.TestCase):
         for name in ('archive-manifest-phase1-r4.json', 'phase1-r5/r4-library.json'):
             (fixtures / name).unlink()
         self.assertEqual(guardrails(crates)['retired_cut_references'], {'count': 0, 'names': []})
+
+    def test_retired_cut_guardrail_counts_legacy_routes_at_current_boundaries(self):
+        crates = self.out / 'engine/crates'
+        self.write_guardrail_sources(crates)
+        files = {
+            'compiler/src/lib.rs':
+                'fn witness() { CardInput::fixture(raw, checked); }\n'
+                'pub fn compile() { ArchiveEvidence::verify_fixture(archive, raw); '
+                'CardInput::frozen_fixture(raw, checked); lower_frozen_fixture(archive, raw); }\n',
+            'compiler/src/ingest/r6.rs':
+                'struct Schema5Record { binding: Option<()> }\n',
+            'compiler/src/frozen.rs':
+                'fn read() { match cut { ArchiveCut::R5 => read_r5() } }\n',
+            'contracts/src/archives.rs':
+                'fn baseline() { let old = ArchiveCut::R6; }\n'
+                'fn validate_header() { let old = ["legacy", "bindingSummary"]; }\n',
+            'sim/src/main.rs':
+                'fn replay() { mtg_compiler::catalog::embedded_catalog(name); }\n',
+        }
+        for path, code in files.items():
+            file = crates / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(code)
+        self.assertEqual(guardrails(crates)['retired_cut_references'], {
+            'count': 6,
+            'names': ['compiler/src/lib.rs:compile:ArchiveEvidence::verify_fixture',
+                      'compiler/src/lib.rs:compile:CardInput::frozen_fixture',
+                      'compiler/src/lib.rs:compile:lower_frozen_fixture',
+                      'sim/src/main.rs:embedded_catalog',
+                      'compiler/src/ingest/r6.rs:Schema5Record::binding',
+                      'contracts/src/archives.rs:validate_header:bindingSummary'],
+        })
 
 
 if __name__ == '__main__':

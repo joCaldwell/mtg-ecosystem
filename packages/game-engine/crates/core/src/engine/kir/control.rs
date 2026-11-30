@@ -111,6 +111,26 @@ impl Task {
             _ => None,
         }
     }
+    pub(in crate::engine) fn private_library_prefix(&self) -> Option<(PlayerId, &[ObjectId])> {
+        match &self.stage {
+            Stage::Step(StepProgress::SelectCaptured { captured }) => {
+                Some((captured.chooser, &captured.pool))
+            }
+            Stage::Step(StepProgress::PartitionCaptured { captured }) => {
+                Some((captured.chooser, &captured.pool))
+            }
+            _ => None,
+        }
+    }
+    fn search_progress(&self) -> Option<&evaluated::SearchProgress> {
+        match &self.stage {
+            Stage::Step(StepProgress::Search { search: progress }) => Some(progress),
+            _ => None,
+        }
+    }
+    pub(in crate::engine) fn has_library_choice(&self) -> bool {
+        self.private_library_prefix().is_some() || self.search_progress().is_some()
+    }
     pub(in crate::engine) fn publicly_reveals(&self, object: ObjectId) -> bool {
         self.bindings
             .values()
@@ -164,7 +184,11 @@ impl Task {
 
     fn chooser(&self) -> Option<PlayerId> {
         match self.stage {
+            Stage::Step(StepProgress::Search {
+                search: ref progress,
+            }) => Some(progress.chooser),
             Stage::Step(StepProgress::SelectCaptured { ref captured }) => Some(captured.chooser),
+            Stage::Step(StepProgress::PartitionCaptured { ref captured }) => Some(captured.chooser),
             Stage::Step(StepProgress::Collect { ref remaining, .. }) => remaining.first().copied(),
             Stage::Step(StepProgress::Moves {
                 ref remaining,
@@ -609,6 +633,12 @@ impl RulesTxn {
         if matches!(task.stage, Stage::Step(StepProgress::Collect { .. })) {
             return self.collect_request(task);
         }
+        if let Some(progress) = task.search_progress() {
+            return self.search_request(task, progress);
+        }
+        if let Stage::Step(StepProgress::PartitionCaptured { captured }) = &task.stage {
+            return self.partition_request(task, captured).map(Some);
+        }
         if let Some(captured) = task.captured_selection() {
             return self.captured_request(task, captured).map(Some);
         }
@@ -778,6 +808,15 @@ impl RulesTxn {
                 if depth == self.state.rules.frames.len() =>
             {
                 self.validate_captured_selection(task, captured)
+            }
+            (
+                Stage::Step(StepProgress::Search { search: progress }),
+                Node::Do(Verb::Search { .. }),
+            ) if depth == self.state.rules.frames.len() => self.validate_search(task, progress),
+            (Stage::Step(StepProgress::PartitionCaptured { captured }), Node::Do(_))
+                if depth == self.state.rules.frames.len() =>
+            {
+                self.validate_partition(task, captured)
             }
             (Stage::Step(progress), Node::Do(verb @ Verb::Draw { .. }))
                 if depth == self.state.rules.frames.len()
@@ -961,9 +1000,17 @@ impl RulesTxn {
         let (node, block) = self.node_at(&task)?;
         let node = node.clone();
         match &task.stage {
+            Stage::Step(StepProgress::Search { search: progress }) => {
+                let progress = progress.clone();
+                return self.step_search(task, progress);
+            }
             Stage::Step(StepProgress::SelectCaptured { captured }) => {
                 let captured = captured.clone();
                 return self.step_captured_selection(task, captured, block);
+            }
+            Stage::Step(StepProgress::PartitionCaptured { captured }) => {
+                let captured = captured.clone();
+                return self.step_partition(task, captured);
             }
             Stage::Step(StepProgress::Sequence { .. }) => return self.step_sequence(task),
             Stage::Step(StepProgress::Collect { .. }) => return self.step_collect(task),
