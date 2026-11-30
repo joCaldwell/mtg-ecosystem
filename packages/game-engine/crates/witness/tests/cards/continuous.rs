@@ -232,7 +232,12 @@ fn lane4_exact_fixed_and_announced_base_setters_and_quoted_boundary() {
         VEDALKEN_HUMILIATOR,
         "account:vocabulary:effect=lose-abilities",
     );
-    crate::account_rejects(GRIM_CAPTAINS_LOCKER, "account:vocabulary:keyword=escape");
+    crate::rejects_at(
+        mtg_witness::R5_MANIFEST,
+        GRIM_CAPTAINS_LOCKER,
+        "operand",
+        "operand:granted_ability:quoted",
+    );
 }
 
 #[test]
@@ -991,11 +996,11 @@ fn printed_fixed_color_protection_blocks_bolt_targeting() {
     assert!(r.index(&Candidate::Object { object: bears }).is_some());
 }
 
-// Protection from creature types is not a fixed color; the block account
-// declines its filtered scope.
+// Protection from creature types is not a fixed color; the printed keyword
+// reader does not spell it, so the block account declines the line.
 #[test]
 fn protection_from_subtypes_rejects() {
-    crate::account_rejects(BANESLAYER, "account:vocabulary:scope=filter");
+    crate::account_rejects(BANESLAYER, "account:keywords:unspelled");
 }
 
 // CR 611.3a, 613.1f, 702.12b: Avacyn grants indestructible to other

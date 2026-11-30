@@ -405,8 +405,8 @@ fn unproved_result_and_player_shapes_are_located() {
         ),
         (
             frozen!("b17ea905-0696-4e58-b564-557e87236e27"),
-            "account",
-            "account:vocabulary:event=destroy",
+            "operand",
+            "operand:filter:relation",
         ),
         (
             frozen!("e5223a09-f732-4747-8914-e6546ab0ef4c"),

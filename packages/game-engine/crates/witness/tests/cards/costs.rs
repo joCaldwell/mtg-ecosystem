@@ -1755,5 +1755,5 @@ fn organic_extinction_improvises_generic_only() {
 #[test]
 fn charging_binox_rejects_assist_by_name() {
     const BINOX: &str = record!("0f10f9d1-f9f9-4356-9208-0f21f44bfb97");
-    crate::account_rejects(BINOX, "account:vocabulary:keyword=assist");
+    crate::rejects_at(mtg_witness::R5_MANIFEST, BINOX, "keyword", "keyword:assist");
 }

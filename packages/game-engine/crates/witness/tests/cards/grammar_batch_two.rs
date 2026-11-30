@@ -24,6 +24,17 @@ const HELLKITE: &str = frozen!("6e64f1e0-ddd6-4ee7-8797-086e234b02e8");
 const PADEEM: &str = frozen!("0c7ba712-6a99-4d2f-9242-a2163a11f69c");
 const UNEARTH: &str =
     include_str!("../../../../tests/fixtures/phase1-r5/4e0b647a-6e1a-421b-bca9-8d5e346bda80.json");
+const THINK_TWICE: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4.json");
+
+fn lowered(raw: &str) -> mtg_contracts::Definition {
+    let result = compile_fixture(HEADER, raw);
+    let CompileResult::Lowered { definition } = result else {
+        panic!("whole-card witness did not lower: {result:?}");
+    };
+    definition_tiers(&definition).unwrap();
+    *definition
+}
 
 fn board(card: &str, extra: Option<&str>, step: TurnStep) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
@@ -128,18 +139,132 @@ fn grammar_batch_two_hydra_that_was_not_a_resolving_spell_uses_zero() {
     assert_recoverable((&game).into());
 }
 
-/// Laboratory Drudge's "activated an ability of a card in a graveyard this
-/// turn" is an action history the block account declines.
-#[test]
-fn grammar_batch_two_drudge_rejects_its_graveyard_activation_history() {
-    crate::account_rejects_in(HEADER, DRUDGE, "account:vocabulary:action=activate");
+/// Passes every priority and declares `attackers` until `done` holds at a
+/// priority decision.
+fn pass_until(game: &mut Game, attackers: &[ObjectId], done: impl Fn(&Game) -> bool) {
+    for _ in 0..160 {
+        let d = Driver::request(game, 1);
+        let answer = match d.reason {
+            Reason::Priority if done(game) => return,
+            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Attackers => d.attack(
+                attackers
+                    .iter()
+                    .map(|attacker| (*attacker, PlayerId(1)))
+                    .collect(),
+            ),
+            Reason::Blockers => d.block(vec![]),
+            _ => panic!("unexpected decision while passing: {d:?}"),
+        };
+        game.respond(d.player, d.id, answer).unwrap();
+    }
+    panic!("did not reach the expected priority at {:?}", game.turn());
 }
 
-/// Steel Hellkite's "whose controller was dealt combat damage by this
-/// creature" is a controller match the block account declines.
+fn hand(game: &Game) -> usize {
+    game.state
+        .rules
+        .objects
+        .values()
+        .filter(|object| object.zone == Zone::Hand { owner: PlayerId(0) })
+        .count()
+}
+
+/// Laboratory Drudge: "At the beginning of each end step, draw a card if
+/// you've cast a spell from a graveyard or activated an ability of a card in
+/// a graveyard this turn." The "if" follows the effect, so it is not an
+/// intervening "if" (CR 603.4): the trigger always resolves and both turn
+/// histories are read as it does (CR 608.2c). A flashback cast (CR 702.34a)
+/// draws the card; an end step without one draws nothing.
 #[test]
-fn grammar_batch_two_hellkite_rejects_its_damaged_controller_match() {
-    crate::account_rejects_in(HEADER, HELLKITE, "account:vocabulary:controllerMatches");
+fn grammar_batch_two_drudge_draws_after_a_graveyard_cast() {
+    let definition = lowered(DRUDGE);
+    let triggered = format!("{:?}", definition.triggered);
+    for fact in ["SpellsCastFromGraveyard", "AbilitiesActivatedFromGraveyard"] {
+        assert!(triggered.contains(fact), "{fact}: {triggered}");
+    }
+    for flashback in [false, true] {
+        let mut fixture = board(DRUDGE, Some(THINK_TWICE), TurnStep::PrecombatMain)
+            .permanent_or_hand("Laboratory Drudge", 0, 0, false)
+            .card("Think Twice", 0, 0, Zone::Graveyard { owner: PlayerId(0) });
+        for _ in 0..3 {
+            fixture = fixture.permanent_or_hand("Island", 0, 0, false);
+        }
+        let mut game = Game::new(fixture.libraries("Island", 5).prepare());
+        let mut expected = hand(&game);
+        if flashback {
+            Driver::cast(&mut game, CardId(1));
+            Driver::pay(&mut game, &[2, 3, 4]);
+            resolve(&mut game);
+            expected += 1;
+            assert_eq!(game.zone(Driver::object(&game, 1)), Some(Zone::Exile));
+        }
+        assert_eq!(hand(&game), expected);
+        pass_until(&mut game, &[], |g| g.turn().step == TurnStep::End);
+        assert_eq!(game.state.rules.stack.len(), 1);
+        resolve(&mut game);
+        assert_eq!(hand(&game), expected + usize::from(flashback));
+        assert_recoverable((&game).into());
+    }
+}
+
+/// Steel Hellkite's "{X}: Destroy each nonland permanent with mana value X
+/// whose controller was dealt combat damage by this creature this turn"
+/// lowers the controller history into the destroyed set (CR 120.2a, 510.2).
+/// Only the damaged player's permanent with mana value X is destroyed; the
+/// same activation without combat damage destroys nothing.
+#[test]
+fn grammar_batch_two_hellkite_destroys_only_the_damaged_controllers_permanents() {
+    let definition = lowered(HELLKITE);
+    assert!(crate::has_verb(&definition, |verb| matches!(
+        verb,
+        mtg_contracts::kir::Verb::Destroy { .. }
+    )));
+    let activated = format!("{:?}", definition.activated);
+    assert!(
+        activated.contains("ControllerTookSourceCombatDamage")
+            && activated.contains("NotType")
+            && activated.contains("AnnouncedX"),
+        "{activated}"
+    );
+    for attack in [false, true] {
+        let mut game = Game::new(
+            board(HELLKITE, None, TurnStep::PrecombatMain)
+                .permanent_or_hand("Steel Hellkite", 0, 0, false)
+                .permanent_or_hand("Sol Ring", 0, 0, false)
+                .permanent_or_hand("Sol Ring", 1, 1, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .libraries("Island", 5)
+                .prepare(),
+        );
+        let hellkite = Driver::object(&game, 0);
+        let attackers = if attack { vec![hellkite] } else { vec![] };
+        pass_until(&mut game, &attackers, |g| {
+            g.turn().step == TurnStep::PostcombatMain
+        });
+        assert_eq!(
+            game.state.rules.players[1].life,
+            if attack { 35 } else { 40 }.into()
+        );
+        Driver::action(
+            &mut game,
+            Action::ActivateAbility {
+                object: hellkite,
+                ability: 1,
+            },
+        );
+        choose_x(&mut game, 1);
+        Driver::pay(&mut game, &[4]);
+        resolve(&mut game);
+        let battlefield = |game: &Game, id| {
+            matches!(game.zone(Driver::object(game, id)), Some(Zone::Battlefield))
+        };
+        assert!(battlefield(&game, 1), "the undamaged controller's Sol Ring");
+        assert_eq!(battlefield(&game, 2), !attack, "the damaged Sol Ring");
+        assert!(battlefield(&game, 3), "mana value 2 is not X");
+        assert_recoverable((&game).into());
+    }
 }
 
 #[test]

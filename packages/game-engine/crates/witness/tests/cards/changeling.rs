@@ -101,7 +101,7 @@ fn q(value: i64) -> Quantity {
 /// printed characteristics, not keywords, so they hold in every zone; an
 /// Equipment's "is every creature type" is its own unfiltered layer-4
 /// effect (CR 205.3d), and a scope reaching other zones rejects at the
-/// block account.
+/// static modifier.
 #[test]
 fn changeling_lowers_as_a_characteristic_in_every_zone() {
     for raw in [
@@ -121,7 +121,12 @@ fn changeling_lowers_as_a_characteristic_in_every_zone() {
     assert!(stalactite.static_abilities.iter().any(|a| matches!(&a.effect,
         StaticEffect::Continuous { affects: Scope::Attachment { filter, .. }, changes, condition: None }
             if filter.0.is_empty() && *changes == [Change::AllCreatureTypes])));
-    crate::account_rejects(MASKWOOD_NEXUS, "account:vocabulary:outsideZone");
+    crate::rejects_at(
+        mtg_witness::R5_MANIFEST,
+        MASKWOOD_NEXUS,
+        "static",
+        "static:modifier:all-creature-types:scope",
+    );
 }
 
 /// CR 205.3m, 613.4c: a changeling is a Sliver and a Soldier, so both lords'

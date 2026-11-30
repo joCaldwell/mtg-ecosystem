@@ -2,9 +2,9 @@
 //!
 //! **Supported.** Every parsed face of the card, with one archived line per
 //! ability block, each block a spell, activated, triggered, static, chapter,
-//! loyalty or keyword block whose AST is built only from the vocabulary in
-//! [`FIELDS`] and [`VALUES`] (colors, types, subtypes, supertypes and
-//! counter kinds are data and pass as printed). Each reference resolves
+//! loyalty or keyword block built only from the typed variants
+//! [`unadmitted`] admits; each variant's fields are its lowerer's, which
+//! reads the complete instruction or rejects. Each reference resolves
 //! locally, from the AST and the printed text alone:
 //!
 //! | AST reference | Account | Rules |
@@ -44,8 +44,10 @@
 //! activated or triggered keyword abilities, CR 702) the ability's.
 //!
 //! **Rejected shapes reject the card**, located at `account` with their
-//! reason: an AST field or value outside the vocabulary
-//! (`vocabulary:<field>[=<value>]`); another pronoun or player word; a
+//! reason: a variant outside the admitted ones (`vocabulary:<field>=<tag>`),
+//! an instruction outside a step list or self-replacement (`scope:<field>`)
+//! or an unread keyword printing (`keyword:<field>`); another pronoun, or a
+//! relation field's player word (`relation:<field>=<word>`); a
 //! nested ability other than a quoted grant, or a delayed or reflexive
 //! trigger whose instructions take its own targets, relations or bound
 //! values (CR 603.7, 603.12); a pronoun inside a delayed trigger whose event
@@ -94,7 +96,6 @@ use crate::resolution::{
     SpanSegmentFields, SpanSegmentTrivia, StepResultRole, entry_path,
 };
 use crate::rules::each_other_player;
-use serde::de::{MapAccess, SeqAccess, Visitor};
 #[cfg(test)]
 use serde_json::Value;
 
@@ -134,36 +135,36 @@ fn face_account(
     if !face.ok || face.lines.iter().any(|line| !line.ok) {
         return Ok(Err(no("face:unparsed")));
     }
-    let Ok(Node::Arr(abilities)) = decode::<Node>(face.abilities.get(), "abilities") else {
-        return Ok(Err(no("face:abilities")));
-    };
     let Ok(typed) = decode::<Vec<ast::Ability>>(face.abilities.get(), "abilities") else {
         return Ok(Err(no("face:abilities")));
     };
-    if abilities.len() != face.lines.len() || typed.len() != face.lines.len() {
+    if typed.len() != face.lines.len() {
         return Ok(Err(no("face:line-count")));
     }
     let permanent = permanent(&source.type_line);
     let entry_choices = entry_choices(&typed);
-    let mut blocks = Vec::with_capacity(abilities.len());
-    for (block, ((whole, typed), line)) in abilities.iter().zip(&typed).zip(&face.lines).enumerate()
-    {
-        let pruned = without_closed_riders(whole, typed);
-        let ability = pruned.as_ref().unwrap_or(whole);
+    let mut blocks = Vec::with_capacity(typed.len());
+    for (block, (typed, line)) in typed.iter().zip(&face.lines).enumerate() {
+        // CR 106.6: a mana ability's spending rider in one of the exact
+        // forms the mana-rider lowerer reads whole ("that spell can't be
+        // countered") is read without its references; its steps stay in
+        // the block's step map.
+        let omit = crate::resolution::closed_rider(typed)
+            .is_some()
+            .then_some("/effects/0/steps/0/riders");
         let mut paths = AbilityPaths::new(typed);
-        if pruned.is_some() {
-            paths.omit_subtree("/effects/0/steps/0/riders");
+        if let Some(omit) = omit {
+            paths.omit_subtree(omit);
         }
-        if let Some(field) = unadmitted(ability, None, "", &paths) {
-            return Ok(Err(Decline(format!("vocabulary:{field}"))));
+        let tree = Tree::new(typed, omit);
+        if let Err(decline) = unadmitted(&tree) {
+            return Ok(Err(decline));
         }
         let linked: Vec<_> = entry_choices
             .iter()
             .filter(|c| c.block != block)
             .cloned()
             .collect();
-        let omit = pruned.is_some().then_some("/effects/0/steps/0/riders");
-        let tree = Tree::new(typed, omit);
         let refs = match refs(
             &paths,
             &tree,
@@ -197,32 +198,6 @@ fn face_account(
         });
     }
     Ok(Ok(blocks))
-}
-
-/// CR 106.6: a mana ability whose spending rider the mana-rider lowerer
-/// reads whole, as one of its exact forms ("that spell can't be
-/// countered"), without its references; the account reads the rest of the
-/// block. The rider's steps stay in the block's step map.
-fn without_closed_riders(ability: &Node, typed: &ast::Ability) -> Option<Node> {
-    crate::resolution::closed_rider(typed)?;
-    let mut pruned = ability.clone();
-    let Node::Obj(fields) = &mut pruned else {
-        return None;
-    };
-    let (_, Node::Arr(effects)) = fields.iter_mut().find(|(k, _)| k == "effects")? else {
-        return None;
-    };
-    let Node::Obj(effect) = effects.first_mut()? else {
-        return None;
-    };
-    let (_, Node::Arr(steps)) = effect.iter_mut().find(|(k, _)| k == "steps")? else {
-        return None;
-    };
-    let Node::Obj(step) = steps.first_mut()? else {
-        return None;
-    };
-    step.retain(|(k, _)| k != "riders");
-    Some(pruned)
 }
 
 /// A choice an instruction makes: its block, step and category.
@@ -354,156 +329,6 @@ fn permanent(type_line: &str) -> bool {
             "Artifact" | "Battle" | "Creature" | "Enchantment" | "Land" | "Planeswalker"
         )
     }) && !words().any(|word| matches!(word, "Instant" | "Sorcery"))
-}
-
-/// The archived AST in its printed field order.
-#[derive(Clone, PartialEq)]
-enum Node {
-    Null,
-    Bool(bool),
-    Number,
-    Str(String),
-    Arr(Vec<Node>),
-    Obj(Vec<(String, Node)>),
-}
-
-impl Node {
-    fn is_scalar(&self) -> bool {
-        !matches!(self, Node::Arr(_) | Node::Obj(_))
-    }
-}
-
-impl<'de> Deserialize<'de> for Node {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct NodeVisitor;
-        impl<'de> Visitor<'de> for NodeVisitor {
-            type Value = Node;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("JSON")
-            }
-            fn visit_unit<E>(self) -> Result<Node, E> {
-                Ok(Node::Null)
-            }
-            fn visit_bool<E>(self, v: bool) -> Result<Node, E> {
-                Ok(Node::Bool(v))
-            }
-            fn visit_i64<E>(self, _: i64) -> Result<Node, E> {
-                Ok(Node::Number)
-            }
-            fn visit_u64<E>(self, _: u64) -> Result<Node, E> {
-                Ok(Node::Number)
-            }
-            fn visit_f64<E>(self, _: f64) -> Result<Node, E> {
-                Ok(Node::Number)
-            }
-            fn visit_str<E>(self, v: &str) -> Result<Node, E> {
-                Ok(Node::Str(v.to_owned()))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Node, A::Error> {
-                let mut items = vec![];
-                while let Some(item) = seq.next_element()? {
-                    items.push(item);
-                }
-                Ok(Node::Arr(items))
-            }
-            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Node, M::Error> {
-                let mut fields = vec![];
-                while let Some(field) = map.next_entry()? {
-                    fields.push(field);
-                }
-                Ok(Node::Obj(fields))
-            }
-        }
-        d.deserialize_any(NodeVisitor)
-    }
-}
-
-fn esc(key: &str) -> String {
-    key.replace('~', "~0").replace('/', "~1")
-}
-
-/// Fields that carry printed names, symbols and labels rather than
-/// structure; their scalar values are not vocabulary.
-const NAMES: &[&str] = &[
-    "abilityWord",
-    "chosenName",
-    "keywordText",
-    "label",
-    "name",
-    "noun",
-    "selectionId",
-    "subtypes",
-    "symbols",
-    "text",
-    "tokenName",
-    "value",
-    "word",
-];
-/// Fields whose values are printed characteristics: any value is data.
-const DATA: &[&str] = &[
-    "cardType",
-    "color",
-    "colors",
-    "counter",
-    "nonColors",
-    "nonSubtypes",
-    "nonSupertypes",
-    "nonTypes",
-    "subtype",
-    "subtypes",
-    "supertypes",
-    "type",
-    "types",
-];
-
-/// The first field or structural value of `node` outside the account's
-/// vocabulary, as `field` or `field=value`.
-fn unadmitted(
-    node: &Node,
-    field: Option<&str>,
-    path: &str,
-    paths: &AbilityPaths<'_>,
-) -> Option<String> {
-    match node {
-        Node::Obj(_) if paths.player(path).is_some_and(each_other_player) => None,
-        Node::Obj(fields) => fields.iter().find_map(|(key, value)| {
-            let printed = NAMES.contains(&key.as_str())
-                && match value {
-                    Node::Arr(items) => items.iter().all(Node::is_scalar),
-                    other => other.is_scalar(),
-                };
-            if printed {
-                None
-            } else if FIELDS.contains(&key.as_str()) {
-                unadmitted(value, Some(key), &format!("{path}/{}", esc(key)), paths)
-            } else {
-                Some(key.clone())
-            }
-        }),
-        Node::Arr(items) => items
-            .iter()
-            .enumerate()
-            .find_map(|(index, item)| unadmitted(item, field, &format!("{path}/{index}"), paths)),
-        Node::Str(_) | Node::Bool(_) => {
-            let Some(field) = field else {
-                return Some("<scalar>".into());
-            };
-            if DATA.contains(&field) {
-                return None;
-            }
-            let value = match node {
-                Node::Str(s) => s.as_str(),
-                Node::Bool(true) => "true",
-                _ => "false",
-            };
-            let known = VALUES
-                .iter()
-                .find(|(name, _)| *name == field)
-                .is_some_and(|(_, values)| values.contains(&value));
-            (!known).then(|| format!("{field}={value}"))
-        }
-        Node::Null | Node::Number => None,
-    }
 }
 
 /// Why the account names no proof for a block: the located shape it declines.
@@ -787,6 +612,353 @@ impl<'a> Tree<'a> {
     }
 }
 
+/// The block shapes the account proves, by typed variant: a block or
+/// quoted ability of a kind below, and instructions, static effects,
+/// triggers, conditions, costs, amounts and durations of the variants
+/// below, each instruction a member of a step list or a self-replacement's
+/// original or replacing instruction. Any other variant declines as
+/// `vocabulary:<field>=<tag>`, an instruction elsewhere as `scope:<field>`,
+/// and a keyword's alternative, prototype, gift, companion, pairing, craft
+/// or variable printing as `keyword:<field>`. A variant's fields are the
+/// lowerers': each reads its complete instruction or rejects.
+fn unadmitted(tree: &Tree<'_>) -> Proof<()> {
+    use ast::AbilityNode as N;
+    for (path, nodes) in &tree.nodes {
+        let tag = |field: &str| {
+            let word = tree
+                .at
+                .get(path)
+                .and_then(|&object| tree.word(object, field));
+            Decline(format!("vocabulary:{field}={}", word.unwrap_or("?")))
+        };
+        for node in nodes {
+            match *node {
+                N::Ability(ability) if !admitted_ability(ability) => return Err(tag("kind")),
+                N::Effect(effect) => {
+                    instruction_position(tree, path)?;
+                    if !admitted_effect(effect) {
+                        return Err(tag("effect"));
+                    }
+                }
+                N::StaticEffect(effect) if !admitted_static(effect) => return Err(tag("static")),
+                N::Trigger(ast::Trigger::Variant37(phase))
+                    if !matches!(
+                        phase.phase,
+                        ast::PhaseName::Combat
+                            | ast::PhaseName::DrawStep
+                            | ast::PhaseName::EndStep
+                            | ast::PhaseName::PostcombatMain
+                            | ast::PhaseName::PrecombatMain
+                            | ast::PhaseName::SecondMain
+                            | ast::PhaseName::Upkeep
+                    ) =>
+                {
+                    return Err(tag("phase"));
+                }
+                N::Trigger(trigger) if !admitted_trigger(trigger) => return Err(tag("trigger")),
+                N::Condition(condition) if !admitted_condition(condition) => {
+                    return Err(tag("condition"));
+                }
+                N::Cost(cost) if !admitted_cost(cost) => return Err(tag("cost")),
+                N::Amount(amount) if !admitted_amount(amount) => return Err(tag("amount")),
+                N::Duration(duration) if !admitted_duration(duration) => {
+                    return Err(tag("duration"));
+                }
+                N::Keyword(keyword) => keyword_printing(keyword)?,
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// An instruction is a step of a sentence or of a grouping instruction,
+/// or a self-replacement's original or replacing instruction (or a step of
+/// either's sequence); one anywhere else ("otherwise", a choice's options)
+/// declines as `scope:<field>`.
+fn instruction_position(tree: &Tree<'_>, path: &str) -> Proof<()> {
+    use ast::AbilityNode as N;
+    let Some((parent, field)) = holder(path) else {
+        return Ok(());
+    };
+    let instruction = |at: &str| tree.nodes(at).any(|node| matches!(node, N::Effect(_)));
+    let outer = holder(parent).map(|(_, outer)| outer);
+    let proved = match field {
+        "steps" => {
+            tree.nodes(parent)
+                .any(|node| matches!(node, N::Sentence(_) | N::Effect(_)))
+                || matches!(outer, Some("original" | "instead"))
+        }
+        "original" | "instead" => instruction(parent),
+        _ => false,
+    };
+    if proved {
+        return Ok(());
+    }
+    let field = if field == "steps" {
+        outer.unwrap_or(field)
+    } else {
+        field
+    };
+    Err(Decline(format!("scope:{field}")))
+}
+
+fn admitted_ability(ability: &ast::Ability) -> bool {
+    use ast::Ability as A;
+    matches!(
+        ability,
+        A::Activated(_)
+            | A::AdditionalCost(_)
+            | A::Chapter(_)
+            | A::Keywords(_)
+            | A::Loyalty(_)
+            | A::Spell(_)
+            | A::Static(_)
+            | A::Triggered(_)
+    )
+}
+
+fn admitted_effect(effect: &ast::Effect) -> bool {
+    use ast::Effect as E;
+    match effect {
+        E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
+        _ => matches!(
+            effect,
+            E::AddMana(_)
+                | E::AdditionalLandPlays(_)
+                | E::Become(_)
+                | E::Cant(_)
+                | E::Color(_)
+                | E::CombatRule(_)
+                | E::Counter(_)
+                | E::CreateDelayedTrigger(_)
+                | E::CreateToken(_)
+                | E::CreatureType(_)
+                | E::Damage(_)
+                | E::DeclareTarget(_)
+                | E::Destroy(_)
+                | E::Discard(_)
+                | E::Draw(_)
+                | E::Exile(_)
+                | E::Fight(_)
+                | E::GainAbilities(_)
+                | E::GainControl(_)
+                | E::GetCounters(_)
+                | E::LookAt(_)
+                | E::Mill(_)
+                | E::Modal(_)
+                | E::ModifyCharacteristics(_)
+                | E::MoveZone(_)
+                | E::OptionalGroup(_)
+                | E::PayCost(_)
+                | E::PreventDamage(_)
+                | E::Pump(_)
+                | E::PutCounters(_)
+                | E::Regenerate(_)
+                | E::RemoveCounters(_)
+                | E::ReturnToHand(_)
+                | E::Reveal(_)
+                | E::Sacrifice(_)
+                | E::Search(_)
+                | E::SelfReplacement(_)
+                | E::SetPt(_)
+                | E::Shuffle(_)
+                | E::ShuffleIntoLibrary(_)
+                | E::Simultaneous(_)
+                | E::Variant52(_)
+                | E::Variant99(_)
+                | E::Variant105(_)
+                | E::Variant111(_)
+        ),
+    }
+}
+
+fn admitted_static(effect: &ast::StaticEffect) -> bool {
+    use ast::StaticEffect as S;
+    matches!(
+        effect,
+        S::AdditionalLandPlays(_)
+            | S::AsEnters(_)
+            | S::Cant(_)
+            | S::CdaPt(_)
+            | S::CdaTypes(_)
+            | S::CombatRule(_)
+            | S::Conditional(_)
+            | S::CostModification(_)
+            | S::EntersTapped(_)
+            | S::EntersWithCounters(_)
+            | S::EntryChoice(_)
+            | S::Group(_)
+            | S::Modify(_)
+            | S::MustAttack(_)
+            | S::PlayPermission(_)
+            | S::PlayerRule(_)
+            | S::PreventDamage(_)
+            | S::Prohibit(_)
+            | S::Replacement(_)
+    )
+}
+
+fn admitted_trigger(trigger: &ast::Trigger) -> bool {
+    use ast::Trigger as T;
+    match trigger {
+        T::Variant25(change) => {
+            matches!(change.trigger, ast::TriggerVariant25Trigger::BecomesTapped)
+        }
+        T::Variant33(change) => {
+            matches!(change.trigger, ast::TriggerVariant33Trigger::TurnedFaceUp)
+        }
+        _ => matches!(
+            trigger,
+            T::AnyOf(_)
+                | T::Attacks(_)
+                | T::AttacksAndIsntBlocked(_)
+                | T::BecomesBlocked(_)
+                | T::BecomesTarget(_)
+                | T::Blocks(_)
+                | T::Cast(_)
+                | T::Cycle(_)
+                | T::DealsDamage(_)
+                | T::Dies(_)
+                | T::Discards(_)
+                | T::Draws(_)
+                | T::Enters(_)
+                | T::FirstEachTurn(_)
+                | T::GainsLife(_)
+                | T::IsDealtDamage(_)
+                | T::Leaves(_)
+                | T::PhaseInTurn(_)
+                | T::PutIntoGraveyard(_)
+                | T::Sacrifices(_)
+                | T::Variant37(_)
+        ),
+    }
+}
+
+fn admitted_condition(condition: &ast::Condition) -> bool {
+    use ast::Condition as C;
+    matches!(
+        condition,
+        C::Attacked(_)
+            | C::CardsInHand(_)
+            | C::CastCount(_)
+            | C::Compare(_)
+            | C::Conditions(_)
+            | C::Control(_)
+            | C::ControlCount(_)
+            | C::ControlsSubset(_)
+            | C::Count(_)
+            | C::IsFilter(_)
+            | C::Kicked(_)
+            | C::LifeChange(_)
+            | C::LifeTotal(_)
+            | C::Not(_)
+            | C::NotYourTurn(_)
+            | C::OpponentCount(_)
+            | C::Pays(_)
+            | C::PlayerActionHistory(_)
+            | C::Remains(_)
+            | C::Status(_)
+            | C::YouDo(_)
+            | C::YouDont(_)
+            | C::YourTurn(_)
+            | C::ZoneChangeHistory(_)
+    )
+}
+
+fn admitted_cost(cost: &ast::Cost) -> bool {
+    use ast::Cost as C;
+    matches!(
+        cost,
+        C::Discard(_)
+            | C::Exile(_)
+            | C::Mana(_)
+            | C::PayLife(_)
+            | C::RemoveCounters(_)
+            | C::Reveal(_)
+            | C::Sacrifice(_)
+            | C::TapObjects(_)
+            | C::TapSelf(_)
+    )
+}
+
+fn admitted_amount(amount: &ast::Amount) -> bool {
+    use ast::Amount as A;
+    matches!(
+        amount,
+        A::Attribute(_)
+            | A::AttributeExtremum(_)
+            | A::AttributeSum(_)
+            | A::Chosen(_)
+            | A::Count(_)
+            | A::CounterCount(_)
+            | A::Devotion(_)
+            | A::DistinctCount(_)
+            | A::Fixed(_)
+            | A::Half(_)
+            | A::LifeTotal(_)
+            | A::ManaSymbols(_)
+            | A::Minus(_)
+            | A::Plus(_)
+            | A::Product(_)
+            | A::StartingLifeTotal(_)
+            | A::ThatMuch(_)
+            | A::Twice(_)
+            | A::Variant(_)
+            | A::X(_)
+    )
+}
+
+fn admitted_duration(duration: &ast::Duration) -> bool {
+    use ast::Duration as D;
+    matches!(
+        duration,
+        D::AsLongAs(_) | D::EndOfTurn(_) | D::ThisTurn(_) | D::YourNextTurn(_)
+    )
+}
+
+/// CR 702: a keyword printing the account reads is its name, costs,
+/// restriction, amount, bindings and protection or enchant filters; its
+/// other printings (an alternative cost's additional costs, a prototype,
+/// a gift, a companion condition, a pairing, craft materials, variable
+/// constraints, an enchanted player) decline. Cost modifications decline
+/// in the walk, with their keyword's position.
+fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
+    let ast::KeywordInstance {
+        keyword: _,
+        cost: _,
+        cost_modifications: _,
+        restriction: _,
+        amount: _,
+        bindings: _,
+        from: _,
+        filter: _,
+        variable_constraints,
+        materials,
+        companion,
+        paired_with,
+        enchant_player,
+        prototype,
+        additional_costs,
+        gift,
+    } = keyword;
+    for (field, printed) in [
+        ("additional-costs", additional_costs.is_some()),
+        ("companion", companion.is_some()),
+        ("enchant-player", enchant_player.is_some()),
+        ("gift", gift.is_some()),
+        ("materials", materials.is_some()),
+        ("paired-with", paired_with.is_some()),
+        ("prototype", prototype.is_some()),
+        ("variable-constraints", variable_constraints.is_some()),
+    ] {
+        if printed {
+            return Err(Decline(format!("keyword:{field}")));
+        }
+    }
+    Ok(())
+}
+
 /// CR 113.10: an ability a static grants in quotes.
 fn quoted_at(path: &str) -> bool {
     path.strip_suffix("/ability")
@@ -865,6 +1037,15 @@ fn relation(field: &str, word: &str) -> Relation {
         }
         ("control", "not-you") => Relation::Derived(PlayerRelation::OtherPlayers),
         ("owner", "their") => Relation::Their,
+        // Words of these fields that name no player of the block: this
+        // turn, the next turn, any or every player's, a damage recipient.
+        ("during", "this-turn")
+        | ("owner", "all-opponents" | "all-players" | "any")
+        | ("to", "any" | "any-target" | "each" | "object" | "player" | "your")
+        | ("turn", "next")
+        | ("whose", "each-player") => Relation::Unrelated,
+        // Any other word of a relation field names a player the account
+        // does not prove.
         (
             "battlefieldController"
             | "control"
@@ -875,18 +1056,10 @@ fn relation(field: &str, word: &str) -> Relation {
             | "to"
             | "turn"
             | "whose",
-            "active-player"
-            | "activator"
-            | "an-opponent"
-            | "each-affected-objects-controller"
-            | "each-opponent"
-            | "its-owner"
-            | "not-you"
-            | "opponent"
-            | "owner"
-            | "that-player"
-            | "their",
+            _,
         ) => Relation::Other,
+        // Other fields' words are typed tags and characteristics, which the
+        // walker's typed arms and the lowerers read.
         _ => Relation::Unrelated,
     }
 }
@@ -3192,753 +3365,6 @@ fn symbol_factor(before_brace: &str) -> Proof<u64> {
     }
 }
 
-/// Every field name a claimed block may carry.
-const FIELDS: &[&str] = &[
-    "a",
-    "abilities",
-    "ability",
-    "abilityKind",
-    "action",
-    "additional",
-    "all",
-    "allOf",
-    "allocation",
-    "allowance",
-    "among",
-    "amount",
-    "anyOf",
-    "atLeast",
-    "attackers",
-    "attribute",
-    "b",
-    "before",
-    "bindings",
-    "blockers",
-    "blocking",
-    "by",
-    "capacity",
-    "cardTypes",
-    "caster",
-    "category",
-    "cause",
-    "change",
-    "chapters",
-    "characteristic",
-    "choice",
-    "chosenBy",
-    "chosenColor",
-    "chosenType",
-    "cls",
-    "color",
-    "colorOnly",
-    "colorless",
-    "colors",
-    "combat",
-    "combine",
-    "comparison",
-    "condition",
-    "conditionKind",
-    "conditionPosition",
-    "conditions",
-    "constraint",
-    "control",
-    "controlledBy",
-    "controller",
-    "controllerAtMove",
-    "cost",
-    "costModifications",
-    "costs",
-    "count",
-    "counter",
-    "counterConstraints",
-    "decidedBy",
-    "declined",
-    "defender",
-    "defenders",
-    "direction",
-    "duration",
-    "during",
-    "effect",
-    "effects",
-    "event",
-    "eventScope",
-    "events",
-    "exactly",
-    "extremum",
-    "factor",
-    "factors",
-    "family",
-    "filter",
-    "for",
-    "forEach",
-    "frequency",
-    "from",
-    "fromAmong",
-    "gained",
-    "groupConstraints",
-    "grouping",
-    "in",
-    "inAddition",
-    "instead",
-    "involving",
-    "keyword",
-    "keywords",
-    "kind",
-    "library",
-    "limit",
-    "mana",
-    "match",
-    "max",
-    "maximum",
-    "members",
-    "min",
-    "minimum",
-    "mode",
-    "modifier",
-    "modifiers",
-    "monocolored",
-    "multicolored",
-    "multiplier",
-    "nextOnly",
-    "nonColors",
-    "nonSubtypes",
-    "nonSupertypes",
-    "nonToken",
-    "nonTypes",
-    "number",
-    "occurrence",
-    "of",
-    "on",
-    "op",
-    "operation",
-    "optional",
-    "options",
-    "orPlayer",
-    "order",
-    "ordinal",
-    "original",
-    "other",
-    "otherThan",
-    "own",
-    "owner",
-    "per",
-    "period",
-    "permanent",
-    "permission",
-    "phase",
-    "player",
-    "plural",
-    "pool",
-    "position",
-    "power",
-    "predefined",
-    "pretend",
-    "pretense",
-    "prevent",
-    "prevention",
-    "prohibition",
-    "properties",
-    "property",
-    "quantity",
-    "random",
-    "recipients",
-    "ref",
-    "refs",
-    "regenerationForbidden",
-    "relation",
-    "removal",
-    "replace",
-    "replacement",
-    "restriction",
-    "restrictions",
-    "round",
-    "rule",
-    "scope",
-    "selection",
-    "shield",
-    "sign",
-    "snapshot",
-    "source",
-    "sources",
-    "spec",
-    "spells",
-    "stat",
-    "statedAs",
-    "static",
-    "status",
-    "steps",
-    "subject",
-    "subtypes",
-    "supertypes",
-    "tapped",
-    "targetPolicy",
-    "targets",
-    "than",
-    "time",
-    "timing",
-    "to",
-    "token",
-    "tokens",
-    "top",
-    "toughness",
-    "trigger",
-    "turn",
-    "type",
-    "types",
-    "under",
-    "upTo",
-    "use",
-    "uses",
-    "value",
-    "variable",
-    "what",
-    "which",
-    "who",
-    "whose",
-    "withAbility",
-    "withoutAbility",
-    "withoutDying",
-    "zone",
-    "zones",
-];
-
-/// Every value a claimed block may give each named field (booleans as
-/// `true`/`false`); a field absent here admits no string or boolean value.
-const VALUES: &[(&str, &[&str])] = &[
-    ("abilityKind", &["activated", "triggered"]),
-    (
-        "action",
-        &[
-            "attack",
-            "attack-or-block",
-            "be-blocked",
-            "be-countered",
-            "block",
-            "cast",
-            "create-token",
-            "investigate",
-            "play-land",
-            "populate",
-            "proliferate",
-        ],
-    ),
-    ("all", &["true"]),
-    ("allocation", &["distinct-objects"]),
-    (
-        "amount",
-        &[
-            "attribute",
-            "attribute-extremum",
-            "attribute-sum",
-            "chosen",
-            "count",
-            "counter-count",
-            "devotion",
-            "distinct-count",
-            "event-quantity",
-            "fixed",
-            "half",
-            "life-total",
-            "mana-symbols",
-            "minus",
-            "plus",
-            "product",
-            "starting-life-total",
-            "that-much",
-            "twice",
-            "x",
-        ],
-    ),
-    ("attribute", &["mana-value", "power", "toughness"]),
-    ("before", &["declare-attackers"]),
-    ("category", &["color", "creature-type"]),
-    ("cause", &["any", "effect"]),
-    ("change", &["gained", "lost"]),
-    (
-        "characteristic",
-        &["basic-land-type", "card-type", "color", "name"],
-    ),
-    ("choice", &["chosen-type", "chosen-value"]),
-    (
-        "cls",
-        &["ability", "card", "permanent", "source", "spell", "token"],
-    ),
-    ("colorOnly", &["false", "true"]),
-    ("colorless", &["false", "true"]),
-    ("combat", &["true"]),
-    ("combine", &["all", "any-nonempty"]),
-    (
-        "condition",
-        &[
-            "all-of",
-            "any-of",
-            "attacked",
-            "cards-in-hand",
-            "cast-count",
-            "compare",
-            "control",
-            "control-count",
-            "controls-subset",
-            "count",
-            "is-filter",
-            "kicked",
-            "life-change",
-            "life-total",
-            "not",
-            "not-your-turn",
-            "opponent-count",
-            "pays",
-            "player-action-history",
-            "remains",
-            "status",
-            "you-do",
-            "you-dont",
-            "your-turn",
-            "zone-change-history",
-        ],
-    ),
-    ("conditionKind", &["if", "unless"]),
-    ("conditionPosition", &["after"]),
-    ("constraint", &["pairwise-different", "shared-value"]),
-    ("control", &["not-you", "opponent", "you"]),
-    ("controller", &["owner", "you"]),
-    (
-        "cost",
-        &[
-            "discard",
-            "exile",
-            "mana",
-            "pay-life",
-            "remove-counters",
-            "reveal",
-            "sacrifice",
-            "tap-objects",
-            "tap-self",
-        ],
-    ),
-    ("defender", &["object", "player"]),
-    ("direction", &["increase", "reduce"]),
-    (
-        "duration",
-        &["as-long-as", "end-of-turn", "this-turn", "your-next-turn"],
-    ),
-    ("during", &["this-turn", "your"]),
-    (
-        "effect",
-        &[
-            "add-mana",
-            "additional-land-plays",
-            "become",
-            "cant",
-            "choose-value",
-            "combat-rule",
-            "counter",
-            "create-delayed-trigger",
-            "create-token",
-            "damage",
-            "declare-target",
-            "destroy",
-            "discard",
-            "draw",
-            "exile",
-            "fight",
-            "gain-abilities",
-            "gain-control",
-            "gain-life",
-            "get-counters",
-            "keyword-action",
-            "look-at",
-            "lose-life",
-            "mill",
-            "modal",
-            "modify-characteristics",
-            "move-zone",
-            "optional-group",
-            "pay-cost",
-            "prevent-damage",
-            "pump",
-            "put-counters",
-            "regenerate",
-            "remove-counters",
-            "return-to-hand",
-            "reveal",
-            "sacrifice",
-            "scry",
-            "search",
-            "self-replacement",
-            "set-pt",
-            "shuffle",
-            "shuffle-into-library",
-            "simultaneous",
-            "surveil",
-            "tap",
-            "transform",
-            "untap",
-        ],
-    ),
-    (
-        "event",
-        &[
-            "create-token",
-            "damage",
-            "dies",
-            "discard",
-            "draw",
-            "enters",
-            "exile",
-            "leaves-battlefield",
-            "life-change",
-            "mill",
-            "put-counters",
-            "sacrifice",
-        ],
-    ),
-    ("extremum", &["maximum"]),
-    ("family", &["creature", "land"]),
-    ("frequency", &["each-combat"]),
-    ("from", &["battlefield"]),
-    ("gained", &["keyword", "quoted"]),
-    ("grouping", &["one-or-more"]),
-    ("inAddition", &["types"]),
-    (
-        "keyword",
-        &[
-            "affinity",
-            "afflict",
-            "afterlife",
-            "annihilator",
-            "battle cry",
-            "bushido",
-            "buyback",
-            "changeling",
-            "convoke",
-            "crew",
-            "cycling",
-            "dash",
-            "deathtouch",
-            "defender",
-            "delve",
-            "dethrone",
-            "double strike",
-            "echo",
-            "enchant",
-            "encore",
-            "equip",
-            "evoke",
-            "exalted",
-            "fear",
-            "first strike",
-            "flanking",
-            "flash",
-            "flashback",
-            "flying",
-            "haste",
-            "hexproof",
-            "horsemanship",
-            "improvise",
-            "indestructible",
-            "intimidate",
-            "kicker",
-            "landwalk",
-            "lifelink",
-            "megamorph",
-            "melee",
-            "menace",
-            "mentor",
-            "morph",
-            "myriad",
-            "protection",
-            "prowess",
-            "rampage",
-            "reach",
-            "retrace",
-            "shadow",
-            "shroud",
-            "skulk",
-            "soulshift",
-            "training",
-            "trample",
-            "typecycling",
-            "unearth",
-            "vigilance",
-            "ward",
-        ],
-    ),
-    (
-        "kind",
-        &[
-            "activated",
-            "additional-cost",
-            "all",
-            "chapter",
-            "combat",
-            "keywords",
-            "loyalty",
-            "noncombat",
-            "spell",
-            "static",
-            "triggered",
-        ],
-    ),
-    (
-        "mana",
-        &[
-            "any-color",
-            "any-one-color",
-            "choice",
-            "chosen-color",
-            "combination",
-            "commander-color",
-            "could-produce",
-            "fixed",
-        ],
-    ),
-    ("match", &["creation-event", "filter", "object"]),
-    ("maximum", &["unlimited"]),
-    ("mode", &["exclude", "only"]),
-    (
-        "modifier",
-        &[
-            "abilities",
-            "base-pt",
-            "cant",
-            "cant-have-abilities",
-            "colors",
-            "combat-rule",
-            "lose-abilities",
-            "pt",
-            "types",
-        ],
-    ),
-    ("monocolored", &["true"]),
-    ("multicolored", &["true"]),
-    ("nextOnly", &["true"]),
-    ("nonToken", &["true"]),
-    ("number", &["singular"]),
-    ("occurrence", &["each", "next"]),
-    ("of", &["affected-creature"]),
-    ("op", &["eq", "ge", "gt", "le", "lt"]),
-    (
-        "operation",
-        &[
-            "add", "increase", "multiply", "none", "reduce", "remove", "set",
-        ],
-    ),
-    ("optional", &["true"]),
-    ("options", &["colors"]),
-    ("orPlayer", &["true"]),
-    ("order", &["any", "random"]),
-    ("other", &["true"]),
-    ("own", &["you"]),
-    (
-        "owner",
-        &[
-            "all-opponents",
-            "all-players",
-            "an-opponent",
-            "any",
-            "its-owner",
-            "their",
-            "your",
-        ],
-    ),
-    ("per", &["player"]),
-    ("period", &["turn"]),
-    ("permanent", &["true"]),
-    (
-        "phase",
-        &[
-            "combat",
-            "draw-step",
-            "end-step",
-            "postcombat-main",
-            "precombat-main",
-            "second-main",
-            "upkeep",
-        ],
-    ),
-    (
-        "player",
-        &[
-            "a-player",
-            "an-opponent",
-            "controller",
-            "defending-player",
-            "each-opponent",
-            "each-player",
-            "owner",
-            "target-opponent",
-            "target-player",
-            "that-player",
-            "they",
-            "you",
-        ],
-    ),
-    ("plural", &["true"]),
-    ("position", &["bottom", "top"]),
-    ("predefined", &["Clue", "Food", "Gold", "Treasure"]),
-    ("pretend", &["lacks-keyword"]),
-    ("prevent", &["all", "half", "up-to"]),
-    ("prohibition", &["prevent-damage"]),
-    ("property", &["mana-value", "name", "power", "toughness"]),
-    ("random", &["true"]),
-    ("recipients", &["each", "simultaneous"]),
-    (
-        "ref",
-        &[
-            "all",
-            "any-target",
-            "card-extraction-group",
-            "commander",
-            "each",
-            "enchanted",
-            "equipped",
-            "filter",
-            "from-pool",
-            "it",
-            "library-cards",
-            "related",
-            "rest",
-            "self",
-            "target",
-            "that",
-            "them",
-            "this",
-            "zone-cards",
-        ],
-    ),
-    ("regenerationForbidden", &["true"]),
-    ("relation", &["event-result", "zone-change"]),
-    ("removal", &["all", "all-other", "listed"]),
-    ("replacement", &["modify-quantity"]),
-    (
-        "restriction",
-        &[
-            "activation-limit",
-            "all-of",
-            "condition",
-            "once-each-turn",
-            "only",
-            "sorcery",
-            "timing",
-        ],
-    ),
-    ("round", &["down", "up"]),
-    (
-        "rule",
-        &[
-            "as-though",
-            "attack-requirement",
-            "attack-restriction",
-            "block-capacity",
-            "blocker-count",
-            "blocker-filter",
-            "blocking-filter",
-            "damage-assignment-value",
-            "maximum-hand-size",
-        ],
-    ),
-    ("scope", &["all-colors", "color", "contextual", "this-way"]),
-    ("selection", &["all"]),
-    ("shield", &["damage-budget", "events"]),
-    ("snapshot", &["effect-created"]),
-    ("sources", &["each", "simultaneous"]),
-    ("stat", &["both", "power", "toughness"]),
-    ("statedAs", &["has"]),
-    (
-        "static",
-        &[
-            "additional-land-plays",
-            "as-enters",
-            "cant",
-            "cda-pt",
-            "cda-types",
-            "combat-rule",
-            "conditional",
-            "cost-modification",
-            "enters-tapped",
-            "enters-with-counters",
-            "entry-choice",
-            "group",
-            "modify",
-            "must-attack",
-            "play-permission",
-            "player-rule",
-            "prevent-damage",
-            "prohibit",
-            "replacement",
-        ],
-    ),
-    ("status", &["attacking", "blocking", "tapped", "untapped"]),
-    ("tapped", &["true"]),
-    ("targetPolicy", &["retain-original"]),
-    ("targets", &["delayed-ability", "enclosing-ability"]),
-    ("than", &["abilities-granted-by-this-effect"]),
-    ("time", &["previous"]),
-    ("timing", &["as-though-flash"]),
-    (
-        "to",
-        &[
-            "any",
-            "any-target",
-            "each",
-            "object",
-            "owner",
-            "player",
-            "your",
-        ],
-    ),
-    (
-        "trigger",
-        &[
-            "any-of",
-            "attacks",
-            "attacks-and-isnt-blocked",
-            "becomes-blocked",
-            "becomes-tapped",
-            "becomes-target",
-            "blocks",
-            "cast",
-            "cycle",
-            "deals-damage",
-            "dies",
-            "discards",
-            "draws",
-            "enters",
-            "gains-life",
-            "is-dealt-damage",
-            "leaves",
-            "phase",
-            "phase-in-turn",
-            "put-into-graveyard",
-            "sacrifices",
-            "turned-face-up",
-        ],
-    ),
-    ("turn", &["next", "your"]),
-    ("upTo", &["true"]),
-    ("use", &["activate", "cast"]),
-    ("variable", &["x"]),
-    ("what", &["hand"]),
-    ("which", &["chosen"]),
-    ("whose", &["each-opponent", "each-player", "your"]),
-    (
-        "withAbility",
-        &[
-            "defender",
-            "first strike",
-            "flying",
-            "horsemanship",
-            "islandwalk",
-            "menace",
-            "reach",
-        ],
-    ),
-    ("withoutAbility", &["flying", "trample"]),
-    ("withoutDying", &["true"]),
-    ("zone", &["battlefield", "graveyard", "hand", "library"]),
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3982,14 +3408,21 @@ mod tests {
         .collect())
     }
 
-    /// The record's first block, in archive order, and its printed line.
-    fn block(raw: &str) -> (Node, String) {
+    /// The printed line of the record's first block.
+    fn text(raw: &str) -> String {
         let row: Value = serde_json::from_str(raw).unwrap();
-        let text = row["faces"][0]["result"]["lines"][0]["text"]
+        row["faces"][0]["result"]["lines"][0]["text"]
             .as_str()
             .unwrap()
-            .to_owned();
-        (serde_json::from_value(first_ability(raw)).unwrap(), text)
+            .to_owned()
+    }
+
+    /// What the typed admission check declines in `ability`.
+    fn admission(ability: Value) -> Option<String> {
+        let typed = ast::Ability::deserialize(&ability).unwrap();
+        unadmitted(&Tree::new(&typed, None))
+            .err()
+            .map(|Decline(reason)| reason)
     }
 
     /// The pinned account of the record's card (taken from the frozen R5
@@ -4008,12 +3441,12 @@ mod tests {
     }
 
     fn proved(raw: &str, permanent: bool) -> Proof<Value> {
-        let (_, text) = block(raw);
+        let line = text(raw);
         let typed = ast::Ability::deserialize(&first_ability(raw)).unwrap();
         Ok(json!({
             "refs": refs(&AbilityPaths::new(&typed), &Tree::new(&typed, None), permanent, false, &[])?,
             "steps": resolution::step_entries(&typed).unwrap(),
-            "spans": spans(&typed, &SpanFields::new(&typed), &text)?,
+            "spans": spans(&typed, &SpanFields::new(&typed), &line)?,
         }))
     }
 
@@ -4023,12 +3456,7 @@ mod tests {
     #[test]
     fn printed_blocks_prove_their_pinned_account() {
         for raw in [SOULS_ATTENDANT, DAWNBRINGER_CLERIC, VAMPIRE_HOUNDS] {
-            let (ability, _) = block(raw);
-            let typed = ast::Ability::deserialize(&first_ability(raw)).unwrap();
-            assert_eq!(
-                unadmitted(&ability, None, "", &AbilityPaths::new(&typed)),
-                None
-            );
+            assert_eq!(admission(first_ability(raw)), None);
             assert_eq!(proved(raw, true).unwrap(), archived(raw));
         }
     }
@@ -4047,7 +3475,7 @@ mod tests {
     #[test]
     fn unproved_shapes_decline() {
         // CR 110.4: "another" in a nonpermanent's ability names no source.
-        let (_, text) = block(SOULS_ATTENDANT);
+        let line = text(SOULS_ATTENDANT);
         let attendant = ast::Ability::deserialize(&first_ability(SOULS_ATTENDANT)).unwrap();
         assert!(test_refs(first_ability(SOULS_ATTENDANT), false).is_err());
         // CR 400.7, 608.2h: "it" in the condition after an exile is the
@@ -4056,21 +3484,16 @@ mod tests {
             proved(SCAVENGING_OOZE, true).unwrap(),
             archived(SCAVENGING_OOZE)
         );
-        // A field outside the vocabulary.
-        let unknown =
-            SOULS_ATTENDANT.replace(r#""optional":true"#, r#""optional":true,"unvocabulary":1"#);
-        let typed = ast::Ability::deserialize(&first_ability(SOULS_ATTENDANT)).unwrap();
-        assert!(unadmitted(&block(&unknown).0, None, "", &AbilityPaths::new(&typed)).is_some());
         // A sentence the AST does not carry, and a missing modal bullet.
         assert!(
             spans(
                 &attendant,
                 &SpanFields::new(&attendant),
-                &format!("{text} Draw a card.")
+                &format!("{line} Draw a card.")
             )
             .is_err()
         );
-        let (_, cleric_text) = block(DAWNBRINGER_CLERIC);
+        let cleric_text = text(DAWNBRINGER_CLERIC);
         let cleric = ast::Ability::deserialize(&first_ability(DAWNBRINGER_CLERIC)).unwrap();
         let (shortened, _) = cleric_text.rsplit_once('\n').unwrap();
         assert!(spans(&cleric, &SpanFields::new(&cleric), shortened).is_err());
@@ -4134,6 +3557,70 @@ mod tests {
         assert_eq!(
             test_refs(reflexive, true).unwrap_err().0,
             "scope:nested-ability"
+        );
+    }
+
+    /// A variant, an instruction position, a relation word and a keyword
+    /// printing outside the proved shapes each decline at the account,
+    /// beside their admitted neighbours.
+    #[test]
+    fn typed_shapes_outside_the_account_decline() {
+        let one = json!({"amount":"fixed","value":1});
+        let draw = json!({"effect":"draw","who":{"player":"you"},"amount":one});
+        let spell = |step: Value| json!({"kind":"spell","effects":[{"steps":[step]}]});
+        let activated = |cost: Value| json!({"kind":"activated","costs":[cost],"effects":[{"steps":[draw.clone()]}]});
+        // An instruction and a cost variant no lowerer of the account reads.
+        assert_eq!(admission(spell(draw.clone())), None);
+        assert_eq!(
+            admission(spell(
+                json!({"effect":"connive","what":{"ref":"this","noun":"creature"}})
+            )),
+            Some("vocabulary:effect=connive".into())
+        );
+        assert_eq!(admission(activated(json!({"cost":"tap-self"}))), None);
+        assert_eq!(
+            admission(activated(json!({"cost":"untap-self"}))),
+            Some("vocabulary:cost=untap-self".into())
+        );
+        // CR 608.2c: an instruction outside a step list or a
+        // self-replacement ("Otherwise, ...").
+        let sentence = |otherwise: Option<Value>| {
+            let mut sentence = json!({"steps":[draw.clone()],
+                "condition":{"condition":"you-do"}});
+            if let Some(otherwise) = otherwise {
+                sentence["otherwise"] = otherwise;
+            }
+            json!({"kind":"spell","effects":[sentence]})
+        };
+        assert_eq!(admission(sentence(None)), None);
+        assert_eq!(
+            admission(sentence(Some(
+                json!({"on":"condition-false","steps":[draw.clone()]})
+            ))),
+            Some("scope:otherwise".into())
+        );
+        // A relation word the account does not prove.
+        let destroy = |own: &str| {
+            spell(json!({"effect":"destroy","what":{"ref":"each",
+                "filter":{"types":["creature"],"own":own}}}))
+        };
+        assert!(test_refs(destroy("you"), false).is_ok());
+        assert_eq!(
+            test_refs(destroy("opponent"), false).unwrap_err().0,
+            "relation:own=opponent"
+        );
+        // CR 702.33a: a keyword's additional costs decline beside its cost.
+        let kicker = |extra: Option<Value>| {
+            let mut keyword = json!({"keyword":"kicker","cost":[{"cost":"mana","symbols":["1"]}]});
+            if let Some(extra) = extra {
+                keyword["additionalCosts"] = extra;
+            }
+            json!({"kind":"keywords","keywords":[keyword]})
+        };
+        assert_eq!(admission(kicker(None)), None);
+        assert_eq!(
+            admission(kicker(Some(json!([[{"cost":"mana","symbols":["2"]}]])))),
+            Some("keyword:additional-costs".into())
         );
     }
 

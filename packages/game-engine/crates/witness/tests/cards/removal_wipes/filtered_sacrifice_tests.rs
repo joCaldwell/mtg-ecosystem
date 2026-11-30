@@ -323,7 +323,7 @@ fn crackling_doom_rejects_its_that_player_control() {
         include_str!(
             "../../../../../tests/fixtures/phase1-r5/ee81f37b-2a81-46d7-8d2f-9091123846c4.json"
         ),
-        "account:vocabulary:control=that-player",
+        "account:relation:control=that-player",
     );
 }
 

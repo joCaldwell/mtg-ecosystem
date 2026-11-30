@@ -782,7 +782,7 @@ fn printed_draw_mill_and_discard_prove_x_hand_and_random_operands() {
 fn each_other_player_is_the_only_filtered_player_the_account_admits() {
     let r5 = accepted_manifest(R5).unwrap();
     // CR 102.2, 806.1, 903.2: each other player discards; every other
-    // player filter or base rejects at the account's located vocabulary.
+    // player filter or base rejects at the account's filtered player.
     for who in [
         json!({ "player": "filtered", "base": { "player": "each-player" },
             "filter": { "other": true, "handSize": { "op": "ge", "value": { "amount": "fixed", "value": 1 } } } }),
@@ -796,11 +796,7 @@ fn each_other_player_is_the_only_filtered_player_the_account_admits() {
         });
         let failure = lower(r5, &raw).unwrap_err();
         assert!(failure.unsupported, "{who}");
-        assert!(
-            failure.reason.starts_with("account:vocabulary:"),
-            "{who}: {}",
-            failure.reason
-        );
+        assert_eq!(failure.reason, "account:player:filtered", "{who}");
     }
 }
 
@@ -3151,7 +3147,7 @@ fn typed_delayed_departure_requires_an_event_and_capture() {
     assert!(matches!(
         compile(R5, lucius),
         CompileResult::Unsupported { path, reason }
-            if path == "account" && reason == "account:vocabulary:zone=exile"
+            if path == "account" && reason == "account:pronoun:ambiguous"
     ));
     let row: serde_json::Value = serde_json::from_str(lucius).unwrap();
     let ast::Effect::CreateDelayedTrigger(delayed) = serde_json::from_value(

@@ -312,11 +312,16 @@ fn the_six_quantity_candidates_compile() {
     }
 }
 
-/// The adjacent subtraction rejects by name (CR 614.1a): the block account
-/// declines "that many minus one" as a subtract operation.
+/// The adjacent subtraction rejects by name (CR 614.1a): the static
+/// replacement lowerer declines "that many minus one" as a counter change.
 #[test]
 fn vizier_of_remedies_subtraction_rejects_by_name() {
-    crate::account_rejects(VIZIER_OF_REMEDIES, "account:vocabulary:operation=subtract");
+    crate::rejects_at(
+        mtg_witness::R5_MANIFEST,
+        VIZIER_OF_REMEDIES,
+        "static",
+        "static:replacement:put-counters:change",
+    );
 }
 
 /// "Each of up to two target creatures" lowers to one placement over the

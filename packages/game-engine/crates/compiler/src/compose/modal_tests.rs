@@ -108,14 +108,14 @@ fn modal_declarations_that_disagree_with_print_reject_by_name() {
         row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0] = step;
     });
     assert_eq!(reason(&dropped), "account:spans:options");
-    // CR 700.2d: a repeat declaration the header does not print is outside
-    // the account's vocabulary.
+    // CR 700.2d: a repeat declaration the header does not print rejects at
+    // the modal lowerer.
     let extra = changed(GRIXIS_CHARM, |row| {
         let mut step = options(row);
         step["allowRepeat"] = json!(true);
         row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0] = step;
     });
-    assert_eq!(reason(&extra), "account:vocabulary:allowRepeat");
+    assert_eq!(reason(&extra), "verb:modal:printed_repeat");
 }
 
 #[test]

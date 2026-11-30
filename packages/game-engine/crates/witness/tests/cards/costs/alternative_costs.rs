@@ -972,11 +972,12 @@ fn dash_return_respects_the_commander_replacement_choice() {
     }
 }
 
-/// Glimpse of Freedom's "Escape—{2}{U}, Exile five other cards from your
-/// graveyard" is a keyword the block account declines, so it rejects whole.
+/// Glimpse of Freedom's "Exile five other cards from your graveyard" is an
+/// "other" on a spell, which excludes no permanent (CR 201.5), so the block
+/// account declines it and the card rejects whole.
 #[test]
-fn glimpse_of_freedom_rejects_its_escape_keyword() {
-    crate::account_rejects(GLIMPSE_OF_FREEDOM, "account:vocabulary:keyword=escape");
+fn glimpse_of_freedom_rejects_its_escape_other_cards() {
+    crate::account_rejects(GLIMPSE_OF_FREEDOM, "account:other:context");
 }
 
 /// The Develop policy plans retrace and dash casts only from the
