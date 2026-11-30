@@ -73,3 +73,16 @@ MCP over the same Actor-scoped capabilities as HTTP.
 - **Actor:** verified backend principal and attribution; ownership is a relation.
 - **Observation:** viewer-permitted state. Snapshots, receipts and query sidecars are trusted host data.
 - **Budget/capacity fault:** resource boundary, never a rules win or draw.
+
+## Legal
+
+Project Multiverse is unofficial Fan Content permitted under the
+[Fan Content Policy](https://company.wizards.com/en/legal/fancontentpolicy). Not
+approved/endorsed by Wizards. Portions of the materials used are property of
+Wizards of the Coast. ©Wizards of the Coast LLC. Card data comes from
+[Scryfall](https://scryfall.com/docs/api); precon deck lists come from
+[MTGJSON](https://mtgjson.com) under the MIT License
+([notice](packages/game-engine/rl/data/NOTICE)). The MIT [license](LICENSE)
+covers this project's code, not Wizards, Scryfall or MTGJSON material. Raw
+Scryfall bulk data and the Comprehensive Rules are not redistributed here: fetch
+them from their sources and lock them with `scripts/inputs.py import`.
