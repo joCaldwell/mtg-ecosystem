@@ -340,7 +340,8 @@ pub struct ControlBefore {
 #[serde(deny_unknown_fields)]
 pub struct StackBefore {
     pub id: StackId,
-    pub source: ObjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<ObjectId>,
     pub controller: PlayerId,
     pub spell: bool,
     pub paid: Option<ManaCost>,
@@ -1492,7 +1493,7 @@ impl RulesTxn {
                     .ok_or("missing consumed stack entry")?;
                 Ok(StackBefore {
                     id,
-                    source: entry.source_id()?,
+                    source: entry.source,
                     controller: entry.controller,
                     spell: entry.kind.is_spell(),
                     paid: entry.paid.clone(),
@@ -2712,8 +2713,8 @@ impl RulesTxn {
                     });
                 }
                 let spell = entry.kind.is_spell();
-                let source = entry.source_id()?;
                 let movement = if spell {
+                    let source = entry.source_id()?;
                     let owner = self
                         .state
                         .rules
@@ -2741,12 +2742,13 @@ impl RulesTxn {
                 } else {
                     None
                 };
+                let source = entry.source;
                 self.rules_mut().stack.remove(index);
                 EventFacts {
                     movement,
                     stack: Some(StackChange {
                         target: *target,
-                        source: Some(source),
+                        source,
                         spell,
                     }),
                     ..Default::default()

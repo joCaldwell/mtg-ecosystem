@@ -280,6 +280,35 @@ fn monarch_draws_and_transfers_through_source_independent_triggers() {
 }
 
 #[test]
+fn stifle_counters_the_monarchs_source_independent_draw() {
+    const STIFLE: &str = record!("b3b00911-ece7-4484-bc36-f211ce72b6cc");
+    let mut setup = board_with(compiled(&[THORN, STIFLE], false), TurnStep::PostcombatMain)
+        .permanent_or_hand("Thorn of the Black Rose", 0, 0, true)
+        .permanent_or_hand("Stifle", 0, 0, true)
+        .permanent_or_hand("Island", 0, 0, false);
+    for _ in 0..4 {
+        setup = setup.permanent_or_hand("Swamp", 0, 0, false);
+    }
+    let mut game = Game::new(prepare(setup));
+    Driver::cast(&mut game, CardId(0));
+    Driver::pay(&mut game, &[3, 4, 5, 6]);
+    settle(&mut game);
+    drive(&mut game, &[], |g| {
+        g.top().is_ok_and(|entry| entry.source.is_none())
+    });
+    let stack = game.top().unwrap().id;
+    Driver::cast(&mut game, CardId(1));
+    let choice = Driver::request(&mut game, 1);
+    let answer = choice.pick_one(&Candidate::Stack { stack }).unwrap();
+    game.respond(choice.player, choice.id, answer).unwrap();
+    Driver::pay(&mut game, &[2]);
+    settle(&mut game);
+    assert_eq!(hand(&game, 0), 0);
+    assert_eq!(game.state.rules.monarch, Some(PlayerId(0)));
+    assert_recoverable((&game).into());
+}
+
+#[test]
 fn linked_exile_returns_at_departure_and_skips_when_source_already_left() {
     for (raw, name, mana, separately_triggered) in [
         (BANISHING_LIGHT, "Banishing Light", &[4, 5, 6][..], false),
