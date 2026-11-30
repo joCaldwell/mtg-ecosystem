@@ -1610,6 +1610,16 @@ impl RulesTxn {
             .cast_history
             .get(entry.controller.0 as usize)
             .ok_or("invalid cast history seat")?;
+        // CR 601.2i, 603.2: freeze one count through this cast for all
+        // observers. The staged collector will append the cast to the ledger.
+        let mut counts = [0; 4];
+        for (count, history) in counts.iter_mut().zip(&self.state.rules.cast_history) {
+            *count = u32::try_from(history.spells.len()).map_err(|_| "turn history count limit")?;
+        }
+        let caster_count = &mut counts[entry.controller.0 as usize];
+        *caster_count = caster_count
+            .checked_add(1)
+            .ok_or("turn history count limit")?;
         let witness = TriggerEventWitness::SpellCast {
             cast: Box::new(CastOccurrence {
                 history: CastHistoryFacts {
@@ -1624,7 +1634,7 @@ impl RulesTxn {
                 priority_paid_exile: entry.cast_from == Zone::Exile,
                 spell: self.object_before(entry.source_id()?)?,
                 nth: None,
-                turn_casts_through_event: None,
+                turn_casts_through_event: Some(counts),
                 copy_target: None,
                 targets: Self::targeted_permanents(entry).into_iter().collect(),
                 target_facts: vec![],
@@ -2260,16 +2270,7 @@ impl RulesTxn {
                         | TriggerEventWitness::Discarded { nth: slot, .. } => *slot = nth,
                         TriggerEventWitness::SpellCast { cast } => {
                             cast.nth = nth;
-                            let mut counts = [0; 4];
-                            for (count, row) in
-                                counts.iter_mut().zip(&observers.state.rules.cast_history)
-                            {
-                                *count = u32::try_from(row.spells.len())
-                                    .map_err(|_| "turn history count limit")?;
-                            }
-                            // The cast is already in the ledger when matched witnesses are made.
-                            cast.turn_casts_through_event = Some(counts);
-                            if pattern.casts_source() {
+                            if spell_copy::program_copies_spell(&definition.program) {
                                 cast.copy_target =
                                     observers.copy_target_from_entry(observers.top()?)?;
                             }
@@ -3751,7 +3752,10 @@ impl RulesTxn {
                 let mut announced = cast.targets.iter();
                 self.valid_cast_facts(cast)?
                     && ordinal_evidence(pattern, cast.nth)
-                    && self.validate_cast_copy_target(cast, pattern.casts_source())?
+                    && self.validate_cast_copy_target(
+                        cast,
+                        spell_copy::program_copies_spell(&definition.program),
+                    )?
                     && cast.turn_casts_through_event.is_some_and(|counts| {
                         cast.history.turn_number == self.state.rules.turn.number
                             && counts

@@ -4,6 +4,13 @@ use super::*;
 use mtg_contracts::kir::{Ref, Verb};
 use tokens::TokenTemplate;
 
+pub(super) fn program_copies_spell(program: &SpellProgram) -> bool {
+    program
+        .instructions
+        .iter()
+        .any(|step| matches!(step.verb(), Some(Verb::CopySpell { .. })))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CopyTarget {
