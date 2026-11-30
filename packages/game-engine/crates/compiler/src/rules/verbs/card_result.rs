@@ -58,18 +58,32 @@ pub(super) fn movement_result(
     if index < start || previous.source_block() != cx.source_block {
         return Ok(None);
     }
-    fn family(verb: &Verb) -> Option<(kir::ResultZone, &SetExpr)> {
-        match verb {
+    /// The destination, whether exactly one object moves, and its slot.
+    fn family(verb: &Verb) -> Option<(kir::ResultZone, bool, Option<u32>)> {
+        let (zone, what) = match verb {
+            // CR 401.2: one card from the top of one library.
+            Verb::ExileLibraryTop { player, amount } => {
+                let single = matches!(player, PlayerExpr::Is { .. })
+                    && amount.as_fixed() == Some(&Quantity::from(1));
+                return Some((kir::ResultZone::Exile, single, None));
+            }
             Verb::Move {
                 to: Destination::Exile,
                 what,
-            } => Some((kir::ResultZone::Exile, what)),
+            } => (kir::ResultZone::Exile, what),
             Verb::Move {
                 to: Destination::Battlefield { .. },
                 what,
-            } => Some((kir::ResultZone::Battlefield, what)),
+            } => (kir::ResultZone::Battlefield, what),
+            _ => return None,
+        };
+        let slot = match what {
+            SetExpr::One {
+                object: Ref::Target { slot },
+            } => Some(*slot),
             _ => None,
-        }
+        };
+        Some((zone, matches!(what, SetExpr::One { .. }), slot))
     }
     let index = if matches!(object, ast::ObjectRef::Related(_)) {
         if movement_mention(object, kir::ResultZone::Exile).is_none() {
@@ -88,13 +102,12 @@ pub(super) fn movement_result(
     } else {
         index
     };
-    let Some((zone, what)) = instructions[index].verb().and_then(family) else {
+    let Some((zone, single, slot)) = instructions[index].verb().and_then(family) else {
         return Ok(None);
     };
     let Some(plural) = movement_mention(object, zone) else {
         return Ok(None);
     };
-    let single = matches!(what, SetExpr::One { .. });
     if single == plural {
         return Err(operand("result", "movement_cardinality"));
     }
@@ -107,12 +120,6 @@ pub(super) fn movement_result(
     if cx.result_from.is_some_and(|prior| prior != index) {
         return Err(operand("result", "multiple_projections"));
     }
-    let slot = match what {
-        SetExpr::One {
-            object: Ref::Target { slot },
-        } => Some(*slot),
-        _ => None,
-    };
     cx.result_from = Some(index);
     Ok(Some((SetExpr::LiveResult { step: 0, zone }, slot)))
 }
@@ -145,6 +152,7 @@ impl ResultFamily {
                     ..
                 },
             ) => verb.is_evaluated(),
+            (Self::Exile, Verb::ExileLibraryTop { .. }) => true,
             (
                 Self::Return,
                 Verb::Move {

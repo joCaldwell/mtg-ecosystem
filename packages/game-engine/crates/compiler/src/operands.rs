@@ -2627,6 +2627,12 @@ pub(crate) fn lower_x_binding(
             .map(Some)
         }
         ast::Amount::Devotion(devotion) => lower_devotion(devotion, context).map(Some),
+        // CR 102.3: "the number of opponents you have".
+        ast::Amount::OpponentCount(count) if matches!(*count.who, ast::PlayerRef::You(_)) => {
+            Ok(Some(Amount::CountPlayers {
+                players: PlayerExpr::EachOpponent,
+            }))
+        }
         other => Err(operand("bindings", variant(other))),
     }
 }

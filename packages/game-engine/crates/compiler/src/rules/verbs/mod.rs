@@ -24,6 +24,7 @@ mod life;
 pub(crate) mod look;
 mod mill;
 mod move_zone;
+mod play_permission;
 pub(crate) mod prevention;
 pub(crate) use prevention::damage_kind;
 mod pump;
@@ -517,6 +518,14 @@ fn pilot_amount_relative(
             let object = pilot_object(cx, &attribute.of)?;
             Ok(Amount::StatOf { object, stat })
         }
+        // CR 102.2-102.3: "the number of opponents you have" counts the
+        // live opponents as the step reads it.
+        ast::Amount::OpponentCount(count) => match pilot_player(cx, &count.who)? {
+            player if player.is_you() => Ok(Amount::CountPlayers {
+                players: PlayerExpr::EachOpponent,
+            }),
+            _ => Err(operand("amount", "opponent_count:not_you")),
+        },
         ast::Amount::LifeTotal(total) => Ok(Amount::LifeOf {
             player: pilot_player(cx, &total.of)?,
         }),
@@ -1079,6 +1088,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         // delayed form yet.
         E::ExileUntil(_) => Err(step(name, "linked_return")),
         E::CreateReplacement(_) => Err(step(name, "replacement")),
+        E::GrantPlayPermission(e) => play_permission::lower(cx, e),
         E::AdditionalLandPlays(e) => {
             reads_only(s, &["allowance", "duration"])?;
             continuous::land_plays(cx, &e.allowance, &e.duration)
@@ -1198,7 +1208,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::VillainousChoice(_)
         | E::PayCost(_)
         | E::PlayCard(_)
-        | E::GrantPlayPermission(_)
         | E::GrantLookPermission(_)
         | E::Variant53(_)
         | E::TimeTravel(_)

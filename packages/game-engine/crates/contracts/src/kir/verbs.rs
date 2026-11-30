@@ -44,6 +44,18 @@ pub enum FaceChange {
     RevealFront,
 }
 
+/// CR 305.1, 601.2, 611.2: what a permission to play an exiled card allows.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayAction {
+    /// Play a land or cast a spell (CR 305.1, 601.2).
+    Play,
+    /// Cast a spell only (CR 601.2).
+    Cast,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LibraryPartitionDestination {
@@ -439,6 +451,9 @@ pub enum Until {
     EndOfCombat,
     /// Until the controller's next turn begins.
     ControllerNextTurn,
+    /// CR 514.2, 611.2a: through the cleanup step of the controller's next
+    /// turn ("until the end of your next turn").
+    EndOfControllerNextTurn,
     /// For as long as the source remains on the battlefield.
     SourceLeaves,
     /// No stated duration (CR 611.2a).
@@ -606,6 +621,17 @@ pub enum Verb {
     },
     /// CR 701.17.
     Mill { player: PlayerExpr, amount: Amount },
+    /// CR 401.2, 406.3: exile the top cards of the player's library face up.
+    /// The moved cards are the step's public result (CR 400.7).
+    ExileLibraryTop { player: PlayerExpr, amount: Amount },
+    /// CR 611.2a-b: from resolution, the controller may play or cast the
+    /// exact exiled cards of `what` until `until`. A card that leaves exile
+    /// is a new object the permission does not name (CR 400.7).
+    GrantPlay {
+        what: SetExpr,
+        action: PlayAction,
+        until: Until,
+    },
     /// CR 701.9.
     Discard {
         player: PlayerExpr,

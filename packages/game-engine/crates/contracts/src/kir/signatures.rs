@@ -12,6 +12,10 @@ pub enum EvaluatedVerb {
     Sacrifice,
     Discard,
     Mill,
+    /// CR 401.2, 406.3: the top cards of a library move to exile face up.
+    ExileLibraryTop,
+    /// CR 611.2a-b: a permission to play exact exiled cards.
+    GrantPlay,
     CreateTokens,
     /// CR 400.3, 400.7: a zone change.
     Move,
@@ -375,6 +379,26 @@ const MILL: VerbSignature = VerbSignature {
     object_result_read: ObjectUse::ReadCurrentOrLastKnown,
     projections: &[StepRole::Amount, StepRole::Objects, StepRole::Player],
 };
+/// CR 401.2, 406.3, 400.7: the library prefix moves to exile together; the
+/// public successors are the step's result.
+const EXILE_LIBRARY_TOP: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::ExileLibraryTop,
+    ..MILL
+};
+/// CR 611.2a-b, 400.7: the exact live exiled successors a prior step of the
+/// same instruction sequence produced. The controller is the permitted player.
+const GRANT_PLAY: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::GrantPlay,
+    slots: &[OperandSlot {
+        field: "what",
+        accepts: &[OperandClass::StepResult],
+        quantity: None,
+        absent: Absent::SkipVerb,
+    }],
+    distribution: Distribution::Single,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[],
+};
 const DISCARD: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Discard,
     distribution: Distribution::CollectThenSimultaneous,
@@ -557,6 +581,11 @@ pub enum Evaluated<'a> {
         amount: &'a Amount,
         selection: Option<&'a LookSelection>,
     },
+    GrantPlay {
+        what: &'a SetExpr,
+        action: PlayAction,
+        until: Until,
+    },
 }
 
 impl<'a> Evaluated<'a> {
@@ -577,7 +606,8 @@ impl<'a> Evaluated<'a> {
             | Self::Destroy { .. }
             | Self::ChangeFace { .. }
             | Self::Counter { .. }
-            | Self::Shuffle { .. } => None,
+            | Self::Shuffle { .. }
+            | Self::GrantPlay { .. } => None,
         }
     }
 
@@ -613,9 +643,9 @@ impl<'a> Evaluated<'a> {
                 (slot(1), OperandClass::amount(amount)),
             ],
             Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
-            Self::TapStatus { what, .. } | Self::Destroy { what, .. } => {
-                vec![(slot(0), OperandClass::set(what))]
-            }
+            Self::TapStatus { what, .. }
+            | Self::Destroy { what, .. }
+            | Self::GrantPlay { what, .. } => vec![(slot(0), OperandClass::set(what))],
             Self::ChangeFace { what, .. } | Self::Counter { what } => {
                 vec![(slot(0), OperandClass::reference(what))]
             }
@@ -739,6 +769,22 @@ impl Verb {
             Self::Mill { player, amount } => {
                 Some((&MILL, Evaluated::PlayerAmount { player, amount }))
             }
+            Self::ExileLibraryTop { player, amount } => Some((
+                &EXILE_LIBRARY_TOP,
+                Evaluated::PlayerAmount { player, amount },
+            )),
+            Self::GrantPlay {
+                what,
+                action,
+                until,
+            } => Some((
+                &GRANT_PLAY,
+                Evaluated::GrantPlay {
+                    what,
+                    action: *action,
+                    until: *until,
+                },
+            )),
             // CR 608.2n: a resolving spell shuffling itself is its own
             // departure from the stack, part of its resolution.
             Self::Move {

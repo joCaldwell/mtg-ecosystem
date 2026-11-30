@@ -158,7 +158,8 @@ impl Amount {
             | Self::Devotion { .. }
             | Self::CountersOn { .. }
             | Self::BlockersOf { .. }
-            | Self::OpponentsAttacked {} => true,
+            | Self::OpponentsAttacked {}
+            | Self::CountPlayers { .. } => true,
             Self::Times { of, .. } => of.is_resolution_count(),
             _ => false,
         }
