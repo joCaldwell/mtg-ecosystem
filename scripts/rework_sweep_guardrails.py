@@ -732,6 +732,10 @@ def compiler_duplicate_archive_reader_sites(sources):
         'compiler/src/bulk.rs': (
             r'\bstruct\s+SourceBytes\b|\bsha256\s*\(\s*source_bytes\.source\.get\s*\('
         ),
+        'compiler/src/coverage.rs': r'\bsingleton\.validate\s*\(',
+        'contracts/src/bulk_catalog.rs': (
+            r'\bvalidate_index\s*\(\s*&manifest\s*,\s*catalog\.catalog\s*\('
+        ),
     }
     sites = []
     for path, pattern in patterns.items():

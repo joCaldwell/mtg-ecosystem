@@ -126,10 +126,13 @@ payload hashes; producer, payload lengths and all decisions must agree.
 Intake accepts a registered schema-5 cut when its printed schema, vocabulary
 and generator pins name the compiled decoder. The accepted generators are the
 current one, R6 v4 and R6 grammar batch 2. Compiler tests pin all three and
-verify that the printed decoder and vocabulary match the R6 v4 output after
-excluding the generator identity line. The intake verifier
+verify decoder and vocabulary identity with the R6 v4 output, apart from the
+generator identity line. The intake verifier
 (`compiler/src/ingest/r6.rs` and `ingest/printed/`) applies P1–P10 to the
-applicable rows of both R6 and R7 before card assessment. The
+applicable rows of both R6 and R7 before card assessment. Compilation,
+coverage and fixture tools use the verified row's source and face results
+directly. Bulk admission derives index facts from the provenance source read
+during definition validation. The
 [parser contract](oracle_parser.md#ast-archive) owns
 the printed wire format and evidence bases. P6 rebuilds quote regions from the
 original text through verified normalization, lexing and punctuation order.

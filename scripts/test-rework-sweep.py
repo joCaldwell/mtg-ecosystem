@@ -843,11 +843,17 @@ class SweepTests(unittest.TestCase):
             'struct LegacyResult {}\n'
             'fn verify() { decode(result.get(), "P2"); }\n')
         (root / 'bulk.rs').write_text('struct SourceBytes {}\n')
+        (root / 'coverage.rs').write_text('fn assess() { singleton.validate(); }\n')
+        (self.out / 'contracts/src/bulk_catalog.rs').write_text(
+            'fn verify() { validate_index(&manifest, catalog.catalog(), index); }\n'
+            'fn standalone() { validate_index(&manifest, catalog, index); }\n')
         self.assertEqual(guardrails(self.out)['compiler_duplicate_archive_reader_sites'], {
-            'count': 7,
-            'sites': ['compiler/src/bulk.rs:1'] + ['compiler/src/ingest/mod.rs:1'] * 2
+            'count': 9,
+            'sites': ['compiler/src/bulk.rs:1', 'compiler/src/coverage.rs:1']
+                     + ['compiler/src/ingest/mod.rs:1'] * 2
                      + ['compiler/src/ingest/mod.rs:2', 'compiler/src/ingest/printed/mod.rs:1',
-                        'compiler/src/ingest/printed/mod.rs:2', 'compiler/src/ingest/r6.rs:1'],
+                        'compiler/src/ingest/printed/mod.rs:2', 'compiler/src/ingest/r6.rs:1',
+                        'contracts/src/bulk_catalog.rs:1'],
         })
 
     def test_json_lowering_guardrail_counts_reads_and_shapes_outside_tests(self):

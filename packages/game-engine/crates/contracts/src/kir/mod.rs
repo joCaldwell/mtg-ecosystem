@@ -76,7 +76,7 @@ pub use pred::*;
 pub use refs::*;
 pub use signatures::*;
 pub use statics::*;
-pub(crate) use tiers::executes;
+pub(crate) use tiers::inspect_executable_source;
 pub use tiers::*;
 pub use verbs::*;
 mod creature_types;

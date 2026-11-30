@@ -80,8 +80,9 @@ pub fn compile(manifest: &str, record: &str) -> CompileResult {
         accepted_manifest(manifest)
             .map_err(|e| invalid("manifest", e))
             .and_then(|archive| {
-                ingest::ArchiveEvidence::verify_fixture(archive, record)?;
-                compose::lower(archive, record)
+                let verified = ingest::ArchiveEvidence::verify_fixture(archive, record)?;
+                let input = CardInput::fixture(record, verified.as_ref());
+                compose::lower(archive, input)
             }),
     )
 }

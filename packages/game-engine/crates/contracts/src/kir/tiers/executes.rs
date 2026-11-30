@@ -1402,7 +1402,10 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
 
 /// Complete admission of a composed definition. Nothing here defers to a
 /// whole-card family, so a rejected row can never be reached another way.
-pub(crate) fn validate(d: &Definition) -> Result<(), String> {
+pub(crate) fn validate<T>(
+    d: &Definition,
+    inspect_source: impl FnOnce(&serde_json::Value) -> T,
+) -> Result<T, String> {
     // CR 702.25a: the flanking marker and the flanking trigger come together.
     if d.keywords.contains(&KeywordAbility::Flanking)
         != d.triggered.iter().any(TriggeredAbility::is_flanking)
@@ -1437,7 +1440,8 @@ pub(crate) fn validate(d: &Definition) -> Result<(), String> {
         if d.characteristics.front_face_mana_value.is_some() || adventure_subtype(d) {
             return Err("single-face definition has two-part characteristics".into());
         }
-        return validate_face(d, &source);
+        validate_face(d, &source)?;
+        return Ok(inspect_source(&source));
     };
     let printed = source["card_faces"]
         .as_array()
@@ -1544,7 +1548,8 @@ pub(crate) fn validate(d: &Definition) -> Result<(), String> {
         return Err("two-part source provenance differs by face".into());
     }
     validate_face(d, &printed[0])?;
-    validate_face(back, &printed[1])
+    validate_face(back, &printed[1])?;
+    Ok(inspect_source(&source))
 }
 
 /// CR 715.2: the Adventure subtype marks an adventurer's inset spell.

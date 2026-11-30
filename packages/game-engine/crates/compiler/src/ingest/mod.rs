@@ -5,16 +5,63 @@ use super::*;
 mod printed;
 mod r5;
 mod r6;
-pub(crate) use r6::ArchiveEvidence;
+pub(crate) use r6::{ArchiveEvidence, VerifiedRow};
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecordSource {
+    pub(crate) source_index: u32,
+    pub(crate) oracle_identity: String,
+    pub(crate) source_sha256: String,
+    pub(crate) source: Box<RawValue>,
+}
+
+impl RecordSource {
+    pub(crate) fn checked_json(
+        &self,
+        path: &str,
+        hash_error: &str,
+    ) -> Result<serde_json::Value, Failure> {
+        if !self.hash_matches() {
+            return Err(invalid(path, hash_error));
+        }
+        // The strict envelope decoder has checked keys in the raw payload.
+        serde_json::from_str(self.source.get()).map_err(|e| invalid(path, e.to_string()))
+    }
+
+    pub(crate) fn hash_matches(&self) -> bool {
+        sha256(self.source.get().as_bytes()) == self.source_sha256
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum CardInput<'a> {
+    /// A pinned fixture or coverage row reads its own source. Bulk already
+    /// checked the exact source hash before constructing the input.
+    R5 {
+        raw: &'a str,
+        checked_source: Option<&'a serde_json::Value>,
+    },
+    Schema5(&'a VerifiedRow),
+}
+
+impl<'a> CardInput<'a> {
+    pub(crate) fn fixture(raw: &'a str, verified: Option<&'a VerifiedRow>) -> Self {
+        verified.map_or(
+            Self::R5 {
+                raw,
+                checked_source: None,
+            },
+            VerifiedRow::card_input,
+        )
+    }
+}
 
 /// The card input shared by all cuts after decoding their wire envelopes.
 /// Source and parse bytes still come directly from the pinned record.
 pub(crate) struct CardRecord {
     record_type: String,
-    pub(crate) source_index: u32,
-    pub(crate) oracle_identity: String,
-    pub(crate) source_sha256: String,
-    pub(crate) source: Box<RawValue>,
+    origin: RecordSource,
     parsed: bool,
     faces: Vec<FaceRecord>,
     ast_sha256: Option<String>,
@@ -26,7 +73,7 @@ struct FaceRecord {
     result: Box<RawValue>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ParseResult {
     pub(crate) name: String,
@@ -35,12 +82,12 @@ pub(crate) struct ParseResult {
     pub(crate) abilities: Box<RawValue>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SourceLine {
     pub(crate) text: String,
     pub(crate) ok: bool,
-    pub(crate) ability: Box<RawValue>,
+    pub(crate) ability: serde_json::Value,
 }
 
 // Unconsumed Scryfall metadata stays in the original RawValue. Additional
@@ -56,9 +103,8 @@ pub(crate) struct Source {
     colors: Option<Vec<Color>>,
     #[serde(default)]
     keywords: Vec<String>,
-    card_faces: Option<Box<RawValue>>,
-    loyalty: Option<Box<RawValue>>,
-    defense: Option<Box<RawValue>>,
+    loyalty: Option<serde_json::Value>,
+    defense: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -72,7 +118,7 @@ pub(crate) struct SourceFace {
     pub(crate) power: Option<String>,
     pub(crate) toughness: Option<String>,
     pub(crate) loyalty: Option<String>,
-    defense: Option<Box<RawValue>>,
+    defense: Option<serde_json::Value>,
     color_indicator: Option<Vec<Color>>,
 }
 
@@ -151,11 +197,12 @@ pub(crate) fn activation_mana(symbols: &[String], field: &str) -> Result<Activat
 
 pub(crate) struct CardSource {
     pub(crate) layout: FaceLayout,
-    pub(crate) record: CardRecord,
+    pub(crate) record: RecordSource,
     pub(crate) shape: serde_json::Value,
     pub(crate) source: Source,
     pub(crate) faces: Vec<(SourceFace, ParseResult)>,
     pub(crate) ast_sha256: String,
+    pub(crate) verified_faces: bool,
 }
 
 impl CardSource {
@@ -172,22 +219,50 @@ fn incomplete_parse() -> Failure {
 /// CR 712.3, 712.8, 715.2: each face of a double-faced card, and each part
 /// of an adventurer, is an independent printed set of characteristics.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-pub(crate) fn read_card(archive: &AcceptedArchive, record: &str) -> Result<CardSource, Failure> {
-    // Keep this match exhaustive: it is what makes a new cut choose its reader.
-    let r = match archive.cut {
-        ArchiveCut::R5 => r5::read(record)?,
-        ArchiveCut::R6 | ArchiveCut::R7 => {
-            r6::Schema5Record::read(record, archive.cut)?.into_card_record()?
+pub(crate) fn read_card(input: CardInput<'_>) -> Result<CardSource, Failure> {
+    let legacy = match input {
+        CardInput::R5 { raw, .. } => Some(r5::read(raw)?),
+        CardInput::Schema5(_) => None,
+    };
+    let (record, shape, parsed, face_count, expected_ast) = match input {
+        CardInput::R5 { checked_source, .. } => {
+            let row = legacy.as_ref().expect("decoded R5 input");
+            if row.record_type != "card" {
+                return Err(invalid("recordType", "expected card record"));
+            }
+            let shape = match checked_source {
+                Some(shape) => shape.clone(),
+                None => row.origin.checked_json("record", "source hash mismatch")?,
+            };
+            (
+                &row.origin,
+                shape,
+                row.parsed,
+                row.faces.len(),
+                &row.ast_sha256,
+            )
+        }
+        CardInput::Schema5(row) => {
+            if row.exclusion.is_some() {
+                return Err(invalid("printed.P1", "excluded record has no parse"));
+            }
+            if row.faces.iter().any(Option::is_none) {
+                return Err(incomplete_parse());
+            }
+            (
+                &row.origin,
+                row.source.clone(),
+                row.ast_sha256.is_some(),
+                row.faces.len(),
+                &row.ast_sha256,
+            )
         }
     };
-    if r.record_type != "card" {
-        return Err(invalid("recordType", "expected card record"));
-    }
-    if sha256(r.source.get().as_bytes()) != r.source_sha256 {
-        return Err(invalid("record", "source hash mismatch"));
-    }
-    let source: Source = decode(r.source.get(), "source")?;
-    if source.oracle_id != r.oracle_identity || source.id.is_empty() || source.name.is_empty() {
+    let source = Source::deserialize(&shape).map_err(|e| invalid("source", e.to_string()))?;
+    if (legacy.is_some() && source.oracle_id != record.oracle_identity)
+        || source.id.is_empty()
+        || source.name.is_empty()
+    {
         return Err(invalid("source", "missing or mismatched card identity"));
     }
     let layout = match source.layout.as_str() {
@@ -198,7 +273,10 @@ pub(crate) fn read_card(archive: &AcceptedArchive, record: &str) -> Result<CardS
         "split" => FaceLayout::Split,
         layout => return Err(unsupported("source.layout", format!("layout:{layout}"))),
     };
-    let printed: Vec<SourceFace> = match (layout, &source.card_faces) {
+    let printed: Vec<SourceFace> = match (
+        layout,
+        shape.get("card_faces").filter(|faces| !faces.is_null()),
+    ) {
         _ if (layout != FaceLayout::Single && source.loyalty.is_some())
             || source.defense.is_some() =>
         {
@@ -207,7 +285,9 @@ pub(crate) fn read_card(archive: &AcceptedArchive, record: &str) -> Result<CardS
                 "unsupported normal or two-part face shell",
             ));
         }
-        (FaceLayout::Single, None) => vec![decode(r.source.get(), "source")?],
+        (FaceLayout::Single, None) => {
+            vec![SourceFace::deserialize(&shape).map_err(|e| invalid("source", e.to_string()))?]
+        }
         (FaceLayout::Single, Some(_)) | (_, None) => {
             return Err(unsupported(
                 "source.layout",
@@ -215,13 +295,14 @@ pub(crate) fn read_card(archive: &AcceptedArchive, record: &str) -> Result<CardS
             ));
         }
         (_, Some(faces)) => {
-            if layout == FaceLayout::Split && r.faces.len() != 2 {
+            if layout == FaceLayout::Split && face_count != 2 {
                 return Err(unsupported(
                     "source.card_faces",
                     "expected two split halves",
                 ));
             }
-            let faces: [SourceFace; 2] = decode(faces.get(), "source.card_faces")?;
+            let faces = <[SourceFace; 2]>::deserialize(faces)
+                .map_err(|e| invalid("source.card_faces", e.to_string()))?;
             if layout == FaceLayout::Split {
                 // CR 709.5, 702.102, 702.127: each shell needs its own rules.
                 if faces
@@ -280,60 +361,73 @@ pub(crate) fn read_card(archive: &AcceptedArchive, record: &str) -> Result<CardS
             return Err(unsupported("source.keywords", "keyword:read_ahead"));
         }
     }
-    if !r.parsed {
+    if !parsed {
         return Err(incomplete_parse());
     }
-    if printed.len() != r.faces.len() {
+    if legacy.is_some() && printed.len() != face_count {
         return Err(invalid("faces", "missing or duplicated source face"));
     }
-    let ast_sha256 = r
-        .ast_sha256
+    let ast_sha256 = expected_ast
         .clone()
         .ok_or_else(|| invalid("astSha256", "missing successful AST hash"))?;
-    let faces = printed
-        .into_iter()
-        .zip(&r.faces)
-        .enumerate()
-        .map(|(index, (source, face))| {
+    let mut faces = Vec::with_capacity(printed.len());
+    for (index, source) in printed.into_iter().enumerate() {
+        if let Some(row) = &legacy {
+            let face = &row.faces[index];
             if face.source_face_index as usize != index || !face.attempted {
                 return Err(invalid("faces", "missing or duplicated source face"));
             }
-            if (layout != FaceLayout::Single && source.loyalty.is_some())
-                || source.defense.is_some()
-                || source.color_indicator.as_ref().is_some_and(|colors| {
-                    colors.is_empty()
-                        || colors
-                            .iter()
-                            .any(|c| !source.colors.as_ref().is_some_and(|all| all.contains(c)))
-                })
-            {
-                return Err(unsupported(
-                    "source.face",
-                    "loyalty, defense or inconsistent color indicator",
-                ));
+        }
+        if (layout != FaceLayout::Single && source.loyalty.is_some())
+            || source.defense.is_some()
+            || source.color_indicator.as_ref().is_some_and(|colors| {
+                colors.is_empty()
+                    || colors
+                        .iter()
+                        .any(|c| !source.colors.as_ref().is_some_and(|all| all.contains(c)))
+            })
+        {
+            return Err(unsupported(
+                "source.face",
+                "loyalty, defense or inconsistent color indicator",
+            ));
+        }
+        let result = match input {
+            CardInput::R5 { .. } => {
+                let raw = &legacy.as_ref().expect("decoded R5 input").faces[index].result;
+                let result: ParseResult = serde_json::from_str(raw.get())
+                    .map_err(|e| invalid("faces.result", e.to_string()))?;
+                if !result.ok
+                    || result.name != source.name
+                    || result.lines.iter().any(|line| !line.ok)
+                {
+                    return Err(invalid("faces.result", "incomplete or mismatched parse"));
+                }
+                result
             }
-            let result: ParseResult = decode(face.result.get(), "faces.result")?;
-            if !result.ok || result.name != source.name || result.lines.iter().any(|line| !line.ok)
-            {
-                return Err(invalid("faces.result", "incomplete or mismatched parse"));
-            }
-            Ok((source, result))
-        })
-        .collect::<Result<Vec<_>, Failure>>()?;
-    let abilities = faces
-        .iter()
-        .map(|(_, result)| result.abilities.get())
-        .collect::<Vec<_>>();
-    if sha256(format!("[{}]", abilities.join(",")).as_bytes()) != ast_sha256 {
-        return Err(invalid("astSha256", "successful AST hash mismatch"));
+            CardInput::Schema5(row) => row.faces[index]
+                .as_ref()
+                .ok_or_else(incomplete_parse)?
+                .complete()?,
+        };
+        faces.push((source, result));
     }
-    let shape = decode(r.source.get(), "source")?;
+    if legacy.is_some() {
+        let abilities = faces
+            .iter()
+            .map(|(_, result)| result.abilities.get())
+            .collect::<Vec<_>>();
+        if sha256(format!("[{}]", abilities.join(",")).as_bytes()) != ast_sha256 {
+            return Err(invalid("astSha256", "successful AST hash mismatch"));
+        }
+    }
     Ok(CardSource {
         layout,
-        record: r,
+        record: record.clone(),
         shape,
         source,
         faces,
         ast_sha256,
+        verified_faces: legacy.is_none(),
     })
 }

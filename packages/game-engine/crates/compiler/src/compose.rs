@@ -509,7 +509,10 @@ pub(super) struct Blockers {
 /// The sentinel a deferred composition returns once some block failed.
 const BLOCKS_FAILED: &str = "blocks failed";
 
-pub(super) fn lower(archive: &AcceptedArchive, record: &str) -> Result<Definition, Failure> {
+pub(super) fn lower(
+    archive: &AcceptedArchive,
+    record: CardInput<'_>,
+) -> Result<Definition, Failure> {
     compose(archive, record, None)
 }
 
@@ -517,7 +520,7 @@ pub(super) fn lower(archive: &AcceptedArchive, record: &str) -> Result<Definitio
 /// the card-wide binding checks are recorded instead of returned, so the
 /// first block that also fails is named rather than hidden behind them. The
 /// definition built under deferred checks is discarded; only `lower` admits.
-pub(super) fn blockers(archive: &AcceptedArchive, record: &str) -> Blockers {
+pub(super) fn blockers(archive: &AcceptedArchive, record: CardInput<'_>) -> Blockers {
     let mut found = Blockers::default();
     if let Err(failure) = compose(archive, record, Some(&mut found))
         && !(failure.path == "compose" && failure.reason == BLOCKS_FAILED)
@@ -544,10 +547,10 @@ fn binding_gate(
 
 fn compose(
     archive: &AcceptedArchive,
-    record: &str,
+    record: CardInput<'_>,
     mut deferred: Option<&mut Blockers>,
 ) -> Result<Definition, Failure> {
-    let mut card = ingest::read_card(archive, record)?;
+    let mut card = ingest::read_card(record)?;
     // The generated AST, the account and the lowering mirror all read an
     // explicit `null` as an absent term; the archive never prints one, so a
     // `null` anywhere (an object member or an array element) rejects under
@@ -557,7 +560,7 @@ fn compose(
         if let Some(field) = null_field(&printed, "abilities") {
             return Err(unsupported("operand", format!("operand:ast:null:{field}")));
         }
-        printed_lines(source, face)?;
+        printed_lines(source, face, card.verified_faces)?;
     }
     // Rust accounts for every reference; a card it cannot account for is
     // rejected at the shape it declined.
@@ -669,7 +672,7 @@ fn compose(
 /// The normalized source must be exactly the parsed blocks, and each line
 /// must carry the same AST as the aggregate; nothing may be unaccounted.
 /// Checked before the account reads either.
-fn printed_lines(source: &SourceFace, result: &ParseResult) -> Result<(), Failure> {
+fn printed_lines(source: &SourceFace, result: &ParseResult, verified: bool) -> Result<(), Failure> {
     let normalized = source_lines(&source.oracle_text, &source.name, &source.type_line)?;
     let parsed: Vec<String> = result
         .lines
@@ -696,12 +699,17 @@ fn printed_lines(source: &SourceFace, result: &ParseResult) -> Result<(), Failur
             )
         });
     }
-    let original: Vec<Box<RawValue>> = decode(result.abilities.get(), "abilities")?;
-    for (line, ability) in result.lines.iter().zip(&original) {
-        let a: serde_json::Value = decode(line.ability.get(), "lines.ability")?;
-        let b: serde_json::Value = decode(ability.get(), "abilities")?;
-        if a != b || line.text.is_empty() {
+    if verified {
+        // P6 already proved the aggregate and its blocks are the same AST.
+        if result.lines.iter().any(|line| line.text.is_empty()) {
             return Err(invalid("lines", "line and aggregate ability disagree"));
+        }
+    } else {
+        let original: Vec<serde_json::Value> = decode(result.abilities.get(), "abilities")?;
+        for (line, ability) in result.lines.iter().zip(&original) {
+            if &line.ability != ability || line.text.is_empty() {
+                return Err(invalid("lines", "line and aggregate ability disagree"));
+            }
         }
     }
     Ok(())

@@ -2,13 +2,13 @@ use super::*;
 use serde_json::json;
 
 fn lower(archive: &AcceptedArchive, raw: &str) -> Result<Definition, Failure> {
-    ArchiveEvidence::verify_fixture(archive, raw)?;
-    super::lower(archive, raw)
+    let verified = ArchiveEvidence::verify_fixture(archive, raw)?;
+    super::lower(archive, CardInput::fixture(raw, verified.as_ref()))
 }
 
 fn blockers(archive: &AcceptedArchive, raw: &str) -> Blockers {
-    ArchiveEvidence::verify_fixture(archive, raw).unwrap();
-    super::blockers(archive, raw)
+    let verified = ArchiveEvidence::verify_fixture(archive, raw).unwrap();
+    super::blockers(archive, CardInput::fixture(raw, verified.as_ref()))
 }
 
 fn card(kind: CardKind) -> Card<'static> {

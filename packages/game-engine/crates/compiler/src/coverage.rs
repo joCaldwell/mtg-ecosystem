@@ -1,5 +1,10 @@
 //! Reproducible whole-archive intake measurement; no header substitution.
-use crate::{CompileResult, bulk::OutcomePhase, compile_result, compose, ingest::ArchiveEvidence};
+use crate::{
+    CompileResult,
+    bulk::OutcomePhase,
+    compile_result, compose,
+    ingest::{ArchiveEvidence, CardInput, VerifiedRow},
+};
 use mtg_contracts::bulk_catalog::BulkStatus;
 use mtg_contracts::*;
 use serde::{Deserialize, Serialize};
@@ -37,7 +42,7 @@ fn io(e: std::io::Error) -> CoverageError {
 fn verified_rows(
     archive: &AcceptedArchive,
     text: &str,
-    mut visit: impl FnMut(usize, &str) -> Result<(), CoverageError>,
+    mut visit: impl FnMut(usize, &str, Option<&VerifiedRow>) -> Result<(), CoverageError>,
 ) -> Result<(), CoverageError> {
     let mut lines = text.split_inclusive('\n');
     let invalid = |line, reason| CoverageError::InvalidRecord { line, reason };
@@ -50,10 +55,10 @@ fn verified_rows(
             None if !archive.cut.is_schema5() => line,
             None => return Err(invalid(number, "R6 row is missing LF".into())),
         };
-        evidence
+        let verified = evidence
             .record(raw, line.len(), number)
             .map_err(|reason| invalid(number, reason))?;
-        visit(number, raw)?;
+        visit(number, raw, verified.as_ref())?;
     }
     evidence.finish().map_err(|reason| invalid(1, reason))
 }
@@ -215,6 +220,83 @@ fn archive_exclusion(row: &Value) -> Option<String> {
     })
 }
 
+pub(crate) enum AssessmentRow<'a> {
+    R5 {
+        raw: &'a str,
+        shape: &'a Value,
+        source_hash_checked: bool,
+    },
+    Schema5(&'a VerifiedRow),
+}
+
+impl AssessmentRow<'_> {
+    fn input(&self) -> CardInput<'_> {
+        match self {
+            Self::R5 {
+                raw,
+                shape,
+                source_hash_checked,
+            } => CardInput::R5 {
+                raw,
+                checked_source: source_hash_checked.then_some(&shape["source"]),
+            },
+            Self::Schema5(row) => row.card_input(),
+        }
+    }
+
+    pub(crate) fn id(&self) -> Option<&str> {
+        match self {
+            Self::R5 { shape, .. } => shape["oracleIdentity"].as_str(),
+            Self::Schema5(row) => Some(&row.origin.oracle_identity),
+        }
+    }
+
+    pub(crate) fn source(&self) -> &Value {
+        match self {
+            Self::R5 { shape, .. } => &shape["source"],
+            Self::Schema5(row) => &row.source,
+        }
+    }
+
+    fn exclusion(&self) -> Option<String> {
+        match self {
+            Self::R5 { shape, .. } => archive_exclusion(shape),
+            Self::Schema5(row) => row
+                .exclusion
+                .as_ref()
+                .map(|reason| format!("archive_excluded:{reason}")),
+        }
+    }
+
+    fn first_face_ast(&self) -> &Value {
+        match self {
+            Self::R5 { shape, .. } => &shape["faces"][0]["result"]["abilities"],
+            // A verified aggregate is always an array. reason_code can
+            // only obtain a node tag from an object at this boundary.
+            Self::Schema5(_) => &Value::Null,
+        }
+    }
+
+    fn blocks(&self) -> Vec<&Value> {
+        match self {
+            Self::R5 { shape, .. } => shape["faces"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|face| face["result"]["abilities"].as_array().into_iter().flatten())
+                .collect(),
+            Self::Schema5(row) => row.blocks().collect(),
+        }
+    }
+
+    fn failed_face_location(&self) -> Option<String> {
+        match self {
+            Self::R5 { shape, .. } => failed_face_line(shape),
+            Self::Schema5(row) => row.failed_face_location(),
+        }
+    }
+}
+
 pub(crate) enum RecordAssessment {
     Definition(Definition),
     Gap {
@@ -245,8 +327,7 @@ fn failed_face_line(row: &Value) -> Option<String> {
 
 pub(crate) fn assess_record(
     accepted: &AcceptedArchive,
-    raw: &str,
-    row: &Value,
+    row: &AssessmentRow<'_>,
 ) -> RecordAssessment {
     let gap = |status, reason, phase, location| RecordAssessment::Gap {
         status,
@@ -254,33 +335,19 @@ pub(crate) fn assess_record(
         phase,
         location,
     };
-    if let Some(reason) = archive_exclusion(row) {
+    if let Some(reason) = row.exclusion() {
         return gap(BulkStatus::Unparsed, reason, OutcomePhase::Scope, None);
     }
-    let ast = &row["faces"][0]["result"]["abilities"];
-    match compile_result(compose::lower(accepted, raw)) {
-        CompileResult::Lowered { definition } => {
-            let mut singleton = Catalog {
-                schema_version: CURRENT_IR_VERSION,
-                rules_edition: RULES_EDITION.into(),
-                rules_sha256: RULES_SHA256.into(),
-                definitions: vec![*definition],
-            };
-            match singleton.validate() {
-                Ok(()) => RecordAssessment::Definition(singleton.definitions.pop().unwrap()),
-                Err(e) => gap(
-                    BulkStatus::Invalid,
-                    reason_code("ir", &e, ast),
-                    OutcomePhase::Validate,
-                    None,
-                ),
-            }
-        }
+    let ast = row.first_face_ast();
+    match compile_result(compose::lower(accepted, row.input())) {
+        // Lowering validates the definition before returning it. A catalog
+        // with this one definition and the current pins adds no checks.
+        CompileResult::Lowered { definition } => RecordAssessment::Definition(*definition),
         CompileResult::Unsupported { path, reason: _ } if path == "status" => gap(
             BulkStatus::Unparsed,
             "status:unparsed".into(),
             OutcomePhase::Read,
-            failed_face_line(row),
+            row.failed_face_location(),
         ),
         CompileResult::Unsupported { path, reason } => gap(
             BulkStatus::Unsupported,
@@ -333,15 +400,10 @@ pub struct Blocker {
 /// failure outside the blocks. Lowering still rejects at the first; this
 /// report defers the binding checks and goes on past a failed block, so no
 /// blocker is hidden behind another.
-fn record_blockers(accepted: &AcceptedArchive, raw: &str, row: &Value) -> Vec<Blocker> {
-    let found = crate::compose::blockers(accepted, raw);
-    let faces = row["faces"].as_array();
-    let blocks = faces
-        .into_iter()
-        .flatten()
-        .flat_map(|face| face["result"]["abilities"].as_array().into_iter().flatten())
-        .collect::<Vec<_>>();
-    let abilities = &row["faces"][0]["result"]["abilities"];
+fn record_blockers(accepted: &AcceptedArchive, row: &AssessmentRow<'_>) -> Vec<Blocker> {
+    let found = crate::compose::blockers(accepted, row.input());
+    let blocks = row.blocks();
+    let abilities = row.first_face_ast();
     let mut out: Vec<Blocker> = found
         .bindings
         .iter()
@@ -398,26 +460,30 @@ pub fn composition_gaps(archive: &Path) -> Result<Vec<CompositionGap>, CoverageE
         return Err(CoverageError::ArchiveHashMismatch);
     }
     let mut gaps = vec![];
-    verified_rows(accepted, text, |line, raw| {
-        let row: Value =
-            strict_read(raw).map_err(|reason| CoverageError::InvalidRecord { line, reason })?;
-        if archive_exclusion(&row).is_some() || compose::lower(accepted, raw).is_ok() {
+    verified_rows(accepted, text, |line, raw, verified| {
+        let shape;
+        let row = if let Some(row) = verified {
+            AssessmentRow::Schema5(row)
+        } else {
+            shape =
+                strict_read(raw).map_err(|reason| CoverageError::InvalidRecord { line, reason })?;
+            AssessmentRow::R5 {
+                raw,
+                shape: &shape,
+                source_hash_checked: false,
+            }
+        };
+        if row.exclusion().is_some() || compose::lower(accepted, row.input()).is_ok() {
             return Ok(());
         }
-        let blockers = record_blockers(accepted, raw, &row);
+        let blockers = record_blockers(accepted, &row);
         if blockers.is_empty() {
             return Ok(());
         }
         gaps.push(CompositionGap {
-            oracle_id: row["oracleIdentity"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            name: row["source"]["name"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            commander_legal: row["source"]["legalities"]["commander"] == "legal",
+            oracle_id: row.id().unwrap_or_default().to_owned(),
+            name: row.source()["name"].as_str().unwrap_or_default().to_owned(),
+            commander_legal: row.source()["legalities"]["commander"] == "legal",
             blockers,
         });
         Ok(())
@@ -500,26 +566,39 @@ pub fn coverage_selected(
     let mut reasons: BTreeMap<(String, String), (usize, Vec<String>)> = BTreeMap::new();
     let mut tsv = String::from("oracle_id\tname\tstatus\treason\n");
     let mut blockers = String::from("oracle_id\tcommander_legal\tkind\tblock\tcode\n");
-    verified_rows(accepted, text, |line, raw| {
-        let selected = match (only, row_identity(raw)) {
-            (None, _) => None,
-            (Some(only), Some(id)) if only.contains(id.as_ref()) => Some(id),
-            (Some(_), _) => return Ok(()),
+    verified_rows(accepted, text, |line, raw, verified| {
+        let selected = match only {
+            None => None,
+            Some(only) => match verified
+                .map(|row| row.origin.oracle_identity.as_str().into())
+                .or_else(|| row_identity(raw))
+            {
+                Some(id) if only.contains(id.as_ref()) => Some(id),
+                _ => return Ok(()),
+            },
         };
-        let row: Value =
-            strict_read(raw).map_err(|reason| CoverageError::InvalidRecord { line, reason })?;
-        if row["recordType"] != "card" {
-            return Err(CoverageError::InvalidRecord {
-                line,
-                reason: "expected card record".into(),
-            });
-        }
-        let id = row["oracleIdentity"]
-            .as_str()
-            .ok_or_else(|| CoverageError::InvalidRecord {
-                line,
-                reason: "missing oracleIdentity".into(),
-            })?;
+        let shape;
+        let row = if let Some(row) = verified {
+            AssessmentRow::Schema5(row)
+        } else {
+            shape = strict_read::<Value>(raw)
+                .map_err(|reason| CoverageError::InvalidRecord { line, reason })?;
+            if shape["recordType"] != "card" {
+                return Err(CoverageError::InvalidRecord {
+                    line,
+                    reason: "expected card record".into(),
+                });
+            }
+            AssessmentRow::R5 {
+                raw,
+                shape: &shape,
+                source_hash_checked: false,
+            }
+        };
+        let id = row.id().ok_or_else(|| CoverageError::InvalidRecord {
+            line,
+            reason: "missing oracleIdentity".into(),
+        })?;
         if let Some(selected) = selected
             && (selected != id || !matched.insert(id.to_owned()))
         {
@@ -528,20 +607,20 @@ pub fn coverage_selected(
                 reason: "selected oracleIdentity is not the unique top-level key".into(),
             });
         }
-        let name = row["source"]["name"]
+        let name = row.source()["name"]
             .as_str()
             .ok_or_else(|| CoverageError::InvalidRecord {
                 line,
                 reason: "missing source.name".into(),
             })?;
-        let legal = row["source"]["legalities"]["commander"]
+        let legal = row.source()["legalities"]["commander"]
             .as_str()
             .ok_or_else(|| CoverageError::InvalidRecord {
                 line,
                 reason: "missing source.legalities.commander".into(),
             })?
             == "legal";
-        let result = assess_record(accepted, raw, &row);
+        let result = assess_record(accepted, &row);
         if matches!(
             result,
             RecordAssessment::Gap {
@@ -549,7 +628,7 @@ pub fn coverage_selected(
                 ..
             }
         ) {
-            for blocker in record_blockers(accepted, raw, &row) {
+            for blocker in record_blockers(accepted, &row) {
                 blockers.push_str(&format!(
                     "{}\t{legal}\t{}\t{}\t{}\n",
                     escape_tsv(id),

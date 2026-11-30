@@ -1,9 +1,10 @@
 //! Compile an accepted archive into one pinned, compact bulk artifact.
-use crate::coverage::{RecordAssessment, assess_record};
+use crate::coverage::{AssessmentRow, RecordAssessment, assess_record};
+use crate::ingest::RecordSource;
 use mtg_contracts::{bulk_catalog::*, *};
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, fstat, openat, statat, unlinkat};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, value::RawValue};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
@@ -74,15 +75,6 @@ impl IntakeError {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SourceBytes {
-    source: Box<RawValue>,
-    source_index: u32,
-    source_sha256: String,
-    ast_sha256: Option<String>,
-}
-
 const BUFFER: usize = 64 * 1024;
 
 fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>, max: usize) -> Result<usize, String> {
@@ -144,36 +136,58 @@ fn intake(
         }
         hash.update(&bytes);
         let raw = line_text(&bytes)?;
-        evidence.record(raw, read, archive_line)?;
-        let row: Value =
-            strict_read(raw).map_err(|e| format!("archive line {archive_line}: {e}"))?;
-        let source = &row["source"];
-        let id = row["oracleIdentity"]
-            .as_str()
-            .filter(|id| is_oracle_id(id))
-            .ok_or_else(|| format!("invalid Oracle identity on archive line {archive_line}"))?;
-        if !ids.insert(id.to_owned()) {
+        let verified = evidence.record(raw, read, archive_line)?;
+        let shape;
+        let legacy_origin;
+        let row;
+        let origin;
+        let ast_sha256;
+        if let Some(verified) = &verified {
+            row = AssessmentRow::Schema5(verified);
+            origin = &verified.origin;
+            ast_sha256 = verified.ast_sha256.clone();
+        } else {
+            shape = strict_read::<Value>(raw)
+                .map_err(|e| format!("archive line {archive_line}: {e}"))?;
+            let id = shape["oracleIdentity"]
+                .as_str()
+                .filter(|id| is_oracle_id(id))
+                .ok_or_else(|| format!("invalid Oracle identity on archive line {archive_line}"))?;
+            if shape["recordType"] != "card"
+                || shape["source"]["oracle_id"] != id
+                || !matches!(
+                    shape["status"].as_str(),
+                    Some("excluded" | "parsed" | "unsupported")
+                )
+            {
+                return Err(format!(
+                    "invalid card envelope on archive line {archive_line}"
+                ));
+            }
+            legacy_origin = serde_json::from_str::<RecordSource>(raw).map_err(|e| e.to_string())?;
+            if !legacy_origin.hash_matches() {
+                return Err(format!("source hash drift on archive line {archive_line}"));
+            }
+            row = AssessmentRow::R5 {
+                raw,
+                shape: &shape,
+                source_hash_checked: true,
+            };
+            origin = &legacy_origin;
+            ast_sha256 = match &shape["astSha256"] {
+                Value::Null => None,
+                Value::String(hash) => Some(hash.clone()),
+                _ => return Err(format!("invalid AST hash on archive line {archive_line}")),
+            };
+        }
+        let id = &origin.oracle_identity;
+        if !ids.insert(id.clone()) {
             return Err(format!(
                 "duplicate Oracle identity on archive line {archive_line}: {id}"
             ));
         }
-        if row["recordType"] != "card"
-            || source["oracle_id"] != id
-            || !matches!(
-                row["status"].as_str(),
-                Some("excluded" | "parsed" | "unsupported")
-            )
-        {
-            return Err(format!(
-                "invalid card envelope on archive line {archive_line}"
-            ));
-        }
-        let source_bytes: SourceBytes = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-        if sha256(source_bytes.source.get().as_bytes()) != source_bytes.source_sha256 {
-            return Err(format!("source hash drift on archive line {archive_line}"));
-        }
-        let facts = BulkCardFacts::from_source(source)?;
-        let (status, reason_code, phase, location) = match assess_record(archive, raw, &row) {
+        let facts = BulkCardFacts::from_source(row.source())?;
+        let (status, reason_code, phase, location) = match assess_record(archive, &row) {
             RecordAssessment::Definition(definition) => {
                 definitions.push(definition);
                 (
@@ -203,8 +217,8 @@ fn intake(
             }
         };
         outcomes.push(OutcomeRow {
-            oracle_id: id.into(),
-            source_index: source_bytes.source_index,
+            oracle_id: id.clone(),
+            source_index: origin.source_index,
             archive_line,
             status,
             phase,
@@ -212,14 +226,14 @@ fn intake(
             location,
         });
         rows.push(BulkIndexRow {
-            oracle_id: id.into(),
+            oracle_id: id.clone(),
             facts,
             archive_line,
             raw_row_sha256: sha256(&bytes),
             record_sha256: sha256(raw.as_bytes()),
-            source_index: source_bytes.source_index,
-            source_sha256: source_bytes.source_sha256,
-            ast_sha256: source_bytes.ast_sha256,
+            source_index: origin.source_index,
+            source_sha256: origin.source_sha256.clone(),
+            ast_sha256,
             status,
             reason_code,
         });

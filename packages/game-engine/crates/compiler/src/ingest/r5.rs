@@ -1,5 +1,5 @@
 //! The pinned R5 wire envelope.
-use super::{CardRecord, FaceRecord, Failure, RawValue, decode};
+use super::{CardRecord, FaceRecord, Failure, RawValue, RecordSource, decode};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -36,10 +36,12 @@ pub(super) fn read(raw: &str) -> Result<CardRecord, Failure> {
     let row: Record = decode(raw, "record")?;
     Ok(CardRecord {
         record_type: row.record_type,
-        source_index: row.source_index,
-        oracle_identity: row.oracle_identity,
-        source_sha256: row.source_sha256,
-        source: row.source,
+        origin: RecordSource {
+            source_index: row.source_index,
+            oracle_identity: row.oracle_identity,
+            source_sha256: row.source_sha256,
+            source: row.source,
+        },
         parsed: row.status == "parsed",
         faces: row
             .faces
