@@ -2360,6 +2360,13 @@ export type EventPattern =
       number: number;
     }
   | {
+      counter: CounterKind;
+      event: "counter_threshold";
+      increasing: boolean;
+      object: Pred;
+      threshold: number;
+    }
+  | {
       event: "enters";
       object: Pred;
     }
@@ -2478,12 +2485,8 @@ export type EventPattern =
   | {
       attacker: Pred;
       blocker: Pred;
-      event: "blocks_creature";
-    }
-  | {
-      attacker: Pred;
-      blocker: Pred;
-      event: "blocked_by_creature";
+      event: "blocking_pair";
+      subject: BlockingSubject;
     }
   | {
       combat: boolean;
@@ -2502,6 +2505,11 @@ export type EventPattern =
       source: Pred;
     }
   | {
+      by: EventGroupBy;
+      event: "grouped";
+      pattern: EventPattern;
+    }
+  | {
       event: "any_of";
       first: EventPattern;
       second: EventPattern;
@@ -2514,6 +2522,11 @@ export type EventPattern =
  */
 export type TargetingKind = "spell" | "ability" | "spell_or_ability";
 /**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "BlockingSubject".
+ */
+export type BlockingSubject = "attacker" | "blocker";
+/**
  * Exact step predicates; delayed and conditional boundaries are excluded.
  * CR 503-507, 511-513: the beginning of the upkeep, draw, beginning of
  * combat, end of combat and end steps, and of the precombat and postcombat
@@ -2525,6 +2538,13 @@ export type TargetingKind = "spell" | "ability" | "spell_or_ability";
  */
 export type BeginningStep =
   "precombat_main" | "upkeep" | "draw" | "end" | "beginning_of_combat" | "end_of_combat" | "postcombat_main";
+/**
+ * CR 603.2c, 700.1: which matching members make one occurrence.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "EventGroupBy".
+ */
+export type EventGroupBy = "event" | "recipient";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "FunctioningZone".
