@@ -17,6 +17,7 @@ mod destroy;
 mod discard;
 mod draw;
 mod exile;
+mod for_each;
 mod gain_abilities;
 mod keyword_actions;
 mod library;
@@ -206,7 +207,7 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
                 && filtered.random.is_none()
                 && filtered.filter.event_results.is_some() =>
         {
-            card_result::players_who_drew(cx, &filtered.filter)
+            card_result::players_who_drew(cx, &filtered.filter, &PlayerExpr::EachPlayer)
         }
         player if each_other_player(player) => Ok(PlayerExpr::EachOpponent),
         ast::PlayerRef::TargetOpponent(target) => match target.as_ref() {
@@ -538,8 +539,29 @@ fn pilot_amount_relative(
         ast::Amount::OpponentCount(count) => match pilot_player(cx, &count.who)? {
             player if player.is_you() => Ok(Amount::CountPlayers {
                 players: PlayerExpr::EachOpponent,
+                such_that: None,
             }),
             _ => Err(operand("amount", "opponent_count:not_you")),
+        },
+        // CR 608.2c: "for each opponent who drew a card this way" counts the
+        // linked draw's actual drawers.
+        ast::Amount::PlayerCount(count) => match count.of.as_ref() {
+            ast::PlayerRef::Filtered(filtered)
+                if filtered.random.is_none() && filtered.filter.event_results.is_some() =>
+            {
+                let base = match filtered.base.as_ref() {
+                    ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
+                    ast::PlayerRef::EachOpponent(_) => PlayerExpr::EachOpponent,
+                    other => {
+                        return Err(operand("player_count", format!("base:{}", variant(other))));
+                    }
+                };
+                Ok(Amount::CountPlayers {
+                    players: card_result::players_who_drew(cx, &filtered.filter, &base)?,
+                    such_that: None,
+                })
+            }
+            _ => crate::operands::lower_player_count(count, cx.context),
         },
         ast::Amount::LifeTotal(total) => Ok(Amount::LifeOf {
             player: pilot_player(cx, &total.of)?,
@@ -968,6 +990,20 @@ pub(crate) fn append_spell_effects(
                 at += 2;
                 continue;
             }
+            // CR 701.20a, 401.4, 608.2c: a reveal "until" ending the
+            // sentence and the next sentence's put of the found cards and
+            // the rest.
+            if at + 1 == sentence.steps.len()
+                && !reads(at..at + 1)
+                && let Some(next) = sentences.peek().copied()
+                && let Some(instruction) = reveal::until_put(&mut cx, s, next)
+            {
+                program.instructions.push(instruction?);
+                prior = prior.join(step_facts(&next.steps[0]).1);
+                sentences.next();
+                at += 1;
+                continue;
+            }
             // CR 701.20a, 608.2c: a one-card reveal ending the sentence and
             // the next sentence's put of that card if it matches.
             if at + 1 == sentence.steps.len()
@@ -1127,6 +1163,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 e.for_each.as_deref(),
             )
         }
+        E::ForEach(e) => {
+            reads_only(s, &["each", "effects", "processing"])?;
+            for_each::lower(cx, &e.each, &e.effects)
+        }
         E::Variant52(e) => {
             reads_only(s, &["action", "who", "times"])?;
             keyword_actions::lower(cx, e.action, &e.who, e.times.as_deref())
@@ -1262,7 +1302,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::AddSteps(_)
         | E::AddPhases(_)
         | E::Variant4(_)
-        | E::ForEach(_)
         | E::RollDice(_)
         | E::RollAgain(_)
         | E::FlipCoin(_)

@@ -60,6 +60,11 @@ impl Walk<'_, '_> {
                 SetExpr::LiveResult { .. } | SetExpr::Revealed { .. },
                 Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
             ) => Ok(Tiers::EXECUTES),
+            // CR 401.4, 701.20a: revealed library cards go beneath their
+            // owner's library in a random order.
+            (SetExpr::Revealed { .. }, Destination::OwnerLibraryBottomRandom) => {
+                Ok(Tiers::EXECUTES)
+            }
             (
                 SetExpr::LiveResult {
                     zone: ResultZone::Exile,

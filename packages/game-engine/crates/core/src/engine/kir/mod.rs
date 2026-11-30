@@ -16,7 +16,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, Destination, Node, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
+    Amount, Atom, Destination, Node, PlayerExpr, PlayerMeasure, PlayerTest, Pred, Ref, SetExpr,
+    Verb, ZoneExpr,
 };
 
 mod control;
@@ -202,6 +203,49 @@ impl RulesTxn {
                     .filter(|object| seen.insert(*object))
             })
             .collect())
+    }
+
+    /// CR 102.2-102.3, 608.2h: how many of `members` pass `test` against
+    /// `value`, the number read for the controller.
+    pub(super) fn count_players(
+        &self,
+        frame: &Resolving,
+        members: Vec<PlayerId>,
+        test: Option<&PlayerTest>,
+        value: Option<&Quantity>,
+    ) -> Result<Quantity, String> {
+        let mut count = 0i64;
+        for player in members {
+            if let Some(test) = test {
+                let value = value.ok_or("missing player test value")?;
+                if !test.holds(&self.player_measure(frame, player, &test.measure)?, value) {
+                    continue;
+                }
+            }
+            count += 1;
+        }
+        Ok(Quantity::from(count))
+    }
+
+    /// CR 109.4, 402.1: a player's own measure as the step reads it.
+    fn player_measure(
+        &self,
+        frame: &Resolving,
+        player: PlayerId,
+        measure: &PlayerMeasure,
+    ) -> Result<Quantity, String> {
+        let count = match measure {
+            PlayerMeasure::Controls { filter } => self
+                .kernel_set(frame, &ZoneExpr::Battlefield, filter)?
+                .0
+                .into_iter()
+                .filter(|id| self.current(*id).is_ok_and(|o| o.controller == player))
+                .count(),
+            PlayerMeasure::HandSize => self.player_hand_count(player),
+        };
+        Ok(Quantity::from(
+            i64::try_from(count).map_err(|_| "player measure limit")?,
+        ))
     }
 
     /// CR 608.2h, 109.5: the members of a board-wide or graveyard-wide set,
@@ -581,15 +625,22 @@ impl RulesTxn {
                     i64::try_from(count).map_err(|_| "defender count limit")?,
                 ))
             }
-            // CR 102.3, 800.4a: the controller's opponents still in the game.
+            // CR 102.2-102.3, 800.4a: the controller's opponents or all
+            // players still in the game, those passing the test if any.
             Amount::CountPlayers {
-                players: PlayerExpr::EachOpponent,
+                players: players @ (PlayerExpr::EachOpponent | PlayerExpr::EachPlayer),
+                such_that,
             } => {
                 let controller = self.entry(frame.stack_id)?.controller;
-                Ok(Quantity::from(
-                    i64::try_from(self.opponents(controller).len())
-                        .map_err(|_| "opponent count limit")?,
-                ))
+                let members = match players {
+                    PlayerExpr::EachOpponent => self.opponents(controller),
+                    _ => self.live_players(),
+                };
+                let value = match such_that {
+                    Some(test) => Some(self.kernel_amount(frame, &test.value)?),
+                    None => None,
+                };
+                self.count_players(frame, members, such_that.as_ref(), value.as_ref())
             }
             Amount::StatOf {
                 object: Ref::Target { slot },

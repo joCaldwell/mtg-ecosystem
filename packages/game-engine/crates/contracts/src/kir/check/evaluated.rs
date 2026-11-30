@@ -244,6 +244,30 @@ impl Walk<'_, '_> {
                 self.audit_quantity(subtrahend)
             }
             Amount::OtherCastsManaValue { caster } if caster.is_you() => Ok(()),
+            // CR 102.2-102.3, 608.2h: the live players of the controller's
+            // relative set that pass a comparison of their own measure.
+            Amount::CountPlayers {
+                players: PlayerExpr::EachOpponent | PlayerExpr::EachPlayer,
+                such_that: Some(test),
+            } => {
+                if let PlayerMeasure::Controls { filter } = &test.measure {
+                    Self::audited_filter(&ZoneExpr::Battlefield, filter)?;
+                }
+                self.audit_quantity(&test.value)
+            }
+            // CR 608.2c: the live players an earlier step reports as having
+            // acted ("each opponent who drew a card this way").
+            Amount::CountPlayers {
+                players:
+                    PlayerExpr::Is {
+                        who:
+                            Ref::StepResult {
+                                role: StepRole::Player,
+                                ..
+                            },
+                    },
+                such_that: None,
+            } => Ok(()),
             Amount::TurnCasts { player, .. } if player.is_you() => Ok(()),
             amount => self.audit_verb_amount(amount),
         }

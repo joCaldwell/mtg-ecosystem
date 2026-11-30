@@ -207,6 +207,7 @@ pub(super) fn affinity(
 pub(super) fn undaunted() -> StaticAbility {
     reduce_generic_cast_cost(kir::Amount::CountPlayers {
         players: kir::PlayerExpr::EachOpponent,
+        such_that: None,
     })
 }
 

@@ -95,6 +95,10 @@ pub enum Destination {
     OwnerLibraryTop,
     #[serde(deserialize_with = "no_operands")]
     OwnerLibraryBottom,
+    /// CR 401.4: several objects go to the bottom of their owners' libraries
+    /// in a random order.
+    #[serde(deserialize_with = "no_operands")]
+    OwnerLibraryBottomRandom,
     /// CR 701.24c: put one object into its owner's library and shuffle it,
     /// even when the object changes destination or is no longer present.
     #[serde(deserialize_with = "no_operands")]

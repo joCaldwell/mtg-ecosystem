@@ -792,7 +792,13 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Amount::OtherCastsManaValue { caster: player } => self.player(player),
             // CR 102.2-102.3, 608.2h: the live players of a relative set as
             // the verb reads it.
-            Amount::CountPlayers { players } => self.player(players),
+            Amount::CountPlayers { players, such_that } => {
+                self.player(players)?;
+                match such_that {
+                    Some(test) => self.player_test(test),
+                    None => Ok(()),
+                }
+            }
             Amount::CommandZoneCasts { .. } => kind("command-zone cast count outside its static"),
             Amount::TurnCasts { player } => self.player(player),
             // CR 604.3: characteristic-defining values have no kernel reader.
@@ -831,6 +837,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Destination::OwnerHand
             | Destination::OwnerLibraryTop
             | Destination::OwnerLibraryBottom
+            | Destination::OwnerLibraryBottomRandom
             | Destination::OwnerLibraryShuffled
             | Destination::OneTappedRestOwnerHand
             | Destination::OwnerGraveyard
@@ -1006,6 +1013,22 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Cond::AnyPlayer { .. }
             | Cond::Measured { .. } => unaudited("intervening condition in a resolving node"),
         }
+    }
+
+    /// CR 109.4, 402.1: a player's own measure counts that player's
+    /// permanents or hand; the compared number is read for the controller.
+    fn player_test(&mut self, test: &PlayerTest) -> Result<(), KirError> {
+        if let PlayerMeasure::Controls { filter } = &test.measure {
+            if filter
+                .0
+                .iter()
+                .any(|atom| matches!(atom, Atom::ControlledBy { .. }))
+            {
+                return kind("player measure names its own controller");
+            }
+            self.set(&SetExpr::battlefield(filter.clone()))?;
+        }
+        self.amount(&test.value)
     }
 
     fn delayed(&mut self, event: &DelayedEvent) -> Result<(), KirError> {
@@ -1396,6 +1419,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 var,
                 player,
                 count,
+                until,
                 body,
             } => {
                 self.player(player)?;
@@ -1411,7 +1435,23 @@ impl<'a, 'e> Walk<'a, 'e> {
                     return unaudited("reveal library subject or count");
                 }
                 self.bound.push((*var, RefKind::RevealedLibrary));
+                // CR 701.20a: the found cards are revealed library cards
+                // matching a filter that reads no hidden or private state.
+                if let Some(until) = until {
+                    if until.found == *var {
+                        self.bound.pop();
+                        return kind("reveal binds one variable twice");
+                    }
+                    if let Err(error) = Self::library_card_filter(&until.filter) {
+                        self.bound.pop();
+                        return Err(error);
+                    }
+                    self.bound.push((until.found, RefKind::RevealedLibrary));
+                }
                 let result = self.nested(body, true);
+                if until.is_some() {
+                    self.bound.pop();
+                }
                 self.bound.pop();
                 result
             }
@@ -1897,6 +1937,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 102.3, 608.2h: the controller's live opponents.
             Amount::CountPlayers {
                 players: PlayerExpr::EachOpponent,
+                such_that: None,
             } => Ok(()),
             _ => unaudited("resolution count"),
         }
