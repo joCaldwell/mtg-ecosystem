@@ -34,7 +34,9 @@
 //! the instructions' objects; a noun restating card types prefers the
 //! antecedent described with them; an instant or sorcery spell is never
 //! "them" or a permanent's noun; "that card" is the card a permanent was
-//! (CR 109.2, 608.2h); "it" after "from among them" is the selected card.
+//! (CR 109.2, 608.2h); "it" after "from among them" is the selected card,
+//! and "one" of the cards a search found leaves "the other" as the rest
+//! (CR 608.2c, 701.23a).
 //! "It's still a land." completes the sentence that added the type
 //! (CR 205.1b), and a token's restated characteristics fold into its
 //! creation (CR 111.4).
@@ -2173,10 +2175,13 @@ impl<'a> Walker<'a> {
                         .unwrap_or_default();
                     let named = self.antecedent(path, it, one, cls, types)?;
                     // CR 608.2c: "reveal a card from among them" ("put one
-                    // of them") selects one of the instruction's objects.
+                    // of them") selects one of the instruction's objects,
+                    // or of the cards a search found (CR 701.23a).
                     if (path.ends_with("/fromAmong") || path.ends_with("/pool"))
                         && let ResolvedRef::StepResult(result) = &named
-                        && result.role == StepResultRole::Objects
+                        && (result.role == StepResultRole::Objects
+                            || (result.role == StepResultRole::Selection
+                                && result.step.ends_with("/for")))
                     {
                         self.refined.push(result.step.clone());
                     }
@@ -2638,7 +2643,9 @@ impl<'a> Walker<'a> {
             // CR 608.2c: once one object is selected from among an
             // instruction's objects, "it" names the selected object; any
             // other pronoun could mean either.
-            if matches!(named, Named::Produced { .. }) && self.refined.contains(at) {
+            if matches!(named, Named::Produced { .. } | Named::Selection)
+                && self.refined.contains(at)
+            {
                 if singular {
                     continue;
                 }

@@ -33,6 +33,20 @@ KEYWORD = 'Other keyword abilities'
 ATTACH = 'Attachments'
 HAND = 'Draw, discard and hand selection'
 UNASSIGNED = 'Other or underspecified Rust diagnostics'
+ACCOUNT_OBJECTS = 'Account: object references and antecedents'
+ACCOUNT_PLAYERS = 'Account: player references and relations'
+ACCOUNT_VALUES = 'Account: bound values, amounts and choices'
+ACCOUNT_PRINTED = 'Account: printed sentence and symbol coverage'
+
+# The block account's decline is `account:account_<area>_<detail>`; its area
+# names the reference kind it could not prove. Other areas are printed
+# coverage (spans, symbols, faces, blocks, keywords).
+ACCOUNT_AREAS = {
+    **dict.fromkeys(('pronoun', 'rest', 'ref', 'related', 'attached', 'other', 'target', 'source'),
+                    ACCOUNT_OBJECTS),
+    **dict.fromkeys(('player', 'relation', 'payer', 'to', 'who', 'controller'), ACCOUNT_PLAYERS),
+    **dict.fromkeys(('binding', 'amount', 'choice', 'decision', 'scope', 'payment'), ACCOUNT_VALUES),
+}
 
 
 def walk(node):
@@ -138,7 +152,17 @@ def families(code, kind, block, source, abilities):
         return {TARGET}
     if re.search(r'(^compose\.step\.(explore|goad|connive|suspect|support|surveil|scry|learn|venture|discover|adapt)|^verb:(explore|goad|connive|suspect|support|surveil|scry|learn|venture|discover))', code):
         return {ACTIONS}
+    if family := account_family(code):
+        return {family}
     return {UNASSIGNED}
+
+
+def account_family(code):
+    """The named family of a block-account decline, reported beside Other."""
+    if not code.startswith('account:account_'):
+        return None
+    area = code.removeprefix('account:account_').partition('_')[0]
+    return ACCOUNT_AREAS.get(area, ACCOUNT_PRINTED)
 
 
 def action(action_name):

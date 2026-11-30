@@ -3863,6 +3863,31 @@ fn the_rest_of_a_reveal_needs_an_earlier_selection_from_among_it() {
     ));
 }
 
+const CULTIVATE: &str =
+    include_str!("../../../../tests/fixtures/phase1-r5/8b755881-a72d-4e21-a369-d2924eb4585a.json");
+
+/// CR 608.2c, 701.23a: "put one onto the battlefield tapped and the other
+/// into your hand" selects one of the found cards, then moves the rest; "the
+/// other" printed before "one" has no selection to be the rest of.
+#[test]
+fn the_rest_of_a_search_needs_an_earlier_selection_from_among_it() {
+    assert!(matches!(
+        compile(R5, CULTIVATE),
+        CompileResult::Lowered { .. }
+    ));
+    let members = |row: &mut serde_json::Value| {
+        row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][2]["steps"]
+            .as_array_mut()
+            .unwrap()
+            .swap(0, 1);
+    };
+    assert!(matches!(
+        compile(R5, &changed(CULTIVATE, members)),
+        CompileResult::Unsupported { ref path, ref reason }
+            if path == "account" && reason == "account:rest:group"
+    ));
+}
+
 /// Scryfall's `keywords` list: absent is not empty. The intrinsic-keyword
 /// account cannot witness the AST's keywords without a list, the triggered
 /// account reads an absent list as naming none, and a null list is malformed

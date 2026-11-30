@@ -486,6 +486,9 @@ pub enum SearchGroup {
     /// Each found card fills a different slot with its own printed quality.
     /// A single card cannot fill two slots. Unfilled slots are permitted.
     Separate { slots: Vec<Pred> },
+    /// Any two found cards share a land type (CR 205.3i), as in "up to two
+    /// basic land cards that share a land type". One card forms no pair.
+    SharedLandType,
 }
 
 /// The zone of its chooser that a [`SearchSpec`] selects from (CR 400.1).

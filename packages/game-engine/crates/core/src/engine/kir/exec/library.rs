@@ -95,7 +95,9 @@ impl RulesTxn {
                         Some(SearchGroup::Separate { slots }) => slots
                             .iter()
                             .any(|slot| crate::query::matches_pred(&facts, player, slot).is_yes()),
-                        Some(SearchGroup::DifferentNames) | None => true,
+                        Some(SearchGroup::DifferentNames | SearchGroup::SharedLandType) | None => {
+                            true
+                        }
                     }
             })
         });

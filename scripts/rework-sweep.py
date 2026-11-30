@@ -27,8 +27,8 @@ import subprocess
 import sys
 from typing import NamedTuple
 
-from rework_sweep_diagnostics import (OTHER_CLASSES, PHASES, UNASSIGNED, archive_residuals,
-                                      rejection_phase, sole_other)
+from rework_sweep_diagnostics import (OTHER_CLASSES, PHASES, UNASSIGNED, account_family,
+                                      archive_residuals, rejection_phase, sole_other)
 from rework_sweep_guardrails import binder_guardrails, guardrails
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -185,6 +185,7 @@ def measure_coverage(archive, receipts, slots):
     seen = set()
     phases = {phase: Counter() for phase in PHASES}
     subclasses = {label: Counter() for label in OTHER_CLASSES}
+    accounts = defaultdict(Counter)
     supported = {oid for oid, (status, _) in records.items() if status == SUPPORTED}
     outcomes = dict.fromkeys(supported, SUPPORTED)
     with archive.open('rb') as stream:
@@ -209,6 +210,9 @@ def measure_coverage(archive, receipts, slots):
             if (legal_card and phase not in ('read', 'admission')
                     and (label := sole_other(row, observations[oid], reason, residuals))):
                 subclasses[label].update(legal_cards=1, rankable_slots=slots[oid])
+            if (legal_card and phase not in ('read', 'admission')
+                    and (family := account_family(reason))):
+                accounts[family].update(legal_cards=1, rankable_slots=slots[oid])
 
     require(seen == records.keys(), 'coverage is missing archive identities or has extra rows')
     legal_supported = legal & supported
@@ -233,6 +237,8 @@ def measure_coverage(archive, receipts, slots):
         'rejections': {name: {key: row[key] for key in ('archive_cards', 'legal_cards', 'rankable_slots')}
                        for name, row in phases.items()},
         'other': other,
+        'account_families': {name: {key: accounts[name][key] for key in ('legal_cards', 'rankable_slots')}
+                             for name in sorted(accounts)},
     }
     corpus = (header['corpus']['sha256'], header['paperEvidence']['sha256'], header['rules'], header['scope'])
     return Measurement(report, legal, supported, corpus, outcomes), records
@@ -518,7 +524,9 @@ def markdown(report):
                       *table(['Diagnostic family', 'Commander-legal cards', 'Rankable slots'],
                              [(UNASSIGNED, f"{other['legal_cards']:,}", f"{other['rankable_slots']:,}"),
                               *((label, f"{v['legal_cards']:,}", f"{v['rankable_slots']:,}")
-                                for label, v in other['subclasses'].items())]), '',
+                                for label, v in other['subclasses'].items()),
+                              *((label, f"{v['legal_cards']:,}", f"{v['rankable_slots']:,}")
+                                for label, v in run.get('account_families', {}).items())]), '',
                       *table(['Fixed cohort', 'Supported cards', 'Supported rankable slots'],
                              [(cohort, f"{v['supported_cards']:,} / {v['cards']:,}",
                                f"{v['supported_rankable_slots']:,} / {v['rankable_slots']:,}")
