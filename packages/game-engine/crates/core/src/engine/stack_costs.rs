@@ -1208,7 +1208,13 @@ impl RulesTxn {
                 .get(&entry.source.card)
                 .ok_or("missing spell physical card")?
                 .owner;
+            let transformed_back = entry.source.face == CardFace::Back
+                && self
+                    .definition(entry.source.card)?
+                    .transformed_cast_cost()
+                    .is_some();
             let consistent = entry.controller == owner
+                && (!transformed_back || matches!(entry.cast_from, Zone::Graveyard { .. }))
                 && match entry.cast_from {
                     Zone::Hand { owner: from } => from == owner,
                     Zone::Command { owner: from } => {
@@ -1223,7 +1229,7 @@ impl RulesTxn {
                     Zone::Graveyard { owner: from } => {
                         from == owner && {
                             let d = self.stack_definition(entry)?;
-                            d.can_cast_from_graveyard()
+                            d.can_cast_from_graveyard() || transformed_back
                         }
                     }
                     // CR 715.3d: an adventurer exiled by its resolving

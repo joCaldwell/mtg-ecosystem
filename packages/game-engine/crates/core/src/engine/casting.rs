@@ -43,17 +43,19 @@ impl RulesTxn {
         if face == CardFace::Back && !root.faces().any(|candidate| candidate == face) {
             return Err(RuleError::illegal("card cannot be cast as that face"));
         }
+        let transformed_cast = face == CardFace::Back && root.transformed_cast_cost().is_some();
         let definition = root.face(face).ok_or("missing cast face")?;
         // CR 702.34a, 702.81a, 702.133a, 702.138a: a printed graveyard
         // route permits the owner to cast the card from their graveyard.
         // CR 715.3d, 611.2a-b: an exiled card may be cast with an
-        // Adventure's or a resolved effect's permission.
-        if !(object.zone == (Zone::Hand { owner: player })
-            || (object.zone == (Zone::Command { owner: player })
-                && self.state.rules.commanders.history(card).is_some())
-            || (object.zone == (Zone::Graveyard { owner: player })
-                && definition.can_cast_from_graveyard())
-            || self.exile_permission(player, object, face, false))
+        // Adventure's (not as an Adventure) or a resolved effect's permission.
+        if (transformed_cast && object.zone != (Zone::Graveyard { owner: player }))
+            || !(object.zone == (Zone::Hand { owner: player })
+                || (object.zone == (Zone::Command { owner: player })
+                    && self.state.rules.commanders.history(card).is_some())
+                || (object.zone == (Zone::Graveyard { owner: player })
+                    && (definition.can_cast_from_graveyard() || transformed_cast))
+                || self.exile_permission(player, object, face, false))
             || self.state.rules.cards[&card].owner != player
             || definition.spell.is_none()
         {
@@ -76,7 +78,8 @@ impl RulesTxn {
         {
             match &definition.alternative_spell {
                 Some(alternate)
-                    if optional_costs::alternative_cost_in_zone(definition, object.zone)
+                    if self
+                        .alternative_cost_offer(definition, object.zone, player)
                         .is_some()
                         && self
                             .spell_proposal_obstacle(
@@ -415,8 +418,7 @@ impl RulesTxn {
             ..proposal.original_object
         };
         let definition = self.copiable_definition(source)?;
-        let Some(alternative) =
-            optional_costs::alternative_cost_in_zone(definition, proposal.cast_from)
+        let Some(alternative) = self.alternative_cost_offer(definition, proposal.cast_from, viewer)
         else {
             return Ok(None);
         };

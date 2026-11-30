@@ -3261,7 +3261,7 @@ impl RulesTxn {
                             .checked_add(1)
                             .ok_or("face change count limit")?;
                         if prior.face_down
-                            || !definition.transforms()
+                            || !definition.supports_permanent_face_change()
                             || definition
                                 .face(state::face_after(object.face, turns))
                                 .is_none_or(|face| {

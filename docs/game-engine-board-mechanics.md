@@ -366,8 +366,14 @@ Annihilator N makes the defending player sacrifice N permanents together, or all
 if fewer (CR 702.86). Mentor compares both powers at placement and resolution,
 using the mentor's last known power after it leaves (CR 702.134a–b, 608.2b);
 "whenever ... mentors" events (CR 702.134c) reject. Myriad rejects as
-`keyword:myriad` at its printed block (CR 702.116a). Undying, persist,
-extort and other triggered keywords reject.
+`keyword:myriad` at its printed block (CR 702.116a). Extort offers one white
+or black mana payment as the cast trigger resolves. The caster gains the
+sum of the life opponents actually lost (CR 702.101). Storm stores the
+number of earlier casts when its source is cast and copies the spell even
+if the original leaves the stack. Each copy keeps its original target or
+chooses a new legal one. Copies do not count as casts (CR 702.40, 707.10).
+The audited form covers targetless spells and one player or any-target
+slot, with no alternate or modal program. Undying and persist reject.
 
 Static guards can read the active player, public battlefield or graveyard
 counts, and devotion (CR 700.5). Rule statics apply combat prohibitions and

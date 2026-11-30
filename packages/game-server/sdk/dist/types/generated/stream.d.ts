@@ -1590,6 +1590,7 @@ export type Node =
   | {
       do: Verb;
     }
+  | "copy_source_for_earlier_casts"
   | {
       seq: Node[];
     }
@@ -2151,6 +2152,14 @@ export type Payment =
   | {
       cost: "mana";
       mana: ManaCost;
+    }
+  | {
+      /**
+       * @minItems 2
+       * @maxItems 2
+       */
+      colors: [Color, Color];
+      cost: "hybrid_mana";
     }
   | {
       cost: "sacrifice";

@@ -205,6 +205,17 @@ impl RulesTxn {
         {
             return Err("resolution object choice offer changed".into());
         }
+        if !unchanged
+            && matches!(
+                &self.state.rules.frame,
+                Frame::ResolutionChoice {
+                    choice: ResolutionChoice::CopyTargets { .. },
+                    ..
+                }
+            )
+        {
+            return Err("spell copy target offer changed".into());
+        }
         // CR 701.22a, 701.23a, 701.25a, 903.9b: nothing can change a library
         // choice, or the command-zone choice of a found commander, while it
         // waits, so its complete saved table, unselected rows included, must

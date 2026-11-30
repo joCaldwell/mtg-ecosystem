@@ -29,11 +29,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "3c03ea947f4c18522546097395b5e7aa01b943d6ff4a56186f38a8d8ac2b389c",
+    "65d4093f346dace7cf691311f316827afed155241b33db8f5e77f93aefeee3a5",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "08e2159b52c7daa0e084f377daa6248fdc3d6917109cfcf692e57157f2baa579",
+    "289d8620b6a55ce7ec8265f026d5e906b12413419797c484df5234625be33f21",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1819,6 +1819,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             registered_permanent_completion(),
             registered_move_capture(),
             restricted_mana_pool(),
+            suspended_copy_targets(),
         ])
         .chain(suspended_replacement_order())
         .chain(mana_riders())
@@ -1866,6 +1867,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
                 history[field] = serde_json::to_value(Quantity::from(1)).unwrap();
             }
             history["life_gained"] = serde_json::to_value(Quantity::from(2)).unwrap();
+            history["life_lost"] = serde_json::to_value(Quantity::from(3)).unwrap();
             sample["state"]["frames"][0]["frame"]["condition_check"] =
                 serde_json::to_value(InterveningCheck::TurnHistory {
                     controller: PlayerId(0),
@@ -1892,6 +1894,101 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         SNAPSHOT_PIN,
         &shape_digest(&samples),
     );
+}
+
+/// CR 707.10c: a saved retargeting decision keeps the choices already made
+/// separately from the original spell's frozen cast occurrence.
+fn suspended_copy_targets() -> Game {
+    use mtg_contracts::TriggerCondition;
+    use mtg_contracts::kir::{Context, EventPattern, Node, PlayerExpr, Pred};
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let original = catalog
+        .definitions
+        .iter()
+        .find(|d| d.name == "Lightning Bolt")
+        .unwrap();
+    let mut copy_source = original.clone();
+    copy_source.name = "Copy Source".into();
+    copy_source.oracle_id = "c6f805c0-7d5a-4b31-a6e8-0a0000000000".into();
+    copy_source.source_labels = None;
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program
+        .instructions
+        .push(mtg_contracts::Instruction::Kernel {
+            source_block: 0,
+            node: Node::CopySourceForEarlierCasts,
+        });
+    copy_source.triggered.push(mtg_contracts::TriggeredAbility {
+        modal: None,
+        functioning_zone: mtg_contracts::FunctioningZone::Stack,
+        condition: TriggerCondition::Event {
+            pattern: EventPattern::Cast {
+                caster: PlayerExpr::you(Context::Triggered),
+                spell: Pred::source(),
+                nth: None,
+                targets_source: false,
+                target: Pred::default(),
+            },
+            intervening_if: None,
+            once_each_turn: false,
+            your_turn: false,
+        },
+        program,
+    });
+    copy_source.capabilities = copy_source.requirements();
+    catalog.definitions.push(copy_source);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-copy-targets")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Lightning Bolt", 0, 0, true)
+            .permanent_or_hand("Copy Source", 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .libraries("Forest", 3)
+            .prepare(),
+    );
+    for card in 0..3 {
+        Driver::cast(&mut game, CardId(card));
+        let decision = Driver::request(&mut game, 1);
+        game.respond(
+            decision.player,
+            decision.id,
+            decision.entity_targets(vec![TargetEntity::Player {
+                player: PlayerId(1),
+            }]),
+        )
+        .unwrap();
+        Driver::pay(&mut game, &[card + 3]);
+        if card < 2 {
+            for _ in 0..game.state.rules.original_seating.len() {
+                Driver::pass(&mut game);
+            }
+        }
+    }
+    for _ in 0..game.state.rules.original_seating.len() {
+        Driver::pass(&mut game);
+    }
+    let d = Driver::request(&mut game, 1);
+    assert_eq!(d.reason, Reason::ResolveEntityChoice);
+    game.respond(
+        d.player,
+        d.id,
+        d.pick_one(&Candidate::Player {
+            player: PlayerId(0),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let d = Driver::request(&mut game, 1);
+    assert_eq!(d.reason, Reason::ResolveEntityChoice);
+    game.validate_state().unwrap();
+    game
 }
 
 /// The turn draw saves the settled count before inspecting the top card.

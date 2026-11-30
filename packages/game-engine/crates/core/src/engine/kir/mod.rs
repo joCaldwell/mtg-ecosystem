@@ -59,6 +59,9 @@ impl RulesTxn {
         node: Node,
         source_block: u32,
     ) -> Result<(), String> {
+        if matches!(node, Node::CopySourceForEarlierCasts) {
+            return self.copy_source_for_earlier_casts(frame);
+        }
         if matches!(node, Node::ChooseSubjects { .. }) {
             self.rules_mut().frame = Frame::ResolutionChoice {
                 frame,

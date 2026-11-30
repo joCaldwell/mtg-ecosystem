@@ -944,6 +944,10 @@ pub const EVOKE_COST: &str = "evoke";
 pub const DASH_COST: &str = "dash";
 /// CR 702.96a: the alternative cost that changes "target" to "each".
 pub const OVERLOAD_COST: &str = "overload";
+/// CR 702.137a: the alternative cost offered after an opponent lost life.
+pub const SPECTACLE_COST: &str = "spectacle";
+/// CR 702.146a: the cost to cast a transforming card's back face from its owner's graveyard.
+pub const DISTURB_COST: &str = "disturb";
 
 /// CR 702.138a: "Escape—[mana], Exile [N] other cards from your graveyard":
 /// an alternative cost of a cast from its owner's graveyard.
@@ -1913,13 +1917,14 @@ impl Definition {
     }
 
     /// The parts a player may choose to cast or play from a zone other than
-    /// the battlefield (CR 709.3a, 712.11b, 712.12, 715.3). A transforming card's
-    /// back face is never chosen this way (CR 712.11).
+    /// the battlefield (CR 702.146a, 709.3a, 712.11b, 712.12, 715.3).
+    /// The permission check establishes the origin for the chosen face.
     pub fn faces(&self) -> impl Iterator<Item = CardFace> {
         let back = matches!(
             self.layout,
             FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-        ) && self.back_face.is_some();
+        ) && self.back_face.is_some()
+            || self.transformed_cast_cost().is_some();
         std::iter::once(CardFace::Front).chain(back.then_some(CardFace::Back))
     }
 
@@ -1959,6 +1964,50 @@ impl Definition {
     /// CR 712.9: only a nonmodal double-faced card's permanent transforms.
     pub fn transforms(&self) -> bool {
         self.layout == FaceLayout::Transforming && self.back_face.is_some()
+    }
+
+    /// CR 506.4, 701.27: the in-place transform executor supports faces
+    /// that agree on creature status. A cast can change the face and type
+    /// together because it creates a new incarnation.
+    pub fn supports_permanent_face_change(&self) -> bool {
+        self.transforms()
+            && self.back_face.as_ref().is_some_and(|back| {
+                self.characteristics.has_type(CardKind::Creature)
+                    == back.characteristics.has_type(CardKind::Creature)
+            })
+    }
+
+    pub fn transformed_cast_cost(&self) -> Option<&ManaCost> {
+        self.alternative_cost
+            .as_ref()
+            .filter(|cost| cost.identity == DISTURB_COST && self.transforms())
+            .map(|cost| &cost.mana)
+    }
+
+    /// The engine freezes an ordinary instant or sorcery invocation for
+    /// a self-cast copy trigger. Alternate and modal programs need their
+    /// own frozen selections.
+    pub fn supports_copy_source_for_earlier_casts(&self) -> bool {
+        matches!(
+            self.characteristics.kind,
+            CardKind::Instant | CardKind::Sorcery
+        ) && self.layout == FaceLayout::Single
+            && self.modal_spell.is_none()
+            && self.alternative_cost.is_none()
+            && self.alternative_spell.is_none()
+            && !self.can_cast_from_graveyard()
+            && self.spell.as_ref().is_some_and(|program| {
+                matches!(
+                    program.targets.as_slice(),
+                    [] | [TargetSpec {
+                        domain: TargetDomain::AnyDamageTarget | TargetDomain::AnyPlayer,
+                        ..
+                    }]
+                ) && !program.optional_target
+                    && program.variable_target_count().is_none()
+                    && program.optional_additional_costs.is_empty()
+                    && program.additional_sacrifice.is_none()
+            })
     }
 
     /// Executable versions of the spell program. For a modal spell the base

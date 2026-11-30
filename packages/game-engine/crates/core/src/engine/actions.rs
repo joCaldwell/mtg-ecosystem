@@ -54,6 +54,9 @@ impl StackKind {
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolutionChoice {
     Subjects {},
+    CopyTargets {
+        selected: Vec<spell_copy::CopyTarget>,
+    },
 }
 impl RulesTxn {
     pub(super) fn opponents(&self, player: PlayerId) -> Vec<PlayerId> {
@@ -340,14 +343,17 @@ impl RulesTxn {
     }
 
     pub(crate) fn actions_request(&self) -> Result<Option<Decision<Rules>>, String> {
-        let Frame::ResolutionChoice {
-            choice: ResolutionChoice::Subjects {},
-            frame,
-        } = &self.state.rules.frame
-        else {
-            return Ok(None);
-        };
-        self.subject_choice_request(frame)
+        match &self.state.rules.frame {
+            Frame::ResolutionChoice {
+                frame,
+                choice: ResolutionChoice::Subjects {},
+            } => self.subject_choice_request(frame),
+            Frame::ResolutionChoice {
+                frame,
+                choice: ResolutionChoice::CopyTargets { selected },
+            } => self.copy_target_request(frame, selected.len()),
+            _ => Ok(None),
+        }
     }
 
     pub(super) fn actions_step(&mut self, frame: Frame) -> Result<(), String> {
@@ -379,6 +385,12 @@ impl RulesTxn {
             } => {
                 return self.subject_choice_step(frame);
             }
+            Frame::ResolutionChoice {
+                frame,
+                choice: ResolutionChoice::CopyTargets { selected },
+            } => {
+                return self.copy_target_step(frame, selected);
+            }
             _ => return Err("action frame invariant".into()),
         }
         Ok(())
@@ -403,8 +415,19 @@ impl RulesTxn {
     }
 
     pub(super) fn finish_ability(&mut self, id: StackId, resolved: bool) -> Result<(), String> {
+        self.finish_ability_with_children(id, resolved, &[])
+    }
+
+    pub(super) fn finish_ability_with_children(
+        &mut self,
+        id: StackId,
+        resolved: bool,
+        children: &[StackId],
+    ) -> Result<(), String> {
         let triggered = matches!(self.entry(id)?.kind, StackKind::Triggered { .. });
-        self.remove_resolved_entry(id)?;
+        if let Some(index) = self.resolving_entry_index_with_children(id, children)? {
+            self.unstack(index)?;
+        }
         if triggered {
             self.record_event(Event::TriggeredAbilityCompleted {
                 stack_id: id,
@@ -422,17 +445,23 @@ impl RulesTxn {
             .ok_or("no live player after ability")?;
         Ok(self.stabilize()?)
     }
-    pub(super) fn remove_resolved_entry(&mut self, id: StackId) -> Result<(), String> {
-        if let Some(index) = self.resolving_entry_index(id)? {
-            self.unstack(index)?;
-        }
-        Ok(())
-    }
     /// The stack position of the resolving invocation `id`, with exactly its
     /// completed children above it; `None` once a departure detached it.
     pub(super) fn resolving_entry_index(&self, id: StackId) -> Result<Option<usize>, String> {
+        self.resolving_entry_index_with_children(id, &[])
+    }
+
+    fn resolving_entry_index_with_children(
+        &self,
+        id: StackId,
+        children: &[StackId],
+    ) -> Result<Option<usize>, String> {
         if let Some(index) = self.state.rules.stack.iter().position(|s| s.id == id) {
-            if index + 1 != self.state.rules.stack.len() {
+            if !self.state.rules.stack[index + 1..]
+                .iter()
+                .map(|entry| entry.id)
+                .eq(children.iter().copied())
+            {
                 return Err("exact resolving owner completion invariant".into());
             }
             return Ok(Some(index));
@@ -579,6 +608,13 @@ impl RulesTxn {
             && self.subject_choice_spec(frame).is_err()
         {
             return Err("snapshot resolution choice continuation invariant".into());
+        }
+        if let Frame::ResolutionChoice {
+            frame,
+            choice: ResolutionChoice::CopyTargets { selected },
+        } = &self.state.rules.frame
+        {
+            self.validate_copy_choice(frame, selected)?;
         }
         Ok(())
     }

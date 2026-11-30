@@ -1257,6 +1257,18 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn node(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         match node {
+            Node::CopySourceForEarlierCasts => {
+                if in_control
+                    || self.env.context != Context::Triggered
+                    || !self
+                        .env
+                        .event
+                        .is_some_and(|event| event.pattern().casts_source())
+                {
+                    return unaudited("copy of the triggering cast outside its own trigger");
+                }
+                Ok(())
+            }
             Node::Do(verb) => {
                 self.operands(verb)?;
                 if !self.scan {
@@ -1503,6 +1515,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                     Payment::Mana { mana: cost }
                         if !cost.generic.is_negative() && !cost.colored.is_empty() => {}
                     Payment::Mana { .. } => return unaudited("invalid fixed mana payment"),
+                    Payment::HybridMana {
+                        colors: [first, second],
+                    } if first != second
+                        && ![*first, *second].contains(&Color::C)
+                        && payer.is_you() => {}
+                    Payment::HybridMana { .. } => {
+                        return unaudited("invalid hybrid resolution payment");
+                    }
                     Payment::Sacrifice { count: 1, filter }
                         if payer.is_you() && *filter == Pred::creatures() => {}
                     Payment::Sacrifice { .. } => return unaudited("unsupported sacrifice payment"),
@@ -2226,7 +2246,10 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
                 visit_verbs_in(node, enter_triggers, visit);
             }
         }
-        Node::Delayed { .. } | Node::Reflexive { .. } | Node::ChooseSubjects { .. } => {}
+        Node::Delayed { .. }
+        | Node::Reflexive { .. }
+        | Node::ChooseSubjects { .. }
+        | Node::CopySourceForEarlierCasts => {}
     }
 }
 
