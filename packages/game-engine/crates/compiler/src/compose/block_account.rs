@@ -146,7 +146,7 @@ fn face_account(
         return Ok(Err(no("face:line-count")));
     }
     let permanent = permanent(&source.type_line);
-    let entry_choices = entry_choices(&abilities);
+    let entry_choices = entry_choices(&typed);
     let mut blocks = Vec::with_capacity(abilities.len());
     for (block, ((whole, typed), line)) in abilities.iter().zip(&typed).zip(&face.lines).enumerate()
     {
@@ -235,69 +235,125 @@ struct Choice {
 
 /// CR 614.12, 607.2d: the choices "as this enters" abilities make, which the
 /// face's other abilities name as "the chosen" value.
-fn entry_choices(abilities: &[Node]) -> Vec<Choice> {
+fn entry_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
     let mut choices = vec![];
     for (block, ability) in abilities.iter().enumerate() {
-        if ability.str("kind") == Some("static")
-            && ability.get("effect").and_then(|e| e.str("static")) == Some("as-enters")
+        if let ast::Ability::Static(entry) = ability
+            && matches!(&*entry.effect, ast::StaticEffect::AsEnters(_))
         {
-            choice_steps(ability, "", block, &mut choices);
+            let evidence = ScalarEvidence::new(ability);
+            choices.extend(evidence.made.into_iter().map(|(step, category)| Choice {
+                block,
+                step,
+                category: category.to_owned(),
+            }));
         }
     }
     choices
 }
 
-fn choice_steps(node: &Node, path: &str, block: usize, out: &mut Vec<Choice>) {
-    match node {
-        Node::Obj(fields) => {
-            if let Some(category) = choice_category(node) {
-                out.push(Choice {
-                    block,
-                    step: path.to_owned(),
-                    category: category.to_owned(),
-                });
-            }
-            for (key, value) in fields {
-                choice_steps(value, &format!("{path}/{key}"), block, out);
-            }
-        }
-        Node::Arr(items) => {
-            for (i, item) in items.iter().enumerate() {
-                choice_steps(item, &format!("{path}/{i}"), block, out);
-            }
-        }
-        _ => {}
+/// "The chosen" value a carrier names (CR 607.2d).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Chosen<'a> {
+    /// The chosen type, of whichever type category the choice made.
+    Type,
+    /// The chosen value of one category.
+    Value(Option<&'a str>),
+}
+
+/// Whether "the chosen" value names a choice of `category`.
+fn names_choice(chosen: Chosen<'_>, category: &str) -> bool {
+    match chosen {
+        Chosen::Type => category.ends_with("type"),
+        Chosen::Value(named) => named == Some(category),
     }
 }
 
-fn choice_category(node: &Node) -> Option<&str> {
-    (node.str("effect") == Some("choose-value"))
-        .then(|| node.str("category"))
-        .flatten()
+/// The typed facts a block's archived strings establish: each instruction
+/// that chooses a value (CR 607.2d) with its category, each "the chosen"
+/// carrier, and each mana cost or production that prints `{X}`.
+struct ScalarEvidence<'a> {
+    made: BTreeMap<String, &'a str>,
+    named: BTreeMap<String, Chosen<'a>>,
+    x_symbols: BTreeSet<String>,
 }
 
-/// Whether "the chosen" value `node` names a choice of `category`.
-fn names_choice(node: &Node, category: &str) -> bool {
-    match node.str("choice") {
-        Some("chosen-type") => category.ends_with("type"),
-        Some("chosen-value") => node.str("category") == Some(category),
-        _ => false,
+impl<'a> ScalarEvidence<'a> {
+    fn new(ability: &'a ast::Ability) -> Self {
+        let mut choosers = BTreeSet::new();
+        ability.visit_operands(|path, node| {
+            if let ast::AbilityNode::Effect(effect) = node
+                && effect.tag() == "choose-value"
+            {
+                choosers.insert(path.to_owned());
+            }
+        });
+        let mut made = BTreeMap::new();
+        let mut kinds = BTreeMap::new();
+        let mut categories = BTreeMap::new();
+        let mut x_symbols = BTreeSet::new();
+        ability.visit_scalars(|path, value, place| {
+            let Some((parent, key)) = path.rsplit_once('/') else {
+                return;
+            };
+            match place {
+                ast::ScalarPlace::Member if key == "category" => {
+                    if choosers.contains(parent) {
+                        made.insert(parent.to_owned(), value);
+                    }
+                    categories.insert(parent.to_owned(), value);
+                }
+                ast::ScalarPlace::Member if key == "choice" => {
+                    let chosen = match value {
+                        "chosen-type" => Some(true),
+                        "chosen-value" => Some(false),
+                        _ => None,
+                    };
+                    if let Some(chosen) = chosen {
+                        kinds.insert(parent.to_owned(), chosen);
+                    }
+                }
+                ast::ScalarPlace::ListItem if value == "X" => {
+                    if let Some(carrier) = parent.strip_suffix("/symbols") {
+                        x_symbols.insert(carrier.to_owned());
+                    }
+                }
+                _ => {}
+            }
+        });
+        let named = kinds
+            .into_iter()
+            .map(|(path, chosen_type)| {
+                let chosen = if chosen_type {
+                    Chosen::Type
+                } else {
+                    Chosen::Value(categories.get(&path).copied())
+                };
+                (path, chosen)
+            })
+            .collect();
+        Self {
+            made,
+            named,
+            x_symbols,
+        }
     }
 }
 
 /// CR 110.4: a permanent card's main types (before its subtypes).
 fn permanent(type_line: &str) -> bool {
-    static PERMANENT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\b(Artifact|Battle|Creature|Enchantment|Land|Planeswalker)\b").unwrap()
-    });
-    static NONPERMANENT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\b(Instant|Sorcery)\b").unwrap());
     let main = type_line
         .split('—')
         .next()
         .and_then(|t| t.split(" - ").next())
         .unwrap_or_default();
-    PERMANENT.is_match(main) && !NONPERMANENT.is_match(main)
+    let words = || main.split(|c: char| !(c.is_alphanumeric() || c == '_'));
+    words().any(|word| {
+        matches!(
+            word,
+            "Artifact" | "Battle" | "Creature" | "Enchantment" | "Land" | "Planeswalker"
+        )
+    }) && !words().any(|word| matches!(word, "Instant" | "Sorcery"))
 }
 
 /// The archived AST in its printed field order.
@@ -778,6 +834,8 @@ struct Walker<'a> {
     linked: &'a [Choice],
     /// The choices this block's instructions made so far.
     choices: Vec<Choice>,
+    /// The block's typed choices, chosen-value carriers and `{X}` symbols.
+    evidence: &'a ScalarEvidence<'a>,
     permanent: bool,
     /// The block's X is announced with it.
     x_announced: bool,
@@ -825,49 +883,52 @@ struct Walker<'a> {
 }
 
 /// CR 608.2c-d: "If you do"/"If you don't" refers to the one optional
-/// instruction of the preceding sentence.
-fn decisions_linked(node: &Node) -> bool {
-    match node {
-        Node::Obj(fields) => fields.iter().all(|(key, value)| {
-            let linked = match (key.as_str(), value) {
-                ("effects", Node::Arr(sentences))
-                    if sentences
-                        .iter()
-                        .all(|s| matches!(s, Node::Obj(_)) && s.has("steps")) =>
-                {
-                    sentences.iter().enumerate().all(|(i, sentence)| {
-                        let decision = sentence
-                            .get("condition")
-                            .and_then(|c| c.str("condition"))
-                            .is_some_and(|c| matches!(c, "you-do" | "you-dont"));
-                        !decision
-                            || (i > 0 && {
-                                let prior = &sentences[i - 1];
-                                let Node::Obj(prior_fields) = prior else {
-                                    return false;
-                                };
-                                let Some(Node::Arr(steps)) = prior.get("steps") else {
-                                    return false;
-                                };
-                                prior_fields.len() == 1
-                                    && steps
-                                        .iter()
-                                        .filter(|s| {
-                                            matches!(s.get("optional"), Some(Node::Bool(true)))
-                                        })
-                                        .count()
-                                        == 1
-                                    && !steps.iter().any(|s| s.has("decidedBy"))
-                            })
-                    })
-                }
-                _ => true,
-            };
-            linked && decisions_linked(value)
-        }),
-        Node::Arr(items) => items.iter().all(decisions_linked),
-        _ => true,
-    }
+/// instruction of the preceding sentence: a bare sentence of instructions,
+/// exactly one of them optional and none decided by another player.
+fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
+    paths.nodes().all(|(path, node)| {
+        let ast::AbilityNode::Sentence(sentence) = node else {
+            return true;
+        };
+        let decision = matches!(
+            sentence.condition.as_deref(),
+            Some(ast::Condition::YouDo(_) | ast::Condition::YouDont(_))
+        );
+        let Some((list, index)) = path.rsplit_once('/') else {
+            return true;
+        };
+        if !decision || !(list == "/effects" || list.ends_with("/effects")) {
+            return true;
+        }
+        let Some(prior) = index
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| index.checked_sub(1))
+            .and_then(|prior| paths.sentence(&format!("{list}/{prior}")))
+        else {
+            return false;
+        };
+        let ast::Sentence {
+            condition: None,
+            condition_kind: None,
+            condition_position: None,
+            otherwise: None,
+            bindings: None,
+            after_conditional: None,
+            steps,
+        } = prior
+        else {
+            return false;
+        };
+        steps
+            .iter()
+            .filter(|step| step.modifiers().optional)
+            .count()
+            == 1
+            && steps
+                .iter()
+                .all(|step| step.modifiers().decided_by.is_none())
+    })
 }
 
 /// CR 603.2: the one player of the triggering event a later "that player"
@@ -899,17 +960,6 @@ fn event_player(trigger: &ast::Trigger) -> Option<ResolvedRef> {
     Some(event_player_ref(role))
 }
 
-/// Whether a cost's mana symbols include X.
-fn x_symbol(node: &Node) -> bool {
-    match node.get("symbols") {
-        Some(Node::Arr(symbols)) => symbols
-            .iter()
-            .any(|s| matches!(s, Node::Str(x) if x == "X")),
-        Some(Node::Str(symbols)) => symbols.contains('X'),
-        _ => false,
-    }
-}
-
 fn controller(you: You) -> Proof<ResolvedRef> {
     match you {
         You::Role(role) => Ok(ResolvedRef::Controller(Box::new(ResolvedRefController {
@@ -927,19 +977,22 @@ fn refs(
     x_cost: bool,
     linked: &[Choice],
 ) -> Proof<Vec<RefEntry>> {
-    let kind = ability.str("kind").unwrap_or_default();
+    let typed = paths.ability("").ok_or_else(|| no("block:kind"))?;
+    let kind = typed.tag();
+    let static_effect = match typed {
+        ast::Ability::Static(block) => Some(&*block.effect),
+        _ => None,
+    };
     let role = match kind {
         "spell" => ControllerRole::SpellController,
         // CR 108.4a, 109.5: a permission to play the card itself works
         // from a zone where it has no controller; "you" is its owner.
         "static"
-            if ability.get("effect").is_some_and(|e| {
-                e.str("static") == Some("play-permission")
-                    && matches!(
-                        object_evidence::reference(paths, "/effect/permission/what"),
-                        Some(object_evidence::Reference::Source)
-                    )
-            }) =>
+            if matches!(static_effect, Some(ast::StaticEffect::PlayPermission(_)))
+                && matches!(
+                    object_evidence::reference(paths, "/effect/permission/what"),
+                    Some(object_evidence::Reference::Source)
+                ) =>
         {
             ControllerRole::CardOwner
         }
@@ -952,19 +1005,17 @@ fn refs(
         }
         _ => return Err(no("block:kind")),
     };
-    let trigger = ability.get("trigger");
+    let trigger = paths.trigger("/trigger");
+    let evidence = ScalarEvidence::new(typed);
     // CR 107.3a, 601.2b, 602.2b: X in a spell's mana cost or an activated
     // ability's cost is announced as the spell or ability is put on the stack.
     // CR 107.3m: an entering permanent's replacement effect or
     // enters-the-battlefield trigger that refers to X uses the X of the spell
     // that became it.
     let entering = match kind {
-        "static" => ability
-            .get("effect")
-            .and_then(|e| e.str("static"))
-            .is_some_and(|s| ENTRY_STATICS.contains(&s)),
+        "static" => static_effect.is_some_and(|effect| ENTRY_STATICS.contains(&effect.tag())),
         "triggered" => {
-            matches!(paths.trigger("/trigger"), Some(ast::Trigger::Enters(_)))
+            matches!(trigger, Some(ast::Trigger::Enters(_)))
                 && matches!(
                     object_evidence::reference(paths, "/trigger/what"),
                     Some(object_evidence::Reference::Source)
@@ -974,38 +1025,37 @@ fn refs(
     };
     let x_announced = match kind {
         "spell" => x_cost,
-        "activated" => {
-            matches!(ability.get("costs"), Some(Node::Arr(costs)) if costs.iter().any(x_symbol))
-        }
+        "activated" => evidence.x_symbols.iter().any(|carrier| {
+            carrier
+                .strip_prefix("/costs/")
+                .is_some_and(|cost| cost.parse::<usize>().is_ok())
+        }),
         _ => permanent && x_cost && entering,
     };
     let mut walker = Walker {
         paths,
         kind,
-        trigger: trigger.and_then(|t| t.str("trigger")),
-        grouped: trigger.is_some_and(|t| t.has("grouping")),
-        players: match paths.ability("") {
-            Some(ast::Ability::Triggered(block)) => {
-                event_player(&block.trigger).into_iter().collect()
-            }
+        trigger: trigger.map(ast::Trigger::tag),
+        grouped: trigger.is_some_and(ast::Trigger::grouped),
+        players: match typed {
+            ast::Ability::Triggered(block) => event_player(&block.trigger).into_iter().collect(),
             _ => vec![],
         },
         linked,
         choices: vec![],
+        evidence: &evidence,
         evaluated_players: false,
         permanent,
         x_announced,
         bound_x: None,
         payer: None,
         moved: object_evidence::moves_source(paths),
-        left: paths
-            .trigger("/trigger")
-            .is_some_and(object_evidence::departure),
+        left: trigger.is_some_and(object_evidence::departure),
         named: vec![],
         event_class: None,
         delayed_events: vec![],
         sacrificed: vec![],
-        blocked_by: trigger.is_some_and(|t| t.has("by")),
+        blocked_by: matches!(trigger, Some(ast::Trigger::BecomesBlocked(t)) if t.by.is_some()),
         moved_before: false,
         introduced: false,
         source_moved: false,
@@ -1020,7 +1070,7 @@ fn refs(
         slots: vec![],
         out: vec![],
     };
-    if !decisions_linked(ability) {
+    if !decisions_linked(paths) {
         return Err(no("decision:unlinked"));
     }
     walker.walk(ability, "", None, You::Role(role))?;
@@ -1118,12 +1168,7 @@ fn their(paths: &AbilityPaths<'_>, path: &str, out: &[RefEntry]) -> Proof<RefEnt
 /// Whether `path` lies in an instruction after the step at `step`: a later
 /// sentence, or a later step of its sentence.
 fn after(step: &str, path: &str) -> bool {
-    static SENTENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/effects/(\d+)").unwrap());
-    let sentence = |p: &str| {
-        SENTENCE
-            .captures(p)
-            .and_then(|m| m[1].parse::<usize>().ok())
-    };
+    let sentence = |p: &str| Some(index(p.strip_prefix("/effects/")?)?.0);
     // Step indices from the sentence down: a later step, a member of a
     // later step, or the step itself; not a step before it or the group
     // that contains it.
@@ -1146,9 +1191,20 @@ fn after(step: &str, path: &str) -> bool {
 /// The instruction at `path`: a sentence's step, or a member step of a
 /// step that groups instructions.
 fn step_of(path: &str) -> Option<&str> {
-    static STEP: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^/effects/\d+/steps/\d+(/steps/\d+)*").unwrap());
-    STEP.find(path).map(|m| m.as_str())
+    let (_, sentence) = index(path.strip_prefix("/effects/")?)?;
+    let (_, mut rest) = index(sentence.strip_prefix("/steps/")?)?;
+    while let Some((_, member)) = rest.strip_prefix("/steps/").and_then(index) {
+        rest = member;
+    }
+    Some(&path[..path.len() - rest.len()])
+}
+
+/// The list index that starts `path`, and the rest of the path.
+fn index(path: &str) -> Option<(usize, &str)> {
+    let end = path
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(path.len());
+    Some((path[..end].parse().ok()?, &path[end..]))
 }
 
 impl Walker<'_> {
@@ -1391,11 +1447,11 @@ impl Walker<'_> {
         if !path.is_empty() && node.str("kind").is_some_and(|k| ABILITY_KINDS.contains(&k)) {
             return Err(no("scope:nested-ability"));
         }
-        if let Some(category) = choice_category(node) {
+        if let Some(category) = self.evidence.made.get(path) {
             self.choices.push(Choice {
                 block: 0,
                 step: path.to_owned(),
-                category: category.to_owned(),
+                category: (*category).to_owned(),
             });
         }
         // CR 607.2d: "the chosen" value is the one choice of its kind this
@@ -1406,17 +1462,22 @@ impl Walker<'_> {
                 .all(|(k, _)| matches!(k.as_str(), "choice" | "category" | "which"))
             && node.str("which").is_none_or(|w| w == "chosen")
         {
+            let chosen = *self
+                .evidence
+                .named
+                .get(path)
+                .ok_or_else(|| no("choice:carrier"))?;
             let own: Vec<_> = self
                 .choices
                 .iter()
-                .filter(|c| names_choice(node, &c.category))
+                .filter(|c| names_choice(chosen, &c.category))
                 .collect();
             let entry = match own.as_slice() {
                 [choice] => step_result(&choice.step, StepResultRole::Choice),
                 [] => match self
                     .linked
                     .iter()
-                    .filter(|c| names_choice(node, &c.category))
+                    .filter(|c| names_choice(chosen, &c.category))
                     .collect::<Vec<_>>()
                     .as_slice()
                 {
@@ -1492,7 +1553,7 @@ impl Walker<'_> {
             };
             self.refer(path.to_owned(), entry);
         }
-        if x_symbol(node) {
+        if self.evidence.x_symbols.contains(path) {
             let Some(Node::Arr(symbols)) = node.get("symbols") else {
                 return Err(no("binding:x-symbol"));
             };
@@ -3741,6 +3802,149 @@ mod tests {
             test_refs(reflexive, true).unwrap_err().0,
             "scope:nested-ability"
         );
+    }
+
+    fn typed_face(raw: &str) -> Vec<ast::Ability> {
+        let row: Value = serde_json::from_str(raw).unwrap();
+        Vec::deserialize(&row["faces"][0]["result"]["abilities"]).unwrap()
+    }
+
+    /// CR 607.2d, 614.12: the typed entry choices of two unrelated frozen
+    /// cards and the "chosen" carriers their other abilities print; a chosen
+    /// type names any type category, a chosen value only its own.
+    #[test]
+    fn entry_choices_and_chosen_carriers_are_typed() {
+        // Sol Grail: "As this artifact enters, choose a color."
+        let grail = typed_face(include_str!(
+            "../../../../tests/fixtures/phase1-r5/0396ef40-3774-4684-9971-160aaccf6ac6.json"
+        ));
+        // Unclaimed Territory: "As this land enters, choose a creature type."
+        let territory = typed_face(include_str!(
+            "../../../../tests/fixtures/phase1-r5/584b15f2-6ae9-413a-8b8d-9244dbea4878.json"
+        ));
+        let made = |face: &[ast::Ability]| {
+            entry_choices(face)
+                .into_iter()
+                .map(|c| (c.block, c.step, c.category))
+                .collect::<Vec<_>>()
+        };
+        let step = "/effect/effects/0/steps/0".to_owned();
+        assert_eq!(made(&grail), [(0, step.clone(), "color".to_owned())]);
+        assert_eq!(made(&territory), [(0, step, "creature-type".to_owned())]);
+        fn named(ability: &ast::Ability) -> Vec<(String, Chosen<'_>)> {
+            ScalarEvidence::new(ability).named.into_iter().collect()
+        }
+        assert_eq!(
+            named(&grail[1]),
+            [(
+                "/effects/0/steps/0/mana/choice".to_owned(),
+                Chosen::Value(Some("color"))
+            )]
+        );
+        assert_eq!(
+            named(&territory[2]),
+            [(
+                "/effects/0/steps/0/restriction/uses/0/filter/chosenType".to_owned(),
+                Chosen::Type
+            )]
+        );
+        // The entry ability makes the choice; the abilities naming it do not.
+        assert!(ScalarEvidence::new(&grail[1]).made.is_empty());
+        assert!(named(&grail[0]).is_empty());
+        assert!(names_choice(Chosen::Type, "creature-type"));
+        assert!(names_choice(Chosen::Value(Some("color")), "color"));
+        assert!(!names_choice(Chosen::Value(Some("color")), "creature-type"));
+        assert!(!names_choice(Chosen::Value(None), "color"));
+        assert!(!names_choice(Chosen::Type, "color"));
+    }
+
+    /// CR 107.3a, 601.2f: an activation cost's `{X}` is a typed cost symbol;
+    /// a cost reduction's `{X}` is not one of the activation's costs.
+    #[test]
+    fn x_symbols_are_typed_list_items() {
+        // Amoeboid Changeling: "{X}: Until end of turn, ..."
+        let changeling = typed_face(include_str!(
+            "../../../../tests/fixtures/phase1-r5/17e905ca-c0bd-473d-95a7-e180ba5fea43.json"
+        ));
+        // Wurmcoil-style cost reduction: "This ability costs {X} less to activate."
+        let reduction = typed_face(include_str!(
+            "../../../../tests/fixtures/phase1-r5/1cf27d78-d6ae-4fa2-9c8d-c277913f821c.json"
+        ));
+        let x = |ability: &ast::Ability| {
+            ScalarEvidence::new(ability)
+                .x_symbols
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(x(&changeling[1]), ["/costs/0"]);
+        let reduced = x(&reduction[1]);
+        assert!(!reduced.is_empty());
+        assert!(reduced.iter().all(|path| !path.starts_with("/costs/")));
+    }
+
+    /// CR 608.2c-d: "If you do" needs the bare sentence before it with
+    /// exactly one optional instruction its controller decides.
+    #[test]
+    fn a_decision_follows_one_bare_optional_sentence() {
+        let one = json!({"amount":"fixed","value":1});
+        let draw = json!({"effect":"draw","who":{"player":"you"},"amount":one});
+        let mut optional = draw.clone();
+        optional["optional"] = json!(true);
+        let mut decided = optional.clone();
+        decided["decidedBy"] = json!({"player":"each-opponent"});
+        let you_do = json!({"steps":[draw],"condition":{"condition":"you-do"}});
+        let mut you_dont = you_do.clone();
+        you_dont["condition"] = json!({"condition":"you-dont"});
+        let linked = |effects: Vec<Value>| {
+            let ability =
+                ast::Ability::deserialize(json!({"kind":"spell","effects":effects})).unwrap();
+            decisions_linked(&AbilityPaths::new(&ability))
+        };
+        assert!(linked(vec![json!({"steps":[optional]}), you_do.clone()]));
+        assert!(linked(vec![json!({"steps":[optional]}), you_dont.clone()]));
+        assert!(linked(vec![json!({"steps":[draw]})]));
+        // No sentence before it, a conditional or bound one, two optional
+        // instructions, none, or one another player decides.
+        assert!(!linked(vec![you_do.clone()]));
+        let mut conditional = json!({"steps":[optional]});
+        conditional["condition"] = json!({"condition":"you-do"});
+        assert!(!linked(vec![
+            json!({"steps":[optional]}),
+            conditional,
+            you_do.clone()
+        ]));
+        assert!(!linked(vec![
+            json!({"steps":[optional, optional]}),
+            you_do.clone()
+        ]));
+        assert!(!linked(vec![json!({"steps":[draw]}), you_do.clone()]));
+        assert!(!linked(vec![json!({"steps":[decided]}), you_do]));
+    }
+
+    #[test]
+    fn instruction_paths_and_permanent_types_read_without_patterns() {
+        assert_eq!(
+            step_of("/effects/1/steps/2/steps/0/what"),
+            Some("/effects/1/steps/2/steps/0")
+        );
+        assert_eq!(step_of("/effects/10/steps/3"), Some("/effects/10/steps/3"));
+        assert_eq!(step_of("/effects/1/steps/2x"), Some("/effects/1/steps/2"));
+        assert_eq!(step_of("/effects/1/condition"), None);
+        assert_eq!(step_of("/effects/x/steps/0"), None);
+        assert_eq!(step_of("/trigger/what"), None);
+        assert!(after("/effects/0/steps/1", "/effects/1/steps/0/what"));
+        assert!(after("/effects/0/steps/1", "/effects/0/steps/2/what"));
+        assert!(after("/effects/0/steps/1", "/effects/0/steps/1/what"));
+        assert!(!after("/effects/0/steps/1", "/effects/0/steps/0/what"));
+        assert!(!after("/effects/1/steps/0", "/effects/0/steps/0"));
+        assert!(!after("/effects/0/steps/0", "/trigger/what"));
+        assert!(permanent("Artifact Creature — Golem"));
+        assert!(permanent("Legendary Enchantment Creature — God"));
+        assert!(permanent("Battle — Siege"));
+        assert!(!permanent("Kindred Instant — Elf"));
+        assert!(!permanent("Sorcery"));
+        assert!(!permanent("Instant — Adventure"));
+        assert!(!permanent("Legendary Sorcery"));
     }
 
     #[test]
