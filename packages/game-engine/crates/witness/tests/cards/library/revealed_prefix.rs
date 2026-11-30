@@ -225,12 +225,109 @@ fn satyr_wayfinder_trigger_takes_a_land_from_the_public_prefix() {
     assert_eq!(library(&g, 0), original[4..]);
 }
 
-/// A single revealed card tested by a printed "otherwise" and a cast from
-/// the revealed cards are outside the public prefix row; both cards reject
-/// whole at the block account. Chaos Warp's reveal after an owner shuffle
-/// lowers; `player_antecedents` witnesses it.
+/// A cast from the revealed cards is outside the public prefix row; the card
+/// rejects whole at the block account. Chaos Warp's reveal after an owner
+/// shuffle lowers; `player_antecedents` witnesses it.
 #[test]
 fn other_revealed_prefixes_reject_at_the_account() {
-    crate::account_rejects(COILING_ORACLE, "account:scope:otherwise");
     crate::account_rejects(RASHMI, "account:vocabulary:effect=play-card");
+}
+
+/// "When this creature enters, reveal the top card of your library. If it's
+/// an artifact card, put it into your hand. Otherwise, put it into your
+/// graveyard." (frozen R7-2 source)
+const NEUROK_FAMILIAR: &str = include_str!(concat!(
+    "../../../../../tests/fixtures/phase1-r7/",
+    "27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/",
+    "8e11d1f7-fa98-4cd2-9912-081e9c9e37ee.json"
+));
+
+/// Coiling Oracle and Neurok Familiar in hand, a Forest and an Island to
+/// cast either, and `top` alone in P0's library (nothing when `None`).
+fn otherwise_game(creature: &str, top: Option<&str>) -> Game {
+    let mut catalog = catalog(&[COILING_ORACLE]);
+    let result = mtg_witness::compile_pinned(NEUROK_FAMILIAR);
+    let mtg_compiler::CompileResult::Lowered { definition } = result else {
+        panic!("Neurok Familiar failed to lower: {result:?}");
+    };
+    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
+    catalog.definitions.push(*definition);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut board = Board::new(catalog, "top-card-otherwise")
+        .step(TurnStep::PrecombatMain)
+        .seats(2)
+        .seed(SEED)
+        .permanent_or_hand(creature, 0, 0, true)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false);
+    if let Some(top) = top {
+        board = board.library_card(top, 0);
+    }
+    let mut g = Game::with_trace(
+        board.library_card("Forest", 1).prepare(),
+        TraceMode::Detailed,
+    );
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2]);
+    g
+}
+
+/// Resolve the enters trigger and return where the revealed card went.
+fn revealed_goes_to(creature: &str, top: &str) -> Option<Zone> {
+    let mut g = otherwise_game(creature, Some(top));
+    let [revealed] = library(&g, 0)[..] else {
+        panic!("one library card");
+    };
+    settle(&mut g);
+    assert!(library(&g, 0).is_empty());
+    g.zone(Driver::object(&g, revealed.0))
+}
+
+/// CR 608.2c, 701.20a: Coiling Oracle puts a revealed land onto the
+/// battlefield and otherwise puts the card into its owner's hand. The land
+/// the put takes has left the library, so the "otherwise" does not also
+/// move it to the hand.
+#[test]
+fn coiling_oracle_puts_a_revealed_land_and_otherwise_hands_the_card() {
+    assert_eq!(revealed_count(COILING_ORACLE), 1);
+    assert_eq!(
+        revealed_goes_to("Coiling Oracle", "Plains"),
+        Some(Zone::Battlefield)
+    );
+    assert_eq!(
+        revealed_goes_to("Coiling Oracle", "Grizzly Bears"),
+        Some(Zone::Hand { owner: PlayerId(0) })
+    );
+}
+
+/// CR 608.2c, 701.20a: Neurok Familiar puts a revealed artifact card into
+/// its owner's hand and otherwise puts the card into its owner's graveyard,
+/// never both.
+#[test]
+fn neurok_familiar_hands_a_revealed_artifact_and_otherwise_mills_it() {
+    assert_eq!(
+        revealed_goes_to("Neurok Familiar", "Sol Ring"),
+        Some(Zone::Hand { owner: PlayerId(0) })
+    );
+    assert_eq!(
+        revealed_goes_to("Neurok Familiar", "Lightning Bolt"),
+        Some(Zone::Graveyard { owner: PlayerId(0) })
+    );
+}
+
+/// CR 608.2c, 701.20a: with an empty library nothing is revealed, and
+/// neither the put nor its "otherwise" moves a card.
+#[test]
+fn an_empty_library_reveals_nothing_and_moves_nothing() {
+    let mut g = otherwise_game("Coiling Oracle", None);
+    settle(&mut g);
+    // The creature and both lands stay on the battlefield, and P1's only
+    // card stays in P1's library.
+    for card in 0..3 {
+        assert_eq!(g.zone(Driver::object(&g, card)), Some(Zone::Battlefield));
+    }
+    assert!(library(&g, 0).is_empty());
+    assert_eq!(library(&g, 1).len(), 1);
 }

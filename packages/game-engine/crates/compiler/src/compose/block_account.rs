@@ -760,9 +760,11 @@ fn unadmitted(tree: &Tree<'_>) -> Proof<()> {
 }
 
 /// An instruction is a step of a sentence or of a grouping instruction,
+/// a sentence's "Otherwise" steps (CR 608.2c; each lowerer that reads
+/// them proves its own shape, and every other one rejects the field),
 /// or a self-replacement's original or replacing instruction (or a step of
-/// either's sequence); one anywhere else ("otherwise", a choice's options)
-/// declines as `scope:<field>`.
+/// either's sequence); one anywhere else (a choice's options) declines as
+/// `scope:<field>`.
 fn instruction_position(tree: &Tree<'_>, path: &str) -> Proof<()> {
     use ast::AbilityNode as N;
     let Some((parent, field)) = holder(path) else {
@@ -775,6 +777,11 @@ fn instruction_position(tree: &Tree<'_>, path: &str) -> Proof<()> {
             tree.nodes(parent)
                 .any(|node| matches!(node, N::Sentence(_) | N::Effect(_)))
                 || matches!(outer, Some("original" | "instead"))
+                || (outer == Some("otherwise")
+                    && holder(parent).is_some_and(|(sentence, _)| {
+                        tree.nodes(sentence)
+                            .any(|node| matches!(node, N::Sentence(_)))
+                    }))
         }
         "original" | "instead" => instruction(parent),
         _ => false,
@@ -3498,6 +3505,15 @@ fn spans(
                         ""
                     };
                     folded.push((a, b, vec![format!("/effects/{i}/steps/{j}/token{part}")]));
+                } else if let Some(last) = kept.last_mut().filter(|_| {
+                    sentence.starts_with("Otherwise, ")
+                        && effects
+                            .get(kept_len - 1)
+                            .is_some_and(|sentence| sentence.otherwise.is_some())
+                }) {
+                    // CR 608.2c: "Otherwise, ..." prints the alternative
+                    // steps of the sentence before it.
+                    last.1 = b;
                 } else if let Some(j) = kept
                     .len()
                     .checked_sub(1)
@@ -3986,8 +4002,8 @@ mod tests {
             admission(activated(json!({"cost":"untap-self"}))),
             Some("vocabulary:cost=untap-self".into())
         );
-        // CR 608.2c: an instruction outside a step list or a
-        // self-replacement ("Otherwise, ...").
+        // CR 608.2c: an "Otherwise" step is an instruction; each lowerer
+        // that reads one proves its shape and every other one rejects it.
         let sentence = |otherwise: Option<Value>| {
             let mut sentence = json!({"steps":[draw.clone()],
                 "condition":{"condition":"you-do"}});
@@ -4001,7 +4017,7 @@ mod tests {
             admission(sentence(Some(
                 json!({"on":"condition-false","steps":[draw.clone()]})
             ))),
-            Some("scope:otherwise".into())
+            None
         );
         // A relation word the account does not prove.
         let destroy = |own: &str| {
