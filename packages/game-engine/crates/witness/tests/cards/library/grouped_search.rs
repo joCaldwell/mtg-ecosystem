@@ -371,7 +371,10 @@ fn myriad_landscape_finds_basic_lands_that_share_a_land_type() {
                 finish(&mut game, quantum);
                 for id in found {
                     let land = game.current(Driver::object(&game, *id)).unwrap();
-                    assert_eq!((land.zone, land.tapped), (Zone::Battlefield, true));
+                    assert_eq!(
+                        (land.zone, land.tapped, land.controller),
+                        (Zone::Battlefield, true, PlayerId(0))
+                    );
                 }
                 assert_eq!(library(&game, 0).len(), 4 - found.len());
             }
