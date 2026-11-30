@@ -759,7 +759,7 @@ impl RulesTxn {
 
     pub(super) fn commit_kernel_moves(
         &mut self,
-        mut task: Task,
+        task: Task,
         chosen: Vec<(PlayerId, ObjectId)>,
         block: u32,
     ) -> Result<(), String> {
@@ -783,11 +783,8 @@ impl RulesTxn {
             EventGroup::Simultaneous { occurrences }
         };
         let cause = self.instruction_cause(self.kernel_root()?, block)?;
-        task.stage = Stage::Step(StepProgress::CommitMoves { chosen });
-        let resume = self.save_frame(Frame::Kernel {
-            task: Box::new(task),
-        });
-        self.complete_zone_change_group(cause, group, GroupFinish::Kernel { resume })
+        let batch = self.commit_batch(cause, group)?;
+        self.finish_moves(&task, Some(&batch))
     }
 
     fn propose_kernel_move(
@@ -800,17 +797,6 @@ impl RulesTxn {
             Verb::Sacrifice { .. } => Ok(ProposedEvent::Sacrifice { player, object }),
             _ => Err("unexpected kernel movement verb".into()),
         }
-    }
-
-    pub(in crate::engine) fn finish_kernel_moves(
-        &mut self,
-        resume: FrameLink,
-        batch: Option<&CommittedBatch>,
-    ) -> Result<(), String> {
-        let Frame::Kernel { task } = self.saved_frame(resume)?.clone() else {
-            return Err("missing kernel movement task".into());
-        };
-        self.finish_moves(&task, batch)
     }
 
     /// CR 400.7, 701.9, 701.21: a committed movement supplies its exact prior
@@ -865,29 +851,6 @@ impl RulesTxn {
             outcomes.push(InstructionOutcome::Effect { actual: None });
         }
         self.complete_evaluated(task, Some(result), outcomes)
-    }
-
-    pub(in crate::engine) fn validate_kernel_moves(
-        &self,
-        cause: &BatchCause,
-        leaves: &[ProposedEvent],
-        resume: FrameLink,
-    ) -> Result<bool, String> {
-        let Frame::Kernel { task } = self.saved_frame(resume)? else {
-            return Err("missing kernel movement task".into());
-        };
-        let Stage::Step(StepProgress::CommitMoves { chosen }) = &task.stage else {
-            return Err("kernel movement task has no committed selections".into());
-        };
-        let (node, block) = self.node_at(task)?;
-        let verb = node.verb().ok_or("missing kernel movement verb")?;
-        Ok(
-            *cause == self.instruction_cause(self.kernel_root()?, block)?
-                && leaves.len() == chosen.len()
-                && leaves.iter().zip(chosen).all(|(leaf, (p, o))| {
-                    Self::propose_kernel_move(verb, *p, *o).as_ref() == Ok(leaf)
-                }),
-        )
     }
 
     pub(in crate::engine::kir::control) fn validate_collect(

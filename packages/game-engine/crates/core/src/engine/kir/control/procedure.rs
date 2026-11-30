@@ -72,8 +72,8 @@ impl RulesTxn {
             .get(depth + 1)
             .unwrap_or(&self.state.rules.frame);
         let frame = match (next, verb) {
-            (Frame::ZoneChangeGroup { tx }, Verb::Destroy { .. }) => {
-                let GroupFinish::Instruction { frame } = &tx.finish else {
+            (Frame::SettleBatch { batch }, Verb::Destroy { .. }) => {
+                let BatchCompletion::Instruction { frame } = &batch.completion else {
                     return false;
                 };
                 frame

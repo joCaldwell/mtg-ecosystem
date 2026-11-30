@@ -19,6 +19,7 @@
 //! so they apply in instance order without a question.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use batch_settlement::RegenerationPermission;
 use mtg_contracts::QuantityModification;
 use mtg_contracts::kir::{
     CounterKind, CounterRecipients, EntryChoiceSpec, QuantityEvent, ReplacementOrigin, StaticRule,
@@ -49,14 +50,6 @@ fn next_replacement<C, K: PartialEq>(
         return Err("replacement answer outside its offer".into());
     }
     Ok(Some(eligible.swap_remove(index)))
-}
-
-/// Regeneration can replace a destruction only when the batch's producer
-/// provides its permission. Its shield is selected on the common prior.
-#[derive(Clone, Copy)]
-pub(super) enum RegenerationPermission {
-    Allowed,
-    Forbidden,
 }
 
 fn shield_target(effect: &ResolvedEffect) -> Option<ObjectId> {
@@ -107,9 +100,11 @@ impl RulesTxn {
         let Some(live) = live else {
             return Ok(None);
         };
-        match permission.ok_or("regeneration requires its prepared destruction wave")? {
-            RegenerationPermission::Forbidden => return Ok(None),
-            RegenerationPermission::Allowed => {}
+        if !permission
+            .ok_or("regeneration requires its prepared destruction wave")?
+            .allows()
+        {
+            return Ok(None);
         }
         let prior = before.ok_or("missing common-prior regeneration shield")?;
         let candidates = prior

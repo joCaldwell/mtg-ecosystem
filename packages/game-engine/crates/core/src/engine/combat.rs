@@ -893,7 +893,7 @@ impl RulesTxn {
                 let input = self.rules_mut().pending.take().ok_or("missing discard")?;
 
                 let objects = input.objects()?;
-                self.complete_zone_change_group(
+                self.commit_batch(
                     BatchCause::Cleanup,
                     EventGroup::Simultaneous {
                         occurrences: objects
@@ -901,8 +901,8 @@ impl RulesTxn {
                             .map(|object| ProposedEvent::DiscardCard { object, player })
                             .collect(),
                     },
-                    GroupFinish::Cleanup,
                 )?;
+                self.rules_mut().frame = Frame::CleanupClear;
             }
             Frame::CleanupClear => {
                 self.commit(ProposedEvent::CleanupEffects, BatchCause::Cleanup)?;
@@ -1407,10 +1407,10 @@ impl RulesTxn {
             cleanup,
             changed: true,
         });
-        self.complete_zone_change_group(
+        self.settle_event_batch(
             BatchCause::StateBased,
-            EventGroup::Simultaneous { occurrences },
-            GroupFinish::StateBased {
+            occurrences,
+            BatchCompletion::StateBased {
                 resume,
                 checked: checked_deathtouch,
                 kept: kept.unwrap_or_default(),

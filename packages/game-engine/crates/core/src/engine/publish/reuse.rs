@@ -45,7 +45,7 @@ impl Frame {
                 Frame::BattlefieldEntry { entry: _ }
                 | Frame::ReplacementOrder { order: _ }
                 | Frame::Kernel { task: _ }
-                | Frame::ZoneChangeGroup { tx: _ }
+                | Frame::SettleBatch { .. }
                 | Frame::ManaSourceChoice {
                     player: _,
                     source: _,

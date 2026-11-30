@@ -31,7 +31,7 @@ impl RulesTxn {
             Frame::BattlefieldEntry { entry } => self.battlefield_entry_step(*entry)?,
             Frame::ReplacementOrder { order } => self.replacement_order_step(*order)?,
             Frame::Kernel { task } => self.step_kernel_task(*task)?,
-            Frame::ZoneChangeGroup { tx } => self.zone_change_group_step(tx)?,
+            Frame::SettleBatch { batch } => self.settle_pending_batch(*batch)?,
 
             Frame::ResolutionPayment { frame, payment } => {
                 self.resolution_payment_step(frame, payment)?

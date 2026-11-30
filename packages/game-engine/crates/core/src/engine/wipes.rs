@@ -183,10 +183,10 @@ impl RulesTxn {
         block: u32,
     ) -> Result<(), String> {
         if !occurrences.is_empty() && action == SetMove::Destroy {
-            return self.complete_zone_change_group(
+            return self.settle_event_batch(
                 self.instruction_cause(&frame, block)?,
-                EventGroup::Simultaneous { occurrences },
-                GroupFinish::Instruction { frame },
+                occurrences,
+                BatchCompletion::Instruction { frame },
             );
         }
         let mut movements = vec![];
