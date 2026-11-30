@@ -5,7 +5,7 @@
 #   sh scripts/compile-oracle.sh identity --inputs FROZEN_MANIFEST
 #
 # Only the manifest's pinned content affects output bytes. Environment only:
-#   MTG_COMPILE_CACHE  reader cache (default: this checkout's generated/)
+#   MTG_COMPILE_CACHE  explicit reader cache (registered fixtures use the input store by default)
 #   MTG_COMPILE_SIM    prebuilt mtg-sim (default: a locked release build of this checkout)
 # Exit 0: complete verified bundle (or verified identity); 1: input, registration,
 # reader, compiler or destination failure, named on stderr; 2: usage.
@@ -54,9 +54,19 @@ absolute() {
     case $1 in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$PWD" "$1" ;; esac
 }
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-inputs=$(absolute "$inputs")
+inputs=$(realpath -ms -- "$inputs")
 [ -z "$out" ] || out=$(absolute "$out")
-cache=$(absolute "${MTG_COMPILE_CACHE:-$root/generated}")
+case $inputs in
+    "$root"/packages/game-engine/tests/fixtures/compile-inputs-*.json)
+        set --
+        if [ -n "${MTG_COMPILE_CACHE:-}" ] || [ "$reader" = fresh ]; then
+            set -- --sources-only
+        fi
+        pinned_cache=$(python3 -B "$root/scripts/inputs.py" materialize --compile "$inputs" "$@")
+        cache=$(absolute "${MTG_COMPILE_CACHE:-$pinned_cache}")
+        ;;
+    *) cache=$(absolute "${MTG_COMPILE_CACHE:-$root/generated}") ;;
+esac
 set -- catalog "$mode" --inputs "$inputs" --cache "$cache"
 [ "$mode" = identity ] || set -- "$@" --out "$out"
 if [ "$mode" = compile ]; then

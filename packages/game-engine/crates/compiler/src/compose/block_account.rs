@@ -140,6 +140,7 @@ pub(super) fn account(
     let mut faces = Vec::with_capacity(card.faces.len());
     let mut abilities = Vec::with_capacity(card.faces.len());
     for (index, (source, face)) in card.faces.iter().enumerate() {
+        super::probe::at_face(index);
         let blocks = match face_account(source, face)? {
             Ok((blocks, typed)) => {
                 abilities.push(typed);
@@ -154,6 +155,7 @@ pub(super) fn account(
             blocks: Some(blocks),
         });
     }
+    super::probe::proved();
     let account = resolution::CardResolution {
         artifact_kind: resolution::LitOracleResolution::OracleResolution,
         schema_version: ast::Int,
@@ -183,6 +185,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     let linked_exile = linked_exile::pair(&typed);
     let mut blocks = Vec::with_capacity(typed.len());
     for (block, (typed, line)) in typed.iter().zip(&face.lines).enumerate() {
+        super::probe::at_block(block);
         // CR 106.6: a mana ability's spending rider in one of the exact
         // forms the mana-rider lowerer reads whole ("that spell can't be
         // countered") is read without its references; its steps stay in
@@ -701,52 +704,66 @@ impl<'a> Tree<'a> {
 /// or variable printing as `keyword:<field>`. A variant's fields are the
 /// lowerers': each reads its complete instruction or rejects.
 fn unadmitted(tree: &Tree<'_>) -> Proof<()> {
-    use ast::AbilityNode as N;
     for (path, nodes) in &tree.nodes {
-        let tag = |field: &str| {
-            let word = tree
-                .at
-                .get(path)
-                .and_then(|&object| tree.word(object, field));
-            Decline(format!("vocabulary:{field}={}", word.unwrap_or("?")))
-        };
         for node in nodes {
-            match *node {
-                N::Ability(ability) if !admitted_ability(ability) => return Err(tag("kind")),
-                N::Effect(effect) => {
-                    instruction_position(tree, path)?;
-                    if !admitted_effect(effect) {
-                        return Err(tag("effect"));
-                    }
-                }
-                N::StaticEffect(effect) if !admitted_static(effect) => return Err(tag("static")),
-                N::Trigger(ast::Trigger::Variant37(phase))
-                    if !matches!(
-                        phase.phase,
-                        ast::PhaseName::Combat
-                            | ast::PhaseName::DrawStep
-                            | ast::PhaseName::EndStep
-                            | ast::PhaseName::PostcombatMain
-                            | ast::PhaseName::PrecombatMain
-                            | ast::PhaseName::SecondMain
-                            | ast::PhaseName::Upkeep
-                    ) =>
-                {
-                    return Err(tag("phase"));
-                }
-                N::Trigger(trigger) if !admitted_trigger(trigger) => return Err(tag("trigger")),
-                N::Condition(condition) if !admitted_condition(condition) => {
-                    return Err(tag("condition"));
-                }
-                N::Cost(cost) if !admitted_cost(cost) => return Err(tag("cost")),
-                N::Amount(amount) if !admitted_amount(amount) => return Err(tag("amount")),
-                N::Duration(duration) if !admitted_duration(duration) => {
-                    return Err(tag("duration"));
-                }
-                N::Keyword(keyword) => keyword_printing(keyword)?,
-                _ => {}
+            // The blocker probe may take the decline and keep scanning; the
+            // account then returns the first decline it took.
+            if let Err(Decline(reason)) = admitted_node(tree, path, node)
+                && !super::probe::collect(&reason)
+            {
+                return Err(Decline(reason));
             }
         }
+    }
+    match super::probe::first_collected() {
+        Some(reason) => Err(Decline(reason)),
+        None => Ok(()),
+    }
+}
+
+fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Proof<()> {
+    use ast::AbilityNode as N;
+    let tag = |field: &str| {
+        let word = tree
+            .at
+            .get(path)
+            .and_then(|&object| tree.word(object, field));
+        Decline(format!("vocabulary:{field}={}", word.unwrap_or("?")))
+    };
+    match *node {
+        N::Ability(ability) if !admitted_ability(ability) => return Err(tag("kind")),
+        N::Effect(effect) => {
+            instruction_position(tree, path)?;
+            if !admitted_effect(effect) {
+                return Err(tag("effect"));
+            }
+        }
+        N::StaticEffect(effect) if !admitted_static(effect) => return Err(tag("static")),
+        N::Trigger(ast::Trigger::Variant37(phase))
+            if !matches!(
+                phase.phase,
+                ast::PhaseName::Combat
+                    | ast::PhaseName::DrawStep
+                    | ast::PhaseName::EndStep
+                    | ast::PhaseName::PostcombatMain
+                    | ast::PhaseName::PrecombatMain
+                    | ast::PhaseName::SecondMain
+                    | ast::PhaseName::Upkeep
+            ) =>
+        {
+            return Err(tag("phase"));
+        }
+        N::Trigger(trigger) if !admitted_trigger(trigger) => return Err(tag("trigger")),
+        N::Condition(condition) if !admitted_condition(condition) => {
+            return Err(tag("condition"));
+        }
+        N::Cost(cost) if !admitted_cost(cost) => return Err(tag("cost")),
+        N::Amount(amount) if !admitted_amount(amount) => return Err(tag("amount")),
+        N::Duration(duration) if !admitted_duration(duration) => {
+            return Err(tag("duration"));
+        }
+        N::Keyword(keyword) => keyword_printing(keyword)?,
+        _ => {}
     }
     Ok(())
 }

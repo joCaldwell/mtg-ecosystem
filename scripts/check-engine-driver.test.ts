@@ -37,6 +37,7 @@ test("native plans admit the cache under their lock; gate and tooling retain eve
   const suites = [
     ["tooling-tests", "node", ["--test", "scripts/check-engine-driver.test.ts", "scripts/engine-environment.test.ts"]],
     ["storage-safety", "python3", ["-B", "scripts/test-engine-storage.py"]],
+    ["frozen-input-store", "python3", ["-B", "scripts/test-inputs.py"]],
     ["worktree-safety", "python3", ["-B", "scripts/test-engine-worktrees.py"]],
     ["structure-tests", "python3", ["-B", "scripts/test-engine-structure.py"]],
     ["cache-tests", "python3", ["-B", "scripts/test-engine-cache.py"]],
@@ -44,6 +45,7 @@ test("native plans admit the cache under their lock; gate and tooling retain eve
     ["rework-sweep-tests", "python3", ["-B", "scripts/test-rework-sweep.py"]],
     ["archive-cut-tests", "python3", ["-B", "scripts/test-compare-archive-cut.py"]],
     ["stage-deck-tests", "python3", ["-B", "scripts/test-stage-deck.py"]],
+    ["blocker-probe-tests", "python3", ["-B", "scripts/test-blocker-probe.py"]],
     ["documentation-tests", "python3", ["-B", "scripts/test-check-docs.py"]],
   ];
   for (const [mode, plan] of Object.entries(engineCheckPlans)) {

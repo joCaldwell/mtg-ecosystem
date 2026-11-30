@@ -1,0 +1,2180 @@
+{
+ "records": "Historical cov-head/receipts/records.tsv from the unfiltered Sweep 5 run",
+ "decks": 206,
+ "skipped": [],
+ "unique_cards": 6583,
+ "unique_compiled": 684,
+ "slots": 20600,
+ "slots_compiled": 8431,
+ "complete_decks": 0,
+ "heldout": 45,
+ "per_deck": [
+  {
+   "name": "Token Triumph (SCD)",
+   "release": "2022-12-02",
+   "split": "train",
+   "compiled": 57,
+   "blocked_unique": 43
+  },
+  {
+   "name": "Reap the Tides (CMR)",
+   "release": "2020-11-20",
+   "split": "train",
+   "compiled": 55,
+   "blocked_unique": 45
+  },
+  {
+   "name": "Chaos Incarnate (SCD)",
+   "release": "2022-12-02",
+   "split": "train",
+   "compiled": 55,
+   "blocked_unique": 45
+  },
+  {
+   "name": "First Flight (SCD)",
+   "release": "2022-12-02",
+   "split": "train",
+   "compiled": 55,
+   "blocked_unique": 45
+  },
+  {
+   "name": "Wretched Ranks (FDC)",
+   "release": "2026-10-02",
+   "split": "train",
+   "compiled": 55,
+   "blocked_unique": 45
+  },
+  {
+   "name": "Sliver Swarm (CMM)",
+   "release": "2023-08-04",
+   "split": "train",
+   "compiled": 54,
+   "blocked_unique": 46
+  },
+  {
+   "name": "Keen Engineering (FDC)",
+   "release": "2026-10-02",
+   "split": "train",
+   "compiled": 53,
+   "blocked_unique": 47
+  },
+  {
+   "name": "Sworn To Darkness (C14)",
+   "release": "2014-11-07",
+   "split": "train",
+   "compiled": 52,
+   "blocked_unique": 48
+  },
+  {
+   "name": "Grave Danger (SCD)",
+   "release": "2022-12-02",
+   "split": "train",
+   "compiled": 52,
+   "blocked_unique": 48
+  },
+  {
+   "name": "Growing Threat (MOC)",
+   "release": "2023-04-21",
+   "split": "train",
+   "compiled": 52,
+   "blocked_unique": 48
+  },
+  {
+   "name": "Abzan Armor (TDC)",
+   "release": "2025-04-11",
+   "split": "train",
+   "compiled": 52,
+   "blocked_unique": 48
+  },
+  {
+   "name": "Counterpunch (CMD)",
+   "release": "2011-06-17",
+   "split": "heldout",
+   "compiled": 51,
+   "blocked_unique": 49
+  },
+  {
+   "name": "Draconic Destruction (SCD)",
+   "release": "2022-12-02",
+   "split": "train",
+   "compiled": 51,
+   "blocked_unique": 49
+  },
+  {
+   "name": "Guided By Nature (C14)",
+   "release": "2014-11-07",
+   "split": "heldout",
+   "compiled": 50,
+   "blocked_unique": 50
+  },
+  {
+   "name": "Guided by Nature (CMA)",
+   "release": "2017-06-09",
+   "split": "train",
+   "compiled": 50,
+   "blocked_unique": 50
+  },
+  {
+   "name": "Painbow (DMC)",
+   "release": "2022-09-09",
+   "split": "train",
+   "compiled": 50,
+   "blocked_unique": 50
+  },
+  {
+   "name": "Tramplesaurus Rex (FDC)",
+   "release": "2026-10-02",
+   "split": "train",
+   "compiled": 50,
+   "blocked_unique": 50
+  },
+  {
+   "name": "Built From Scratch (C14)",
+   "release": "2014-11-07",
+   "split": "heldout",
+   "compiled": 49,
+   "blocked_unique": 51
+  },
+  {
+   "name": "Forged In Stone (C14)",
+   "release": "2014-11-07",
+   "split": "train",
+   "compiled": 49,
+   "blocked_unique": 51
+  },
+  {
+   "name": "Built From Scratch (CM2)",
+   "release": "2018-06-08",
+   "split": "train",
+   "compiled": 49,
+   "blocked_unique": 51
+  },
+  {
+   "name": "Exquisite Invention (C18)",
+   "release": "2018-08-10",
+   "split": "heldout",
+   "compiled": 49,
+   "blocked_unique": 51
+  },
+  {
+   "name": "Buckle Up (NEC)",
+   "release": "2022-02-18",
+   "split": "train",
+   "compiled": 49,
+   "blocked_unique": 51
+  },
+  {
+   "name": "Animated Army (BLC)",
+   "release": "2024-08-02",
+   "split": "train",
+   "compiled": 49,
+   "blocked_unique": 51
+  },
+  {
+   "name": "Family Matters (BLC)",
+   "release": "2024-08-02",
+   "split": "train",
+   "compiled": 49,
+   "blocked_unique": 51
+  },
+  {
+   "name": "Jeskai Striker (TDC)",
+   "release": "2025-04-11",
+   "split": "heldout",
+   "compiled": 49,
+   "blocked_unique": 51
+  },
+  {
+   "name": "Calling All Angels (FDC)",
+   "release": "2026-10-02",
+   "split": "train",
+   "compiled": 49,
+   "blocked_unique": 51
+  },
+  {
+   "name": "Plunder the Graves (C15)",
+   "release": "2015-11-13",
+   "split": "train",
+   "compiled": 48,
+   "blocked_unique": 52
+  },
+  {
+   "name": "Plunder the Graves (CMA)",
+   "release": "2017-06-09",
+   "split": "train",
+   "compiled": 48,
+   "blocked_unique": 52
+  },
+  {
+   "name": "Vampiric Bloodlust (C17)",
+   "release": "2017-08-25",
+   "split": "train",
+   "compiled": 48,
+   "blocked_unique": 52
+  },
+  {
+   "name": "Arm for Battle (CMR)",
+   "release": "2020-11-20",
+   "split": "train",
+   "compiled": 48,
+   "blocked_unique": 52
+  },
+  {
+   "name": "Elven Council (LTC)",
+   "release": "2023-06-23",
+   "split": "train",
+   "compiled": 48,
+   "blocked_unique": 52
+  },
+  {
+   "name": "Quick Draw (OTC)",
+   "release": "2024-04-19",
+   "split": "train",
+   "compiled": 48,
+   "blocked_unique": 52
+  },
+  {
+   "name": "Mardu Surge (TDC)",
+   "release": "2025-04-11",
+   "split": "heldout",
+   "compiled": 48,
+   "blocked_unique": 52
+  },
+  {
+   "name": "Heavenly Inferno (CMD)",
+   "release": "2011-06-17",
+   "split": "train",
+   "compiled": 47,
+   "blocked_unique": 53
+  },
+  {
+   "name": "Peer Through Time (C14)",
+   "release": "2014-11-07",
+   "split": "train",
+   "compiled": 47,
+   "blocked_unique": 53
+  },
+  {
+   "name": "Heavenly Inferno (CMA)",
+   "release": "2017-06-09",
+   "split": "train",
+   "compiled": 47,
+   "blocked_unique": 53
+  },
+  {
+   "name": "Sneak Attack (ZNC)",
+   "release": "2020-09-25",
+   "split": "train",
+   "compiled": 47,
+   "blocked_unique": 53
+  },
+  {
+   "name": "Mind Seize (C13)",
+   "release": "2013-11-01",
+   "split": "heldout",
+   "compiled": 46,
+   "blocked_unique": 54
+  },
+  {
+   "name": "Wade into Battle (C15)",
+   "release": "2015-11-13",
+   "split": "train",
+   "compiled": 46,
+   "blocked_unique": 54
+  },
+  {
+   "name": "Open Hostility (C16)",
+   "release": "2016-11-11",
+   "split": "train",
+   "compiled": 46,
+   "blocked_unique": 54
+  },
+  {
+   "name": "Wade into Battle (CM2)",
+   "release": "2018-06-08",
+   "split": "train",
+   "compiled": 46,
+   "blocked_unique": 54
+  },
+  {
+   "name": "Phantom Premonition (KHC)",
+   "release": "2021-02-05",
+   "split": "train",
+   "compiled": 46,
+   "blocked_unique": 54
+  },
+  {
+   "name": "Vampiric Bloodline (VOC)",
+   "release": "2021-11-19",
+   "split": "heldout",
+   "compiled": 46,
+   "blocked_unique": 54
+  },
+  {
+   "name": "Legends' Legacy (DMC)",
+   "release": "2022-09-09",
+   "split": "train",
+   "compiled": 46,
+   "blocked_unique": 54
+  },
+  {
+   "name": "Rebellion Rising (ONC)",
+   "release": "2023-02-10",
+   "split": "heldout",
+   "compiled": 46,
+   "blocked_unique": 54
+  },
+  {
+   "name": "Enduring Enchantments (CMM)",
+   "release": "2023-08-04",
+   "split": "train",
+   "compiled": 46,
+   "blocked_unique": 54
+  },
+  {
+   "name": "Angels: They're Just Like Us but Cooler and with Wings (SLD)",
+   "release": "2023-08-14",
+   "split": "heldout",
+   "compiled": 46,
+   "blocked_unique": 54
+  },
+  {
+   "name": "Peace Offering (BLC)",
+   "release": "2024-08-02",
+   "split": "train",
+   "compiled": 46,
+   "blocked_unique": 54
+  },
+  {
+   "name": "Endless Punishment (DSC)",
+   "release": "2024-09-27",
+   "split": "train",
+   "compiled": 46,
+   "blocked_unique": 54
+  },
+  {
+   "name": "Wakanda Forever Collector's Edition (MSC)",
+   "release": "2026-06-26",
+   "split": "train",
+   "compiled": 46,
+   "blocked_unique": 54
+  },
+  {
+   "name": "Wakanda Forever (MSC)",
+   "release": "2026-06-26",
+   "split": "train",
+   "compiled": 46,
+   "blocked_unique": 54
+  },
+  {
+   "name": "Call the Spirits (C15)",
+   "release": "2015-11-13",
+   "split": "train",
+   "compiled": 45,
+   "blocked_unique": 55
+  },
+  {
+   "name": "Elven Empire (KHC)",
+   "release": "2021-02-05",
+   "split": "train",
+   "compiled": 45,
+   "blocked_unique": 55
+  },
+  {
+   "name": "Forces of the Imperium Collector's Edition (40K)",
+   "release": "2022-10-07",
+   "split": "train",
+   "compiled": 45,
+   "blocked_unique": 55
+  },
+  {
+   "name": "Forces of the Imperium (40K)",
+   "release": "2022-10-07",
+   "split": "heldout",
+   "compiled": 45,
+   "blocked_unique": 55
+  },
+  {
+   "name": "Necron Dynasties Collector's Edition (40K)",
+   "release": "2022-10-07",
+   "split": "train",
+   "compiled": 45,
+   "blocked_unique": 55
+  },
+  {
+   "name": "Necron Dynasties (40K)",
+   "release": "2022-10-07",
+   "split": "heldout",
+   "compiled": 45,
+   "blocked_unique": 55
+  },
+  {
+   "name": "Divine Convocation (MOC)",
+   "release": "2023-04-21",
+   "split": "heldout",
+   "compiled": 45,
+   "blocked_unique": 55
+  },
+  {
+   "name": "Fae Dominion (WOC)",
+   "release": "2023-09-08",
+   "split": "train",
+   "compiled": 45,
+   "blocked_unique": 55
+  },
+  {
+   "name": "Reign of Dragons (FDC)",
+   "release": "2026-10-02",
+   "split": "heldout",
+   "compiled": 45,
+   "blocked_unique": 55
+  },
+  {
+   "name": "Swell the Host (C15)",
+   "release": "2015-11-13",
+   "split": "train",
+   "compiled": 44,
+   "blocked_unique": 56
+  },
+  {
+   "name": "Land's Wrath (ZNC)",
+   "release": "2020-09-25",
+   "split": "train",
+   "compiled": 44,
+   "blocked_unique": 56
+  },
+  {
+   "name": "Dungeons of Death (AFC)",
+   "release": "2021-07-23",
+   "split": "train",
+   "compiled": 44,
+   "blocked_unique": 56
+  },
+  {
+   "name": "Undead Unleashed (MIC)",
+   "release": "2021-09-24",
+   "split": "train",
+   "compiled": 44,
+   "blocked_unique": 56
+  },
+  {
+   "name": "Draconic Dissent (CLB)",
+   "release": "2022-06-10",
+   "split": "train",
+   "compiled": 44,
+   "blocked_unique": 56
+  },
+  {
+   "name": "Virtue and Valor (WOC)",
+   "release": "2023-09-08",
+   "split": "train",
+   "compiled": 44,
+   "blocked_unique": 56
+  },
+  {
+   "name": "Grand Larceny (OTC)",
+   "release": "2024-04-19",
+   "split": "heldout",
+   "compiled": 44,
+   "blocked_unique": 56
+  },
+  {
+   "name": "Devour for Power (CMD)",
+   "release": "2011-06-17",
+   "split": "heldout",
+   "compiled": 43,
+   "blocked_unique": 57
+  },
+  {
+   "name": "Mirror Mastery (CMD)",
+   "release": "2011-06-17",
+   "split": "train",
+   "compiled": 43,
+   "blocked_unique": 57
+  },
+  {
+   "name": "Political Puppets (CMD)",
+   "release": "2011-06-17",
+   "split": "train",
+   "compiled": 43,
+   "blocked_unique": 57
+  },
+  {
+   "name": "Eternal Bargain (C13)",
+   "release": "2013-11-01",
+   "split": "train",
+   "compiled": 43,
+   "blocked_unique": 57
+  },
+  {
+   "name": "Entropic Uprising (C16)",
+   "release": "2016-11-11",
+   "split": "train",
+   "compiled": 43,
+   "blocked_unique": 57
+  },
+  {
+   "name": "Invent Superiority (C16)",
+   "release": "2016-11-11",
+   "split": "train",
+   "compiled": 43,
+   "blocked_unique": 57
+  },
+  {
+   "name": "Devour for Power (CM2)",
+   "release": "2018-06-08",
+   "split": "train",
+   "compiled": 43,
+   "blocked_unique": 57
+  },
+  {
+   "name": "Symbiotic Swarm (C20)",
+   "release": "2020-04-17",
+   "split": "train",
+   "compiled": 43,
+   "blocked_unique": 57
+  },
+  {
+   "name": "The Ruinous Powers Collector's Edition (40K)",
+   "release": "2022-10-07",
+   "split": "train",
+   "compiled": 43,
+   "blocked_unique": 57
+  },
+  {
+   "name": "The Ruinous Powers (40K)",
+   "release": "2022-10-07",
+   "split": "heldout",
+   "compiled": 43,
+   "blocked_unique": 57
+  },
+  {
+   "name": "The Fantastic Four Collector's Edition (MSC)",
+   "release": "2026-06-26",
+   "split": "train",
+   "compiled": 43,
+   "blocked_unique": 57
+  },
+  {
+   "name": "The Fantastic Four (MSC)",
+   "release": "2026-06-26",
+   "split": "train",
+   "compiled": 43,
+   "blocked_unique": 57
+  },
+  {
+   "name": "Power Hungry (C13)",
+   "release": "2013-11-01",
+   "split": "train",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Breed Lethality (C16)",
+   "release": "2016-11-11",
+   "split": "heldout",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Draconic Domination (C17)",
+   "release": "2017-08-25",
+   "split": "train",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Breed Lethality (CM2)",
+   "release": "2018-06-08",
+   "split": "heldout",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Nature's Vengeance (C18)",
+   "release": "2018-08-10",
+   "split": "train",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Subjective Reality (C18)",
+   "release": "2018-08-10",
+   "split": "train",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Mystic Intellect (C19)",
+   "release": "2019-08-23",
+   "split": "heldout",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Primal Genesis (C19)",
+   "release": "2019-08-23",
+   "split": "train",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Planar Portal (AFC)",
+   "release": "2021-07-23",
+   "split": "train",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Cavalry Charge (MOC)",
+   "release": "2023-04-21",
+   "split": "heldout",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Food and Fellowship (LTC)",
+   "release": "2023-06-23",
+   "split": "train",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Planeswalker Party (CMM)",
+   "release": "2023-08-04",
+   "split": "train",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Blood Rites (LCC)",
+   "release": "2023-11-17",
+   "split": "heldout",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Klingon Fury Collector's Edition (TRC)",
+   "release": "2026-11-13",
+   "split": "heldout",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Klingon Fury (TRC)",
+   "release": "2026-11-13",
+   "split": "heldout",
+   "compiled": 42,
+   "blocked_unique": 58
+  },
+  {
+   "name": "Seize Control (C15)",
+   "release": "2015-11-13",
+   "split": "heldout",
+   "compiled": 41,
+   "blocked_unique": 59
+  },
+  {
+   "name": "Adaptive Enchantment (C18)",
+   "release": "2018-08-10",
+   "split": "train",
+   "compiled": 41,
+   "blocked_unique": 59
+  },
+  {
+   "name": "Ruthless Regiment (C20)",
+   "release": "2020-04-17",
+   "split": "train",
+   "compiled": 41,
+   "blocked_unique": 59
+  },
+  {
+   "name": "Witherbloom Witchcraft (C21)",
+   "release": "2021-04-23",
+   "split": "train",
+   "compiled": 41,
+   "blocked_unique": 59
+  },
+  {
+   "name": "Draconic Rage (AFC)",
+   "release": "2021-07-23",
+   "split": "train",
+   "compiled": 41,
+   "blocked_unique": 59
+  },
+  {
+   "name": "Upgrades Unleashed (NEC)",
+   "release": "2022-02-18",
+   "split": "train",
+   "compiled": 41,
+   "blocked_unique": 59
+  },
+  {
+   "name": "Tyranid Swarm Collector's Edition (40K)",
+   "release": "2022-10-07",
+   "split": "heldout",
+   "compiled": 41,
+   "blocked_unique": 59
+  },
+  {
+   "name": "Tyranid Swarm (40K)",
+   "release": "2022-10-07",
+   "split": "train",
+   "compiled": 41,
+   "blocked_unique": 59
+  },
+  {
+   "name": "Riders of Rohan (LTC)",
+   "release": "2023-06-23",
+   "split": "train",
+   "compiled": 41,
+   "blocked_unique": 59
+  },
+  {
+   "name": "Jump Scare! (DSC)",
+   "release": "2024-09-27",
+   "split": "train",
+   "compiled": 41,
+   "blocked_unique": 59
+  },
+  {
+   "name": "World Shaper (EOC)",
+   "release": "2025-08-01",
+   "split": "train",
+   "compiled": 41,
+   "blocked_unique": 59
+  },
+  {
+   "name": "Multiverse Reforged (FRC)",
+   "release": "2026-10-02",
+   "split": "train",
+   "compiled": 41,
+   "blocked_unique": 59
+  },
+  {
+   "name": "Lorehold Legacies (C21)",
+   "release": "2021-04-23",
+   "split": "train",
+   "compiled": 40,
+   "blocked_unique": 60
+  },
+  {
+   "name": "Aura of Courage (AFC)",
+   "release": "2021-07-23",
+   "split": "train",
+   "compiled": 40,
+   "blocked_unique": 60
+  },
+  {
+   "name": "Corrupting Influence (ONC)",
+   "release": "2023-02-10",
+   "split": "train",
+   "compiled": 40,
+   "blocked_unique": 60
+  },
+  {
+   "name": "The Hosts of Mordor (LTC)",
+   "release": "2023-06-23",
+   "split": "train",
+   "compiled": 40,
+   "blocked_unique": 60
+  },
+  {
+   "name": "Raining Cats and Dogs (SLD)",
+   "release": "2024-01-22",
+   "split": "heldout",
+   "compiled": 40,
+   "blocked_unique": 60
+  },
+  {
+   "name": "Hail, Caesar (PIP)",
+   "release": "2024-03-08",
+   "split": "train",
+   "compiled": 40,
+   "blocked_unique": 60
+  },
+  {
+   "name": "Death Toll (DSC)",
+   "release": "2024-09-27",
+   "split": "train",
+   "compiled": 40,
+   "blocked_unique": 60
+  },
+  {
+   "name": "Eternal Might (DRC)",
+   "release": "2025-02-14",
+   "split": "heldout",
+   "compiled": 40,
+   "blocked_unique": 60
+  },
+  {
+   "name": "Temur Roar (TDC)",
+   "release": "2025-04-11",
+   "split": "train",
+   "compiled": 40,
+   "blocked_unique": 60
+  },
+  {
+   "name": "Evasive Maneuvers (C13)",
+   "release": "2013-11-01",
+   "split": "train",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Nature of the Beast (C13)",
+   "release": "2013-11-01",
+   "split": "train",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Evasive Maneuvers (CMA)",
+   "release": "2017-06-09",
+   "split": "heldout",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Arcane Wizardry (C17)",
+   "release": "2017-08-25",
+   "split": "train",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Silverquill Statement (C21)",
+   "release": "2021-04-23",
+   "split": "train",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Maestros Massacre (NCC)",
+   "release": "2022-04-29",
+   "split": "heldout",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Tinker Time (MOC)",
+   "release": "2023-04-21",
+   "split": "train",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Mutant Menace (PIP)",
+   "release": "2024-03-08",
+   "split": "heldout",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Scrappy Survivors (PIP)",
+   "release": "2024-03-08",
+   "split": "train",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Creative Energy Collector's Edition (M3C)",
+   "release": "2024-06-14",
+   "split": "train",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Creative Energy (M3C)",
+   "release": "2024-06-14",
+   "split": "train",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Squirreled Away (BLC)",
+   "release": "2024-08-02",
+   "split": "train",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Revival Trance Collector's Edition (FINAL FANTASY VI) (FIC)",
+   "release": "2025-06-13",
+   "split": "heldout",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Revival Trance (FINAL FANTASY VI) (FIC)",
+   "release": "2025-06-13",
+   "split": "train",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Scions & Spellcraft Collector's Edition (FINAL FANTASY XIV) (FIC)",
+   "release": "2025-06-13",
+   "split": "train",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Scions & Spellcraft (FINAL FANTASY XIV) (FIC)",
+   "release": "2025-06-13",
+   "split": "train",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Federation Fleet Collector's Edition (TRC)",
+   "release": "2026-11-13",
+   "split": "heldout",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Federation Fleet (TRC)",
+   "release": "2026-11-13",
+   "split": "train",
+   "compiled": 39,
+   "blocked_unique": 61
+  },
+  {
+   "name": "Arcane Maelstrom (C20)",
+   "release": "2020-04-17",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "Prismari Performance (C21)",
+   "release": "2021-04-23",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "Coven Counters (MIC)",
+   "release": "2021-09-24",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "Spirit Squadron (VOC)",
+   "release": "2021-11-19",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "Cabaretti Cacophony (NCC)",
+   "release": "2022-04-29",
+   "split": "heldout",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "Exit from Exile (CLB)",
+   "release": "2022-06-10",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "Mishra's Burnished Banner (BRC)",
+   "release": "2022-11-18",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "Urza's Iron Alliance (BRC)",
+   "release": "2022-11-18",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "Revenant Recon (MKC)",
+   "release": "2024-02-09",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "Miracle Worker (DSC)",
+   "release": "2024-09-27",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "Living Energy (DRC)",
+   "release": "2025-02-14",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "Limit Break Collector's Edition (FINAL FANTASY VII) (FIC)",
+   "release": "2025-06-13",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "Limit Break (FINAL FANTASY VII) (FIC)",
+   "release": "2025-06-13",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "Witherbloom Pestilence (SOC)",
+   "release": "2026-04-24",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "We Are the Borg Collector's Edition (TRC)",
+   "release": "2026-11-13",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "We Are the Borg (TRC)",
+   "release": "2026-11-13",
+   "split": "train",
+   "compiled": 38,
+   "blocked_unique": 62
+  },
+  {
+   "name": "Faceless Menace (C19)",
+   "release": "2019-08-23",
+   "split": "train",
+   "compiled": 37,
+   "blocked_unique": 63
+  },
+  {
+   "name": "Heads I Win, Tails You Lose (SLD)",
+   "release": "2022-04-22",
+   "split": "train",
+   "compiled": 37,
+   "blocked_unique": 63
+  },
+  {
+   "name": "Obscura Operation (NCC)",
+   "release": "2022-04-29",
+   "split": "heldout",
+   "compiled": 37,
+   "blocked_unique": 63
+  },
+  {
+   "name": "Science! (PIP)",
+   "release": "2024-03-08",
+   "split": "train",
+   "compiled": 37,
+   "blocked_unique": 63
+  },
+  {
+   "name": "Blight Curse (ECC)",
+   "release": "2026-01-23",
+   "split": "train",
+   "compiled": 37,
+   "blocked_unique": 63
+  },
+  {
+   "name": "Odds and Ends (SLD)",
+   "release": "2026-09-28",
+   "split": "heldout",
+   "compiled": 37,
+   "blocked_unique": 63
+  },
+  {
+   "name": "Quantum Quandrix (C21)",
+   "release": "2021-04-23",
+   "split": "train",
+   "compiled": 36,
+   "blocked_unique": 64
+  },
+  {
+   "name": "Graveyard Overdrive Collector's Edition (M3C)",
+   "release": "2024-06-14",
+   "split": "train",
+   "compiled": 36,
+   "blocked_unique": 64
+  },
+  {
+   "name": "Graveyard Overdrive (M3C)",
+   "release": "2024-06-14",
+   "split": "train",
+   "compiled": 36,
+   "blocked_unique": 64
+  },
+  {
+   "name": "Sultai Arisen (TDC)",
+   "release": "2025-04-11",
+   "split": "train",
+   "compiled": 36,
+   "blocked_unique": 64
+  },
+  {
+   "name": "Lorehold Spirit (SOC)",
+   "release": "2026-04-24",
+   "split": "heldout",
+   "compiled": 36,
+   "blocked_unique": 64
+  },
+  {
+   "name": "Doom Prevails Collector's Edition (MSC)",
+   "release": "2026-06-26",
+   "split": "train",
+   "compiled": 36,
+   "blocked_unique": 64
+  },
+  {
+   "name": "Doom Prevails (MSC)",
+   "release": "2026-06-26",
+   "split": "train",
+   "compiled": 36,
+   "blocked_unique": 64
+  },
+  {
+   "name": "Stalwart Unity (C16)",
+   "release": "2016-11-11",
+   "split": "train",
+   "compiled": 35,
+   "blocked_unique": 65
+  },
+  {
+   "name": "Feline Ferocity (C17)",
+   "release": "2017-08-25",
+   "split": "train",
+   "compiled": 35,
+   "blocked_unique": 65
+  },
+  {
+   "name": "Enhanced Evolution (C20)",
+   "release": "2020-04-17",
+   "split": "train",
+   "compiled": 35,
+   "blocked_unique": 65
+  },
+  {
+   "name": "Riveteers Rampage (NCC)",
+   "release": "2022-04-29",
+   "split": "train",
+   "compiled": 35,
+   "blocked_unique": 65
+  },
+  {
+   "name": "Mind Flayarrrs (CLB)",
+   "release": "2022-06-10",
+   "split": "train",
+   "compiled": 35,
+   "blocked_unique": 65
+  },
+  {
+   "name": "Masters of Evil (WHO)",
+   "release": "2023-10-13",
+   "split": "train",
+   "compiled": 35,
+   "blocked_unique": 65
+  },
+  {
+   "name": "Deep Clue Sea (MKC)",
+   "release": "2024-02-09",
+   "split": "train",
+   "compiled": 35,
+   "blocked_unique": 65
+  },
+  {
+   "name": "Everyone's Invited! (SLD)",
+   "release": "2025-05-12",
+   "split": "train",
+   "compiled": 35,
+   "blocked_unique": 65
+  },
+  {
+   "name": "Prismari Artistry (SOC)",
+   "release": "2026-04-24",
+   "split": "train",
+   "compiled": 35,
+   "blocked_unique": 65
+  },
+  {
+   "name": "Goblin Storm (SLD)",
+   "release": "2026-05-18",
+   "split": "train",
+   "compiled": 35,
+   "blocked_unique": 65
+  },
+  {
+   "name": "Hatsune Miku (SLD)",
+   "release": "2026-08-10",
+   "split": "train",
+   "compiled": 35,
+   "blocked_unique": 65
+  },
+  {
+   "name": "Party Time (CLB)",
+   "release": "2022-06-10",
+   "split": "train",
+   "compiled": 34,
+   "blocked_unique": 66
+  },
+  {
+   "name": "Eldrazi Unbound (CMM)",
+   "release": "2023-08-04",
+   "split": "train",
+   "compiled": 34,
+   "blocked_unique": 66
+  },
+  {
+   "name": "Blast from the Past (WHO)",
+   "release": "2023-10-13",
+   "split": "train",
+   "compiled": 34,
+   "blocked_unique": 66
+  },
+  {
+   "name": "Veloci-Ramp-Tor (LCC)",
+   "release": "2023-11-17",
+   "split": "heldout",
+   "compiled": 34,
+   "blocked_unique": 66
+  },
+  {
+   "name": "Counter Blitz Collector's Edition (FINAL FANTASY X) (FIC)",
+   "release": "2025-06-13",
+   "split": "train",
+   "compiled": 34,
+   "blocked_unique": 66
+  },
+  {
+   "name": "Counter Blitz (FINAL FANTASY X) (FIC)",
+   "release": "2025-06-13",
+   "split": "heldout",
+   "compiled": 34,
+   "blocked_unique": 66
+  },
+  {
+   "name": "Silverquill Influence (SOC)",
+   "release": "2026-04-24",
+   "split": "train",
+   "compiled": 34,
+   "blocked_unique": 66
+  },
+  {
+   "name": "Avengers Assemble Collector's Edition (MSC)",
+   "release": "2026-06-26",
+   "split": "train",
+   "compiled": 34,
+   "blocked_unique": 66
+  },
+  {
+   "name": "Avengers Assemble (MSC)",
+   "release": "2026-06-26",
+   "split": "train",
+   "compiled": 34,
+   "blocked_unique": 66
+  },
+  {
+   "name": "Landing Party Collector's Edition (TRC)",
+   "release": "2026-11-13",
+   "split": "heldout",
+   "compiled": 34,
+   "blocked_unique": 66
+  },
+  {
+   "name": "Landing Party (TRC)",
+   "release": "2026-11-13",
+   "split": "heldout",
+   "compiled": 34,
+   "blocked_unique": 66
+  },
+  {
+   "name": "Merciless Rage (C19)",
+   "release": "2019-08-23",
+   "split": "heldout",
+   "compiled": 33,
+   "blocked_unique": 67
+  },
+  {
+   "name": "Call for Backup (MOC)",
+   "release": "2023-04-21",
+   "split": "train",
+   "compiled": 33,
+   "blocked_unique": 67
+  },
+  {
+   "name": "Ahoy Mateys (LCC)",
+   "release": "2023-11-17",
+   "split": "train",
+   "compiled": 33,
+   "blocked_unique": 67
+  },
+  {
+   "name": "Explorers of the Deep (LCC)",
+   "release": "2023-11-17",
+   "split": "train",
+   "compiled": 33,
+   "blocked_unique": 67
+  },
+  {
+   "name": "Blame Game (MKC)",
+   "release": "2024-02-09",
+   "split": "train",
+   "compiled": 33,
+   "blocked_unique": 67
+  },
+  {
+   "name": "Turtle Power! (TMC)",
+   "release": "2026-03-06",
+   "split": "heldout",
+   "compiled": 33,
+   "blocked_unique": 67
+  },
+  {
+   "name": "From Cute to Brute (SLD)",
+   "release": "2023-05-08",
+   "split": "train",
+   "compiled": 32,
+   "blocked_unique": 68
+  },
+  {
+   "name": "Paradox Power (WHO)",
+   "release": "2023-10-13",
+   "split": "train",
+   "compiled": 32,
+   "blocked_unique": 68
+  },
+  {
+   "name": "Most Wanted (OTC)",
+   "release": "2024-04-19",
+   "split": "train",
+   "compiled": 32,
+   "blocked_unique": 68
+  },
+  {
+   "name": "Timey-Wimey (WHO)",
+   "release": "2023-10-13",
+   "split": "train",
+   "compiled": 31,
+   "blocked_unique": 69
+  },
+  {
+   "name": "Dance of the Elements (ECC)",
+   "release": "2026-01-23",
+   "split": "train",
+   "compiled": 31,
+   "blocked_unique": 69
+  },
+  {
+   "name": "Quandrix Unlimited (SOC)",
+   "release": "2026-04-24",
+   "split": "train",
+   "compiled": 31,
+   "blocked_unique": 69
+  },
+  {
+   "name": "Bedecked Brokers (NCC)",
+   "release": "2022-04-29",
+   "split": "train",
+   "compiled": 30,
+   "blocked_unique": 70
+  },
+  {
+   "name": "Deadly Disguise (MKC)",
+   "release": "2024-02-09",
+   "split": "train",
+   "compiled": 30,
+   "blocked_unique": 70
+  },
+  {
+   "name": "Desert Bloom (OTC)",
+   "release": "2024-04-19",
+   "split": "heldout",
+   "compiled": 30,
+   "blocked_unique": 70
+  },
+  {
+   "name": "Eldrazi Incursion Collector's Edition (M3C)",
+   "release": "2024-06-14",
+   "split": "heldout",
+   "compiled": 29,
+   "blocked_unique": 71
+  },
+  {
+   "name": "Eldrazi Incursion (M3C)",
+   "release": "2024-06-14",
+   "split": "train",
+   "compiled": 29,
+   "blocked_unique": 71
+  },
+  {
+   "name": "Counter Intelligence (EOC)",
+   "release": "2025-08-01",
+   "split": "train",
+   "compiled": 29,
+   "blocked_unique": 71
+  },
+  {
+   "name": "Timeless Wisdom (C20)",
+   "release": "2020-04-17",
+   "split": "train",
+   "compiled": 28,
+   "blocked_unique": 72
+  },
+  {
+   "name": "Tricky Terrain Collector's Edition (M3C)",
+   "release": "2024-06-14",
+   "split": "train",
+   "compiled": 28,
+   "blocked_unique": 72
+  },
+  {
+   "name": "Tricky Terrain (M3C)",
+   "release": "2024-06-14",
+   "split": "train",
+   "compiled": 28,
+   "blocked_unique": 72
+  },
+  {
+   "name": "20 Ways to Win (SLD)",
+   "release": "2024-12-04",
+   "split": "train",
+   "compiled": 26,
+   "blocked_unique": 74
+  }
+ ],
+ "top_blocking_cards": [
+  {
+   "name": "Path of Ancestry",
+   "decks": 106,
+   "status": "unsupported",
+   "codes": [
+    "compose.step.riders",
+    "ref:commander-set"
+   ]
+  },
+  {
+   "name": "Temple of the False God",
+   "decks": 74,
+   "status": "unsupported",
+   "codes": [
+    "restriction:unsupported_activation_restriction"
+   ]
+  },
+  {
+   "name": "Myriad Landscape",
+   "decks": 67,
+   "status": "unsupported",
+   "codes": [
+    "ref:shared-land-type-search",
+    "verb:search:for"
+   ]
+  },
+  {
+   "name": "Ash Barrens",
+   "decks": 54,
+   "status": "unsupported",
+   "codes": [
+    "keyword:typecycling"
+   ]
+  },
+  {
+   "name": "Cultivate",
+   "decks": 46,
+   "status": "unsupported",
+   "codes": [
+    "verb:search:found_cards"
+   ]
+  },
+  {
+   "name": "Rogue's Passage",
+   "decks": 40,
+   "status": "unsupported",
+   "codes": [
+    "compose.step.cant"
+   ]
+  },
+  {
+   "name": "Chaos Warp",
+   "decks": 35,
+   "status": "unsupported",
+   "codes": [
+    "compose.step.shuffle-into-library",
+    "ref:step-result:selection:spell"
+   ]
+  },
+  {
+   "name": "Port Town",
+   "decks": 29,
+   "status": "unsupported",
+   "codes": [
+    "ref:controller:entering-controller:static",
+    "static:entry-choice:cost"
+   ]
+  },
+  {
+   "name": "Fortified Village",
+   "decks": 23,
+   "status": "unsupported",
+   "codes": [
+    "ref:controller:entering-controller:static",
+    "static:entry-choice:cost"
+   ]
+  },
+  {
+   "name": "Furycalm Snarl",
+   "decks": 22,
+   "status": "unsupported",
+   "codes": [
+    "ref:controller:entering-controller:static",
+    "static:entry-choice:cost"
+   ]
+  },
+  {
+   "name": "Forgotten Cave",
+   "decks": 21,
+   "status": "unsupported",
+   "codes": [
+    "keyword:cycling:parameters"
+   ]
+  },
+  {
+   "name": "Azorius Chancery",
+   "decks": 21,
+   "status": "unsupported",
+   "codes": [
+    "operand:target:ref_filter"
+   ]
+  },
+  {
+   "name": "Opal Palace",
+   "decks": 21,
+   "status": "unsupported",
+   "codes": [
+    "compose.step.riders",
+    "ref:source:activated"
+   ]
+  },
+  {
+   "name": "Sun Titan",
+   "decks": 21,
+   "status": "unsupported",
+   "codes": [
+    "abilities.trigger:unsupported_complete_event_source_other_alternative_trigger_binding"
+   ]
+  },
+  {
+   "name": "Secluded Steppe",
+   "decks": 20,
+   "status": "unsupported",
+   "codes": [
+    "keyword:cycling:parameters"
+   ]
+  },
+  {
+   "name": "Austere Command",
+   "decks": 20,
+   "status": "unsupported",
+   "codes": [
+    "verb:modal:unlowered"
+   ]
+  },
+  {
+   "name": "Mosswort Bridge",
+   "decks": 20,
+   "status": "unsupported",
+   "codes": [
+    "compose.step:play_card_shape_outside_the_lowering_mirror",
+    "keyword:hideaway",
+    "ref:cross-block:hideaway-exiled-pool"
+   ]
+  },
+  {
+   "name": "Everflowing Chalice",
+   "decks": 20,
+   "status": "unsupported",
+   "codes": [
+    "compose.step.scaled-symbol",
+    "keyword:multikicker",
+    "resolution:diagnostic_unsupported_number_binding",
+    "static:enters-with-counters"
+   ]
+  },
+  {
+   "name": "Choked Estuary",
+   "decks": 20,
+   "status": "unsupported",
+   "codes": [
+    "ref:controller:entering-controller:static",
+    "static:entry-choice:cost"
+   ]
+  },
+  {
+   "name": "Barren Moor",
+   "decks": 19,
+   "status": "unsupported",
+   "codes": [
+    "keyword:cycling:parameters"
+   ]
+  },
+  {
+   "name": "Golgari Rot Farm",
+   "decks": 19,
+   "status": "unsupported",
+   "codes": [
+    "operand:target:ref_filter"
+   ]
+  },
+  {
+   "name": "Orzhov Basilica",
+   "decks": 19,
+   "status": "unsupported",
+   "codes": [
+    "operand:target:ref_filter"
+   ]
+  },
+  {
+   "name": "Boros Garrison",
+   "decks": 19,
+   "status": "unsupported",
+   "codes": [
+    "operand:target:ref_filter"
+   ]
+  },
+  {
+   "name": "Kodama's Reach",
+   "decks": 19,
+   "status": "unsupported",
+   "codes": [
+    "verb:search:found_cards"
+   ]
+  },
+  {
+   "name": "Frostboil Snarl",
+   "decks": 19,
+   "status": "unsupported",
+   "codes": [
+    "ref:controller:entering-controller:static",
+    "static:entry-choice:cost"
+   ]
+  },
+  {
+   "name": "Simic Growth Chamber",
+   "decks": 18,
+   "status": "unsupported",
+   "codes": [
+    "operand:target:ref_filter"
+   ]
+  },
+  {
+   "name": "Unclaimed Territory",
+   "decks": 18,
+   "status": "unsupported",
+   "codes": [
+    "mana:extra_mana_steps",
+    "ref:controller:entering-controller:static",
+    "ref:cross-block:value-choice",
+    "static:entry-choice:as-enters"
+   ]
+  },
+  {
+   "name": "Foreboding Ruins",
+   "decks": 18,
+   "status": "unsupported",
+   "codes": [
+    "ref:controller:entering-controller:static",
+    "static:entry-choice:cost"
+   ]
+  },
+  {
+   "name": "Rupture Spire",
+   "decks": 17,
+   "status": "unsupported",
+   "codes": [
+    "compose.step:sacrifice_shape_outside_the_lowering_mirror",
+    "ref:event-object:enters:triggered"
+   ]
+  },
+  {
+   "name": "Tranquil Thicket",
+   "decks": 17,
+   "status": "unsupported",
+   "codes": [
+    "keyword:cycling:parameters"
+   ]
+  },
+  {
+   "name": "Dimir Aqueduct",
+   "decks": 17,
+   "status": "unsupported",
+   "codes": [
+    "operand:target:ref_filter"
+   ]
+  },
+  {
+   "name": "Return to Dust",
+   "decks": 17,
+   "status": "unsupported",
+   "codes": [
+    "operand:target:up_to",
+    "ref:unresolved-dependency",
+    "resolution:diagnostic_unresolved_dependency"
+   ]
+  },
+  {
+   "name": "Chain Reaction",
+   "decks": 17,
+   "status": "unsupported",
+   "codes": [
+    "compose.effects:conditional_or_bound_sentence_outside_the_block_tables"
+   ]
+  },
+  {
+   "name": "Izzet Boilerworks",
+   "decks": 17,
+   "status": "unsupported",
+   "codes": [
+    "operand:target:ref_filter"
+   ]
+  },
+  {
+   "name": "Krosan Verge",
+   "decks": 17,
+   "status": "unsupported",
+   "codes": [
+    "ref:unsupported-scope",
+    "resolution:diagnostic_missing_antecedent",
+    "verb:search:for"
+   ]
+  },
+  {
+   "name": "Herald's Horn",
+   "decks": 17,
+   "status": "unsupported",
+   "codes": [
+    "ref:controller:entering-controller:static",
+    "ref:cross-block:value-choice",
+    "static:entry-choice:as-enters",
+    "static:scope:operand:filter:chosen_type",
+    "verb:look-at:unlowered"
+   ]
+  },
+  {
+   "name": "Scavenger Grounds",
+   "decks": 17,
+   "status": "unsupported",
+   "codes": [
+    "compose.cost:sacrificing_another_permanent_combines_only_with_mana"
+   ]
+  },
+  {
+   "name": "Irrigated Farmland",
+   "decks": 17,
+   "status": "unsupported",
+   "codes": [
+    "keyword:cycling:parameters"
+   ]
+  },
+  {
+   "name": "Game Trail",
+   "decks": 17,
+   "status": "unsupported",
+   "codes": [
+    "ref:controller:entering-controller:static",
+    "static:entry-choice:cost"
+   ]
+  },
+  {
+   "name": "Propaganda",
+   "decks": 16,
+   "status": "unsupported",
+   "codes": [
+    "ref:runtime-player:declaring-player",
+    "static:combat-rule:declaration_cost"
+   ]
+  },
+  {
+   "name": "Arcane Denial",
+   "decks": 16,
+   "status": "unsupported",
+   "codes": [
+    "compose.step.create-delayed-trigger"
+   ]
+  },
+  {
+   "name": "Faithless Looting",
+   "decks": 16,
+   "status": "unsupported",
+   "codes": [
+    "keyword:flashback",
+    "verb:discard:outside_damage_trigger"
+   ]
+  },
+  {
+   "name": "Chromatic Lantern",
+   "decks": 16,
+   "status": "unsupported",
+   "codes": [
+    "ref:controller:ability-controller:static",
+    "static:modifier:grant:quoted"
+   ]
+  },
+  {
+   "name": "Fabled Passage",
+   "decks": 16,
+   "status": "unsupported",
+   "codes": [
+    "operand:target:ref_that",
+    "ref:step-result:objects:activated"
+   ]
+  },
+  {
+   "name": "Selesnya Sanctuary",
+   "decks": 15,
+   "status": "unsupported",
+   "codes": [
+    "operand:target:ref_filter"
+   ]
+  },
+  {
+   "name": "Rakdos Carnarium",
+   "decks": 15,
+   "status": "unsupported",
+   "codes": [
+    "operand:target:ref_filter"
+   ]
+  },
+  {
+   "name": "Explore",
+   "decks": 15,
+   "status": "unsupported",
+   "codes": [
+    "verb:additional-land-plays:unlowered"
+   ]
+  },
+  {
+   "name": "Feed the Swarm",
+   "decks": 15,
+   "status": "unsupported",
+   "codes": [
+    "operand:amount:attribute"
+   ]
+  },
+  {
+   "name": "Shineshadow Snarl",
+   "decks": 15,
+   "status": "unsupported",
+   "codes": [
+    "ref:controller:entering-controller:static",
+    "static:entry-choice:cost"
+   ]
+  },
+  {
+   "name": "Syphon Mind",
+   "decks": 14,
+   "status": "unsupported",
+   "codes": [
+    "compose.step:discard_shape_outside_the_lowering_mirror",
+    "ref:unsupported-scope",
+    "resolution:diagnostic_unsupported_reference"
+   ]
+  },
+  {
+   "name": "Brainstorm",
+   "decks": 14,
+   "status": "unsupported",
+   "codes": [
+    "verb:move-zone:entry_modifier"
+   ]
+  },
+  {
+   "name": "Idol of Oblivion",
+   "decks": 14,
+   "status": "unsupported",
+   "codes": [
+    "restriction:unsupported_activation_restriction"
+   ]
+  },
+  {
+   "name": "Vineglimmer Snarl",
+   "decks": 14,
+   "status": "unsupported",
+   "codes": [
+    "ref:controller:entering-controller:static",
+    "static:entry-choice:cost"
+   ]
+  },
+  {
+   "name": "Sheltered Thicket",
+   "decks": 14,
+   "status": "unsupported",
+   "codes": [
+    "keyword:cycling:parameters"
+   ]
+  },
+  {
+   "name": "Gruul Turf",
+   "decks": 13,
+   "status": "unsupported",
+   "codes": [
+    "operand:target:ref_filter"
+   ]
+  },
+  {
+   "name": "Myr Battlesphere",
+   "decks": 13,
+   "status": "unsupported",
+   "codes": [
+    "compose.step:pump_shape_outside_the_lowering_mirror",
+    "ref:unresolved-dependency",
+    "resolution:diagnostic_ambiguous_antecedent"
+   ]
+  },
+  {
+   "name": "Steel Hellkite",
+   "decks": 13,
+   "status": "unparsed",
+   "codes": []
+  },
+  {
+   "name": "Promise of Loyalty",
+   "decks": 13,
+   "status": "unsupported",
+   "codes": [
+    "compose.step.who",
+    "ref:unsupported-reference",
+    "resolution:diagnostic_cardinality_mismatch"
+   ]
+  },
+  {
+   "name": "Scattered Groves",
+   "decks": 13,
+   "status": "unsupported",
+   "codes": [
+    "keyword:cycling:parameters"
+   ]
+  },
+  {
+   "name": "Secluded Courtyard",
+   "decks": 13,
+   "status": "unsupported",
+   "codes": [
+    "mana:extra_mana_steps",
+    "ref:controller:entering-controller:static",
+    "ref:cross-block:value-choice",
+    "static:entry-choice:as-enters"
+   ]
+  }
+ ],
+ "top_blocker_codes": [
+  {
+   "code": "status:unparsed",
+   "deck_slots": 925,
+   "sole": 925
+  },
+  {
+   "code": "ref:unsupported-scope",
+   "deck_slots": 629,
+   "sole": 0
+  },
+  {
+   "code": "resolution:diagnostic_unsupported_scope",
+   "deck_slots": 586,
+   "sole": 0
+  },
+  {
+   "code": "ref:controller:entering-controller:static",
+   "deck_slots": 447,
+   "sole": 0
+  },
+  {
+   "code": "source.mana_cost:variable_or_hybrid_costs_outside_the_block_tables",
+   "deck_slots": 416,
+   "sole": 257
+  },
+  {
+   "code": "resolution:diagnostic_unsupported_reference",
+   "deck_slots": 383,
+   "sole": 0
+  },
+  {
+   "code": "keyword:cycling:parameters",
+   "deck_slots": 326,
+   "sole": 274
+  },
+  {
+   "code": "abilities.trigger:unsupported_complete_event_source_other_alternative_trigger_binding",
+   "deck_slots": 294,
+   "sole": 142
+  },
+  {
+   "code": "resolution:diagnostic_unresolved_dependency",
+   "deck_slots": 287,
+   "sole": 0
+  },
+  {
+   "code": "missing-from-archive",
+   "deck_slots": 272,
+   "sole": 272
+  },
+  {
+   "code": "ref:unresolved-dependency",
+   "deck_slots": 267,
+   "sole": 0
+  },
+  {
+   "code": "resolution:diagnostic_missing_antecedent",
+   "deck_slots": 244,
+   "sole": 0
+  },
+  {
+   "code": "ref:event-object:enters:triggered",
+   "deck_slots": 231,
+   "sole": 5
+  },
+  {
+   "code": "restriction:unsupported_activation_restriction",
+   "deck_slots": 221,
+   "sole": 192
+  },
+  {
+   "code": "compose.block.subtypes",
+   "deck_slots": 216,
+   "sole": 78
+  },
+  {
+   "code": "operand:target:ref_filter",
+   "deck_slots": 204,
+   "sole": 191
+  },
+  {
+   "code": "static:entry-choice:cost",
+   "deck_slots": 200,
+   "sole": 0
+  },
+  {
+   "code": "static:entry-choice:as-enters",
+   "deck_slots": 199,
+   "sole": 0
+  },
+  {
+   "code": "source.layout:composition_requires_a_single_face_normal_card",
+   "deck_slots": 189,
+   "sole": 189
+  },
+  {
+   "code": "resolution:diagnostic_ambiguous_antecedent",
+   "deck_slots": 171,
+   "sole": 0
+  },
+  {
+   "code": "verb:modal:unlowered",
+   "deck_slots": 171,
+   "sole": 152
+  },
+  {
+   "code": "ref:step-result:objects:triggered",
+   "deck_slots": 160,
+   "sole": 0
+  },
+  {
+   "code": "compose.step.forEach",
+   "deck_slots": 158,
+   "sole": 79
+  },
+  {
+   "code": "ref:unsupported-reference",
+   "deck_slots": 152,
+   "sole": 0
+  },
+  {
+   "code": "static:enters-with-counters",
+   "deck_slots": 148,
+   "sole": 9
+  },
+  {
+   "code": "compose.step:sacrifice_shape_outside_the_lowering_mirror",
+   "deck_slots": 143,
+   "sole": 35
+  },
+  {
+   "code": "compose.step.riders",
+   "deck_slots": 141,
+   "sole": 0
+  },
+  {
+   "code": "ref:source:triggered",
+   "deck_slots": 133,
+   "sole": 0
+  },
+  {
+   "code": "ref:cross-block:value-choice",
+   "deck_slots": 129,
+   "sole": 0
+  },
+  {
+   "code": "source.layout:multi_face_layout",
+   "deck_slots": 128,
+   "sole": 128
+  },
+  {
+   "code": "verb:return-to-hand:destination",
+   "deck_slots": 126,
+   "sole": 77
+  },
+  {
+   "code": "ref:missing-antecedent",
+   "deck_slots": 122,
+   "sole": 0
+  },
+  {
+   "code": "static:modifier:grant:quoted",
+   "deck_slots": 119,
+   "sole": 13
+  },
+  {
+   "code": "compose.step:pump_shape_outside_the_lowering_mirror",
+   "deck_slots": 118,
+   "sole": 56
+  },
+  {
+   "code": "ref:event-object:attacks:triggered",
+   "deck_slots": 116,
+   "sole": 0
+  },
+  {
+   "code": "keyword:flashback",
+   "deck_slots": 116,
+   "sole": 26
+  },
+  {
+   "code": "keyword:typecycling",
+   "deck_slots": 114,
+   "sole": 68
+  },
+  {
+   "code": "ref:commander-set",
+   "deck_slots": 106,
+   "sole": 0
+  },
+  {
+   "code": "compose.step.keyword-action",
+   "deck_slots": 102,
+   "sole": 47
+  },
+  {
+   "code": "source.power:invalid_exact_quantity",
+   "deck_slots": 100,
+   "sole": 75
+  }
+ ]
+}

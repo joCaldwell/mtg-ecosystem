@@ -55,19 +55,21 @@ class DocumentationTests(unittest.TestCase):
             self.assertEqual(words, 6)
             self.assertEqual(len(errors), 2)
 
-    def test_links_validate_fragments_and_keep_frozen_evidence_locators(self):
-        self.write("README.md", "[contract](guide.md#use-api)\n[proof](generated/proof.json)\n"
+    def test_links_validate_fragments_and_reject_generated_locators(self):
+        self.write("README.md", "[contract](guide.md#use-api)\n"
                    "[reference][ref]\n\n[ref]: guide.md#use-api-1\n"
                    "```md\n[example](missing.md)\n```\n")
         self.write("guide.md", "# Use `API`\n# Use `API`\n")
         errors, _, _, checked, evidence = docs.inspect_docs(self.root)
         self.assertEqual(errors, [])
-        self.assertEqual((checked, evidence), (3, 1))
-        self.write("README.md", "[missing](gone.md) [fragment](guide.md#gone) [escape](../outside.md)")
+        self.assertEqual((checked, evidence), (2, 0))
+        self.write("README.md", "[missing](gone.md) [fragment](guide.md#gone) [escape](../outside.md)\n"
+                   "[receipt](generated/proof.json)\n```sh\ncat ./generated/proof.json\n```\n")
         errors = docs.inspect_docs(self.root)[0]
         self.assertTrue(any("missing target" in error for error in errors))
         self.assertTrue(any("missing anchor" in error for error in errors))
         self.assertTrue(any("escapes repository" in error for error in errors))
+        self.assertEqual(2, sum("cite a reproduction command" in error for error in errors))
 
 
 if __name__ == "__main__":

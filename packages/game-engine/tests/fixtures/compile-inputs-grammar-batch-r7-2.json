@@ -2,13 +2,13 @@
   "artifactKind": "oracle-compile-inputs",
   "schemaVersion": 2,
   "oracle": {
-    "path": "../../../../generated/oracle-source-f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738.json",
+    "path": "../../../../generated/inputs/oracle-source-f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738.json",
     "bytes": 203323272,
     "sha256": "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738",
     "canonicalRecordsSha256": "2acb9b7730fb81a944a393dd99303d86617a2a62b22fe77a3fda1c833cf93582"
   },
   "paperEvidence": {
-    "path": "../../../../generated/paper-printing-evidence-d3a68c4ae14b1349a9d7b9972a19ca8176db06133020b690eb7348d0d972c699.json",
+    "path": "../../../../generated/inputs/paper-printing-evidence-d3a68c4ae14b1349a9d7b9972a19ca8176db06133020b690eb7348d0d972c699.json",
     "bytes": 8216961,
     "sha256": "d3a68c4ae14b1349a9d7b9972a19ca8176db06133020b690eb7348d0d972c699"
   },
@@ -30,8 +30,8 @@
   },
   "r6": {
     "archiveManifest": "archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json",
-    "legacyArchive": "../../../../generated/oracle-ast-grammar-batch2-candidate.v3.jsonl",
-    "rulesPath": "../../../../.scryfall-cache/ComprehensiveRules-20260925.txt",
+    "legacyArchive": "../../../../generated/inputs/oracle-ast-grammar-batch2-candidate.v3.jsonl",
+    "rulesPath": "../../../../generated/inputs/ComprehensiveRules-20260925.txt",
     "printed": {
       "schemaVersion": 1,
       "schemaSha256": "372726596d541248b2b2caf0bfe2797b8b98ab19d513ec4a251044e0585dcf35",

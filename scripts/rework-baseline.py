@@ -36,9 +36,9 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
+from inputs import current_archive
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_ARCHIVE = 'generated/oracle-ast-r7-grammar-b2-candidate.jsonl'
 BINARIES = {'mtg-sim': 'mtg-sim', 'tier-scan': 'examples/compare-archive-tiers'}
 
 
@@ -144,7 +144,7 @@ def prune(base, keep):
 
 def ensure(args):
     head = git('rev-parse', '--verify', f'{args.ref}^{{commit}}')
-    archive = args.archive.resolve()
+    archive = args.archive.resolve() if args.archive else current_archive()
     base = args.root.resolve()
     key = f'{head}-{sha256(archive)[:12]}' + ('' if args.profile == 'release' else f'-{args.profile}')
     directory = base / key
@@ -183,7 +183,7 @@ def main():
     built.add_argument('out', type=Path)
     ensured = commands.add_parser('ensure', parents=[shared], help='print (creating if needed) the shared baseline')
     ensured.add_argument('--ref', default='origin/main')
-    ensured.add_argument('--archive', type=Path, default=main_checkout() / DEFAULT_ARCHIVE)
+    ensured.add_argument('--archive', type=Path)
     ensured.add_argument('--root', type=Path, default=main_checkout() / 'generated/sweep-baselines')
     ensured.add_argument('--keep', type=int, default=6, help='complete baselines to retain (default 6)')
     args = parser.parse_args()
