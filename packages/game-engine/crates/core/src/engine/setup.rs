@@ -756,10 +756,6 @@ impl RulesTxn {
                     || s.random.open.is_some_and(|p| {
                         !s.valid_open_stream(p)
                             || !match &self.state.rules.frame {
-                                Frame::SampleSearch { sample, .. } => sample
-                                    .progress
-                                    .as_ref()
-                                    .is_some_and(|progress| progress.stream == p.stream),
                                 Frame::Kernel { task } => task.random_stream() == Some(p.stream),
                                 Frame::Fault { .. } => true,
                                 _ => false,

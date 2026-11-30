@@ -581,8 +581,19 @@ fn make_a_wish_returns_two_cards_at_random() {
         Driver::cast(&mut g, CardId(0));
         Driver::pay(&mut g, &[1, 2, 3, 4]);
         if graveyard.len() == 3 {
+            let sampling = |g: &Game| {
+                matches!(g.state.rules.frame, Frame::Kernel { .. })
+                    && g.state
+                        .rules
+                        .match_state
+                        .as_ref()
+                        .unwrap()
+                        .random
+                        .open
+                        .is_some()
+            };
             for _ in 0..4096 {
-                if matches!(g.state.rules.frame, Frame::SampleSearch { .. }) {
+                if sampling(&g) {
                     break;
                 }
                 match g.advance(Budget::new(1)) {
@@ -593,15 +604,16 @@ fn make_a_wish_returns_two_cards_at_random() {
                     other => panic!("unexpected progress before sampling: {other:?}"),
                 }
             }
-            assert!(matches!(g.state.rules.frame, Frame::SampleSearch { .. }));
+            assert!(sampling(&g));
             assert!(observation(&g, 0).decision.is_none());
             assert!(observation(&g, 1).decision.is_none());
             checked(&g);
+            assert_recoverable((&g).into());
 
             let mut forged: serde_json::Value = strict_read(&g.snapshot().unwrap()).unwrap();
-            let pool = forged["state"]["frame"]["sample"]["pool"]
-                .as_array_mut()
-                .unwrap();
+            let step = &mut forged["state"]["frame"]["task"]["stage"];
+            assert_eq!(step["progress"], "sample_cards");
+            let pool = step["pool"].as_array_mut().unwrap();
             assert_eq!(pool.len(), 3);
             pool.swap(0, 1);
             let forged: Snapshot = serde_json::from_value(forged).unwrap();

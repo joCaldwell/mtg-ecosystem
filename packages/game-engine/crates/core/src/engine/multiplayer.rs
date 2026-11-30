@@ -599,14 +599,7 @@ impl RulesTxn {
         {
             self.begin_resolution()?;
         }
-        if let Frame::SampleSearch { frame, sample } = &self.state.rules.frame
-            && sample.player == player
-        {
-            // CR 800.4a: the owner's graveyard and unfinished random stream
-            // have left the game. Resume the caller without a move.
-            let frame = frame.clone();
-            self.finish_instruction(frame, InstructionOutcome::PlayerActionSkipped { player })?;
-        }
+        self.revalidate_sampled_search_departure(player)?;
         self.revalidate_commander_departure()?;
         self.revalidate_actions_departure()?;
         self.revalidate_replacement_departure()?;

@@ -129,10 +129,15 @@ impl Task {
 
     pub(in crate::engine) fn random_stream(&self) -> Option<u64> {
         match &self.stage {
-            Stage::Step(StepProgress::Sample {
-                sampling: Some(progress),
-                ..
-            }) => Some(progress.stream),
+            Stage::Step(
+                StepProgress::Sample {
+                    sampling: Some(progress),
+                    ..
+                }
+                | StepProgress::SampleCards {
+                    sampling: progress, ..
+                },
+            ) => Some(progress.stream),
             _ => None,
         }
     }
@@ -790,6 +795,11 @@ impl RulesTxn {
                 Stage::Step(progress @ StepProgress::Sample { .. }),
                 Node::Do(Verb::Discard { random: true, .. }),
             ) if depth == self.state.rules.frames.len() => self.validate_sample(task, progress),
+            (Stage::Step(StepProgress::SampleCards { .. }), Node::Do(Verb::Search { .. }))
+                if depth == self.state.rules.frames.len() =>
+            {
+                self.validate_sampled_cards(task)
+            }
             (Stage::Step(progress @ StepProgress::Moves { .. }), Node::Do(Verb::Move { .. }))
                 if depth == self.state.rules.frames.len() =>
             {
@@ -958,6 +968,7 @@ impl RulesTxn {
             Stage::Step(StepProgress::Sequence { .. }) => return self.step_sequence(task),
             Stage::Step(StepProgress::Collect { .. }) => return self.step_collect(task),
             Stage::Step(StepProgress::Sample { .. }) => return self.step_sample(task),
+            Stage::Step(StepProgress::SampleCards { .. }) => return self.step_sampled_cards(task),
             Stage::Step(StepProgress::Moves { .. }) => return self.step_moves(task),
             Stage::Step(_) => return Err("a specialist transaction resumes this step".into()),
             _ => {}

@@ -172,7 +172,6 @@ impl RulesTxn {
             | Frame::Payment { .. }
             | Frame::CounterPlacement { .. }
             | Frame::Resolve { .. }
-            | Frame::SampleSearch { .. }
             | Frame::Fault { .. }
             | Frame::Finished { .. } => return Ok(None),
         };

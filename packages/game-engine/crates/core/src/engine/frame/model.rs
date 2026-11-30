@@ -152,11 +152,6 @@ pub enum Frame {
     SpendMana {
         cast: Casting,
     },
-    /// CR 608.2d: sample the checked pool without offering a decision.
-    SampleSearch {
-        frame: Resolving,
-        sample: Box<seat_sample::SearchSample>,
-    },
     ResolutionChoice {
         frame: Resolving,
         choice: ResolutionChoice,
