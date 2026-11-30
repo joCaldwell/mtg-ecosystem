@@ -334,6 +334,10 @@ export type Amount =
   | {
       amount: "turn_casts";
       player: PlayerExpr;
+      /**
+       * Read the history through the triggering cast (CR 603.2).
+       */
+      through_event?: boolean;
     }
   | {
       amount: "sum";
@@ -451,7 +455,8 @@ export type EventObjectRole =
       | "sacrificed"
       | "left_battlefield"
     )
-  | "blocker";
+  | "blocker"
+  | "zone_change_successor";
 /**
  * The player an event reference names.
  *
@@ -587,8 +592,8 @@ export type Atom =
       player: PlayerExpr;
     }
   | {
-      atom: "shares_creature_type_with_commander";
-      player: PlayerExpr;
+      atom: "shares_creature_type_with";
+      set: SetExpr;
     }
   | {
       atom: "tapped";
@@ -685,6 +690,9 @@ export type Pred = Atom[];
  * via the `definition` "ZoneExpr".
  */
 export type ZoneExpr =
+  | {
+      zone: "anywhere";
+    }
   | {
       zone: "battlefield";
     }
@@ -814,7 +822,6 @@ export type Node =
   | {
       do: Verb;
     }
-  | "copy_source_for_earlier_casts"
   | {
       seq: Node[];
     }
@@ -901,13 +908,8 @@ export type Node =
     }
   | {
       reflexive: {
-        payment: ManaCost;
         program: SpellProgram;
-      };
-    }
-  | {
-      reflexive_exile_after_death: {
-        program: SpellProgram;
+        when: ReflexiveWhen;
       };
     };
 /**
@@ -917,6 +919,12 @@ export type Node =
  * via the `definition` "Verb".
  */
 export type Verb =
+  | {
+      count: Amount;
+      may_retarget: boolean;
+      verb: "copy_spell";
+      what: Ref;
+    }
   | {
       verb: "return_from_linked_exile";
     }
@@ -1548,6 +1556,13 @@ export type ReplacementRule =
   | {
       event: "destruction";
       what: SetExpr;
+    }
+  | {
+      affects: Scope;
+      event: "move";
+      from?: ZoneExpr | null;
+      instead: Destination;
+      to: ZoneExpr;
     };
 /**
  * CR 609.7a, 611.2c: the sources whose damage a resolved prevention
@@ -1586,6 +1601,28 @@ export type PreventionShield =
       amount: ExactQuantity;
       shield: "next";
     };
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "Scope".
+ */
+export type Scope =
+  | {
+      scope: "source";
+    }
+  | {
+      filter: Pred;
+      scope: "matching";
+    }
+  | {
+      filter: Pred;
+      kind: AttachmentKind;
+      scope: "attachment";
+    };
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "AttachmentKind".
+ */
+export type AttachmentKind = "equipped" | "enchanted";
 /**
  * CR 400.3: a permanent going to a hand goes to its owner's hand.
  *
@@ -1635,19 +1672,7 @@ export type SubjectChoiceAction =
     }
   | {
       action: "attach_source";
-    }
-  | {
-      action: "grow_and_add_type";
-      amount: number;
-      subtype: CreatureType;
     };
-/**
- * A validated choice from CR 205.3m, serialized by its printed name.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "CreatureType".
- */
-export type CreatureType = string;
 /**
  * A public domain for a resolution choice.
  *
@@ -1661,9 +1686,6 @@ export type ChoiceSubjects =
     }
   | {
       domain: "counter_holders";
-    }
-  | {
-      domain: "previous_token_creation";
     };
 /**
  * CR 118: what a player may pay during resolution.
@@ -1926,6 +1948,20 @@ export type TargetingKind = "spell" | "ability" | "spell_or_ability";
  */
 export type BeginningStep =
   "precombat_main" | "upkeep" | "draw" | "end" | "beginning_of_combat" | "end_of_combat" | "postcombat_main";
+/**
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ReflexiveWhen".
+ */
+export type ReflexiveWhen =
+  | {
+      payment: ManaCost;
+      performed: "paid_mana";
+    }
+  | {
+      performed: "moved";
+      step: number;
+      to: ResultZone;
+    };
 /**
  * Permanent resolution is distinct from an empty instruction program.
  *
@@ -2341,28 +2377,6 @@ export type EntryCondition =
     };
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "Scope".
- */
-export type Scope =
-  | {
-      scope: "source";
-    }
-  | {
-      filter: Pred;
-      scope: "matching";
-    }
-  | {
-      filter: Pred;
-      kind: AttachmentKind;
-      scope: "attachment";
-    };
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "AttachmentKind".
- */
-export type AttachmentKind = "equipped" | "enchanted";
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "StaticRule".
  */
 export type StaticRule =
@@ -2379,7 +2393,8 @@ export type StaticRule =
       rule: "restrict_stack_actions";
     }
   | {
-      rule: "exile_source_instead_of_graveyard";
+      effect: ReplacementRule;
+      rule: "replacement";
     }
   | {
       affects: Scope;
@@ -2399,11 +2414,11 @@ export type StaticRule =
       rule: "additional_land_plays";
     }
   | {
-      rule: "cast_source_from_own_graveyard";
-    }
-  | {
-      filter: Pred;
-      rule: "cast_from_own_graveyard_once_each_turn";
+      action: PlayAction;
+      affects: Scope;
+      rule: "play_permission";
+      use_limit?: TurnUseLimit | null;
+      zone: PlayZone;
     }
   | {
       affects: Scope;
@@ -2467,6 +2482,13 @@ export type Allowance =
         count: ExactQuantity;
       };
     };
+/**
+ * CR 400.7, 611.2: zone from which a resolved play permission applies.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "PlayZone".
+ */
+export type PlayZone = "exile" | "own_graveyard";
 /**
  * CR 509.1b: per-pair and per-attacker block restrictions.
  *
@@ -3265,6 +3287,16 @@ export interface SourceLabels {
 export interface StaticAbility {
   effect: StaticEffect;
   functioning_zone: FunctioningZone;
+}
+/**
+ * CR 601.2i: an allowance is used when the authorized action completes.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "TurnUseLimit".
+ */
+export interface TurnUseLimit {
+  maximum: number;
+  only_your_turn: boolean;
 }
 /**
  * CR 609.7a, 615.1, 614.1a: the damage events a static damage rule watches,
