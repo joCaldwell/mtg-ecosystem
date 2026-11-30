@@ -308,7 +308,27 @@ fn validate_program(
         return cell("program", "multiple_resolution_triggers");
     }
     let mut used = BTreeSet::new();
-    for Instruction::Kernel { node, .. } in &p.instructions {
+    for (position, Instruction::Kernel { node, source_block }) in p.instructions.iter().enumerate()
+    {
+        // CR 608.2c: this choice reads only the creation that immediately
+        // preceded it in the same printed ability.
+        if matches!(
+            node,
+            kir::Node::ChooseSubjects {
+                from: kir::ChoiceSubjects::PreviousTokenCreation,
+                ..
+            }
+        ) && !position.checked_sub(1).is_some_and(|prior| {
+            let creation = &p.instructions[prior];
+            creation.source_block() == *source_block
+                && matches!(creation.verb(), Some(kir::Verb::CreateTokens {
+                    controller,
+                    token: kir::TokenSpec::Creature { .. },
+                    ..
+                }) if *controller == kir::PlayerExpr::you(Context::Triggered))
+        }) {
+            return cell("program", "attachment_choice_requires_preceding_creation");
+        }
         used.extend(kir::check(node, &env)?.target_slots);
     }
     if used.len() != p.targets.len() {
@@ -1235,6 +1255,22 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     }
     for p in a.programs() {
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
+            if d.characteristics.subtypes != ["Equipment"]
+                && p.instructions.iter().any(|instruction| {
+                    matches!(
+                        instruction,
+                        Instruction::Kernel {
+                            node: kir::Node::ChooseSubjects {
+                                action: kir::SubjectChoiceAction::AttachSource,
+                                ..
+                            },
+                            ..
+                        }
+                    )
+                })
+            {
+                return cell("trigger", "attachment_choice_requires_equipment");
+            }
             program(p, Context::Triggered, Some(&a.condition), false)?;
         }
     }

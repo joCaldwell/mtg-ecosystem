@@ -18,6 +18,16 @@
 //!   library-bottom placement of every remaining card.
 //! - Rebound (702.88) needs a successful hand-cast departure replacement
 //!   linked to the exact card's one-use next-upkeep free-cast offer.
+//! - Suspend (702.62) needs a hand-to-exile special action, time-counter
+//!   upkeep triggers and a cast offer linked to removal of the last counter.
+//! - Miracle (702.94) needs a private first-draw reveal and its linked
+//!   triggered cast offer during resolution.
+//! - Storm (702.40) needs the count of earlier casts by all players and
+//!   retargetable spell copies of its exact spell.
+//! - Extort (702.101) needs an optional hybrid mana payment and life gain
+//!   linked to the total life actually lost by opponents.
+//! - Spectacle (702.137) needs turn life-loss history and a cost offer
+//!   bound to the eligible opponents at announcement.
 //! - Squad (702.157) and offspring (702.175) need a paid-cost entry
 //!   trigger that can copy the entrant's current or last known copiable
 //!   values, including the offspring power and toughness exception.
@@ -44,6 +54,11 @@ pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
         "foretell" => Some("keyword:foretell:private-exile-and-later-turn-cast"),
         "cascade" => Some("keyword:cascade:ordered-exile-and-resolving-free-cast"),
         "rebound" => Some("keyword:rebound:hand-cast-replacement-and-next-upkeep-cast"),
+        "suspend" => Some("keyword:suspend:exile-special-action-and-last-counter-cast"),
+        "miracle" => Some("keyword:miracle:first-draw-reveal-and-triggered-cast"),
+        "storm" => Some("keyword:storm:earlier-casts-and-retargetable-copies"),
+        "extort" => Some("keyword:extort:hybrid-payment-and-actual-opponent-life-loss"),
+        "spectacle" => Some("keyword:spectacle:turn-life-loss-and-cost-offer"),
         "squad" => Some("keyword:squad:entry-payment-count-and-permanent-copies"),
         "offspring" => Some("keyword:offspring:entry-payment-and-copiable-base-stats"),
         "replicate" => Some("keyword:replicate:cast-payment-count-and-retargetable-copies"),
@@ -343,6 +358,11 @@ const NAMED: &[&str] = &[
     "entwine",
     "escalate",
     "overload",
+    "split second",
+    "outlast",
+    "living weapon",
+    "for mirrodin!",
+    "job select",
     "kicker",
     "multikicker",
     "buyback",
@@ -460,7 +480,7 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
     let allowed: &[&str] = match name {
         "kicker" | "multikicker" | "buyback" | "evoke" | "echo" | "entwine" | "escalate"
         | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback"
-        | "morph" | "megamorph" => &["cost"],
+        | "morph" | "megamorph" | "outlast" => &["cost"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],
         "equip" | "typecycling" => &["cost", "filter"],
@@ -774,6 +794,122 @@ pub(super) fn equip(
         functioning_zone: FunctioningZone::Battlefield,
         restriction: None,
         cost,
+        program,
+    })
+}
+
+/// CR 702.107a: pay mana and tap this permanent to put a +1/+1
+/// counter on it. The activation has sorcery timing.
+pub(super) fn outlast(
+    card: &Card<'_>,
+    keyword: &ast::KeywordInstance,
+    block: u32,
+    text: &str,
+) -> Result<ActivatedAbility, Failure> {
+    if matches!(card.kind, CardKind::Instant | CardKind::Sorcery) {
+        return Err(unsupported("keyword", "keyword:outlast:source"));
+    }
+    let mana = keyword_mana(keyword, "Outlast", text)?;
+    let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
+    program.instructions.push(kernel(
+        kir::Node::Do(kir::Verb::PutCounters {
+            on: kir::SetExpr::One {
+                object: kir::Ref::Source,
+            },
+            counter: kir::CounterKind::PlusOnePlusOne,
+            amount: kir::Amount::fixed(1),
+        }),
+        block,
+    ));
+    Ok(ActivatedAbility {
+        x_mana_cost: false,
+        hybrid_mana: vec![],
+        modal: None,
+        cost_changes: vec![],
+        functioning_zone: FunctioningZone::Battlefield,
+        restriction: None,
+        cost: ActivationCost::Composite {
+            costs: mtg_contracts::PermanentActivationCosts {
+                tap: true,
+                mana: Some(mana),
+                ..Default::default()
+            },
+        },
+        program,
+    })
+}
+
+/// CR 702.92a, 702.163a, 702.182a: each creates its own token and then
+/// attaches this Equipment to a creature from that creation.
+pub(super) fn token_equipment(
+    card: &Card<'_>,
+    keyword: &ast::KeywordInstance,
+    block: u32,
+    text: &str,
+    source: &crate::ingest::Source,
+) -> Result<TriggeredAbility, Failure> {
+    use kir::{ChoiceSubjects, Node, SubjectChoiceAction, Verb};
+
+    let (printed, colors, subtypes, size) = match keyword.keyword.as_str() {
+        "living weapon" => (
+            "Living weapon",
+            vec![Color::B],
+            vec!["Phyrexian", "Germ"],
+            0,
+        ),
+        "for mirrodin!" => ("For Mirrodin!", vec![Color::R], vec!["Rebel"], 2),
+        "job select" => ("Job select", vec![], vec!["Hero"], 1),
+        _ => unreachable!("only reviewed Equipment token keywords reach this lowerer"),
+    };
+    if !card.has_type(CardKind::Artifact) || card.subtypes != ["Equipment"] {
+        return Err(unsupported(
+            "keyword",
+            format!("keyword:{}:source", keyword.keyword),
+        ));
+    }
+    if text != printed
+        || !source
+            .keywords()
+            .is_some_and(|names| names.iter().any(|name| name.eq_ignore_ascii_case(printed)))
+    {
+        return Err(unsupported(
+            "keyword",
+            format!("keyword:{}:printed", keyword.keyword),
+        ));
+    }
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program.instructions = vec![
+        kernel(
+            Node::Do(Verb::CreateTokens {
+                controller: PlayerExpr::you(Context::Triggered),
+                count: kir::Amount::fixed(1),
+                token: kir::TokenSpec::Creature {
+                    spec: CreatureToken {
+                        additional_types: vec![],
+                        colors,
+                        subtypes: subtypes.into_iter().map(str::to_owned).collect(),
+                        all_creature_types: false,
+                        power: Quantity::from(size),
+                        toughness: Quantity::from(size),
+                        keywords: vec![],
+                    },
+                },
+                tapped: false,
+            }),
+            block,
+        ),
+        kernel(
+            Node::ChooseSubjects {
+                from: ChoiceSubjects::PreviousTokenCreation,
+                action: SubjectChoiceAction::AttachSource,
+            },
+            block,
+        ),
+    ];
+    Ok(TriggeredAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        condition: TriggerCondition::on(EventPattern::self_enters()),
+        modal: None,
         program,
     })
 }

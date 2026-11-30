@@ -2120,6 +2120,9 @@ export type SubjectChoiceAction =
   | {
       action: "add_existing_counters";
       amount: number;
+    }
+  | {
+      action: "attach_source";
     };
 /**
  * A public domain for a resolution choice.
@@ -2134,6 +2137,9 @@ export type ChoiceSubjects =
     }
   | {
       domain: "counter_holders";
+    }
+  | {
+      domain: "previous_token_creation";
     };
 /**
  * CR 118: what a player may pay during resolution.

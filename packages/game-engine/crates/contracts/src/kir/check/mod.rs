@@ -1456,6 +1456,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                         ChoiceSubjects::CounterHolders,
                         SubjectChoiceAction::AddExistingCounters { amount: 1 },
                     ) => {}
+                    (ChoiceSubjects::PreviousTokenCreation, SubjectChoiceAction::AttachSource)
+                        if self.env.context == Context::Triggered => {}
                     _ => return unaudited("resolution subject choice"),
                 };
                 self.out.tiers = Tiers::EXECUTES;
@@ -2175,6 +2177,7 @@ fn subject_choice_capability(action: SubjectChoiceAction) -> Capability {
         SubjectChoiceAction::ReturnToOwnerHand => Capability::ResolutionObjectChoiceV1,
         SubjectChoiceAction::CopyToken => Capability::PopulateV1,
         SubjectChoiceAction::AddExistingCounters { .. } => Capability::ProliferateV1,
+        SubjectChoiceAction::AttachSource => Capability::AttachmentsV1,
     }
 }
 

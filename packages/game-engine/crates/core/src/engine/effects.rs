@@ -371,6 +371,11 @@ impl RulesTxn {
             Atom::ManaValue { cmp, value } => value.as_fixed().is_some_and(|bound| {
                 static_compare(&characteristics.printed_mana_value(), *cmp, bound)
             }),
+            Atom::Counters {
+                counter: Some(kind),
+                cmp,
+                value,
+            } => static_compare(&target.counter_count(kind), *cmp, value),
             Atom::IsNot { object } => *object == Ref::Source && source.id != target.id,
             Atom::AnyOf { alternatives } => alternatives
                 .iter()
@@ -382,7 +387,7 @@ impl RulesTxn {
             | Atom::Is { .. }
             | Atom::ControllerTookSourceCombatDamage {}
             | Atom::CommanderOf { .. }
-            | Atom::Counters { .. } => false,
+            | Atom::Counters { counter: None, .. } => false,
         }
     }
 
@@ -989,6 +994,27 @@ impl RulesTxn {
                 ),
             )?
             .into_iter())
+    }
+
+    /// CR 702.61a–c: a completed spell restricts actions anywhere on the
+    /// stack, even when a triggered ability is above it.
+    pub(super) fn stack_restricts_actions(&self) -> bool {
+        self.state.rules.stack.iter().any(|entry| {
+            entry.kind.is_spell()
+                && self.stack_entry_complete(entry)
+                && self.current(entry.source).is_ok_and(|source| {
+                    self.static_abilities_in(source, FunctioningZone::Stack)
+                        .any(|effect| {
+                            matches!(
+                                effect,
+                                StaticEffect::Rule {
+                                    rule: StaticRule::RestrictStackActions,
+                                    condition: None,
+                                }
+                            )
+                        })
+                })
+        })
     }
 
     pub(super) fn has_uncounterable_static(

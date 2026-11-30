@@ -119,6 +119,7 @@ pub enum StaticRule {
     CantBeCountered {
         affects: Scope,
     },
+    RestrictStackActions,
     SpellCost {
         affects: Scope,
         caster: PlayerExpr,
@@ -469,6 +470,10 @@ impl StaticEffect {
                 condition: None,
             } => Capability::SelfSpellProtectionV1,
             Self::Rule {
+                rule: StaticRule::RestrictStackActions,
+                condition: None,
+            } => Capability::StackActionRestrictionV1,
+            Self::Rule {
                 rule:
                     StaticRule::Combat {
                         affects: Scope::Source,
@@ -569,6 +574,13 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => layer > Layer::Ability,
         Atom::ControlledBy { player } | Atom::OwnedBy { player } => player_is_bound(player),
         Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
+        // CR 122.1, 613.1f: a keyword grant can read the count of a
+        // named counter without inspecting the recipient's abilities.
+        Atom::Counters { counter, value, .. } => {
+            layer >= Layer::Ability
+                && counter.as_ref().is_some_and(CounterKind::admitted)
+                && !value.is_negative()
+        }
         Atom::IsNot { object } => *object == Ref::Source,
         Atom::AnyOf { alternatives } => {
             !alternatives.is_empty() && alternatives.iter().all(|p| predicate_in_layer(p, layer))
@@ -578,7 +590,6 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
-        | Atom::Counters { .. }
         | Atom::CommanderOf { .. }
         | Atom::ControllerTookSourceCombatDamage {} => false,
     })
@@ -1445,6 +1456,7 @@ impl crate::StaticAbility {
                                 _ => on_battlefield,
                             }
                     }
+                    StaticRule::RestrictStackActions => on_stack && condition.is_none(),
                     StaticRule::SpellCost {
                         affects,
                         caster,

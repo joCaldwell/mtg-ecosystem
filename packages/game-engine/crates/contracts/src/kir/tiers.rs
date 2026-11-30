@@ -261,6 +261,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::FixedArtifactSacrificeCostV1
         | C::BoardWipesV1
         | C::SelfSpellProtectionV1
+        | C::StackActionRestrictionV1
         | C::AnnouncedXDrawV1
         | C::EachPlayerDrawV1
         | C::AnnouncedXEffectsV1

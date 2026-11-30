@@ -223,6 +223,9 @@ impl RulesTxn {
         object: ObjectId,
         ability: u32,
     ) -> Result<(), String> {
+        if self.stack_restricts_actions() {
+            return Err("a spell on the stack prohibits nonmana activation".into());
+        }
         let source = self.current(object)?;
         let definition = self.copiable_definition(object)?;
         let index = ability;

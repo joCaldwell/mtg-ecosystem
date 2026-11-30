@@ -1534,6 +1534,9 @@ export type SubjectChoiceAction =
   | {
       action: "add_existing_counters";
       amount: number;
+    }
+  | {
+      action: "attach_source";
     };
 /**
  * A public domain for a resolution choice.
@@ -1548,6 +1551,9 @@ export type ChoiceSubjects =
     }
   | {
       domain: "counter_holders";
+    }
+  | {
+      domain: "previous_token_creation";
     };
 /**
  * CR 118: what a player may pay during resolution.
@@ -2027,6 +2033,7 @@ export type Capability =
       | "fixed_artifact_sacrifice_cost_v1"
       | "board_wipes_v1"
       | "self_spell_protection_v1"
+      | "stack_action_restriction_v1"
       | "announced_x_draw_v1"
       | "each_player_draw_v1"
       | "announced_x_effects_v1"
@@ -2230,6 +2237,9 @@ export type StaticRule =
   | {
       affects: Scope;
       rule: "cant_be_countered";
+    }
+  | {
+      rule: "restrict_stack_actions";
     }
   | {
       affects: Scope;
