@@ -403,6 +403,7 @@ def compare(baseline, candidate):
     guardrail_deltas = {}
     for key in ('kernel_cells', 'undeclared_or_decomposable_builtins', 'mirrored_shape_guards', 'routing_ladder_pairs',
                 'runtime_private_library_continuation_sites',
+                'runtime_specialist_replacement_sites',
                 'runtime_bridge_references', 'library_continuation_block_copies', 'closed_group_node_references',
                 'dead_instruction_contracts', 'dead_effect_carriers', 'redundant_loss_trace_records', 'compiler_wording_duplication',
                 'compiler_step_table_sites', 'compiler_trigger_dispatch_sites',
@@ -545,6 +546,7 @@ def markdown(report):
                               ('Sampled-world reconstruction shortcuts', metrics['sampled_world_shortcuts']['count']),
                               ('Library continuation source-block copies', metrics['library_continuation_block_copies']['count']),
                               ('Private library continuation sites', metrics['runtime_private_library_continuation_sites']['count']),
+                              ('Specialist replacement settlement sites', metrics['runtime_specialist_replacement_sites']['count']),
                               ('Dead instruction contracts', metrics['dead_instruction_contracts']['count']),
                               ('Dead effect carrier declarations', metrics['dead_effect_carriers']['count']),
                               ('Redundant loss trace records', metrics['redundant_loss_trace_records']['count']),

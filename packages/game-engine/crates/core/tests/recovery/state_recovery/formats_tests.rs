@@ -33,7 +33,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "c41677fb39c0219850db70d0eeb525fd1acb1b2c75726f7260df9df203591cf9",
+    "ea1ce7ce6439595d2cc5afd1ee3dd4a27b543f21c54c904fd96b30723fb60068",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1902,7 +1902,7 @@ fn suspended_evaluated_procedure_shape() -> String {
     serde_json::to_string(&sample).unwrap()
 }
 
-/// Fingerprint the retained proposal and its destruction shield.
+/// Fingerprint the retained proposal before selecting the live shield.
 fn zone_change_group_shape() -> String {
     let game = mid_resolution();
     let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
@@ -1916,12 +1916,6 @@ fn zone_change_group_shape() -> String {
                 "group": "simultaneous",
                 "occurrences": [ProposedEvent::DestroyPermanent { object }],
             },
-            "shields": [{
-                "object": object,
-                "affected": PlayerId(0),
-                "shield": EffectId(1),
-                "regenerate": true,
-            }],
         },
     });
     let decoded: Frame = serde_json::from_value(frame.clone()).unwrap();

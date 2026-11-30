@@ -97,7 +97,10 @@ The zone-change boundary evaluates destination replacements against the
 departing incarnation. Unearth and damage-marked exile redirects publish the
 proposed and settled destinations on the same movement. A competing
 regeneration shield replaces destruction before a replacement of the contained
-movement can apply (CR 614.1a, 616.1g, 701.19, 702.84a).
+movement can apply (CR 614.1a, 616.1g, 701.19, 702.84a). The retained
+destruction wave keeps its proposals and producer. Settlement selects the
+oldest equivalent shield on that incarnation from the common prior, so a
+departure that changes the wave also changes the available shields.
 
 **Returns.** Entry returns target at trigger placement; no legal target
 removes the trigger. One announced card from the controller's graveyard,

@@ -92,8 +92,10 @@ accepted-input replay with exact identity.
     `assert_recoverable`.
 - **Replacement before commit (E2 contract).** A replacement is proposed,
   matched, ordered, transformed and recomputed before one atomic commit; nothing
-  is repaired after commit. `engine/replacement.rs` covers static token-creation
-  and counter-placement quantity replacements:
+  is repaired after commit. `engine/replacement.rs` chooses an eligible effect
+  for each member. Destruction shields and destination redirects use this
+  choice against the common prior, as do token-creation and counter-placement
+  quantity replacements:
   resolving placements and proliferate, entry counters, megamorph, loyalty
   costs and every token creation. The same quantity fold settles draw counts
   and positive life gains. The proposed event stays the original fact,

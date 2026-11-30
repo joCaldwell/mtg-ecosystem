@@ -2,11 +2,12 @@
 //! the prior incarnation. Regeneration replaces destruction before any
 //! replacement of the contained move. One group settles destruction of an
 //! announced target, announced targets or a predicate-selected set. It
-//! authenticates shields against its common prior and commits once (CR 614.1a, 614.5,
+//! authenticates the destruction producer and commits once (CR 614.1a, 614.5,
 //! 616.1g, 701.8, 701.19, 702.84a). The move records its original destination.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{Node, Ref, SetExpr, Verb};
+use replacement::RegenerationPermission;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "completion", rename_all = "snake_case", deny_unknown_fields)]
@@ -34,7 +35,6 @@ pub struct ZoneChangeGroup {
     pub(super) finish: GroupFinish,
     cause: BatchCause,
     group: EventGroup,
-    pub(super) shields: Vec<regeneration::ShieldMember>,
 }
 
 impl GroupFinish {
@@ -44,6 +44,32 @@ impl GroupFinish {
             _ => None,
         }
     }
+
+    fn regeneration_permission(
+        &self,
+        game: &RulesTxn,
+    ) -> Result<Option<RegenerationPermission>, String> {
+        Ok(match self {
+            Self::Instruction { frame } => {
+                let (node, _) = game.resolving_node(frame)?;
+                let Node::Do(Verb::Destroy {
+                    regeneration_forbidden,
+                    ..
+                }) = node
+                else {
+                    return Err("regeneration requires a destruction producer".into());
+                };
+                Some(if *regeneration_forbidden {
+                    RegenerationPermission::Forbidden
+                } else {
+                    RegenerationPermission::Allowed
+                })
+            }
+            Self::StateBased { .. } => Some(RegenerationPermission::Allowed),
+            Self::Cleanup | Self::Kernel { .. } => None,
+        })
+    }
+
     fn complete(self, game: &mut RulesTxn, batch: Option<&CommittedBatch>) -> Result<(), String> {
         let occurrences = batch.map_or(&[][..], |b| b.occurrences.as_slice());
         match self {
@@ -116,7 +142,7 @@ impl ZoneChangeGroup {
     pub(super) fn validate(&self, game: &RulesTxn) -> Result<(), String> {
         let leaves = Self::leaves(&self.group)?;
         let limit = game.event_group_limit();
-        if leaves.len() > limit || self.shields.len() > limit {
+        if leaves.len() > limit {
             return Err("zone change group retention bounds".into());
         }
         let mut seen = BTreeSet::new();
@@ -132,10 +158,6 @@ impl ZoneChangeGroup {
             {
                 return Err("duplicate object in retained wave".into());
             }
-        }
-        let expected_shields = game.regeneration_members(&self.group, &self.finish)?;
-        if self.shields != expected_shields {
-            return Err("regeneration wave member invariant".into());
         }
         let producing = match &self.finish {
             GroupFinish::Kernel { resume } => game.validate_kernel_moves(&self.cause, leaves, *resume)?,
@@ -185,30 +207,6 @@ impl ZoneChangeGroup {
 }
 
 impl RulesTxn {
-    /// CR 614.1a, 614.6, 702.84a: settle the destination on the proposed
-    /// member's prior incarnation. Command-zone replacement may already
-    /// have been chosen by the commander owner (CR 903.9b, 616.1).
-    pub(super) fn zone_redirect(
-        &self,
-        object: ObjectId,
-        destination: Zone,
-    ) -> Result<Option<ZoneRedirect>, String> {
-        let prior = self.current(object)?;
-        if prior.zone != Zone::Battlefield {
-            return Ok(None);
-        }
-        let exile_on_leave = prior.exile_on_leave
-            && !matches!(
-                destination,
-                Zone::Battlefield | Zone::Exile | Zone::Command { .. }
-            );
-        Ok(exile_on_leave.then_some(ZoneRedirect {
-            proposed_destination: destination,
-            destination: Zone::Exile,
-            effect: None,
-        }))
-    }
-
     pub(super) fn complete_zone_change_group(
         &mut self,
         cause: BatchCause,
@@ -222,8 +220,7 @@ impl RulesTxn {
                 capacity: self.event_group_limit(),
             }));
         }
-        let shields = self.regeneration_members(&group, &finish)?;
-        if shields.is_empty() {
+        if !self.destruction_wave_has_shield(leaves)? {
             let batch = self.commit_batch(cause, group)?;
             return finish.complete(self, Some(&batch));
         }
@@ -232,14 +229,14 @@ impl RulesTxn {
                 finish,
                 cause,
                 group,
-                shields,
             }),
         };
         Ok(())
     }
 
     // A concession can interleave before the group commits (CR 104.3a,
-    // 800.4a). Recheck the proposed members and their shields.
+    // 800.4a). Recheck the proposed members. The eventual batch will use the
+    // effects that still apply on its revalidated prior.
     pub(super) fn revalidate_zone_change_departure(&mut self) -> Result<(), String> {
         let Frame::ZoneChangeGroup { tx } = &self.state.rules.frame else {
             return Ok(());
@@ -312,12 +309,10 @@ impl RulesTxn {
                 occurrences: leaves,
             }
         };
-        let shields = self.regeneration_members(&next_group, &tx.finish)?;
-        if tx.group != next_group || tx.shields != shields {
+        if tx.group != next_group {
             self.rules_mut().pending = None;
         }
         tx.group = next_group;
-        tx.shields = shields;
         self.rules_mut().frame = Frame::ZoneChangeGroup { tx };
         Ok(())
     }
@@ -327,7 +322,7 @@ impl RulesTxn {
         &self,
         cause: &BatchCause,
         group: &EventGroup,
-    ) -> Result<Option<&[regeneration::ShieldMember]>, String> {
+    ) -> Result<Option<RegenerationPermission>, String> {
         let Frame::ZoneChangeGroup { tx } = &self.state.rules.frame else {
             return Ok(None);
         };
@@ -335,7 +330,7 @@ impl RulesTxn {
             return Ok(None);
         }
         tx.authorize(self, group)?;
-        Ok(Some(&tx.shields))
+        tx.finish.regeneration_permission(self)
     }
 
     pub(super) fn zone_change_charge(&self) -> usize {

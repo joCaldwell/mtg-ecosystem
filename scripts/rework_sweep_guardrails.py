@@ -302,6 +302,35 @@ def runtime_private_library_continuation_sites(sources):
     return {'count': len(sites), 'sites': sorted(sites)}
 
 
+def runtime_specialist_replacement_sites(sources):
+    """Count specialist continuations, settlement calls and event routes."""
+    routes = (
+        r'\b(?:begin_damage|damage_effect_group|damage_effect_request|damage_effect_step|'
+        r'commit_actual_damage|validate_damage_transaction|begin_kernel_damage|'
+        r'finish_kernel_damage|validate_kernel_damage|complete_zone_change_group|'
+        r'prepare_zone_change_batch|zone_change_group_step|validate_zone_change_group|'
+        r'revalidate_zone_change_departure|zone_redirect|regeneration_members|'
+        r'replace_destruction)\s*\('
+        r'|\b(?:Frame|Self)::(?:DamageEffects|ZoneChangeGroup)\b'
+        r'|\b(?:ProposedEvent|Self)::(?:ApplyDamageEffect|CommitDamage)\b'
+        r'|\bstruct\s+DamageTransaction\b'
+    )
+    sites = set()
+    for name, code in sources.items():
+        if not name.startswith('core/src/engine/'):
+            continue
+        pattern = routes
+        if name.endswith('/frame/model.rs'):
+            pattern += r'|(?m:^[ \t]*(?:DamageEffects|ZoneChangeGroup)\s*\{)'
+        if name.endswith('/api/event_vocabulary.rs'):
+            pattern += r'|(?m:^[ \t]*(?:ApplyDamageEffect|CommitDamage)\s*\{)'
+        if test_module := re.search(r'#\[cfg\(test\)\]\s*mod\s+\w+\s*\{', code):
+            code = code[:test_module.start()]
+        sites.update(f'{name}:{code.count(chr(10), 0, match.start()) + 1}'
+                     for match in re.finditer(pattern, code))
+    return {'count': len(sites), 'sites': sorted(sites)}
+
+
 def compiler_wording_duplication(sources):
     root = 'compiler/src/compose/'
     patterns = {
@@ -1274,6 +1303,7 @@ def guardrails(crates):
         'runtime_bridge_references': runtime_bridge_sites(crates, sources, literals),
         'library_continuation_block_copies': library_continuation_block_copies(sources),
         'runtime_private_library_continuation_sites': runtime_private_library_continuation_sites(sources),
+        'runtime_specialist_replacement_sites': runtime_specialist_replacement_sites(sources),
         'compiler_wording_duplication': compiler_wording_duplication(sources),
         'compiler_step_table_sites': compiler_step_table_sites(sources),
         'compiler_trigger_dispatch_sites': compiler_trigger_dispatch_sites(sources, literals),

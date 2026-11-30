@@ -1,19 +1,8 @@
-//! CR 701.8, 701.19, 616.1, 704.3/5f-h, 506.4. Only destruction is
-//! replaceable. Determine applicability against the common prior, before
-//! revealing a shuffle or applying any member of the wave.
+//! Create and perform regeneration shields (CR 701.19, 506.4, 704.5h).
+//! Replacement selection belongs to the common replacement settlement.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Node, Verb};
 use mtg_contracts::kir::{Ref, SetExpr};
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ShieldMember {
-    pub(super) object: ObjectId,
-    pub(super) affected: PlayerId,
-    pub(super) shield: EffectId,
-    pub(super) regenerate: bool,
-}
 
 pub(super) fn creates_shield(event: &ProposedEvent) -> bool {
     matches!(event, ProposedEvent::CreateEffect { effect } if matches!(effect.kind, ResolvedEffectKind::RegenerationShield { .. }))
@@ -65,96 +54,11 @@ impl RulesTxn {
         });
     }
 
-    pub(super) fn regeneration_members(
-        &self,
-        group: &EventGroup,
-        finish: &GroupFinish,
-    ) -> Result<Vec<ShieldMember>, String> {
-        // Each admitted shield on an incarnation performs exactly the same
-        // replacement and expires in the same cleanup. Use the oldest such
-        // equivalent shield; other shields remain available.
-        let mut shields = BTreeMap::new();
-        for e in &self.state.rules.effects {
-            if let ResolvedEffectKind::RegenerationShield { target } = e.kind {
-                shields.entry(target).or_insert(e.id);
-            }
-        }
-        if shields.is_empty() {
-            return Ok(vec![]);
-        }
-        let mut members = vec![];
-        for event in zone_change::ZoneChangeGroup::leaves(group)? {
-            let Some(object) = destruction_object(event) else {
-                continue;
-            };
-            let Some(shield) = shields.get(&object) else {
-                continue;
-            };
-            let current = self.current(object)?;
-            if !current.present_on_battlefield()
-                || self.has_keyword(object, KeywordAbility::Indestructible)?
-            {
-                continue;
-            }
-            let forbidden = match finish {
-                GroupFinish::Instruction { frame } => {
-                    let (node, _) = self.resolving_node(frame)?;
-                    match node {
-                        Node::Do(Verb::Destroy {
-                            regeneration_forbidden,
-                            ..
-                        }) => *regeneration_forbidden,
-                        _ => return Err("regeneration requires a destruction producer".into()),
-                    }
-                }
-                GroupFinish::StateBased { .. } => false,
-                _ => return Err("unsupported regeneration producer".into()),
-            };
-            // CR 616.1g: regeneration replaces destruction before any
-            // replacement of the contained zone change can apply.
-            members.push(ShieldMember {
-                object,
-                shield: *shield,
-                affected: current.controller,
-                regenerate: !forbidden,
-            });
-        }
-        Ok(members)
-    }
-
-    pub(super) fn replace_destruction(
+    pub(super) fn apply_regeneration(
         &mut self,
         object: ObjectId,
-        proof: &[ShieldMember],
-        prior: Option<&PreEventFacts>,
-    ) -> Result<Option<EventFacts>, String> {
-        let Some(shield) = self
-            .state
-            .rules
-            .effects
-            .iter()
-            .find(|e| {
-                matches!(e.kind, ResolvedEffectKind::RegenerationShield { target } if target == object)
-            })
-            .map(|e| e.id)
-        else {
-            return Ok(None);
-        };
-        let member = proof
-            .iter()
-            .find(|m| m.object == object && m.shield == shield)
-            .ok_or("regeneration requires its prepared destruction wave")?;
-        if !member.regenerate {
-            return Ok(None);
-        }
-        if !prior.is_some_and(|facts| {
-            facts.effects.iter().any(|e| {
-                e.id == shield
-                    && matches!(e.kind, ResolvedEffectKind::RegenerationShield { target } if target == object)
-            })
-        }) {
-            return Err("missing common-prior regeneration shield".into());
-        }
+        shield: EffectId,
+    ) -> Result<EventFacts, String> {
         let o = self
             .rules_mut()
             .objects
@@ -166,11 +70,11 @@ impl RulesTxn {
         // The SBA wave separately consumes its checked deathtouch windows.
         self.remove_from_combat(object);
         self.rules_mut().effects.retain(|e| e.id != shield);
-        Ok(Some(EventFacts {
+        Ok(EventFacts {
             object: Some(object),
             replacement: Some(shield),
             prevented: true,
             ..Default::default()
-        }))
+        })
     }
 }
