@@ -939,6 +939,8 @@ pub const EVOKE_COST: &str = "evoke";
 /// CR 702.109a: the alternative cost whose payment gives the permanent
 /// haste and returns it to its owner's hand at the next end step.
 pub const DASH_COST: &str = "dash";
+/// CR 702.96a: the alternative cost that changes "target" to "each".
+pub const OVERLOAD_COST: &str = "overload";
 
 /// CR 702.138a: "Escape—[mana], Exile [N] other cards from your graveyard":
 /// an alternative cost of a cast from its owner's graveyard.
@@ -948,6 +950,22 @@ pub struct EscapeCost {
     pub mana: ManaCost,
     #[schemars(range(min = 1))]
     pub exile_other: u32,
+}
+/// CR 601.2h, 702.34a, 702.133a: a graveyard cast can owe a nonmana
+/// payment in addition to its mana, while the same card in hand does not.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GraveyardPayment {
+    Life {
+        amount: Quantity,
+    },
+    Sacrifice {
+        filter: SacrificeFilter,
+        #[schemars(range(min = 1))]
+        count: u32,
+    },
+    /// Use the printed mana cost and exile the card on stack departure.
+    DiscardCard,
 }
 /// CR 702.33a/e: one source-bound optional fixed mana declaration. The
 /// identity names the exact archived keyword; conditions cannot link by position.
@@ -1009,8 +1027,20 @@ pub struct ModalSpell {
     pub labels: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repeat: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_cost: Option<ModeCost>,
     pub selections: BTreeMap<u8, SpellProgram>,
 }
+
+/// Mana added to the spell's total for its mode announcement (CR 601.2b,
+/// 601.2f, 702.42, 702.120).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "for", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ModeCost {
+    All { mana: ManaCost },
+    EachBeyondFirst { mana: ManaCost },
+}
+
 impl ModalSpell {
     pub const MAX_MODES: usize = 5;
 
@@ -1048,6 +1078,27 @@ impl ModalSpell {
             }
         }
         choices
+    }
+
+    pub fn announced_choices(&self) -> BTreeMap<u8, Vec<usize>> {
+        let count = self.labels.len();
+        let mut choices = Self::choices(count, self.min, self.max, self.repeat);
+        if matches!(self.mode_cost, Some(ModeCost::All { .. })) && count <= Self::MAX_MODES {
+            choices.insert((1 << count) - 1, (0..count).collect());
+        }
+        choices
+    }
+
+    pub fn selected_cost(&self, mask: u8) -> Option<(&ManaCost, u32)> {
+        match self.mode_cost.as_ref()? {
+            ModeCost::All { mana } if mask.count_ones() as usize == self.labels.len() => {
+                Some((mana, 1))
+            }
+            ModeCost::EachBeyondFirst { mana } if mask.count_ones() > 1 => {
+                Some((mana, mask.count_ones() - 1))
+            }
+            _ => None,
+        }
     }
 }
 fn single_sacrifice() -> u32 {
@@ -1795,6 +1846,8 @@ pub struct Definition {
     /// and is exiled whenever it would leave the stack.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flashback: Option<ManaCost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graveyard_payment: Option<GraveyardPayment>,
     /// CR 702.37a-b: the morph or megamorph ability of this card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face_down: Option<FaceDownCast>,
@@ -1813,9 +1866,14 @@ pub struct Definition {
     pub improvise: bool,
     /// CR 118.9, 601.2b: a printed alternative cost (evoke, CR 702.74a) the
     /// caster may announce instead of the mana cost when casting from hand
-    /// or the command zone. Its identity names the keyword.
+    /// or the command zone, or under a normal exile-cast permission when the
+    /// alternative changes the program. Its identity names the keyword.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alternative_cost: Option<OptionalAdditionalManaCost>,
+    /// Instructions and targets for the same spell when its alternative
+    /// casting cost changes the rules text (CR 612, 702.96a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alternative_spell: Option<SpellProgram>,
     pub oracle_id: String,
     pub name: String,
     pub characteristics: Characteristics,
@@ -1837,6 +1895,13 @@ pub struct Definition {
     pub provenance: SourceProvenance,
 }
 impl Definition {
+    pub fn can_cast_from_graveyard(&self) -> bool {
+        self.flashback.is_some()
+            || self.retrace
+            || self.escape.is_some()
+            || self.graveyard_payment == Some(GraveyardPayment::DiscardCard)
+    }
+
     pub fn face(&self, face: CardFace) -> Option<&Self> {
         match face {
             CardFace::Front => Some(self),
@@ -1904,6 +1969,7 @@ impl Definition {
                     .iter()
                     .flat_map(|modal| modal.selections.values()),
             )
+            .chain(&self.alternative_spell)
     }
 
     pub fn requirements(&self) -> BTreeSet<Capability> {

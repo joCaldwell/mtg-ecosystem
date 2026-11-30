@@ -4,6 +4,7 @@
 //! declaration; each mode lowers through its block's ordinary lowerer.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_contracts::ModeCost;
 
 fn unsupported_modal(detail: &str) -> Failure {
     unsupported("effects.steps", format!("verb:modal:{detail}"))
@@ -210,6 +211,7 @@ fn declaration(
     declared: Printed<'_>,
     timing: SpellTiming,
     site: &control::Site<'_>,
+    mode_cost: Option<ModeCost>,
     combine: impl Fn(&[usize], &Printed<'_>) -> Result<SpellProgram, Failure>,
 ) -> Result<ModalSpell, Failure> {
     let mut archive_targets = Vec::new();
@@ -232,10 +234,16 @@ fn declaration(
     }
     site.resolution
         .target_slots(site.index, site.typed, &archive_targets)?;
-    let mut selections = BTreeMap::new();
-    for (mask, indexes) in
-        ModalSpell::choices(modes.len(), declared.min, declared.max, declared.repeat)
-    {
+    let mut modal = ModalSpell {
+        source_block: source_block(site.index)?,
+        min: declared.min,
+        max: declared.max,
+        labels: declared.labels.clone(),
+        repeat: declared.repeat,
+        mode_cost,
+        selections: BTreeMap::new(),
+    };
+    for (mask, indexes) in modal.announced_choices() {
         let chosen = || indexes.iter().map(|&index| &modes[index]);
         let selection =
             if declared.repeat || chosen().filter(|mode| !mode.targets.is_empty()).count() > 1 {
@@ -259,16 +267,9 @@ fn declaration(
                 }
                 selection
             };
-        selections.insert(mask, selection);
+        modal.selections.insert(mask, selection);
     }
-    Ok(ModalSpell {
-        source_block: source_block(site.index)?,
-        min: declared.min,
-        max: declared.max,
-        labels: declared.labels,
-        repeat: declared.repeat,
-        selections,
-    })
+    Ok(modal)
 }
 
 /// CR 700.2, 700.2c: one chosen mode of a spell lowers against its own
@@ -303,8 +304,23 @@ pub(super) fn lower(
     timing: SpellTiming,
     text: &str,
     site: &control::Site<'_>,
+    mode_cost: Option<ModeCost>,
 ) -> Result<ModalSpell, Failure> {
     let declared = printed(effects, text, Header::Spell, site)?;
+    let all = declared.options.len() as u32;
+    match &mode_cost {
+        Some(ModeCost::All { .. })
+            if declared.repeat || declared.min != 1 || declared.max >= all =>
+        {
+            return Err(unsupported_modal("all_modes_cost_shape"));
+        }
+        Some(ModeCost::EachBeyondFirst { .. })
+            if declared.repeat || declared.min != 1 || declared.max != all =>
+        {
+            return Err(unsupported_modal("extra_modes_cost_shape"));
+        }
+        _ => {}
+    }
     let append =
         |mode: &mut SpellProgram, option: &[ast::Sentence]| append_mode(mode, option, site.index);
     let mut modes = Vec::with_capacity(declared.options.len());
@@ -313,19 +329,26 @@ pub(super) fn lower(
         append(&mut mode, &option.effects)?;
         modes.push(mode);
     }
-    declaration(modes, declared, timing, site, |indexes, declared| {
-        let mut selection = SpellProgram::instructions(timing);
-        for (ordinal, &index) in indexes.iter().enumerate() {
-            let before = selection.targets.len();
-            append(&mut selection, &declared.options[index].effects)?;
-            if ordinal != 0 && indexes[ordinal - 1] == index {
-                for target in &mut selection.targets[before..] {
-                    target.selection_id.push_str(&format!("#repeat-{ordinal}"));
+    declaration(
+        modes,
+        declared,
+        timing,
+        site,
+        mode_cost,
+        |indexes, declared| {
+            let mut selection = SpellProgram::instructions(timing);
+            for (ordinal, &index) in indexes.iter().enumerate() {
+                let before = selection.targets.len();
+                append(&mut selection, &declared.options[index].effects)?;
+                if ordinal != 0 && indexes[ordinal - 1] == index {
+                    for target in &mut selection.targets[before..] {
+                        target.selection_id.push_str(&format!("#repeat-{ordinal}"));
+                    }
                 }
             }
-        }
-        Ok(selection)
-    })
+            Ok(selection)
+        },
+    )
 }
 
 /// A modal activated or triggered ability. Every mode lowers as a complete
@@ -370,7 +393,7 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
     }) {
         return Err(unsupported_modal("mode_program_shape"));
     }
-    let modal = declaration(modes, declared, timing, site, |_, _| {
+    let modal = declaration(modes, declared, timing, site, None, |_, _| {
         Err(unsupported_modal("multiple_targets_in_ability_selection"))
     })?;
     Ok((base, modal))

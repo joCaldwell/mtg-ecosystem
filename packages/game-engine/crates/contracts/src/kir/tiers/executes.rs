@@ -329,7 +329,8 @@ fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
     match amount {
         Amount::Count { .. } | Amount::Greatest { .. } | Amount::Devotion { .. } => return false,
         // These amounts have no evaluator in a standalone group leaf.
-        Amount::CountChosenCreatureType { .. }
+        Amount::CountPlayers { .. }
+        | Amount::CountChosenCreatureType { .. }
         | Amount::Total { .. }
         | Amount::Distinct { .. }
         | Amount::UpkeepsInControl { .. } => return false,
@@ -708,6 +709,7 @@ fn validate_target_bindings(
                 t.domain,
                 TargetDomain::BattlefieldPermanent
                     | TargetDomain::ControlledBattlefieldPermanent
+                    | TargetDomain::ControlledBattlefieldCreature
                     | TargetDomain::StackSpell
                     | TargetDomain::GraveyardCard { .. }
                     | TargetDomain::OwnGraveyardCard
@@ -1115,7 +1117,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             && d.characteristics.subtypes == ["Equipment"]
             && matches!(a.cost, ActivationCost::Mana { .. })
             && a.program.timing == SpellTiming::MainPhase
-            && matches!(a.program.targets.as_slice(), [t] if t.filter.is_none())
+            && matches!(a.program.targets.as_slice(), [t] if equip_filter(t.filter.as_ref()))
             && matches!(
                 a.program.instructions.as_slice(),
                 [Instruction::Kernel {
@@ -1145,6 +1147,26 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     Ok(())
 }
 
+/// CR 702.6c: additional equip restrictions apply only while targeting.
+fn equip_filter(filter: Option<&PermanentFilter>) -> bool {
+    filter.is_none_or(|filter| {
+        filter.types.is_empty()
+            && filter.non_types.is_empty()
+            && filter.non_colors.is_empty()
+            && !filter.opponent
+            && !filter.tapped
+            && filter.power.is_none()
+            && filter
+                .predicate
+                .as_ref()
+                .is_some_and(|pred| match pred.0.as_slice() {
+                    [kir::Atom::Legendary] => true,
+                    [kir::Atom::Subtype { subtype }] => kir::is_creature_subtype(subtype),
+                    _ => false,
+                })
+    })
+}
+
 /// CR 303.4a: the Aura's one announced target encodes the enchant predicate.
 fn enchant_target(targets: &[TargetSpec]) -> bool {
     let [t] = targets else { return false };
@@ -1158,10 +1180,11 @@ fn enchant_target(targets: &[TargetSpec]) -> bool {
     match t.domain {
         TargetDomain::BattlefieldCreature => t.filter.is_none(),
         TargetDomain::BattlefieldPermanent => t.filter.as_ref().is_some_and(|f| {
-            matches!(
-                f.types.as_slice(),
-                [] | [CardKind::Artifact | CardKind::Land]
-            ) && f.non_types.is_empty()
+            f.types
+                .iter()
+                .all(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
+                && f.predicate.is_none()
+                && f.non_types.is_empty()
                 && f.non_colors.is_empty()
                 && !f.opponent
                 && !f.tapped
@@ -1459,6 +1482,7 @@ pub(crate) fn validate<T>(
             source["name"] != face.name
                 || face.source_labels.is_none()
                 || face.flashback.is_some()
+                || face.graveyard_payment.is_some()
                 || face.retrace
                 || face.escape.is_some()
         })
@@ -1840,6 +1864,31 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     {
         return cell("keyword", "flashback");
     }
+    if let Some(payment) = &d.graveyard_payment {
+        let valid = match payment {
+            GraveyardPayment::Life { amount } => {
+                d.flashback.is_some() && *amount > Quantity::zero()
+            }
+            GraveyardPayment::Sacrifice { filter, count } => {
+                d.flashback.is_some() && *count > 0 && sacrifice_filter(filter)
+            }
+            GraveyardPayment::DiscardCard => d.flashback.is_none(),
+        };
+        let competes_for_objects = !matches!(payment, GraveyardPayment::Life { .. })
+            && d.spell
+                .iter()
+                .chain(d.modal_spell.iter().flat_map(|p| p.selections.values()))
+                .any(|p| p.additional_sacrifice.is_some());
+        if !valid
+            || competes_for_objects
+            || !matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
+            || d.retrace
+            || d.escape.is_some()
+            || d.spell.is_none()
+        {
+            return cell("keyword", "graveyard-cast-payment");
+        }
+    }
     // CR 702.37a-b: a permanent card of one face with a fixed mana morph
     // cost. An instant or sorcery cast face down would be a creature spell
     // with no permanent to become afterwards.
@@ -1890,6 +1939,13 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             )
         })
         .collect::<Vec<_>>();
+    if d.alternative_spell.is_some()
+        && d.alternative_cost
+            .as_ref()
+            .is_none_or(|cost| cost.identity != crate::OVERLOAD_COST)
+    {
+        return cell("keyword", "alternative-program");
+    }
     match &d.alternative_cost {
         None if evoke_triggers.is_empty() => {}
         Some(cost)
@@ -1928,6 +1984,29 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                                     kir::DelayedEvent::NextEndStep,
                                     kir::CapturedPermanentDestination::OwnersHand,
                                 )
+                    }) => {}
+        Some(cost)
+            if cost.identity == crate::OVERLOAD_COST
+                && !cost.repeatable
+                && cost.permanent_completion.is_none()
+                && evoke_triggers.is_empty()
+                && matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
+                && !d.x_mana_cost
+                && c.hybrid_mana.is_empty()
+                && d.modal_spell.is_none()
+                && !cost.mana.generic.is_negative()
+                && d.spell
+                    .as_ref()
+                    .zip(d.alternative_spell.as_ref())
+                    .is_some_and(|(base, alternate)| {
+                        base.targets.len() == 1
+                            && alternate.targets.is_empty()
+                            && !alternate.optional_target
+                            && alternate.variable_target_count().is_none()
+                            && alternate.timing == base.timing
+                            && alternate.resolution == base.resolution
+                            && alternate.additional_sacrifice == base.additional_sacrifice
+                            && alternate.optional_additional_costs == base.optional_additional_costs
                     }) => {}
         _ => return cell("keyword", "alternative-cost"),
     }
@@ -2038,7 +2117,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
 /// Multiple spell targets share the object announcement route.
 fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result<(), String> {
     let count = modal.labels.len();
-    let choices = ModalSpell::choices(count, modal.min, modal.max, modal.repeat);
+    let choices = modal.announced_choices();
     if !(2..=ModalSpell::MAX_MODES).contains(&count)
         || modal.labels.iter().any(|label| label.trim().is_empty())
         || modal.max == 0
@@ -2056,6 +2135,16 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
         || !base.optional_additional_costs.is_empty()
     {
         return cell("modal", "announcement_shape");
+    }
+    if let Some(cost) = &modal.mode_cost {
+        let mana = match cost {
+            crate::ModeCost::All { mana } if (modal.max as usize) < count => mana,
+            crate::ModeCost::EachBeyondFirst { mana } if modal.max as usize == count => mana,
+            _ => return cell("modal", "mode_cost_shape"),
+        };
+        if ability || modal.repeat || modal.min != 1 || mana.generic.is_negative() {
+            return cell("modal", "mode_cost_shape");
+        }
     }
     for (&mask, variant) in &modal.selections {
         if mask == 0 {

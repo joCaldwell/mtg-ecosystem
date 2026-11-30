@@ -33,6 +33,7 @@ pub(super) fn definition(source: &Definition, id: CardId, kind: PredefinedToken)
     };
     d.intrinsic_zone = None;
     d.spell = None;
+    d.alternative_spell = None;
     d.modal_spell = None;
     d.activated.clear();
     d.mana_abilities.clear();
@@ -43,6 +44,7 @@ pub(super) fn definition(source: &Definition, id: CardId, kind: PredefinedToken)
     d.source_labels = None;
     d.x_mana_cost = false;
     d.flashback = None;
+    d.graveyard_payment = None;
     d.retrace = false;
     d.escape = None;
     let mana_token = matches!(kind, PredefinedToken::Treasure | PredefinedToken::Gold);

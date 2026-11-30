@@ -44,16 +44,15 @@ impl RulesTxn {
             return Err(RuleError::illegal("card cannot be cast as that face"));
         }
         let definition = root.face(face).ok_or("missing cast face")?;
-        // CR 702.34a: flashback permits casting from its owner's graveyard.
+        // CR 702.34a, 702.81a, 702.133a, 702.138a: a printed graveyard
+        // route permits the owner to cast the card from their graveyard.
         // CR 715.3d: an exiled Adventure's controller may cast its card, but
         // not as an Adventure.
         if !(object.zone == (Zone::Hand { owner: player })
             || (object.zone == (Zone::Command { owner: player })
                 && self.state.rules.commanders.history(card).is_some())
             || (object.zone == (Zone::Graveyard { owner: player })
-                && (definition.flashback.is_some()
-                    || definition.retrace
-                    || definition.escape.is_some()))
+                && definition.can_cast_from_graveyard())
             || (object.zone == Zone::Exile
                 && object.adventure_player == Some(player)
                 && face == CardFace::Front))
@@ -77,7 +76,19 @@ impl RulesTxn {
         if let Some(reason) =
             self.spell_proposal_obstacle(program, player, &definition.characteristics)?
         {
-            return Err(RuleError::illegal(reason));
+            match &definition.alternative_spell {
+                Some(alternate)
+                    if optional_costs::alternative_cost_in_zone(definition, object.zone)
+                        .is_some()
+                        && self
+                            .spell_proposal_obstacle(
+                                alternate,
+                                player,
+                                &definition.characteristics,
+                            )?
+                            .is_none() => {}
+                _ => return Err(RuleError::illegal(reason)),
+            }
         }
         // CR 702.81a, 601.2b: a retrace cast needs a land card to discard.
         if definition.retrace
@@ -93,6 +104,29 @@ impl RulesTxn {
             return Err(RuleError::illegal(
                 "retrace requires a land card to discard",
             ));
+        }
+        if object.zone == (Zone::Graveyard { owner: player }) {
+            use mtg_contracts::GraveyardPayment;
+            match &definition.graveyard_payment {
+                Some(GraveyardPayment::DiscardCard)
+                    if !self.state.rules.objects.values().any(|o| {
+                        o.zone == (Zone::Hand { owner: player })
+                            && !self.state.rules.tokens.contains_key(&o.id.card)
+                    }) =>
+                {
+                    return Err(RuleError::illegal(
+                        "graveyard cast requires a card to discard",
+                    ));
+                }
+                Some(GraveyardPayment::Sacrifice { filter, count })
+                    if self.sacrifice_candidates(player, filter).len() < *count as usize =>
+                {
+                    return Err(RuleError::illegal(
+                        "graveyard cast requires permanents to sacrifice",
+                    ));
+                }
+                _ => {}
+            }
         }
         // CR 702.138a, 601.2b: an escape cast needs enough other cards to exile.
         if let Some(escape) = &definition.escape
@@ -211,10 +245,10 @@ impl RulesTxn {
     }
 
     /// Quote an ordinary front-face cast for its priority holder using the
-    /// same cost construction that will lock at CR 601.2f, including a
-    /// graveyard cast's flashback or escape cost or retrace's mana cost (CR
-    /// 702.34a, 702.81a, 702.138a). Optional and hybrid costs are left to
-    /// their respective announcement choices.
+    /// same cost construction that will lock at CR 601.2f, including the
+    /// mana cost on the announced graveyard route (CR 702.34a, 702.81a,
+    /// 702.133a, 702.138a). Optional and hybrid costs are left to their
+    /// respective announcement choices.
     pub fn quote_cast_cost(
         &self,
         viewer: PlayerId,
@@ -238,7 +272,31 @@ impl RulesTxn {
             face: proposal.face,
             ..proposal.original_object
         };
+        let definition = self.copiable_definition(source)?;
+        self.validate_ordinary_cast_quote(definition, viewer)?;
+        if matches!(proposal.cast_from, Zone::Graveyard { .. })
+            && let Some(mtg_contracts::GraveyardPayment::Life { amount }) =
+                &definition.graveyard_payment
+            && !self.state.rules.players[viewer.0 as usize].can_pay_life(amount)
+        {
+            return Err("insufficient life for graveyard cast".into());
+        }
         self.casting_cost(source, viewer, proposal.cast_from, x)
+    }
+
+    fn validate_ordinary_cast_quote(
+        &self,
+        definition: &Definition,
+        viewer: PlayerId,
+    ) -> Result<(), String> {
+        if definition.alternative_spell.is_some()
+            && let Some(base) = &definition.spell
+            && let Some(reason) =
+                self.spell_proposal_obstacle(base, viewer, &definition.characteristics)?
+        {
+            return Err(reason.into());
+        }
+        Ok(())
     }
 
     /// CR 601.2b/f, 702.33c: quote a cast with its declared optional
@@ -259,6 +317,7 @@ impl RulesTxn {
             ..proposal.original_object
         };
         let definition = self.copiable_definition(source)?;
+        self.validate_ordinary_cast_quote(definition, viewer)?;
         let program = definition
             .spell
             .as_ref()
@@ -271,7 +330,17 @@ impl RulesTxn {
         }
         optional_costs::validate_cost_selections(&program.optional_additional_costs, selected)?;
         let lock = self.cost_lock_inputs(source, viewer, proposal.cast_from)?;
-        self.construct_spell_cost(source, proposal.cast_from, x, selected, None, &lock)
+        self.construct_spell_cost(
+            source,
+            proposal.cast_from,
+            x,
+            costs::SpellCostChoices {
+                optional: selected,
+                ..Default::default()
+            },
+            None,
+            &lock,
+        )
     }
 
     /// CR 107.4e-f, 601.2f: the same quote with one announced alternative
@@ -316,15 +385,14 @@ impl RulesTxn {
             source,
             proposal.cast_from,
             x,
-            &[],
+            costs::SpellCostChoices::default(),
             (!hybrid.is_empty()).then_some(hybrid),
             &lock,
         )
     }
 
-    /// CR 118.9, 601.2f: quote the printed alternative cost (evoke, CR
-    /// 702.74a, or dash, CR 702.109a) of the same front-face proposal from
-    /// hand or the command zone, with the commander tax, increases and
+    /// CR 118.9, 601.2f: quote the printed alternative cost of the
+    /// front-face proposal, with the commander tax, increases and
     /// reductions that would lock with it. Graveyard routes (flashback,
     /// retrace, escape) are the proposal's own cost: see `quote_cast_cost`.
     pub fn quote_alternative_cast_cost(
@@ -332,17 +400,26 @@ impl RulesTxn {
         viewer: PlayerId,
         card: &ObjectHandle,
     ) -> Result<Option<(String, ManaCost)>, String> {
+        self.quote_face_alternative_cast_cost(viewer, card, CardFace::Front)
+    }
+
+    /// CR 709.3a: quote the alternative cost of the permitted face.
+    pub fn quote_face_alternative_cast_cost(
+        &self,
+        viewer: PlayerId,
+        card: &ObjectHandle,
+        face: CardFace,
+    ) -> Result<Option<(String, ManaCost)>, String> {
         let object = self.resolve_handle(viewer, card)?;
-        let proposal =
-            self.priority_spell_announcement(viewer, object.card, CardFace::Front, false)?;
-        if !matches!(proposal.cast_from, Zone::Hand { .. } | Zone::Command { .. }) {
-            return Ok(None);
-        }
+        let proposal = self.priority_spell_announcement(viewer, object.card, face, false)?;
         let source = ObjectId {
             face: proposal.face,
             ..proposal.original_object
         };
-        let Some(alternative) = self.copiable_definition(source)?.alternative_cost.as_ref() else {
+        let definition = self.copiable_definition(source)?;
+        let Some(alternative) =
+            optional_costs::alternative_cost_in_zone(definition, proposal.cast_from)
+        else {
             return Ok(None);
         };
         let lock = self.cost_lock_inputs(source, viewer, proposal.cast_from)?;
@@ -350,7 +427,10 @@ impl RulesTxn {
             source,
             proposal.cast_from,
             None,
-            std::slice::from_ref(&alternative.identity),
+            costs::SpellCostChoices {
+                optional: std::slice::from_ref(&alternative.identity),
+                ..Default::default()
+            },
             None,
             &lock,
         )?;
@@ -576,9 +656,6 @@ impl RulesTxn {
             ) => Frame::Targets { cast },
         })
     }
-    /// CR 702.34a: a spell whose flashback cost was paid (the one way a spell
-    /// is cast from a graveyard) is exiled instead of moving anywhere else as
-    /// it leaves the stack. A copy was never cast and keeps `destination`.
     /// CR 715.3d: a spell cast from exile with an Adventure's permission is
     /// its card's normal characteristics.
     pub(super) fn adventurer_cast_from_exile(&self, entry: &StackInstance) -> Result<bool, String> {
@@ -597,12 +674,14 @@ impl RulesTxn {
             && self.definition(entry.source.card)?.layout == FaceLayout::Adventurer)
     }
     pub(super) fn stack_departure(&self, entry: &StackInstance, destination: Zone) -> Zone {
-        // CR 702.81a: a retrace spell has no departure replacement.
+        // CR 702.34a, 702.133a: flashback and jump-start exile the card when
+        // it would leave the stack. Retrace has no departure replacement.
         if entry.kind.is_spell()
             && matches!(entry.cast_from, Zone::Graveyard { .. })
-            && self
-                .stack_definition(entry)
-                .is_ok_and(|d| d.flashback.is_some())
+            && self.stack_definition(entry).is_ok_and(|d| {
+                d.flashback.is_some()
+                    || d.graveyard_payment == Some(mtg_contracts::GraveyardPayment::DiscardCard)
+            })
         {
             Zone::Exile
         } else {

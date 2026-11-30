@@ -589,6 +589,13 @@ impl RulesTxn {
     ) -> Result<Option<Quantity>, String> {
         use mtg_contracts::kir::Stat;
         let (set, stat, total) = match amount {
+            Amount::CountPlayers {
+                players: PlayerExpr::EachOpponent,
+            } => {
+                return Ok(Some(Quantity::from(
+                    self.opponents(source.controller).len() as i64,
+                )));
+            }
             Amount::Greatest {
                 set,
                 stat: stat @ (Stat::Power | Stat::Toughness),

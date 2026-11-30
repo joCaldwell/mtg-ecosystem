@@ -963,6 +963,9 @@ impl Strategy<'_> {
                     picks: slots
                         .iter()
                         .map(|s| {
+                            if s.min > 0 && s.allowed.len() == 1 {
+                                return s.allowed.clone();
+                            }
                             s.allowed
                                 .iter()
                                 .copied()
@@ -1021,6 +1024,26 @@ impl Strategy<'_> {
                         mtg_core::payment_choice_minimum(rules),
                     )
                     .ok_or("missing legal convoke allocation")?,
+                }
+            }
+            // Funded spell plans quote an ordinary mode at CR 601.2f.
+            // Keep those plans on a free selection when choices have fees.
+            (Reason::ChooseModes, Shape::Pick { slots, .. })
+                if v.stack.last().is_some_and(|entry| entry.spell.is_some())
+                    && let Some((definition, _)) = self.top_program(v)
+                    && let Some(modal) = &definition.modal_spell
+                    && modal.mode_cost.is_some() =>
+            {
+                let pick = slots[0]
+                    .allowed
+                    .iter()
+                    .find(|index| {
+                        matches!(d.candidates[**index as usize],
+                        Candidate::Modes { mask, .. } if modal.selected_cost(mask).is_none())
+                    })
+                    .ok_or("no free legal mode selection")?;
+                Answer::Pick {
+                    picks: vec![vec![*pick]],
                 }
             }
             // CR 701.22a, 701.25a: keep every looked-at card on top.

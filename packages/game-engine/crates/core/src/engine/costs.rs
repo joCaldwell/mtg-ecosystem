@@ -11,6 +11,12 @@ pub struct CostLock {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     static_changes: Vec<SpellCostChange>,
 }
+
+#[derive(Default)]
+pub(super) struct SpellCostChoices<'a> {
+    pub optional: &'a [String],
+    pub mode_mask: Option<u8>,
+}
 /// Pure construction: substitute only base, then X/additionals/increases.
 fn total_cost(
     mut base: ManaCost,
@@ -226,7 +232,7 @@ impl RulesTxn {
         source: ObjectId,
         from: Zone,
         x: Option<&Quantity>,
-        selected: &[String],
+        choices: SpellCostChoices<'_>,
         hybrid: Option<&[HybridPayment]>,
         lock: &CostLock,
     ) -> Result<ManaCost, String> {
@@ -243,19 +249,29 @@ impl RulesTxn {
                 .optional_additional_costs
                 .iter()
                 .chain(&definition.alternative_cost),
-            selected,
+            choices.optional,
         )?;
         let mut additional = vec![];
+        if let Some(mask) = choices.mode_mask {
+            let modal = definition
+                .modal_spell
+                .as_ref()
+                .filter(|modal| modal.selections.contains_key(&mask))
+                .ok_or("unknown mode selection for spell cost")?;
+            if let Some((mana, count)) = modal.selected_cost(mask) {
+                additional.extend(std::iter::repeat_n(mana.clone(), count as usize));
+            }
+        }
         // CR 118.9, 702.74a: an announced alternative cost replaces the
         // mana cost of a hand or command-zone cast.
         let mut alternative = None;
-        for identity in selected {
+        for identity in choices.optional {
             if let Some(cost) = definition
                 .alternative_cost
                 .as_ref()
                 .filter(|c| c.identity == *identity)
             {
-                if !matches!(from, Zone::Hand { .. } | Zone::Command { .. })
+                if optional_costs::alternative_cost_in_zone(definition, from).is_none()
                     || x.is_some()
                     || hybrid.is_some()
                 {
@@ -287,9 +303,13 @@ impl RulesTxn {
                         }
                         FaceDownCast::cast_cost()
                     }
-                    // CR 702.81a: retrace pays the mana cost; its land
-                    // discard is a chosen-object cost.
-                    Zone::Graveyard { .. } if definition.retrace => {
+                    // CR 702.81a, 702.133a: retrace and jump-start use the
+                    // mana cost; their discard is a chosen-object cost.
+                    Zone::Graveyard { .. }
+                        if definition.retrace
+                            || definition.graveyard_payment
+                                == Some(mtg_contracts::GraveyardPayment::DiscardCard) =>
+                    {
                         definition.characteristics.mana_cost.clone()
                     }
                     // CR 702.138a, 118.9: the escape cost replaces it.
@@ -352,7 +372,10 @@ impl RulesTxn {
             entry.source,
             entry.cast_from,
             entry.x.as_ref(),
-            entry.selected_additional_costs.as_deref().unwrap_or(&[]),
+            SpellCostChoices {
+                optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
+                mode_mask: entry.mode_mask,
+            },
             (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
             &lock,
         )?;
@@ -454,7 +477,10 @@ impl RulesTxn {
                         entry.source,
                         entry.cast_from,
                         entry.x.as_ref(),
-                        entry.selected_additional_costs.as_deref().unwrap_or(&[]),
+                        SpellCostChoices {
+                            optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
+                            mode_mask: entry.mode_mask,
+                        },
                         (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
                         lock,
                     )?

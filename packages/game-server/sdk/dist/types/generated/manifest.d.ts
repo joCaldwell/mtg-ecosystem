@@ -277,6 +277,10 @@ export type Amount =
       set: SetExpr;
     }
   | {
+      amount: "count_players";
+      players: PlayerExpr;
+    }
+  | {
       amount: "count_chosen_creature_type";
       set: SetExpr;
       var: number;
@@ -747,6 +751,22 @@ export type FunctioningZone = ("hand" | "graveyard" | "battlefield" | "stack") |
  * via the `definition` "HybridPayment".
  */
 export type HybridPayment = "pay_two_life" | "pay_two_generic" | Color;
+/**
+ * Mana added to the spell's total for its mode announcement (CR 601.2b,
+ * 601.2f, 702.42, 702.120).
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ModeCost".
+ */
+export type ModeCost =
+  | {
+      for: "all";
+      mana: ManaCost;
+    }
+  | {
+      for: "each_beyond_first";
+      mana: ManaCost;
+    };
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "Instruction".
@@ -2046,6 +2066,26 @@ export type Capability =
  */
 export type FaceDownKind = "morph" | "megamorph";
 /**
+ * CR 601.2h, 702.34a, 702.133a: a graveyard cast can owe a nonmana
+ * payment in addition to its mana, while the same card in hand does not.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "GraveyardPayment".
+ */
+export type GraveyardPayment =
+  | {
+      amount: ExactQuantity;
+      kind: "life";
+    }
+  | {
+      count: number;
+      filter: SacrificeFilter;
+      kind: "sacrifice";
+    }
+  | {
+      kind: "discard_card";
+    };
+/**
  * How the two printed parts of one physical card relate (CR 712, 715).
  * <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
  *
@@ -2429,9 +2469,15 @@ export interface Definition {
   /**
    * CR 118.9, 601.2b: a printed alternative cost (evoke, CR 702.74a) the
    * caster may announce instead of the mana cost when casting from hand
-   * or the command zone. Its identity names the keyword.
+   * or the command zone, or under a normal exile-cast permission when the
+   * alternative changes the program. Its identity names the keyword.
    */
   alternative_cost?: OptionalAdditionalManaCost | null;
+  /**
+   * Instructions and targets for the same spell when its alternative
+   * casting cost changes the rules text (CR 612, 702.96a).
+   */
+  alternative_spell?: SpellProgram | null;
   /**
    * The other printed part of a two-part card: a double-faced card's back
    * face, an adventurer's Adventure, or a split card's right half. Only the root
@@ -2456,6 +2502,7 @@ export interface Definition {
    * and is exiled whenever it would leave the stack.
    */
   flashback?: ManaCost | null;
+  graveyard_payment?: GraveyardPayment | null;
   improvise?: boolean;
   intrinsic_zone: FunctioningZone | null;
   keywords?: KeywordAbility[];
@@ -2626,6 +2673,7 @@ export interface ModalSpell {
   labels: string[];
   max: number;
   min: number;
+  mode_cost?: ModeCost | null;
   repeat?: boolean;
   selections: {
     [k: string]: SpellProgram;

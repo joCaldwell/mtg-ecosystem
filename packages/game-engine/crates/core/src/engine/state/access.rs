@@ -133,6 +133,15 @@ impl RulesTxn {
                         .and_then(|modal| modal.selections.get(&mask))
                         .ok_or_else(|| "missing selected spell program".into());
                 }
+                if let Some(alternate) = &definition.alternative_spell
+                    && let Some(cost) = &definition.alternative_cost
+                    && stack
+                        .selected_additional_costs
+                        .as_ref()
+                        .is_some_and(|selected| selected.contains(&cost.identity))
+                {
+                    return Ok(alternate);
+                }
                 Ok(definition.spell.as_ref().ok_or("missing spell program")?)
             }
             StackKind::Triggered { ability, .. } => match *ability {

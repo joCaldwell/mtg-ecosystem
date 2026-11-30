@@ -16,6 +16,7 @@
 use super::*;
 
 mod activation_restrictions;
+mod alternate_spell;
 #[cfg(test)]
 mod antecedent_tests;
 mod block_account;
@@ -778,6 +779,7 @@ fn compose_face(
     };
     // CR 115.3: each printed block announces its own target occurrences.
     let mut slots = BTreeMap::new();
+    let mut has_mode_cost = false;
     for (block, ability) in canonical.into_iter().enumerate() {
         // `lower` stops at the first failing block; `blockers` records the
         // first failure of each block and goes on to the next.
@@ -839,6 +841,27 @@ fn compose_face(
                         ));
                     }
                     match keywords.as_slice() {
+                        [one] if matches!(one.keyword.as_str(), "entwine" | "escalate") => {
+                            has_mode_cost = true;
+                        }
+                        [one] if one.keyword == mtg_contracts::OVERLOAD_COST => {
+                            if !spell_kind || definition.alternative_cost.is_some() {
+                                return Err(unsupported("keyword", "keyword:overload:source"));
+                            }
+                            definition.alternative_cost =
+                                Some(keywords::overload(one, label, text)?);
+                        }
+                        // CR 702.114a and 604.3: devoid applies in every zone.
+                        // The frozen colors include the CDA. Preserve the mana
+                        // symbols and color identity independently (CR 903.4).
+                        [one] if one.keyword == "devoid" => {
+                            if !wards.is_empty() {
+                                return Err(unsupported("keyword", "keyword:devoid:combined-line"));
+                            }
+                            if !definition.characteristics.colors.is_empty() {
+                                return Err(unsupported("keyword", "keyword:devoid:source-colors"));
+                            }
+                        }
                         // CR 702.21a: each ward instance is its own
                         // triggered ability beside the listed keywords.
                         _ if !wards.is_empty() => {
@@ -893,6 +916,15 @@ fn compose_face(
                                 .static_abilities
                                 .push(keywords::affinity(one, text)?);
                             labels.statics.push(label);
+                        }
+                        listed
+                            if !listed.is_empty()
+                                && listed.iter().all(|keyword| keyword.keyword == "undaunted") =>
+                        {
+                            for _ in listed {
+                                definition.static_abilities.push(keywords::undaunted());
+                                labels.statics.push(label);
+                            }
                         }
                         [one] if one.keyword == "crew" => {
                             definition
@@ -1000,11 +1032,7 @@ fn compose_face(
                         // CR 702.138a: escape casts the card from its owner's
                         // graveyard for an alternative cost.
                         [one] if one.keyword == "escape" => {
-                            if definition.spell.is_none()
-                                || definition.escape.is_some()
-                                || definition.retrace
-                                || definition.flashback.is_some()
-                            {
+                            if definition.spell.is_none() || definition.can_cast_from_graveyard() {
                                 return Err(unsupported("keyword", "keyword:escape:source"));
                             }
                             definition.escape = Some(keywords::escape(one, text)?);
@@ -1012,26 +1040,32 @@ fn compose_face(
                         // CR 702.81a: retrace lets an instant or sorcery be
                         // cast from its owner's graveyard for a land discard.
                         [one] if one.keyword == "retrace" => {
-                            if !spell_kind
-                                || definition.retrace
-                                || definition.flashback.is_some()
-                                || definition.escape.is_some()
-                            {
+                            if !spell_kind || definition.can_cast_from_graveyard() {
                                 return Err(unsupported("keyword", "keyword:retrace:source"));
                             }
                             definition.retrace = true;
                         }
+                        // CR 702.133a: discard a card as an additional cost
+                        // on the graveyard route; exile it on stack departure.
+                        [one] if one.keyword == "jump-start" => {
+                            if !spell_kind
+                                || definition.can_cast_from_graveyard()
+                                || text != "Jump-start"
+                            {
+                                return Err(unsupported("keyword", "keyword:jump-start:source"));
+                            }
+                            definition.graveyard_payment =
+                                Some(mtg_contracts::GraveyardPayment::DiscardCard);
+                        }
                         // CR 702.34a: flashback is an instant's or sorcery's
                         // alternative cost from its owner's graveyard.
                         [one] if one.keyword == "flashback" => {
-                            if !spell_kind
-                                || definition.flashback.is_some()
-                                || definition.retrace
-                                || definition.escape.is_some()
-                            {
+                            if !spell_kind || definition.can_cast_from_graveyard() {
                                 return Err(unsupported("keyword", "keyword:flashback:source"));
                             }
-                            definition.flashback = Some(keywords::flashback(one, text)?);
+                            let (mana, payment) = keywords::flashback(one, text)?;
+                            definition.flashback = Some(mana);
+                            definition.graveyard_payment = payment;
                         }
                         // CR 702.37a-b: morph and megamorph let this
                         // permanent card be cast face down (CR 708.2a).
@@ -1160,6 +1194,7 @@ fn compose_face(
                             program.timing,
                             &result.lines[block].text,
                             &site,
+                            keywords::mode_cost(&typed_blocks, &result.lines)?,
                         )?);
                         return printed::choices_printed(
                             &result.lines[block].text,
@@ -1675,6 +1710,20 @@ fn compose_face(
             .is_some_and(|(index, _)| *index >= block_offset)
     }) {
         return Err(unsupported("compose", BLOCKS_FAILED));
+    }
+    if has_mode_cost && definition.modal_spell.is_none() {
+        return Err(unsupported(
+            "keyword",
+            "keyword:mode-cost:missing-modal-spell",
+        ));
+    }
+    if definition
+        .alternative_cost
+        .as_ref()
+        .is_some_and(|cost| cost.identity == mtg_contracts::OVERLOAD_COST)
+    {
+        definition.alternative_spell =
+            Some(alternate_spell::replace_target_with_each(&definition)?);
     }
     // Checked once every block lowered, so a block that fails keeps its own
     // first blocker.

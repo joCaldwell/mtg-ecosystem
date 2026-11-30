@@ -1,11 +1,75 @@
-//! Keyword table: keywords that are complete without parameters.
+//! Keyword table for complete printed keyword rules.
 //!
-//! CR 702.2-702.21 (pinned 2026-09-25). Cycling, kicker and flashback with
-//! their reviewed cost shapes lower to their own rows below; other
-//! parameterized or linked keywords (cascade, bestow) reject;
-//! adding one here means adding one row and its runtime.
+//! CR 702 (pinned 2026-09-25). Entwine and escalate add fixed mana for
+//! the chosen modes. Overload switches one simple battlefield target to
+//! a matching set. Affinity and escape share their existing lowerers'
+//! printed operand proof. Devoid's all-zone color is part of the copiable
+//! characteristics.
+//!
+//! Located gaps:
+//! - Madness (702.35) needs a discard replacement and a resolving trigger
+//!   that owns the one-use paid exile cast or sends the card to its graveyard.
+//! - Bestow (702.103) needs alternative stack characteristics, Aura entry
+//!   and the fallback to the creature when attachment becomes illegal.
+//! - Foretell (702.143) needs a private face-down exile special action and
+//!   incarnation-scoped paid permission starting on a later turn.
+//! - Cascade (702.85) needs an ordered exile reveal, the spell mana-value
+//!   comparison against the cast part, a resolving free cast and randomized
+//!   library-bottom placement of every remaining card.
+//! - Rebound (702.88) needs a successful hand-cast departure replacement
+//!   linked to the exact card's one-use next-upkeep free-cast offer.
+//! - Squad (702.157) and offspring (702.175) need a paid-cost entry
+//!   trigger that can copy the entrant's current or last known copiable
+//!   values, including the offspring power and toughness exception.
+//! - Replicate (702.56) needs a cast trigger that expands a count of linked
+//!   payments into spell copies with independent optional retargeting.
+//! - Splice (702.47) needs a private hand reveal during announcement and
+//!   rules-text composition before targets and the cost lock.
+//! - Nonmana entwine and escalate need mode-dependent nonmana payment.
+//! - Nonmana flashback beyond fixed life payment or sacrificing a fixed
+//!   number of creatures or lands of one basic land type needs a broader
+//!   graveyard-cast payment contract.
+//! - Enchant player (702.5d) needs an attachment host that can retain a
+//!   player through entry, state-based actions and multiplayer departure.
+//! - Unproved enchant qualities need proof of the same predicate in the
+//!   Aura's announcement target, entry attachment and state-based checks.
+//!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+
+pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
+    match name {
+        "madness" => Some("keyword:madness:discard-replacement-and-exile-cast-trigger"),
+        "bestow" => Some("keyword:bestow:cast-characteristics-and-aura-fallback"),
+        "foretell" => Some("keyword:foretell:private-exile-and-later-turn-cast"),
+        "cascade" => Some("keyword:cascade:ordered-exile-and-resolving-free-cast"),
+        "rebound" => Some("keyword:rebound:hand-cast-replacement-and-next-upkeep-cast"),
+        "squad" => Some("keyword:squad:entry-payment-count-and-permanent-copies"),
+        "offspring" => Some("keyword:offspring:entry-payment-and-copiable-base-stats"),
+        "replicate" => Some("keyword:replicate:cast-payment-count-and-retargetable-copies"),
+        "splice" => Some("keyword:splice:private-reveal-and-spell-text-composition"),
+        _ => None,
+    }
+}
+
+pub(super) fn unproved_form(keyword: &ast::KeywordInstance) -> Option<&'static str> {
+    let nonmana = keyword
+        .cost
+        .as_deref()
+        .is_some_and(|cost| cost.iter().any(|part| !matches!(part, ast::Cost::Mana(_))));
+    match keyword.keyword.as_str() {
+        "entwine" if nonmana => Some("keyword:entwine:mode-dependent-nonmana-payment"),
+        "escalate" if nonmana => Some("keyword:escalate:mode-dependent-nonmana-payment"),
+        "flashback" if nonmana => Some("keyword:flashback:compound-graveyard-cast-payment"),
+        "enchant" if keyword.enchant_player.is_some() => {
+            Some("keyword:enchant-player:attachment-host")
+        }
+        "enchant" if keyword.filter.is_some() => {
+            Some("keyword:enchant:qualified-attachment-predicate")
+        }
+        _ => None,
+    }
+}
 
 /// CR 702.41, 601.2f: each printed instance contributes its own generic
 /// reduction using the existing stack-static cost lock.
@@ -13,10 +77,57 @@ pub(super) fn affinity(
     keyword: &ast::KeywordInstance,
     text: &str,
 ) -> Result<StaticAbility, Failure> {
-    use kir::{
-        Amount, Atom, PlayerExpr, Pred, Scope, SetExpr, SpellCostChange, StaticRule, ZoneExpr,
-    };
+    use kir::{Amount, Atom, PlayerExpr, Pred, SetExpr, ZoneExpr};
 
+    let caster = PlayerExpr::static_controller();
+    let mut filter = Pred(affinity_atoms(keyword, text)?);
+    filter.0.push(Atom::ControlledBy {
+        player: caster.clone(),
+    });
+    Ok(reduce_generic_cast_cost(Amount::Count {
+        set: SetExpr::Matching {
+            zone: ZoneExpr::Battlefield,
+            filter,
+        },
+    }))
+}
+
+/// CR 702.125a–c: each instance reduces the spell's cost by its live
+/// opponents as the common cost lock runs.
+pub(super) fn undaunted() -> StaticAbility {
+    reduce_generic_cast_cost(kir::Amount::CountPlayers {
+        players: kir::PlayerExpr::EachOpponent,
+    })
+}
+
+fn reduce_generic_cast_cost(multiplier: kir::Amount) -> StaticAbility {
+    use kir::{PlayerExpr, Scope, SpellCostChange, StaticRule};
+    StaticAbility {
+        functioning_zone: FunctioningZone::Stack,
+        effect: kir::StaticEffect::Rule {
+            rule: StaticRule::SpellCost {
+                affects: Scope::Source,
+                caster: PlayerExpr::static_controller(),
+                change: SpellCostChange::Reduce {
+                    mana: ManaCost {
+                        generic: 1.into(),
+                        colored: vec![],
+                    },
+                },
+                multiplier: Some(multiplier),
+            },
+            condition: None,
+        },
+    }
+}
+
+/// The reviewed correspondence between one printed affinity quality and its
+/// typed predicate (CR 702.41a). Used by the printed proof and lowering.
+pub(super) fn affinity_atoms(
+    keyword: &ast::KeywordInstance,
+    text: &str,
+) -> Result<Vec<kir::Atom>, Failure> {
+    use kir::{Atom, Pred};
     let quality = text
         .strip_prefix("Affinity for ")
         .ok_or_else(|| unsupported("keyword", "keyword:affinity:parameters"))?;
@@ -24,7 +135,7 @@ pub(super) fn affinity(
     let filter = keyword.filter.as_deref().ok_or_else(reject)?;
     let types = |kinds: &[&str]| only(filter, "types", &filter.types, kinds);
     let union = permanent_union(filter);
-    let atoms = match quality {
+    Ok(match quality {
         "artifacts" if types(&["artifact"]) => {
             vec![Atom::Type {
                 kind: CardKind::Artifact,
@@ -119,34 +230,18 @@ pub(super) fn affinity(
                 subtype: subtype.into(),
             }]
         }
-    };
-    let caster = PlayerExpr::static_controller();
-    let mut filter = Pred(atoms);
-    filter.0.push(Atom::ControlledBy {
-        player: caster.clone(),
-    });
-    Ok(StaticAbility {
-        functioning_zone: FunctioningZone::Stack,
-        effect: kir::StaticEffect::Rule {
-            rule: StaticRule::SpellCost {
-                affects: Scope::Source,
-                caster,
-                change: SpellCostChange::Reduce {
-                    mana: ManaCost {
-                        generic: 1.into(),
-                        colored: vec![],
-                    },
-                },
-                multiplier: Some(Amount::Count {
-                    set: SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        filter,
-                    },
-                }),
-            },
-            condition: None,
-        },
     })
+}
+
+pub(super) fn proves_complex_keyword(keyword: &ast::KeywordInstance, text: &str) -> bool {
+    match keyword.keyword.as_str() {
+        "affinity" if parameters(keyword) == ["filter"] => affinity_atoms(keyword, text).is_ok(),
+        "escape" if parameters(keyword) == ["cost"] => escape(keyword, text).is_ok(),
+        "flashback" if parameters(keyword) == ["cost"] => flashback(keyword, text).is_ok(),
+        "enchant" if parameters(keyword) == ["filter"] => enchant(keyword, text).is_ok(),
+        "equip" if parameters(keyword) == ["cost", "filter"] => equip_filter(keyword, text).is_ok(),
+        _ => false,
+    }
 }
 
 /// The outlaw creature types of "affinity for outlaws", in printed order.
@@ -242,10 +337,12 @@ pub(crate) fn basic_landwalk(filter: &ast::ObjectFilter) -> Option<KeywordAbilit
 /// Keywords a printed keyword block may name besides the
 /// [`KeywordAbility`] names; any other keyword rejects by name.
 const NAMED: &[&str] = &[
-    "bestow",
     "equip",
     "enchant",
-    "cascade",
+    "devoid",
+    "entwine",
+    "escalate",
+    "overload",
     "kicker",
     "multikicker",
     "buyback",
@@ -254,6 +351,8 @@ const NAMED: &[&str] = &[
     "unearth",
     "encore",
     "retrace",
+    "jump-start",
+    "undaunted",
     "dash",
     "escape",
     "affinity",
@@ -347,6 +446,9 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
         _ => {}
     }
     let name = keyword.keyword.as_str();
+    if let Some(reason) = missing_machinery(name) {
+        return Err(gap(reason.into()));
+    }
     if !NAMED.contains(&name)
         && KeywordAbility::deserialize(
             serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name),
@@ -356,11 +458,12 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
         return Err(gap(format!("keyword:{name}")));
     }
     let allowed: &[&str] = match name {
-        "bestow" | "equip" | "kicker" | "multikicker" | "buyback" | "evoke" | "echo"
-        | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback" | "morph"
-        | "megamorph" => &["cost"],
+        "kicker" | "multikicker" | "buyback" | "evoke" | "echo" | "entwine" | "escalate"
+        | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback"
+        | "morph" | "megamorph" => &["cost"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
-        "typecycling" => &["cost", "filter"],
+        "equip" if keyword.filter.is_none() => &["cost"],
+        "equip" | "typecycling" => &["cost", "filter"],
         "protection" => &["from"],
         "crew" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage" | "annihilator" => {
             &["amount"]
@@ -650,29 +753,12 @@ pub(super) fn equip(
     block: u32,
     text: &str,
 ) -> Result<ActivatedAbility, Failure> {
-    let costs = keyword.cost.as_deref().unwrap_or_default();
-    let [ast::Cost::Mana(mana)] = costs else {
-        return Err(unsupported("keyword", "keyword:equip:cost"));
-    };
-    let ast::CostMana {
-        symbols,
-        multiplier: None,
-    } = &**mana
-    else {
-        return Err(unsupported("keyword", "keyword:equip:cost"));
-    };
-    let printed = symbols
-        .iter()
-        .map(|s| format!("{{{s}}}"))
-        .collect::<String>();
-    if text != format!("Equip {printed}") || keyword.filter.is_some() {
-        return Err(unsupported("keyword", "keyword:equip:qualification"));
-    }
-    let cost = costs::lower(card, costs)?;
+    let filter = equip_filter(keyword, text)?;
+    let cost = costs::lower(card, keyword.cost.as_deref().unwrap_or_default())?;
     let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
     program
         .targets
-        .push(target(TargetDomain::ControlledBattlefieldCreature, None));
+        .push(target(TargetDomain::ControlledBattlefieldCreature, filter));
     program.instructions.push(Instruction::Kernel {
         source_block: block,
         node: kir::Node::Do(kir::Verb::Attach {
@@ -690,6 +776,65 @@ pub(super) fn equip(
         cost,
         program,
     })
+}
+
+// CR 702.6c: the quality constrains the activation's target alone.
+fn equip_filter(
+    keyword: &ast::KeywordInstance,
+    text: &str,
+) -> Result<Option<PermanentFilter>, Failure> {
+    let costs = keyword.cost.as_deref().unwrap_or_default();
+    let [ast::Cost::Mana(mana)] = costs else {
+        return Err(unsupported("keyword", "keyword:equip:cost"));
+    };
+    let ast::CostMana {
+        symbols,
+        multiplier: None,
+    } = &**mana
+    else {
+        return Err(unsupported("keyword", "keyword:equip:cost"));
+    };
+    let reject = || unsupported("keyword", "keyword:equip:qualification");
+    let (phrase, atom) = match keyword.filter.as_deref() {
+        None => ("Equip".into(), None),
+        Some(filter)
+            if present_fields(filter) == ["types", "supertypes"]
+                && strings(&filter.supertypes) == ["legendary"]
+                && strings(&filter.types) == ["creature"] =>
+        {
+            (
+                "Equip legendary creature".into(),
+                Some(kir::Atom::Legendary),
+            )
+        }
+        Some(filter) if present_fields(filter) == ["subtypes"] => {
+            let [subtype] = strings(&filter.subtypes) else {
+                return Err(reject());
+            };
+            if !kir::is_creature_subtype(subtype) {
+                return Err(reject());
+            }
+            (
+                format!("Equip {subtype}"),
+                Some(kir::Atom::Subtype {
+                    subtype: subtype.clone(),
+                }),
+            )
+        }
+        Some(_) => return Err(reject()),
+    };
+    if text != format!("{phrase} {}", printed_mana(symbols)) {
+        return Err(reject());
+    }
+    Ok(atom.map(|atom| PermanentFilter {
+        types: vec![],
+        non_types: vec![],
+        non_colors: vec![],
+        opponent: false,
+        tapped: false,
+        power: None,
+        predicate: Some(kir::Pred(vec![atom])),
+    }))
 }
 
 /// The printed mana symbols of a keyword cost, as written.
@@ -953,9 +1098,149 @@ pub(super) fn escape(keyword: &ast::KeywordInstance, text: &str) -> Result<Escap
     })
 }
 
-/// CR 702.34a: "Flashback [cost]" with one fixed mana cost.
-pub(super) fn flashback(keyword: &ast::KeywordInstance, text: &str) -> Result<ManaCost, Failure> {
-    keyword_mana(keyword, "Flashback", text)
+/// CR 702.34a: flashback substitutes its exact printed alternative cost.
+pub(super) fn flashback(
+    keyword: &ast::KeywordInstance,
+    text: &str,
+) -> Result<(ManaCost, Option<mtg_contracts::GraveyardPayment>), Failure> {
+    use mtg_contracts::GraveyardPayment;
+    let reject = || {
+        unsupported(
+            "keyword",
+            "keyword:flashback:compound-graveyard-cast-payment",
+        )
+    };
+    let costs = keyword.cost.as_deref().unwrap_or_default();
+    let (mana, printed, rest) = match costs {
+        [ast::Cost::Mana(_)] => return Ok((keyword_mana(keyword, "Flashback", text)?, None)),
+        [ast::Cost::Mana(mana), rest @ ..]
+            if mana.multiplier.is_none()
+                && !mana.symbols.is_empty()
+                && mana
+                    .symbols
+                    .iter()
+                    .all(|s| !s.is_empty() && !s.contains(['{', '}'])) =>
+        {
+            let printed = printed_mana(&mana.symbols);
+            let mana = mana_cost(&printed).map_err(|_| reject())?;
+            if mana.colored.contains(&Color::C) {
+                return Err(reject());
+            }
+            (mana, format!("{printed}, "), rest)
+        }
+        rest => (
+            ManaCost {
+                generic: Quantity::zero(),
+                colored: vec![],
+            },
+            String::new(),
+            rest,
+        ),
+    };
+    let (phrase, payment) = match rest {
+        [ast::Cost::PayLife(life)] if life.multiplier.is_none() => {
+            let ast::Amount::Fixed(fixed) = life.amount.as_ref() else {
+                return Err(reject());
+            };
+            if fixed.value <= 0 {
+                return Err(reject());
+            }
+            (
+                format!("Pay {} life", fixed.value),
+                GraveyardPayment::Life {
+                    amount: fixed.value.into(),
+                },
+            )
+        }
+        [ast::Cost::Sacrifice(sacrifice)] => {
+            let (filter, count) = costs::chosen_objects(&sacrifice.what).ok_or_else(reject)?;
+            let (noun, kind, subtypes) = if only(filter, "types", &filter.types, &["creature"]) {
+                ("creature", CardKind::Creature, vec![])
+            } else if present_fields(filter) == ["subtypes"]
+                && let [land] = strings(&filter.subtypes)
+                && kir::is_basic_land_type(land)
+            {
+                (land.as_str(), CardKind::Land, vec![land.clone()])
+            } else {
+                return Err(reject());
+            };
+            let objects = match count {
+                1 if noun == "Island" => format!("an {noun}"),
+                1 => format!("a {noun}"),
+                2..=10 => {
+                    let words = [
+                        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+                    ];
+                    format!("{} {noun}s", words[count as usize - 2])
+                }
+                _ => return Err(reject()),
+            };
+            (
+                format!("Sacrifice {objects}"),
+                GraveyardPayment::Sacrifice {
+                    filter: SacrificeFilter {
+                        types: vec![kind],
+                        subtypes,
+                        ..Default::default()
+                    },
+                    count,
+                },
+            )
+        }
+        _ => return Err(reject()),
+    };
+    if text != format!("Flashback\u{2014}{printed}{phrase}.") {
+        return Err(reject());
+    }
+    Ok((mana, Some(payment)))
+}
+
+pub(super) fn overload(
+    keyword: &ast::KeywordInstance,
+    block: u32,
+    text: &str,
+) -> Result<OptionalAdditionalManaCost, Failure> {
+    Ok(OptionalAdditionalManaCost {
+        identity: mtg_contracts::OVERLOAD_COST.into(),
+        source_block: block,
+        mana: keyword_mana(keyword, "Overload", text)?,
+        repeatable: false,
+        permanent_completion: None,
+    })
+}
+
+/// CR 702.42a, 702.120a: a fixed mana cost applies to the selected modes.
+pub(super) fn mode_cost(
+    blocks: &[ast::Ability],
+    lines: &[crate::ingest::SourceLine],
+) -> Result<Option<mtg_contracts::ModeCost>, Failure> {
+    use mtg_contracts::ModeCost;
+    let mut found = None;
+    for (block, line) in blocks.iter().zip(lines) {
+        let ast::Ability::Keywords(block) = block else {
+            continue;
+        };
+        let Some(keyword) = block
+            .keywords
+            .iter()
+            .find(|keyword| matches!(keyword.keyword.as_str(), "entwine" | "escalate"))
+        else {
+            continue;
+        };
+        if found.is_some() || block.keywords.len() != 1 {
+            return Err(unsupported("keyword", "keyword:mode-cost:multiple"));
+        }
+        found = Some(match keyword.keyword.as_str() {
+            "entwine" => ModeCost::All {
+                mana: keyword_mana(keyword, "Entwine", &line.text)?,
+            },
+            "escalate" => ModeCost::EachBeyondFirst {
+                mana: keyword_mana(keyword, "Escalate", &line.text)?,
+            },
+            _ => unreachable!("matched mode cost"),
+        });
+    }
+    Ok(found)
 }
 
 /// CR 702.37a-b: "Morph [cost]" or "Megamorph [cost]" with one fixed mana
@@ -1015,43 +1300,83 @@ pub(super) fn buyback(
 
 // CR 303.4a and 702.5: the spell target also records the ongoing enchant restriction.
 pub(super) fn enchant(keyword: &ast::KeywordInstance, text: &str) -> Result<TargetSpec, Failure> {
-    let f = keyword
-        .filter
-        .as_deref()
-        .ok_or_else(|| unsupported("keyword", "keyword:enchant:filter"))?;
-    for (noun, kind) in [
-        ("creature", Some(CardKind::Creature)),
-        ("artifact", Some(CardKind::Artifact)),
-        ("land", Some(CardKind::Land)),
-        ("permanent", None),
-    ] {
-        if text != format!("Enchant {noun}") || keyword.cost.is_some() {
-            continue;
-        }
-        let permanent =
-            present_fields(f) == ["cls"] && f.cls == Some(ast::ObjectFilterCls::Permanent);
-        if (kind.is_some() && !only(f, "types", &f.types, &[noun]))
-            || (kind.is_none() && !permanent)
-        {
-            continue;
-        }
-        if kind == Some(CardKind::Creature) {
-            return Ok(target(TargetDomain::BattlefieldCreature, None));
-        }
-        return Ok(target(
-            TargetDomain::BattlefieldPermanent,
-            Some(PermanentFilter {
-                types: kind.into_iter().collect(),
-                non_types: vec![],
-                non_colors: vec![],
-                opponent: false,
-                tapped: false,
-                power: None,
-                predicate: None,
-            }),
-        ));
+    let reject = || unsupported("keyword", "keyword:enchant:filter");
+    let f = keyword.filter.as_deref().ok_or_else(reject)?;
+    if keyword.cost.is_some() {
+        return Err(reject());
     }
-    Err(unsupported("keyword", "keyword:enchant:filter"))
+    let types = if text == "Enchant permanent"
+        && present_fields(f) == ["cls"]
+        && f.cls == Some(ast::ObjectFilterCls::Permanent)
+    {
+        vec![]
+    } else {
+        let alternatives = match present_fields(f).as_slice() {
+            ["types"] => std::slice::from_ref(f),
+            ["all_of"] => {
+                let Some([union]) = f.all_of.as_deref() else {
+                    return Err(reject());
+                };
+                if present_fields(union) != ["any_of"] {
+                    return Err(reject());
+                }
+                union
+                    .any_of
+                    .as_deref()
+                    .filter(|items| items.len() > 1)
+                    .ok_or_else(reject)?
+            }
+            _ => return Err(reject()),
+        };
+        let mut types = vec![];
+        let mut nouns = vec![];
+        for alternative in alternatives {
+            let [noun] = strings(&alternative.types) else {
+                return Err(reject());
+            };
+            if present_fields(alternative) != ["types"] {
+                return Err(reject());
+            }
+            let kind = match noun.as_str() {
+                "creature" => CardKind::Creature,
+                "artifact" => CardKind::Artifact,
+                "enchantment" => CardKind::Enchantment,
+                "land" => CardKind::Land,
+                "planeswalker" => CardKind::Planeswalker,
+                _ => return Err(reject()),
+            };
+            if types.contains(&kind) {
+                return Err(reject());
+            }
+            types.push(kind);
+            nouns.push(noun.as_str());
+        }
+        let quality = match nouns.as_slice() {
+            [one] => (*one).to_owned(),
+            [first, last] => format!("{first} or {last}"),
+            [first @ .., last] => format!("{}, or {last}", first.join(", ")),
+            [] => return Err(reject()),
+        };
+        if text != format!("Enchant {quality}") {
+            return Err(reject());
+        }
+        types
+    };
+    if types == [CardKind::Creature] {
+        return Ok(target(TargetDomain::BattlefieldCreature, None));
+    }
+    Ok(target(
+        TargetDomain::BattlefieldPermanent,
+        Some(PermanentFilter {
+            types,
+            non_types: vec![],
+            non_colors: vec![],
+            opponent: false,
+            tapped: false,
+            power: None,
+            predicate: None,
+        }),
+    ))
 }
 
 /// Printed keyword abilities that are triggered abilities. Each instance
