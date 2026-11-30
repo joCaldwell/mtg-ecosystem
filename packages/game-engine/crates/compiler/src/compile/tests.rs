@@ -5,10 +5,13 @@ const R6: &str = include_str!("../../../../tests/fixtures/compile-inputs-phase1-
 const GRAMMAR_BATCH_TWO: &str =
     include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch2.json");
 const R7: &str = include_str!("../../../../tests/fixtures/compile-inputs-phase1-r7.json");
+/// The newest registered R7 header: the only whole-archive compile input.
+const CURRENT: &str =
+    include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch-r7-1.json");
 const PRODUCER: &str = "0000000000000000000000000000000000000000000000000000000000000001";
 
-fn r7() -> Value {
-    strict_read(R7).unwrap()
+fn current() -> Value {
+    strict_read(CURRENT).unwrap()
 }
 
 fn read(manifest: &Value) -> Result<FrozenInputs, CompileError> {
@@ -34,7 +37,7 @@ fn scratch(label: &str) -> PathBuf {
 /// A manifest in `dir` whose Oracle and paper-evidence pins name small local
 /// files with their real lengths and digests.
 fn local_manifest(dir: &Path, edit: impl FnOnce(&mut Value)) -> PathBuf {
-    let mut manifest = r7();
+    let mut manifest = current();
     for (key, body) in [("oracle", "oracle bytes"), ("paperEvidence", "paper bytes")] {
         fs::write(dir.join(key), body).unwrap();
         manifest[key]["path"] = key.into();
@@ -48,10 +51,10 @@ fn local_manifest(dir: &Path, edit: impl FnOnce(&mut Value)) -> PathBuf {
 }
 
 #[test]
-fn r7_manifest_pins_everything_and_logical_identity_drops_locations() {
-    let r7 = r7();
+fn current_manifest_pins_everything_and_logical_identity_drops_locations() {
+    let r7 = current();
     let inputs = read(&r7).unwrap();
-    assert_eq!(inputs.archive.sha256, ARCHIVE_R7_SHA256);
+    assert_eq!(inputs.archive.sha256, ARCHIVE_CURRENT_SHA256);
     assert_eq!(inputs.compiler.build_id, None);
     let logical = inputs.logical();
     for pointer in [
@@ -80,7 +83,8 @@ fn r7_manifest_pins_everything_and_logical_identity_drops_locations() {
     assert_eq!(registration.cut, ArchiveCut::R7);
     assert!(!registration.candidate && !registration.pending);
 }
-const ARCHIVE_R7_SHA256: &str = "b820bbb5c99e60c3db2e6d256ed4cce69ae467c078376a3135a8623bc4f8c6f9";
+const ARCHIVE_CURRENT_SHA256: &str =
+    "d8ec90fd83fe8467aaaa46b7ca9b5656097cb62a8cfa473ef798ed9e0a362f57";
 
 /// R5 and R6 are frozen: their tracked inputs stay as pins, but the
 /// whole-archive compile rejects them before reading any file.
@@ -100,7 +104,7 @@ fn frozen_cut_inputs_reject_before_any_file_is_read() {
         ));
     }
     // A current-cut manifest naming a frozen header fails at that header.
-    let mut r7 = r7();
+    let mut r7 = current();
     r7["archive"]["headerSha256"] =
         strict_read::<Value>(R6).unwrap()["archive"]["headerSha256"].clone();
     assert!(matches!(
@@ -112,7 +116,7 @@ const ARCHIVE_R5_SHA256: &str = "7400edf1925081db984d619c56ce17f3f004153f99a5716
 
 #[test]
 fn r7_requires_its_versioned_pins() {
-    let r7 = r7();
+    let r7 = current();
     let mut downgraded = r7.clone();
     downgraded["schemaVersion"] = 1.into();
     assert!(
@@ -150,25 +154,31 @@ fn r7_requires_its_versioned_pins() {
     }
 }
 
-/// R7 is the first registration of its cut, so it is an exact D0 against
-/// its R6 baseline: listed row changes are rejected, and its fresh writer
-/// reads the R6 grammar batch 2 archive as that baseline.
+/// The first R7 registration is an exact D0 against its R6 baseline; later
+/// R7 cuts list their row changes over that same baseline. Only the newest
+/// header is current, so the first R7 inputs are now superseded.
 #[test]
-fn r7_is_an_exact_cut_over_its_r6_baseline() {
-    let mut r7: Value = strict_read(R7).unwrap();
-    let inputs = read(&r7).unwrap();
+fn later_r7_cuts_list_changes_over_the_shared_r6_baseline() {
+    let first = read(&strict_read(R7).unwrap()).unwrap();
+    assert!(first.logical()["r6"].get("legacyRows").is_none());
+    assert!(matches!(
+        check_registration(&first),
+        Err(CompileError::Registration(e)) if e.contains("is superseded by")
+    ));
+    let mut current = current();
+    let inputs = read(&current).unwrap();
     let registration = check_registration(&inputs).unwrap();
     assert_eq!(registration.cut, ArchiveCut::R7);
-    assert!(inputs.logical()["r6"].get("legacyRows").is_none());
+    assert_eq!(inputs.logical()["r6"]["legacyRows"], "changed");
     assert!(
         inputs
             .r6
             .legacy_archive
             .ends_with("oracle-ast-grammar-batch2-candidate.v3.jsonl")
     );
-    r7["r6"]["legacyRows"] = "changed".into();
+    current["r6"].as_object_mut().unwrap().remove("legacyRows");
     assert!(matches!(
-        check_registration(&read(&r7).unwrap()),
+        check_registration(&read(&current).unwrap()),
         Err(CompileError::Registration(_))
     ));
 }
@@ -176,7 +186,7 @@ fn r7_is_an_exact_cut_over_its_r6_baseline() {
 #[test]
 fn fresh_writer_fails_closed_on_a_different_reader() {
     let dir = scratch("fresh-reader");
-    let mut inputs = read(&r7()).unwrap();
+    let mut inputs = read(&current()).unwrap();
     inputs.rules.sha256 = sha256(b"rules");
     let r6 = &mut inputs.r6;
     r6.rules_path = "rules".into();
@@ -204,7 +214,7 @@ fn fresh_writer_fails_closed_on_a_different_reader() {
 #[test]
 fn fresh_writer_ignores_the_reserved_r5_cache_basename() {
     let dir = scratch("fresh-basename");
-    let mut manifest = r7();
+    let mut manifest = current();
     manifest["archive"]["file"] = "oracle-ast-phase1-r5.jsonl".into();
     let mut inputs = read(&manifest).unwrap();
     check_registration(&inputs).unwrap();
@@ -233,7 +243,7 @@ printf 'generated archive' > "$2"
 fn oversized_manifest_rejects_before_decoding() {
     let dir = scratch("input-limit");
     let manifest = dir.join("inputs.json");
-    let mut bytes = R7.as_bytes().to_vec();
+    let mut bytes = CURRENT.as_bytes().to_vec();
     bytes.resize(INPUTS_MAX_BYTES as usize + 1, b' ');
     fs::write(&manifest, bytes).unwrap();
     assert_eq!(
@@ -276,7 +286,7 @@ fn every_pin_except_build_id_is_mandatory() {
         "/r6/rulesPath",
         "/r6/nameCatalog/names",
     ] {
-        let mut manifest = r7();
+        let mut manifest = current();
         let (parent, key) = pointer.rsplit_once('/').unwrap();
         manifest
             .pointer_mut(parent)
@@ -289,14 +299,14 @@ fn every_pin_except_build_id_is_mandatory() {
             CompileError::Input(format!("missing pin `{pointer}`"))
         );
     }
-    let mut manifest = r7();
+    let mut manifest = current();
     manifest["archive"]["bytes"] = Value::Null;
     assert_eq!(
         read(&manifest).unwrap_err(),
         CompileError::Input("missing pin `/archive/bytes`".into())
     );
     // The optional producer pin may be absent but never null.
-    manifest = r7();
+    manifest = current();
     manifest["compiler"]["buildId"] = Value::Null;
     assert_eq!(
         read(&manifest).unwrap_err(),
@@ -306,13 +316,13 @@ fn every_pin_except_build_id_is_mandatory() {
 
 #[test]
 fn extra_unpinned_inputs_reject_by_pointer() {
-    let mut manifest = r7();
+    let mut manifest = current();
     manifest["decks"] = serde_json::json!({"path": "decks.json"});
     assert_eq!(
         read(&manifest).unwrap_err(),
         CompileError::Input("unpinned input `/decks`".into())
     );
-    manifest = r7();
+    manifest = current();
     manifest["archive"]["mirror"] = "other.jsonl".into();
     assert_eq!(
         read(&manifest).unwrap_err(),
@@ -330,14 +340,14 @@ fn malformed_pins_reject_before_any_file_is_read() {
         ("/archive/bytes", 0.into()),
     ];
     for (pointer, value) in cases {
-        let mut manifest = r7();
+        let mut manifest = current();
         *manifest.pointer_mut(pointer).unwrap() = value;
         assert!(
             matches!(read(&manifest), Err(CompileError::Input(_))),
             "{pointer}"
         );
     }
-    let duplicate = R7.replacen("\"scope\":", "\"scope\": \"x\", \"scope\":", 1);
+    let duplicate = CURRENT.replacen("\"scope\":", "\"scope\": \"x\", \"scope\":", 1);
     assert!(matches!(
         FrozenInputs::read(&duplicate),
         Err(CompileError::Input(e)) if e.contains("duplicate")

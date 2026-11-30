@@ -111,8 +111,9 @@ The [R7 writer](../scripts/archive-r7.ts) produces compact LF-terminated JSONL.
 Its schema-5 manifest declares `executable: false` and pins the corpus, paper
 evidence, parser source, rules, scope, printed contract, name catalog and
 capture counts. Its `baseline` pins the header and file hashes of the cached
-R6 grammar-batch-2 cut. The [R7 compile-input fixture](../packages/game-engine/tests/fixtures/compile-inputs-phase1-r7.json)
-owns the R7 input pins.
+R6 grammar-batch-2 cut. Each R7 cut's compile-input fixture owns its input pins; the
+[newest](../packages/game-engine/tests/fixtures/compile-inputs-grammar-batch-r7-1.json)
+is the current one.
 
 Each row retains the complete Scryfall object, source index, Oracle identity
 and source hash. The writer emits rows in input order:
@@ -147,8 +148,10 @@ Write an R7 candidate with the pinned local snapshots and a fresh output path:
 ```sh
 sh scripts/engine-env.sh node scripts/archive-parser.ts \
   --legacy-baseline generated/oracle-ast-grammar-batch2-candidate.v3.jsonl \
-  --output generated/oracle-ast-phase1-r7-candidate.jsonl
+  --output generated/oracle-ast-r7-NEW-candidate.jsonl
 ```
+
+A later R7 cut adds `--legacy-rows changed`; its D0 lists every changed row.
 
 `--input PATH`, `--paper-evidence PATH` and `--rules PATH` select the frozen
 local inputs. The rules path defaults to

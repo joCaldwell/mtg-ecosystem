@@ -59,7 +59,7 @@ fn compiled(cards: &[&str], executes_only: bool) -> Vec<Definition> {
     cards
         .iter()
         .map(|raw| {
-            let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+            let result = mtg_witness::compile_pinned(raw);
             let mtg_compiler::CompileResult::Lowered { definition } = result else {
                 panic!("frozen trigger witness failed: {result:?}");
             };

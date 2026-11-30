@@ -114,17 +114,30 @@ struct Schema5Evidence<'a> {
     max_line: usize,
 }
 
-/// The one archive cut whole-archive compile, bulk and coverage accept. Older
-/// cuts are frozen: `catalog verify` checks their registered pins and single
-/// fixture rows still lower from them, but no whole-archive path reads them.
+/// The one archive cut whole-archive compile, bulk and coverage accept, and
+/// within it only the newest registered header. Older cuts and superseded
+/// headers are frozen: `catalog verify` checks their registered pins and
+/// single fixture rows still lower from them, but no whole-archive path
+/// reads them, so a removed AST variant never needs a reader for old rows.
 pub(crate) const CURRENT_CUT: ArchiveCut = ArchiveCut::R7;
 
-/// Reject a registered archive of a frozen cut on a whole-archive path.
+/// Reject a registered archive of a frozen cut, or a superseded header of the
+/// current cut, on a whole-archive path.
 pub(crate) fn current_cut(archive: &AcceptedArchive) -> Result<&AcceptedArchive, String> {
     if archive.cut != CURRENT_CUT {
         return Err(format!(
             "archive cut {:?} is frozen; whole-archive compile, bulk and coverage read only {CURRENT_CUT:?}",
             archive.cut
+        ));
+    }
+    let newest = mtg_contracts::accepted_archives()?
+        .iter()
+        .rfind(|entry| entry.cut == CURRENT_CUT)
+        .ok_or("no current archive cut is registered")?;
+    if newest.manifest_sha256 != archive.manifest_sha256 {
+        return Err(format!(
+            "archive header {} is superseded by {}; whole-archive compile, bulk and coverage read only the newest {CURRENT_CUT:?} header",
+            archive.manifest_sha256, newest.manifest_sha256
         ));
     }
     Ok(archive)
@@ -555,6 +568,8 @@ mod tests {
             [
                 R6_V4_PRINTED_GENERATOR_SHA256,
                 R6_BATCH2_PRINTED_GENERATOR_SHA256,
+                // R7 and R7 grammar batch 1 share the current generator.
+                PRINTED_GENERATOR_SHA256,
                 PRINTED_GENERATOR_SHA256
             ]
         );

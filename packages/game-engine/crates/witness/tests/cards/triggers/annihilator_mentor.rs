@@ -6,7 +6,12 @@
 use super::*;
 use mtg_core::QueryResult;
 
-const ULAMOGS_CRUSHER: &str = record!("597bce51-af89-4d13-9a97-667b4f4f4694");
+// The must-attack form reads as the attack-requirement combat rule from
+// grammar batch R7-1; earlier cuts' rows carry the retired variant.
+const ULAMOGS_CRUSHER: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/phase1-r7/33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453/597bce51-af89-4d13-9a97-667b4f4f4694.json"
+));
 const PATHRAZER_OF_ULAMOG: &str = record!("4bf95747-4572-49b8-b892-87fe7f910252");
 const HAMMER_DROPPER: &str = record!("088c9fa7-65ec-48c6-90cc-9087bc9df43e");
 const BLADE_INSTRUCTOR: &str = record!("77cff683-013c-4568-8ae0-f86ef0590fe1");

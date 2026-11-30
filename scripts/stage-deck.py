@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-INPUTS = ROOT / "packages/game-engine/tests/fixtures/compile-inputs-phase1-r7.json"
+INPUTS = ROOT / "packages/game-engine/tests/fixtures/compile-inputs-grammar-batch-r7-1.json"
 
 
 def read(path):
