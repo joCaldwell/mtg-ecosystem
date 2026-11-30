@@ -111,3 +111,40 @@ test('standalone formats reject unsafe uints and retain exact decimal quantities
     parity('command', [value]);
   }
 });
+
+test('stream accepts shared replacement choices and rejects the retired tags', () => {
+  const schema = schemas.stream;
+  const observation = witness(schema.definitions.Observation, schema);
+  const decision = witness(schema.definitions.Decision, schema);
+  const stream = (reason, candidates) => ({
+    protocol_version: 2,
+    next: '1',
+    has_more: false,
+    entries: [{
+      cursor: '1',
+      publication: { kind: 'view_replaced', observation: { ...observation, decision: { ...decision, reason, candidates } } },
+    }],
+  });
+  const player = { entity: 'player', player: 0 };
+  const object = { entity: 'object', object: 'affected' };
+  const damage = { candidate: 'replacement', choice: { kind: 'damage', effect: 'effect', damage: 'hit' } };
+  const source = { candidate: 'replacement', choice: { kind: 'source', object: 'source' } };
+  for (const sample of [
+    stream({ reason: 'replacement', affected: player }, [damage]),
+    stream({ reason: 'replacement', affected: object }, [source]),
+    stream({ reason: 'replacement' }, [{ candidate: 'color', color: 'W' }]),
+  ]) {
+    assert.equal(emitted.streamValidator(sample), true, JSON.stringify(emitted.streamValidator.errors));
+    parity('stream', [sample]);
+  }
+  for (const [reason, candidates] of [
+    [{ reason: 'graveyard_replacement_order', object: 'affected', offered: 'regenerate' }, [source]],
+    [{ reason: 'replacement_order', subject: 'affected' }, [source]],
+    [{ reason: 'damage_effect', recipient: player }, [damage]],
+    [{ reason: 'replacement', affected: player }, [{ candidate: 'damage_effect', effect: 'effect', damage: 'hit' }]],
+  ]) {
+    const sample = stream(reason, candidates);
+    assert.equal(emitted.streamValidator(sample), false, JSON.stringify({ reason, candidates }));
+    parity('stream', [sample]);
+  }
+});

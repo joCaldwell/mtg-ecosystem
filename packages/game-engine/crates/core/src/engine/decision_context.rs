@@ -261,7 +261,10 @@ impl RulesTxn {
                     "Activate mana ability".into()
                 }
             },
-            Candidate::Object { object } => object.0.clone(),
+            Candidate::Object { object }
+            | Candidate::Replacement {
+                choice: ReplacementOption::Source { object },
+            } => object.0.clone(),
             Candidate::Stack { stack } => self
                 .state
                 .rules
@@ -285,7 +288,9 @@ impl RulesTxn {
                 .and_then(|id| self.visible_pending_trigger(viewer, id).ok())
                 .and_then(|row| row.label)
                 .unwrap_or_else(|| trigger.0.clone()),
-            Candidate::DamageEffect { effect, damage } => self
+            Candidate::Replacement {
+                choice: ReplacementOption::Damage { effect, damage },
+            } => self
                 .resolve_damage_effect_pair(viewer, effect, damage)
                 .ok()
                 .and_then(|(effect, damage)| {

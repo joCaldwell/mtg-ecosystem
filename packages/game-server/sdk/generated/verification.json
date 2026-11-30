@@ -12,7 +12,7 @@
     "esbuild": "0.28.2",
     "playwright": "1.65.0"
   },
-  "generation_manifest_sha256": "55205a449e40c5bb9b32d8da202637ae5665b5102ba3acbf07a6366ece4521aa",
+  "generation_manifest_sha256": "59a332ea172284b3ab69c746d23c2c904091771bc6170085b652607d2c6e6024",
   "generation": {
     "protocol_version": 2,
     "routes": [
@@ -73,7 +73,7 @@
       "unreachableDefinitions": true
     },
     "schema_dialect": "Draft7",
-    "schema_sha256": "9929a6ee6841be9280a9330d2a9133db8c4c88a7c49ba2a0900c126252f43f40",
+    "schema_sha256": "53ad9f38f17b697cf6562d76d3655049afe9a1a9d7f9271d9302f5e5493d1f1a",
     "files": [
       {
         "path": "command.d.ts",
@@ -81,7 +81,7 @@
       },
       {
         "path": "stream.d.ts",
-        "sha256": "7feab56792ebc70f5c8b32919da705597777cc84ed231c253e47d6f1926c0a27"
+        "sha256": "9ff4b5ed9e24096976f7f91de9190ddbf25ae942371095ae38d399efbf2bff7d"
       },
       {
         "path": "submission.d.ts",
@@ -97,7 +97,7 @@
       },
       {
         "path": "resume.d.ts",
-        "sha256": "70538de8f3aeb2737f1883431523d4b3d768db37e7c730b6cec367e78e805fe5"
+        "sha256": "6eebe059aea866fb0041e39eb70f142be436644fb8cccbbc5922b0ef4e811275"
       },
       {
         "path": "bootstrap.d.ts",
@@ -121,7 +121,7 @@
       },
       {
         "path": "validators.js",
-        "sha256": "bcffc47c4e1e4199ce1fda950db2812e6c330b97225c8b1c67fe3c247173c8c7"
+        "sha256": "b99df1d4174bf545b11443e108b390ca1eaa8accf6633cb34d1e6199641ba146"
       },
       {
         "path": "validators.d.ts",
@@ -254,7 +254,7 @@
     "numeric_lexemes": "canonical safe integers only",
     "maximum_nesting": 128
   },
-  "node_tests": 59,
+  "node_tests": 60,
   "steps": [
     {
       "name": "generate",
@@ -305,7 +305,7 @@
       "signal": null
     }
   ],
-  "log_sha256": "edf46bd8b44ec9aca5c3c5cb407fa7a963a25268288ec8525bdd4bc6ee76cb33",
+  "log_sha256": "5e4902cbf9b0bf3a6815616c901dcb43edb385329d1fb18a7ed72d2eb66add4d",
   "source_files": [
     {
       "path": ".gitignore",
@@ -529,8 +529,8 @@
     },
     {
       "path": "tests/validator-parity.test.ts",
-      "bytes": 6988,
-      "sha256": "374583c50b614acb2649945cb63d841a0b86b2f7488c522be1586c9b7aa0abf5"
+      "bytes": 8804,
+      "sha256": "1fb368945067b6409a6f87f5e26abdf4e4f74774768b14b635c52c75e094c3db"
     },
     {
       "path": "tsconfig.json",

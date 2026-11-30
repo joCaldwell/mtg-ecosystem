@@ -4,7 +4,9 @@ use mtg_contracts::{
     CardKind, Catalog, Characteristics, Color, Definition,
     kir::{Atom, Change, Scope, StaticEffect},
 };
-use mtg_core::{Candidate, Decision, PermittedView, Reason, Slot, Viewer, Zone, query};
+use mtg_core::{
+    Candidate, Decision, PermittedView, PlayerTargetEntity, Reason, Slot, Viewer, Zone, query,
+};
 use std::cmp::Reverse;
 
 /// CR 607.2d, 613.4c: only the linked choice feeds this fixed stat reduction.
@@ -50,8 +52,10 @@ pub(super) fn pick<'a>(
         _ => return None,
     };
     let subject = match &decision.reason {
-        Reason::ReplacementOrder { subject } => subject.as_ref(),
-        Reason::ChooseCreatureType => None,
+        Reason::Replacement {
+            affected: Some(PlayerTargetEntity::Object { object }),
+        } => Some(object),
+        Reason::Replacement { .. } | Reason::ChooseCreatureType => None,
         _ => return None,
     };
     let filter = subject.and_then(|subject| {

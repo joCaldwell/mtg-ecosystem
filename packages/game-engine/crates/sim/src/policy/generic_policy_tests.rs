@@ -159,8 +159,10 @@ fn entry_observation(
     view.objects.push(card);
     let mut decision = pick_fixture(
         owner,
-        Reason::ReplacementOrder {
-            subject: Some(object.clone()),
+        Reason::Replacement {
+            affected: Some(PlayerTargetEntity::Object {
+                object: object.clone(),
+            }),
         },
         candidates,
         vec![mtg_core::SlotRole::Choice],

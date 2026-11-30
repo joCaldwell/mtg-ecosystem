@@ -68,22 +68,12 @@ impl RulesTxn {
                 destination,
                 previous: self.visible_commander_choices(viewer)?,
             },
-            Reason::GraveyardReplacementOrder {
-                object: id,
-                offered,
-            } => Reason::GraveyardReplacementOrder {
-                object: object(id)?,
-                offered,
-            },
             Reason::OptionalEffect => Reason::OptionalEffect,
             Reason::OptionalResolution { previous } => Reason::OptionalResolution { previous },
-            Reason::ReplacementOrder { subject } => Reason::ReplacementOrder {
-                subject: subject.and_then(|o| object(o).ok()),
+            Reason::Replacement { affected } => Reason::Replacement {
+                affected: affected.and_then(|entity| self.player_entity(viewer, entity).ok()),
             },
             Reason::AttackDestination => Reason::AttackDestination,
-            Reason::DamageEffect { recipient } => Reason::DamageEffect {
-                recipient: self.player_entity(viewer, recipient)?,
-            },
             Reason::OrderTriggers => Reason::OrderTriggers,
             Reason::OpeningHand {
                 mulligans_taken,
@@ -151,16 +141,23 @@ impl RulesTxn {
             Candidate::Trigger { trigger } => Candidate::Trigger {
                 trigger: self.visible_pending_trigger(viewer, trigger)?.handle,
             },
-            Candidate::DamageEffect { effect, damage } => {
-                let pair = self.visible_damage_effect_candidate(
-                    viewer,
-                    &DamageEffectCandidate { effect, damage },
-                )?;
-                Candidate::DamageEffect {
-                    effect: pair.effect,
-                    damage: pair.damage,
-                }
-            }
+            Candidate::Replacement { choice } => Candidate::Replacement {
+                choice: match choice {
+                    ReplacementOption::Source { object } => ReplacementOption::Source {
+                        object: handle(object)?,
+                    },
+                    ReplacementOption::Damage { effect, damage } => {
+                        let pair = self.visible_damage_effect_candidate(
+                            viewer,
+                            &DamageEffectCandidate { effect, damage },
+                        )?;
+                        ReplacementOption::Damage {
+                            effect: pair.effect,
+                            damage: pair.damage,
+                        }
+                    }
+                },
+            },
             Candidate::CreatureType { kind } => Candidate::CreatureType { kind },
             Candidate::Color { color } => Candidate::Color { color },
             Candidate::ManaBundle { symbols } => Candidate::ManaBundle { symbols },

@@ -29,11 +29,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "3ce13ce44b7f33e035066aefe9344abd85f3bd99eca220cb31e1621cf548650c",
+    "79c116b9eb3b974de5a5fb5ccd255c5bd558825146a8ecfe7e98335fa440c391",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "820ca2d9ae2eeccbf43e79c491d9f841fbc1f3c27192b42b7083c91a9548fb37",
+    "9e6612df2eb44b0012614d5fce8db5649d057f59253b50064f45eb96fa7089c1",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -980,7 +980,7 @@ fn suspended_proliferate() -> Game {
 /// multiplication suspends on the creature controller's order, keeping the
 /// consumed proliferate input; answering it commits the placement with its
 /// recorded lineage (traced in detail).
-fn suspended_replacement_order() -> [Game; 3] {
+fn suspended_replacement_order() -> [Game; 4] {
     use mtg_contracts::QuantityModification;
     use mtg_contracts::kir::{
         CounterKind, CounterRecipients, QuantityEvent, ReplacementOrigin, StaticEffect, StaticRule,
@@ -1066,8 +1066,8 @@ fn suspended_replacement_order() -> [Game; 3] {
     let d = Driver::request(&mut game, u64::MAX);
     assert_eq!(
         d.reason,
-        Reason::ReplacementOrder {
-            subject: Some(bears)
+        Reason::Replacement {
+            affected: Some(TargetEntity::Object { object: bears })
         }
     );
     let pending = game.fork();
@@ -1078,12 +1078,17 @@ fn suspended_replacement_order() -> [Game; 3] {
         Advance::Suspended { .. }
     ));
     let relic = Driver::object(&game, 3);
-    let answer = d.pick_one(&Candidate::Object { object: relic }).unwrap();
+    let answer = d
+        .pick_one(&Candidate::Replacement {
+            choice: ReplacementOption::Source { object: relic },
+        })
+        .unwrap();
     game.respond(d.player, d.id, answer).unwrap();
+    let accepted = game.fork();
     Driver::request(&mut game, u64::MAX);
     // 1 + (1 + 1) × 2.
     assert_eq!(game.current(bears).unwrap().plus_one_counters, 5.into());
-    [pending, rebuilding, game]
+    [pending, rebuilding, accepted, game]
 }
 
 /// CR 903.9b: a spell returning a commander to its owner's hand suspends
@@ -1994,7 +1999,7 @@ fn damage_settlement_shape() -> String {
                 applications: vec![DamageApplication {
                     qualification: None,
                     damage,
-                    effect,
+                    effect: effect.clone(),
                     before: 4.into(),
                     after: 3.into(),
                     prevented: 1.into(),
@@ -2030,6 +2035,36 @@ fn damage_settlement_shape() -> String {
         },
     )];
     let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    sample["state"]["pending"] = serde_json::json!(PendingInput {
+        input: AcceptedInput {
+            decision_id: 1,
+            player,
+            answer: Answer::Pick {
+                picks: vec![vec![0]],
+            },
+        },
+        decision: Decision::<Rules> {
+            id: 1,
+            player,
+            reason: Reason::Replacement {
+                affected: Some(TargetEntity::Player { player }),
+            },
+            candidates: vec![Candidate::Replacement {
+                choice: ReplacementOption::Damage { effect, damage },
+            }],
+            shape: Shape::Pick {
+                slots: vec![Slot {
+                    role: SlotRole::Choice,
+                    subject: None,
+                    allowed: vec![0],
+                    min: 1,
+                    max: 1,
+                    repeat: false,
+                }],
+                rules: vec![],
+            },
+        },
+    });
     sample["trace"]["records"] = serde_json::json!([batch_shape(&game, receipts)]);
     serde_json::to_string(&sample).unwrap()
 }

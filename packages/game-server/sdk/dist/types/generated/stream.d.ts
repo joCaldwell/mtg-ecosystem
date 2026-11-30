@@ -56,9 +56,8 @@ export type Candidate =
       trigger: string;
     }
   | {
-      candidate: "damage_effect";
-      damage: string;
-      effect: string;
+      candidate: "replacement";
+      choice: ReplacementOption;
     }
   | {
       candidate: "color";
@@ -104,6 +103,22 @@ export type Candidate =
   | {
       action: Action;
       candidate: "action";
+    };
+/**
+ * The offered instance, paired with its hit when a shield may cover several hits.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ReplacementOption".
+ */
+export type ReplacementOption =
+  | {
+      kind: "source";
+      object: string;
+    }
+  | {
+      damage: string;
+      effect: string;
+      kind: "damage";
     };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -240,11 +255,6 @@ export type Reason =
       reason: "commander_return";
     }
   | {
-      object: string;
-      offered: GraveyardOrderOption | null;
-      reason: "graveyard_replacement_order";
-    }
-  | {
       reason: "optional_effect";
     }
   | {
@@ -253,10 +263,6 @@ export type Reason =
     }
   | {
       reason: "attack_destination";
-    }
-  | {
-      reason: "damage_effect";
-      recipient: PlayerTargetEntity;
     }
   | {
       reason: "order_triggers";
@@ -349,8 +355,8 @@ export type Reason =
       reason: "resolve_card_choice";
     }
   | {
-      reason: "replacement_order";
-      subject?: string | null;
+      affected?: PlayerTargetEntity | null;
+      reason: "replacement";
     };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -970,9 +976,14 @@ export type Zone =
     };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "GraveyardOrderOption".
+ * via the `definition` "ChosenCostAction".
  */
-export type GraveyardOrderOption = "regenerate";
+export type ChosenCostAction = "discard" | "tap" | "exile_from_graveyard";
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "LibraryPartitionDestination".
+ */
+export type LibraryPartitionDestination = "bottom" | "graveyard";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "PlayerTargetEntity".
@@ -986,16 +997,6 @@ export type PlayerTargetEntity =
       entity: "object";
       object: string;
     };
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "ChosenCostAction".
- */
-export type ChosenCostAction = "discard" | "tap" | "exile_from_graveyard";
-/**
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "LibraryPartitionDestination".
- */
-export type LibraryPartitionDestination = "bottom" | "graveyard";
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "Shape".
