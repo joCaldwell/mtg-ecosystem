@@ -1103,6 +1103,17 @@ pub(crate) fn lower_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fail
     let mut plain = filter.clone();
     let each = plain.all_of.take();
     let any = plain.any_of.take();
+    // CR 110.4a: a permanent card is an artifact, battle, creature,
+    // enchantment, land or planeswalker card; battle cards are rejected at
+    // admission, so the represented card types other than instant and
+    // sorcery are complete.
+    let permanent = plain.permanent.take().map(|_| Atom::AnyOf {
+        alternatives: CardKind::CARD_TYPES
+            .into_iter()
+            .filter(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
+            .map(|kind| Pred(vec![Atom::Type { kind }]))
+            .collect(),
+    });
     match plain.cls.take() {
         None | Some(ast::ObjectFilterCls::Card) => {}
         Some(other) => return Err(operand("filter", format!("cls:{}", variant(&other)))),
@@ -1117,6 +1128,7 @@ pub(crate) fn lower_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fail
     }
     // Context only names "you" for a control atom, which is rejected above.
     let mut pred = lower_filter_for(&plain, PlayerExpr::you(Context::Spell), false)?;
+    pred.0.extend(permanent);
     if let Some(children) = each {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));

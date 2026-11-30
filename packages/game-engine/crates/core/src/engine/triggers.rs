@@ -393,6 +393,19 @@ pub struct EventBinding {
 }
 
 impl EventBinding {
+    /// CR 603.2, 608.2h: the player an event reference in `role` names: the
+    /// controller recorded with the event object as the event occurred
+    /// ("whenever a creature an opponent controls enters, that player ..."),
+    /// or else the occurrence's own player.
+    pub(super) fn role_player(&self, role: kir::EventPlayerRole) -> Option<PlayerId> {
+        match role {
+            kir::EventPlayerRole::ControllerOfEventObject => {
+                self.object.as_deref().map(|object| object.controller)
+            }
+            _ => self.player,
+        }
+    }
+
     pub(super) fn reads_departure(
         &self,
         witness: &TriggerEventWitness,

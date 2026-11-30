@@ -823,9 +823,39 @@ fn first_step(ability: &ast::Ability, sentence: usize) -> Option<&ast::Effect> {
 /// The discriminant of a triggered block's event (CR 603.1).
 fn trigger_tag(ability: &ast::Ability) -> Option<&'static str> {
     match ability {
-        ast::Ability::Triggered(block) => Some(block.trigger.tag()),
+        ast::Ability::Triggered(block) => Some(event_tag(&block.trigger)),
         _ => None,
     }
+}
+
+/// CR 603.2, 700.7: "Whenever this creature or another creature you control
+/// enters" is one kind of event whose object either alternative describes,
+/// the source among them: its object is that event's object.
+pub(crate) fn union_subject(trigger: &ast::Trigger) -> Option<&'static str> {
+    let ast::Trigger::AnyOf(any) = trigger else {
+        return None;
+    };
+    let [first, second] = any.events.as_slice() else {
+        return None;
+    };
+    let tag = first.tag();
+    let this = |event: &ast::Trigger| match event {
+        ast::Trigger::Enters(event) => matches!(event.what.as_ref(), ast::ObjectRef::This(_)),
+        ast::Trigger::Dies(event) => matches!(event.what.as_ref(), ast::ObjectRef::This(_)),
+        _ => false,
+    };
+    (any.grouping.is_none()
+        && second.tag() == tag
+        && matches!(tag, "enters" | "dies")
+        && this(first)
+        && !this(second))
+    .then_some(tag)
+}
+
+/// The tag a trigger's event object is read under: a same-kind union's
+/// shared event ([`union_subject`]), else the trigger's own.
+pub(crate) fn event_tag(trigger: &ast::Trigger) -> &'static str {
+    union_subject(trigger).unwrap_or_else(|| trigger.tag())
 }
 
 /// A reference entry's role: resolved in the closed vocabulary, or a
