@@ -803,13 +803,12 @@ impl RulesTxn {
             })?;
             self.finish_target_triggers(stack.id)?;
             self.collect_cast_triggers(&stack, &cast.spending_restricted)?;
-            if let Some(casting::GraveyardGrant::LimitedStatic(source)) = stack.graveyard_grant {
-                if !self.rules_mut().cast_history[stack.controller.0 as usize]
+            if let Some(casting::GraveyardGrant::LimitedStatic(source)) = stack.graveyard_grant
+                && !self.rules_mut().cast_history[stack.controller.0 as usize]
                     .limited_graveyard_grants
                     .insert(source)
-                {
-                    return Err("cast permission was already used".into());
-                }
+            {
+                return Err("cast permission was already used".into());
             }
             self.rules_mut().commanders.record_cast(
                 stack.source_id()?.card,

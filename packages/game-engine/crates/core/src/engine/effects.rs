@@ -1175,10 +1175,10 @@ impl RulesTxn {
                 condition,
             } = effect
             {
-                if let Some(condition) = condition {
-                    if !self.static_condition(object, condition)? {
-                        continue;
-                    }
+                if let Some(condition) = condition
+                    && !self.static_condition(object, condition)?
+                {
+                    continue;
                 }
                 return Ok(true);
             }
