@@ -108,6 +108,8 @@ pub enum SubjectChoiceAction {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Node {
     Do(Verb),
+    /// Copy the source spell once per earlier cast in the same turn.
+    CopySourceForEarlierCasts,
     Seq(Vec<Node>),
     If {
         condition: Cond,
@@ -243,7 +245,10 @@ impl Node {
             | Self::UnlessPays { .. }
             | Self::IfPays { .. } => true,
             Self::Reflexive { .. } => true,
-            Self::Do(_) | Self::Delayed { .. } | Self::ChooseSubjects { .. } => false,
+            Self::Do(_)
+            | Self::Delayed { .. }
+            | Self::ChooseSubjects { .. }
+            | Self::CopySourceForEarlierCasts => false,
         }
     }
 }

@@ -108,7 +108,12 @@ impl RulesTxn {
         match (&input.answer, payment.stage) {
             (Answer::Pick { .. }, ResolutionPaymentStage::Offer) => {
                 payment.cost = match (terms, input.one()?) {
-                    (_, Candidate::Flag { flag: Flag::Decline }) => {
+                    (
+                        _,
+                        Candidate::Flag {
+                            flag: Flag::Decline,
+                        },
+                    ) => {
                         return self.finish_kernel_payment(payment.resume, None);
                     }
                     (ManaTerms::Fixed(cost), Candidate::Flag { flag: Flag::Accept }) => cost,

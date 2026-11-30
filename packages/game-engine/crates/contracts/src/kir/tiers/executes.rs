@@ -119,7 +119,9 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a String>) -> Result
         }
     }
     match node {
-        kir::Node::Do(_) | kir::Node::ChooseSubjects { .. } => Ok(()),
+        kir::Node::Do(_)
+        | kir::Node::ChooseSubjects { .. }
+        | kir::Node::CopySourceForEarlierCasts => Ok(()),
         kir::Node::Seq(nodes) => nodes.iter().try_for_each(|n| cost_conditions(n, out)),
         kir::Node::If {
             condition,
@@ -1237,17 +1239,29 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     }
     // CR 702.29c: a discard of this card triggers from the graveyard it
     // was put into; every other admitted event from the battlefield.
-    let zone = if pattern.discards_source() {
-        FunctioningZone::Graveyard
-    } else {
-        FunctioningZone::Battlefield
-    };
-    if a.functioning_zone != zone
-        || !matches!(
-            kind,
-            CardKind::Creature | CardKind::Artifact | CardKind::Enchantment | CardKind::Land
+    let (zone, source_kind) = if pattern.discards_source() {
+        (
+            FunctioningZone::Graveyard,
+            !matches!(
+                kind,
+                CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker
+            ),
         )
-    {
+    } else if pattern.casts_source() {
+        (
+            FunctioningZone::Stack,
+            matches!(kind, CardKind::Instant | CardKind::Sorcery),
+        )
+    } else {
+        (
+            FunctioningZone::Battlefield,
+            !matches!(
+                kind,
+                CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker
+            ),
+        )
+    };
+    if a.functioning_zone != zone || !source_kind {
         return cell("trigger", format!("{key}:source"));
     }
     if let Some(modal) = &a.modal {
@@ -1540,14 +1554,18 @@ pub(crate) fn validate<T>(
         // CR 712.2, 712.8e, 712.10, 202.3b: both faces of an admitted
         // transforming card are permanents; the back face has no mana cost
         // and takes its mana value from the front face's mana cost. A
-        // permanent that stops being a creature leaves combat (CR 506.4);
-        // that transition has no reviewed executor, so either both faces
-        // are creatures or neither is.
+        // permanent that stops being a creature leaves combat (CR 506.4).
+        // Creature/Aura pairs only enter with a chosen face and have no
+        // in-place transform instruction.
         FaceLayout::Transforming => {
             let c = &back.characteristics;
             permanent(d)
                 && permanent(back)
-                && d.characteristics.has_type(CardKind::Creature) == c.has_type(CardKind::Creature)
+                && (d.supports_permanent_face_change()
+                    || (d.transformed_cast_cost().is_some()
+                        && c.is_attachment()
+                        && !d.capabilities.contains(&Capability::TransformSourceV1)
+                        && !back.capabilities.contains(&Capability::TransformSourceV1)))
                 && c.mana_cost.generic == Quantity::zero()
                 && c.mana_cost.colored.is_empty()
                 && c.hybrid_mana.is_empty()
@@ -1675,6 +1693,42 @@ fn hybrid_symbol(symbol: &ColorHybridSymbol) -> bool {
 /// earns no tier, regardless of its capability and execution reviews.
 pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     let c = &d.characteristics;
+    for ability in &d.triggered {
+        let self_cast = ability.condition.pattern().casts_source();
+        let copies = matches!(
+            ability.program.instructions.as_slice(),
+            [Instruction::Kernel {
+                node: kir::Node::CopySourceForEarlierCasts,
+                ..
+            }]
+        );
+        if self_cast != copies
+            || (self_cast
+                && (ability.condition.once_each_turn()
+                    || ability.condition.your_turn()
+                    || ability.condition.intervening_if().is_some()
+                    || ability.modal.is_some()
+                    || !ability.program.targets.is_empty()
+                    || !d.supports_copy_source_for_earlier_casts()))
+        {
+            return cell("trigger", "copy_source_for_earlier_casts");
+        }
+        if !copies
+            && ability.programs().any(|program| {
+                program.instructions.iter().any(|instruction| {
+                    matches!(
+                        instruction,
+                        Instruction::Kernel {
+                            node: kir::Node::CopySourceForEarlierCasts,
+                            ..
+                        }
+                    )
+                })
+            })
+        {
+            return cell("trigger", "copy_source_for_earlier_casts");
+        }
+    }
     // CR 714.2, 714.3: admit printed single-faced Saga enchantments
     // with chapter abilities. Other layouts and Saga creatures reject.
     let saga = c.has_subtype("Saga");
@@ -1848,7 +1902,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                         FunctioningZone::Hand | FunctioningZone::Graveyard
                     )
                 })
-                && d.triggered.is_empty()
+                && d.triggered
+                    .iter()
+                    .all(|ability| ability.condition.pattern().casts_source())
                 && d.mana_abilities.is_empty()
                 && d.spell.as_ref().is_some_and(|p| p.timing == cast_timing)
         }
@@ -2044,6 +2100,29 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                             && alternate.additional_sacrifice == base.additional_sacrifice
                             && alternate.optional_additional_costs == base.optional_additional_costs
                     }) => {}
+        Some(cost)
+            if cost.identity == crate::DISTURB_COST
+                && !cost.repeatable
+                && cost.permanent_completion.is_none()
+                && evoke_triggers.is_empty()
+                && c.kind == CardKind::Creature
+                && !cost.mana.generic.is_negative()
+                && d.transforms()
+                && d.back_face.as_ref().is_some_and(|back| {
+                    (back.characteristics.kind == CardKind::Creature
+                        || (back.characteristics.kind == CardKind::Enchantment
+                            && back.characteristics.subtypes == ["Aura"]))
+                        && back.spell.is_some()
+                        && back.static_abilities.iter().any(|a| {
+                            matches!(
+                                a.effect,
+                                kir::StaticEffect::Rule {
+                                    rule: kir::StaticRule::ExileSourceInsteadOfGraveyard,
+                                    condition: None,
+                                }
+                            )
+                        })
+                }) => {}
         Some(cost)
             if cost.identity == crate::SPECTACLE_COST
                 && !cost.repeatable

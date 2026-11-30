@@ -323,6 +323,18 @@ impl RulesTxn {
                             .map(|e| e.mana.clone())
                             .ok_or("missing escape cost")?
                     }
+                    Zone::Graveyard { .. }
+                        if source.face == CardFace::Back
+                            && self
+                                .definition(source.card)?
+                                .transformed_cast_cost()
+                                .is_some() =>
+                    {
+                        self.definition(source.card)?
+                            .transformed_cast_cost()
+                            .ok_or("missing transforming cast cost")?
+                            .clone()
+                    }
                     Zone::Graveyard { .. } => {
                         if x.is_some() || hybrid.is_some() {
                             return Err("flashback cost announces no X or hybrid".into());

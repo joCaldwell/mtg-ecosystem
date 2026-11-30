@@ -402,19 +402,33 @@ impl RulesTxn {
         target: TargetEntity,
         entry: &StackInstance,
     ) -> Result<bool, String> {
+        self.damage_target_legal(
+            target,
+            entry.controller,
+            !self.program_for(entry).is_ok_and(|program| {
+                program
+                    .targets
+                    .first()
+                    .is_none_or(|spec| spec.domain != TargetDomain::PlayerOrPlaneswalker)
+            }),
+            || self.targeting_characteristics(entry),
+        )
+    }
+
+    pub(super) fn damage_target_legal<'a>(
+        &self,
+        target: TargetEntity,
+        controller: PlayerId,
+        planeswalker_only: bool,
+        characteristics: impl FnOnce() -> Result<std::borrow::Cow<'a, Characteristics>, String>,
+    ) -> Result<bool, String> {
         Ok(self.entity_legal(target)?
             && match target {
                 TargetEntity::Player { .. } => true,
                 TargetEntity::Object { object } => {
-                    (self.program_for(entry).is_ok_and(|program| {
-                        program
-                            .targets
-                            .first()
-                            .is_none_or(|spec| spec.domain != TargetDomain::PlayerOrPlaneswalker)
-                    }) || self.is_battlefield_planeswalker(object))
-                        && self.targetable_by(object, entry.controller)?
-                        && self
-                            .targeting_characteristics(entry)
+                    (!planeswalker_only || self.is_battlefield_planeswalker(object))
+                        && self.targetable_by(object, controller)?
+                        && characteristics()
                             .and_then(|source| self.protected_from(object, &source))
                             .is_ok_and(|protected| !protected)
                 }

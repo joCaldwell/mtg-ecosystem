@@ -856,12 +856,24 @@ fn compose_face(
                             definition.alternative_cost =
                                 Some(keywords::overload(one, label, text)?);
                         }
-                        [one] if one.keyword == mtg_contracts::SPECTACLE_COST => {
-                            if definition.alternative_cost.is_some() {
-                                return Err(unsupported("keyword", "keyword:spectacle:source"));
+                        [one]
+                            if matches!(
+                                one.keyword.as_str(),
+                                mtg_contracts::SPECTACLE_COST | mtg_contracts::DISTURB_COST
+                            ) =>
+                        {
+                            if definition.alternative_cost.is_some()
+                                || (one.keyword == mtg_contracts::DISTURB_COST
+                                    && (card_source.layout != FaceLayout::Transforming
+                                        || part != 0))
+                            {
+                                return Err(unsupported(
+                                    "keyword",
+                                    format!("keyword:{}:source", one.keyword),
+                                ));
                             }
                             definition.alternative_cost =
-                                Some(keywords::spectacle(one, label, text)?);
+                                Some(keywords::alternative_mana(one, label, text)?);
                         }
                         // CR 702.114a and 604.3: devoid applies in every zone.
                         // The frozen colors include the CDA. Preserve the mana
@@ -1189,24 +1201,27 @@ fn compose_face(
                         ability_word: word,
                         effect,
                     } = *ability;
-                    ability_word(&word, &result.lines[block].text)?;
-                    if let Some(cda) = rules::characteristic_pt(&effect) {
+                    let text = ability_word(&word, &result.lines[block].text)?;
+                    if let Some(rule) = keywords::graveyard_redirect(&card, &effect, text) {
+                        definition.static_abilities.push(rule?);
+                        labels.statics.push(label);
+                    } else if let Some(cda) = rules::characteristic_pt(&effect) {
                         definition.static_abilities.push(cda?);
                         labels.statics.push(label);
                         return Ok(());
-                    }
-                    if let Some(cda) = rules::every_creature_type_cda(&effect) {
+                    } else if let Some(cda) = rules::every_creature_type_cda(&effect) {
                         cda?;
                         if kind != CardKind::Creature {
                             return Err(unsupported("static", "static:cda-types:noncreature"));
                         }
                         definition.characteristics.all_creature_types = true;
                         return Ok(());
+                    } else {
+                        let quoted = |ability: &ast::Ability| quoted_ability(ability, block, kind);
+                        let abilities = lower_static(&effect, &StaticSite { quoted: &quoted })?;
+                        labels.statics.extend(abilities.iter().map(|_| label));
+                        definition.static_abilities.extend(abilities);
                     }
-                    let quoted = |ability: &ast::Ability| quoted_ability(ability, block, kind);
-                    let abilities = lower_static(&effect, &StaticSite { quoted: &quoted })?;
-                    labels.statics.extend(abilities.iter().map(|_| label));
-                    definition.static_abilities.extend(abilities);
                 }
                 ast::Ability::Spell(ability) if spell_kind => {
                     let ast::AbilitySpell {
@@ -1778,6 +1793,17 @@ fn compose_face(
     {
         definition.alternative_spell =
             Some(alternate_spell::replace_target_with_each(&definition)?);
+    }
+    if definition
+        .triggered
+        .iter()
+        .any(|ability| ability.condition.pattern().casts_source())
+        && !definition.supports_copy_source_for_earlier_casts()
+    {
+        return Err(unsupported(
+            "keyword",
+            "keyword:storm:retargeting-or-copyable-cast-choices",
+        ));
     }
     // Checked once every block lowered, so a block that fails keeps its own
     // first blocker.

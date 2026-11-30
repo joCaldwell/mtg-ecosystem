@@ -14,7 +14,10 @@ pub(super) fn alternative_cost_in_zone(
                     || definition.alternative_spell.is_some()
             }))
     {
-        definition.alternative_cost.as_ref()
+        definition
+            .alternative_cost
+            .as_ref()
+            .filter(|cost| cost.identity != mtg_contracts::DISTURB_COST)
     } else {
         None
     }
@@ -52,9 +55,15 @@ impl RulesTxn {
     ) -> Option<&'a OptionalAdditionalManaCost> {
         alternative_cost_in_zone(definition, zone).filter(|cost| {
             cost.identity != mtg_contracts::SPECTACLE_COST
-                || self.state.rules.cast_history.iter().enumerate().any(|(seat, row)| {
-                    seat != player.0 as usize && row.life_lost > Quantity::zero()
-                })
+                || self
+                    .state
+                    .rules
+                    .cast_history
+                    .iter()
+                    .enumerate()
+                    .any(|(seat, row)| {
+                        seat != player.0 as usize && row.life_lost > Quantity::zero()
+                    })
         })
     }
 

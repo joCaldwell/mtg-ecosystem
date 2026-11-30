@@ -24,6 +24,7 @@ mod activation_conditions;
 mod activation_history;
 mod alternative_costs;
 mod announced_activations;
+mod cast_and_life_keywords;
 mod chosen_objects;
 mod graveyard_and_target_costs;
 mod keyword_actions;

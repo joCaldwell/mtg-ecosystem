@@ -127,7 +127,7 @@ pub(super) fn creating_token_recipe(
 
 // CR 707.2: the immutable definition excludes counters, marked damage,
 // temporary characteristics, controller and status.
-fn token_copy_definition(original: &Definition, id: CardId) -> Definition {
+pub(super) fn token_copy_definition(original: &Definition, id: CardId) -> Definition {
     let mut definition = original.clone();
     definition.oracle_id = format!("token:{}", id.0);
     definition
@@ -580,8 +580,26 @@ impl RulesTxn {
                         }
                         token_copy_definition(&prior.definition, *id)
                     }
-                    TokenTemplate::SpellCopy { .. } => {
-                        return Err("unsupported spell copy source".into());
+                    TokenTemplate::SpellCopy { original, stack_id } => {
+                        if *original != t.source
+                            || original.face != CardFace::Front
+                            || self.state.rules.tokens.contains_key(&original.card)
+                            || stack_id.0 >= self.state.rules.next_stack_id
+                            || !source.supports_copy_source_for_earlier_casts()
+                            || !source
+                                .triggered
+                                .iter()
+                                .any(|ability| ability.condition.pattern().casts_source())
+                            || self.state.rules.objects.get(id).is_some_and(|object| {
+                                object.zone == Zone::Stack
+                                    && !self.state.rules.stack.iter().any(|entry| {
+                                        entry.source == object.id && entry.id == *stack_id
+                                    })
+                            })
+                        {
+                            return Err("snapshot spell copy provenance invariant".into());
+                        }
+                        token_copy_definition(source, *id)
                     }
                 })
             };

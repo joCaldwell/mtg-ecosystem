@@ -2285,7 +2285,8 @@ impl Strategy<'_> {
                     continue;
                 }
                 let d = definition(self.catalog, &o.oracle_id)?;
-                if graveyard && !d.can_cast_from_graveyard() {
+                let transformed_cast = graveyard && d.transformed_cast_cost().is_some();
+                if graveyard && !d.can_cast_from_graveyard() && !transformed_cast {
                     continue;
                 }
                 let Some(p) = &d.spell else { continue };
@@ -2313,9 +2314,9 @@ impl Strategy<'_> {
                 if rank != stage {
                     continue;
                 }
-                if d.layout == FaceLayout::Split {
-                    // CR 709.3a: consider each half at this card's normal
-                    // casting priority, only if the pending decision offers it.
+                if d.layout == FaceLayout::Split || transformed_cast {
+                    // CR 702.146a, 709.3a: price the chosen face only if the
+                    // engine offers this exact cast.
                     for face in d.faces() {
                         let card = o.handle.clone();
                         let action = match face {

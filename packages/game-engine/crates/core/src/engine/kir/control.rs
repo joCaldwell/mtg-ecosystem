@@ -1353,7 +1353,9 @@ impl RulesTxn {
                     self.return_kernel(task.resume)?;
                 }
             }
-            Node::Delayed { .. } | Node::ChooseSubjects { .. } => {
+            Node::Delayed { .. }
+            | Node::ChooseSubjects { .. }
+            | Node::CopySourceForEarlierCasts => {
                 return Err("unsupported kernel trigger control".into());
             }
         }

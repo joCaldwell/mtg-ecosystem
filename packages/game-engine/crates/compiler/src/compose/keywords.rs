@@ -25,8 +25,8 @@
 //!   upkeep triggers and a cast offer linked to removal of the last counter.
 //! - Miracle (702.94) needs a private first-draw reveal and its linked
 //!   triggered cast offer during resolution.
-//! - Storm (702.40) needs the count of earlier casts by all players and
-//!   retargetable spell copies of its exact spell.
+//! - Storm (702.40) with multiple or other target domains needs more
+//!   retargeting shapes. Alternate and modal forms need frozen selections.
 //! - Squad (702.157) and offspring (702.175) need a paid-cost entry
 //!   trigger that can copy the entrant's current or last known copiable
 //!   values, including the offspring power and toughness exception.
@@ -55,13 +55,111 @@ pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
         "rebound" => Some("keyword:rebound:hand-cast-replacement-and-next-upkeep-cast"),
         "suspend" => Some("keyword:suspend:exile-special-action-and-last-counter-cast"),
         "miracle" => Some("keyword:miracle:first-draw-reveal-and-triggered-cast"),
-        "storm" => Some("keyword:storm:earlier-casts-and-retargetable-copies"),
         "squad" => Some("keyword:squad:entry-payment-count-and-permanent-copies"),
         "offspring" => Some("keyword:offspring:entry-payment-and-copiable-base-stats"),
         "replicate" => Some("keyword:replicate:cast-payment-count-and-retargetable-copies"),
         "splice" => Some("keyword:splice:private-reveal-and-spell-text-composition"),
         _ => None,
     }
+}
+
+/// CR 614.1a, 702.146b: the face's own replacement redirects its move
+/// to any graveyard. The block must refer to the affected object.
+pub(super) fn graveyard_redirect(
+    card: &Card<'_>,
+    effect: &ast::StaticEffect,
+    text: &str,
+) -> Option<Result<StaticAbility, Failure>> {
+    let ast::StaticEffect::Replacement(effect) = effect else {
+        return None;
+    };
+    let reference = text
+        .strip_prefix("If ")?
+        .strip_suffix(" would be put into a graveyard from anywhere, exile it instead.")?;
+    let ast::ReplacementInstruction {
+        event,
+        occurrence,
+        condition,
+        optional,
+        replace,
+    } = effect.replacement.as_ref();
+    let reject = || {
+        unsupported(
+            "static.replacement",
+            "static:graveyard-redirect:unproved-form",
+        )
+    };
+    let proof = || {
+        let ast::ReplacementEvent::MoveZone(event) = event.as_ref() else {
+            return Err(reject());
+        };
+        let own_name = match event.what.as_ref() {
+            ast::ObjectRef::SelfObject(_) => reference == "~",
+            ast::ObjectRef::This(source) => {
+                (reference == "~"
+                    || reference.eq_ignore_ascii_case(&format!("this {}", source.noun)))
+                    && (card.is_self(&source.noun) || card.names_own_subtype(&source.noun))
+            }
+            _ => false,
+        };
+        let graveyard = ast::ZoneRef {
+            zone: ast::Zone::Graveyard,
+            position: None,
+            depth: None,
+            owner: Some(Box::new(
+                ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any,
+            )),
+        };
+        let ast::ReplacementInstructionReplace::Effects(result) = replace.as_ref() else {
+            return Err(reject());
+        };
+        let [sentence] = result.effects.as_slice() else {
+            return Err(reject());
+        };
+        let [ast::Effect::Exile(exile)] = sentence.steps.as_slice() else {
+            return Err(reject());
+        };
+        let expected = ast::EffectExile {
+            what: Box::new(ast::ObjectRef::ReplacementEventObject(Box::new(
+                ast::ObjectRefReplacementEventObject {
+                    role: ast::ObjectRefReplacementEventObjectRole::Affected,
+                },
+            ))),
+            optional: None,
+            decided_by: None,
+            starting_with: None,
+            for_each: None,
+            for_each_beyond: None,
+            for_each_vote: None,
+            duration: None,
+            from: None,
+            who: None,
+            face_down: None,
+            counters: None,
+            pile: None,
+        };
+        if !own_name
+            || event.from.as_deref() != Some(&ast::ObjectFilterZoneChangeHistoryFrom::Anywhere)
+            || event.to.as_deref() != Some(&graveyard)
+            || event.not_controlled_by_before.is_some()
+            || event.resolving.is_some()
+            || *occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
+            || condition.is_some()
+            || optional.is_some()
+            || *sentence != core_sentence(sentence.steps.clone(), None)?
+            || **exile != expected
+        {
+            return Err(reject());
+        }
+        Ok(StaticAbility {
+            functioning_zone: FunctioningZone::Any,
+            effect: kir::StaticEffect::Rule {
+                rule: kir::StaticRule::ExileSourceInsteadOfGraveyard,
+                condition: None,
+            },
+        })
+    };
+    Some(proof())
 }
 
 pub(super) fn unproved_form(keyword: &ast::KeywordInstance) -> Option<&'static str> {
@@ -356,6 +454,7 @@ const NAMED: &[&str] = &[
     "escalate",
     "overload",
     "spectacle",
+    "disturb",
     "split second",
     "outlast",
     "living weapon",
@@ -387,6 +486,7 @@ const NAMED: &[&str] = &[
     "landwalk",
     "prowess",
     "extort",
+    "storm",
     "crew",
     "bushido",
     "afterlife",
@@ -479,7 +579,7 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
     let allowed: &[&str] = match name {
         "kicker" | "multikicker" | "buyback" | "evoke" | "echo" | "entwine" | "escalate"
         | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback"
-        | "morph" | "megamorph" | "outlast" | "spectacle" => &["cost"],
+        | "morph" | "megamorph" | "outlast" | "spectacle" | "disturb" => &["cost"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],
         "equip" | "typecycling" => &["cost", "filter"],
@@ -1344,15 +1444,20 @@ pub(super) fn overload(
     })
 }
 
-pub(super) fn spectacle(
+pub(super) fn alternative_mana(
     keyword: &ast::KeywordInstance,
     block: u32,
     text: &str,
 ) -> Result<OptionalAdditionalManaCost, Failure> {
+    let name = match keyword.keyword.as_str() {
+        mtg_contracts::SPECTACLE_COST => "Spectacle",
+        mtg_contracts::DISTURB_COST => "Disturb",
+        _ => return Err(invalid("keyword", "missing alternative mana keyword name")),
+    };
     Ok(OptionalAdditionalManaCost {
-        identity: mtg_contracts::SPECTACLE_COST.into(),
+        identity: keyword.keyword.clone(),
         source_block: block,
-        mana: keyword_mana(keyword, "Spectacle", text)?,
+        mana: keyword_mana(keyword, name, text)?,
         repeatable: false,
         permanent_completion: None,
     })
@@ -1537,6 +1642,7 @@ pub(super) fn enchant(keyword: &ast::KeywordInstance, text: &str) -> Result<Targ
 const TRIGGERED: &[(&str, bool)] = &[
     ("prowess", false),
     ("extort", false),
+    ("storm", false),
     ("bushido", true),
     ("afterlife", true),
     ("soulshift", true),
@@ -2072,7 +2178,11 @@ pub(super) fn ward_printed(
 fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility {
     TriggeredAbility {
         modal: None,
-        functioning_zone: FunctioningZone::Battlefield,
+        functioning_zone: if pattern.casts_source() {
+            FunctioningZone::Stack
+        } else {
+            FunctioningZone::Battlefield
+        },
         condition: TriggerCondition::Event {
             pattern,
             intervening_if: None,
@@ -2152,6 +2262,20 @@ pub(super) fn triggered(
         object: Ref::Source,
     };
     let pattern = match keyword.keyword.as_str() {
+        // CR 702.40a: copies use the exact source spell and count casts
+        // by every player earlier in the turn.
+        "storm" if !permanent => {
+            program
+                .instructions
+                .push(kernel(Node::CopySourceForEarlierCasts, block));
+            EventPattern::Cast {
+                caster: PlayerExpr::you(Context::Triggered),
+                spell: Pred::source(),
+                nth: None,
+                targets_source: false,
+                target: Pred::default(),
+            }
+        }
         // CR 702.101a–b: one white or black mana per trigger, followed by
         // simultaneous loss and gain from the amount actually lost.
         "extort" if permanent => {
