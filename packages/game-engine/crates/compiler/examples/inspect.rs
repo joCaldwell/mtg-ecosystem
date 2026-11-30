@@ -6,7 +6,7 @@
 //! of the records that lowered, for schema validation.
 //! `inspect --schema` prints the executable catalog JSON Schema.
 use mtg_compiler::CompileResult;
-use std::io::{BufRead, BufReader};
+use std::path::Path;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
@@ -27,52 +27,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if names.is_empty() {
         return Err("inspect requires at least one exact card name".into());
     }
-    let mut lines = BufReader::new(std::fs::File::open(archive)?).lines();
-    let manifest = lines.next().ok_or("empty archive")??;
+    let records = mtg_compiler::coverage::inspect_records(Path::new(archive), names)?;
+    if records.is_empty() {
+        return Err("no requested card names found in the archive".into());
+    }
     let mut definitions = vec![];
-    let mut matched = false;
-    for line in lines {
-        let line = line?;
-        if !names.iter().any(|name| {
-            line.contains(&format!(
-                "\"name\":{}",
-                serde_json::to_string(name).unwrap()
-            ))
-        }) {
-            continue;
-        }
-        let row: serde_json::Value = serde_json::from_str(&line)?;
-        if !names.iter().any(|name| row["source"]["name"] == **name) {
-            continue;
-        }
-        matched = true;
-        let result = mtg_compiler::compile(&manifest, &line);
-        if let CompileResult::Invalid { path, reason } = &result
-            && path == "manifest"
-        {
-            return Err(reason.clone().into());
-        }
+    for record in records {
         if catalog {
-            if let CompileResult::Lowered { definition } = result {
+            if let CompileResult::Lowered { definition } = record.result {
                 definitions.push(*definition);
             }
             continue;
         }
-        let mut result = serde_json::to_value(result)?;
+        let mut result = serde_json::to_value(record.result)?;
         if let Some(provenance) = result["definition"].get_mut("provenance") {
             *provenance = serde_json::Value::Null;
         }
         println!(
             "{}",
             serde_json::to_string(&serde_json::json!({
-                "name": row["source"]["name"],
-                "oracle_text": row["source"]["oracle_text"],
+                "name": record.name,
+                "oracle_text": record.oracle_text,
                 "result": result,
             }))?
         );
-    }
-    if !matched {
-        return Err("no requested card names found in the archive".into());
     }
     if catalog {
         definitions.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));

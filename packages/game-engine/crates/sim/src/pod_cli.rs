@@ -10,6 +10,9 @@ use mtg_sim::{
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::BufReader, path::Path, time::Instant};
 
+#[cfg(test)]
+mod tests;
+
 fn bulk_args<'a>(
     args: &'a [String],
     usage: &str,
