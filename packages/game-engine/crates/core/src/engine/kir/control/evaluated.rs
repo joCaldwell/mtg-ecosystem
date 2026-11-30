@@ -2,7 +2,7 @@
 use super::*;
 use mtg_contracts::kir::{
     self, Absent, AbsentReason, Atom, DamageTo, Distribution, Evaluated, EvaluatedVerb,
-    OperandSlot, QuantityDomain, Resolved, ResultZone, Stat, StepRole,
+    OperandSlot, PlayAction, QuantityDomain, Resolved, ResultZone, Stat, StepRole, Until,
 };
 mod hidden;
 mod movement;
@@ -470,6 +470,49 @@ impl RulesTxn {
 
     /// CR 400.7j, 111.8: only the successor named by the producer and
     /// still in its recorded public zone can be acted on.
+    /// CR 611.2a-b, 400.7: one continuous effect names the exact exiled
+    /// successors still in exile as the step is performed. With none, the
+    /// step creates nothing.
+    fn grant_play(
+        &mut self,
+        task: Task,
+        what: &SetExpr,
+        action: PlayAction,
+        until: Until,
+        block: u32,
+    ) -> Result<(), String> {
+        let mut objects = match self.evaluated_objects(&task, what)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => vec![],
+        };
+        objects.sort();
+        objects.dedup();
+        if objects.is_empty() {
+            return self.complete_evaluated(
+                &task,
+                None,
+                [InstructionOutcome::Effect { actual: None }],
+            );
+        }
+        let frame = self.kernel_root()?.clone();
+        let actual = self.create_resolved_effect(
+            &frame,
+            ResolvedEffectKind::PlayPermission {
+                objects,
+                action,
+                until,
+            },
+            block,
+        )?;
+        self.complete_evaluated(
+            &task,
+            None,
+            [InstructionOutcome::Effect {
+                actual: Some(actual),
+            }],
+        )
+    }
+
     fn live_result(
         &self,
         task: &Task,
@@ -752,7 +795,10 @@ impl RulesTxn {
             // CR 102.2-102.3, 800.4a: the players of the set still in the game.
             Amount::CountPlayers { players } => match self.denoted_players(task, players)? {
                 Resolved::Present(players) => Quantity::from(
-                    players.iter().filter(|player| self.is_live(**player)).count() as i64,
+                    players
+                        .iter()
+                        .filter(|player| self.is_live(**player))
+                        .count() as i64,
                 ),
                 Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
             },
@@ -850,6 +896,9 @@ impl RulesTxn {
                 }
                 false
             }
+            Evaluated::GrantPlay { what, .. } => {
+                matches!(self.evaluated_objects(task, what)?, Resolved::Present(objects) if !objects.is_empty())
+            }
             Evaluated::Counter { .. }
             | Evaluated::Search { .. }
             | Evaluated::Shuffle { .. }
@@ -906,6 +955,14 @@ impl RulesTxn {
         if let Evaluated::Shuffle { player } = operands {
             return self.evaluate_shuffle(task, player, block);
         }
+        if let Evaluated::GrantPlay {
+            what,
+            action,
+            until,
+        } = operands
+        {
+            return self.grant_play(task, what, action, until, block);
+        }
         if matches!(
             operands,
             Evaluated::TapStatus { .. }
@@ -961,6 +1018,9 @@ impl RulesTxn {
         match signature.distribution {
             Distribution::EachSimultaneous if signature.verb == EvaluatedVerb::Mill => {
                 self.perform_mill(&task, players, &amount, block)
+            }
+            Distribution::EachSimultaneous if signature.verb == EvaluatedVerb::ExileLibraryTop => {
+                self.perform_library_exile(&task, players, &amount, block)
             }
             Distribution::Single if signature.verb == EvaluatedVerb::AdditionalLandPlays => {
                 let frame = self.kernel_root()?.clone();
@@ -1586,6 +1646,7 @@ impl RulesTxn {
                 | EvaluatedVerb::Sacrifice
                 | EvaluatedVerb::Discard
                 | EvaluatedVerb::Mill
+                | EvaluatedVerb::ExileLibraryTop
                 | EvaluatedVerb::Move
         );
         let rules = &self.state.rules;

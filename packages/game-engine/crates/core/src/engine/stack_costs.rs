@@ -1228,8 +1228,12 @@ impl RulesTxn {
                     }
                     // CR 715.3d: an adventurer exiled by its resolving
                     // Adventure, cast normally. Replay authenticates the
-                    // exiled incarnation's permission.
-                    Zone::Exile => self.adventurer_cast_from_exile(entry)?,
+                    // exiled incarnation's permission. CR 611.2a-b: or a
+                    // card cast under a resolved effect's permission.
+                    Zone::Exile => {
+                        self.adventurer_cast_from_exile(entry)?
+                            || self.permitted_cast_from_exile(entry)
+                    }
                     Zone::Battlefield | Zone::Library { .. } | Zone::Stack => false,
                 };
             if !consistent {
@@ -1245,6 +1249,7 @@ impl RulesTxn {
         if entry.kind.is_spell()
             && entry.cast_from == Zone::Exile
             && !self.adventurer_cast_from_exile(entry)?
+            && !self.permitted_cast_from_exile(entry)
         {
             return Err("snapshot alternative casting cost/origin invariant".into());
         }

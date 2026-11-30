@@ -486,6 +486,8 @@ pub enum Capability {
     BoardWipesV1,
     SelfSpellProtectionV1,
     StackActionRestrictionV1,
+    /// CR 406.3, 611.2a-b: exile library cards and permit playing them.
+    ExilePlayPermissionV1,
     AnnouncedXDrawV1,
     EachPlayerDrawV1,
     AnnouncedXEffectsV1,

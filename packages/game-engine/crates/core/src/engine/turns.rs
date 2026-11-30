@@ -86,9 +86,7 @@ impl RulesTxn {
             && definition.capabilities.contains(&Capability::LandPlayV1)
             && self.state.rules.cards[&card].owner == player
             && (object.zone == (Zone::Hand { owner: player })
-                || (object.zone == Zone::Exile
-                    && object.adventure_player == Some(player)
-                    && face == CardFace::Front)))
+                || self.exile_permission(player, object, face, true)))
     }
     pub(super) fn play_land(
         &mut self,

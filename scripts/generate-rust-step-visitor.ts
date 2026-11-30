@@ -110,9 +110,9 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   ]);
   // Literal discriminants are stripped from the payload by the decoder.
   // Emit their clause at the discriminant's archive path.
+  // A play permission's "may" is carried once, by its `permission` field.
   const clauseTags = new Map<string, [string, string]>([
     ["EffectOptionalGroup", ["effect", "May"]],
-    ["EffectGrantPlayPermission", ["effect", "May"]],
     ["EffectAdditionalLandPlays", ["effect", "May"]],
     ["StaticEffectAdditionalLandPlays", ["static", "May"]],
     ["StaticEffectEntryChoice", ["static", "May"]],

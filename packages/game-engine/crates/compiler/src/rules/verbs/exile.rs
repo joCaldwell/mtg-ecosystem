@@ -50,6 +50,11 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
 }
 
 fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
+    if let Some((owner, count)) = library_prefix(what)? {
+        let player = library_owner(cx, owner)?;
+        let amount = pilot_amount(cx, count)?;
+        return Ok(cx.act(Verb::ExileLibraryTop { player, amount }));
+    }
     if let ast::ObjectRef::ZoneCards(zone) = what {
         let ast::ObjectRefZoneCards { zone, owner } = &**zone;
         if *zone != ast::ObjectRefZoneCardsZone::Graveyard {
@@ -126,4 +131,83 @@ pub(super) fn optional_step(
         },
         source_block,
     })
+}
+
+/// CR 401.2, 406.3: "the top N cards of [a player's] library", printed as a
+/// library prefix or as top-positioned library cards.
+fn library_prefix(
+    what: &ast::ObjectRef,
+) -> Result<
+    Option<(
+        Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
+        &ast::Amount,
+    )>,
+    Failure,
+> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top;
+    let (zone, position, count) = match what {
+        ast::ObjectRef::LibraryCards(prefix) => {
+            let ast::ObjectRefLibraryCards {
+                position,
+                count,
+                of,
+            } = &**prefix;
+            (&**of, Some(*position), &**count)
+        }
+        ast::ObjectRef::Filter(set) => {
+            let ast::ObjectRefFilter {
+                filter,
+                count,
+                up_to: None,
+                group_constraints: None,
+                random: None,
+            } = &**set
+            else {
+                return Ok(None);
+            };
+            let Some(zone) = filter
+                .zone
+                .as_deref()
+                .filter(|zone| zone.zone == ast::Zone::Library)
+            else {
+                return Ok(None);
+            };
+            if filter.cls != Some(ast::ObjectFilterCls::Card)
+                || crate::operands::present_fields(filter) != ["cls", "zone"]
+            {
+                return Err(operand("exile_library", "qualified"));
+            }
+            (zone, zone.position, &**count)
+        }
+        _ => return Ok(None),
+    };
+    match zone {
+        ast::ZoneRef {
+            zone: ast::Zone::Library,
+            owner,
+            depth: None,
+            position: zone_position,
+        } if position == Some(Top) && zone_position.is_none_or(|p| p == Top) => {
+            Ok(Some((owner.as_deref(), count)))
+        }
+        _ => Err(operand("exile_library", "position")),
+    }
+}
+
+/// CR 401.1: whose library a printed owner names.
+fn library_owner(
+    cx: &mut StepCx<'_>,
+    owner: Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
+) -> Result<PlayerExpr, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    match owner {
+        Some(Owner::Your) => Ok(PlayerExpr::you(cx.context)),
+        Some(Owner::EachPlayer | Owner::AllPlayers) => Ok(PlayerExpr::EachPlayer),
+        Some(Owner::EachOpponent | Owner::AllOpponents) => Ok(PlayerExpr::EachOpponent),
+        Some(Owner::PlayerRef(player)) => pilot_player(cx, player),
+        other => Err(operand(
+            "exile_library_owner",
+            other.map_or_else(|| "none".into(), |o| variant(o)),
+        )),
+    }
 }

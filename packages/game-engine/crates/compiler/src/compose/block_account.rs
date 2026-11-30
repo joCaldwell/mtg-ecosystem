@@ -768,6 +768,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Fight(_)
                 | E::GainAbilities(_)
                 | E::GainControl(_)
+                | E::GrantPlayPermission(_)
                 | E::GetCounters(_)
                 | E::LookAt(_)
                 | E::Mill(_)

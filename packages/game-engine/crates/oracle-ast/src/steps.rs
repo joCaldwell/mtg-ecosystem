@@ -8454,7 +8454,6 @@ impl Visit for EffectGrantPlayPermissionDurationUntilLeavesBattlefield {
 
 impl Visit for EffectGrantPlayPermission {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        walk.clause(path, "effect", PrintedClause::May);
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
         walk.clause(path, "permission", PrintedClause::May);
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
