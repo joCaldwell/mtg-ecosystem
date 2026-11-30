@@ -1,15 +1,10 @@
-//! Common R6 integrity checks. The legacy lowerer never receives this data.
-use super::r6::{FaceR6, FaceStatus};
+//! Shared schema-5 printed evidence verification.
+use super::r6::{FaceStatus, Schema5Face};
 use super::{Failure, RawValue, decode, invalid, sha256};
 use mtg_oracle_ast::printed::*;
 use serde::Deserialize;
 use serde_json::Value;
 
-#[allow(
-    dead_code,
-    reason = "Later Stage 2 families will opt into the remaining proof operations"
-)]
-pub(crate) mod evidence;
 mod facts;
 mod nodes;
 mod quotes;
@@ -35,23 +30,12 @@ struct LegacyLine {
     error: Option<String>,
 }
 
-pub(super) struct VerifiedFace {
-    normalized: String,
-    blocks: Vec<Option<VerifiedBlock>>,
-    quotes: quotes::Quotes,
-}
-
-struct VerifiedBlock {
-    ast: Value,
-    quotes: quotes::BlockRegions,
-}
-
 pub(super) fn verify(
     source: &Value,
-    faces: &[FaceR6],
+    faces: &[Schema5Face],
     printed: &PrintedCard,
     claims: &mut NameClaims,
-) -> Result<(Option<String>, Vec<Option<VerifiedFace>>), Failure> {
+) -> Result<Option<String>, Failure> {
     let source_faces = match &source["card_faces"] {
         Value::Null => std::slice::from_ref(source),
         Value::Array(faces) if !faces.is_empty() => faces,
@@ -65,7 +49,6 @@ pub(super) fn verify(
     }
     let mut all_parsed = true;
     let mut raw_abilities = Vec::new();
-    let mut verified = Vec::with_capacity(faces.len());
     for (index, ((source_face, legacy), printed)) in source_faces
         .iter()
         .zip(faces)
@@ -103,7 +86,6 @@ pub(super) fn verify(
                     return Err(reject("P2", "missing-text presence mismatch"));
                 }
                 all_parsed = false;
-                verified.push(None);
                 continue;
             }
             _ => return Err(reject("P2", "source oracle_text and face state disagree")),
@@ -138,26 +120,22 @@ pub(super) fn verify(
             .as_str()
             .or_else(|| source["type_line"].as_str())
             .unwrap_or("");
-        verified.push(match printed {
-            PrintedFace::Read(value) => Some(
+        match printed {
+            PrintedFace::Read(value) => {
                 verify_face(original, legacy.lines, value, name, type_line, claims)
-                    .map_err(|error| invalid(&format!("{path}/{}", error.path), error.reason))?,
-            ),
+                    .map_err(|error| invalid(&format!("{path}/{}", error.path), error.reason))?;
+            }
             PrintedFace::Unmappable(value)
                 if (original.contains('~')
                     && value.reason == PrintedFaceUnmappableReason::RawTilde)
                     || (!original.contains('~')
                         && original.contains('\0')
-                        && value.reason == PrintedFaceUnmappableReason::RawNul) =>
-            {
-                None
-            }
+                        && value.reason == PrintedFaceUnmappableReason::RawNul) => {}
             PrintedFace::Unmappable(_) => return Err(reject("P2", "unproved unmappable face")),
             PrintedFace::MissingOracleText(_) => unreachable!(),
-        });
+        }
     }
-    let digest = all_parsed.then(|| sha256(format!("[{}]", raw_abilities.join(",")).as_bytes()));
-    Ok((digest, verified))
+    Ok(all_parsed.then(|| sha256(format!("[{}]", raw_abilities.join(",")).as_bytes())))
 }
 
 fn verify_face(
@@ -167,7 +145,7 @@ fn verify_face(
     name: &str,
     type_line: &str,
     claims: &mut NameClaims,
-) -> Result<VerifiedFace, Failure> {
+) -> Result<(), Failure> {
     let normalized = legacy
         .iter()
         .map(|line| line.text.as_str())
@@ -194,7 +172,6 @@ fn verify_face(
         return Err(invalid("P6", "printed and legacy blocks differ in count"));
     }
     let quotes = quotes::Quotes::new(&lines, &face.edits);
-    let mut blocks = Vec::with_capacity(legacy.len());
     let mut first = 0;
     let mut n_start = 0;
     for (index, (block, legacy)) in face.blocks.iter().zip(legacy).enumerate() {
@@ -233,10 +210,6 @@ fn verify_face(
                     original,
                     &quotes,
                 )?;
-                blocks.push(Some(VerifiedBlock {
-                    quotes: nodes.quotes,
-                    ast: legacy.ability.unwrap(),
-                }));
             }
             PrintedBlock::Failed(block)
                 if !legacy.ok
@@ -255,7 +228,6 @@ fn verify_face(
                     original,
                     &quotes,
                 )?;
-                blocks.push(None);
             }
             _ => return Err(reject("P6", "block range, status or legacy parse mismatch")),
         }
@@ -265,11 +237,7 @@ fn verify_face(
     if first != lines.len() {
         return Err(invalid("P6", "blocks do not partition normalized lines"));
     }
-    Ok(VerifiedFace {
-        normalized,
-        blocks,
-        quotes,
-    })
+    Ok(())
 }
 
 #[cfg(test)]

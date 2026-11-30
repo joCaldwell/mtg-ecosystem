@@ -316,31 +316,111 @@ fn validate_program(
     Ok(())
 }
 
-/// A group leaf with its member slot erased: equal shapes are the same
-/// action applied to different members. A leaf reading a resolution-time
-/// count has no shape: each member's leaf would re-read the count after
-/// earlier members changed (CR 608.2h).
-fn group_leaf_shape(node: &kir::Node) -> Option<serde_json::Value> {
-    fn erase(value: &mut serde_json::Value) -> bool {
-        match value {
-            serde_json::Value::Object(map) => {
-                if matches!(
-                    map.get("amount").and_then(|a| a.as_str()),
-                    Some("count" | "greatest" | "devotion")
-                ) {
-                    return false;
-                }
-                if map.get("ref").and_then(|r| r.as_str()) == Some("target") {
-                    map.insert("slot".into(), 0.into());
-                }
-                map.values_mut().all(erase)
-            }
-            serde_json::Value::Array(items) => items.iter_mut().all(erase),
-            _ => true,
-        }
+fn erase_member_slot(reference: &mut kir::Ref) {
+    if let kir::Ref::Target { slot } = reference {
+        *slot = 0;
     }
-    let mut value = serde_json::to_value(node).ok()?;
-    erase(&mut value).then_some(value)
+}
+
+/// A count over the changing board has no per-member shape (CR 608.2h).
+fn normalize_group_amount(amount: &mut kir::Amount) -> bool {
+    use kir::{Amount, PlayerExpr};
+    match amount {
+        Amount::Count { .. } | Amount::Greatest { .. } | Amount::Devotion { .. } => return false,
+        // These amounts have no evaluator in a standalone group leaf.
+        Amount::CountChosenCreatureType { .. }
+        | Amount::Total { .. }
+        | Amount::Distinct { .. }
+        | Amount::UpkeepsInControl { .. } => return false,
+        Amount::Times { of, .. } | Amount::Half { of, .. } => return normalize_group_amount(of),
+        Amount::Sum { terms } => return terms.iter_mut().all(normalize_group_amount),
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => {
+            return normalize_group_amount(minuend) && normalize_group_amount(subtrahend);
+        }
+        Amount::Var { of: object }
+        | Amount::StatOf { object, .. }
+        | Amount::CountersOn { object, .. }
+        | Amount::BlockersOf { object, .. } => erase_member_slot(object),
+        Amount::LifeOf { player } | Amount::OtherCastsManaValue { caster: player } => {
+            match player {
+                PlayerExpr::Is { who }
+                | PlayerExpr::ControllerOf { object: who }
+                | PlayerExpr::OwnerOf { object: who } => erase_member_slot(who),
+                PlayerExpr::EachOpponent | PlayerExpr::EachPlayer => {}
+            }
+        }
+        Amount::Fixed { .. } | Amount::OpponentsAttacked {} => {}
+    }
+    true
+}
+
+/// Compare independent leaves after erasing the member slot from their typed
+/// operands. `group_leaf_slot` proves all target reads name that same member.
+fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
+    use kir::{Change, CombatProhibitionScope, DamageTo, Destination, PumpDelta, Ref, SetExpr};
+    if node.group_leaf_slot() != Some(member) {
+        return None;
+    }
+    let mut verb = node.verb()?.clone();
+    let recipient = match &mut verb {
+        Verb::Damage {
+            to: DamageTo::Ref { who },
+            amount,
+            ..
+        } => {
+            if !normalize_group_amount(amount) {
+                return None;
+            }
+            who
+        }
+        Verb::RestrictCombat {
+            affects: CombatProhibitionScope::Target { target },
+            ..
+        } => target,
+        Verb::PutCounters {
+            on: SetExpr::One { object },
+            amount,
+            ..
+        } => {
+            if !normalize_group_amount(amount) {
+                return None;
+            }
+            object
+        }
+        Verb::ModifyUntil {
+            what: SetExpr::One { object },
+            change,
+            ..
+        } => {
+            let independent = match change {
+                Change::PowerToughness { power, toughness } => {
+                    normalize_group_amount(power) && normalize_group_amount(toughness)
+                }
+                Change::PowerToughnessX { power, toughness } => {
+                    [power, toughness].into_iter().all(|delta| match delta {
+                        PumpDelta::Counted { amount, .. } => normalize_group_amount(amount),
+                        PumpDelta::Fixed { .. } | PumpDelta::X { .. } => true,
+                    })
+                }
+                Change::AddKeywords { .. } => true,
+                _ => false,
+            };
+            if !independent {
+                return None;
+            }
+            object
+        }
+        Verb::Move {
+            what: SetExpr::One { object },
+            to: Destination::OwnerHand | Destination::Exile,
+        } => object,
+        _ => return None,
+    };
+    *recipient = Ref::Target { slot: 0 };
+    Some(verb)
 }
 
 pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<(), String> {
@@ -514,17 +594,18 @@ fn validate_target_bindings(
             }) => graveyard,
             _ => false,
         };
-        let leaves = !targeted.is_empty()
-            && targeted.len().is_multiple_of(count)
-            && targeted.chunks(count).all(|run| {
-                let shape = group_leaf_shape(run[0]);
-                run.iter().enumerate().all(|(k, node)| {
-                    order_free(node)
-                        && node.group_leaf_slot() == Some(k as u32)
-                        && shape.is_some()
-                        && group_leaf_shape(node) == shape
-                })
-            });
+        let leaves =
+            !targeted.is_empty()
+                && targeted.len().is_multiple_of(count)
+                && targeted.chunks(count).all(|run| {
+                    let Some(shape) = group_leaf_shape(run[0], 0) else {
+                        return false;
+                    };
+                    order_free(run[0])
+                        && run.iter().enumerate().skip(1).all(|(k, node)| {
+                            group_leaf_shape(node, k as u32).as_ref() == Some(&shape)
+                        })
+                });
         // CR 608.2f, 603.2c: counters on each legal member are one
         // simultaneous placement over the whole group.
         let placement = battlefield
@@ -2601,12 +2682,44 @@ mod tests {
         let mut mismatched = both;
         mismatched.instructions[1] = Instruction::act(destroy(1), 0);
         assert!(super::program(&mismatched, Context::Spell, None, false).is_err());
-        // A resolution-time count is never re-read once per member.
+        // Erase the member slot in both the recipient and the nested amount.
+        let measured = |slot, observed| Verb::PutCounters {
+            on: kir::SetExpr::target(slot),
+            counter: kir::CounterKind::PlusOnePlusOne,
+            amount: kir::Amount::Sum {
+                terms: vec![
+                    kir::Amount::fixed(1),
+                    kir::Amount::StatOf {
+                        object: kir::Ref::Target { slot: observed },
+                        stat: kir::Stat::Power,
+                    },
+                ],
+            },
+        };
+        let mut measured_group = program(
+            vec![
+                Instruction::act(measured(0, 0), 0),
+                Instruction::act(measured(1, 1), 0),
+            ],
+            creatures.clone(),
+        );
+        super::program(&measured_group, Context::Spell, None, false).unwrap();
+        measured_group.instructions[1] = Instruction::act(measured(1, 0), 0);
+        assert!(
+            super::program(&measured_group, Context::Spell, None, false)
+                .unwrap_err()
+                .contains("group_requires_batch_or_order_free_leaves")
+        );
+        // A resolution-time count is never re-read once per member, even
+        // when it is nested in an otherwise valid amount.
         let counted = |slot| Verb::PutCounters {
             on: kir::SetExpr::target(slot),
             counter: kir::CounterKind::PlusOnePlusOne,
-            amount: kir::Amount::Count {
-                set: kir::SetExpr::battlefield(kir::Pred::creatures()),
+            amount: kir::Amount::Half {
+                of: Box::new(kir::Amount::Count {
+                    set: kir::SetExpr::battlefield(kir::Pred::creatures()),
+                }),
+                round_up: false,
             },
         };
         assert!(
@@ -2616,7 +2729,8 @@ mod tests {
                 None,
                 false
             )
-            .is_err()
+            .unwrap_err()
+            .contains("group_requires_batch_or_order_free_leaves")
         );
         // A group identity cannot be split across different occurrences.
         let mut split = creatures.clone();
