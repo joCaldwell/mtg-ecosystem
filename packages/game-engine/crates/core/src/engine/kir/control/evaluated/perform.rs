@@ -61,6 +61,18 @@ impl RulesTxn {
                 else {
                     return self.complete_evaluated(&task, None, [empty]);
                 };
+                if operands.amount().is_none() {
+                    // CR 701.21a: "sacrifices all ... they control": every
+                    // qualifying permanent each player controls, without a
+                    // choice, in one event.
+                    let mut chosen = vec![];
+                    for player in players {
+                        for object in self.kernel_sacrifice_candidates(&task, operands, player)? {
+                            chosen.push((player, object));
+                        }
+                    }
+                    return self.commit_kernel_moves(task, chosen, block);
+                }
                 if amount == Quantity::zero() || players.is_empty() {
                     return self.complete_evaluated(&task, Some(performed), [empty]);
                 }

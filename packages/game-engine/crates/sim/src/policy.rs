@@ -163,6 +163,8 @@ pub struct PolicyMemory {
     /// The activations the pending priority decision offers, when one is
     /// published; Develop never selects an activation outside them.
     offered_activations: Option<Vec<Action<Viewer>>>,
+    /// CR 508.1h: the turn this seat last declared attacks with a cost.
+    taxed_declaration: Option<u64>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PaymentAction {
@@ -700,8 +702,17 @@ impl Strategy<'_> {
                 Answer::Pick { picks }
             }
             (Reason::Attackers, Shape::Pick { slots, .. }) => {
-                let mut picks = vec![];
-                for slot in slots {
+                // CR 508.1h: after a taxed declaration this turn was not
+                // paid (and the game returned to the declaration), declare
+                // only attacks that cost nothing.
+                let retry = self.memory.taxed_declaration == Some(v.turn.number);
+                let mut picks = vec![vec![]; slots.len()];
+                let mut plan = None;
+                // Required attackers first, so a taxed plan never taps one.
+                let mut order: Vec<_> = (0..slots.len()).collect();
+                order.sort_by_key(|n| slots[*n].min == 0);
+                for n in order {
+                    let slot = &slots[n];
                     let subject = object(slot.subject.ok_or("missing attacker")?)?;
                     let attack = self.policy == Policy::Develop
                         && v.objects.iter().any(|o| {
@@ -712,20 +723,61 @@ impl Strategy<'_> {
                                     .and_then(|c| c.power.as_ref())
                                     .is_some_and(|p| p > &Quantity::zero())
                         });
-                    let defender = slot.allowed.iter().copied().min_by_key(|i| {
-                        match &d.candidates[*i as usize] {
-                            Candidate::Object { .. } => 0,
-                            Candidate::Player { player } => 1 + (player.0 + 4 - v.viewer.0) % 4,
-                            _ => u8::MAX,
-                        }
-                    });
                     // CR 508.1d: a required attacker with a legal defender attacks.
-                    picks.push(
-                        defender
-                            .filter(|_| attack || slot.min > 0)
-                            .into_iter()
-                            .collect(),
-                    );
+                    if !attack && slot.min == 0 {
+                        continue;
+                    }
+                    let mut defenders = slot.allowed.clone();
+                    defenders.sort_by_key(|i| match &d.candidates[*i as usize] {
+                        Candidate::Object { .. } => 0,
+                        Candidate::Player { player } => 1 + (player.0 + 4 - v.viewer.0) % 4,
+                        _ => u8::MAX,
+                    });
+                    for defender in defenders {
+                        picks[n] = vec![defender];
+                        let Some(game) = game else { break };
+                        // CR 508.1h: the engine quotes the declaration's total
+                        // cost to attack. Keep the attack when the total is
+                        // free, or when a plan that taps no chosen attacker
+                        // pays it (and this turn's earlier one was not unpaid).
+                        let answer = Answer::Pick {
+                            picks: picks.clone(),
+                        };
+                        let Ok(cost) = game.quote_attack_cost(v.viewer, &answer) else {
+                            picks[n].clear();
+                            continue;
+                        };
+                        if cost.generic == Quantity::zero() && cost.colored.is_empty() {
+                            plan = None;
+                            break;
+                        }
+                        let attackers = picks
+                            .iter()
+                            .zip(slots)
+                            .filter(|(pick, _)| !pick.is_empty())
+                            .filter_map(|(_, slot)| object(slot.subject?).ok())
+                            .collect::<Vec<_>>();
+                        let reserved = attackers.iter().collect::<Vec<_>>();
+                        if !retry
+                            && let Some(paid) = mana_policy::plan_with_reservations(
+                                self.catalog,
+                                v,
+                                &cost,
+                                None,
+                                &[],
+                                &reserved,
+                            )
+                        {
+                            plan = Some((cost, paid));
+                            break;
+                        }
+                        picks[n].clear();
+                    }
+                }
+                if let Some((cost, plan)) = plan {
+                    self.memory.taxed_declaration = Some(v.turn.number);
+                    self.memory.mana_plan = plan;
+                    self.memory.payment.announced_cost = Some(cost);
                 }
                 Answer::Pick { picks }
             }

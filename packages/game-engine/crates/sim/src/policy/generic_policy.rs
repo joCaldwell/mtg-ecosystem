@@ -1062,9 +1062,28 @@ impl Strategy<'_> {
                 }
                 kernel!(Sacrifice {
                     player: kir::PlayerExpr::EachPlayer,
+                    count,
+                    filter,
                     ..
                 }) => {
                     found = true;
+                    // "Sacrifices all": every matching permanent goes.
+                    if count.is_none() {
+                        for o in &v.objects {
+                            if o.zone == Zone::Battlefield
+                                && v.live_turn_order.contains(&o.controller)
+                                && query::matches_battlefield_pred(
+                                    &query::in_view(v, o),
+                                    v.viewer,
+                                    filter,
+                                )
+                                .is_yes()
+                            {
+                                lost.insert(o.handle.0.clone());
+                            }
+                        }
+                        continue;
+                    }
                     let creatures = kir::Pred::creatures();
                     for player in &v.live_turn_order {
                         if let Some(o) = v

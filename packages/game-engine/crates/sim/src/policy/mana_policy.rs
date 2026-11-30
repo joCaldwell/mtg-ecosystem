@@ -492,6 +492,8 @@ fn production_colors(
             .filter(|color| devotion(view, controller, *color) > Quantity::zero())
             .collect(),
         ManaProduction::CommanderColor => commander_colors(view, controller),
+        // Unbound, a choice that includes the entry color knows only its
+        // printed colors.
         ManaProduction::Choose { colors, .. } => colors.clone(),
         ManaProduction::LandsCouldProduce {
             controller: lands,

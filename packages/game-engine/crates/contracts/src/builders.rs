@@ -186,7 +186,7 @@ impl TriggeredAbility {
                 player: kir::PlayerExpr::ControllerOf {
                     object: kir::Ref::Source,
                 },
-                count: kir::Amount::fixed(1),
+                count: Some(kir::Amount::fixed(1)),
                 filter: kir::Pred::source(),
                 greatest_power: false,
             }),
@@ -230,7 +230,7 @@ impl TriggeredAbility {
                 payment,
                 node: Box::new(kir::Node::Do(kir::Verb::Sacrifice {
                     player: you,
-                    count: kir::Amount::fixed(1),
+                    count: Some(kir::Amount::fixed(1)),
                     filter: kir::Pred::source(),
                     greatest_power: false,
                 })),

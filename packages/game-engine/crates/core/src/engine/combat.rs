@@ -443,11 +443,15 @@ impl RulesTxn {
                     let subject_index =
                         candidate_index(&mut candidates, Candidate::Object { object: subject });
                     let mut allowed = Vec::new();
+                    // CR 508.1d: a requirement obliges only an attack that
+                    // costs nothing.
+                    let mut free = false;
                     if attacking {
                         for defender in self.live_players() {
                             if defender != player
                                 && self.attack_defender_permitted(subject, defender, false)?
                             {
+                                free = free || self.attack_is_free(subject, defender, false)?;
                                 allowed.push(candidate_index(
                                     &mut candidates,
                                     Candidate::Player { player: defender },
@@ -458,6 +462,7 @@ impl RulesTxn {
                             if self.is_live(defender)
                                 && self.attack_defender_permitted(subject, defender, true)?
                             {
+                                free = free || self.attack_is_free(subject, defender, true)?;
                                 allowed.push(candidate_index(
                                     &mut candidates,
                                     Candidate::Object { object },
@@ -485,9 +490,7 @@ impl RulesTxn {
                             SlotRole::BlockWith
                         },
                         subject: Some(subject_index),
-                        min: u32::from(
-                            attacking && !allowed.is_empty() && self.must_attack(subject)?,
-                        ),
+                        min: u32::from(attacking && free && self.must_attack(subject)?),
                         max: if attacking {
                             1
                         } else {
@@ -663,10 +666,13 @@ impl RulesTxn {
                 if defender == player {
                     continue;
                 }
-                if self.attack_defender_permitted(object, defender, false)?
+                // CR 508.1d: a cost to attack is never required to be paid.
+                if (self.attack_defender_permitted(object, defender, false)?
+                    && self.attack_is_free(object, defender, false)?)
                     || (self.state.rules.objects.values().any(|target| {
                         target.controller == defender && self.is_battlefield_planeswalker(target.id)
-                    }) && self.attack_defender_permitted(object, defender, true)?)
+                    }) && self.attack_defender_permitted(object, defender, true)?
+                        && self.attack_is_free(object, defender, true)?)
                 {
                     return Err("attack declaration omits a creature that must attack".into());
                 }
@@ -810,23 +816,8 @@ impl RulesTxn {
         match frame {
             Frame::Attackers => {
                 let input = self.rules_mut().pending.take().ok_or("missing attackers")?;
-
-                let attacks = input
-                    .declarations()?
-                    .into_iter()
-                    .map(|(subject, target)| match target {
-                        Candidate::Player { player } => Ok((subject, *player, None)),
-                        Candidate::Object { object } => {
-                            Ok((subject, self.current(*object)?.controller, Some(*object)))
-                        }
-                        _ => Err("invalid combat target".to_owned()),
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                self.commit(
-                    ProposedEvent::DeclareAttackers { attacks },
-                    BatchCause::Combat,
-                )?;
-                self.grant_turn_priority()?;
+                let attacks = self.attack_declarations(&input)?;
+                self.declare_attacks(input.player, attacks)?;
             }
             Frame::Blockers { mut remaining } => {
                 let input = self.rules_mut().pending.take().ok_or("missing blockers")?;

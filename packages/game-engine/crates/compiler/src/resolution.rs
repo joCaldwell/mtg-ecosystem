@@ -44,6 +44,31 @@ pub(super) struct Resolution {
     face: usize,
 }
 
+/// The one subtree of `ability` its lowerer reads whole, which the account
+/// and the reference check omit: [`closed_rider`] or [`closed_attack_cost`].
+pub(super) fn closed_subtree(ability: &ast::Ability) -> Option<&'static str> {
+    closed_rider(ability).or_else(|| closed_attack_cost(ability))
+}
+
+/// CR 508.1h: an attack-cost static in the exact form its lowerer reads
+/// whole ("unless their controller pays ... for each creature they control
+/// that's attacking you"); its payer and count name the affected creatures'
+/// controller, so the account omits the rule subtree.
+pub(super) fn closed_attack_cost(ability: &ast::Ability) -> Option<&'static str> {
+    let ast::Ability::Static(block) = ability else {
+        return None;
+    };
+    let ast::StaticEffect::CombatRule(effect) = block.effect.as_ref() else {
+        return None;
+    };
+    let ast::CombatRule::DeclarationCost(rule) = effect.rule.as_ref() else {
+        return None;
+    };
+    crate::rules::attack_cost(&effect.what, rule)
+        .is_ok()
+        .then_some("/effect/rule")
+}
+
 /// CR 106.6: the riders of a mana ability's spending restriction that the
 /// mana-rider lowerer reads whole, as one of its exact forms. Their "that
 /// spell" is fixed by the form, so they carry no reference entries.
@@ -291,13 +316,14 @@ impl Resolution {
     /// CR 608.2c: every reference operand the AST prints (`{"ref":..}` or
     /// `{"player":..}`) carries its resolution entry; a deleted entry would
     /// otherwise leave the lowerer reading the operand by shape alone. A
-    /// spending rider the mana-rider lowerer reads whole is the exception
-    /// ([`closed_rider`]).
+    /// spending rider the mana-rider lowerer reads whole and an attack-cost
+    /// rule the static lowerer reads whole are the exceptions
+    /// ([`closed_subtree`]).
     pub(super) fn referenced(&self, typed: &[ast::Ability]) -> Result<(), Failure> {
         for (index, block) in self.blocks()?.iter().enumerate() {
             let resolved: BTreeSet<&str> = block.refs.iter().map(entry_path).collect();
             let operands = typed.get(index).map(reference_operands).unwrap_or_default();
-            let whole_operand = typed.get(index).and_then(closed_rider);
+            let whole_operand = typed.get(index).and_then(closed_subtree);
             let mut closed = typed
                 .get(index)
                 .map(crate::compose::attached_player::whole_operands)
@@ -803,6 +829,23 @@ fn linked_entry_choice(
             Category::Color
         }
         (BlockKind::Static, "/effect/what/filter/chosenColor") => Category::Color,
+        // CR 106.1a: "Add {G} or one mana of the chosen color".
+        (BlockKind::Activated, path)
+            if path
+                .strip_prefix("/effects/0/steps/0/mana/options/")
+                .and_then(|rest| rest.strip_suffix("/choice"))
+                .and_then(|index| index.parse::<usize>().ok())
+                .is_some_and(|index| {
+                    mana.is_some_and(|mana| {
+                        matches!(&*mana.mana,
+                        ast::ManaProduction::Choice(choice)
+                            if matches!(choice.options.get(index),
+                                Some(ast::ManaProduction::ChosenColor(_))))
+                    })
+                }) =>
+        {
+            Category::Color
+        }
         _ => return false,
     };
     let Some(ast::Ability::Static(producer)) = usize::try_from(link.block)
@@ -811,14 +854,31 @@ fn linked_entry_choice(
     else {
         return false;
     };
-    let ast::StaticEffect::AsEnters(entry) = &*producer.effect else {
-        return false;
+    // CR 614.12: the entry ability alone, or one member of a static group.
+    let (entry, prefix) = match &*producer.effect {
+        ast::StaticEffect::AsEnters(entry) => (entry, "/effect".to_owned()),
+        ast::StaticEffect::Group(group) => {
+            let mut members =
+                group
+                    .effects
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, member)| match member {
+                        ast::StaticEffect::AsEnters(entry) => Some((entry, i)),
+                        _ => None,
+                    });
+            let (Some((entry, i)), None) = (members.next(), members.next()) else {
+                return false;
+            };
+            (entry, format!("/effect/effects/{i}"))
+        }
+        _ => return false,
     };
     let step = entry
         .effects
         .first()
         .and_then(|sentence| sentence.steps.first());
-    link.step == "/effect/effects/0/steps/0"
+    link.step == format!("{prefix}/effects/0/steps/0")
         && match category {
             Category::CreatureType => matches!(step, Some(ast::Effect::CreatureType(_))),
             Category::Color => matches!(step, Some(ast::Effect::Color(_))),
@@ -1397,6 +1457,18 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
         && word == Some(Word::Commander)
         && matches!(at.ability, ast::Ability::Triggered(block)
             if matches!(block.condition.as_deref(), Some(ast::Condition::Control(_))))
+    {
+        return resolved.is_none();
+    }
+    // CR 604.2, 903.3d: a static ability's condition that you control your
+    // commander checks the game state; it names no object to resolve.
+    if at.kind == BlockKind::Static
+        && at.path == "/effect/condition/what"
+        && at.scope.is_none()
+        && word == Some(Word::Commander)
+        && matches!(at.ability, ast::Ability::Static(block)
+            if matches!(&*block.effect, ast::StaticEffect::Conditional(clause)
+                if matches!(&*clause.condition, ast::Condition::Control(_))))
     {
         return resolved.is_none();
     }

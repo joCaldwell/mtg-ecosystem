@@ -89,6 +89,7 @@ pub(super) fn control(
         ast::PlayerRef::TargetPlayer(_) => {
             lower_player_ref(cx.program, cx.slots, who.clone(), cx.context, None)?
         }
+        ast::PlayerRef::EachPlayer(_) => return owners_regain(cx, what, until),
         other => {
             return Err(step(
                 "gain-control",
@@ -102,6 +103,52 @@ pub(super) fn control(
         controller,
         until,
     }))
+}
+
+/// CR 608.2c, 108.3: "each player gains control of all [permanents] they
+/// own". "They" is each player in turn, so the permanents partition by
+/// owner, and each player gains control of their own part. Each permanent
+/// has one owner, so the parts are disjoint and performing them player by
+/// player yields the one simultaneous result. Any other each-player
+/// control change (a set the players don't partition) rejects.
+fn owners_regain(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    until: Until,
+) -> Result<Instruction, Failure> {
+    let ast::ObjectRef::All(set) = what else {
+        return Err(step("gain-control", "controller:each_player"));
+    };
+    let mut filter = set.filter.clone();
+    if !matches!(
+        filter.owned_by.take().as_deref(),
+        Some(ast::PlayerRef::They(_))
+    ) || until != Until::Indefinite
+    {
+        return Err(step("gain-control", "controller:each_player"));
+    }
+    let var = 0;
+    let owner = PlayerExpr::Is {
+        who: Ref::BoundVar { id: var },
+    };
+    let mut pred = board_filter(&filter, cx.context, true)?;
+    pred.0.push(Atom::OwnedBy {
+        player: owner.clone(),
+    });
+    Ok(Instruction::Kernel {
+        node: kir::Node::ForEach {
+            var,
+            over: kir::Domain::Players {
+                players: PlayerExpr::EachPlayer,
+            },
+            body: Box::new(kir::Node::Do(Verb::GainControl {
+                what: SetExpr::battlefield(pred),
+                controller: owner,
+                until,
+            })),
+        },
+        source_block: cx.source_block,
+    })
 }
 
 pub(super) fn lower_become(

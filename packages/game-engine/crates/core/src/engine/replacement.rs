@@ -571,9 +571,10 @@ impl RulesTxn {
                 })
                 .collect(),
             ReplacementChoice::Entry {
-                spec: EntryChoiceSpec::Color,
+                spec: spec @ EntryChoiceSpec::Color { .. },
             } => [Color::W, Color::U, Color::B, Color::R, Color::G]
                 .into_iter()
+                .filter(|&color| spec.admits_color(color))
                 .map(|color| Candidate::Color { color })
                 .collect(),
             ReplacementChoice::Entry {
@@ -660,14 +661,13 @@ impl RulesTxn {
                     .ok_or("replacement answer outside its offer")?;
                 ReplacementAnswer::Order { key }
             }
-            (
-                ReplacementChoice::Entry {
-                    spec: EntryChoiceSpec::Color,
-                },
-                Candidate::Color { color },
-            ) => ReplacementAnswer::Entry {
-                selection: EntrySelection::Color { color: *color },
-            },
+            (ReplacementChoice::Entry { spec }, Candidate::Color { color })
+                if spec.admits_color(*color) =>
+            {
+                ReplacementAnswer::Entry {
+                    selection: EntrySelection::Color { color: *color },
+                }
+            }
             (
                 ReplacementChoice::Entry {
                     spec: EntryChoiceSpec::CreatureType,
@@ -890,13 +890,11 @@ impl RulesTxn {
                     offered.contains(key)
                 }
                 (
-                    ReplacementChoice::Entry {
-                        spec: EntryChoiceSpec::Color,
-                    },
+                    ReplacementChoice::Entry { spec },
                     ReplacementAnswer::Entry {
                         selection: EntrySelection::Color { color },
                     },
-                ) => *color != Color::C,
+                ) => spec.admits_color(*color),
                 (
                     ReplacementChoice::Entry {
                         spec: EntryChoiceSpec::CreatureType,

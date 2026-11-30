@@ -22,6 +22,8 @@
 //! | an entry static's filter; what happens as the permanent enters | the static's controller; the entering controller | CR 109.5, 614.12 |
 //! | "under its owner's control", "its owner's library" | the moved object's owner | CR 110.2a |
 //! | defending player | the attacker's defending player | CR 506.2, 508.1b |
+//! | "they" in the object of an each-player or each-opponent instruction | that instruction's own player, read per member | CR 608.2c |
+//! | a cost to attack's payer and counted attackers, read whole by its lowerer | the attacking creatures' controller | CR 508.1d, 508.1h |
 //! | an ability a static grants in quotes | its own block's account, scoped to it | CR 113.10 |
 //! | "it"/"that"/"them" | the one antecedent below | CR 608.2c |
 //!
@@ -183,9 +185,9 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         // forms the mana-rider lowerer reads whole ("that spell can't be
         // countered") is read without its references; its steps stay in
         // the block's step map.
-        let omit = crate::resolution::closed_rider(typed)
-            .is_some()
-            .then_some("/effects/0/steps/0/riders");
+        // CR 508.1h: so is an attack-cost rule in the form its lowerer
+        // reads whole.
+        let omit = crate::resolution::closed_subtree(typed);
         let mut paths = AbilityPaths::new(typed);
         let mut whole = attached_player::whole_operands(typed);
         whole.extend(omit.map(str::to_owned));
@@ -253,12 +255,22 @@ struct Choice {
 }
 
 /// CR 614.12, 607.2d: the choices "as this enters" abilities make, which the
-/// face's other abilities name as "the chosen" value.
+/// face's other abilities name as "the chosen" value. A static group's
+/// sentences ("This land enters tapped. As it enters, choose a color") are
+/// one block, so an "as this enters" member is an entry block too.
 fn entry_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
+    let entry = |effect: &ast::StaticEffect| match effect {
+        ast::StaticEffect::AsEnters(_) => true,
+        ast::StaticEffect::Group(group) => group
+            .effects
+            .iter()
+            .any(|member| matches!(member, ast::StaticEffect::AsEnters(_))),
+        _ => false,
+    };
     let mut choices = vec![];
     for (block, ability) in abilities.iter().enumerate() {
-        if let ast::Ability::Static(entry) = ability
-            && matches!(&*entry.effect, ast::StaticEffect::AsEnters(_))
+        if let ast::Ability::Static(static_ability) = ability
+            && entry(&static_ability.effect)
         {
             let evidence = ScalarEvidence::new(ability);
             choices.extend(evidence.made.into_iter().map(|(step, category)| Choice {
@@ -738,9 +750,11 @@ fn unadmitted(tree: &Tree<'_>) -> Proof<()> {
 }
 
 /// An instruction is a step of a sentence or of a grouping instruction,
+/// a sentence's "Otherwise" steps (CR 608.2c; each lowerer that reads
+/// them proves its own shape, and every other one rejects the field),
 /// or a self-replacement's original or replacing instruction (or a step of
-/// either's sequence); one anywhere else ("otherwise", a choice's options)
-/// declines as `scope:<field>`.
+/// either's sequence); one anywhere else (a choice's options) declines as
+/// `scope:<field>`.
 fn instruction_position(tree: &Tree<'_>, path: &str) -> Proof<()> {
     use ast::AbilityNode as N;
     let Some((parent, field)) = holder(path) else {
@@ -753,6 +767,11 @@ fn instruction_position(tree: &Tree<'_>, path: &str) -> Proof<()> {
             tree.nodes(parent)
                 .any(|node| matches!(node, N::Sentence(_) | N::Effect(_)))
                 || matches!(outer, Some("original" | "instead"))
+                || (outer == Some("otherwise")
+                    && holder(parent).is_some_and(|(sentence, _)| {
+                        tree.nodes(sentence)
+                            .any(|node| matches!(node, N::Sentence(_)))
+                    }))
         }
         "original" | "instead" => instruction(parent),
         _ => false,
@@ -1723,6 +1742,18 @@ fn after(step: &str, path: &str) -> bool {
 
 /// The instruction at `path`: a sentence's step, or a member step of a
 /// step that groups instructions.
+/// Whether `path` lies in the object operand of an instruction whose
+/// player is "each player" or "each opponent".
+fn each_player_operand(paths: &AbilityPaths<'_>, path: &str) -> bool {
+    step_of(path).is_some_and(|step| {
+        path.starts_with(&format!("{step}/what/"))
+            && matches!(
+                paths.player(&format!("{step}/who")),
+                Some(ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_))
+            )
+    })
+}
+
 fn step_of(path: &str) -> Option<&str> {
     let (_, sentence) = index(path.strip_prefix("/effects/")?)?;
     let (_, mut rest) = index(sentence.strip_prefix("/steps/")?)?;
@@ -2541,6 +2572,12 @@ impl<'a> Walker<'a> {
                     }
                     return Ok(());
                 }
+                // CR 608.2c: "each player sacrifices all permanents they
+                // control": "they" in an each-player instruction's object
+                // is that instruction's own player, read per member.
+                Some(PlayerRef::They(_)) if each_player_operand(self.paths, path) => {
+                    self.evaluated(path.to_owned());
+                }
                 // CR 603.2: "that player" is the trigger's player, or the one
                 // target player the block named.
                 Some(PlayerRef::ThatPlayer(_) | PlayerRef::They(_)) => match self.that_player()? {
@@ -2774,7 +2811,10 @@ impl<'a> Walker<'a> {
             };
             self.derive(format!("{path}/{key}"), PlayerRelation::Owner, of);
         }
-        if reference.is_some() && !names_source {
+        // CR 604.2, 608.2c: what a static ability's condition checks ("as
+        // long as you control your commander") is not an object its effect
+        // acts on, so it is no antecedent for a later "other".
+        if reference.is_some() && !names_source && !path.starts_with("/effect/condition/") {
             self.mentioned = true;
         }
         // Later pronouns may name what this instruction introduced, or the
@@ -3034,6 +3074,19 @@ impl<'a> Walker<'a> {
                         && !types
                             .iter()
                             .any(|t| matches!(t.as_str(), "instant" | "sorcery"))))
+            {
+                continue;
+            }
+            // CR 603.2: an object the trigger condition names besides its
+            // subject ("attacks you or a planeswalker you control") is not
+            // "that creature" when its description lacks the noun's types.
+            if matches!(named, Named::Event)
+                && !types.is_empty()
+                && self
+                    .paths
+                    .filter(&format!("{at}/filter"))
+                    .and_then(|filter| filter.types.as_deref())
+                    .is_some_and(|described| !types.iter().all(|t| described.contains(t)))
             {
                 continue;
             }
@@ -3509,6 +3562,15 @@ fn spans(
                         ""
                     };
                     folded.push((a, b, vec![format!("/effects/{i}/steps/{j}/token{part}")]));
+                } else if let Some(last) = kept.last_mut().filter(|_| {
+                    sentence.starts_with("Otherwise, ")
+                        && effects
+                            .get(kept_len - 1)
+                            .is_some_and(|sentence| sentence.otherwise.is_some())
+                }) {
+                    // CR 608.2c: "Otherwise, ..." prints the alternative
+                    // steps of the sentence before it.
+                    last.1 = b;
                 } else if let Some(j) = kept
                     .len()
                     .checked_sub(1)
@@ -3997,8 +4059,8 @@ mod tests {
             admission(activated(json!({"cost":"untap-self"}))),
             Some("vocabulary:cost=untap-self".into())
         );
-        // CR 608.2c: an instruction outside a step list or a
-        // self-replacement ("Otherwise, ...").
+        // CR 608.2c: an "Otherwise" step is an instruction; each lowerer
+        // that reads one proves its shape and every other one rejects it.
         let sentence = |otherwise: Option<Value>| {
             let mut sentence = json!({"steps":[draw.clone()],
                 "condition":{"condition":"you-do"}});
@@ -4012,7 +4074,7 @@ mod tests {
             admission(sentence(Some(
                 json!({"on":"condition-false","steps":[draw.clone()]})
             ))),
-            Some("scope:otherwise".into())
+            None
         );
         // A relation word the account does not prove.
         let destroy = |own: &str| {
@@ -4314,6 +4376,71 @@ mod tests {
                 .unwrap_err()
                 .0,
             "other:target"
+        );
+    }
+
+    /// CR 603.2, 608.2c: "that creature" after "attacks you or a
+    /// planeswalker you control" names the attacker, not the attacked
+    /// planeswalker; a second object the condition describes as a creature
+    /// would leave it ambiguous.
+    #[test]
+    fn that_noun_skips_a_trigger_object_whose_description_lacks_its_types() {
+        let decree = |attacked: &[&str]| {
+            json!({"kind":"triggered",
+                "trigger":{"trigger":"attacks",
+                    "what":{"ref":"filter","filter":{"types":["creature"]},
+                        "count":{"amount":"fixed","value":1}},
+                    "whom":[{"player":"you"},{"ref":"filter",
+                        "filter":{"types":attacked,"control":"you"},
+                        "count":{"amount":"fixed","value":1}}]},
+                "effects":[{"steps":[{"effect":"lose-life",
+                    "who":{"player":"controller","of":{"ref":"that",
+                        "filter":{"types":["creature"]}}},
+                    "amount":{"amount":"fixed","value":1}}]}]})
+        };
+        let refs = test_refs(decree(&["planeswalker"]), true).unwrap();
+        assert!(
+            refs.iter()
+                .any(|entry| entry["path"] == "/effects/0/steps/0/who/of"
+                    && entry["ref"]["ref"] == "event-object"),
+            "{refs:?}"
+        );
+        assert_eq!(
+            test_refs(decree(&["creature"]), true).unwrap_err().0,
+            "pronoun:ambiguous"
+        );
+    }
+
+    /// CR 201.5, 604.2: what a static ability's condition checks is no
+    /// antecedent for "other"; an object its effect names still is.
+    #[test]
+    fn other_skips_a_static_conditions_object() {
+        let commander = json!({"ref":"commander","owner":{"player":"you"},
+            "count":{"amount":"fixed","value":1}});
+        let pump = |what: Value| {
+            json!({"static":"modify","what":what,
+            "modifiers":[{"modifier":"pt",
+                "power":{"sign":1,"amount":{"amount":"fixed","value":2}},
+                "toughness":{"sign":1,"amount":{"amount":"fixed","value":2}}}]})
+        };
+        let others = pump(json!({"ref":"each","filter":{"other":true,
+            "types":["creature"],"control":"you"}}));
+        let lieutenant = |effect: Value| {
+            json!({"kind":"static","effect":{
+            "static":"conditional",
+            "condition":{"condition":"control","who":{"player":"you"},"what":commander},
+            "effect":effect}})
+        };
+        let refs = test_refs(lieutenant(others.clone()), true).unwrap();
+        assert!(
+            refs.contains(&json!({"path":"/effect/effect/what/filter/other",
+            "ref":{"ref":"source"}})),
+            "{refs:?}"
+        );
+        let named = json!({"static":"group","effects":[pump(commander.clone()), others]});
+        assert_eq!(
+            test_refs(lieutenant(named), true).unwrap_err().0,
+            "other:context"
         );
     }
 
