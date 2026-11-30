@@ -52,11 +52,18 @@ impl RulesTxn {
                         mana: Some(escape.mana.clone()),
                     }));
                 }
-                if definition.retrace {
+                if definition.retrace
+                    || definition.graveyard_payment
+                        == Some(mtg_contracts::GraveyardPayment::DiscardCard)
+                {
                     return Ok(Some(ChosenObjectCost {
                         minimum_power: None,
                         action: Discard,
-                        filter: ChosenCostFilter::Type(CardKind::Land),
+                        filter: if definition.retrace {
+                            ChosenCostFilter::Type(CardKind::Land)
+                        } else {
+                            ChosenCostFilter::Any
+                        },
                         count: 1,
                         another: false,
                         tap_source: false,

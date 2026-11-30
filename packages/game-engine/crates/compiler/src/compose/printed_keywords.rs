@@ -17,7 +17,9 @@
 //! | affinity for a basic land type (CR 702.41a, 205.3i) | "affinity for [type]s" | "Affinity for Islands" |
 //! | affinity for a supported compound quality (CR 702.41a) | "Affinity for [quality]" | "Affinity for tokens" |
 //! | escape for mana and exiling other cards (CR 702.138a) | exact compound cost | "Escape—{3}{B}{B}, Exile four other cards from your graveyard." |
-//! | enchant one card type, or permanent (CR 702.5a) | "enchant [type]" | "Enchant creature", "Enchant permanent" |
+//! | flashback for fixed life or a sacrifice, optionally with mana (CR 702.34a) | exact cost | "Flashback—Sacrifice three creatures." |
+//! | equip a supported quality (CR 702.6c) | "equip [quality] [cost]" | "Equip legendary creature {3}" |
+//! | enchant a permanent, type or type union (CR 702.5a) | "enchant [quality]" | "Enchant creature or enchantment" |
 //! | nonbasic landwalk (CR 702.14c) | "nonbasic landwalk" | "Nonbasic landwalk" |
 //!
 //! Any other cost, quality or further field is declined. Which

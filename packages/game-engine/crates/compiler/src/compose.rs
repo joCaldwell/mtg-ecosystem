@@ -917,6 +917,15 @@ fn compose_face(
                                 .push(keywords::affinity(one, text)?);
                             labels.statics.push(label);
                         }
+                        listed
+                            if !listed.is_empty()
+                                && listed.iter().all(|keyword| keyword.keyword == "undaunted") =>
+                        {
+                            for _ in listed {
+                                definition.static_abilities.push(keywords::undaunted());
+                                labels.statics.push(label);
+                            }
+                        }
                         [one] if one.keyword == "crew" => {
                             definition
                                 .activated
@@ -1023,11 +1032,7 @@ fn compose_face(
                         // CR 702.138a: escape casts the card from its owner's
                         // graveyard for an alternative cost.
                         [one] if one.keyword == "escape" => {
-                            if definition.spell.is_none()
-                                || definition.escape.is_some()
-                                || definition.retrace
-                                || definition.flashback.is_some()
-                            {
+                            if definition.spell.is_none() || definition.can_cast_from_graveyard() {
                                 return Err(unsupported("keyword", "keyword:escape:source"));
                             }
                             definition.escape = Some(keywords::escape(one, text)?);
@@ -1035,26 +1040,32 @@ fn compose_face(
                         // CR 702.81a: retrace lets an instant or sorcery be
                         // cast from its owner's graveyard for a land discard.
                         [one] if one.keyword == "retrace" => {
-                            if !spell_kind
-                                || definition.retrace
-                                || definition.flashback.is_some()
-                                || definition.escape.is_some()
-                            {
+                            if !spell_kind || definition.can_cast_from_graveyard() {
                                 return Err(unsupported("keyword", "keyword:retrace:source"));
                             }
                             definition.retrace = true;
                         }
+                        // CR 702.133a: discard a card as an additional cost
+                        // on the graveyard route; exile it on stack departure.
+                        [one] if one.keyword == "jump-start" => {
+                            if !spell_kind
+                                || definition.can_cast_from_graveyard()
+                                || text != "Jump-start"
+                            {
+                                return Err(unsupported("keyword", "keyword:jump-start:source"));
+                            }
+                            definition.graveyard_payment =
+                                Some(mtg_contracts::GraveyardPayment::DiscardCard);
+                        }
                         // CR 702.34a: flashback is an instant's or sorcery's
                         // alternative cost from its owner's graveyard.
                         [one] if one.keyword == "flashback" => {
-                            if !spell_kind
-                                || definition.flashback.is_some()
-                                || definition.retrace
-                                || definition.escape.is_some()
-                            {
+                            if !spell_kind || definition.can_cast_from_graveyard() {
                                 return Err(unsupported("keyword", "keyword:flashback:source"));
                             }
-                            definition.flashback = Some(keywords::flashback(one, text)?);
+                            let (mana, payment) = keywords::flashback(one, text)?;
+                            definition.flashback = Some(mana);
+                            definition.graveyard_payment = payment;
                         }
                         // CR 702.37a-b: morph and megamorph let this
                         // permanent card be cast face down (CR 708.2a).

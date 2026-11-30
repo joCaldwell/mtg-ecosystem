@@ -108,10 +108,20 @@ impl RulesTxn {
             }
             TargetDomain::ControlledBattlefieldCreature => {
                 self.is_battlefield_creature(object)?
-                    && self.targetable_by(object, controller)?
                     && self
                         .current(object)
                         .is_ok_and(|o| o.controller == controller && Some(o.id) != source_object)
+                    && if spec.filter.is_some() {
+                        self.permanent_target_legal(
+                            object,
+                            controller,
+                            source_object,
+                            source.power.as_ref(),
+                            spec,
+                        )?
+                    } else {
+                        self.targetable_by(object, controller)?
+                    }
             }
             TargetDomain::BlockingBattlefieldCreature => {
                 self.is_blocking_creature(object)? && self.targetable_by(object, controller)?

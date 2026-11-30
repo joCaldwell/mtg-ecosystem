@@ -1483,11 +1483,12 @@ impl Strategy<'_> {
         {
             return None;
         }
-        // CR 702.34a: a graveyard cast pays the flashback cost; CR 702.81a:
-        // a retrace cast pays the mana cost and discards a land card.
-        let flashback = o.zone == (Zone::Graveyard { owner: v.viewer }) && !d.retrace;
+        // CR 702.34a, 702.138a: flashback and escape replace the mana
+        // cost. Retrace and jump-start add a discard (CR 702.81a, 702.133a).
+        let graveyard = o.zone == (Zone::Graveyard { owner: v.viewer });
+        let alternative_graveyard_mana = graveyard && (d.flashback.is_some() || d.escape.is_some());
         // CR 702.138a: an escape cast exiles other graveyard cards.
-        if o.zone == (Zone::Graveyard { owner: v.viewer })
+        if graveyard
             && let Some(escape) = &d.escape
             && v.objects
                 .iter()
@@ -1497,7 +1498,7 @@ impl Strategy<'_> {
         {
             return None;
         }
-        if o.zone == (Zone::Graveyard { owner: v.viewer })
+        if graveyard
             && d.retrace
             && !v.objects.iter().any(|h| {
                 in_viewers_hand(v, h)
@@ -1509,7 +1510,7 @@ impl Strategy<'_> {
         }
         let quote = game.map(|game| (game, &o.handle, face));
         let x = if let Some(p) = &d.spell
-            && !flashback
+            && !alternative_graveyard_mana
             && d.x_mana_cost
         {
             Some(self.choose_x(v, d, p, quote)?)
@@ -1520,14 +1521,28 @@ impl Strategy<'_> {
             Some((game, card, face)) => game
                 .quote_face_cast_cost(v.viewer, card, face, x.as_ref())
                 .ok(),
-            // CR 601.2f, 702.81a, 702.138a: only the engine quote includes
-            // the increases and reductions that lock with a retrace or
-            // escape cast; an observation alone plans neither.
-            None if o.zone == (Zone::Graveyard { owner: v.viewer }) && !flashback => {
+            // CR 601.2f: use an engine quote for a graveyard cast with
+            // nonmana payments, which the engine checks along with the mana.
+            None if graveyard && (d.flashback.is_none() || d.graveyard_payment.is_some()) => {
+                return None;
+            }
+            None if d.static_abilities.iter().any(|a| {
+                matches!(
+                    &a.effect,
+                    StaticEffect::Rule {
+                        rule: kir::StaticRule::SpellCost {
+                            multiplier: Some(kir::Amount::CountPlayers { .. }),
+                            ..
+                        },
+                        ..
+                    }
+                )
+            }) =>
+            {
                 return None;
             }
             None => {
-                let mut cost = match (&d.flashback, flashback) {
+                let mut cost = match (&d.flashback, graveyard) {
                     (Some(flashback), true) => flashback.clone(),
                     (None, true) => return None,
                     _ => d.characteristics.mana_cost.clone(),
@@ -2270,7 +2285,7 @@ impl Strategy<'_> {
                     continue;
                 }
                 let d = definition(self.catalog, &o.oracle_id)?;
-                if graveyard && d.flashback.is_none() && !d.retrace && d.escape.is_none() {
+                if graveyard && !d.can_cast_from_graveyard() {
                     continue;
                 }
                 let Some(p) = &d.spell else { continue };
