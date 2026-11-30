@@ -793,15 +793,21 @@ impl RulesTxn {
                 Quantity::from(self.control_objects(task, set)?.len() as i64)
             }
             // CR 102.2-102.3, 800.4a: the players of the set still in the game.
-            Amount::CountPlayers { players } => match self.denoted_players(task, players)? {
-                Resolved::Present(players) => Quantity::from(
-                    players
-                        .iter()
-                        .filter(|player| self.is_live(**player))
-                        .count() as i64,
-                ),
-                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-            },
+            Amount::CountPlayers { players, such_that } => {
+                let players = match self.denoted_players(task, players)? {
+                    Resolved::Present(players) => players,
+                    Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+                };
+                let value = match such_that {
+                    Some(test) => match self.evaluated_amount(task, &test.value)? {
+                        Resolved::Present(value) => Some(value),
+                        Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+                    },
+                    None => None,
+                };
+                let live = players.into_iter().filter(|p| self.is_live(*p)).collect();
+                self.count_players(frame, live, such_that.as_ref(), value.as_ref())?
+            }
             Amount::LifeOf { player } => {
                 let player = match self.measured_player(task, player)? {
                     Resolved::Present(player) => &self.state.rules.players[player.0 as usize],
@@ -1530,8 +1536,11 @@ impl RulesTxn {
                     };
                     scope.insert(*var, kind);
                 }
-                Node::RevealTop { var, .. } => {
+                Node::RevealTop { var, until, .. } => {
                     scope.insert(*var, kir::RefKind::RevealedLibrary);
+                    if let Some(until) = until {
+                        scope.insert(until.found, kir::RefKind::RevealedLibrary);
+                    }
                 }
                 Node::ChooseCreatureType { var, .. } => {
                     scope.insert(*var, kir::RefKind::CreatureType);

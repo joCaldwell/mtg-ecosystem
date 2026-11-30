@@ -17,6 +17,7 @@ impl RulesTxn {
             Destination::OwnerHand => Zone::Hand { owner },
             Destination::OwnerLibraryTop
             | Destination::OwnerLibraryBottom
+            | Destination::OwnerLibraryBottomRandom
             | Destination::OwnerLibraryShuffled => Zone::Library { owner },
             Destination::OwnerGraveyard => Zone::Graveyard { owner },
             Destination::Battlefield { .. } => Zone::Battlefield,
@@ -158,6 +159,7 @@ impl RulesTxn {
             Destination::OwnerHand
                 | Destination::OwnerLibraryTop
                 | Destination::OwnerLibraryBottom
+                | Destination::OwnerLibraryBottomRandom
                 | Destination::OwnerLibraryShuffled
         ) {
             return vec![];
@@ -405,7 +407,7 @@ impl RulesTxn {
             return Err("missing admitted move".into());
         };
         let graveyard = self.moves_graveyard_cards(&what)?;
-        let live: Vec<ObjectId> = objects
+        let mut live: Vec<ObjectId> = objects
             .iter()
             .copied()
             .filter(|o| {
@@ -423,6 +425,23 @@ impl RulesTxn {
                 }) && self.is_live(self.state.rules.cards[&o.card].owner)
             })
             .collect();
+        // CR 401.4: each owner's cards go beneath their library in a random
+        // order, drawn from that owner's seat-local stream.
+        if to == Destination::OwnerLibraryBottomRandom {
+            let mut ordered = Vec::with_capacity(live.len());
+            for owner in self.apnap_seats().collect::<Vec<_>>() {
+                let mut cards: Vec<_> = live
+                    .iter()
+                    .copied()
+                    .filter(|o| self.state.rules.cards[&o.card].owner == owner)
+                    .collect();
+                if cards.len() > 1 {
+                    self.randomize_library_remainder(owner, &mut cards)?;
+                }
+                ordered.extend(cards);
+            }
+            live = ordered;
+        }
         let cause = self.instruction_cause(self.kernel_root()?, block)?;
         let mut controllers = BTreeMap::new();
         for object in &live {
@@ -432,89 +451,99 @@ impl RulesTxn {
             .iter()
             .map(|o| Ok((*o, self.move_zone(*o, &to)?)))
             .collect::<Result<_, String>>()?;
-        let (batch, journal) =
-            self.with_actual_journal(|txn| {
-                if let Destination::Battlefield { tapped, controller } = &to {
-                    let Resolved::Present(player) = txn.measured_player(task, controller)? else {
-                        return Err("battlefield move lost its controller".into());
-                    };
-                    let entering = txn.search_entrants(&live, hosts)?;
-                    if entering.is_empty() {
-                        Ok(None)
-                    } else {
-                        txn.commit_entry_group(
-                            cause,
-                            player,
-                            &entering,
-                            *tapped,
-                            Some(player),
-                            paid,
-                            revealed,
-                            vec![],
-                        )
-                        .map(Some)
-                    }
+        let (batch, journal) = self.with_actual_journal(|txn| {
+            if let Destination::Battlefield { tapped, controller } = &to {
+                let Resolved::Present(player) = txn.measured_player(task, controller)? else {
+                    return Err("battlefield move lost its controller".into());
+                };
+                let entering = txn.search_entrants(&live, hosts)?;
+                if entering.is_empty() {
+                    Ok(None)
                 } else {
-                    let mut occurrences = Vec::with_capacity(live.len());
-                    for object in &live {
-                        let owner = txn.state.rules.cards[&object.card].owner;
-                        occurrences.push(if choices.contains(&(*object, true)) {
-                            ProposedEvent::Move {
-                                object: *object,
-                                destination: Zone::Command { owner },
-                            }
-                        } else if to == Destination::OwnerLibraryTop {
-                            ProposedEvent::PutOnTopOwnerLibrary { object: *object }
-                        } else {
-                            ProposedEvent::Move {
-                                object: *object,
-                                destination: intended[object],
-                            }
-                        });
-                    }
-                    let mut group = match occurrences.len() {
-                        0 => None,
-                        1 => Some(EventGroup::Occurrence {
-                            proposed: occurrences.remove(0),
-                        }),
-                        _ => Some(EventGroup::Simultaneous { occurrences }),
-                    };
-                    // CR 701.24c: the object's owner shuffles even when the object
-                    // went elsewhere or had already left that zone.
-                    if to == Destination::OwnerLibraryShuffled {
-                        let mut children: Vec<_> = group.into_iter().collect();
-                        let mut owners = BTreeSet::new();
-                        for object in objects {
-                            owners.insert(txn.state.rules.cards[&object.card].owner);
-                        }
-                        if let SetExpr::One {
-                            object: Ref::Target { slot },
-                        } = &what
-                            && objects.is_empty()
-                            && txn.kernel_root()?.legal_targets.get(*slot as usize) == Some(&true)
-                        {
-                            let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-                            let target = *txn
-                                .bound_object_target(entry, *slot as usize)
-                                .ok_or("missing move target")?;
-                            owners.insert(txn.state.rules.cards[&target.card].owner);
-                        }
-                        children.extend(owners.into_iter().filter(|p| txn.is_live(*p)).map(
-                            |player| EventGroup::Occurrence {
-                                proposed: ProposedEvent::ShuffleLibrary { player },
-                            },
-                        ));
-                        group = match children.len() {
-                            0 => None,
-                            1 => children.pop(),
-                            _ => Some(EventGroup::Ordered { children }),
-                        };
-                    }
-                    group
-                        .map(|group| txn.commit_batch(cause, group))
-                        .transpose()
+                    txn.commit_entry_group(
+                        cause,
+                        player,
+                        &entering,
+                        *tapped,
+                        Some(player),
+                        paid,
+                        revealed,
+                        vec![],
+                    )
+                    .map(Some)
                 }
-            })?;
+            } else {
+                let mut occurrences = Vec::with_capacity(live.len());
+                for object in &live {
+                    let owner = txn.state.rules.cards[&object.card].owner;
+                    occurrences.push(if choices.contains(&(*object, true)) {
+                        ProposedEvent::Move {
+                            object: *object,
+                            destination: Zone::Command { owner },
+                        }
+                    } else if to == Destination::OwnerLibraryTop {
+                        ProposedEvent::PutOnTopOwnerLibrary { object: *object }
+                    } else {
+                        ProposedEvent::Move {
+                            object: *object,
+                            destination: intended[object],
+                        }
+                    });
+                }
+                let mut group = match occurrences.len() {
+                    0 => None,
+                    1 => Some(EventGroup::Occurrence {
+                        proposed: occurrences.remove(0),
+                    }),
+                    // CR 401.4: the randomized order is the order the
+                    // cards are placed beneath the library, one batch.
+                    _ if to == Destination::OwnerLibraryBottomRandom => Some(EventGroup::Ordered {
+                        children: occurrences
+                            .into_iter()
+                            .map(|proposed| EventGroup::Occurrence { proposed })
+                            .collect(),
+                    }),
+                    _ => Some(EventGroup::Simultaneous { occurrences }),
+                };
+                // CR 701.24c: the object's owner shuffles even when the object
+                // went elsewhere or had already left that zone.
+                if to == Destination::OwnerLibraryShuffled {
+                    let mut children: Vec<_> = group.into_iter().collect();
+                    let mut owners = BTreeSet::new();
+                    for object in objects {
+                        owners.insert(txn.state.rules.cards[&object.card].owner);
+                    }
+                    if let SetExpr::One {
+                        object: Ref::Target { slot },
+                    } = &what
+                        && objects.is_empty()
+                        && txn.kernel_root()?.legal_targets.get(*slot as usize) == Some(&true)
+                    {
+                        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+                        let target = *txn
+                            .bound_object_target(entry, *slot as usize)
+                            .ok_or("missing move target")?;
+                        owners.insert(txn.state.rules.cards[&target.card].owner);
+                    }
+                    children.extend(
+                        owners
+                            .into_iter()
+                            .filter(|p| txn.is_live(*p))
+                            .map(|player| EventGroup::Occurrence {
+                                proposed: ProposedEvent::ShuffleLibrary { player },
+                            }),
+                    );
+                    group = match children.len() {
+                        0 => None,
+                        1 => children.pop(),
+                        _ => Some(EventGroup::Ordered { children }),
+                    };
+                }
+                group
+                    .map(|group| txn.commit_batch(cause, group))
+                    .transpose()
+            }
+        })?;
         let mut result = StepResult {
             amount: Some(Quantity::zero()),
             ..StepResult::default()

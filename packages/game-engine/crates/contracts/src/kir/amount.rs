@@ -16,10 +16,14 @@ pub enum Amount {
     Count {
         set: SetExpr,
     },
-    /// CR 601.2f: the number of live players in a relative player set as
-    /// a cost locks.
+    /// CR 102.2-102.3, 601.2f, 608.2h: the number of live players in a
+    /// relative player set as the cost locks or the verb reads it, only
+    /// those that pass `such_that` when it is present ("each opponent who
+    /// controls more lands than you").
     CountPlayers {
         players: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        such_that: Option<PlayerTest>,
     },
     /// CR 608.2h: the members of a public set with a type chosen in
     /// the enclosing resolution.
@@ -133,6 +137,38 @@ pub enum DistinctCharacteristic {
     CardType,
     BasicLandType,
     Color,
+}
+
+/// CR 608.2h: one player's own measure compared with a number read for the
+/// resolving controller. A strict comparison is the inclusive one against
+/// the number plus or minus one (CR 107.1: counts are integers).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerTest {
+    pub measure: PlayerMeasure,
+    pub cmp: Cmp,
+    pub value: Box<Amount>,
+}
+
+/// A number each player has of their own.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "measure", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PlayerMeasure {
+    /// CR 109.4: the permanents the player controls that match `filter`.
+    Controls { filter: Pred },
+    /// CR 402.1: the number of cards in the player's hand.
+    HandSize,
+}
+
+impl PlayerTest {
+    /// Whether `measure` `cmp` `value` holds.
+    pub fn holds(&self, measure: &Quantity, value: &Quantity) -> bool {
+        match self.cmp {
+            Cmp::AtLeast => measure >= value,
+            Cmp::AtMost => measure <= value,
+            Cmp::Exactly => measure == value,
+        }
+    }
 }
 
 impl Amount {

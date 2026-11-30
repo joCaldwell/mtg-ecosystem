@@ -1044,6 +1044,134 @@ pub(crate) fn lower_fixed_property(property: &ast::PropertyConstraint) -> Result
     })
 }
 
+/// CR 102.2-102.3, 608.2h: "the number of [players | opponents] [who
+/// control more lands than you | with N or more cards in hand]". Each
+/// player's own count of permanents or cards in hand is compared with a
+/// number read for the controller: a fixed number, the controller's own
+/// battlefield or hand count, or their sum. Other player filters (life,
+/// damage and event history) and other compared numbers reject by name.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+pub(crate) fn lower_player_count(
+    count: &ast::AmountPlayerCount,
+    context: Context,
+) -> Result<Amount, Failure> {
+    let base = |player: &ast::PlayerRef| match player {
+        ast::PlayerRef::EachOpponent(_) => Ok(PlayerExpr::EachOpponent),
+        ast::PlayerRef::EachPlayer(_) => Ok(PlayerExpr::EachPlayer),
+        other => Err(operand("player_count", format!("base:{}", variant(other)))),
+    };
+    let ast::PlayerRef::Filtered(filtered) = count.of.as_ref() else {
+        return Ok(Amount::CountPlayers {
+            players: base(&count.of)?,
+            such_that: None,
+        });
+    };
+    let ast::PlayerRefFiltered {
+        base: players,
+        filter,
+        random: None,
+    } = filtered.as_ref()
+    else {
+        return Err(operand("player_count", "random"));
+    };
+    let fields = serde_json::to_value(filter.as_ref())
+        .map_err(|e| unsupported("player_count", e.to_string()))?;
+    let fields: Vec<_> = fields
+        .as_object()
+        .map(|map| map.keys().cloned().collect())
+        .unwrap_or_default();
+    let (measure, comparison) = match (&filter.controls, &filter.hand_size) {
+        (Some(controls), None) if fields == ["controls"] => {
+            let measure = kir::PlayerMeasure::Controls {
+                filter: lower_filter(&controls.filter, context)?,
+            };
+            (measure, controls.comparison.as_ref())
+        }
+        (None, Some(comparison)) if fields == ["handSize"] => {
+            (kir::PlayerMeasure::HandSize, comparison.as_ref())
+        }
+        _ => {
+            return Err(operand(
+                "player_count",
+                format!("filter:{}", fields.join("+")),
+            ));
+        }
+    };
+    if let kir::PlayerMeasure::Controls { filter } = &measure
+        && filter
+            .0
+            .iter()
+            .any(|atom| matches!(atom, Atom::ControlledBy { .. }))
+    {
+        return Err(operand("player_count", "controls:controller"));
+    }
+    let value = player_test_value(&comparison.value, context)?;
+    let one = || Amount::fixed(1);
+    // Integers: "more than N" is "at least N+1" (CR 107.1).
+    let (cmp, value) = match comparison.op {
+        ast::ComparisonOp::Ge => (Cmp::AtLeast, value),
+        ast::ComparisonOp::Gt => (
+            Cmp::AtLeast,
+            Amount::Sum {
+                terms: vec![value, one()],
+            },
+        ),
+        ast::ComparisonOp::Le => (Cmp::AtMost, value),
+        ast::ComparisonOp::Lt => (
+            Cmp::AtMost,
+            Amount::Difference {
+                minuend: Box::new(value),
+                subtrahend: Box::new(one()),
+            },
+        ),
+        ast::ComparisonOp::Eq => (Cmp::Exactly, value),
+    };
+    Ok(Amount::CountPlayers {
+        players: base(players)?,
+        such_that: Some(kir::PlayerTest {
+            measure,
+            cmp,
+            value: Box::new(value),
+        }),
+    })
+}
+
+/// The number a player's measure is compared with: fixed, the controller's
+/// own count, or a sum of those.
+fn player_test_value(amount: &ast::Amount, context: Context) -> Result<Amount, Failure> {
+    match amount {
+        ast::Amount::Fixed(number) if number.value >= 0 => Ok(Amount::fixed(number.value)),
+        ast::Amount::Count(count) => {
+            let counted = lower_count(count, context)?;
+            let Amount::Count {
+                set: SetExpr::Matching { zone, filter },
+            } = &counted
+            else {
+                return Err(operand("player_count", "value:count"));
+            };
+            let yours = match zone {
+                kir::ZoneExpr::Hand { of } => of.is_you(),
+                kir::ZoneExpr::Battlefield => filter
+                    .0
+                    .iter()
+                    .any(|atom| matches!(atom, Atom::ControlledBy { player } if player.is_you())),
+                _ => false,
+            };
+            if !yours {
+                return Err(operand("player_count", "value:not_yours"));
+            }
+            Ok(counted)
+        }
+        ast::Amount::Plus(sum) => Ok(Amount::Sum {
+            terms: vec![
+                player_test_value(&sum.a, context)?,
+                player_test_value(&sum.b, context)?,
+            ],
+        }),
+        other => Err(operand("player_count", format!("value:{}", variant(other)))),
+    }
+}
+
 fn fixed_comparison(
     comparison: &ast::Comparison,
     family: &str,
@@ -2631,8 +2759,10 @@ pub(crate) fn lower_x_binding(
         ast::Amount::OpponentCount(count) if matches!(*count.who, ast::PlayerRef::You(_)) => {
             Ok(Some(Amount::CountPlayers {
                 players: PlayerExpr::EachOpponent,
+                such_that: None,
             }))
         }
+        ast::Amount::PlayerCount(count) => lower_player_count(count, context).map(Some),
         other => Err(operand("bindings", variant(other))),
     }
 }

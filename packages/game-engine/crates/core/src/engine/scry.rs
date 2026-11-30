@@ -293,7 +293,7 @@ impl RulesTxn {
 
     /// Use a seat-local stream for the private permutation. This is not a
     /// whole-library shuffle (CR 701.24a) and does not increment that history.
-    fn randomize_library_remainder(
+    pub(super) fn randomize_library_remainder(
         &mut self,
         player: PlayerId,
         cards: &mut [ObjectId],
