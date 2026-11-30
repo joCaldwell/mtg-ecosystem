@@ -35,8 +35,7 @@ sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[1]
 TABLE = ROOT / 'scripts/blocker-concepts.tsv'
-DEFAULT_ARCHIVE = 'generated/oracle-ast-r7-grammar-b2-candidate.jsonl'
-DEFAULT_DECKS = 'generated/rl-train/poolb/poolb-decks.json'
+DEFAULT_DECKS = ROOT / 'packages/game-engine/rl/data/poolb-decks.json'
 PROBE_SOURCE = 'packages/game-engine/crates/compiler/src/blocker_probe.rs'
 TEST = ['test', '-p', 'mtg-compiler', '--lib', 'coverage::blocker_probe::blocker_probe',
         '--', '--ignored', '--exact', '--nocapture']
@@ -326,6 +325,10 @@ def prune(root, keep=12):
 
 def run(args):
     table = Table()
+    if args.archive is None:
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        from inputs import current_archive
+        args.archive = current_archive()
     archive = args.archive.resolve()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -355,16 +358,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
     probed = commands.add_parser('run', help='probe this checkout (and --base) and label the result')
-    probed.add_argument('--archive', type=Path, default=main_checkout() / DEFAULT_ARCHIVE)
+    probed.add_argument('--archive', type=Path, default=None, help='AST archive (default: the current locked cut)')
     probed.add_argument('--out', type=Path, default=ROOT / 'generated/blocker-probe')
     probed.add_argument('--base', help='also probe this commit and write compare.md (e.g. origin/main)')
     probed.add_argument('--cache', type=Path, default=main_checkout() / 'generated/blocker-probe-cache')
-    probed.add_argument('--decks', default=main_checkout() / DEFAULT_DECKS, help='Pool B decks for usage columns')
+    probed.add_argument('--decks', default=DEFAULT_DECKS, help='Pool B decks for usage columns')
     probed.add_argument('--only', help='file of oracle ids to probe (no --base)')
     labels = commands.add_parser('label', help='relabel a raw probe.jsonl into OUT')
     labels.add_argument('probe', type=Path)
     labels.add_argument('--out', type=Path, required=True)
-    labels.add_argument('--decks', default=main_checkout() / DEFAULT_DECKS)
+    labels.add_argument('--decks', default=DEFAULT_DECKS)
     compared = commands.add_parser('compare', help='blocker instances removed and added between two runs')
     compared.add_argument('old', type=Path)
     compared.add_argument('new', type=Path)
