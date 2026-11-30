@@ -34,29 +34,7 @@ pub(super) type HeldMut<'a> = Held<&'a mut Vec<effects::PreparedDamage>>;
 
 // The shared and exclusive traversals are one body, so they cannot diverge.
 macro_rules! frame_walk {
-    ($walk:ident, $walk_damage:ident, $Held:ident $(, $mutability:tt)?) => {
-        fn $walk_damage<'a>(
-            transaction: &'a $($mutability)? DamageTransaction,
-            visit: &mut dyn FnMut($Held<'a>),
-        ) {
-            let DamageTransaction {
-
-                id: _,
-                kind: _,
-                entries,
-                applications: _,
-                cause: _,
-                continuation,
-            } = transaction;
-            visit($Held::Damage(entries));
-            match & $($mutability)? *continuation {
-                DamageContinuation::Combat { .. } => {}
-                DamageContinuation::Mana { activation: _ } => {}
-                DamageContinuation::Instruction { frame } => visit($Held::Invocation(frame.stack_id)),
-                DamageContinuation::Kernel { resume: _ } => {}
-            }
-        }
-
+    ($walk:ident, $Held:ident $(, $mutability:tt)?) => {
         fn $walk<'a>(
             frame: &'a $($mutability)? Frame,
             visit: &mut dyn FnMut($Held<'a>),
@@ -65,14 +43,19 @@ macro_rules! frame_walk {
                 Frame::Kernel { task: _ } => {}
                 // The replayed step's frame is its parent.
                 Frame::ReplacementOrder { order: _ } => {}
-                Frame::SettleBatch { batch } => match & $($mutability)? batch.completion {
-                    BatchCompletion::Instruction { frame } => visit($Held::Invocation(frame.stack_id)),
-                    BatchCompletion::StateBased {
-                        resume: _,
-                        checked: _,
-                        kept: _,
-                    } => {},
-                },
+                Frame::SettleBatch { batch } => {
+                    if let [ProposedEvent::Damage { group }] = & $($mutability)? batch.occurrences[..] {
+                        visit($Held::Damage(& $($mutability)? group.entries));
+                    }
+                    match & $($mutability)? batch.completion {
+                        BatchCompletion::Instruction { frame } => visit($Held::Invocation(frame.stack_id)),
+                        BatchCompletion::Fight { frame } => visit($Held::Invocation(frame.stack_id)),
+                        BatchCompletion::StateBased { resume: _, checked: _, kept: _ }
+                        | BatchCompletion::Combat { toughness_sources: _ }
+                        | BatchCompletion::Mana { activation: _ }
+                        | BatchCompletion::Evaluated { resume: _ } => {}
+                    }
+                }
                 Frame::ManaSourceChoice {
                     player: _,
                     source: _,
@@ -100,7 +83,6 @@ macro_rules! frame_walk {
                 Frame::ResolutionPayment { frame, payment: _ } => visit($Held::Invocation(frame.stack_id)),
                 Frame::ManaAbility { activation: _ } => {}
                 Frame::TurnFaceUp { payment: _ } => {}
-                Frame::DamageEffects { transaction } => $walk_damage(transaction, visit),
                 Frame::CounterPlacement { transaction } => visit($Held::Invocation(transaction.frame.stack_id)),
                 Frame::TriggerOrder { placement: _ } => {}
                 Frame::TriggerTargets {
@@ -163,8 +145,8 @@ macro_rules! frame_walk {
     };
 }
 
-frame_walk!(walk, walk_damage, HeldRef);
-frame_walk!(walk_mut, walk_damage_mut, HeldMut, mut);
+frame_walk!(walk, HeldRef);
+frame_walk!(walk_mut, HeldMut, mut);
 
 macro_rules! procedure_link {
     (mut $frame:ident) => {
@@ -191,6 +173,9 @@ macro_rules! frame_parent {
             Self::SettleBatch { batch } => match &$($mutable)? batch.completion {
                 BatchCompletion::StateBased { resume, .. } => Some(resume),
                 BatchCompletion::Instruction { frame } => procedure_link!($($mutable)? frame),
+                BatchCompletion::Mana { activation } => Some(&$($mutable)? activation.resume),
+                BatchCompletion::Evaluated { resume } => Some(resume),
+                BatchCompletion::Combat { .. } | BatchCompletion::Fight { .. } => None,
             },
             Self::CommanderReturn {
                 continuation:
@@ -201,15 +186,6 @@ macro_rules! frame_parent {
             } => Some(resume),
             Self::TriggerOrder { placement } | Self::TriggerTargets { placement, .. } => {
                 Some(&$($mutable)? placement.resume)
-            }
-            Self::DamageEffects { transaction } => {
-                match &$($mutable)? transaction.continuation {
-                    DamageContinuation::Mana { activation } => {
-                        Some(&$($mutable)? activation.resume)
-                    }
-                    DamageContinuation::Kernel { resume } => Some(resume),
-                    DamageContinuation::Combat { .. } | DamageContinuation::Instruction { .. } => None,
-                }
             }
             Self::CounterPlacement { transaction } => match &$($mutable)? transaction.kernel {
                 Some(resume) => Some(resume),
@@ -330,7 +306,6 @@ impl Frame {
             | Frame::ManaAbility { activation: _ }
             | Frame::Setup
             | Frame::CounterPlacement { transaction: _ }
-            | Frame::DamageEffects { transaction: _ }
             | Frame::TriggerOrder { placement: _ }
             | Frame::TriggerTargets {
                 placement: _,
@@ -508,13 +483,9 @@ pub fn retained_effect_frame<'a>(frames: &'a [Frame], mut frame: &'a Frame) -> &
     loop {
         frame = match frame {
             Frame::ManaAbility { activation } => &frames[activation.resume.0],
-            Frame::DamageEffects { transaction } => match &transaction.continuation {
-                DamageContinuation::Mana { activation } => &frames[activation.resume.0],
-                DamageContinuation::Combat { .. }
-                | DamageContinuation::Instruction { .. }
-                | DamageContinuation::Kernel { .. } => {
-                    return frame;
-                }
+            Frame::SettleBatch { batch } => match &batch.completion {
+                BatchCompletion::Mana { activation } => &frames[activation.resume.0],
+                _ => return frame,
             },
             Frame::ManaSourceChoice { resume, .. }
             | Frame::Stabilize { resume, .. }

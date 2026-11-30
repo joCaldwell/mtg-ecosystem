@@ -11,7 +11,7 @@
 //! renamed or retyped fields on the reached state; payloads of enum variants
 //! a representative never reaches are not covered. A third representative
 //! pays a spell with a pain land's colored mana ability, reaching a selected
-//! printed mana ability, its rider's damage transaction and a kept receipt; a
+//! printed mana ability, its rider's retained damage batch and a kept receipt; a
 //! fourth stops a granted mana ability at its color choice; a fifth puts a
 //! loyalty ability and its source's prior-row facts on the stack; a sixth
 //! fills a held mana receipt's cost event identities and ledger delta; a
@@ -33,7 +33,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "ac2a9c25fff1b0090109c2c22201ebe3d3668fdff0df23dae815e5eb647272d9",
+    "820ca2d9ae2eeccbf43e79c491d9f841fbc1f3c27192b42b7083c91a9548fb37",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -389,7 +389,8 @@ fn mana_riders() -> Vec<Game> {
     samples.push(game.fork());
     let answer = d.pick_one(&Candidate::Color { color: Color::G }).unwrap();
     game.respond(d.player, d.id, answer).unwrap();
-    while !matches!(&game.state.rules.frame, Frame::DamageEffects { .. }) {
+    while !matches!(&game.state.rules.frame, Frame::SettleBatch { batch } if batch.damage().is_some())
+    {
         assert!(matches!(
             game.advance(Budget::new(1)),
             Advance::Suspended { .. }
@@ -1974,56 +1975,60 @@ fn damage_settlement_shape() -> String {
     let transaction = DamageTransactionId(1);
     let damage = DamageId(0);
     let effect = EffectKey::Resolved { id: EffectId(1) };
-    let receipts = vec![
-        (
-            ProposedEvent::ApplyDamageEffect {
-                transaction,
-                damage,
-                effect: effect.clone(),
-            },
-            EventFacts {
-                application: Some(Box::new(DamageApplication {
+    let receipts = vec![(
+        ProposedEvent::Damage {
+            group: Box::new(DamageGroup {
+                id: transaction,
+                kind: DamageKind::Combat,
+                entries: vec![PreparedDamage {
+                    id: damage,
+                    source: game.object_before(object).unwrap(),
+                    source_appearance: None,
+                    source_handles: vec![],
+                    controller: PlayerId(0),
+                    recipient,
+                    original_amount: 4.into(),
+                    amount: 3.into(),
+                    applied: vec![effect.clone()],
+                }],
+                applications: vec![DamageApplication {
                     qualification: None,
                     damage,
                     effect,
                     before: 4.into(),
                     after: 3.into(),
                     prevented: 1.into(),
-                })),
-                ..Default::default()
-            },
-        ),
-        (
-            ProposedEvent::CommitDamage { transaction },
-            EventFacts {
-                damage: Some(DamageSettlement {
-                    transaction,
-                    hits: vec![ActualDamage {
-                        id: damage,
-                        source: game.object_before(object).unwrap(),
-                        controller: PlayerId(0),
-                        recipient,
-                        amount: 3.into(),
-                    }],
-                    results: vec![DamageResult {
-                        recipient,
-                        previous: 40.into(),
-                        current: 37.into(),
-                    }],
-                    commander_damage: vec![CommanderDamageResult {
-                        commander: object.card,
-                        recipient: player,
-                        amount: 3.into(),
-                        previous: 0.into(),
-                        current: 3.into(),
-                    }],
-                    cancelled: vec![DamageId(1)],
-                    life_gains: vec![],
-                }),
-                ..Default::default()
-            },
-        ),
-    ];
+                }],
+            }),
+        },
+        EventFacts {
+            damage: Some(DamageSettlement {
+                transaction,
+                hits: vec![ActualDamage {
+                    id: damage,
+                    source: game.object_before(object).unwrap(),
+                    controller: PlayerId(0),
+                    recipient,
+                    amount: 3.into(),
+                }],
+                results: vec![DamageResult {
+                    recipient,
+                    previous: 40.into(),
+                    current: 37.into(),
+                }],
+                commander_damage: vec![CommanderDamageResult {
+                    commander: object.card,
+                    recipient: player,
+                    amount: 3.into(),
+                    previous: 0.into(),
+                    current: 3.into(),
+                }],
+                cancelled: vec![DamageId(1)],
+                life_gains: vec![],
+            }),
+            ..Default::default()
+        },
+    )];
     let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
     sample["trace"]["records"] = serde_json::json!([batch_shape(&game, receipts)]);
     serde_json::to_string(&sample).unwrap()

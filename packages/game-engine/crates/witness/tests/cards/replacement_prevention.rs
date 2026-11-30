@@ -273,7 +273,7 @@ fn replacement_prevention_shield_depletes_across_simultaneous_events() {
         let choices = combat(&mut g, &[2, 3], &[], |g, d| {
             assert_eq!(d.player, P1);
             assert_eq!(d.candidates.len(), 2);
-            let tx = g.damage_transaction().unwrap();
+            let tx = g.pending_damage().unwrap();
             d.candidates
                 .iter()
                 .position(|c| {
@@ -482,7 +482,11 @@ fn replacement_prevention_reoffers_applicable_effects_after_each_choice() {
     let mut seen = vec![];
     let choices = combat(&mut g, &[2, 3], &[], |g, d| {
         seen.push(d.candidates.len());
-        let tx = g.damage_transaction().unwrap();
+        let tx = g.pending_damage().unwrap();
+        assert_eq!(life(g, P1), 40.into());
+        assert!(g.trace.batches().all(|batch| batch.occurrences.iter().all(
+            |occurrence| !matches!(&occurrence.proposed, ProposedEvent::Damage { group } if group.id == tx.id)
+        )));
         let from = |c: &Candidate<Rules>, card: u32, armor_effect: bool| {
             matches!(c, Candidate::DamageEffect { effect, damage }
                 if tx.entries[damage.0 as usize].source.object.card == CardId(card)
@@ -496,6 +500,21 @@ fn replacement_prevention_reoffers_applicable_effects_after_each_choice() {
     });
     assert_eq!((choices, seen), (2, vec![4, 2]));
     assert_eq!(life(&g, P1), 40.into());
+    let damage = g
+        .trace
+        .batches()
+        .flat_map(|batch| &batch.occurrences)
+        .filter_map(|occurrence| match &occurrence.proposed {
+            ProposedEvent::Damage { group } => Some((group, &occurrence.actual)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [(group, actual)] = damage.as_slice() else {
+        panic!("expected one committed damage group");
+    };
+    assert_eq!(group.entries.len(), 2);
+    assert_eq!(group.applications.len(), 3);
+    assert!(actual.damage.as_ref().unwrap().hits.is_empty());
     assert!(
         g.state.rules.effects.is_empty(),
         "2 + 1 used the whole shield"
@@ -571,7 +590,7 @@ fn replacement_prevention_departed_holder_prefix_survives_concession() {
             Reason::DamageEffect { .. } if !conceded => {
                 assert_eq!(r.player, P2);
                 let panther = object(&g, 0);
-                let tx = g.damage_transaction().unwrap();
+                let tx = g.pending_damage().unwrap();
                 assert!(tx.applications.iter().any(|a| matches!(a.effect,
                     EffectKey::StaticAbility { source, .. } if source == panther)));
                 g.concede(P1).unwrap();
@@ -580,7 +599,7 @@ fn replacement_prevention_departed_holder_prefix_survives_concession() {
             }
             Reason::DamageEffect { .. } => {
                 // The departed holder's applied prefix is still pending.
-                assert!(!g.damage_transaction().unwrap().applications.is_empty());
+                assert!(!g.pending_damage().unwrap().applications.is_empty());
                 checked(&g);
                 after += 1;
                 r.select(r.candidates[0].clone())

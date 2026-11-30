@@ -687,7 +687,9 @@ impl RulesTxn {
                         .rules
                         .frames
                         .iter()
-                        .filter(|parent| !matches!(parent, Frame::Kernel { .. }))
+                        .filter(|parent| {
+                            !matches!(parent, Frame::Kernel { .. } | Frame::SettleBatch { .. })
+                        })
                         .fold(
                             stored_history::payload_charge(&self.state.rules.frame),
                             |charge, parent| {
@@ -710,16 +712,9 @@ impl RulesTxn {
         loop {
             f = match f {
                 Frame::ManaAbility { activation } => self.saved_frame(activation.resume)?,
-                // A mana rider's damage transaction suspends its activation.
-                Frame::DamageEffects { transaction } => match &transaction.continuation {
-                    DamageContinuation::Mana { activation } => {
-                        self.saved_frame(activation.resume)?
-                    }
-                    DamageContinuation::Combat { .. }
-                    | DamageContinuation::Instruction { .. }
-                    | DamageContinuation::Kernel { .. } => {
-                        break;
-                    }
+                Frame::SettleBatch { batch } => match &batch.completion {
+                    BatchCompletion::Mana { activation } => self.saved_frame(activation.resume)?,
+                    _ => break,
                 },
                 Frame::ManaSourceChoice { resume, .. } => self.saved_frame(*resume)?,
                 _ => break,
@@ -1507,11 +1502,11 @@ impl RulesTxn {
             applied: vec![],
         };
         let cause = a.cause();
-        self.begin_damage(
+        self.propose_damage(
             DamageKind::Noncombat,
             vec![damage],
             cause,
-            DamageContinuation::Mana {
+            BatchCompletion::Mana {
                 activation: Box::new(a),
             },
         )
@@ -1563,7 +1558,8 @@ impl RulesTxn {
     /// The suspended rider damage is exactly the activation's current rider.
     pub(in crate::engine) fn validate_mana_rider_damage(
         &self,
-        tx: &effects::DamageTransaction,
+        tx: &effects::DamageGroup,
+        cause: &BatchCause,
         a: &ManaActivation,
     ) -> Result<(), String> {
         let [damage] = tx.entries.as_slice() else {
@@ -1579,7 +1575,7 @@ impl RulesTxn {
         if a.paid.is_none()
             || !self.activation_matches(a)?
             || amount.as_fixed() != Some(&damage.original_amount)
-            || tx.cause != a.cause()
+            || *cause != a.cause()
             || damage.recipient != (DamageRecipient::Player { player: a.player })
             || damage.controller != a.player
             || damage.source.object != a.source

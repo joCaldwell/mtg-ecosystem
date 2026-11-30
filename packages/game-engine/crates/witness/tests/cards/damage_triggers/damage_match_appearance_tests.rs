@@ -102,7 +102,7 @@ fn passive(g: &mut Game, r: Decision<Rules>) {
 // Pause after assignment and before damage is committed (CR 510.2).
 fn assigned_damage_boundary(g: &mut Game) {
     for _ in 0..1000 {
-        if let Ok(tx) = g.damage_transaction() {
+        if let Ok(tx) = g.pending_damage() {
             assert_eq!(tx.entries.len(), 1);
             assert_eq!(tx.entries[0].source.object.card, CardId(1));
             assert_eq!(tx.entries[0].original_amount, 2.into());

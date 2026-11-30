@@ -694,8 +694,8 @@ fn suspended_mana_rider_damage_keeps_the_payment_valid_in_snapshots() {
     for _ in 0..64 {
         if matches!(
             &g.state.rules.frame,
-            Frame::DamageEffects { transaction }
-                if matches!(transaction.continuation, DamageContinuation::Mana { .. })
+            Frame::SettleBatch { batch }
+                if matches!(batch.completion(), BatchCompletion::Mana { .. })
         ) {
             suspended = true;
             assert_eq!(life(&g, 0), Quantity::from(LIFE));

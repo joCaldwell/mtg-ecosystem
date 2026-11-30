@@ -614,22 +614,22 @@ fn library_order_dependencies_and_late_damage_failure_roll_back_atomically() {
         },
     ];
     g.prepare_combat_damage(damage).unwrap();
-    let transaction = g.damage_transaction().unwrap();
-    g.validate_damage_transaction(transaction).unwrap();
-    let id = transaction.id;
+    let transaction = g.pending_damage().unwrap();
+    g.validate_damage_group(transaction).unwrap();
+    let group = Box::new(transaction.clone());
     let land = g.object_id(CardId(1)).unwrap();
     let state = g.state.clone();
     let trace = g.trace.clone();
 
-    // The ordered commit writes life, marked damage and commander history,
-    // then moves the land. The tap's facts lookup fails on its old incarnation.
+    // The ordered commit cannot submit a damage group without settlement
+    // authority, even when the group exactly matches the pending proposal.
     assert_eq!(
         g.commit_batch(
             BatchCause::Combat,
             EventGroup::Ordered {
                 children: vec![
                     EventGroup::Occurrence {
-                        proposed: ProposedEvent::CommitDamage { transaction: id },
+                        proposed: ProposedEvent::Damage { group },
                     },
                     EventGroup::Occurrence {
                         proposed: ProposedEvent::PutOnTopOwnerLibrary { object: land },
@@ -641,25 +641,19 @@ fn library_order_dependencies_and_late_damage_failure_roll_back_atomically() {
             },
         )
         .unwrap_err(),
-        "stale or absent object incarnation"
+        "damage requires checked settlement authority"
     );
     assert_eq!(g.state, state);
     assert_eq!(g.trace, trace);
 
     // A negative amount fails pre-write validation of the damage transaction.
-    let Frame::DamageEffects { transaction } = &mut g.state.rules.frame else {
+    let Frame::SettleBatch { batch } = &mut g.state.rules.frame else {
         panic!("missing prepared combat damage");
     };
-    transaction.entries[1].amount = Quantity::from(-1);
+    batch.damage_mut().unwrap().entries[1].amount = Quantity::from(-1);
     let before = g.snapshot().unwrap();
     assert_eq!(
-        g.commit_batch(
-            BatchCause::Combat,
-            EventGroup::Occurrence {
-                proposed: ProposedEvent::CommitDamage { transaction: id },
-            },
-        )
-        .unwrap_err(),
+        g.commit_prepared_damage().unwrap_err(),
         "damage source identity/quantity invariant"
     );
     assert_eq!(g.snapshot().unwrap(), before);

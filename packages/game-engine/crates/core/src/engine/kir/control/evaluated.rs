@@ -1394,14 +1394,11 @@ impl RulesTxn {
             Frame::CommanderReturn {
                 continuation: CommanderContinuation::ResolutionDraw { resume },
                 ..
-            }
-            | Frame::DamageEffects {
-                transaction:
-                    DamageTransaction {
-                        continuation: DamageContinuation::Kernel { resume },
-                        ..
-                    },
             } => Some(*resume),
+            Frame::SettleBatch { batch } => match &batch.completion {
+                BatchCompletion::Evaluated { resume } => Some(*resume),
+                _ => None,
+            },
             Frame::CounterPlacement { transaction } => transaction.kernel,
             _ => None,
         }

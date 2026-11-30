@@ -112,13 +112,8 @@ impl RulesTxn {
                     continuation: CommanderContinuation::ResolutionDraw { .. },
                     ..
                 }
-                | Frame::DamageEffects {
-                    transaction: DamageTransaction {
-                        continuation: DamageContinuation::Kernel { .. },
-                        ..
-                    }
-                }
-        ) || matches!(frame, Frame::CounterPlacement { transaction } if transaction.kernel.is_some())
+        ) || matches!(frame, Frame::SettleBatch { batch } if matches!(batch.completion, BatchCompletion::Evaluated { .. }))
+            || matches!(frame, Frame::CounterPlacement { transaction } if transaction.kernel.is_some())
         {
             return match frames.first_mut() {
                 Some(Frame::Resolve { frame }) => Some(frame),
@@ -130,12 +125,6 @@ impl RulesTxn {
             Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => Some(frame),
             Frame::SettleBatch { batch } => batch.completion.frame_mut(),
             Frame::CounterPlacement { transaction } => Some(&mut transaction.frame),
-            Frame::DamageEffects { transaction } => match &mut transaction.continuation {
-                DamageContinuation::Instruction { frame } => Some(frame),
-                DamageContinuation::Combat { .. }
-                | DamageContinuation::Mana { .. }
-                | DamageContinuation::Kernel { .. } => None,
-            },
             Frame::CommanderReturn { continuation, .. } => match continuation {
                 CommanderContinuation::BoardReturn { frame, .. }
                 | CommanderContinuation::SpellMove { frame, .. } => Some(frame),

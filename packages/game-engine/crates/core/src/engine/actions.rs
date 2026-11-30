@@ -472,12 +472,13 @@ impl RulesTxn {
             return Err("unsupported resolving entrant choice".into());
         }
         if frame.fight.is_some()
-            && !matches!(
-                frame::retained_effect_frame(&self.state.rules.frames, &self.state.rules.frame),
-                Frame::DamageEffects { transaction } if matches!(
-                    &transaction.continuation, DamageContinuation::Instruction { frame: saved } if saved.as_ref() == frame
-                )
-            )
+            && !self.state.rules.frames.iter()
+                .chain(std::iter::once(&self.state.rules.frame))
+                .any(|retained| matches!(
+                    retained, Frame::SettleBatch { batch } if matches!(
+                        &batch.completion, BatchCompletion::Fight { frame: saved } if saved.as_ref() == frame
+                    )
+                ))
         {
             return Err("snapshot fight facts outside their damage frame".into());
         }

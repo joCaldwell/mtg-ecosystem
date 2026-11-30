@@ -361,7 +361,7 @@ impl RulesTxn {
     }
 
     /// CR 615.7: the shield's damage this transaction has already used.
-    pub(super) fn shield_used(tx: &DamageTransaction, key: &EffectKey) -> Quantity {
+    pub(super) fn shield_used(tx: &DamageGroup, key: &EffectKey) -> Quantity {
         let mut used = Quantity::zero();
         for a in tx.applications.iter().filter(|a| a.effect == *key) {
             used.add(&a.prevented);
@@ -373,7 +373,7 @@ impl RulesTxn {
     /// prevention effect for `d`.
     pub(super) fn resolved_prevention_application(
         &self,
-        tx: &DamageTransaction,
+        tx: &DamageGroup,
         d: &PreparedDamage,
         effect: &ResolvedEffect,
     ) -> Result<(Quantity, Quantity), String> {
@@ -497,10 +497,7 @@ impl RulesTxn {
 
     /// CR 615.7: committed damage reduces each shield by what it prevented;
     /// a shield reduced to 0 is used up.
-    pub(super) fn consume_prevention_shields(
-        &mut self,
-        tx: &DamageTransaction,
-    ) -> Result<(), String> {
+    pub(super) fn consume_prevention_shields(&mut self, tx: &DamageGroup) -> Result<(), String> {
         let mut used: BTreeMap<EffectId, Quantity> = BTreeMap::new();
         for a in &tx.applications {
             if let EffectKey::Resolved { id } = a.effect {

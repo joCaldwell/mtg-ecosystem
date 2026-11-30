@@ -117,13 +117,8 @@ pub enum ProposedEvent {
     CreateEffect {
         effect: Box<ResolvedEffect>,
     },
-    ApplyDamageEffect {
-        transaction: DamageTransactionId,
-        damage: DamageId,
-        effect: EffectKey,
-    },
-    CommitDamage {
-        transaction: DamageTransactionId,
+    Damage {
+        group: Box<DamageGroup>,
     },
     CleanupEffects,
     GainLife {

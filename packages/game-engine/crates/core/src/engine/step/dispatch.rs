@@ -61,7 +61,6 @@ impl RulesTxn {
             }
             Frame::AnnounceX { cast } => self.bind_x(cast)?,
             Frame::CounterPlacement { .. } => self.counter_placement_step()?,
-            Frame::DamageEffects { .. } => self.damage_effect_step()?,
             Frame::Priority => {
                 let input = self
                     .rules_mut()

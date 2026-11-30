@@ -307,8 +307,6 @@ testkit_fields! {
         pub match_state: Option<MatchState>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub effects: Vec<ResolvedEffect>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub damage_transaction: Option<DamageTransactionBefore>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub damage_sources: Vec<ObjectBefore>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -475,7 +473,7 @@ enum BatchAuthority<'a> {
         face: CardFace,
         face_down: bool,
     },
-    Regeneration(batch_settlement::RegenerationPermission),
+    Settlement(batch_settlement::SettlementAuthority),
     CreateRegenerationShield,
     CounterStackObject,
     PlaceCounters,
@@ -635,8 +633,7 @@ fn access(
             (keys.clone(), keys)
         }
         ProposedEvent::CreateEffect { .. }
-        | ProposedEvent::ApplyDamageEffect { .. }
-        | ProposedEvent::CommitDamage { .. }
+        | ProposedEvent::Damage { .. }
         | ProposedEvent::CleanupEffects => {
             let keys = BTreeSet::from([
                 FactKey::Effects,
@@ -867,8 +864,7 @@ fn collect<'a>(
                         e,
                         ProposedEvent::Setup { .. }
                             | ProposedEvent::CreateEffect { .. }
-                            | ProposedEvent::ApplyDamageEffect { .. }
-                            | ProposedEvent::CommitDamage { .. }
+                            | ProposedEvent::Damage { .. }
                             | ProposedEvent::CleanupEffects
                             | ProposedEvent::ReversePermanentMana { .. }
                             | ProposedEvent::CounterStackObject { .. }
@@ -1025,8 +1021,7 @@ impl RulesTxn {
             matches!(
                 e,
                 ProposedEvent::CreateEffect { .. }
-                    | ProposedEvent::ApplyDamageEffect { .. }
-                    | ProposedEvent::CommitDamage { .. }
+                    | ProposedEvent::Damage { .. }
                     | ProposedEvent::CleanupEffects
             )
         });
@@ -1047,13 +1042,6 @@ impl RulesTxn {
                 })
                 .cloned()
                 .collect()
-        };
-        let damage_transaction = if effects_event {
-            self.damage_transaction()
-                .ok()
-                .map(DamageTransactionBefore::from)
-        } else {
-            None
         };
         let mut objects = BTreeSet::new();
         let mut players = BTreeSet::new();
@@ -1217,11 +1205,9 @@ impl RulesTxn {
                         _ => {}
                     }
                 }
-                ProposedEvent::ApplyDamageEffect { .. }
-                | ProposedEvent::CommitDamage { .. }
-                | ProposedEvent::CleanupEffects => {
-                    if let Ok(tx) = self.damage_transaction() {
-                        for d in &tx.entries {
+                ProposedEvent::Damage { .. } | ProposedEvent::CleanupEffects => {
+                    if let ProposedEvent::Damage { group } = event {
+                        for d in &group.entries {
                             let appearance = self.damage_source_appearance(d)?;
                             if appearance.keywords.contains(&KeywordAbility::Lifelink)
                                 && self.is_live(appearance.controller)
@@ -1229,7 +1215,7 @@ impl RulesTxn {
                                 players.insert(appearance.controller);
                             }
                             // Consumed damage-time properties remain distinct
-                            // from damage_transaction.entries assignment facts.
+                            // from the prepared assignment facts.
                             damage_sources.push(appearance);
                             match d.recipient {
                                 DamageRecipient::Player { player } => {
@@ -1523,7 +1509,6 @@ impl RulesTxn {
                 None
             },
             effects,
-            damage_transaction,
             damage_sources,
             stack,
             commander_damage,
@@ -1545,14 +1530,14 @@ impl RulesTxn {
         self.commit_batch_inner(cause, group, false, &[], false, None)
     }
 
-    /// Only the pending batch's checked producer can authorize regeneration.
+    /// Only a checked retained batch can authorize a transformed occurrence.
     pub(super) fn commit_settled_batch(
         &mut self,
         cause: BatchCause,
         group: EventGroup,
-        regeneration: Option<batch_settlement::RegenerationPermission>,
+        settlement: Option<batch_settlement::SettlementAuthority>,
     ) -> Result<CommittedBatch, String> {
-        self.commit_batch_inner(cause, group, false, &[], false, regeneration)
+        self.commit_batch_inner(cause, group, false, &[], false, settlement)
     }
 
     pub(super) fn commit_entry_batch(
@@ -1583,7 +1568,7 @@ impl RulesTxn {
         library_append: bool,
         entry_override: &[(ObjectId, EntryOverride)],
         counter_cost: bool,
-        regeneration: Option<batch_settlement::RegenerationPermission>,
+        settlement: Option<batch_settlement::SettlementAuthority>,
     ) -> Result<CommittedBatch, String> {
         let mut events = vec![];
         {
@@ -1823,8 +1808,8 @@ impl RulesTxn {
         {
             self.authorize_counter(&cause, &group)?;
             BatchAuthority::CounterStackObject
-        } else if let Some(permission) = regeneration {
-            BatchAuthority::Regeneration(permission)
+        } else if let Some(authority) = settlement {
+            BatchAuthority::Settlement(authority)
         } else if let (
             BatchCause::Casting {
                 player,
@@ -2393,7 +2378,9 @@ impl RulesTxn {
         entry_state: Option<&Self>,
     ) -> Result<EventFacts, String> {
         let regeneration = match authority {
-            BatchAuthority::Regeneration(permission) => Some(permission),
+            BatchAuthority::Settlement(batch_settlement::SettlementAuthority::Regeneration(
+                permission,
+            )) => Some(permission),
             _ => None,
         };
         if regeneration::creates_shield(proposed)
@@ -2650,10 +2637,18 @@ impl RulesTxn {
                 setup: Some(self.apply_setup_action(action)?),
                 ..Default::default()
             },
-            event @ (ProposedEvent::CreateEffect { .. }
-            | ProposedEvent::ApplyDamageEffect { .. }
-            | ProposedEvent::CommitDamage { .. }
-            | ProposedEvent::CleanupEffects) => self.apply_effect_event(event, entry_state)?,
+            ProposedEvent::Damage { group } => {
+                if !matches!(
+                    authority,
+                    BatchAuthority::Settlement(batch_settlement::SettlementAuthority::Damage(_))
+                ) {
+                    return Err("damage requires checked settlement authority".into());
+                }
+                self.write_damage(group)?
+            }
+            event @ (ProposedEvent::CreateEffect { .. } | ProposedEvent::CleanupEffects) => {
+                self.apply_effect_event(event, entry_state)?
+            }
             ProposedEvent::GainLife { player, amount }
             | ProposedEvent::LoseLife { player, amount } => {
                 if !self.is_live(*player) || *amount <= Quantity::zero() {
