@@ -129,9 +129,9 @@ pub enum LibraryPrefixChange {
 #[serde(deny_unknown_fields)]
 pub struct AttachmentChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub previous: Option<ObjectId>,
+    pub previous: Option<AttachmentHost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target: Option<ObjectId>,
+    pub target: Option<AttachmentHost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<u64>,
 }

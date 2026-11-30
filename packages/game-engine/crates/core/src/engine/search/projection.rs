@@ -11,12 +11,16 @@ pub struct SampledWorldProjection {
     pub(super) players: [PlayerHistory; 4],
     pub(super) cast_history: [TurnCastHistory; 4],
     pub(super) timestamp_count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) monarch: Option<PlayerId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct BattlefieldHistory {
     pub(super) attached_to: Option<ObjectHandle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) attached_player: Option<PlayerId>,
     pub(super) attachment_timestamp: Option<u64>,
     pub(super) battlefield_entry_timestamp: Option<u64>,
     pub(super) battlefield_entry_turn: Option<u64>,
@@ -117,7 +121,12 @@ impl RulesTxn {
             if row.zone != Zone::Battlefield {
                 continue;
             }
-            if object.attached_to.is_some() != row.attached_to.is_some()
+            if object
+                .attached_to
+                .and_then(AttachmentHost::object)
+                .is_some()
+                != row.attached_to.is_some()
+                || object.attached_to.and_then(AttachmentHost::player) != row.attached_player
                 || row.attached_to.as_ref().is_some_and(|target| {
                     visible
                         .get(&target.0)
@@ -142,6 +151,7 @@ impl RulesTxn {
                 row.handle.0.clone(),
                 BattlefieldHistory {
                     attached_to: row.attached_to.clone(),
+                    attached_player: row.attached_player,
                     attachment_timestamp: object.attachment_timestamp,
                     battlefield_entry_timestamp: object.battlefield_entry_timestamp,
                     battlefield_entry_turn: object.battlefield_entry_turn,
@@ -187,6 +197,11 @@ impl RulesTxn {
             // ledger records public actions and totals, never drawn card IDs.
             cast_history: rules.cast_history.clone(),
             timestamp_count: ranks.len() as u64,
+            monarch: view
+                .players
+                .iter()
+                .find(|player| player.monarch)
+                .map(|player| player.player),
         })
     }
 }

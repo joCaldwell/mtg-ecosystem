@@ -404,8 +404,12 @@ chooses one. The Equipment can leave before resolution and the trigger
 still creates the token.
 Enchant permanent, one permanent type or a union of permanent types uses
 the same type test for targeting, entry and ongoing legality. Enchant player
-rejects at the player host boundary. Protection or an ineligible host sends an
-Aura to its owner's graveyard and detaches Equipment (CR 704.5m–n).
+can attach to a player at spell resolution or as the Aura otherwise enters.
+The Aura goes to its owner's graveyard if its host leaves the game. An
+enchanted-player attack trigger runs once per attacked player per declaration,
+and can reward the Aura's controller and the opposing player who attacked
+that host (CR 303.4, 508.3a, 704.5m–n). Protection or an ineligible permanent
+host sends an Aura to its owner's graveyard and detaches Equipment.
 Attachment scopes apply keyword
 grants, combat restrictions and signed stats to the current host. Attack and
 combat-damage triggers match the host at the event; dies triggers read the
@@ -419,6 +423,21 @@ Clue use their CR 111.10 templates through the normal mana and activation paths.
 Restore rebuilds the template from the creating source and token identity.
 Printed abilities, other predefined recipes, copy recipes in this path and
 event-result counts reject.
+
+Exile until the source leaves binds the exiled card and source to exact
+incarnations. If the source leaves before the exile would happen, the
+target stays in place. Otherwise its return starts immediately after the
+source leaves, before state-based actions or priority (CR 400.7, 610.3).
+An independent linked leave trigger instead returns its associated card on
+resolution. If that trigger resolves before the linked exile, the card
+remains exiled (CR 603.2, 607.2a). Both returns use the ordinary battlefield
+entry procedure, including applicable choices and replacements.
+
+The monarch is a public player designation. Its intrinsic end-step draw and
+combat-damage transfer triggers have no source and are controlled by the
+player who was monarch when they triggered. If that player leaves the game,
+the designation transfers to the active player or the next eligible player
+in turn order (CR 725.2–4).
 
 ### Keyword actions and counters
 

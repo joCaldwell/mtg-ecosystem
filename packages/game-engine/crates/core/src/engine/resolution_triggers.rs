@@ -212,9 +212,9 @@ impl RulesTxn {
         // appearance when its source has left or phased out.
         let source_facts = self.source_facts(entry)?;
         let row = ResolutionTrigger {
-            source: entry.source,
+            source: entry.source_id()?,
             source_face: entry.program_face(),
-            source_transforms: self.current(entry.source).map_or(0, |o| o.transforms),
+            source_transforms: self.current(entry.source_id()?).map_or(0, |o| o.transforms),
             controller: entry.controller,
             creator_program: CreatorProgram::of(entry)?,
             cursor: frame.cursor,
@@ -299,7 +299,7 @@ impl RulesTxn {
         block: u32,
     ) -> Result<(), String> {
         let entry = self.entry(frame.stack_id)?;
-        let source = entry.source;
+        let source = entry.source_id()?;
         let actual = if self.current(source).is_ok_and(|object| {
             object.zone
                 == (Zone::Graveyard {
@@ -334,7 +334,7 @@ impl RulesTxn {
                         movement: Some(movement),
                         ..
                     }),
-            } if movement.previous == entry.source
+            } if movement.previous == entry.source_id()?
                 && movement.from
                     == (Zone::Graveyard {
                         owner: entry.controller,
@@ -421,7 +421,7 @@ impl RulesTxn {
         else {
             return Err("reflexive exile has no death witness".into());
         };
-        if change.previous != entry.source
+        if change.previous != entry.source_id()?
             || change.from != Zone::Battlefield
             || !matches!(change.destination, Zone::Graveyard { .. })
         {
@@ -533,7 +533,7 @@ impl RulesTxn {
         let id = self.enqueue_trigger(
             EffectiveTriggerAbility::Followup { creator },
             controller,
-            source_facts,
+            Some(source_facts),
             None,
             None,
             (occurrence.clone(), witness.clone(), binding),
@@ -638,7 +638,9 @@ impl RulesTxn {
     fn resolution_triggers_in_flight(&self) -> BTreeSet<StackId> {
         let creator = |ability| match ability {
             EffectiveTriggerAbility::Followup { creator } => Some(creator),
-            EffectiveTriggerAbility::Intrinsic { .. } => None,
+            EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Rule { .. } => {
+                None
+            }
         };
         let rules = &self.state.rules;
         rules
@@ -773,7 +775,7 @@ impl RulesTxn {
                 return Err("resolution trigger spell controller invariant".into());
             }
             if let Ok(entry) = self.entry(creator)
-                && (entry.source != row.source
+                && (entry.source_id()? != row.source
                     || entry.controller != row.controller
                     || CreatorProgram::of(entry)? != row.creator_program
                     || entry.paid.is_none()

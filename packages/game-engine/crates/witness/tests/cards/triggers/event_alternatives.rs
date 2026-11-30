@@ -29,7 +29,7 @@ fn tokens(g: &Game, seat: u8) -> usize {
 fn collected(g: &Game, source: ObjectId) -> usize {
     g.trace()
         .diagnostics()
-        .filter(|e| matches!(e, Event::TriggerCollected { source: s, .. } if *s == source))
+        .filter(|e| matches!(e, Event::TriggerCollected { source: s, .. } if *s == Some(source)))
         .count()
 }
 

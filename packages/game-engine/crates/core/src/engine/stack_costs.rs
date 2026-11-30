@@ -741,13 +741,14 @@ impl RulesTxn {
             announced_stack_targets: vec![],
             player_targets: vec![],
             id,
-            source: object,
+            source: Some(object),
             controller: player,
             targets: vec![],
             announced_targets: vec![vec![]; 4],
             paid: (!mana && !targeted && !chosen).then_some(total_cost.clone()),
             mana_uncounterable: false,
             total_cost,
+            graveyard_grant: None,
             cast_from,
         };
         self.rules_mut().stack.push(entry);
@@ -1008,7 +1009,7 @@ impl RulesTxn {
         // CR 606.3: payment consumes the turn's activation for this incarnation.
         if entry.paid.is_some()
             && matches!(activated.cost, ActivationCost::Loyalty { .. })
-            && self.current(entry.source).is_ok_and(|source| {
+            && self.current(entry.source_id()?).is_ok_and(|source| {
                 source.zone == Zone::Battlefield
                     && source.loyalty_used_turn != Some(self.state.rules.turn.number)
             })
@@ -1026,9 +1027,9 @@ impl RulesTxn {
             .restriction
             .as_ref()
             .and_then(ActivationRestriction::each_turn_limit)
-            && self.current(entry.source).is_ok()
+            && self.current(entry.source_id()?).is_ok()
         {
-            let uses = self.activation_use_count(entry.source, entry.source_face, ability);
+            let uses = self.activation_use_count(entry.source_id()?, entry.source_face, ability);
             // Every paid activation of this ability still on the stack
             // recorded one use; resolved ones may account for the rest.
             let paid_waiting = self
@@ -1173,18 +1174,18 @@ impl RulesTxn {
                 _ => activated.is_unearth(),
             };
             if !shape
-                || fact.object != entry.source
+                || fact.object != entry.source_id()?
                 || fact.owner != entry.controller
                 || fact.zone != entry.cast_from
                 || (entry.paid.is_none()
                     && !self.zone_source_payable(
                         activated.functioning_zone,
                         entry.controller,
-                        entry.source,
+                        entry.source_id()?,
                     ))
                 || (entry.paid.is_some()
                     && !activated.is_unearth()
-                    && self.current(entry.source).is_ok())
+                    && self.current(entry.source_id()?).is_ok())
             {
                 return Err("snapshot hand activation cost/source invariant".into());
             }
@@ -1205,12 +1206,12 @@ impl RulesTxn {
                 .state
                 .rules
                 .cards
-                .get(&entry.source.card)
+                .get(&entry.source_id()?.card)
                 .ok_or("missing spell physical card")?
                 .owner;
-            let transformed_back = entry.source.face == CardFace::Back
+            let transformed_back = entry.source_id()?.face == CardFace::Back
                 && self
-                    .definition(entry.source.card)?
+                    .definition(entry.source_id()?.card)?
                     .transformed_cast_cost()
                     .is_some();
             let consistent = entry.controller == owner
@@ -1223,13 +1224,17 @@ impl RulesTxn {
                                 .state
                                 .rules
                                 .commanders
-                                .history(entry.source.card)
+                                .history(entry.source_id()?.card)
                                 .is_some()
                     }
                     Zone::Graveyard { owner: from } => {
                         from == owner && {
                             let d = self.stack_definition(entry)?;
-                            d.can_cast_from_graveyard() || transformed_back
+                            if entry.graveyard_grant.is_some() {
+                                !transformed_back && self.valid_graveyard_cast_grant(entry)
+                            } else {
+                                d.can_cast_from_graveyard() || transformed_back
+                            }
                         }
                     }
                     // CR 715.3d: an adventurer exiled by its resolving
@@ -1245,6 +1250,13 @@ impl RulesTxn {
             if !consistent {
                 return Err("snapshot spell casting origin invariant".into());
             }
+        }
+        if entry.graveyard_grant.is_some()
+            && !(entry.kind.is_spell()
+                && !self.is_spell_copy(entry)
+                && matches!(entry.cast_from, Zone::Graveyard { .. }))
+        {
+            return Err("unexpected graveyard casting permission".into());
         }
         self.validate_modes(entry)?;
         self.validate_cost_lock(entry)?;
@@ -1288,7 +1300,7 @@ impl RulesTxn {
             || (announcing_x && !x_spell)
             || entry.death_controller.is_some_and(|p| p.0 >= 4)
             || entry.death_controller.is_some()
-                != matches!(&entry.kind,StackKind::Triggered {ability: ability @ EffectiveTriggerAbility::Intrinsic { .. },..} if triggers::binds_death_controller(&*self.effective_trigger(entry.source, entry.source_face, *ability)?))
+                != matches!(&entry.kind,StackKind::Triggered {ability: ability @ EffectiveTriggerAbility::Intrinsic { .. },..} if triggers::binds_death_controller(&*self.effective_trigger(entry.source_id()?, entry.source_face, *ability)?))
         {
             return Err("snapshot X/death LKI binding invariant".into());
         }
@@ -1352,7 +1364,7 @@ impl RulesTxn {
             return Ok(false);
         }
         Ok(entry.mana_uncounterable
-            || self.has_uncounterable_static(entry.source, entry.controller)?)
+            || self.has_uncounterable_static(entry.source_id()?, entry.controller)?)
     }
 }
 

@@ -13,7 +13,7 @@ const TITANBONES: &str = record!("510bccb1-61cd-49f1-a54a-80352653d1e3");
 fn collected(g: &Game, source: ObjectId) -> usize {
     g.trace()
         .diagnostics()
-        .filter(|e| matches!(e, Event::TriggerCollected { source: s, .. } if *s == source))
+        .filter(|e| matches!(e, Event::TriggerCollected { source: s, .. } if *s == Some(source)))
         .count()
 }
 

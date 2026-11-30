@@ -15,10 +15,10 @@ impl RulesTxn {
         if entry.kind.is_spell() {
             return Err("a spell has no transforming source".into());
         }
-        let Ok(object) = self.current(entry.source) else {
+        let Ok(object) = self.current(entry.source_id()?) else {
             return Ok(false);
         };
-        let definition = self.definition(entry.source.card)?;
+        let definition = self.definition(entry.source_id()?.card)?;
         Ok(object.present_on_battlefield()
             && !object.face_down
             && definition.supports_permanent_face_change()
@@ -38,7 +38,7 @@ impl RulesTxn {
     ) -> Result<(), String> {
         let entry = self.entry(frame.stack_id)?;
         if self.source_transformable(entry)? {
-            let object = entry.source;
+            let object = entry.source_id()?;
             self.commit_batch(
                 self.instruction_cause(&frame, source_block)?,
                 EventGroup::Occurrence {

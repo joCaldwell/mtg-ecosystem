@@ -108,7 +108,7 @@ fn lore(g: &Game, card: u32) -> Quantity {
 
 fn chapter(g: &Game, source: ObjectId, index: u32, previous: i64, current: i64) {
     let entry = g.state.rules.stack.last().expect("chapter on the stack");
-    assert_eq!(entry.source, source);
+    assert_eq!(entry.source, Some(source));
     assert!(matches!(&entry.kind, StackKind::Triggered {
         ability: EffectiveTriggerAbility::Intrinsic { index: i },
         witness: TriggerEventWitness::LorePlaced { change, .. },

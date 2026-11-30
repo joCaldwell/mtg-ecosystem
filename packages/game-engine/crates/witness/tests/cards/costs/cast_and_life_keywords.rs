@@ -198,7 +198,7 @@ fn storm_copies_the_spell_even_if_the_original_is_countered() {
         .rules
         .stack
         .iter()
-        .find(|entry| entry.source.card == CardId(1) && entry.kind.is_spell())
+        .find(|entry| entry.source.unwrap().card == CardId(1) && entry.kind.is_spell())
         .unwrap()
         .id;
     Driver::cast(&mut game, CardId(2));
@@ -264,7 +264,7 @@ fn disturb_casts_only_the_back_from_graveyard_and_exiles_it_when_countered() {
     Driver::pass(&mut game);
     let id = game.state.rules.stack.last().unwrap().id;
     assert_eq!(
-        game.state.rules.stack.last().unwrap().source.face,
+        game.state.rules.stack.last().unwrap().source.unwrap().face,
         CardFace::Back
     );
     Driver::cast(&mut game, CardId(2));
@@ -362,7 +362,7 @@ fn disturb_aura_announces_its_host_and_exiles_when_the_host_leaves() {
         let aura = &game.state.rules.objects[&CardId(0)];
         assert_eq!(aura.zone, Zone::Battlefield);
         assert_eq!(aura.id.face, CardFace::Back);
-        assert_eq!(aura.attached_to, Some(host));
+        assert_eq!(aura.attached_to, Some(AttachmentHost::Object(host)));
         checked(&game);
         Driver::pass(&mut game);
         Driver::cast(&mut game, CardId(2));

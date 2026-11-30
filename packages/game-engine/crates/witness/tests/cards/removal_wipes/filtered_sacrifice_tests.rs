@@ -288,8 +288,10 @@ fn each_player_chooses_their_fixed_count_before_the_batch() {
         .map(|trigger| match &trigger.witness {
             TriggerEventWitness::ZoneChange {
                 change: movement, ..
-            } => (trigger.source.card, movement.previous),
-            TriggerEventWitness::Sacrificed { object, .. } => (trigger.source.card, object.object),
+            } => (trigger.source.unwrap().card, movement.previous),
+            TriggerEventWitness::Sacrificed { object, .. } => {
+                (trigger.source.unwrap().card, object.object)
+            }
             other => panic!("unexpected sacrifice-batch trigger {other:?}"),
         })
         .collect::<Vec<_>>();

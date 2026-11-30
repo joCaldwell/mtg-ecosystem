@@ -135,3 +135,22 @@ test('live adapter shows repeated printed modes to another seat', async () => {
   assert.deepEqual(shown.currentFacts.find(fact => fact.label === 'Chosen modes'),
     { label: 'Chosen modes', value: 'Mode 1 · Mode 1 · Mode 3' });
 });
+
+test('live adapter shows a monarch trigger without a card source and an Aura attached to seat one', async () => {
+  const { liveTable } = await import('../web/src/presentation/live-table.ts');
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const { view } = changed.state.observation;
+  view.players[0]!.monarch = true;
+  const card = view.objects.find(object => object.zone.zone === 'command')!;
+  card.attached_player = 0;
+  view.stack = [{ spell: null, controller: 0, cast_complete: true, targets: [],
+    triggered: { handle: 'trigger-1', ability: { origin: 'rule', label: 'The monarch draws a card' } } }];
+
+  const table = liveTable(changed, null)!;
+  assert.equal(table.seats[0]?.label, 'Seat 1 · Monarch');
+  assert.equal(table.stack[0]?.name, 'The monarch draws a card');
+  assert.equal(table.stack[0]?.sourceIdentity, 'Game rule');
+  assert.deepEqual(table.commandZone.find(value => value.inspectionId === card.handle)?.currentFacts
+    .find(fact => fact.label === 'Attached to'), { label: 'Attached to', value: 'Seat 1' });
+});

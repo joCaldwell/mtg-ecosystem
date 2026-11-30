@@ -123,6 +123,13 @@ impl RulesTxn {
         &'a self,
         stack: &'a StackInstance,
     ) -> Result<&'a SpellProgram, RuleError> {
+        if let StackKind::Triggered {
+            ability: EffectiveTriggerAbility::Rule { ability },
+            ..
+        } = &stack.kind
+        {
+            return Ok(ability.program());
+        }
         let definition = self.stack_definition(stack)?;
         match &stack.kind {
             StackKind::Spell => {
@@ -155,6 +162,7 @@ impl RulesTxn {
                         .ok_or_else(|| "missing triggered program".to_string())?;
                     selected(&ability.program, ability.modal.as_ref(), stack.mode_mask)
                 }
+                EffectiveTriggerAbility::Rule { ability } => Ok(ability.program()),
             },
             StackKind::Activated { ability, .. } => {
                 let ability = definition

@@ -590,6 +590,7 @@ impl RulesTxn {
             Scope::Attachment { .. } => {
                 if let Some(target) = source
                     .attached_to
+                    .and_then(AttachmentHost::object)
                     .and_then(|t| self.current(t).ok())
                     .filter(|t| t.present_on_battlefield())
                     && self.static_matches(

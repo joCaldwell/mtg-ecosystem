@@ -269,7 +269,10 @@ fn equip_qualifiers_filter_current_hosts_but_plain_equip_can_move_the_attachment
         Driver::pick_object(&mut g, qualified);
         Driver::pay(&mut g, &(4..4 + qualified_mana as u32).collect::<Vec<_>>());
         settle(&mut g);
-        assert_eq!(g.current(equipment).unwrap().attached_to, Some(qualified));
+        assert_eq!(
+            g.current(equipment).unwrap().attached_to,
+            Some(AttachmentHost::Object(qualified))
+        );
         Driver::action(&mut g, activate(equipment, 1));
         Driver::pick_object(&mut g, ordinary);
         Driver::pay(
@@ -278,7 +281,10 @@ fn equip_qualifiers_filter_current_hosts_but_plain_equip_can_move_the_attachment
                 .collect::<Vec<_>>(),
         );
         settle(&mut g);
-        assert_eq!(g.current(equipment).unwrap().attached_to, Some(ordinary));
+        assert_eq!(
+            g.current(equipment).unwrap().attached_to,
+            Some(AttachmentHost::Object(ordinary))
+        );
     }
 }
 
@@ -316,7 +322,7 @@ fn enchant_unions_apply_to_both_targeting_and_ongoing_attachment() {
         );
         assert_eq!(
             g.current(Driver::object(&g, 0)).unwrap().attached_to,
-            Some(creature)
+            Some(AttachmentHost::Object(creature))
         );
     }
 }
@@ -373,10 +379,6 @@ fn adjacent_keyword_forms_reject_at_their_specific_boundary() {
         (
             r7!("e73131cd-b454-405b-9539-9d777e232b9e"),
             "keyword:flashback:compound-graveyard-cast-payment",
-        ),
-        (
-            r7!("ba0d3df2-3acf-46d7-8d64-8d67d1579adc"),
-            "keyword:enchant-player:attachment-host",
         ),
         (
             r7!("cdfa9de4-7d7d-4638-8ac4-793ece6372dd"),

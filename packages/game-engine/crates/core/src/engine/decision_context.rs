@@ -11,6 +11,7 @@ impl RulesTxn {
         ability: EffectiveTriggerAbility,
     ) -> Option<&str> {
         let (source, index, is_static) = match ability {
+            EffectiveTriggerAbility::Rule { ability } => return Some(ability.label()),
             EffectiveTriggerAbility::Intrinsic { index } => (source, index, false),
             EffectiveTriggerAbility::Followup { creator } => {
                 let block = self
@@ -165,18 +166,18 @@ impl RulesTxn {
             StackKind::Triggered { ability, .. } => {
                 return Some(DecisionSource {
                     kind: DecisionSourceKind::Triggered,
-                    oracle_id: self.visible_ability_oracle_id(entry.source).ok()?.into(),
-                    object: self.handle_for(viewer, entry.source).ok(),
+                    oracle_id: self.visible_ability_oracle_id(entry.source?).ok()?.into(),
+                    object: self.handle_for(viewer, entry.source?).ok(),
                     ability: None,
                     text: self
-                        .trigger_source_label(entry.source, entry.source_face, ability)?
+                        .trigger_source_label(entry.source?, entry.source_face, ability)?
                         .into(),
                 });
             }
         };
         // CR 113.7a: an ability on the stack is described from its own face.
         let face = (!entry.kind.is_spell()).then_some(entry.source_face);
-        self.described_face_source(viewer, entry.source, face, kind, ability)
+        self.described_face_source(viewer, entry.source?, face, kind, ability)
     }
     pub(crate) fn permitted_decision_context(
         &self,
@@ -206,6 +207,7 @@ impl RulesTxn {
             Candidate::Action { action } => match action {
                 Action::Pass => "Pass priority".into(),
                 Action::PlayLand { .. } => "Play land".into(),
+                Action::CastGranted { .. } => "Cast using graveyard permission".into(),
                 Action::Cast { card } => {
                     source = describe(card, DecisionSourceKind::Spell, None);
                     "Cast spell".into()

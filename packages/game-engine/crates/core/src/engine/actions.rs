@@ -77,7 +77,12 @@ impl RulesTxn {
             && let Some(modal) = self.modal_declaration(top)?
         {
             let source = self.targeting_characteristics(top)?;
-            return self.modal_has_selection(modal, top.controller, &source, Some(top.source));
+            return self.modal_has_selection(
+                modal,
+                top.controller,
+                &source,
+                Some(top.source_id()?),
+            );
         }
         let program = self.program_for(top)?;
         let source = self.targeting_source(
@@ -87,7 +92,7 @@ impl RulesTxn {
                 .iter()
                 .any(mtg_contracts::TargetSpec::requires_source_power),
         )?;
-        self.has_target_domain(program, top.controller, &source, Some(top.source))
+        self.has_target_domain(program, top.controller, &source, Some(top.source_id()?))
     }
 
     pub(crate) fn has_target_domain(
@@ -472,10 +477,13 @@ impl RulesTxn {
     }
     pub(super) fn invocation_lives(&self, entry: &StackInstance) -> bool {
         if entry.kind.is_spell() {
+            let Some(source) = entry.source else {
+                return false;
+            };
             self.state
                 .rules
                 .cards
-                .get(&entry.source.card)
+                .get(&source.card)
                 .is_some_and(|card| self.is_live(card.owner) && self.is_live(entry.controller))
         } else {
             self.is_live(entry.controller)
@@ -596,7 +604,7 @@ impl RulesTxn {
             self.validate_activated_entry(entry, *ability, source_handles)?;
             self.validate_activation_condition_check(
                 entry.controller,
-                self.activated_condition(entry.source, entry.source_face, *ability)?
+                self.activated_condition(entry.source_id()?, entry.source_face, *ability)?
                     .as_ref(),
                 condition.as_ref(),
             )?;

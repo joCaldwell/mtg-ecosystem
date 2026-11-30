@@ -40,7 +40,7 @@ enum SearchPhase {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EntryAnswers {
-    hosts: Vec<(ObjectId, ObjectId)>,
+    hosts: Vec<(ObjectId, AttachmentHost)>,
     paid: Vec<(ObjectId, bool)>,
     revealed: EntryReveals,
 }
@@ -425,7 +425,7 @@ impl RulesTxn {
         } else {
             &[]
         };
-        let entering: Vec<(ObjectId, Option<ObjectId>)> = if battlefield {
+        let entering: Vec<(ObjectId, Option<AttachmentHost>)> = if battlefield {
             self.search_entrants(Self::entry_cards(destination, found), &answers.hosts)?
         } else {
             found.iter().map(|o| (*o, None)).collect()
@@ -458,7 +458,7 @@ impl RulesTxn {
         let batch = if battlefield {
             self.commit_entry_group(
                 cause,
-                player,
+                Some(player),
                 &entering,
                 tapped,
                 None,

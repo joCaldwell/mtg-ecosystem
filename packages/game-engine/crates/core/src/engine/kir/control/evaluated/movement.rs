@@ -13,7 +13,9 @@ impl RulesTxn {
     fn move_zone(&self, object: ObjectId, to: &Destination) -> Result<Zone, String> {
         let owner = self.state.rules.cards[&object.card].owner;
         Ok(match to {
-            Destination::Exile => Zone::Exile,
+            Destination::Exile
+            | Destination::ExileUntilSourceLeaves
+            | Destination::ExileLinkedToSource => Zone::Exile,
             Destination::OwnerHand => Zone::Hand { owner },
             Destination::OwnerLibraryTop
             | Destination::OwnerLibraryBottom
@@ -397,7 +399,7 @@ impl RulesTxn {
         task: &Task,
         objects: &[ObjectId],
         choices: &[(ObjectId, bool)],
-        hosts: &[(ObjectId, ObjectId)],
+        hosts: &[(ObjectId, AttachmentHost)],
         paid: &[(ObjectId, bool)],
         revealed: &[(ObjectId, Option<ObjectId>)],
         block: u32,
@@ -405,6 +407,25 @@ impl RulesTxn {
         let (node, _) = self.node_at(task)?;
         let Some(Verb::Move { what, to }) = node.verb().cloned() else {
             return Err("missing admitted move".into());
+        };
+        let linked_source = if matches!(
+            to,
+            Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource
+        ) {
+            let frame = self.kernel_root()?;
+            let source = self.entry(frame.stack_id)?.source_id()?;
+            // CR 610.3b: an already departed source cannot start this exile.
+            if to == Destination::ExileUntilSourceLeaves && !self.link_source_on_battlefield(source)
+            {
+                return self.complete_evaluated(
+                    task,
+                    None,
+                    [InstructionOutcome::Effect { actual: None }],
+                );
+            }
+            Some(source)
+        } else {
+            None
         };
         let graveyard = self.moves_graveyard_cards(&what)?;
         let mut live: Vec<ObjectId> = objects
@@ -462,7 +483,7 @@ impl RulesTxn {
                 } else {
                     txn.commit_entry_group(
                         cause,
-                        player,
+                        Some(player),
                         &entering,
                         *tapped,
                         Some(player),
@@ -567,6 +588,14 @@ impl RulesTxn {
             if intended[&movement.previous] != movement.destination {
                 continue;
             }
+            if let Some(source) = linked_source {
+                self.link_exile_return(
+                    source,
+                    movement.successor,
+                    actual.id.occurrence.clone(),
+                    to == Destination::ExileLinkedToSource,
+                );
+            }
             if !result.events.contains(&actual.id.occurrence) {
                 result.events.push(actual.id.occurrence.clone());
             }
@@ -655,7 +684,7 @@ impl RulesTxn {
         let named = |object: &ObjectId| match what {
             SetExpr::One {
                 object: Ref::Source,
-            } => *object == entry.source,
+            } => Some(*object) == entry.source,
             SetExpr::One {
                 object: Ref::Target { slot },
             } => {

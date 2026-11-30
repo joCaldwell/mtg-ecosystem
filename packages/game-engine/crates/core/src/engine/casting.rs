@@ -1,10 +1,26 @@
 use super::*;
+use mtg_contracts::kir::{PlayAction, PlayZone, Pred, SetExpr, StaticRule, ZoneExpr};
 
 /// Owned, preflighted proposal. Only a permission authority in this module can
 /// construct one. It is consumed before any announcement decision is exposed;
 /// ongoing announcement ownership remains in `Casting` (including nested mana).
 /// Priority and the exact one-use cascade permission supply separate authorities;
 /// both consume this proposal and use the same announcement/payment stages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::engine) enum GraveyardGrant {
+    Resolved(EffectId),
+    SourceStatic,
+    LimitedStatic(ObjectId),
+}
+
+#[derive(Clone, Copy)]
+enum GrantChoice {
+    Printed,
+    Unlimited,
+    Limited(ObjectId),
+}
+
 struct SpellAnnouncement {
     player: PlayerId,
     original_object: ObjectId,
@@ -12,6 +28,7 @@ struct SpellAnnouncement {
     face: CardFace,
     /// CR 702.37c: cast face down using its morph ability.
     face_down: bool,
+    graveyard_grant: Option<GraveyardGrant>,
 }
 
 impl RulesTxn {
@@ -26,6 +43,24 @@ impl RulesTxn {
         card: CardId,
         face: CardFace,
         face_down: bool,
+    ) -> Result<SpellAnnouncement, RuleError> {
+        let proposal =
+            self.priority_spell_with_grant(player, card, face, face_down, GrantChoice::Printed);
+        match proposal {
+            Err(RuleError::Illegal(_)) if !face_down => self
+                .priority_spell_with_grant(player, card, face, false, GrantChoice::Unlimited)
+                .or(proposal),
+            _ => proposal,
+        }
+    }
+
+    fn priority_spell_with_grant(
+        &self,
+        player: PlayerId,
+        card: CardId,
+        face: CardFace,
+        face_down: bool,
+        grant: GrantChoice,
     ) -> Result<SpellAnnouncement, RuleError> {
         if !matches!(self.state.rules.frame, Frame::Priority) || self.state.rules.priority != player
         {
@@ -43,18 +78,45 @@ impl RulesTxn {
         if face == CardFace::Back && !root.faces().any(|candidate| candidate == face) {
             return Err(RuleError::illegal("card cannot be cast as that face"));
         }
+        let graveyard_grant = if let GrantChoice::Limited(source) = grant {
+            if !self
+                .limited_graveyard_grants(player, object, face)?
+                .contains(&source)
+            {
+                return Err(RuleError::illegal(
+                    "missing or used graveyard casting permission",
+                ));
+            }
+            Some(GraveyardGrant::LimitedStatic(source))
+        } else if matches!(grant, GrantChoice::Unlimited) {
+            let resolved =
+                self.resolved_play_grant(player, object, face, PlayZone::OwnGraveyard, false);
+            if let Some(id) = resolved {
+                Some(GraveyardGrant::Resolved(id))
+            } else if self.has_self_graveyard_grant(player, object)? {
+                Some(GraveyardGrant::SourceStatic)
+            } else {
+                return Err(RuleError::illegal("missing graveyard casting permission"));
+            }
+        } else {
+            None
+        };
         let transformed_cast = face == CardFace::Back && root.transformed_cast_cost().is_some();
         let definition = root.face(face).ok_or("missing cast face")?;
         // CR 702.34a, 702.81a, 702.133a, 702.138a: a printed graveyard
         // route permits the owner to cast the card from their graveyard.
         // CR 715.3d, 611.2a-b: an exiled card may be cast with an
         // Adventure's (not as an Adventure) or a resolved effect's permission.
-        if (transformed_cast && object.zone != (Zone::Graveyard { owner: player }))
+        let printed_graveyard_route =
+            object.zone == (Zone::Graveyard { owner: player }) && graveyard_grant.is_none();
+        if (transformed_cast && !printed_graveyard_route)
             || !(object.zone == (Zone::Hand { owner: player })
                 || (object.zone == (Zone::Command { owner: player })
                     && self.state.rules.commanders.history(card).is_some())
                 || (object.zone == (Zone::Graveyard { owner: player })
-                    && (definition.can_cast_from_graveyard() || transformed_cast))
+                    && (graveyard_grant.is_some()
+                        || definition.can_cast_from_graveyard()
+                        || transformed_cast))
                 || self.exile_permission(player, object, face, false))
             || self.state.rules.cards[&card].owner != player
             || definition.spell.is_none()
@@ -79,7 +141,12 @@ impl RulesTxn {
             match &definition.alternative_spell {
                 Some(alternate)
                     if self
-                        .alternative_cost_offer(definition, object.zone, player)
+                        .alternative_cost_offer(
+                            definition,
+                            object.zone,
+                            player,
+                            graveyard_grant.is_some(),
+                        )
                         .is_some()
                         && self
                             .spell_proposal_obstacle(
@@ -93,7 +160,7 @@ impl RulesTxn {
         }
         // CR 702.81a, 601.2b: a retrace cast needs a land card to discard.
         if definition.retrace
-            && object.zone == (Zone::Graveyard { owner: player })
+            && printed_graveyard_route
             && !self.state.rules.objects.values().any(|o| {
                 o.zone == (Zone::Hand { owner: player })
                     && !self.state.rules.tokens.contains_key(&o.id.card)
@@ -106,7 +173,7 @@ impl RulesTxn {
                 "retrace requires a land card to discard",
             ));
         }
-        if object.zone == (Zone::Graveyard { owner: player }) {
+        if printed_graveyard_route {
             use mtg_contracts::GraveyardPayment;
             match &definition.graveyard_payment {
                 Some(GraveyardPayment::DiscardCard)
@@ -131,7 +198,7 @@ impl RulesTxn {
         }
         // CR 702.138a, 601.2b: an escape cast needs enough other cards to exile.
         if let Some(escape) = &definition.escape
-            && object.zone == (Zone::Graveyard { owner: player })
+            && printed_graveyard_route
             && self
                 .state
                 .rules
@@ -162,6 +229,7 @@ impl RulesTxn {
             cast_from: object.zone,
             face,
             face_down: false,
+            graveyard_grant,
         })
     }
 
@@ -220,6 +288,7 @@ impl RulesTxn {
             cast_from: object.zone,
             face: CardFace::Front,
             face_down: true,
+            graveyard_grant: None,
         })
     }
     // Priority and resolution permissions differ on timing and origin. Once
@@ -275,14 +344,21 @@ impl RulesTxn {
         };
         let definition = self.copiable_definition(source)?;
         self.validate_ordinary_cast_quote(definition, viewer)?;
-        if matches!(proposal.cast_from, Zone::Graveyard { .. })
+        if proposal.graveyard_grant.is_none()
+            && matches!(proposal.cast_from, Zone::Graveyard { .. })
             && let Some(mtg_contracts::GraveyardPayment::Life { amount }) =
                 &definition.graveyard_payment
             && !self.state.rules.players[viewer.0 as usize].can_pay_life(amount)
         {
             return Err("insufficient life for graveyard cast".into());
         }
-        self.casting_cost(source, viewer, proposal.cast_from, x)
+        self.casting_cost(
+            source,
+            viewer,
+            proposal.cast_from,
+            x,
+            proposal.graveyard_grant.is_some(),
+        )
     }
 
     fn validate_ordinary_cast_quote(
@@ -337,6 +413,7 @@ impl RulesTxn {
             x,
             costs::SpellCostChoices {
                 optional: selected,
+                ordinary_graveyard: proposal.graveyard_grant.is_some(),
                 ..Default::default()
             },
             None,
@@ -386,7 +463,10 @@ impl RulesTxn {
             source,
             proposal.cast_from,
             x,
-            costs::SpellCostChoices::default(),
+            costs::SpellCostChoices {
+                ordinary_graveyard: proposal.graveyard_grant.is_some(),
+                ..Default::default()
+            },
             (!hybrid.is_empty()).then_some(hybrid),
             &lock,
         )
@@ -418,8 +498,12 @@ impl RulesTxn {
             ..proposal.original_object
         };
         let definition = self.copiable_definition(source)?;
-        let Some(alternative) = self.alternative_cost_offer(definition, proposal.cast_from, viewer)
-        else {
+        let Some(alternative) = self.alternative_cost_offer(
+            definition,
+            proposal.cast_from,
+            viewer,
+            proposal.graveyard_grant.is_some(),
+        ) else {
             return Ok(None);
         };
         let lock = self.cost_lock_inputs(source, viewer, proposal.cast_from)?;
@@ -429,6 +513,7 @@ impl RulesTxn {
             None,
             costs::SpellCostChoices {
                 optional: std::slice::from_ref(&alternative.identity),
+                ordinary_graveyard: proposal.graveyard_grant.is_some(),
                 ..Default::default()
             },
             None,
@@ -455,7 +540,13 @@ impl RulesTxn {
             .get_mut(&object.card)
             .ok_or("missing face-down quote card")?
             .face_down = true;
-        fork.casting_cost(proposal.original_object, viewer, proposal.cast_from, None)
+        fork.casting_cost(
+            proposal.original_object,
+            viewer,
+            proposal.cast_from,
+            None,
+            false,
+        )
     }
 
     pub(super) fn can_propose_priority_spell(
@@ -500,6 +591,7 @@ impl RulesTxn {
             cast_from,
             face,
             face_down,
+            graveyard_grant,
         } = announcement;
         let card = original_object.card;
         self.check_stack_capacity(1)?;
@@ -516,6 +608,7 @@ impl RulesTxn {
                 player,
                 cast_from,
                 None,
+                graveyard_grant.is_some(),
             )?)
         };
         let id = StackId(self.state.rules.next_stack_id);
@@ -542,7 +635,9 @@ impl RulesTxn {
             .successor;
         let total_cost = match printed_cost {
             Some(cost) => cost,
-            None => self.casting_cost(source, player, cast_from, None)?,
+            None => {
+                self.casting_cost(source, player, cast_from, None, graveyard_grant.is_some())?
+            }
         };
         // CR 400.2, 708.4: a face-down departure could have been any hand
         // card, so it consumed one copy of every known identity; a reversal
@@ -573,7 +668,7 @@ impl RulesTxn {
             source_transforms: 0,
             player_targets: vec![],
             id,
-            source,
+            source: Some(source),
             controller: player,
             targets: vec![],
             announced_targets: vec![vec![]; 4],
@@ -581,6 +676,7 @@ impl RulesTxn {
             mana_uncounterable: false,
             total_cost,
             cast_from,
+            graveyard_grant,
         };
         self.rules_mut().stack.push(entry);
         let cast = Casting {
@@ -657,8 +753,7 @@ impl RulesTxn {
         })
     }
     /// CR 715.3d, 611.2a-b, 400.7: whether `player` holds any permission to
-    /// play this exact exiled incarnation of a card they own: an Adventure's
-    /// or a resolved effect's.
+    /// play this exact exiled incarnation of a card they own.
     pub(super) fn exile_permitted(&self, player: PlayerId, object: &Object) -> bool {
         object.zone == Zone::Exile
             && self
@@ -669,15 +764,10 @@ impl RulesTxn {
                 .is_some_and(|card| card.owner == player)
             && (object.adventure_player == Some(player)
                 || self
-                    .state
-                    .rules
-                    .effects
-                    .iter()
-                    .any(|effect| effect.play_permission(player, object.id).is_some()))
+                    .resolved_play_grant(player, object, object.id.face, PlayZone::Exile, false)
+                    .is_some())
     }
-    /// CR 715.3d: an Adventure's permission casts only the card's normal
-    /// face. CR 305.1, 611.2a-b: playing a land from exile needs a
-    /// permission to play, not only to cast.
+
     pub(super) fn exile_permission(
         &self,
         player: PlayerId,
@@ -687,39 +777,123 @@ impl RulesTxn {
     ) -> bool {
         self.exile_permitted(player, object)
             && ((object.adventure_player == Some(player) && face == CardFace::Front)
-                || self.state.rules.effects.iter().any(|effect| {
-                    effect
-                        .play_permission(player, object.id)
-                        .is_some_and(|action| {
-                            !land || action == mtg_contracts::kir::PlayAction::Play
-                        })
-                }))
+                || self
+                    .resolved_play_grant(player, object, face, PlayZone::Exile, land)
+                    .is_some())
     }
-    /// CR 611.2a-b, 400.7: each permitted object is a live exiled card the
-    /// controller owns, named once in order.
-    pub(super) fn exiled_own_cards(&self, controller: PlayerId, objects: &[ObjectId]) -> bool {
-        !objects.is_empty()
+
+    fn play_origin(zone: PlayZone, player: PlayerId) -> Zone {
+        match zone {
+            PlayZone::Exile => Zone::Exile,
+            PlayZone::OwnGraveyard => Zone::Graveyard { owner: player },
+        }
+    }
+
+    /// CR 611.2c: a permission matching characteristics reads the current
+    /// zone. CR 400.7: a permission naming a card binds the exact object.
+    /// CR 712.11c, 715.3a: evaluate spell qualities using the chosen face.
+    pub(super) fn resolved_play_grant(
+        &self,
+        player: PlayerId,
+        object: &Object,
+        face: CardFace,
+        zone: PlayZone,
+        land: bool,
+    ) -> Option<EffectId> {
+        if object.zone != Self::play_origin(zone, player)
+            || self.state.rules.tokens.contains_key(&object.id.card)
+            || self.state.rules.cards.get(&object.id.card)?.owner != player
+        {
+            return None;
+        }
+        self.state.rules.effects.iter().find_map(|effect| {
+            let ResolvedEffectKind::PlayPermission {
+                zone: from,
+                objects,
+                filter,
+                action,
+                ..
+            } = &effect.kind
+            else {
+                return None;
+            };
+            (effect.origin.controller == player
+                && zone == *from
+                && (!land || *action == PlayAction::Play)
+                && (objects.contains(&object.id)
+                    || filter.as_ref().is_some_and(|filter| {
+                        self.graveyard_spell_matches(player, object, face, filter)
+                    })))
+            .then_some(effect.id)
+        })
+    }
+
+    fn graveyard_spell_matches(
+        &self,
+        player: PlayerId,
+        object: &Object,
+        face: CardFace,
+        filter: &Pred,
+    ) -> bool {
+        self.face_definition(object.id.card, face)
+            .is_ok_and(|face| {
+                crate::query::matches_zone_pred(
+                    &self.proposed_face_facts(object, face),
+                    player,
+                    &ZoneExpr::Graveyards,
+                    filter,
+                )
+                .is_yes()
+            })
+    }
+
+    pub(super) fn valid_play_scope(
+        &self,
+        what: &SetExpr,
+        player: PlayerId,
+        zone: PlayZone,
+        objects: &[ObjectId],
+        filter: Option<&Pred>,
+        live: bool,
+    ) -> bool {
+        let exact = match what {
+            SetExpr::LiveResult { .. } => zone == PlayZone::Exile && !objects.is_empty(),
+            SetExpr::One { .. } => zone == PlayZone::OwnGraveyard && objects.len() == 1,
+            SetExpr::Matching {
+                filter: printed, ..
+            } => {
+                return zone == PlayZone::OwnGraveyard
+                    && filter == Some(printed)
+                    && objects.is_empty();
+            }
+            _ => false,
+        };
+        exact
+            && filter.is_none()
             && objects.windows(2).all(|pair| pair[0] < pair[1])
             && objects.iter().all(|id| {
-                self.current(*id)
-                    .is_ok_and(|object| object.zone == Zone::Exile)
+                (!live
+                    || self
+                        .current(*id)
+                        .is_ok_and(|object| object.zone == Self::play_origin(zone, player)))
                     && !self.state.rules.tokens.contains_key(&id.card)
                     && self
                         .state
                         .rules
                         .cards
                         .get(&id.card)
-                        .is_some_and(|card| card.owner == controller)
+                        .is_some_and(|card| card.owner == player)
             })
     }
+
     /// CR 715.3d: a spell cast from exile with an Adventure's permission is
     /// its card's normal characteristics.
     pub(super) fn adventurer_cast_from_exile(&self, entry: &StackInstance) -> Result<bool, String> {
         Ok(entry.kind.is_spell()
             && entry.cast_from == Zone::Exile
             && !self.is_spell_copy(entry)
-            && entry.source.face == CardFace::Front
-            && self.definition(entry.source.card)?.layout == FaceLayout::Adventurer)
+            && entry.source_id()?.face == CardFace::Front
+            && self.definition(entry.source_id()?.card)?.layout == FaceLayout::Adventurer)
     }
     /// CR 611.2a-b, 400.7: a spell cast from exile under its controller's
     /// play permission, which named the card's earlier exiled incarnation.
@@ -727,6 +901,9 @@ impl RulesTxn {
     /// cleanup step (CR 514.2), and no step ends while the stack holds an
     /// object (CR 500.2). Replay authenticates the cast itself.
     pub(super) fn permitted_cast_from_exile(&self, entry: &StackInstance) -> bool {
+        let Some(source) = entry.source else {
+            return false;
+        };
         entry.kind.is_spell()
             && entry.cast_from == Zone::Exile
             && !self.is_spell_copy(entry)
@@ -736,29 +913,162 @@ impl RulesTxn {
                 .effects
                 .iter()
                 .any(|effect| match &effect.kind {
-                    ResolvedEffectKind::PlayPermission { objects, .. } => {
+                    ResolvedEffectKind::PlayPermission {
+                        zone: PlayZone::Exile,
+                        objects,
+                        ..
+                    } => {
                         effect.origin.controller == entry.controller
                             && objects.iter().any(|id| {
-                                id.card == entry.source.card
-                                    && id.incarnation < entry.source.incarnation
+                                id.card == source.card && id.incarnation < source.incarnation
                             })
                     }
                     _ => false,
                 })
     }
+    pub(super) fn valid_graveyard_cast_grant(&self, entry: &StackInstance) -> bool {
+        let Some(source) = entry.source else {
+            return false;
+        };
+        let id = match entry.graveyard_grant {
+            Some(GraveyardGrant::Resolved(id)) => id,
+            Some(GraveyardGrant::LimitedStatic(grant)) => {
+                return self.valid_limited_graveyard_grant(grant)
+                    && self.state.rules.turn_owner == entry.controller
+                    && (!self.stack_entry_complete(entry)
+                        || self.state.rules.cast_history[entry.controller.0 as usize]
+                            .limited_graveyard_grants
+                            .contains(&grant));
+            }
+            Some(GraveyardGrant::SourceStatic) => {
+                return self.definition(source.card).is_ok_and(|definition| {
+                    definition.static_abilities.iter().any(|ability| {
+                        ability.functioning_zone == FunctioningZone::Graveyard
+                            && matches!(
+                                ability.effect,
+                                StaticEffect::Rule {
+                                    rule: StaticRule::CastSourceFromOwnGraveyard,
+                                    ..
+                                }
+                            )
+                    })
+                });
+            }
+            None => return false,
+        };
+        self.state.rules.effects.iter().any(|effect| {
+            let ResolvedEffectKind::PlayPermission {
+                zone: PlayZone::OwnGraveyard,
+                objects,
+                filter,
+                ..
+            } = &effect.kind
+            else {
+                return false;
+            };
+            effect.id == id
+                && effect.origin.controller == entry.controller
+                && (objects.iter().any(|original| {
+                    original.card == source.card
+                        && original.incarnation.checked_add(1) == Some(source.incarnation)
+                }) || filter.as_ref().is_some_and(|filter| {
+                    self.current(source).is_ok_and(|object| {
+                        let card = Object {
+                            zone: entry.cast_from,
+                            ..object.clone()
+                        };
+                        self.graveyard_spell_matches(entry.controller, &card, source.face, filter)
+                    })
+                }))
+        })
+    }
+
+    pub(super) fn graveyard_cast_choices(
+        &self,
+        player: PlayerId,
+        object: &Object,
+        face: CardFace,
+    ) -> Result<Vec<Option<ObjectId>>, String> {
+        let mut choices = Vec::new();
+        if self
+            .priority_spell_with_grant(player, object.id.card, face, false, GrantChoice::Printed)
+            .is_ok()
+            && self
+                .priority_spell_with_grant(
+                    player,
+                    object.id.card,
+                    face,
+                    false,
+                    GrantChoice::Unlimited,
+                )
+                .is_ok()
+        {
+            choices.push(None);
+        }
+        for source in self.limited_graveyard_grants(player, object, face)? {
+            if self
+                .priority_spell_with_grant(
+                    player,
+                    object.id.card,
+                    face,
+                    false,
+                    GrantChoice::Limited(source),
+                )
+                .is_ok()
+            {
+                choices.push(Some(source));
+            }
+        }
+        Ok(choices)
+    }
+
+    pub(super) fn announce_granted_spell(
+        &mut self,
+        player: PlayerId,
+        card: CardId,
+        face: CardFace,
+        source: Option<ObjectId>,
+    ) -> Result<(), String> {
+        let choice = source.map_or(GrantChoice::Unlimited, GrantChoice::Limited);
+        let proposal = self.priority_spell_with_grant(player, card, face, false, choice)?;
+        self.begin_spell_announcement(proposal)
+    }
+
+    /// Quote exactly the graveyard authority named by a priority action.
+    pub fn quote_granted_cast_cost(
+        &self,
+        player: PlayerId,
+        card: &ObjectHandle,
+        face: CardFace,
+        source: Option<&ObjectHandle>,
+    ) -> Result<ManaCost, String> {
+        let card = self.resolve_handle(player, card)?.card;
+        let source = source
+            .map(|id| self.resolve_handle(player, id))
+            .transpose()?;
+        let choice = source.map_or(GrantChoice::Unlimited, GrantChoice::Limited);
+        let proposal = self.priority_spell_with_grant(player, card, face, false, choice)?;
+        let spell = ObjectId {
+            face,
+            ..proposal.original_object
+        };
+        self.validate_ordinary_cast_quote(self.copiable_definition(spell)?, player)?;
+        self.casting_cost(spell, player, proposal.cast_from, None, true)
+    }
+
     /// CR 715.3b: the spell is on the stack as an Adventure.
     /// A copy is never a card and is not exiled (CR 707.10, 715.3c-d).
     pub(super) fn cast_as_adventure(&self, entry: &StackInstance) -> Result<bool, String> {
         Ok(entry.kind.is_spell()
             && !self.is_spell_copy(entry)
-            && entry.source.face == CardFace::Back
-            && self.definition(entry.source.card)?.layout == FaceLayout::Adventurer)
+            && entry.source_id()?.face == CardFace::Back
+            && self.definition(entry.source_id()?.card)?.layout == FaceLayout::Adventurer)
     }
     pub(super) fn stack_departure(&self, entry: &StackInstance, destination: Zone) -> Zone {
         // CR 702.34a, 702.133a: flashback and jump-start exile the card when
         // it would leave the stack. Retrace has no departure replacement.
         if entry.kind.is_spell()
-            && matches!(entry.cast_from, Zone::Graveyard { .. })
+            && entry.uses_printed_graveyard_route()
             && self.stack_definition(entry).is_ok_and(|d| {
                 d.flashback.is_some()
                     || d.graveyard_payment == Some(mtg_contracts::GraveyardPayment::DiscardCard)

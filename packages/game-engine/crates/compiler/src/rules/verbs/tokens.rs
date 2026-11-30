@@ -23,6 +23,12 @@ pub(super) fn lower(
         Some(ast::PlayerRef::Controller(reference)) => PlayerExpr::ControllerOf {
             object: antecedent::target(cx, &reference.of)?,
         },
+        Some(who)
+            if cx.player_binding.event_role() == Some(kir::EventPlayerRole::AttackingOpponent)
+                && crate::compose::attached_player::attacking_opponent(who) =>
+        {
+            PlayerExpr::event(kir::EventPlayerRole::AttackingOpponent)
+        }
         Some(other) => return Err(operand("token_controller", variant(other))),
     };
     Ok(cx.act(Verb::CreateTokens {

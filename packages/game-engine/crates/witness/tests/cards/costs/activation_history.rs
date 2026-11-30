@@ -824,14 +824,14 @@ fn reversed_mana_sacrifice_restores_loyalty_and_attachment() {
         let row = g.state.rules.objects.get_mut(&treasure.card).unwrap();
         row.loyalty_counters = 4.into();
         row.loyalty_used_turn = Some(turn);
-        row.attached_to = Some(mine);
+        row.attached_to = Some(AttachmentHost::Object(mine));
         row.attachment_timestamp = Some(timestamp);
     });
     let row = g.current(treasure).unwrap();
     assert_eq!(row.id, treasure);
     assert_eq!(row.loyalty_counters, 4.into());
     assert_eq!(row.loyalty_used_turn, Some(g.state.rules.turn.number));
-    assert_eq!(row.attached_to, Some(mine));
+    assert_eq!(row.attached_to, Some(AttachmentHost::Object(mine)));
 }
 
 /// CR 733.1, 701.27a, 712.18: a Treasure whose token definition is made
@@ -911,9 +911,9 @@ fn restore_rejects_forged_mana_receipt_source_rows() {
             |row, _| row.loyalty_used_turn = Some(0),
             |row, (turn, _)| row.loyalty_used_turn = Some(turn + 1),
             |row, _| row.attachment_timestamp = Some(1),
-            |row, _| row.attached_to = Some(row.object),
+            |row, _| row.attached_to = Some(AttachmentHost::Object(row.object)),
             |row, (_, next)| {
-                row.attached_to = Some(row.object);
+                row.attached_to = Some(AttachmentHost::Object(row.object));
                 row.attachment_timestamp = Some(next);
             },
         ];

@@ -75,17 +75,39 @@ impl Walk<'_, '_> {
             // CR 611.2a-b, 400.7: the permission names only the exact exiled
             // successors of an earlier step and lasts through a stated turn
             // or while that card remains exiled.
-            Evaluated::GrantPlay { what, until, .. } => {
-                if !matches!(
+            Evaluated::GrantPlay {
+                what,
+                action,
+                until,
+            } => {
+                let exile = matches!(
                     what,
                     SetExpr::LiveResult {
                         zone: ResultZone::Exile,
                         ..
                     }
-                ) || !matches!(
+                ) && matches!(
                     until,
                     Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite
-                ) {
+                );
+                let graveyard = until == Until::EndOfTurn
+                    && match what {
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        } => matches!(
+                            self.domain(*slot)?,
+                            TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
+                        ),
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Graveyard { of },
+                            filter,
+                        } if of.is_you() && action == PlayAction::Cast => {
+                            Self::audited_filter(&ZoneExpr::Graveyards, filter)?;
+                            true
+                        }
+                        _ => false,
+                    };
+                if !exile && !graveyard {
                     return unaudited("play permission subject or duration");
                 }
                 Ok(Tiers::EXECUTES)

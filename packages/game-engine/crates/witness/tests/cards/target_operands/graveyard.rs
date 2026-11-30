@@ -144,7 +144,10 @@ fn sun_titan_rechecks_own_permanent_and_resumes_its_entry_choice() {
         let object = g.current(Driver::object(&g, entrant.card.0)).unwrap();
         assert_ne!(object.id, entrant);
         assert_eq!(object.zone, Zone::Battlefield);
-        assert_eq!(object.attached_to, aura.then_some(titan));
+        assert_eq!(
+            object.attached_to,
+            aura.then_some(AttachmentHost::Object(titan))
+        );
         assert!(!object.tapped);
         if !aura {
             assert_eq!(g.state.rules.players[0].life, Quantity::from(38));

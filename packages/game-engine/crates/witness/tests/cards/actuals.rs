@@ -183,13 +183,13 @@ fn triggers_from(g: &Game, source: ObjectId) -> usize {
         .rules
         .stack
         .iter()
-        .filter(|s| s.source == source && matches!(s.kind, StackKind::Triggered { .. }))
+        .filter(|s| s.source == Some(source) && matches!(s.kind, StackKind::Triggered { .. }))
         .count()
         + g.state
             .rules
             .pending_triggers
             .iter()
-            .filter(|t| t.source == source)
+            .filter(|t| t.source == Some(source))
             .count()
 }
 
@@ -628,11 +628,11 @@ fn resolving_permanent_spell_copy_enters_as_a_token_without_creation() {
         .unwrap()
         .clone();
     std::sync::Arc::make_mut(&mut copy.state.rules.tokens).insert(
-        spell.source.card,
+        spell.source.unwrap().card,
         tokens::TokenIdentity {
-            source: spell.source,
+            source: spell.source.unwrap(),
             spec: tokens::TokenTemplate::SpellCopy {
-                original: spell.source,
+                original: spell.source.unwrap(),
                 stack_id: spell.id,
             },
             definition: bears,
@@ -673,10 +673,10 @@ fn resolving_permanent_spell_copy_enters_as_a_token_without_creation() {
     let [trigger] = &copy.state.rules.pending_triggers[..] else {
         panic!("one entry trigger")
     };
-    assert_eq!(trigger.source, tremors);
+    assert_eq!(trigger.source, Some(tremors));
     assert!(
         matches!(&trigger.witness, TriggerEventWitness::Entered { movement: Some(movement), .. }
-        if movement.destination == Zone::Battlefield && movement.successor.card == spell.source.card)
+        if movement.destination == Zone::Battlefield && movement.successor.card == spell.source.unwrap().card)
     );
     checked(&g);
     assert_recoverable((&g).into());

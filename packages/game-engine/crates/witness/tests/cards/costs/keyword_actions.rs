@@ -95,7 +95,7 @@ fn equipment_creates_and_attaches_before_state_based_actions() {
         );
         assert_eq!(
             game.state.rules.objects[&CardId(0)].attached_to,
-            Some(token)
+            Some(AttachmentHost::Object(token))
         );
     }
 }
@@ -137,7 +137,7 @@ fn token_replacement_requires_a_choice_between_the_created_creatures() {
     assert_eq!(token_ids(&game), [second]);
     assert_eq!(
         game.state.rules.objects[&CardId(0)].attached_to,
-        Some(second)
+        Some(AttachmentHost::Object(second))
     );
 }
 

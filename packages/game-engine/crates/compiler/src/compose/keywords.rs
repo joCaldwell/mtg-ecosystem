@@ -581,6 +581,7 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
         "kicker" | "multikicker" | "buyback" | "evoke" | "echo" | "entwine" | "escalate"
         | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback"
         | "morph" | "megamorph" | "outlast" | "spectacle" | "disturb" => &["cost"],
+        "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],
         "equip" | "typecycling" => &["cost", "filter"],
@@ -1556,6 +1557,18 @@ pub(super) fn buyback(
 // CR 303.4a and 702.5: the spell target also records the ongoing enchant restriction.
 pub(super) fn enchant(keyword: &ast::KeywordInstance, text: &str) -> Result<TargetSpec, Failure> {
     let reject = || unsupported("keyword", "keyword:enchant:filter");
+    if let Some(player) = keyword.enchant_player {
+        if player == ast::KeywordInstanceEnchantPlayer::Player
+            && text == "Enchant player"
+            && parameters(keyword) == ["enchantPlayer"]
+        {
+            return Ok(target(TargetDomain::AnyPlayer, None));
+        }
+        return Err(unsupported(
+            "keyword",
+            "keyword:enchant:player-qualification",
+        ));
+    }
     let f = keyword.filter.as_deref().ok_or_else(reject)?;
     if keyword.cost.is_some() {
         return Err(reject());

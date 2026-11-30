@@ -60,7 +60,7 @@ impl RulesTxn {
             object,
             entry.controller,
             &source,
-            Some(entry.source),
+            Some(entry.source_id()?),
             spec,
             x,
         )

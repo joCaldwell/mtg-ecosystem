@@ -2728,7 +2728,7 @@ fn zur_puts_pacifism_onto_a_chosen_creature() {
     let pacifism = g.current(Driver::object(&g, 5)).unwrap().clone();
     assert_eq!(pacifism.zone, Zone::Battlefield);
     assert_eq!(pacifism.controller, PlayerId(0));
-    assert_eq!(pacifism.attached_to, Some(bears));
+    assert_eq!(pacifism.attached_to, Some(AttachmentHost::Object(bears)));
     assert_eq!(shuffles(&g, 0), 1);
     checked(&g);
     assert_recoverable((&g).into());
