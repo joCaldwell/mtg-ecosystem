@@ -532,7 +532,11 @@ impl RulesTxn {
     ) -> Result<Vec<Color>, String> {
         Ok(match self.active_mana_production(player, production)? {
             ManaProduction::Fixed { symbols } => symbols.clone(),
-            ManaProduction::SourceChosenColor | ManaProduction::ChooseOrSourceChosen { .. } => {
+            ManaProduction::SourceChosenColor
+            | ManaProduction::Choose {
+                source_chosen: true,
+                ..
+            } => {
                 return Err("unbound mana production".into());
             }
             ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),

@@ -378,3 +378,77 @@ fn unsupported_attack_costs_reject() {
         assert!(definition_tiers(&definition).is_err());
     }
 }
+
+/// Juggernaut, "attacks each combat if able" (frozen R7-1 source).
+const JUGGERNAUT: &str = include_str!(concat!(
+    "../../../../tests/fixtures/phase1-r7/",
+    "33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453/",
+    "4ac9116f-36bc-4d71-b696-d6ee064e1d58.json"
+));
+
+/// The minimum of `attacker`'s attack slot and the defenders it may attack.
+fn requirement(d: &Decision<Rules>, attacker: ObjectId) -> (u32, Vec<Candidate<Rules>>) {
+    let Shape::Pick { slots, .. } = &d.shape else {
+        panic!("expected pick")
+    };
+    let subject = d.index(&Candidate::Object { object: attacker }).unwrap();
+    let slot = slots.iter().find(|s| s.subject == Some(subject)).unwrap();
+    let allowed = slot
+        .allowed
+        .iter()
+        .map(|&i| d.candidates[i as usize].clone())
+        .collect();
+    (slot.min, allowed)
+}
+
+/// Advance past a declaration that costs nothing: no payment is asked.
+fn unpaid(g: &mut Game) {
+    let next = Driver::request(g, u64::MAX);
+    assert!(!matches!(next.shape, Shape::Pay { .. }), "{:?}", next.reason);
+}
+
+/// CR 508.1d: a creature that attacks each combat if able is not obliged
+/// to attack when every defender it could attack costs something to
+/// attack, since the player isn't required to pay. With a free defender
+/// beside a taxed one it must still attack someone, and the free one
+/// satisfies it.
+#[test]
+fn a_must_attack_creature_is_obliged_only_when_some_defender_is_free() {
+    let opponents = [P1, PlayerId(2), PlayerId(3)];
+    let setup = |taxing: &[PlayerId]| {
+        let mut b = board_with(vec![lowered(PROPAGANDA), lowered(JUGGERNAUT)])
+            .permanent_or_hand("Juggernaut", 0, 0, false);
+        for seat in taxing {
+            b = b.permanent_or_hand("Propaganda", seat.0, seat.0, false);
+        }
+        Game::new(b.libraries("Plains", 4).prepare())
+    };
+    let defenders: Vec<_> = opponents
+        .iter()
+        .map(|&player| Candidate::Player { player })
+        .collect();
+
+    // Every opponent has Propaganda: no defender is free to attack.
+    let mut g = setup(&opponents);
+    let jug = Driver::object(&g, 0);
+    let d = attackers(&mut g);
+    assert_eq!(requirement(&d, jug), (0, defenders.clone()));
+    declare(&mut g, &d, d.attack(vec![]));
+    unpaid(&mut g);
+    assert!(attacking(&g).is_empty());
+    checked(&g);
+
+    // Only seat 1 has Propaganda: Juggernaut must attack, and the free
+    // defenders satisfy the requirement without any payment.
+    let mut g = setup(&[P1]);
+    let jug = Driver::object(&g, 0);
+    let d = attackers(&mut g);
+    assert_eq!(requirement(&d, jug), (1, defenders));
+    assert!(g.respond(d.player, d.id, d.attack(vec![])).is_err());
+    let free = d.attack(vec![(jug, opponents[1])]);
+    assert_eq!(g.quote_attack_cost(P0, &free).unwrap(), generic(0));
+    declare(&mut g, &d, free);
+    unpaid(&mut g);
+    assert_eq!(attacking(&g), vec![jug]);
+    checked(&g);
+}

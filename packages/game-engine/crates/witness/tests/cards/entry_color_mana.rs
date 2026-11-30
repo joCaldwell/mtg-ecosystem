@@ -143,7 +143,11 @@ fn thriving_lands_choose_another_color_and_tap_for_either() {
         );
         assert_eq!(
             definition.mana_abilities[0].production,
-            ManaProduction::ChooseOrSourceChosen { colors: vec![own] }
+            ManaProduction::Choose {
+                colors: vec![own],
+                amount: 1.into(),
+                source_chosen: true,
+            }
         );
 
         for take in [own, chosen] {

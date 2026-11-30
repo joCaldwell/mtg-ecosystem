@@ -90,7 +90,6 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
         }
         ManaProduction::ChooseDevotion {}
         | ManaProduction::Choose { .. }
-        | ManaProduction::ChooseOrSourceChosen { .. }
         | ManaProduction::Bundles { .. }
         | ManaProduction::LandsCouldProduce { .. } => false,
     };

@@ -480,8 +480,6 @@ fn production_colors(
     match active_production(view, controller, mana) {
         ManaProduction::Fixed { symbols } => symbols.clone(),
         ManaProduction::SourceChosenColor => vec![],
-        // Unbound, only the printed colors are known.
-        ManaProduction::ChooseOrSourceChosen { colors } => colors.clone(),
         ManaProduction::Instead { .. } => vec![],
         ManaProduction::Counted { color, .. } => vec![*color],
         ManaProduction::SourceCounters { color, counter } => source
@@ -494,6 +492,8 @@ fn production_colors(
             .filter(|color| devotion(view, controller, *color) > Quantity::zero())
             .collect(),
         ManaProduction::CommanderColor => commander_colors(view, controller),
+        // Unbound, a choice that includes the entry color knows only its
+        // printed colors.
         ManaProduction::Choose { colors, .. } => colors.clone(),
         ManaProduction::LandsCouldProduce {
             controller: lands,

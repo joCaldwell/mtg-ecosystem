@@ -250,7 +250,11 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
             if chosen != 1 || colors.is_empty() {
                 return Err(unsupported_production());
             }
-            ManaProduction::ChooseOrSourceChosen { colors }
+            ManaProduction::Choose {
+                colors,
+                amount: Quantity::from(1),
+                source_chosen: true,
+            }
         }
         M::Choice(choice) => {
             let mut bundles = vec![];
@@ -272,6 +276,7 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
                 ManaProduction::Choose {
                     colors: bundles.into_iter().map(|bundle| bundle[0]).collect(),
                     amount: Quantity::from(1),
+                    source_chosen: false,
                 }
             } else {
                 ManaProduction::Bundles { options: bundles }
@@ -296,6 +301,7 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
         M::AnyOneColor(any) => ManaProduction::Choose {
             colors: ALL_COLORS.to_vec(),
             amount: fixed_positive_amount(&any.amount)?,
+            source_chosen: false,
         },
         M::What(what)
             if what.mana == ast::ManaProductionWhatMana::CouldProduce && one(&what.amount) =>
