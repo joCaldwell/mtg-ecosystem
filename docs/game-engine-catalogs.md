@@ -246,11 +246,10 @@ sacrifice-for-return.
   stack object its targeting event names, and asks that object's controller
   (CR 702.21a). See [resolution choices and continuations](../packages/game-engine/crates/core/src/engine/kir/control.rs)
   for optional effects, creature-type choices and APNAP draws.
-- `Choose` binds a pool from a matching public set when both bounds force zero
-  or the set's size. `ChooseObject` offers one mandatory public object choice
-  from a current controller-relative battlefield set; the saved frame derives
-  candidates from current state and consumes an answer only against a matching
-  offer (CR 608.2d, 800.4a).
+- `Choose` binds a pool from a matching public set when both bounds force
+  zero or the set's size. Bounds of one offer a mandatory public battlefield
+  choice. The saved frame verifies the chooser and checks the chosen object
+  against the current set (CR 608.2d, 800.4a).
 - `Delayed` and `Reflexive` carry separately checked single-instruction
   programs; the parent can register a one-shot [resolution-created trigger](game-engine-board-mechanics.md#delayed-and-reflexive-triggers)
   at its end.

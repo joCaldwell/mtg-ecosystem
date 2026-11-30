@@ -266,7 +266,7 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
         Atom::CommanderOf { player } if player.is_you() => object.commander_for(you),
         Atom::CommanderOf { .. } => Tri::Unknown,
         // CR 106.6, 903.3: only a mana-spent trigger's frozen witness answers it.
-        Atom::SharesCreatureTypeWithCommander { .. } => Tri::Unknown,
+        Atom::SharesCreatureTypeWith { .. } => Tri::Unknown,
         Atom::OwnedBy { player } => match (object.owner(), player) {
             (
                 Some(owner),
@@ -349,6 +349,9 @@ pub fn matches_zone_pred(
     pred: &Pred,
 ) -> Tri {
     match zone {
+        ZoneExpr::Anywhere if matches!(pred.0.as_slice(), [Atom::CommanderOf { player }] if player.is_you()) => {
+            object.commander_for(you)
+        }
         ZoneExpr::Battlefield => matches_battlefield_pred(object, you, pred),
         ZoneExpr::Graveyard { of } if of.is_you() => {
             if object.zone() == (Zone::Graveyard { owner: you }) && !object.is_token() {

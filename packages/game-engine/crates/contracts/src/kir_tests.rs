@@ -129,9 +129,11 @@ fn grouped_trigger_proof_reads_event_subjects_in_nested_programs() {
         },
     });
     let nested = Node::Reflexive {
-        payment: ManaCost {
-            generic: 1.into(),
-            colored: vec![],
+        when: ReflexiveWhen::PaidMana {
+            payment: ManaCost {
+                generic: 1.into(),
+                colored: vec![],
+            },
         },
         program: Box::new(program(event_object)),
     };
@@ -491,6 +493,7 @@ fn control_rejects_unsupported_operands_and_children() {
         body: child(),
     };
     assert!(check(&choice(0, 0), &spell(&[])).is_ok());
+    assert!(check(&choice(1, 1), &spell(&[])).is_ok());
     assert!(matches!(
         check(&choice(2, 1), &spell(&[])),
         Err(KirError::Type(_))
@@ -517,9 +520,11 @@ fn control_rejects_unsupported_operands_and_children() {
             )),
         },
         Node::Reflexive {
-            payment: crate::ManaCost {
-                generic: 1.into(),
-                colored: vec![],
+            when: ReflexiveWhen::PaidMana {
+                payment: crate::ManaCost {
+                    generic: 1.into(),
+                    colored: vec![],
+                },
             },
             program: Box::new(crate::SpellProgram::instructions(
                 crate::SpellTiming::Instant,
@@ -563,7 +568,7 @@ fn control_rejects_unsupported_operands_and_children() {
             },
             until: Until::EndOfTurn,
         })]),
-        choice(1, 1),
+        choice(1, 2),
     ] {
         assert!(
             matches!(check(&node, &spell(&[])), Err(KirError::Unaudited(_))),

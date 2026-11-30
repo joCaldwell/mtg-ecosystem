@@ -322,6 +322,21 @@ pub enum InstructionOutcome {
         target: ObjectId,
     },
 }
+
+impl InstructionOutcome {
+    pub(in crate::engine) fn moves(&self) -> impl Iterator<Item = &MoveOutcome> {
+        let (single, multiple) = match self {
+            Self::Moved { movement } => (Some(movement), &[][..]),
+            Self::SetMoved { movements, .. } => (None, movements.as_slice()),
+            Self::Effect {
+                actual: Some(facts),
+            } => (facts.movement.as_ref(), facts.movements.as_slice()),
+            _ => (None, &[][..]),
+        };
+        single.into_iter().chain(multiple)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {

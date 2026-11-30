@@ -748,7 +748,7 @@ impl RulesTxn {
             paid: (!mana && !targeted && !chosen).then_some(total_cost.clone()),
             mana_uncounterable: false,
             total_cost,
-            graveyard_grant: None,
+            play_permission: None,
             cast_from,
         };
         self.rules_mut().stack.push(entry);
@@ -1230,33 +1230,26 @@ impl RulesTxn {
                     Zone::Graveyard { owner: from } => {
                         from == owner && {
                             let d = self.stack_definition(entry)?;
-                            if entry.graveyard_grant.is_some() {
-                                !transformed_back && self.valid_graveyard_cast_grant(entry)
+                            if entry.play_permission.is_some() {
+                                !transformed_back && self.valid_stack_play_permission(entry)
                             } else {
                                 d.can_cast_from_graveyard() || transformed_back
                             }
                         }
                     }
-                    // CR 715.3d: an adventurer exiled by its resolving
-                    // Adventure, cast normally. Replay authenticates the
-                    // exiled incarnation's permission. CR 611.2a-b: or a
-                    // card cast under a resolved effect's permission.
-                    Zone::Exile => {
-                        self.adventurer_cast_from_exile(entry)?
-                            || self.permitted_cast_from_exile(entry)
-                    }
+                    Zone::Exile => self.valid_stack_play_permission(entry),
                     Zone::Battlefield | Zone::Library { .. } | Zone::Stack => false,
                 };
             if !consistent {
                 return Err("snapshot spell casting origin invariant".into());
             }
         }
-        if entry.graveyard_grant.is_some()
+        if entry.play_permission.is_some()
             && !(entry.kind.is_spell()
                 && !self.is_spell_copy(entry)
-                && matches!(entry.cast_from, Zone::Graveyard { .. }))
+                && matches!(entry.cast_from, Zone::Exile | Zone::Graveyard { .. }))
         {
-            return Err("unexpected graveyard casting permission".into());
+            return Err("unexpected casting permission".into());
         }
         self.validate_modes(entry)?;
         self.validate_cost_lock(entry)?;
@@ -1264,13 +1257,6 @@ impl RulesTxn {
         self.validate_target_triggers(entry)?;
         self.validate_additional_cost_entry(entry)?;
 
-        if entry.kind.is_spell()
-            && entry.cast_from == Zone::Exile
-            && !self.adventurer_cast_from_exile(entry)?
-            && !self.permitted_cast_from_exile(entry)
-        {
-            return Err("snapshot alternative casting cost/origin invariant".into());
-        }
         // CR 107.3a, 602.2b: a spell or activated ability announces its X.
         let x_spell = match entry.kind {
             StackKind::Spell => self.stack_definition(entry)?.x_mana_cost,

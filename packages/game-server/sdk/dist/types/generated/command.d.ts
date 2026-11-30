@@ -172,8 +172,8 @@ export type Atom =
       player: PlayerExpr;
     }
   | {
-      atom: "shares_creature_type_with_commander";
-      player: PlayerExpr;
+      atom: "shares_creature_type_with";
+      set: SetExpr;
     }
   | {
       atom: "tapped";
@@ -349,7 +349,8 @@ export type EventObjectRole =
       | "sacrificed"
       | "left_battlefield"
     )
-  | "blocker";
+  | "blocker"
+  | "zone_change_successor";
 /**
  * The player an event reference names.
  *
@@ -371,6 +372,87 @@ export type EventPlayerRole =
  * via the `definition` "StepRole".
  */
 export type StepRole = "objects" | "player" | "amount";
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "SetExpr".
+ */
+export type SetExpr =
+  | {
+      object: Ref;
+      set: "one";
+    }
+  | {
+      filter: Pred;
+      set: "matching";
+      zone: ZoneExpr;
+    }
+  | {
+      pool: Ref;
+      set: "pool";
+    }
+  | {
+      set: "targets";
+      slots: number[];
+    }
+  | {
+      set: "live_result";
+      step: number;
+      zone: ResultZone;
+    }
+  | {
+      except?: number | null;
+      filter: Pred;
+      set: "revealed";
+      var: number;
+    }
+  | {
+      /**
+       * The destination recorded by the action, even if the object later left it.
+       */
+      destination?: ZoneExpr | null;
+      filter: Pred;
+      set: "result";
+      step: number;
+    };
+/**
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "ZoneExpr".
+ */
+export type ZoneExpr =
+  | {
+      zone: "anywhere";
+    }
+  | {
+      zone: "battlefield";
+    }
+  | {
+      zone: "graveyards";
+    }
+  | {
+      of: PlayerExpr;
+      zone: "graveyard";
+    }
+  | {
+      of: PlayerExpr;
+      zone: "hand";
+    }
+  | {
+      of: PlayerExpr;
+      zone: "library";
+    }
+  | {
+      zone: "exile";
+    }
+  | {
+      zone: "stack";
+    };
+/**
+ * The public destination whose exact successor a later instruction names.
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "ResultZone".
+ */
+export type ResultZone = "battlefield" | "exile";
 /**
  * This interface was referenced by `CommandEnvelope`'s JSON-Schema
  * via the `definition` "KeywordAbility".
@@ -489,6 +571,10 @@ export type Amount =
   | {
       amount: "turn_casts";
       player: PlayerExpr;
+      /**
+       * Read the history through the triggering cast (CR 603.2).
+       */
+      through_event?: boolean;
     }
   | {
       amount: "sum";
@@ -519,84 +605,6 @@ export type Amount =
       characteristic: DistinctCharacteristic;
       set: SetExpr;
     };
-/**
- * This interface was referenced by `CommandEnvelope`'s JSON-Schema
- * via the `definition` "SetExpr".
- */
-export type SetExpr =
-  | {
-      object: Ref;
-      set: "one";
-    }
-  | {
-      filter: Pred;
-      set: "matching";
-      zone: ZoneExpr;
-    }
-  | {
-      pool: Ref;
-      set: "pool";
-    }
-  | {
-      set: "targets";
-      slots: number[];
-    }
-  | {
-      set: "live_result";
-      step: number;
-      zone: ResultZone;
-    }
-  | {
-      except?: number | null;
-      filter: Pred;
-      set: "revealed";
-      var: number;
-    }
-  | {
-      /**
-       * The destination recorded by the action, even if the object later left it.
-       */
-      destination?: ZoneExpr | null;
-      filter: Pred;
-      set: "result";
-      step: number;
-    };
-/**
- * This interface was referenced by `CommandEnvelope`'s JSON-Schema
- * via the `definition` "ZoneExpr".
- */
-export type ZoneExpr =
-  | {
-      zone: "battlefield";
-    }
-  | {
-      zone: "graveyards";
-    }
-  | {
-      of: PlayerExpr;
-      zone: "graveyard";
-    }
-  | {
-      of: PlayerExpr;
-      zone: "hand";
-    }
-  | {
-      of: PlayerExpr;
-      zone: "library";
-    }
-  | {
-      zone: "exile";
-    }
-  | {
-      zone: "stack";
-    };
-/**
- * The public destination whose exact successor a later instruction names.
- *
- * This interface was referenced by `CommandEnvelope`'s JSON-Schema
- * via the `definition` "ResultZone".
- */
-export type ResultZone = "battlefield" | "exile";
 /**
  * A number each player has of their own.
  *

@@ -88,7 +88,7 @@ impl RulesTxn {
                 definition,
                 entry.cast_from,
                 entry.controller,
-                entry.graveyard_grant.is_some(),
+                entry.play_permission.is_some(),
             )
         })
     }
