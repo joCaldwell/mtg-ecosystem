@@ -807,6 +807,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::DeclareTarget(_)
                 | E::Destroy(_)
                 | E::Discard(_)
+                | E::Discover(_)
                 | E::Draw(_)
                 | E::Exile(_)
                 | E::ExileUntil(_)

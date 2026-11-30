@@ -462,7 +462,9 @@ impl RulesTxn {
             SetExpr::Targets { slots } => {
                 self.legal_kernel_object_targets(self.kernel_root()?, slots)?
             }
-            SetExpr::LiveResult { step, zone } => return self.live_result(task, *step, *zone),
+            SetExpr::LiveResult { step, zone, filter } => {
+                return self.live_result(task, *step, *zone, filter);
+            }
             SetExpr::Revealed {
                 var,
                 filter,
@@ -535,15 +537,20 @@ impl RulesTxn {
         )
     }
 
-    fn live_result(
+    pub(in crate::engine::kir::control) fn live_result(
         &self,
         task: &Task,
         step: u32,
         zone: ResultZone,
+        filter: &Pred,
     ) -> Result<Resolved<Vec<ObjectId>>, String> {
         let Some(result) = self.read_step_result(task, step)? else {
             return Ok(Resolved::Absent(AbsentReason::NotPerformed));
         };
+        let Resolved::Present(filter) = self.measured_filter(task, filter)? else {
+            return Ok(Resolved::Present(vec![]));
+        };
+        let you = self.entry(self.kernel_root()?.stack_id)?.controller;
         let expected = match zone {
             ResultZone::Battlefield => Zone::Battlefield,
             ResultZone::Exile => Zone::Exile,
@@ -563,10 +570,43 @@ impl RulesTxn {
                                     !self.state.rules.tokens.contains_key(&id.card)
                                 }
                             }
+                            && (filter.is_empty()
+                                || crate::query::matches_pred(
+                                    &self.object_facts(object),
+                                    you,
+                                    &filter,
+                                )
+                                .is_yes())
                     })
                 })
                 .collect(),
         ))
+    }
+
+    /// CR 608.2h: a comparison bound that names a number ("less than this
+    /// spell's mana value") is read once, as the step is performed.
+    pub(in crate::engine::kir::control) fn measured_filter(
+        &self,
+        task: &Task,
+        filter: &Pred,
+    ) -> Result<Resolved<Pred>, String> {
+        let mut measured = filter.clone();
+        for atom in &mut measured.0 {
+            match atom {
+                Atom::Power { value, .. }
+                | Atom::Toughness { value, .. }
+                | Atom::ManaValue { value, .. }
+                    if value.as_fixed().is_none() =>
+                {
+                    match self.evaluated_amount(task, value)? {
+                        Resolved::Present(bound) => *value = Amount::fixed(bound),
+                        Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(Resolved::Present(measured))
     }
 
     fn evaluated_set(

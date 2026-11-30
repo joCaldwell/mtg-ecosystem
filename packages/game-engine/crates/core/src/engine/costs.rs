@@ -305,79 +305,78 @@ impl RulesTxn {
             {
                 // CR 702.34a, 118.9: the flashback cost replaces the mana cost
                 // of a spell cast from its owner's graveyard.
-                let mut cost = match from {
-                    // CR 118.9, 118.9a, 107.3b: casting without paying the
-                    // mana cost is the one alternative cost; X can only be
-                    // 0, and no hybrid symbol is paid. Additional costs
-                    // and increases still apply (CR 118.9d).
-                    _ if choices.without_mana_cost => {
-                        if self.is_face_down(source)
-                            || hybrid.is_some()
-                            || x.is_some_and(|x| *x != Quantity::zero())
-                        {
-                            return Err(
+                let mut cost =
+                    match from {
+                        // CR 118.9, 118.9a, 107.3b: casting without paying the
+                        // mana cost is the one alternative cost; X can only be
+                        // 0, and no hybrid symbol is paid. Additional costs
+                        // and increases still apply (CR 118.9d).
+                        _ if choices.without_mana_cost => {
+                            if self.is_face_down(source)
+                                || hybrid.is_some()
+                                || x.is_some_and(|x| *x != Quantity::zero())
+                            {
+                                return Err(
                                 "a cast without its mana cost pays no X, hybrid or face-down cost"
                                     .into(),
                             );
+                            }
+                            zero_mana_cost()
                         }
-                        zero_mana_cost()
-                    }
-                    // CR 702.37a, c: a face-down spell pays {3} rather than
-                    // its mana cost (an alternative cost, CR 118.9).
-                    _ if self.is_face_down(source) => {
-                        if x.is_some() || hybrid.is_some() {
-                            return Err("a face-down cast announces no X or hybrid".into());
+                        // CR 702.37a, c: a face-down spell pays {3} rather than
+                        // its mana cost (an alternative cost, CR 118.9).
+                        _ if self.is_face_down(source) => {
+                            if x.is_some() || hybrid.is_some() {
+                                return Err("a face-down cast announces no X or hybrid".into());
+                            }
+                            FaceDownCast::cast_cost()
                         }
-                        FaceDownCast::cast_cost()
-                    }
-                    Zone::Graveyard { .. } if choices.ordinary_graveyard => {
-                        alternative.unwrap_or_else(|| definition.characteristics.mana_cost.clone())
-                    }
-                    // CR 702.81a, 702.133a: retrace and jump-start use the
-                    // mana cost; their discard is a chosen-object cost.
-                    Zone::Graveyard { .. }
-                        if definition.retrace
-                            || definition.graveyard_payment
-                                == Some(mtg_contracts::GraveyardPayment::DiscardCard) =>
-                    {
-                        definition.characteristics.mana_cost.clone()
-                    }
-                    // CR 702.138a, 118.9: the escape cost replaces it.
-                    Zone::Graveyard { .. } if definition.escape.is_some() => {
-                        if x.is_some() || hybrid.is_some() {
-                            return Err("escape cost announces no X or hybrid".into());
+                        Zone::Graveyard { .. } if choices.ordinary_graveyard => alternative
+                            .unwrap_or_else(|| definition.characteristics.mana_cost.clone()),
+                        // CR 702.81a, 702.133a: retrace and jump-start use the
+                        // mana cost; their discard is a chosen-object cost.
+                        Zone::Graveyard { .. }
+                            if definition.retrace
+                                || definition.graveyard_payment
+                                    == Some(mtg_contracts::GraveyardPayment::DiscardCard) =>
+                        {
+                            definition.characteristics.mana_cost.clone()
                         }
-                        definition
-                            .escape
-                            .as_ref()
-                            .map(|e| e.mana.clone())
-                            .ok_or("missing escape cost")?
-                    }
-                    Zone::Graveyard { .. }
-                        if source.face == CardFace::Back
-                            && self
-                                .definition(source.card)?
+                        // CR 702.138a, 118.9: the escape cost replaces it.
+                        Zone::Graveyard { .. } if definition.escape.is_some() => {
+                            if x.is_some() || hybrid.is_some() {
+                                return Err("escape cost announces no X or hybrid".into());
+                            }
+                            definition
+                                .escape
+                                .as_ref()
+                                .map(|e| e.mana.clone())
+                                .ok_or("missing escape cost")?
+                        }
+                        Zone::Graveyard { .. }
+                            if source.face == CardFace::Back
+                                && self
+                                    .definition(source.card)?
+                                    .transformed_cast_cost()
+                                    .is_some() =>
+                        {
+                            self.definition(source.card)?
                                 .transformed_cast_cost()
-                                .is_some() =>
-                    {
-                        self.definition(source.card)?
-                            .transformed_cast_cost()
-                            .ok_or("missing transforming cast cost")?
-                            .clone()
-                    }
-                    Zone::Graveyard { .. } => {
-                        if x.is_some() || hybrid.is_some() {
-                            return Err("flashback cost announces no X or hybrid".into());
+                                .ok_or("missing transforming cast cost")?
+                                .clone()
                         }
-                        definition
-                            .flashback
-                            .clone()
-                            .ok_or("graveyard cast without flashback")?
-                    }
-                    _ => {
-                        alternative.unwrap_or_else(|| definition.characteristics.mana_cost.clone())
-                    }
-                };
+                        Zone::Graveyard { .. } => {
+                            if x.is_some() || hybrid.is_some() {
+                                return Err("flashback cost announces no X or hybrid".into());
+                            }
+                            definition
+                                .flashback
+                                .clone()
+                                .ok_or("graveyard cast without flashback")?
+                        }
+                        _ => alternative
+                            .unwrap_or_else(|| definition.characteristics.mana_cost.clone()),
+                    };
                 if let Some(colors) = hybrid {
                     self.validate_hybrid_colors(source, colors)?;
                     for choice in colors {

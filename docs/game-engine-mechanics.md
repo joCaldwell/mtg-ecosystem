@@ -508,8 +508,7 @@ Cost keywords with dedicated announcement or payment cells are `Executes`-only.
   [delayed body](game-engine-board-mechanics.md#delayed-and-reflexive-triggers)
   and grants haste to the permanent the spell becomes. The
   [keyword lowerer](../packages/game-engine/crates/compiler/src/compose/keywords.rs)
-  lists the machinery still needed by madness, bestow, foretell, cascade
-  and rebound.
+  lists the machinery still needed by madness, bestow, foretell and rebound.
 - **Flashback** (instant/sorcery without X or hybrid) casts from its owner's
   graveyard at normal timing (CR 702.34a, 118.9). Its alternative cost supports
   fixed mana, fixed life payment or sacrificing a fixed number of creatures

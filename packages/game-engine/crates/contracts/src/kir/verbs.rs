@@ -676,10 +676,15 @@ pub enum Verb {
         amount: Amount,
     },
     /// CR 401.2, 406.3: exile the top cards of the player's library face up.
-    /// The moved cards are the step's public result (CR 400.7).
+    /// The moved cards are the step's public result (CR 400.7). With
+    /// `until`, cards are exiled one at a time until `amount` exiled cards
+    /// match it or the library is empty; each card is tested as it is in
+    /// exile (CR 701.57a, 702.85a).
     ExileLibraryTop {
         player: PlayerExpr,
         amount: Amount,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<Pred>,
     },
     /// CR 611.2a-b: from resolution, the controller may play or cast the
     /// exact exiled cards of `what` until `until`. A card that leaves exile

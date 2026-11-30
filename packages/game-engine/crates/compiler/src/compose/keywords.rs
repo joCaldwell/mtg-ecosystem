@@ -16,9 +16,6 @@
 //!   and the fallback to the creature when attachment becomes illegal.
 //! - Foretell (702.143) needs a private face-down exile special action and
 //!   incarnation-scoped paid permission starting on a later turn.
-//! - Cascade (702.85) needs an ordered exile reveal, the spell mana-value
-//!   comparison against the cast part, a resolving free cast and randomized
-//!   library-bottom placement of every remaining card.
 //! - Rebound (702.88) needs a successful hand-cast departure replacement
 //!   linked to the exact card's one-use next-upkeep free-cast offer.
 //! - Suspend (702.62) needs a hand-to-exile special action, time-counter
@@ -51,7 +48,6 @@ pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
         "madness" => Some("keyword:madness:discard-replacement-and-exile-cast-trigger"),
         "bestow" => Some("keyword:bestow:cast-characteristics-and-aura-fallback"),
         "foretell" => Some("keyword:foretell:private-exile-and-later-turn-cast"),
-        "cascade" => Some("keyword:cascade:ordered-exile-and-resolving-free-cast"),
         "rebound" => Some("keyword:rebound:hand-cast-replacement-and-next-upkeep-cast"),
         "suspend" => Some("keyword:suspend:exile-special-action-and-last-counter-cast"),
         "miracle" => Some("keyword:miracle:first-draw-reveal-and-triggered-cast"),
@@ -488,6 +484,7 @@ const NAMED: &[&str] = &[
     "prowess",
     "extort",
     "storm",
+    "cascade",
     "crew",
     "bushido",
     "afterlife",
@@ -1657,6 +1654,7 @@ const TRIGGERED: &[(&str, bool)] = &[
     ("prowess", false),
     ("extort", false),
     ("storm", false),
+    ("cascade", false),
     ("bushido", true),
     ("afterlife", true),
     ("soulshift", true),
@@ -2284,6 +2282,42 @@ pub(super) fn triggered(
                 .push(kernel(Node::CopySourceForEarlierCasts, block));
             EventPattern::Cast {
                 caster: PlayerExpr::you(Context::Triggered),
+                spell: Pred::source(),
+                nth: None,
+                targets_source: false,
+                target: Pred::default(),
+            }
+        }
+        // CR 702.85a, 202.3e: exile until a nonland card with lesser mana
+        // value than the cast spell; it may be cast free while the trigger
+        // resolves (only its front face, so the resulting spell has that
+        // card's mana value). Every card still exiled this way then goes to
+        // the bottom in a random order. Each instance triggers (702.85c).
+        "cascade" => {
+            let found = Pred(vec![
+                Atom::NotType {
+                    kind: CardKind::Land,
+                },
+                Atom::ManaValue {
+                    cmp: kir::Cmp::AtMost,
+                    value: kir::Amount::Difference {
+                        minuend: Box::new(kir::Amount::StatOf {
+                            object: Ref::EventObject {
+                                role: kir::EventObjectRole::CastSpell,
+                            },
+                            stat: kir::Stat::ManaValue,
+                        }),
+                        subtrahend: Box::new(kir::Amount::fixed(1)),
+                    },
+                },
+            ]);
+            let you = PlayerExpr::you(Context::Triggered);
+            program.instructions.push(kernel(
+                crate::rules::exile_until_cast(you.clone(), found, false),
+                block,
+            ));
+            EventPattern::Cast {
+                caster: you,
                 spell: Pred::source(),
                 nth: None,
                 targets_source: false,

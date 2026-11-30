@@ -62,9 +62,15 @@ impl Walk<'_, '_> {
             ) => Ok(Tiers::EXECUTES),
             // CR 401.4, 701.20a: revealed library cards go beneath their
             // owner's library in a random order.
-            (SetExpr::Revealed { .. }, Destination::OwnerLibraryBottomRandom) => {
-                Ok(Tiers::EXECUTES)
-            }
+            // CR 401.4, 702.85a: so do the cards an earlier step exiled.
+            (
+                SetExpr::Revealed { .. }
+                | SetExpr::LiveResult {
+                    zone: ResultZone::Exile,
+                    ..
+                },
+                Destination::OwnerLibraryBottomRandom,
+            ) => Ok(Tiers::EXECUTES),
             (
                 SetExpr::LiveResult {
                     zone: ResultZone::Exile,

@@ -17,6 +17,7 @@ mod destroy;
 mod discard;
 mod draw;
 mod exile;
+pub(crate) use exile::exile_until_cast;
 mod for_each;
 mod gain_abilities;
 mod keyword_actions;
@@ -1209,6 +1210,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::MoveZone(action) => move_zone::lower(cx, action),
         E::SetPt(action) => continuous::set_pt(cx, action, false),
         E::ExileUntil(e) => exile::lower_until(cx, e),
+        E::Discover(e) => exile::discover(cx, e),
         E::Variant53(e) => {
             reads_only(s, &["who"])?;
             if e.effect != ast::EffectVariant53Effect::BecomeMonarch
@@ -1362,7 +1364,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::CreateRole(_)
         | E::Recruit(_)
         | E::Blight(_)
-        | E::Discover(_)
         | E::Amass(_)
         | E::Variant76(_)
         | E::Explore(_)

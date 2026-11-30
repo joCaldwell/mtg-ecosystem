@@ -1868,7 +1868,7 @@ fn compose_face(
     if definition
         .triggered
         .iter()
-        .any(|ability| ability.condition.pattern().casts_source())
+        .any(TriggeredAbility::copies_source_for_earlier_casts)
         && !definition.supports_copy_source_for_earlier_casts()
     {
         return Err(unsupported(

@@ -622,7 +622,10 @@ exclusions reject. A bound entrant or attacker can take fixed counters or deal
 directed damage, using its power when the effect resolves or from its last
 battlefield appearance (CR 400.7, 608.2h). A source-relative combat-damage
 trigger can put fixed +1/+1 counters on the incarnation that dealt the damage
-(CR 400.7). Cascade has no executable R5 form.
+(CR 400.7). Cascade (CR 702.85a) is a cast trigger on any nonland spell; it
+and discover (CR 701.57a) exile from the library top one card at a time until a
+found card, offer it to cast free, put discover's uncast find into the hand and
+the remaining exile beneath in random order (CR 401.4, 608.2g).
 
 `kir::Intervening::of` admits cast provenance, empty hand, source tapped
 status, own commander control, a creature power threshold, signed total power of

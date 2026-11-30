@@ -212,8 +212,14 @@ pub enum SetExpr {
     /// CR 115.3, 608.2b: the still-legal announced objects, acted on
     /// together. A variable occurrence's sole slot supplies every member.
     Targets { slots: Vec<u32> },
-    /// CR 400.7j: live successors that reached this public destination.
-    LiveResult { step: u32, zone: ResultZone },
+    /// CR 400.7j: live successors that reached this public destination,
+    /// and that match `filter` as the verb is performed (CR 608.2h).
+    LiveResult {
+        step: u32,
+        zone: ResultZone,
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        filter: Pred,
+    },
     /// A public reveal's exact library incarnations, or a choice from them.
     Revealed {
         var: u32,

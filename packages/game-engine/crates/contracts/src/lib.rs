@@ -504,6 +504,9 @@ pub enum Capability {
     PlayerAttachmentsV1,
     LinkedZoneReturnV1,
     PlayerDesignationV1,
+    /// CR 701.57a, 702.85a: exile library cards one at a time until an
+    /// exiled card matches.
+    LibraryExileUntilV1,
     AnnouncedXDrawV1,
     EachPlayerDrawV1,
     AnnouncedXEffectsV1,
@@ -1602,6 +1605,23 @@ impl TriggeredAbility {
     /// modal, otherwise the program itself.
     pub fn programs(&self) -> impl Iterator<Item = &SpellProgram> {
         modal_programs(&self.program, self.modal.as_ref())
+    }
+
+    /// CR 702.40a: the source-cast trigger copies its spell once per
+    /// earlier cast, so the cast records that count and its copy target.
+    pub fn copies_source_for_earlier_casts(&self) -> bool {
+        self.condition.pattern().casts_source()
+            && self.programs().any(|program| {
+                program.instructions.iter().any(|instruction| {
+                    matches!(
+                        instruction,
+                        Instruction::Kernel {
+                            node: kir::Node::CopySourceForEarlierCasts,
+                            ..
+                        }
+                    )
+                })
+            })
     }
 }
 fn modal_programs<'a>(

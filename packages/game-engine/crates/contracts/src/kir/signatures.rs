@@ -805,7 +805,7 @@ impl Verb {
             Self::Mill { player, amount } => {
                 Some((&MILL, Evaluated::PlayerAmount { player, amount }))
             }
-            Self::ExileLibraryTop { player, amount } => Some((
+            Self::ExileLibraryTop { player, amount, .. } => Some((
                 &EXILE_LIBRARY_TOP,
                 Evaluated::PlayerAmount { player, amount },
             )),

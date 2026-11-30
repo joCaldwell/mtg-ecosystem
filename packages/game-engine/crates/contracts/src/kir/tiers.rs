@@ -268,6 +268,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::PlayerAttachmentsV1
         | C::LinkedZoneReturnV1
         | C::PlayerDesignationV1
+        | C::LibraryExileUntilV1
         | C::AnnouncedXDrawV1
         | C::EachPlayerDrawV1
         | C::AnnouncedXEffectsV1

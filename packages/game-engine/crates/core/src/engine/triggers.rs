@@ -2267,7 +2267,7 @@ impl RulesTxn {
                         | TriggerEventWitness::Discarded { nth: slot, .. } => *slot = nth,
                         TriggerEventWitness::SpellCast { cast } => {
                             cast.nth = nth;
-                            if pattern.casts_source() {
+                            if definition.copies_source_for_earlier_casts() {
                                 cast.earlier_casts = Some(
                                     u32::try_from(earlier_casts)
                                         .map_err(|_| "turn history count limit")?,
@@ -3109,8 +3109,12 @@ impl RulesTxn {
                 };
                 definition.functioning_zone != expected
                     || fact.zone != actual
-                    || ((graveyard || expected == FunctioningZone::Stack)
+                    || (graveyard
                         && (fact.controller != fact.owner || controller != fact.owner))
+                    // CR 603.3a: a spell's ability is controlled by the
+                    // spell's controller, who may have cast another
+                    // player's card (CR 608.2g).
+                    || (expected == FunctioningZone::Stack && controller != fact.controller)
                     || (*definition.condition.pattern() == EventPattern::self_enters()
                         && !captures_event_object_handles(&definition)
                         && fact.controller != controller)
@@ -3744,7 +3748,7 @@ impl RulesTxn {
                 let mut announced = cast.targets.iter();
                 self.valid_cast_facts(cast)?
                     && ordinal_evidence(pattern, cast.nth)
-                    && cast.earlier_casts.is_some() == pattern.casts_source()
+                    && cast.earlier_casts.is_some() == definition.copies_source_for_earlier_casts()
                     && self.validate_cast_copy_target(cast)?
                     && cast.earlier_casts.is_none_or(|count| {
                         cast.history.turn_number == self.state.rules.turn.number
