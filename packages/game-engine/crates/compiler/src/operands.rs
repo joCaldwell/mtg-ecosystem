@@ -1420,7 +1420,7 @@ pub(crate) fn present_fields(filter: &ast::ObjectFilter) -> Vec<&'static str> {
         relation,
         from_among,
     } = filter;
-    let fields: [(&'static str, bool); 78] = [
+    let fields: [(&'static str, bool); 79] = [
         (
             "characteristic_relations",
             characteristic_relations.is_some(),
