@@ -1,5 +1,6 @@
-//! One frozen-input compile: a strict input manifest pins every input, the
-//! accepted archive is verified after cache lookup or fresh generation, and five files
+//! One frozen-input compile of the current archive cut: a strict input manifest
+//! pins every input, the accepted archive is verified after cache lookup or
+//! fresh generation, and five files
 //! publish in one stage (the three bulk format-2 files, `outcomes.jsonl` and
 //! `compile-manifest.json`). Only the manifest's pinned content affects the
 //! output bytes; manifest paths, the cache location and the checkout do not.
@@ -100,6 +101,7 @@ const INPUT_KEYS: &[(&str, &[&str])] = &[
             "rules",
             "reader",
             "archive",
+            "r6",
             "compiler",
         ],
     ),
@@ -115,8 +117,6 @@ const INPUT_KEYS: &[(&str, &[&str])] = &[
         &["file", "schemaVersion", "bytes", "sha256", "headerSha256"],
     ),
     ("/compiler", &["irVersion", "bulkFormatVersion", "buildId"]),
-];
-const R6_INPUT_KEYS: &[(&str, &[&str])] = &[
     (
         "/r6",
         &[
@@ -165,8 +165,7 @@ pub struct FrozenInputs {
     pub rules: RulesPin,
     pub reader: ReaderPin,
     pub archive: ArchivePin,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    r6: Option<R6InputPins>,
+    r6: R6InputPins,
     pub compiler: CompilerPin,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,25 +255,20 @@ fn input(e: impl Into<String>) -> CompileError {
 /// Check the closed key set before typed decoding, so a missing pin and an
 /// extra unpinned input each fail by pointer.
 fn check_keys(manifest: &Value) -> Result<(), CompileError> {
-    let r6 = match manifest.get("schemaVersion").and_then(Value::as_u64) {
-        Some(1) => false,
-        Some(version) if version == u64::from(INPUTS_SCHEMA_VERSION) => true,
-        _ => return Err(input("manifest schemaVersion must be 1 or 2")),
-    };
-    for (pointer, keys) in INPUT_KEYS.iter().chain(R6_INPUT_KEYS.iter().filter(|_| r6)) {
+    if manifest.get("schemaVersion").and_then(Value::as_u64)
+        != Some(u64::from(INPUTS_SCHEMA_VERSION))
+    {
+        return Err(input(format!(
+            "manifest schemaVersion must be {INPUTS_SCHEMA_VERSION}; schema 1 named the frozen R5 cut"
+        )));
+    }
+    for (pointer, keys) in INPUT_KEYS {
         let object = manifest
             .pointer(pointer)
             .and_then(Value::as_object)
             .ok_or_else(|| input(format!("pin `{pointer}` must be an object")))?;
-        let permits_r6 = pointer.is_empty() && r6;
-        if let Some(extra) = object
-            .keys()
-            .find(|k| !(keys.contains(&k.as_str()) || permits_r6 && *k == "r6"))
-        {
+        if let Some(extra) = object.keys().find(|k| !keys.contains(&k.as_str())) {
             return Err(input(format!("unpinned input `{pointer}/{extra}`")));
-        }
-        if permits_r6 && object.get("r6").is_none_or(Value::is_null) {
-            return Err(input("missing pin `/r6`"));
         }
         for key in *keys {
             let at = format!("{pointer}/{key}");
@@ -313,38 +307,35 @@ impl FrozenInputs {
         if self.artifact_kind != INPUTS_ARTIFACT_KIND {
             return Err(input(format!("manifest must be {INPUTS_ARTIFACT_KIND}")));
         }
-        if let Some(r6) = &self.r6 {
-            if self.archive.schema_version != 5
-                || r6.printed.schema_version != 1
-                || r6.name_catalog.names == 0
-            {
-                return Err(input(
-                    "schema 2 requires archive schema 5, printed schema 1 and a nonempty name catalog",
-                ));
+        let r6 = &self.r6;
+        if self.archive.schema_version != 5
+            || r6.printed.schema_version != 1
+            || r6.name_catalog.names == 0
+        {
+            return Err(input(
+                "schema 2 requires archive schema 5, printed schema 1 and a nonempty name catalog",
+            ));
+        }
+        for (pointer, value) in [
+            ("/r6/printed/schemaSha256", &r6.printed.schema_sha256),
+            (
+                "/r6/printed/vocabularySha256",
+                &r6.printed.vocabulary_sha256,
+            ),
+            ("/r6/printed/generatorSha256", &r6.printed.generator_sha256),
+            ("/r6/printed/recordsSha256", &r6.printed.records_sha256),
+            ("/r6/nameCatalog/sha256", &r6.name_catalog.sha256),
+        ] {
+            if !is_sha256(value) {
+                return Err(input(format!("`{pointer}` is not a lowercase SHA-256")));
             }
-            for (pointer, value) in [
-                ("/r6/printed/schemaSha256", &r6.printed.schema_sha256),
-                (
-                    "/r6/printed/vocabularySha256",
-                    &r6.printed.vocabulary_sha256,
-                ),
-                ("/r6/printed/generatorSha256", &r6.printed.generator_sha256),
-                ("/r6/printed/recordsSha256", &r6.printed.records_sha256),
-                ("/r6/nameCatalog/sha256", &r6.name_catalog.sha256),
-            ] {
-                if !is_sha256(value) {
-                    return Err(input(format!("`{pointer}` is not a lowercase SHA-256")));
-                }
-            }
-            for (pointer, value) in [
-                ("/r6/archiveManifest", &r6.archive_manifest),
-                ("/r6/legacyArchive", &r6.legacy_archive),
-                ("/r6/rulesPath", &r6.rules_path),
-            ] {
-                relative(value, pointer)?;
-            }
-        } else if self.archive.schema_version != 4 {
-            return Err(input("schema 1 requires archive schema 4"));
+        }
+        for (pointer, value) in [
+            ("/r6/archiveManifest", &r6.archive_manifest),
+            ("/r6/legacyArchive", &r6.legacy_archive),
+            ("/r6/rulesPath", &r6.rules_path),
+        ] {
+            relative(value, pointer)?;
         }
         for (pointer, value) in [
             ("/oracle/sha256", &self.oracle.sha256),
@@ -527,6 +518,7 @@ fn check_registration(inputs: &FrozenInputs) -> Result<&'static AcceptedArchive,
                 archive.header_sha256
             ))
         })?;
+    crate::ingest::current_cut(registered).map_err(fail)?;
     if registered.file_sha256.as_deref() != Some(archive.sha256.as_str()) {
         return Err(fail(format!(
             "pinned archive sha256 {} is not the registered full-file pin",
@@ -541,36 +533,33 @@ fn check_registration(inputs: &FrozenInputs) -> Result<&'static AcceptedArchive,
             "pinned reader or Oracle identity differs from the registered archive".into(),
         ));
     }
-    if let Some(r6) = &inputs.r6 {
-        let pins = registered
-            .r6
-            .as_ref()
-            .filter(|_| !registered.pending && !registered.candidate)
-            .ok_or_else(|| fail("schema 2 requires a promoted schema-5 registration".into()))?;
-        // The first registration of a cut is its exact D0; later ones of the
-        // same cut are grammar cuts with listed row changes.
-        let base = accepted_archives()
-            .map_err(fail)?
-            .iter()
-            .find(|row| row.cut == registered.cut)
-            .ok_or_else(|| fail("schema-5 registration has no base origin".into()))?;
-        let grammar = registered.manifest_sha256 != base.manifest_sha256;
-        if archive.bytes != pins.file_bytes
-            || r6.legacy_rows.is_some() != grammar
-            || inputs.oracle.canonical_records_sha256 != pins.canonical_records_sha256
-            || r6.printed.schema_sha256 != pins.printed_schema_sha256
-            || r6.printed.vocabulary_sha256 != pins.printed_vocabulary_sha256
-            || r6.printed.generator_sha256 != pins.printed_generator_sha256
-            || r6.printed.records_sha256 != pins.printed_records_sha256
-            || r6.name_catalog.sha256 != pins.name_catalog_sha256
-            || r6.name_catalog.names != pins.name_catalog_names
-        {
-            return Err(fail(
-                "pinned schema-5 inputs differ from the registered archive".into(),
-            ));
-        }
-    } else if registered.cut.is_schema5() {
-        return Err(fail("schema-5 registration requires input schema 2".into()));
+    let r6 = &inputs.r6;
+    let pins = registered
+        .r6
+        .as_ref()
+        .filter(|_| !registered.pending && !registered.candidate)
+        .ok_or_else(|| fail("schema 2 requires a promoted schema-5 registration".into()))?;
+    // The first registration of a cut is its exact D0; later ones of the
+    // same cut are grammar cuts with listed row changes.
+    let base = accepted_archives()
+        .map_err(fail)?
+        .iter()
+        .find(|row| row.cut == registered.cut)
+        .ok_or_else(|| fail("schema-5 registration has no base origin".into()))?;
+    let grammar = registered.manifest_sha256 != base.manifest_sha256;
+    if archive.bytes != pins.file_bytes
+        || r6.legacy_rows.is_some() != grammar
+        || inputs.oracle.canonical_records_sha256 != pins.canonical_records_sha256
+        || r6.printed.schema_sha256 != pins.printed_schema_sha256
+        || r6.printed.vocabulary_sha256 != pins.printed_vocabulary_sha256
+        || r6.printed.generator_sha256 != pins.printed_generator_sha256
+        || r6.printed.records_sha256 != pins.printed_records_sha256
+        || r6.name_catalog.sha256 != pins.name_catalog_sha256
+        || r6.name_catalog.names != pins.name_catalog_names
+    {
+        return Err(fail(
+            "pinned schema-5 inputs differ from the registered archive".into(),
+        ));
     }
     Ok(registered)
 }
@@ -593,7 +582,7 @@ fn check_header_bytes(
 ) -> Result<(), CompileError> {
     let text =
         std::str::from_utf8(header).map_err(|e| invalid_header(format!("archive header: {e}")))?;
-    let registered = accepted_manifest(text).map_err(&invalid_header)?;
+    let registered = crate::ingest::current_manifest(text).map_err(&invalid_header)?;
     if registered.manifest_sha256 != inputs.archive.header_sha256 {
         return Err(invalid_header(format!(
             "archive header is not the pinned {}",
@@ -663,28 +652,26 @@ fn resolve(inputs_path: &Path, producer: &str) -> Result<Resolved, CompileError>
         )?,
     ];
     let registered = check_registration(&inputs)?;
-    if let Some(r6) = &inputs.r6 {
-        let path = base.join(&r6.archive_manifest);
-        regular_file(&path, "archive manifest", CompileError::Input)?;
-        let mut header = Vec::new();
-        File::open(&path)
-            .and_then(|file| {
-                file.take(ARCHIVE_MAX_LINE_BYTES as u64 + 1)
-                    .read_to_end(&mut header)
-            })
-            .map_err(|e| input(format!("archive manifest {}: {e}", path.display())))?;
-        if header.len() > ARCHIVE_MAX_LINE_BYTES || header.last() != Some(&b'\n') {
-            return Err(input(
-                "archive manifest must be one bounded LF-terminated header",
-            ));
-        }
-        check_header_bytes(&header, &inputs, input)?;
-        files.push(ResolvedFile {
-            role: "archiveManifest".into(),
-            bytes: header.len() as u64,
-            sha256: sha256(&header),
-        });
+    let path = base.join(&inputs.r6.archive_manifest);
+    regular_file(&path, "archive manifest", CompileError::Input)?;
+    let mut header = Vec::new();
+    File::open(&path)
+        .and_then(|file| {
+            file.take(ARCHIVE_MAX_LINE_BYTES as u64 + 1)
+                .read_to_end(&mut header)
+        })
+        .map_err(|e| input(format!("archive manifest {}: {e}", path.display())))?;
+    if header.len() > ARCHIVE_MAX_LINE_BYTES || header.last() != Some(&b'\n') {
+        return Err(input(
+            "archive manifest must be one bounded LF-terminated header",
+        ));
     }
+    check_header_bytes(&header, &inputs, input)?;
+    files.push(ResolvedFile {
+        role: "archiveManifest".into(),
+        bytes: header.len() as u64,
+        sha256: sha256(&header),
+    });
     Ok(Resolved {
         inputs,
         registered,
@@ -744,9 +731,7 @@ fn generate_archive(
 ) -> Result<FreshArchive, CompileError> {
     use std::os::unix::fs::DirBuilderExt;
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let r6 = inputs.r6.as_ref().ok_or_else(|| {
-        CompileError::Reader("archive schema 4 requires its retained cache".into())
-    })?;
+    let r6 = &inputs.r6;
     let rules = base.join(&r6.rules_path);
     let length = regular_file(&rules, "rules", CompileError::Input)?;
     verify_file(&rules, "rules", length, &inputs.rules.sha256)?;
@@ -892,7 +877,7 @@ pub fn compile(
     compile_with_reader(inputs_path, cache, out, producer, ReaderMode::Cached)
 }
 
-/// Compile through the same verifier with optional fresh schema-5 generation.
+/// Compile through the same verifier with optional fresh generation.
 pub fn compile_with_reader(
     inputs_path: &Path,
     cache: &Path,
@@ -905,9 +890,8 @@ pub fn compile_with_reader(
     let fresh_root = match mode {
         ReaderMode::Fresh(root) => Some(root),
         ReaderMode::Auto(root)
-            if resolved.inputs.r6.is_some()
-                && fs::symlink_metadata(&cached)
-                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound) =>
+            if fs::symlink_metadata(&cached)
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound) =>
         {
             Some(root)
         }

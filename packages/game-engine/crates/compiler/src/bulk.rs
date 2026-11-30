@@ -1,10 +1,8 @@
 //! Compile an accepted archive into one pinned, compact bulk artifact.
-use crate::coverage::{AssessmentRow, RecordAssessment, assess_record};
-use crate::ingest::RecordSource;
+use crate::coverage::{RecordAssessment, assess_record};
 use mtg_contracts::{bulk_catalog::*, *};
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, fstat, openat, statat, unlinkat};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
@@ -116,7 +114,7 @@ fn intake(
         .as_deref()
         .ok_or("archive is missing a full-file pin")?;
     let mut hash = Sha256Sink::new();
-    let mut evidence = crate::ingest::ArchiveEvidence::new(archive, bytes.len())?;
+    let mut evidence = crate::ingest::CurrentEvidence::new(archive, bytes.len())?;
     hash.update(&bytes);
     let mut length = bytes.len() as u64;
     let mut definitions = Vec::new();
@@ -137,57 +135,16 @@ fn intake(
         hash.update(&bytes);
         let raw = line_text(&bytes)?;
         let verified = evidence.record(raw, read, archive_line)?;
-        let shape;
-        let legacy_origin;
-        let row;
-        let origin;
-        let ast_sha256;
-        if let Some(verified) = &verified {
-            row = AssessmentRow::Schema5(verified);
-            origin = &verified.origin;
-            ast_sha256 = verified.ast_sha256.clone();
-        } else {
-            shape = strict_read::<Value>(raw)
-                .map_err(|e| format!("archive line {archive_line}: {e}"))?;
-            let id = shape["oracleIdentity"]
-                .as_str()
-                .filter(|id| is_oracle_id(id))
-                .ok_or_else(|| format!("invalid Oracle identity on archive line {archive_line}"))?;
-            if shape["recordType"] != "card"
-                || shape["source"]["oracle_id"] != id
-                || !matches!(
-                    shape["status"].as_str(),
-                    Some("excluded" | "parsed" | "unsupported")
-                )
-            {
-                return Err(format!(
-                    "invalid card envelope on archive line {archive_line}"
-                ));
-            }
-            legacy_origin = serde_json::from_str::<RecordSource>(raw).map_err(|e| e.to_string())?;
-            if !legacy_origin.hash_matches() {
-                return Err(format!("source hash drift on archive line {archive_line}"));
-            }
-            row = AssessmentRow::R5 {
-                raw,
-                shape: &shape,
-                source_hash_checked: true,
-            };
-            origin = &legacy_origin;
-            ast_sha256 = match &shape["astSha256"] {
-                Value::Null => None,
-                Value::String(hash) => Some(hash.clone()),
-                _ => return Err(format!("invalid AST hash on archive line {archive_line}")),
-            };
-        }
+        let origin = &verified.origin;
+        let ast_sha256 = verified.ast_sha256.clone();
         let id = &origin.oracle_identity;
         if !ids.insert(id.clone()) {
             return Err(format!(
                 "duplicate Oracle identity on archive line {archive_line}: {id}"
             ));
         }
-        let facts = BulkCardFacts::from_source(row.source())?;
-        let (status, reason_code, phase, location) = match assess_record(archive, &row) {
+        let facts = BulkCardFacts::from_source(&verified.source)?;
+        let (status, reason_code, phase, location) = match assess_record(archive, &verified) {
             RecordAssessment::Definition(definition) => {
                 definitions.push(definition);
                 (
@@ -276,8 +233,8 @@ pub(crate) fn read_archive(archive: &Path) -> Result<Intake, IntakeError> {
     let mut reader = BufReader::with_capacity(BUFFER, file);
     let mut header = Vec::new();
     read_line(&mut reader, &mut header, ARCHIVE_MAX_LINE_BYTES).map_err(reader_error)?;
-    let identity =
-        accepted_manifest(line_text(&header).map_err(reader_error)?).map_err(reader_error)?;
+    let identity = crate::ingest::current_manifest(line_text(&header).map_err(reader_error)?)
+        .map_err(reader_error)?;
     let (catalog, index, counts, outcomes) =
         intake(reader, header, identity).map_err(reader_error)?;
     catalog.validate().map_err(IntakeError::Compiler)?;
@@ -752,34 +709,43 @@ mod tests {
                 .unwrap_err()
                 .contains("limit")
         );
-        let header = include_str!("../../../tests/fixtures/archive-manifest-phase1-r5.json")
-            .as_bytes()
-            .to_vec();
+        // A registered frozen cut is rejected before any row is read.
+        let r5 = include_str!("../../../tests/fixtures/archive-manifest-phase1-r5.json");
+        let frozen = accepted_manifest(r5).unwrap();
+        assert!(
+            intake(Cursor::new(b""), r5.as_bytes().to_vec(), frozen)
+                .unwrap_err()
+                .contains("R5 is frozen")
+        );
+        let header = include_str!(
+            "../../../tests/fixtures/archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
+        )
+        .as_bytes()
+        .to_vec();
         let mut accepted = accepted_manifest(line_text(&header).unwrap())
             .unwrap()
             .clone();
-        let raw =
-            include_str!("../../../tests/fixtures/phase1-r5/compose-strip-mine.json").as_bytes();
-        accepted.file_sha256 = Some(sha256(&[header.as_slice(), raw].concat()));
-        let (catalog, index, _, outcomes) =
-            intake(Cursor::new(raw), header.clone(), &accepted).unwrap();
-        assert_eq!(outcomes.len(), 1);
-        assert_eq!(
-            (outcomes[0].archive_line, outcomes[0].phase),
-            (index.rows[0].archive_line, OutcomePhase::Validate)
+        // A current-cut row out of its pinned population fails at its line.
+        let raw = include_str!(
+            "../../../tests/fixtures/phase1-r7/02090581-61aa-4348-ad57-451be8ee91c2.json"
         );
-        assert_eq!(catalog.definitions.len(), 1);
-        assert_eq!(index.rows[0].raw_row_sha256, sha256(raw));
+        let row = [raw.trim_end().as_bytes(), b"\n"].concat();
         assert!(
-            intake(Cursor::new([raw, raw].concat()), header.clone(), &accepted)
+            intake(Cursor::new(row), header.clone(), &accepted)
                 .unwrap_err()
-                .contains("duplicate Oracle identity")
+                .starts_with("archive line 2:")
         );
-        let drift = [raw.strip_suffix(b"\n").unwrap(), b" \n"].concat();
+        // The full-file pin is checked before the population and digests.
         assert!(
-            intake(Cursor::new(drift), header, &accepted)
+            intake(Cursor::new(b""), header.clone(), &accepted)
                 .unwrap_err()
                 .contains("full-file SHA-256 mismatch")
+        );
+        accepted.file_sha256 = Some(sha256(&header));
+        assert!(
+            intake(Cursor::new(b""), header, &accepted)
+                .unwrap_err()
+                .contains("population, size or ordered digest mismatch")
         );
     }
 

@@ -429,7 +429,7 @@ def compare(baseline, candidate):
                 'dead_life_freeze_state_sites',
                 'split_entry_proposal_sites', 'unselected_mana_payment_proposal_sites',
                 'closed_kir_vocabulary', 'direct_kernel_routes', 'sampled_world_shortcuts', 'closed_mana_restrictions',
-                'binder_fields', 'retired_cut_references'):
+                'binder_fields', 'retired_cut_references', 'old_cut_whole_archive_sites'):
         old = before['guardrails'][key]['count']
         new = after['guardrails'][key]['count']
         if old is not None and new is not None:
@@ -596,6 +596,7 @@ def markdown(report):
                               ('Closed mana restriction variants', metrics['closed_mana_restrictions']['count']),
                               ('Binder fields', metrics['binder_fields']['count']),
                               ('Retired cut admission references', metrics['retired_cut_references']['count']),
+                              ('Old-cut whole-archive sites', metrics['old_cut_whole_archive_sites']['count']),
                               *((f'Mechanic-named {group}', data['count'])
                                 for group, data in metrics['mechanic_named_variants'].items())]), ''])
     return '\n'.join(lines)

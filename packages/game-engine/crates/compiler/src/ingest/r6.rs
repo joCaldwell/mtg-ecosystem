@@ -114,15 +114,64 @@ struct Schema5Evidence<'a> {
     max_line: usize,
 }
 
-impl<'a> ArchiveEvidence<'a> {
+/// The one archive cut whole-archive compile, bulk and coverage accept. Older
+/// cuts are frozen: `catalog verify` checks their registered pins and single
+/// fixture rows still lower from them, but no whole-archive path reads them.
+pub(crate) const CURRENT_CUT: ArchiveCut = ArchiveCut::R7;
+
+/// Reject a registered archive of a frozen cut on a whole-archive path.
+pub(crate) fn current_cut(archive: &AcceptedArchive) -> Result<&AcceptedArchive, String> {
+    if archive.cut != CURRENT_CUT {
+        return Err(format!(
+            "archive cut {:?} is frozen; whole-archive compile, bulk and coverage read only {CURRENT_CUT:?}",
+            archive.cut
+        ));
+    }
+    Ok(archive)
+}
+
+/// The registered archive named by `header`, which must be of the current cut.
+pub(crate) fn current_manifest(header: &str) -> Result<&'static AcceptedArchive, String> {
+    let archive = mtg_contracts::accepted_manifest(header)?;
+    current_cut(archive)?;
+    Ok(archive)
+}
+
+/// Whole-archive evidence of the [`CURRENT_CUT`]: every row is a verified
+/// schema-5 row, and the population and digests are checked at the end.
+pub(crate) struct CurrentEvidence<'a>(Schema5Evidence<'a>);
+
+impl<'a> CurrentEvidence<'a> {
     pub(crate) fn new(archive: &'a AcceptedArchive, header_bytes: usize) -> Result<Self, String> {
-        let Some(read_record) = frozen_schema5_reader(archive.cut) else {
-            return Ok(Self(None));
-        };
-        let pins = checked_pins(archive)?;
-        Ok(Self(Some(Schema5Evidence {
+        current_cut(archive)?;
+        Schema5Evidence::new(archive, Schema5Record::read, header_bytes).map(Self)
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        raw: &str,
+        line_bytes: usize,
+        line: usize,
+    ) -> Result<VerifiedRow, String> {
+        self.0
+            .record(raw, line_bytes)
+            .map_err(|err| format!("archive line {line}: {}", failure(err)))
+    }
+
+    pub(crate) fn finish(self) -> Result<(), String> {
+        self.0.finish()
+    }
+}
+
+impl<'a> Schema5Evidence<'a> {
+    fn new(
+        archive: &'a AcceptedArchive,
+        read_record: Schema5Reader,
+        header_bytes: usize,
+    ) -> Result<Self, String> {
+        Ok(Self {
             read_record,
-            pins,
+            pins: checked_pins(archive)?,
             source_hash: Sha256Sink::new(),
             evidence_hash: Sha256Sink::new(),
             names: printed::NameCatalog::default(),
@@ -130,7 +179,30 @@ impl<'a> ArchiveEvidence<'a> {
             input_records: 0,
             bytes: header_bytes as u64,
             max_line: header_bytes,
-        })))
+        })
+    }
+
+    fn finish(self) -> Result<(), String> {
+        if self.input_records != self.pins.input_records
+            || self.bytes != self.pins.file_bytes
+            || self.max_line != self.pins.max_line_bytes
+            || self.source_hash.finalize_hex() != self.pins.canonical_records_sha256
+            || self.evidence_hash.finalize_hex() != self.pins.printed_records_sha256
+        {
+            return Err("schema-5 archive population, size or ordered digest mismatch".into());
+        }
+        self.names.verify(&self.claims, self.pins)
+    }
+}
+
+/// Frozen-tool evidence for every registered cut (`catalog verify` and
+/// `extract`): R5 rows carry no printed evidence and pass through unread.
+impl<'a> ArchiveEvidence<'a> {
+    pub(crate) fn new(archive: &'a AcceptedArchive, header_bytes: usize) -> Result<Self, String> {
+        frozen_schema5_reader(archive.cut)
+            .map(|read_record| Schema5Evidence::new(archive, read_record, header_bytes))
+            .transpose()
+            .map(Self)
     }
 
     pub(crate) fn record(
@@ -149,18 +221,7 @@ impl<'a> ArchiveEvidence<'a> {
     }
 
     pub(crate) fn finish(self) -> Result<(), String> {
-        let Some(state) = self.0 else {
-            return Ok(());
-        };
-        if state.input_records != state.pins.input_records
-            || state.bytes != state.pins.file_bytes
-            || state.max_line != state.pins.max_line_bytes
-            || state.source_hash.finalize_hex() != state.pins.canonical_records_sha256
-            || state.evidence_hash.finalize_hex() != state.pins.printed_records_sha256
-        {
-            return Err("schema-5 archive population, size or ordered digest mismatch".into());
-        }
-        state.names.verify(&state.claims, state.pins)
+        self.0.map_or(Ok(()), Schema5Evidence::finish)
     }
 
     pub(crate) fn verify_fixture(
@@ -785,10 +846,7 @@ mod tests {
                 .find(|archive| archive.cut == cut)
                 .unwrap();
             assert!(matches!(
-                crate::coverage::assess_record(
-                    archive,
-                    &crate::coverage::AssessmentRow::Schema5(&verified)
-                ),
+                crate::coverage::assess_record(archive, &verified),
                 RecordAssessment::Gap {
                     status: BulkStatus::Unparsed,
                     phase: OutcomePhase::Read,
