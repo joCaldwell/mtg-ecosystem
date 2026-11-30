@@ -566,7 +566,7 @@ fn check_registration(inputs: &FrozenInputs) -> Result<&'static AcceptedArchive,
             || r6.name_catalog.names != pins.name_catalog_names
         {
             return Err(fail(
-                "pinned R6 inputs differ from the registered archive".into(),
+                "pinned schema-5 inputs differ from the registered archive".into(),
             ));
         }
     } else if registered.cut.is_schema5() {
@@ -790,7 +790,7 @@ fn generate_archive(
     // registered cut is readable from its retained cache only.
     if status.code() == Some(3) {
         return Err(CompileError::Reader(format!(
-            "fresh R6 regeneration needs the registered reader (source {}, printed generator {}); \
+            "fresh schema-5 regeneration needs the registered reader (source {}, printed generator {}); \
              this checkout's reader differs, so the registered cut is readable in cached mode \
              only until a new cut is registered",
             inputs.reader.source_sha256, r6.printed.generator_sha256
@@ -798,7 +798,7 @@ fn generate_archive(
     }
     if !status.success() {
         return Err(CompileError::Reader(format!(
-            "fresh R6 writer failed with {status}"
+            "fresh schema-5 writer failed with {status}"
         )));
     }
     Ok(scratch)
@@ -892,7 +892,7 @@ pub fn compile(
     compile_with_reader(inputs_path, cache, out, producer, ReaderMode::Cached)
 }
 
-/// Compile through the same verifier with optional fresh R6 generation.
+/// Compile through the same verifier with optional fresh schema-5 generation.
 pub fn compile_with_reader(
     inputs_path: &Path,
     cache: &Path,

@@ -76,7 +76,7 @@ impl NameCatalog {
         if self.0.len() != pins.name_catalog_names
             || hash.finalize_hex() != pins.name_catalog_sha256
         {
-            return Err("R6 name catalog count or digest mismatch".into());
+            return Err("schema-5 name catalog count or digest mismatch".into());
         }
         let mut canonical = BTreeMap::new();
         for (name, kind) in &self.0 {

@@ -183,11 +183,6 @@ impl Quotes {
         Some((entry.parent, entry.end?))
     }
 
-    pub(super) fn closes_region(&self, inside: Occurrence, close: Occurrence) -> bool {
-        matches!(self.region(inside), Region::Inside(open)
-            if self.enclosure(open).is_some_and(|(_, end)| end == close))
-    }
-
     pub(super) fn term(&self, open: Occurrence) -> Option<&TermClause> {
         self.openings.get(&open)?.term.as_ref()
     }

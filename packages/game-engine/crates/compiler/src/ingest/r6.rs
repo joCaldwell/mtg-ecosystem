@@ -1,6 +1,5 @@
 use super::{
-    CardRecord, FaceRecord, Failure, RawValue, decode, evidence::CardEvidence, incomplete_parse,
-    invalid, printed,
+    CardRecord, FaceRecord, Failure, RawValue, decode, incomplete_parse, invalid, printed,
 };
 use mtg_contracts::{AcceptedArchive, ArchiveCut, R6Pins, Sha256Sink, sha256};
 use mtg_oracle_ast::{printed::*, vocab::PRINTED_VOCABULARY_SHA256};
@@ -16,14 +15,14 @@ enum Status {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct RecordR6 {
+pub(super) struct Schema5Record {
     record_type: String,
     source_index: u32,
     oracle_identity: String,
     source_sha256: String,
     source: Box<RawValue>,
     status: Status,
-    faces: Vec<FaceR6>,
+    faces: Vec<Schema5Face>,
     #[serde(default, deserialize_with = "present")]
     ast_sha256: Option<String>,
     /// The retired binder's fields: an R6 row carries them and Rust never
@@ -65,7 +64,7 @@ pub(super) enum FaceStatus {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct FaceR6 {
+pub(super) struct Schema5Face {
     pub status: FaceStatus,
     pub source_face_index: u32,
     #[serde(default, deserialize_with = "raw_present")]
@@ -86,7 +85,7 @@ struct Excluded {
     reason: String,
 }
 
-impl RecordR6 {
+impl Schema5Record {
     pub(super) fn read(raw: &str, cut: ArchiveCut) -> Result<Self, Failure> {
         let row: Self = decode(raw, "printed.P1")?;
         let binder = [
@@ -158,9 +157,9 @@ const R6_BATCH2_PRINTED_GENERATOR_SHA256: &str =
 const R6_V4_PRINTED_GENERATOR_SHA256: &str =
     "436b1b172a982c79711de3e6479451431e5645a9ee897fbe45af0f216f2dfa9e";
 
-pub(crate) struct ArchiveEvidence<'a>(Option<ArchiveR6<'a>>);
+pub(crate) struct ArchiveEvidence<'a>(Option<Schema5Evidence<'a>>);
 
-struct ArchiveR6<'a> {
+struct Schema5Evidence<'a> {
     cut: ArchiveCut,
     pins: &'a R6Pins,
     source_hash: Sha256Sink,
@@ -177,14 +176,17 @@ impl<'a> ArchiveEvidence<'a> {
         if !archive.cut.is_schema5() {
             return Ok(Self(None));
         }
-        let pins = archive.r6.as_ref().ok_or("R6 cut has no measured pins")?;
+        let pins = archive
+            .r6
+            .as_ref()
+            .ok_or("schema-5 archive has no measured pins")?;
         if pins.printed_schema_sha256 != PRINTED_SCHEMA_SHA256
             || pins.printed_vocabulary_sha256 != PRINTED_VOCABULARY_SHA256
             || !ACCEPTED_PRINTED_GENERATORS.contains(&pins.printed_generator_sha256.as_str())
         {
-            return Err("R6 printed decoder identity mismatch".into());
+            return Err("schema-5 printed decoder identity mismatch".into());
         }
-        Ok(Self(Some(ArchiveR6 {
+        Ok(Self(Some(Schema5Evidence {
             cut: archive.cut,
             pins,
             source_hash: Sha256Sink::new(),
@@ -202,9 +204,9 @@ impl<'a> ArchiveEvidence<'a> {
         raw: &str,
         line_bytes: usize,
         line: usize,
-    ) -> Result<Option<CardEvidence>, String> {
+    ) -> Result<(), String> {
         let Some(state) = &mut self.0 else {
-            return Ok(Some(CardEvidence::legacy()));
+            return Ok(());
         };
         state
             .record(raw, line_bytes)
@@ -221,29 +223,26 @@ impl<'a> ArchiveEvidence<'a> {
             || state.source_hash.finalize_hex() != state.pins.canonical_records_sha256
             || state.evidence_hash.finalize_hex() != state.pins.printed_records_sha256
         {
-            return Err("R6 archive population, size or ordered digest mismatch".into());
+            return Err("schema-5 archive population, size or ordered digest mismatch".into());
         }
         state.names.verify(&state.claims, state.pins)
     }
 
-    pub(crate) fn verify_fixture(
-        archive: &'a AcceptedArchive,
-        raw: &str,
-    ) -> Result<Option<CardEvidence>, Failure> {
+    pub(crate) fn verify_fixture(archive: &'a AcceptedArchive, raw: &str) -> Result<(), Failure> {
         if !archive.cut.is_schema5() {
-            return Ok(Some(CardEvidence::legacy()));
+            return Ok(());
         }
         Self::new(archive, 0).map_err(|e| invalid("manifest", e))?;
         let raw = raw.strip_suffix('\n').unwrap_or(raw);
         if !archive.record_sha256.contains(&sha256(raw.as_bytes())) {
             return Err(invalid(
                 "record",
-                "R6 fixture is not pinned to its archive origin",
+                "schema-5 fixture is not pinned to its archive origin",
             ));
         }
         // The reviewed raw-row pin carries the corpus-wide catalog check
         // performed at registration. A standalone fixture has no source corpus.
-        Ok(verify_row(raw, archive.cut, &mut printed::NameClaims::default())?.evidence)
+        verify_row(raw, archive.cut, &mut printed::NameClaims::default()).map(drop)
     }
 }
 
@@ -252,20 +251,22 @@ struct RowIdentity {
     identity: String,
     source: Box<RawValue>,
     printed_sha256: String,
-    evidence: Option<CardEvidence>,
 }
 
-impl ArchiveR6<'_> {
-    fn record(&mut self, raw: &str, line_bytes: usize) -> Result<Option<CardEvidence>, Failure> {
+impl Schema5Evidence<'_> {
+    fn record(&mut self, raw: &str, line_bytes: usize) -> Result<(), Failure> {
         if line_bytes != raw.len() + 1 || !raw.starts_with('{') || !raw.ends_with('}') {
             return Err(invalid(
                 "record",
-                "R6 requires an exact JSON object followed by LF",
+                "schema-5 archive requires an exact JSON object followed by LF",
             ));
         }
         let row = verify_row(raw, self.cut, &mut self.claims)?;
         if row.index != self.input_records || self.input_records >= self.pins.input_records {
-            return Err(invalid("record", "R6 source index is out of sequence"));
+            return Err(invalid(
+                "record",
+                "schema-5 source index is out of sequence",
+            ));
         }
         self.input_records += 1;
         self.bytes += line_bytes as u64;
@@ -278,7 +279,7 @@ impl ArchiveR6<'_> {
         self.names
             .add_source(&decode(row.source.get(), "source")?)
             .map_err(|e| invalid("source", e))?;
-        Ok(row.evidence)
+        Ok(())
     }
 }
 
@@ -287,72 +288,72 @@ fn verify_row(
     cut: ArchiveCut,
     claims: &mut printed::NameClaims,
 ) -> Result<RowIdentity, Failure> {
-    // Choose the exclusion envelope within R6, never the wire schema.
+    // Choose the exclusion envelope within the cut, never the wire schema.
     #[derive(Deserialize)]
     struct RowStatus {
         status: String,
     }
     let status: RowStatus =
         serde_json::from_str(raw).map_err(|e| invalid("printed.P1", e.to_string()))?;
-    let (record_type, index, identity, source, source_hash, printed_sha256, evidence) =
-        if status.status == "excluded" {
-            let r: Excluded = decode(raw, "printed.P1")?;
-            if r.status != "excluded" || r.reason.is_empty() {
-                return Err(invalid("printed.P1", "invalid exclusion"));
-            }
-            (
-                r.record_type,
-                r.source_index,
-                r.oracle_identity,
-                r.source,
-                r.source_sha256,
-                "excluded".into(),
-                None,
-            )
-        } else {
-            let r = RecordR6::read(raw, cut)?;
-            let source: Value = decode(r.source.get(), "printed.P2/source")?;
-            if sha256(r.source.get().as_bytes()) != r.source_sha256 {
-                return Err(invalid("printed.P2/source", "source SHA-256 mismatch"));
-            }
-            if sha256(r.printed.get().as_bytes()) != r.printed_sha256 {
-                return Err(invalid("printed.P1", "printed SHA-256 mismatch"));
-            }
-            let evidence = PrintedCard::decode(r.printed.get())
-                .map_err(|e| invalid("printed.P1", e.to_string()))?;
-            let (ast_sha256, faces) = printed::verify(&source, &r.faces, &evidence, claims)?;
-            if ast_sha256.is_some() != matches!(r.status, Status::Parsed)
-                || ast_sha256 != r.ast_sha256
-            {
-                return Err(invalid(
-                    "printed.P1",
-                    "legacy AST hash or card status differs",
-                ));
-            }
-            (
-                r.record_type,
-                r.source_index,
-                r.oracle_identity,
-                r.source,
-                r.source_sha256,
-                r.printed_sha256.clone(),
-                Some(CardEvidence::verified(evidence, faces, r.printed_sha256)),
-            )
-        };
+    let (record_type, index, identity, source, source_hash, printed_sha256) = if status.status
+        == "excluded"
+    {
+        let r: Excluded = decode(raw, "printed.P1")?;
+        if r.status != "excluded" || r.reason.is_empty() {
+            return Err(invalid("printed.P1", "invalid exclusion"));
+        }
+        (
+            r.record_type,
+            r.source_index,
+            r.oracle_identity,
+            r.source,
+            r.source_sha256,
+            "excluded".into(),
+        )
+    } else {
+        let r = Schema5Record::read(raw, cut)?;
+        let source: Value = decode(r.source.get(), "printed.P2/source")?;
+        if sha256(r.source.get().as_bytes()) != r.source_sha256 {
+            return Err(invalid("printed.P2/source", "source SHA-256 mismatch"));
+        }
+        if sha256(r.printed.get().as_bytes()) != r.printed_sha256 {
+            return Err(invalid("printed.P1", "printed SHA-256 mismatch"));
+        }
+        let evidence = PrintedCard::decode(r.printed.get())
+            .map_err(|e| invalid("printed.P1", e.to_string()))?;
+        let ast_sha256 = printed::verify(&source, &r.faces, &evidence, claims)?;
+        if ast_sha256.is_some() != matches!(r.status, Status::Parsed) || ast_sha256 != r.ast_sha256
+        {
+            return Err(invalid(
+                "printed.P1",
+                "legacy AST hash or card status differs",
+            ));
+        }
+        (
+            r.record_type,
+            r.source_index,
+            r.oracle_identity,
+            r.source,
+            r.source_sha256,
+            r.printed_sha256,
+        )
+    };
     let decoded: Value = decode(source.get(), "source")?;
     if record_type != "card"
         || !mtg_contracts::bulk_catalog::is_oracle_id(&identity)
         || decoded["oracle_id"] != identity
         || sha256(source.get().as_bytes()) != source_hash
     {
-        return Err(invalid("record", "invalid R6 source identity or hash"));
+        return Err(invalid(
+            "record",
+            "invalid schema-5 source identity or hash",
+        ));
     }
     Ok(RowIdentity {
         index,
         identity,
         source,
         printed_sha256,
-        evidence,
     })
 }
 
@@ -447,11 +448,11 @@ mod tests {
     }
 
     #[test]
-    fn reader_opens_every_registered_r6_cut_and_no_other_generator() {
+    fn reader_opens_every_registered_schema5_cut_and_no_other_generator() {
         let registered: Vec<_> = mtg_contracts::accepted_archives()
             .unwrap()
             .iter()
-            .filter(|a| a.cut == ArchiveCut::R6)
+            .filter(|a| a.cut.is_schema5())
             .collect();
         let generators: Vec<_> = registered
             .iter()
@@ -461,7 +462,8 @@ mod tests {
             generators,
             [
                 R6_V4_PRINTED_GENERATOR_SHA256,
-                R6_BATCH2_PRINTED_GENERATOR_SHA256
+                R6_BATCH2_PRINTED_GENERATOR_SHA256,
+                PRINTED_GENERATOR_SHA256
             ]
         );
         for archive in &registered {
@@ -471,104 +473,12 @@ mod tests {
         other.r6.as_mut().unwrap().printed_generator_sha256 = sha256(b"another generator");
         assert_eq!(
             ArchiveEvidence::new(&other, 0).err().as_deref(),
-            Some("R6 printed decoder identity mismatch")
+            Some("schema-5 printed decoder identity mismatch")
         );
     }
 
     fn rehash(row: &mut Value) {
         row["printedSha256"] = sha256(row["printed"].to_string().as_bytes()).into();
-    }
-
-    #[test]
-    fn migrated_block_requires_both_field_and_printed_coverage() {
-        use crate::ingest::evidence::Check;
-
-        let mut row = print_row("Example target three", "~ target three");
-        let block_path = "/printed/faces/0/blocks/0";
-        row.pointer_mut(block_path).unwrap()["nodes"][0]["basis"] = json!("recorded");
-        let view = |row: &mut Value| {
-            rehash(row);
-            verify_row(
-                &row.to_string(),
-                ArchiveCut::R6,
-                &mut printed::NameClaims::default(),
-            )
-            .unwrap()
-            .evidence
-            .unwrap()
-        };
-        let card = view(&mut row);
-        let block = card.block(0, 0, "test draw").unwrap();
-        let target_field = "/effects/0/target/selectionId";
-        let quantity_field = "/effects/0/count/value";
-        let check = |coverage: &mut crate::ingest::evidence::Coverage<'_, '_>| {
-            coverage.meaning("/kind", [0, 0, 1], |value, text| {
-                value == "spell" && text == "~"
-            })?;
-            coverage.meaning("/effects/0/effect", [0, 0, 1], |value, text| {
-                value == "draw" && text == "~"
-            })?;
-            coverage.field(target_field)?;
-            Ok(())
-        };
-        block
-            .check_family(|coverage| {
-                check(coverage)?;
-                coverage.meaning("/effects/0/count/amount", [0, 2, 3], |value, text| {
-                    value == "fixed" && text == "three"
-                })?;
-                assert_eq!(coverage.field(quantity_field)?.range, [15, 20]);
-                coverage.field(quantity_field)?;
-                Ok(())
-            })
-            .unwrap();
-        let error = block
-            .check_family(|coverage| {
-                coverage.field("/effects/0/optional")?;
-                Ok(())
-            })
-            .unwrap_err();
-        assert_eq!(error.check, Check::P11);
-
-        // Drop both the operand and its fact. The original token still needs
-        // a checked meaning even when the resolver explicitly looks at it.
-        let result = &mut row["faces"][0]["result"];
-        let ability = &mut result["lines"][0]["ability"];
-        ability["effects"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("count");
-        let ability = ability.clone();
-        result["abilities"] = json!([ability]);
-        row["astSha256"] = sha256(json!([[ability]]).to_string().as_bytes()).into();
-        let wire = row.pointer_mut(block_path).unwrap();
-        wire["nodes"].as_array_mut().unwrap().remove(2);
-        wire["facts"].as_array_mut().unwrap().pop();
-        let card = view(&mut row);
-        let block = card.block(0, 0, "test draw").unwrap();
-        let error = block
-            .check_family(|coverage| {
-                check(coverage)?;
-                assert_eq!(coverage.token(0, 2)?.range, [15, 20]);
-                Ok(())
-            })
-            .unwrap_err();
-        assert_eq!(error.check, Check::P12);
-        assert_eq!(error.range, Some([15, 20]));
-
-        // P7 accepts the root fallback for an uncovered source-name mention.
-        // The opt-in query requires a node whose extent actually covers it.
-        let wire = row.pointer_mut(block_path).unwrap();
-        wire["nodes"][0]["span"] = json!([[0, 1, 3]]);
-        wire["nodes"][1]["span"] = json!([[0, 1, 3]]);
-        wire["facts"].as_array_mut().unwrap().push(json!({
-            "fact":"mention","at":"","tok":[0,0,1],"form":"source-name","field":null
-        }));
-        let card = view(&mut row);
-        let block = card.block(0, 0, "test source").unwrap();
-        let error = block.fact(1).unwrap_err();
-        assert_eq!(error.check, Check::P11);
-        assert_eq!(error.range, Some([0, 7]));
     }
 
     #[test]
@@ -810,12 +720,7 @@ mod tests {
                 }
             }
             let raw = row.to_string();
-            assert!(
-                verify_row(&raw, cut, &mut printed::NameClaims::default())
-                    .unwrap()
-                    .evidence
-                    .is_some()
-            );
+            verify_row(&raw, cut, &mut printed::NameClaims::default()).unwrap();
             let archive = mtg_contracts::accepted_archives()
                 .unwrap()
                 .iter()
@@ -842,7 +747,7 @@ mod tests {
         map.remove("printed");
         map.remove("printedSha256");
         assert!(super::super::r5::read(&row.to_string()).is_ok());
-        assert!(RecordR6::read(&row.to_string(), ArchiveCut::R6).is_err());
+        assert!(Schema5Record::read(&row.to_string(), ArchiveCut::R6).is_err());
         let mut excluded = json!({
             "recordType": "card", "status":"excluded","reason":"layout:token",
             "sourceIndex":0,"oracleIdentity":ID,"source":row["source"],"sourceSha256":row["sourceSha256"],
@@ -864,8 +769,12 @@ mod tests {
     fn verify_candidate_rows() {
         use std::collections::BTreeMap;
         use std::io::BufRead;
-        let path = std::env::var_os("MTG_R6_VERIFIER_ROWS").expect("set MTG_R6_VERIFIER_ROWS");
-        let reader = std::io::BufReader::new(std::fs::File::open(path).unwrap());
+        let path =
+            std::env::var_os("MTG_PRINTED_VERIFIER_ROWS").expect("set MTG_PRINTED_VERIFIER_ROWS");
+        let mut lines = std::io::BufReader::new(std::fs::File::open(path).unwrap()).lines();
+        let header = lines.next().expect("archive header").unwrap();
+        let cut = mtg_contracts::accepted_manifest(&header).unwrap().cut;
+        assert!(cut.is_schema5());
         let mut claims = printed::NameClaims::default();
         let mut failures = BTreeMap::<String, usize>::new();
         // Inventory each check covered on passing rows (see the check owners).
@@ -873,13 +782,10 @@ mod tests {
         let mut add = |key: String, n: usize| *covered.entry(key).or_default() += n;
         let started = std::time::Instant::now();
         let mut count = 0;
-        for (index, line) in reader.lines().enumerate() {
+        for line in lines {
             let line = line.unwrap();
-            if index == 0 && line.starts_with("{\"recordType\":\"manifest\"") {
-                continue;
-            }
             count += 1;
-            if let Err(err) = verify_row(&line, ArchiveCut::R6, &mut claims) {
+            if let Err(err) = verify_row(&line, cut, &mut claims) {
                 let check = err.path.rsplit(['.', '/']).next().unwrap();
                 let n = failures.entry(check.to_owned()).or_default();
                 *n += 1;
