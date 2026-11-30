@@ -52,7 +52,7 @@ class SweepTests(unittest.TestCase):
     def sweep_args(self, archive, receipts, output):
         args = ['--archive', str(archive), '--out', str(output),
                 '--baseline-coverage', str(receipts), '--baseline-source', str(self.out)]
-        for name in ('pool-a', 'pool-b', 'pool-b-control', 'cohorts'):
+        for name in ('pool-a', 'pool-b', 'pool-b-control'):
             path = self.out / name
             path.write_text('{}')
             args.extend([f'--{name}', str(path)])
@@ -172,7 +172,6 @@ class SweepTests(unittest.TestCase):
         output = self.out / 'report'
         args = self.sweep_args(archive, receipts, output)
         with (patch.object(sweep, 'load_pools', return_value=pools),
-              patch.object(sweep, 'load_cohorts', return_value=({'ambiguity-311': set()}, {})),
               redirect_stdout(StringIO())):
             self.assertEqual(sweep.main(args), 0)
         json_report = (output / 'report.json').read_text()
@@ -202,7 +201,6 @@ class SweepTests(unittest.TestCase):
                  sweep.HELD: []}
         stderr = StringIO()
         with (patch.object(sweep, 'load_pools', return_value=pools),
-              patch.object(sweep, 'load_cohorts', return_value=({'ambiguity-311': set()}, {})),
               redirect_stdout(StringIO()), redirect_stderr(stderr)):
             self.assertEqual(sweep.main(args), 2)
         self.assertIn('invalid IR records in candidate (1)', stderr.getvalue())
