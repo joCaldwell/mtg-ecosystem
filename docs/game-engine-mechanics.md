@@ -430,6 +430,12 @@ Cost keywords with dedicated announcement or payment cells are `Executes`-only.
   token, supported subtypes, historic permanents and outlaws.
 - **Undaunted** reduces generic mana by one per live opponent for each printed
   instance at the same cost lock (CR 702.125). Develop quotes that total.
+- **Outlast** is a sorcery-speed activation that pays fixed mana and taps its
+  source to put a +1/+1 counter on it (CR 702.107, 602.5d). The usual
+  restrictions on tapping a creature to activate an ability apply.
+- **Split second** restricts casting and nonmana activations while its spell
+  is anywhere on the stack (CR 702.61a–c). Mana abilities, special actions
+  and triggered abilities continue normally.
 - **Cost changes** "costs {N} less/more [for each ...] [if ...]" apply as the
   total locks (CR 601.2f): spells' static changes and an activated ability's own
   `cost_changes`, read from the source like its statics and locked on the

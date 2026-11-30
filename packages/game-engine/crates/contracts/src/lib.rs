@@ -485,6 +485,7 @@ pub enum Capability {
     FixedArtifactSacrificeCostV1,
     BoardWipesV1,
     SelfSpellProtectionV1,
+    StackActionRestrictionV1,
     AnnouncedXDrawV1,
     EachPlayerDrawV1,
     AnnouncedXEffectsV1,

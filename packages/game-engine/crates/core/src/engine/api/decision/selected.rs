@@ -199,6 +199,7 @@ impl RulesTxn {
             && matches!(
                 self.subject_choice_spec(frame)?.0,
                 mtg_contracts::kir::ChoiceSubjects::Objects { .. }
+                    | mtg_contracts::kir::ChoiceSubjects::PreviousTokenCreation
             )
             && (!unchanged || original.id != pending.decision_id)
         {
