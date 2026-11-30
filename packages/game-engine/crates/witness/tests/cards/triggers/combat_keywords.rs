@@ -64,7 +64,7 @@ fn triggers_of(g: &Game, source: ObjectId) -> usize {
         .rules
         .stack
         .iter()
-        .filter(|s| s.source == source && matches!(s.kind, StackKind::Triggered { .. }))
+        .filter(|s| s.source == Some(source) && matches!(s.kind, StackKind::Triggered { .. }))
         .count()
 }
 
@@ -334,7 +334,7 @@ fn check_combat_actuals(doubled: bool) {
         g.trace()
             .diagnostics()
             .filter(|e| {
-                matches!(e, Event::TriggerCollected { source, .. } if *source == collector)
+                matches!(e, Event::TriggerCollected { source, .. } if *source == Some(collector))
             })
             .count(),
         1

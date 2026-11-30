@@ -65,7 +65,7 @@ fn prowess_instances_trigger_separately_on_noncreature_spells_only() {
     assert!(
         g.state.rules.stack[1..]
             .iter()
-            .all(|s| s.source == thor && matches!(s.kind, StackKind::Triggered { .. }))
+            .all(|s| s.source == Some(thor) && matches!(s.kind, StackKind::Triggered { .. }))
     );
     checked(&g);
     settle(&mut g);

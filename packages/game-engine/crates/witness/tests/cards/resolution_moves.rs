@@ -760,10 +760,10 @@ fn kona_puts_an_aura_from_hand_onto_a_chosen_creature() {
     assert_eq!(entered.zone, Zone::Battlefield);
     assert_ne!(entered.id, pacifism, "a new object (CR 400.7)");
     assert_eq!(entered.controller, PlayerId(0));
-    assert_eq!(entered.attached_to, Some(bears));
+    assert_eq!(entered.attached_to, Some(AttachmentHost::Object(bears)));
     assert!(g.trace().occurrences().any(|e| matches!(e,
         OccurrenceResult { actual: EventFacts { movement: Some(movement), attachment: Some(AttachmentChange { target: Some(target), .. }), .. }, .. }
-            if movement.previous == pacifism && movement.from == HAND && *target == bears)));
+            if movement.previous == pacifism && movement.from == HAND && *target == AttachmentHost::Object(bears))));
     assert_eq!(zone(&g, 2), HAND);
 }
 

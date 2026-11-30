@@ -40,6 +40,17 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
+            } if matches!(filter.0.as_slice(), [Atom::NotType { kind: CardKind::Land },
+                Atom::ControlledBy { player }] if *player == PlayerExpr::event(EventPlayerRole::AttackingOpponent))
+                && self.env.event.is_some_and(|event| {
+                    matches!(event.pattern(), EventPattern::AttachedPlayerAttacked)
+                }) =>
+            {
+                Ok(())
+            }
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
             } => Self::audited_filter(
                 &ZoneExpr::Battlefield,
                 &self.without_source_exclusion(filter)?,

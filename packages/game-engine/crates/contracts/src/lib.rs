@@ -179,6 +179,17 @@ impl Characteristics {
         value
     }
 
+    /// CR 303.4, 205.3h: Aura supplies the attachment rule. Curse is an
+    /// additional printed subtype with no intrinsic rule.
+    pub fn has_supported_aura_subtypes(&self) -> bool {
+        self.kind == CardKind::Enchantment
+            && match self.subtypes.as_slice() {
+                [aura] => aura == "Aura",
+                [aura, curse] => aura == "Aura" && curse == "Curse",
+                _ => false,
+            }
+    }
+
     fn is_attachment(&self) -> bool {
         self.subtypes
             .iter()
@@ -234,7 +245,6 @@ const UNSUPPORTED_RULES_SUBTYPES: &[&str] = &[
     "Saga",
     "Class",
     "Case",
-    "Curse",
     "Spacecraft",
     "Attraction",
     "Room",
@@ -488,6 +498,10 @@ pub enum Capability {
     StackActionRestrictionV1,
     /// CR 406.3, 611.2a-b: exile library cards and permit playing them.
     ExilePlayPermissionV1,
+    GraveyardPlayPermissionV1,
+    PlayerAttachmentsV1,
+    LinkedZoneReturnV1,
+    PlayerDesignationV1,
     AnnouncedXDrawV1,
     EachPlayerDrawV1,
     AnnouncedXEffectsV1,
@@ -2060,6 +2074,16 @@ impl Definition {
         if self.characteristics.is_attachment() {
             set.insert(Capability::AttachmentsV1);
         }
+        if self.characteristics.has_supported_aura_subtypes()
+            && self.spell.as_ref().is_some_and(|spell| {
+                spell
+                    .targets
+                    .first()
+                    .is_some_and(|target| target.domain == TargetDomain::AnyPlayer)
+            })
+        {
+            set.insert(Capability::PlayerAttachmentsV1);
+        }
         match self.characteristics.kind {
             CardKind::Land => {
                 set.insert(Capability::LandPlayV1);
@@ -2340,6 +2364,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         }
         E::Attacks { .. }
         | E::AttackDeclaration { .. }
+        | E::AttachedPlayerAttacked
         | E::AttacksAlone { .. }
         | E::AttacksWithGreaterPower { .. }
         | E::AttacksPlayerWithMostLife { .. } => Capability::AttackTriggerV1,

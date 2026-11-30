@@ -52,10 +52,10 @@ impl RulesTxn {
     /// the ability of the face it was activated or triggered from, even after
     /// its source transforms; a spell has the characteristics of its object.
     pub(crate) fn stack_definition(&self, entry: &StackInstance) -> Result<&Definition, String> {
-        if entry.kind.is_spell() && self.is_face_down(entry.source) {
+        if entry.kind.is_spell() && self.is_face_down(entry.source_id()?) {
             return Ok(face_down::face_down_definition());
         }
-        self.face_definition(entry.source.card, entry.program_face())
+        self.face_definition(entry.source_id()?.card, entry.program_face())
     }
 
     /// The definition captured facts were taken from: the face-down

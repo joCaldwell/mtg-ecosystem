@@ -362,6 +362,7 @@ export type EventPlayerRole =
   | "activating_player"
   | "drawing_player"
   | "defending_player"
+  | "attacking_opponent"
   | "active_player";
 /**
  * What an earlier step of the same node produced.
@@ -433,6 +434,7 @@ export type Amount =
   | {
       amount: "count_players";
       players: PlayerExpr;
+      such_that?: PlayerTest | null;
     }
   | {
       amount: "count_chosen_creature_type";
@@ -596,6 +598,20 @@ export type ZoneExpr =
  */
 export type ResultZone = "battlefield" | "exile";
 /**
+ * A number each player has of their own.
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "PlayerMeasure".
+ */
+export type PlayerMeasure =
+  | {
+      filter: Pred;
+      measure: "controls";
+    }
+  | {
+      measure: "hand_size";
+    };
+/**
  * This interface was referenced by `CommandEnvelope`'s JSON-Schema
  * via the `definition` "Stat".
  */
@@ -702,6 +718,19 @@ export interface RestrictedMana {
 export interface ManaUnitRule {
   on_spend?: ManaSpendEffect | null;
   permit: ManaSpendPermit[];
+}
+/**
+ * CR 608.2h: one player's own measure compared with a number read for the
+ * resolving controller. A strict comparison is the inclusive one against
+ * the number plus or minus one (CR 107.1: counts are integers).
+ *
+ * This interface was referenced by `CommandEnvelope`'s JSON-Schema
+ * via the `definition` "PlayerTest".
+ */
+export interface PlayerTest {
+  cmp: Cmp;
+  measure: PlayerMeasure;
+  value: Amount;
 }
 /**
  * CR 603.7e: the object whose mana ability produced a unit.

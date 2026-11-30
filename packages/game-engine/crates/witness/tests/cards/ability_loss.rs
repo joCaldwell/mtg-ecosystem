@@ -761,7 +761,10 @@ fn former_equipment_becomes_unattached() {
     g.respond(r.player, r.id, r.targets(vec![bears])).unwrap();
     Driver::pay(&mut g, &[4, 5, 6, 7, 8, 9, 10, 11]);
     settle(&mut g, &[]);
-    assert_eq!(g.current(hammer).unwrap().attached_to, Some(bears));
+    assert_eq!(
+        g.current(hammer).unwrap().attached_to,
+        Some(AttachmentHost::Object(bears))
+    );
     assert_eq!(pt(&g, bears), (q(12), q(12)));
     cast_on(&mut g, 2, &[hammer], &[12, 13, 14]);
     let c = g.characteristics(hammer).unwrap();
@@ -879,7 +882,7 @@ fn simultaneous_timestamp_order_survives_the_turn() {
 fn forge_attached(g: &mut Game, aura: ObjectId, host: ObjectId) {
     let rules = &mut g.state.rules;
     let o = rules.objects.get_mut(&aura.card).unwrap();
-    o.attached_to = Some(host);
+    o.attached_to = Some(AttachmentHost::Object(host));
     o.attachment_timestamp = Some(1);
 }
 
@@ -1065,7 +1068,7 @@ fn pre_e2_simultaneous_auras_read_the_common_attachment_host() {
         ));
         assert_eq!(
             occurrence.actual.attachment.as_ref().unwrap().target,
-            Some(host)
+            Some(AttachmentHost::Object(host))
         );
         assert!(
             occurrence
@@ -1076,7 +1079,10 @@ fn pre_e2_simultaneous_auras_read_the_common_attachment_host() {
         );
     }
     let rows = [0, 1].map(|id| g.current(object(&g, id)).unwrap());
-    assert!(rows.iter().all(|row| row.attached_to == Some(host)));
+    assert!(
+        rows.iter()
+            .all(|row| row.attached_to == Some(AttachmentHost::Object(host)))
+    );
     assert_eq!(rows[0].attachment_timestamp, rows[1].attachment_timestamp);
     assert!(g.characteristics(host).unwrap().has_subtype("Forest"));
     g.stabilize().unwrap();

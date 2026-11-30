@@ -75,17 +75,39 @@ impl Walk<'_, '_> {
             // CR 611.2a-b, 400.7: the permission names only the exact exiled
             // successors of an earlier step and lasts through a stated turn
             // or while that card remains exiled.
-            Evaluated::GrantPlay { what, until, .. } => {
-                if !matches!(
+            Evaluated::GrantPlay {
+                what,
+                action,
+                until,
+            } => {
+                let exile = matches!(
                     what,
                     SetExpr::LiveResult {
                         zone: ResultZone::Exile,
                         ..
                     }
-                ) || !matches!(
+                ) && matches!(
                     until,
                     Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite
-                ) {
+                );
+                let graveyard = until == Until::EndOfTurn
+                    && match what {
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        } => matches!(
+                            self.domain(*slot)?,
+                            TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
+                        ),
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Graveyard { of },
+                            filter,
+                        } if of.is_you() && action == PlayAction::Cast => {
+                            Self::audited_filter(&ZoneExpr::Graveyards, filter)?;
+                            true
+                        }
+                        _ => false,
+                    };
+                if !exile && !graveyard {
                     return unaudited("play permission subject or duration");
                 }
                 Ok(Tiers::EXECUTES)
@@ -222,6 +244,30 @@ impl Walk<'_, '_> {
                 self.audit_quantity(subtrahend)
             }
             Amount::OtherCastsManaValue { caster } if caster.is_you() => Ok(()),
+            // CR 102.2-102.3, 608.2h: the live players of the controller's
+            // relative set that pass a comparison of their own measure.
+            Amount::CountPlayers {
+                players: PlayerExpr::EachOpponent | PlayerExpr::EachPlayer,
+                such_that: Some(test),
+            } => {
+                if let PlayerMeasure::Controls { filter } = &test.measure {
+                    Self::audited_filter(&ZoneExpr::Battlefield, filter)?;
+                }
+                self.audit_quantity(&test.value)
+            }
+            // CR 608.2c: the live players an earlier step reports as having
+            // acted ("each opponent who drew a card this way").
+            Amount::CountPlayers {
+                players:
+                    PlayerExpr::Is {
+                        who:
+                            Ref::StepResult {
+                                role: StepRole::Player,
+                                ..
+                            },
+                    },
+                such_that: None,
+            } => Ok(()),
             Amount::TurnCasts { player, .. } if player.is_you() => Ok(()),
             amount => self.audit_verb_amount(amount),
         }

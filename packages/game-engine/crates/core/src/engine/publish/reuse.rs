@@ -43,6 +43,7 @@ impl Frame {
                     frames = &frames[..resume.0];
                 }
                 Frame::BattlefieldEntry { entry: _ }
+                | Frame::LinkedReturn { group: _ }
                 | Frame::ReplacementOrder { order: _ }
                 | Frame::Kernel { task: _ }
                 | Frame::SettleBatch { .. }
@@ -160,11 +161,14 @@ impl Published {
             objects,
             active,
             turn_owner,
+            monarch,
             turn,
             original_seating,
             cast_history,
             commanders,
             commander_returns,
+            linked_exile: _,
+            linked_returns: _,
             control_effects,
             timestamps,
             // A queued concession and an accepted input suppress the decision
@@ -197,6 +201,7 @@ impl Published {
             && turn.number == was.turn.number
             && *active == was.active
             && *turn_owner == was.turn_owner
+            && *monarch == was.monarch
             && *players == was.players
             && *pending_triggers == was.pending_triggers
             && *mana_origin_facts == was.mana_origin_facts

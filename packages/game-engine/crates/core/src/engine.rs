@@ -190,6 +190,9 @@ pub use actuals::{
 pub use events::*;
 pub use trace::*;
 mod battlefield_entry;
+mod designations;
+mod linked_returns;
+pub use designations::RuleTriggeredAbility;
 pub mod replacement;
 #[cfg(feature = "testkit")]
 pub use replacement::{OrderAnswer, OrderRequest, PendingOrder, QuantityApplication};

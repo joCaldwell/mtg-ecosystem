@@ -76,3 +76,47 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
         cx.source_block,
     ))
 }
+
+/// CR 508.3a, 608.2h: tap status for the declaring opponent's live set.
+pub(super) fn attacking_opponent_untap(
+    cx: &mut StepCx<'_>,
+    step: &ast::EffectVariant105,
+) -> Result<Instruction, Failure> {
+    uncounted(cx)?;
+    let role = kir::EventPlayerRole::AttackingOpponent;
+    let reject = || operand("untap_player", "attacking_opponent_nonland_set");
+    if cx.player_binding.event_role() != Some(role)
+        || !step
+            .who
+            .as_deref()
+            .is_some_and(crate::compose::attached_player::attacking_opponent)
+    {
+        return Err(reject());
+    }
+    let ast::ObjectRef::All(group) = &*step.what else {
+        return Err(reject());
+    };
+    let mut filter = (*group.filter).clone();
+    if !matches!(
+        filter.controlled_by.take().as_deref(),
+        Some(ast::PlayerRef::They(_))
+    ) || filter.cls != Some(ast::ObjectFilterCls::Permanent)
+        || filter
+            .non_types
+            .as_deref()
+            .is_none_or(|types| types != ["land"])
+        || present_fields(&filter).len() != 2
+    {
+        return Err(reject());
+    }
+    Ok(cx.act(Verb::Untap {
+        what: SetExpr::battlefield(Pred(vec![
+            Atom::NotType {
+                kind: CardKind::Land,
+            },
+            Atom::ControlledBy {
+                player: PlayerExpr::event(role),
+            },
+        ])),
+    }))
+}

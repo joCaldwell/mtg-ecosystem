@@ -137,7 +137,7 @@ impl RulesTxn {
                 .rules
                 .stack
                 .iter()
-                .any(|entry| entry.kind.is_spell() && entry.source == object.id);
+                .any(|entry| entry.kind.is_spell() && entry.source == Some(object.id));
             if !(object.zone == Zone::Battlefield || (object.zone == Zone::Stack && spell))
                 || object.hideaway.is_some()
                 || object.adventure_player.is_some()
@@ -174,19 +174,36 @@ impl RulesTxn {
                 return Err("snapshot has an impossible adventure permission".into());
             }
         }
+        if s.rules.monarch.is_some_and(|player| {
+            s.rules
+                .players
+                .get(player.0 as usize)
+                .is_none_or(|row| row.status != PlayerStatus::Live)
+        }) {
+            return Err("snapshot designation holder is absent".into());
+        }
         // CR 113.7a, 701.27f: an ability's face and transform baseline name
         // a face its source card has; a spell has neither.
         for entry in s.rules.stack.iter().chain(s.rules.detached.values()) {
-            let definition = self.definition(entry.source.card)?;
+            if matches!(
+                entry.kind,
+                StackKind::Triggered {
+                    ability: EffectiveTriggerAbility::Rule { .. },
+                    ..
+                }
+            ) {
+                continue; // Source-independent entries are checked by validate_trigger_state.
+            }
+            let definition = self.definition(entry.source_id()?.card)?;
             let invalid = if entry.kind.is_spell() {
                 entry.source_face != CardFace::Front || entry.source_transforms != 0
             } else if definition.transforms() {
-                entry.source.face != CardFace::Front
+                entry.source_id()?.face != CardFace::Front
                     || self
-                        .current(entry.source)
+                        .current(entry.source_id()?)
                         .is_ok_and(|live| live.transforms < entry.source_transforms)
             } else {
-                entry.source_face != entry.source.face || entry.source_transforms != 0
+                entry.source_face != entry.source_id()?.face || entry.source_transforms != 0
             };
             if invalid || definition.face(entry.source_face).is_none() {
                 return Err("snapshot has an impossible ability face".into());
@@ -349,7 +366,7 @@ impl RulesTxn {
             .stack
             .iter()
             .filter(|entry| entry.kind.is_spell())
-            .map(|entry| entry.source.card)
+            .filter_map(|entry| entry.source.map(|source| source.card))
             .collect();
         if ids.len() != s.rules.stack.len()
             || sources.len()
@@ -365,7 +382,7 @@ impl RulesTxn {
         for (index, stack) in s.rules.stack.iter().enumerate() {
             if stack.id.0 >= s.rules.next_stack_id
                 || !self.is_live(stack.controller)
-                || (stack.kind.is_spell() && self.current(stack.source)?.zone != Zone::Stack)
+                || (stack.kind.is_spell() && self.current(stack.source_id()?)?.zone != Zone::Stack)
             {
                 return Err("snapshot stack identity invariant".into());
             }
@@ -418,7 +435,7 @@ impl RulesTxn {
             .stack
             .iter()
             .filter(|entry| entry.kind.is_spell())
-            .map(|entry| entry.source.card)
+            .filter_map(|entry| entry.source.map(|source| source.card))
             .collect();
         if s.rules
             .objects
@@ -428,6 +445,7 @@ impl RulesTxn {
             return Err("snapshot stack/zone invariant".into());
         }
         self.validate_battlefield_entry()?;
+        self.validate_linked_returns()?;
         self.validate_replacement_order()?;
         self.validate_pending_batch()?;
         self.validate_sacrifice_state()?;
@@ -467,19 +485,19 @@ impl RulesTxn {
                     ))
                     || cast.origin.is_spell() != top.kind.is_spell()
                     || cast.stack_id != top.id
-                    || cast.original_object.card != top.source.card
+                    || cast.original_object.card != top.source_id()?.card
                     || if cast.origin.is_spell() {
                         cast.original_object.incarnation.checked_add(1)
-                            != Some(top.source.incarnation)
+                            != Some(top.source_id()?.incarnation)
                     } else {
-                        cast.original_object != top.source
+                        cast.original_object != top.source_id()?
                     }
                     || top.paid.is_some()
                     || (cast.revealed_hand_consumed
                         && !(cast.origin.is_spell()
                             && top.cast_from
                                 == (Zone::Hand {
-                                    owner: s.rules.cards[&top.source.card].owner,
+                                    owner: s.rules.cards[&top.source_id()?.card].owner,
                                 })))
                 {
                     return Err("snapshot casting frame invariant".into());

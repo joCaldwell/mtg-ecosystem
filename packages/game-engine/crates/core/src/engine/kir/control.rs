@@ -397,7 +397,7 @@ impl RulesTxn {
             },
             SetExpr::One {
                 object: Ref::Source,
-            } => vec![entry.source],
+            } => vec![entry.source_id()?],
             SetExpr::One {
                 object: Ref::Target { slot },
             } => {
@@ -1285,7 +1285,11 @@ impl RulesTxn {
                 self.install_kernel(task);
             }
             Node::RevealTop {
-                var, player, count, ..
+                var,
+                player,
+                count,
+                until,
+                ..
             } => {
                 // CR 701.20b: revealing leaves each card in its place.
                 // A token that was put in the library is not a card (111.6).
@@ -1295,17 +1299,45 @@ impl RulesTxn {
                 if !self.is_live(player) {
                     return self.return_kernel(task.resume);
                 }
-                let objects = self.state.rules.libraries[&player]
-                    .iter()
-                    .filter(|card| !self.state.rules.tokens.contains_key(card))
-                    .take(*count as usize)
-                    .map(|card| self.object_id(*card).ok_or("missing revealed library card"))
-                    .collect::<Result<Vec<_>, _>>()?;
+                // CR 701.20a: "until" reveals through the `count`th
+                // matching card, or the whole library when fewer match.
+                let you = self.entry(self.kernel_root()?.stack_id)?.controller;
+                let library = self.state.rules.libraries[&player].clone();
+                let (mut objects, mut found) = (vec![], vec![]);
+                for card in library {
+                    if self.state.rules.tokens.contains_key(&card) {
+                        continue;
+                    }
+                    let object = self
+                        .object_id(card)
+                        .ok_or("missing revealed library card")?;
+                    objects.push(object);
+                    let enough = match until {
+                        None => objects.len(),
+                        Some(until) => {
+                            if self.damage_fact_matches(
+                                &until.filter,
+                                you,
+                                None,
+                                &self.object_before(object)?,
+                            ) {
+                                found.push(object);
+                            }
+                            found.len()
+                        }
+                    };
+                    if enough >= *count as usize {
+                        break;
+                    }
+                }
                 for &object in &objects {
                     self.remember_revealed_library_top(object);
                 }
                 let mut child = task.child(0);
                 child.bindings.insert(*var, Binding::Revealed(objects));
+                if let Some(until) = until {
+                    child.bindings.insert(until.found, Binding::Revealed(found));
+                }
                 self.install_kernel(child);
             }
             Node::Choose {

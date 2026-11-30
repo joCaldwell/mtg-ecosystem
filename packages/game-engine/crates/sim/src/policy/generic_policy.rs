@@ -345,7 +345,7 @@ impl Strategy<'_> {
         s: &VisibleStackEntry,
     ) -> Option<(&'a Definition, &'a SpellProgram)> {
         let (d, p) = if let Some(t) = &s.triggered {
-            let d = definition(self.catalog, &t.oracle_id).ok()?;
+            let d = definition(self.catalog, t.oracle_id.as_deref()?).ok()?;
             let mtg_core::VisibleTriggerAbility::Intrinsic { index } = &t.ability else {
                 return None;
             };
@@ -1662,6 +1662,51 @@ impl Strategy<'_> {
             CardFace::Back => Action::CastBackFace { card },
         })
     }
+    fn granted_cast(
+        &mut self,
+        observation: &Observation,
+        object: &VisibleObject,
+        game: &mtg_core::Game,
+    ) -> Option<Action<Viewer>> {
+        let view = &observation.view;
+        let root = definition(self.catalog, &object.oracle_id).ok()?;
+        for candidate in &observation.decision.as_ref()?.candidates {
+            let Candidate::Action {
+                action: action @ Action::CastGranted { card, face, source },
+            } = candidate
+            else {
+                continue;
+            };
+            if *card != object.handle {
+                continue;
+            }
+            let definition = root.face(*face)?;
+            let attempt = PaymentAction::Cast(definition.oracle_id.clone(), object.zone, *face);
+            if definition.x_mana_cost
+                || !definition.characteristics.hybrid_mana.is_empty()
+                || !self.definition_ready(view, definition)
+                || self.memory.payment.failed[usize::from(view.viewer.0)].contains(&attempt)
+            {
+                continue;
+            }
+            let Ok(cost) = game.quote_granted_cast_cost(view.viewer, card, *face, source.as_ref())
+            else {
+                continue;
+            };
+            let Some((choices, plan)) =
+                self.casting_mana_plan(view, definition, Some(card), cost.clone(), None)
+            else {
+                continue;
+            };
+            self.memory.payment.announced_cost = Some(cost);
+            self.memory.hybrid_choices = choices;
+            self.memory.mana_plan = plan;
+            self.memory.payment.action = Some(attempt);
+            return Some(action.clone());
+        }
+        None
+    }
+
     /// Whether the pending priority decision offers this exact action.
     fn offered(observation: &Observation, action: &Action<Viewer>) -> bool {
         observation.decision.as_ref().is_some_and(|d| {
@@ -2305,7 +2350,8 @@ impl Strategy<'_> {
                 }
                 let d = definition(self.catalog, &o.oracle_id)?;
                 let transformed_cast = graveyard && d.transformed_cast_cost().is_some();
-                if graveyard && !d.can_cast_from_graveyard() && !transformed_cast {
+                if game.is_none() && graveyard && !d.can_cast_from_graveyard() && !transformed_cast
+                {
                     continue;
                 }
                 let Some(p) = &d.spell else { continue };
@@ -2350,6 +2396,12 @@ impl Strategy<'_> {
                         }
                     }
                 } else if let Some(action) = self.cast(v, o, d, game) {
+                    return Ok(action);
+                }
+                if graveyard
+                    && let Some(game) = game
+                    && let Some(action) = self.granted_cast(observation, o, game)
+                {
                     return Ok(action);
                 }
             }

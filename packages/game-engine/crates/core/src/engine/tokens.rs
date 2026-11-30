@@ -598,7 +598,7 @@ impl RulesTxn {
                             || self.state.rules.objects.get(id).is_some_and(|object| {
                                 object.zone == Zone::Stack
                                     && !self.state.rules.stack.iter().any(|entry| {
-                                        entry.source == object.id && entry.id == *stack_id
+                                        entry.source == Some(object.id) && entry.id == *stack_id
                                     })
                             })
                         {

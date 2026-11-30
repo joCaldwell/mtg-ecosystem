@@ -19,6 +19,7 @@ mod activation_restrictions;
 mod alternate_spell;
 #[cfg(test)]
 mod antecedent_tests;
+pub(crate) mod attached_player;
 mod block_account;
 mod conditional_mana;
 pub(crate) mod control;
@@ -26,6 +27,7 @@ mod costs;
 pub(crate) use costs::chosen::lower as lower_chosen_object_cost;
 mod events;
 pub(crate) mod keywords;
+pub(crate) mod linked_exile;
 mod modal;
 mod printed;
 mod printed_keywords;
@@ -111,6 +113,7 @@ enum TriggerBody<'a> {
     Effects(&'a [ast::Sentence]),
     Reflexive(ManaCost, &'a ast::Sentence),
     ReflexiveExileAfterDeath(&'a ast::Sentence),
+    ReturnFromLinkedExile,
 }
 
 /// CR 113.10a, 605.1a: a quoted ability a static grants. The admitted form
@@ -437,6 +440,20 @@ fn trigger_event(
     }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     match body {
+        TriggerBody::ReturnFromLinkedExile => {
+            if !matches!(condition.pattern(), EventPattern::LeavesBattlefield { object, without_dying: false }
+                if *object == kir::Pred::source())
+            {
+                return Err(unsupported(
+                    "compose.block",
+                    "trigger:linked-exile:return-event",
+                ));
+            }
+            program.instructions.push(Instruction::Kernel {
+                node: kir::Node::Do(kir::Verb::ReturnFromLinkedExile),
+                source_block: source_block(block)?,
+            });
+        }
         TriggerBody::Reflexive(payment, sentence) => {
             program
                 .instructions
@@ -814,6 +831,7 @@ fn compose_face(
     };
     // CR 115.3: each printed block announces its own target occurrences.
     let mut slots = BTreeMap::new();
+    let exile_pair = linked_exile::pair(&typed_blocks);
     let mut has_mode_cost = false;
     for (block, ability) in canonical.into_iter().enumerate() {
         // `lower` stops at the first failing block; `blockers` records the
@@ -1170,7 +1188,7 @@ fn compose_face(
                                 .as_mut()
                                 .filter(|s| {
                                     s.targets.is_empty()
-                                        && definition.characteristics.subtypes == ["Aura"]
+                                        && definition.characteristics.has_supported_aura_subtypes()
                                 })
                                 .ok_or_else(|| unsupported("keyword", "keyword:enchant:source"))?;
                             spell.targets.push(keywords::enchant(one, text)?);
@@ -1365,23 +1383,42 @@ fn compose_face(
                             "printed loyalty cost differs from the AST",
                         ));
                     }
-                    direct_sentences(&effects)?;
-                    let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
-                    append_effects(
-                        &mut program,
-                        &effects,
-                        block,
-                        &mut BTreeMap::new(),
-                        Context::Activated,
-                        |typed| {
-                            validate_damage_sources(
-                                typed,
-                                DamageSourceBinding::Invocation {
-                                    first_it_is_self: false,
-                                },
-                            )
-                        },
-                        PlayerBinding::Unbound,
+                    let peeled = control::peel(&effects)?;
+                    let lower = |sentences: &[ast::Sentence]| -> Result<SpellProgram, Failure> {
+                        direct_sentences(sentences)?;
+                        let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
+                        append_effects(
+                            &mut program,
+                            sentences,
+                            block,
+                            &mut BTreeMap::new(),
+                            Context::Activated,
+                            |typed| {
+                                validate_damage_sources(
+                                    typed,
+                                    DamageSourceBinding::Invocation {
+                                        first_it_is_self: false,
+                                    },
+                                )
+                            },
+                            PlayerBinding::Unbound,
+                        )?;
+                        Ok(program)
+                    };
+                    let mut program = lower(&peeled.sentences)?;
+                    let site = control::Site {
+                        resolution,
+                        index: block,
+                        typed: &typed_blocks[block],
+                        context: Context::Activated,
+                    };
+                    control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
+                        Ok(lower(prefix)?.instructions.len())
+                    })?;
+                    control::admitted(
+                        &peeled,
+                        &program.instructions,
+                        &control_env(Context::Activated, &program.targets, None),
                     )?;
                     definition.activated.push(ActivatedAbility {
                         x_mana_cost: false,
@@ -1701,7 +1738,21 @@ fn compose_face(
                         context: Context::Triggered,
                     };
                     // Read the original payment and body before peeling control.
-                    let ability = if let Some(body) =
+                    let ability = if exile_pair.is_some_and(|(_, leave)| leave == block) {
+                        if !line.ends_with(", return the exiled card to the battlefield under its owner's control.")
+                            && !line.ends_with(", return the exiled card to the battlefield under its owner’s control.")
+                        {
+                            return Err(unsupported("compose.block", "trigger:linked-exile:printed-return"));
+                        }
+                        trigger(
+                            &card,
+                            &event,
+                            &modifiers,
+                            TriggerBody::ReturnFromLinkedExile,
+                            condition.as_deref(),
+                            block,
+                        )?
+                    } else if let Some(body) =
                         resolution_triggers::reflexive(&effects, &site, &result.lines[block].text)?
                     {
                         trigger(&card, &event, &modifiers, body, condition.as_deref(), block)?
@@ -1737,6 +1788,9 @@ fn compose_face(
                         ability
                     };
                     let mut ability = ability;
+                    if exile_pair.is_some_and(|(enter, _)| enter == block) {
+                        linked_exile::mark_exile(&mut ability)?;
+                    }
                     limit_trigger(&mut ability, once_each_turn, modifiers.grouped)?;
                     labels.triggered.push(label);
                     definition.triggered.push(ability);

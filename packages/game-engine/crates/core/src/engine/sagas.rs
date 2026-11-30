@@ -75,9 +75,10 @@ impl RulesTxn {
         let final_chapter = self.final_chapter(object, sources)?;
         let chapter_waiting = || {
             self.state.rules.pending_triggers.iter().any(|t| {
-                t.source == object.id && matches!(t.witness, TriggerEventWitness::LorePlaced { .. })
+                t.source == Some(object.id)
+                    && matches!(t.witness, TriggerEventWitness::LorePlaced { .. })
             }) || self.state.rules.stack.iter().any(|entry| {
-                entry.source == object.id
+                entry.source == Some(object.id)
                     && matches!(
                         entry.kind,
                         StackKind::Triggered {

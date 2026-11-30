@@ -23,6 +23,12 @@ pub(super) fn lower(
         Some(ast::PlayerRef::Controller(reference)) => PlayerExpr::ControllerOf {
             object: antecedent::target(cx, &reference.of)?,
         },
+        Some(who)
+            if cx.player_binding.event_role() == Some(kir::EventPlayerRole::AttackingOpponent)
+                && crate::compose::attached_player::attacking_opponent(who) =>
+        {
+            PlayerExpr::event(kir::EventPlayerRole::AttackingOpponent)
+        }
         Some(other) => return Err(operand("token_controller", variant(other))),
     };
     Ok(cx.act(Verb::CreateTokens {
@@ -80,6 +86,19 @@ fn amount(
     if let Some(for_each) = for_each {
         if bound.is_some() {
             return Err(operand("forEach", "per_object_amount"));
+        }
+        // CR 608.2h: "for each [card] [event] this way" counts the linked
+        // step's actual cards.
+        if let Some(linked) = card_result::linked_count(cx, for_each)? {
+            let factor = fixed_positive_amount(count)?;
+            return Ok(if factor == Quantity::from(1) {
+                linked
+            } else {
+                Amount::Times {
+                    factor,
+                    of: Box::new(linked),
+                }
+            });
         }
         return lower_for_each(for_each, count, cx.context);
     }

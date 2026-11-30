@@ -32,7 +32,7 @@ impl RulesTxn {
     ) -> Result<Option<ObjectId>, String> {
         let entry = self.entry(frame.stack_id)?;
         Ok(match fighter {
-            Ref::Source => Some(entry.source),
+            Ref::Source => Some(entry.source_id()?),
             Ref::Target { slot } if frame.legal_targets.get(*slot as usize) == Some(&true) => {
                 self.bound_object_target(entry, *slot as usize).copied()
             }

@@ -60,6 +60,11 @@ impl Walk<'_, '_> {
                 SetExpr::LiveResult { .. } | SetExpr::Revealed { .. },
                 Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
             ) => Ok(Tiers::EXECUTES),
+            // CR 401.4, 701.20a: revealed library cards go beneath their
+            // owner's library in a random order.
+            (SetExpr::Revealed { .. }, Destination::OwnerLibraryBottomRandom) => {
+                Ok(Tiers::EXECUTES)
+            }
             (
                 SetExpr::LiveResult {
                     zone: ResultZone::Exile,
@@ -141,6 +146,19 @@ impl Walk<'_, '_> {
                 | TargetDomain::GraveyardCard { .. }
         );
         match (to, self.domain(slot)?) {
+            (
+                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource,
+                TargetDomain::BattlefieldPermanent
+                | TargetDomain::ControlledBattlefieldPermanent
+                | TargetDomain::BattlefieldCreature,
+            ) if self.env.context == Context::Triggered
+                && self
+                    .env
+                    .event
+                    .is_some_and(|e| *e.pattern() == EventPattern::self_enters()) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 401.4: a graveyard card can go to either end of its
             // owner's library.
             (
@@ -214,6 +232,9 @@ pub(super) fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<
                 return;
             }
             out.insert(match to {
+                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource => {
+                    Capability::LinkedZoneReturnV1
+                }
                 Destination::OwnerHand => Capability::OwnerHandMoveV1,
                 Destination::OwnerLibraryTop => Capability::OwnerLibraryTopMoveV1,
                 Destination::OwnerLibraryBottom => Capability::OwnerLibraryBottomMoveV1,

@@ -16,11 +16,13 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Atom, Destination, Node, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
+    Amount, Atom, Destination, Node, PlayerExpr, PlayerMeasure, PlayerTest, Pred, Ref, SetExpr,
+    Verb, ZoneExpr,
 };
 
 mod control;
 mod exec;
+pub(super) use exec::library::{EntryQuestion, EntryReveals};
 mod object_choice;
 pub use control::Task;
 
@@ -104,6 +106,17 @@ impl RulesTxn {
             return Err("kernel control node has no audited executor".into());
         };
         match verb {
+            Verb::ReturnFromLinkedExile => {
+                self.release_linked_exile(self.entry(frame.stack_id)?.source_id()?);
+                self.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+            }
+            Verb::SetDesignation {
+                designation,
+                holder,
+            } => {
+                self.designate_player(&frame, designation, &holder)?;
+                self.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+            }
             Verb::GiveCounters {
                 player,
                 counter,
@@ -134,7 +147,7 @@ impl RulesTxn {
                         player: entry.controller,
                         color,
                         amount,
-                        source: entry.source,
+                        source: entry.source_id()?,
                         restriction: None,
                     };
                     Some(self.commit(event, self.instruction_cause(&frame, source_block)?)?)
@@ -192,6 +205,49 @@ impl RulesTxn {
             .collect())
     }
 
+    /// CR 102.2-102.3, 608.2h: how many of `members` pass `test` against
+    /// `value`, the number read for the controller.
+    pub(super) fn count_players(
+        &self,
+        frame: &Resolving,
+        members: Vec<PlayerId>,
+        test: Option<&PlayerTest>,
+        value: Option<&Quantity>,
+    ) -> Result<Quantity, String> {
+        let mut count = 0i64;
+        for player in members {
+            if let Some(test) = test {
+                let value = value.ok_or("missing player test value")?;
+                if !test.holds(&self.player_measure(frame, player, &test.measure)?, value) {
+                    continue;
+                }
+            }
+            count += 1;
+        }
+        Ok(Quantity::from(count))
+    }
+
+    /// CR 109.4, 402.1: a player's own measure as the step reads it.
+    fn player_measure(
+        &self,
+        frame: &Resolving,
+        player: PlayerId,
+        measure: &PlayerMeasure,
+    ) -> Result<Quantity, String> {
+        let count = match measure {
+            PlayerMeasure::Controls { filter } => self
+                .kernel_set(frame, &ZoneExpr::Battlefield, filter)?
+                .0
+                .into_iter()
+                .filter(|id| self.current(*id).is_ok_and(|o| o.controller == player))
+                .count(),
+            PlayerMeasure::HandSize => self.player_hand_count(player),
+        };
+        Ok(Quantity::from(
+            i64::try_from(count).map_err(|_| "player measure limit")?,
+        ))
+    }
+
     /// CR 608.2h, 109.5: the members of a board-wide or graveyard-wide set,
     /// relative to the invocation's controller, in object order.
     pub(super) fn kernel_set(
@@ -227,7 +283,7 @@ impl RulesTxn {
         let other = mtg_contracts::kir::Atom::IsNot {
             object: Ref::Source,
         };
-        let excluded = filter.0.contains(&other).then_some(entry.source);
+        let excluded = entry.source.filter(|_| filter.0.contains(&other));
         fn has_bound(pred: &Pred) -> bool {
             pred.0.iter().any(|atom| {
                 mtg_contracts::kir::mana_value_compares_to_announced_x(atom)
@@ -237,7 +293,7 @@ impl RulesTxn {
         let history = Atom::ControllerTookSourceCombatDamage {};
         let source = filter.0.contains(&history).then_some(ObjectId {
             face: CardFace::Front,
-            ..entry.source
+            ..entry.source_id()?
         });
         let bound;
         let filter = if source.is_some() || excluded.is_some() || has_bound(filter) {
@@ -295,6 +351,19 @@ impl RulesTxn {
                 .role_player(*role)
                 .map_or(Players::Nobody, Players::One),
             PlayerExpr::Is {
+                who:
+                    Ref::EventPlayer {
+                        role: mtg_contracts::kir::EventPlayerRole::AttackingOpponent,
+                    },
+            } => {
+                let entry = self.entry(frame.stack_id)?;
+                entry
+                    .kind
+                    .event_player()?
+                    .filter(|player| *player != entry.controller)
+                    .map_or(Players::Nobody, Players::One)
+            }
+            PlayerExpr::Is {
                 who: Ref::EventPlayer { .. },
             } => self
                 .entry(frame.stack_id)?
@@ -323,6 +392,27 @@ impl RulesTxn {
             PlayerExpr::ControllerOf {
                 object: Ref::EventStackObject,
             } => Players::One(self.event_stack_controller(frame.stack_id)?),
+            PlayerExpr::ControllerOf {
+                object:
+                    Ref::EventObject {
+                        role: mtg_contracts::kir::EventObjectRole::DealtDamage,
+                    },
+            } => {
+                let binding = self.entry(frame.stack_id)?.kind.event_binding()?;
+                let facts = binding
+                    .object
+                    .as_deref()
+                    .ok_or("missing damage source facts")?;
+                let player = self
+                    .current(facts.object)
+                    .ok()
+                    .filter(|o| o.present_on_battlefield())
+                    .map_or_else(
+                        || binding.last_known.as_deref().unwrap_or(facts).controller,
+                        |o| o.controller,
+                    );
+                Players::One(player)
+            }
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },
             } => {
@@ -494,7 +584,7 @@ impl RulesTxn {
                 object: Ref::Source,
                 beyond,
             } => {
-                let source = self.entry(frame.stack_id)?.source;
+                let source = self.entry(frame.stack_id)?.source_id()?;
                 let blocking = self
                     .state
                     .rules
@@ -535,15 +625,22 @@ impl RulesTxn {
                     i64::try_from(count).map_err(|_| "defender count limit")?,
                 ))
             }
-            // CR 102.3, 800.4a: the controller's opponents still in the game.
+            // CR 102.2-102.3, 800.4a: the controller's opponents or all
+            // players still in the game, those passing the test if any.
             Amount::CountPlayers {
-                players: PlayerExpr::EachOpponent,
+                players: players @ (PlayerExpr::EachOpponent | PlayerExpr::EachPlayer),
+                such_that,
             } => {
                 let controller = self.entry(frame.stack_id)?.controller;
-                Ok(Quantity::from(
-                    i64::try_from(self.opponents(controller).len())
-                        .map_err(|_| "opponent count limit")?,
-                ))
+                let members = match players {
+                    PlayerExpr::EachOpponent => self.opponents(controller),
+                    _ => self.live_players(),
+                };
+                let value = match such_that {
+                    Some(test) => Some(self.kernel_amount(frame, &test.value)?),
+                    None => None,
+                };
+                self.count_players(frame, members, such_that.as_ref(), value.as_ref())
             }
             Amount::StatOf {
                 object: Ref::Target { slot },

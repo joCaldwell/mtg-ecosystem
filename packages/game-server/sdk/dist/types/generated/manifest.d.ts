@@ -279,6 +279,7 @@ export type Amount =
   | {
       amount: "count_players";
       players: PlayerExpr;
+      such_that?: PlayerTest | null;
     }
   | {
       amount: "count_chosen_creature_type";
@@ -463,6 +464,7 @@ export type EventPlayerRole =
   | "activating_player"
   | "drawing_player"
   | "defending_player"
+  | "attacking_opponent"
   | "active_player";
 /**
  * What an earlier step of the same node produced.
@@ -715,6 +717,20 @@ export type ZoneExpr =
  */
 export type ResultZone = "battlefield" | "exile";
 /**
+ * A number each player has of their own.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "PlayerMeasure".
+ */
+export type PlayerMeasure =
+  | {
+      filter: Pred;
+      measure: "controls";
+    }
+  | {
+      measure: "hand_size";
+    };
+/**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "Stat".
  */
@@ -844,6 +860,7 @@ export type Node =
         body: Node;
         count: number;
         player: PlayerExpr;
+        until?: RevealUntil | null;
         var: number;
       };
     }
@@ -900,6 +917,14 @@ export type Node =
  * via the `definition` "Verb".
  */
 export type Verb =
+  | {
+      verb: "return_from_linked_exile";
+    }
+  | {
+      designation: PlayerDesignation;
+      holder: PlayerExpr;
+      verb: "set_designation";
+    }
   | {
       amount: Amount;
       player: PlayerExpr;
@@ -1096,6 +1121,13 @@ export type Verb =
       verb: "shuffle";
     };
 /**
+ * CR 725.1: a designation belongs to a player, independently of any card.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "PlayerDesignation".
+ */
+export type PlayerDesignation = "monarch";
+/**
  * Who or what damage is dealt to (CR 120.1-120.3).
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
@@ -1127,6 +1159,12 @@ export type Destination =
       to: "exile";
     }
   | {
+      to: "exile_until_source_leaves";
+    }
+  | {
+      to: "exile_linked_to_source";
+    }
+  | {
       to: "owner_hand";
     }
   | {
@@ -1134,6 +1172,9 @@ export type Destination =
     }
   | {
       to: "owner_library_bottom";
+    }
+  | {
+      to: "owner_library_bottom_random";
     }
   | {
       to: "owner_library_shuffled";
@@ -1740,6 +1781,9 @@ export type EventPattern =
       event: "attacks";
     }
   | {
+      event: "attached_player_attacked";
+    }
+  | {
       attackers: Pred;
       cmp: Cmp;
       count: number;
@@ -2122,6 +2166,10 @@ export type Capability =
       | "board_wipes_v1"
       | "self_spell_protection_v1"
       | "stack_action_restriction_v1"
+      | "graveyard_play_permission_v1"
+      | "player_attachments_v1"
+      | "linked_zone_return_v1"
+      | "player_designation_v1"
       | "announced_x_draw_v1"
       | "each_player_draw_v1"
       | "announced_x_effects_v1"
@@ -2349,6 +2397,13 @@ export type StaticRule =
       allowance: Allowance;
       player: PlayerExpr;
       rule: "additional_land_plays";
+    }
+  | {
+      rule: "cast_source_from_own_graveyard";
+    }
+  | {
+      filter: Pred;
+      rule: "cast_from_own_graveyard_once_each_turn";
     }
   | {
       affects: Scope;
@@ -2750,6 +2805,19 @@ export interface ActivationCostChange {
   multiplier?: Amount | null;
 }
 /**
+ * CR 608.2h: one player's own measure compared with a number read for the
+ * resolving controller. A strict comparison is the inclusive one against
+ * the number plus or minus one (CR 107.1: counts are integers).
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "PlayerTest".
+ */
+export interface PlayerTest {
+  cmp: Cmp;
+  measure: PlayerMeasure;
+  value: Amount;
+}
+/**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "ColorHybridSymbol".
  */
@@ -2977,6 +3045,17 @@ export interface LookSelection {
   optional: boolean;
   random_bottom: boolean;
   reveal: boolean;
+}
+/**
+ * CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
+ * the found cards are also bound as `BoundVar { id: found }`.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "RevealUntil".
+ */
+export interface RevealUntil {
+  filter: Pred;
+  found: number;
 }
 /**
  * CR 603.2: "your/their Nth [filtered] spell/card each turn", or with

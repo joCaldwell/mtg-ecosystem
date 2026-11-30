@@ -44,9 +44,6 @@ pub(super) struct Resolution {
     face: usize,
 }
 
-/// CR 106.6: the riders of a mana ability's spending restriction that the
-/// mana-rider lowerer reads whole, as one of its exact forms. Their "that
-/// spell" is fixed by the form, so they carry no reference entries.
 /// The one subtree of `ability` its lowerer reads whole, which the account
 /// and the reference check omit: [`closed_rider`] or [`closed_attack_cost`].
 pub(super) fn closed_subtree(ability: &ast::Ability) -> Option<&'static str> {
@@ -72,6 +69,9 @@ pub(super) fn closed_attack_cost(ability: &ast::Ability) -> Option<&'static str>
         .then_some("/effect/rule")
 }
 
+/// CR 106.6: the riders of a mana ability's spending restriction that the
+/// mana-rider lowerer reads whole, as one of its exact forms. Their "that
+/// spell" is fixed by the form, so they carry no reference entries.
 pub(super) fn closed_rider(ability: &ast::Ability) -> Option<&'static str> {
     const RIDERS: &str = "/effects/0/steps/0/riders";
     let ast::Ability::Activated(ability) = ability else {
@@ -323,9 +323,18 @@ impl Resolution {
         for (index, block) in self.blocks()?.iter().enumerate() {
             let resolved: BTreeSet<&str> = block.refs.iter().map(entry_path).collect();
             let operands = typed.get(index).map(reference_operands).unwrap_or_default();
-            let rider = typed.get(index).and_then(closed_subtree);
+            let whole_operand = typed.get(index).and_then(closed_subtree);
+            let mut closed = typed
+                .get(index)
+                .map(crate::compose::attached_player::whole_operands)
+                .unwrap_or_default();
+            if crate::compose::linked_exile::pair(typed).is_some_and(|(_, leave)| leave == index) {
+                closed.extend(crate::compose::linked_exile::RETURN_OPERANDS.map(str::to_owned));
+            }
             if let Some(path) = operands.iter().find(|p| {
-                !resolved.contains(p.as_str()) && !rider.is_some_and(|r| p.starts_with(r))
+                !resolved.contains(p.as_str())
+                    && !whole_operand.is_some_and(|r| p.starts_with(r))
+                    && !closed.iter().any(|r| p.starts_with(r))
             }) {
                 return Err(unsupported(
                     "resolution",
@@ -949,6 +958,10 @@ impl Site<'_> {
             _ => None,
         };
         let entering = match effect {
+            Some(Static::PlayPermission(permission)) if matches!(&*permission.permission.what, ast::ObjectRef::This(source) if source.noun == "card") =>
+            {
+                return Some(ControllerRole::CardOwner);
+            }
             Some(Static::EntersTapped(_)) => self.path.starts_with("/effect/condition/"),
             Some(Static::EntryChoice(_)) => matches!(
                 self.path,
@@ -1529,7 +1542,19 @@ fn reference_row(role: Role<'_>, at: &Site<'_>) -> bool {
                     && (at
                         .movement
                         .is_some_and(|paths| paths.movement_result(at.path, s))
-                        || step_producers::proves_link(at.block, at.ability, at.path, s))
+                        || step_producers::proves_link(at.block, at.ability, at.path, s)
+                        || (matches!(
+                            s.role,
+                            vocabulary::StepResultRole::Selection
+                                | vocabulary::StepResultRole::Remainder
+                        ) && root_sentences(at.ability).is_some_and(|effects| {
+                            crate::rules::reveal::names_found(
+                                effects,
+                                at.path,
+                                &s.step,
+                                s.role == vocabulary::StepResultRole::Remainder,
+                            )
+                        })))
             })
         }
         Some(ResolvedRef::BoundVar(v)) => word_row(word, at, |at| {

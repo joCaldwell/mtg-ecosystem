@@ -359,7 +359,7 @@ fn lane2_seeded_sim_policy_resolves_distant_melody() {
                         };
                         match batch.cause {
                             BatchCause::InstructionDraw { source, player, .. }
-                                if source.card == card
+                                if source.unwrap().card == card
                                     && matches!(batch.occurrences.as_slice(), [result]
                                 if matches!(result.proposed, ProposedEvent::DrawAttempt { player: actor, to_command: false } if actor == player)
                                     && result.actual.movement.is_some()) =>
@@ -449,11 +449,41 @@ fn lane2_scour_for_scrap_keeps_the_search_pronoun_in_its_mode() {
 }
 
 /// Hollowhenge Overlord's "for each creature you control that's a Wolf or
-/// a Werewolf" is a for-each effect the block account declines.
+/// a Werewolf, create a 2/2 green Wolf creature token" creates that many
+/// tokens, the count read once as the trigger resolves (CR 608.2f, 608.2h).
 #[test]
-fn lane2_hollowhenge_rejects_its_for_each_token_count() {
-    rejects(
-        frozen!("0e2418f8-2f32-4f79-8ce7-44eae8e764cb"),
-        "account:vocabulary:effect=for-each",
-    );
+fn lane2_hollowhenge_counts_its_wolves_and_werewolves_as_the_token_count() {
+    use mtg_contracts::Instruction;
+    use mtg_contracts::kir::{Amount, Atom, Node, SetExpr, Verb, ZoneExpr};
+    let (r5, r6) = frozen!("0e2418f8-2f32-4f79-8ce7-44eae8e764cb");
+    for result in [
+        mtg_witness::compile(mtg_witness::R5_MANIFEST, r5),
+        mtg_witness::compile(R6, r6),
+    ] {
+        let mtg_compiler::CompileResult::Lowered { definition } = result else {
+            panic!("Hollowhenge Overlord must lower: {result:?}");
+        };
+        let [Instruction::Kernel { node, .. }] =
+            definition.triggered[0].program.instructions.as_slice()
+        else {
+            panic!("one kernel instruction");
+        };
+        let Node::Do(Verb::CreateTokens {
+            count:
+                Amount::Count {
+                    set: SetExpr::Matching { zone, filter },
+                },
+            ..
+        }) = node
+        else {
+            panic!("a token count: {node:?}");
+        };
+        assert_eq!(*zone, ZoneExpr::Battlefield);
+        assert!(
+            filter
+                .0
+                .iter()
+                .any(|atom| matches!(atom, Atom::AnyOf { .. }))
+        );
+    }
 }

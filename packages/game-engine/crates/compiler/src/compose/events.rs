@@ -89,6 +89,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             shaped(&attack.what, Shape::Attacker)?;
         }
+        T::IsAttacked(_) if attached_player::event(trigger) => reads(&["who"])?,
         T::PlayerAttacks(_) => reads(&["who", "per", "with", "count"])?,
         T::Cast(cast) => {
             reads(&["who", "what", "notFrom"])?;
@@ -413,6 +414,9 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 })
             });
             tiers(None, typed, &none)
+        }
+        T::IsAttacked(_) if attached_player::event(trigger) => {
+            Ok(EventPattern::AttachedPlayerAttacked)
         }
         T::PlayerAttacks(attack) => tiers(
             None,

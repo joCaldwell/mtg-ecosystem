@@ -12,7 +12,7 @@ impl RulesTxn {
         &mut self,
         source: ObjectId,
         controller: PlayerId,
-        target: ObjectId,
+        target: AttachmentHost,
         stack_id: StackId,
     ) -> Result<(), String> {
         if self.current(source)?.controller != controller {
@@ -46,7 +46,7 @@ impl RulesTxn {
     pub(super) fn validate_aura_entry(
         &self,
         object: ObjectId,
-        target: ObjectId,
+        target: AttachmentHost,
     ) -> Result<(), String> {
         let source = self.current(object)?;
         let characteristics = self.structural_characteristics(object)?;
@@ -54,19 +54,35 @@ impl RulesTxn {
         let chosen = source.zone == Zone::Exile
             || matches!(source.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner);
         if !(source.zone == Zone::Stack || chosen)
-            || characteristics.kind != CardKind::Enchantment
-            || characteristics.subtypes != ["Aura"]
+            || !characteristics.has_supported_aura_subtypes()
             || !self.is_live(source.controller)
-            || !self.attachment_target_type_valid(object, target)?
-            || !self
-                .current(target)
-                .is_ok_and(|o| o.present_on_battlefield() && self.is_live(o.controller))
-            || (!chosen && !self.targetable_by(target, source.controller)?)
-            || self.protected_from(target, &characteristics)?
+            || !match target {
+                AttachmentHost::Object(target) => {
+                    self.attachment_target_type_valid(object, target)?
+                        && self
+                            .current(target)
+                            .is_ok_and(|o| o.present_on_battlefield() && self.is_live(o.controller))
+                        && (chosen || self.targetable_by(target, source.controller)?)
+                        && !self.protected_from(target, &characteristics)?
+                }
+                AttachmentHost::Player { player } => {
+                    self.aura_enchants_player(object)? && self.is_live(player)
+                }
+            }
         {
             return Err("invalid attached Aura entry".into());
         }
         Ok(())
+    }
+
+    pub(super) fn aura_enchants_player(&self, aura: ObjectId) -> Result<bool, String> {
+        let definition = self.copiable_definition(aura)?;
+        Ok(definition.characteristics.has_supported_aura_subtypes()
+            && definition
+                .spell
+                .as_ref()
+                .and_then(|spell| spell.targets.first())
+                .is_some_and(|spec| spec.domain == TargetDomain::AnyPlayer))
     }
 
     /// CR 301.5/303.4/701.3: type/domain validity only. Exact incarnation,
@@ -85,7 +101,7 @@ impl RulesTxn {
                 .has_type(CardKind::Creature)
                 && target_characteristics.has_type(CardKind::Creature));
         }
-        if definition.characteristics.subtypes == ["Aura"] {
+        if definition.characteristics.has_supported_aura_subtypes() {
             return Ok(definition
                 .spell
                 .as_ref()
@@ -136,6 +152,17 @@ impl RulesTxn {
             let Some(target) = o.attached_to else {
                 continue;
             };
+            if let AttachmentHost::Player { player } = target {
+                if o.zone != Zone::Battlefield
+                    || !self.is_live(o.controller)
+                    || !self.state.rules.original_seating.contains(&player)
+                    || !self.aura_enchants_player(o.id)?
+                {
+                    return Err("snapshot player attachment invariant".into());
+                }
+                continue;
+            }
+            let target = target.object().ok_or("missing attachment object")?;
             // A departed/moved target can remain recorded until CR 704.5m/n.
             // Never follow its successor or accept an invented future target.
             let known_target = self.state.rules.objects.get(&target.card).map_or_else(
@@ -459,9 +486,13 @@ impl RulesTxn {
                 }
                 continue;
             }
-            let subtypes = &self.copiable_definition(o.id)?.characteristics.subtypes;
+            let printed = &self.copiable_definition(o.id)?.characteristics;
+            let subtypes = &printed.subtypes;
             let legal = match o.attached_to {
-                Some(target) => {
+                Some(AttachmentHost::Player { player }) => {
+                    aura && self.aura_enchants_player(o.id)? && self.is_live(player)
+                }
+                Some(AttachmentHost::Object(target)) => {
                     target != o.id
                         && self
                             .current(target)
@@ -474,7 +505,7 @@ impl RulesTxn {
             if legal {
                 continue;
             }
-            if subtypes == &["Aura"] && aura {
+            if printed.has_supported_aura_subtypes() && aura {
                 occurrences.push(ProposedEvent::Move {
                     object: o.id,
                     destination: Zone::Graveyard {

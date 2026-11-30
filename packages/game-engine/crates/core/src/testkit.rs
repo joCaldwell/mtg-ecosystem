@@ -579,6 +579,7 @@ impl GameTestkit for Game {
             caster,
             from,
             None,
+            false,
         )
     }
     fn check_history_capacity(&mut self) -> Result<(), String> {
@@ -648,8 +649,11 @@ impl GameTestkit for Game {
         RulesTxn::commit_entry_group(
             self,
             BatchCause::Fixture,
-            PlayerId(0),
-            entries,
+            Some(PlayerId(0)),
+            &entries
+                .iter()
+                .map(|(aura, host)| (*aura, host.map(AttachmentHost::Object)))
+                .collect::<Vec<_>>(),
             false,
             None,
             &[],

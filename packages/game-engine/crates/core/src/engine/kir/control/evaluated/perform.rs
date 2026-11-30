@@ -277,7 +277,7 @@ impl RulesTxn {
         source: &ObjectBefore,
     ) -> Result<Vec<publish::StoredObjectHandle>, String> {
         let entry = self.entry(self.kernel_root()?.stack_id)?;
-        if source.object == entry.source {
+        if source.object == entry.source_id()? {
             return Ok(match &entry.kind {
                 StackKind::Activated { source_handles, .. }
                 | StackKind::Triggered { source_handles, .. } => source_handles.clone(),
@@ -428,7 +428,7 @@ impl RulesTxn {
         }
         let invocation = self.entry(frame.stack_id)?;
         let (source_id, controller) = if matches!(source, Ref::Source) {
-            (Some(invocation.source), Some(invocation.controller))
+            (invocation.source, Some(invocation.controller))
         } else {
             (
                 match self.evaluated_object(task, source)? {

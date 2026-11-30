@@ -12,6 +12,7 @@ impl RulesTxn {
             let frame = self.working_frame();
             self.step_frame(frame)?;
         }
+        self.schedule_linked_return();
         // An invocation that left the stack stays owned only while the
         // installed frame still resumes it (CR 608.2m).
         self.retire_returned_frames()?;
@@ -29,6 +30,7 @@ impl RulesTxn {
     pub(in crate::engine) fn step_frame(&mut self, frame: Frame) -> Result<(), RuleError> {
         match frame {
             Frame::BattlefieldEntry { entry } => self.battlefield_entry_step(*entry)?,
+            Frame::LinkedReturn { group } => self.linked_return_step(*group)?,
             Frame::ReplacementOrder { order } => self.replacement_order_step(*order)?,
             Frame::Kernel { task } => self.step_kernel_task(*task)?,
             Frame::SettleBatch { batch } => self.settle_pending_batch(*batch)?,
@@ -96,6 +98,9 @@ impl RulesTxn {
                     }
                     Action::CastBackFace { card } => {
                         self.announce_priority_spell(input.player, card.card, CardFace::Back)?;
+                    }
+                    Action::CastGranted { card, face, source } => {
+                        self.announce_granted_spell(input.player, card.card, face, source)?
                     }
                     Action::CastFaceDown { card } => {
                         self.announce_face_down_spell(input.player, card.card)?;

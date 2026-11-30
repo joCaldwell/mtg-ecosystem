@@ -323,6 +323,60 @@ fn dual_spell_record(back: &str) -> String {
 }
 
 #[test]
+fn a_graveyard_spell_filter_reads_the_proposed_face() {
+    const LILIANA: &str = include_str!(
+        "../../../../tests/fixtures/phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/4f66489c-5a19-40ad-9126-461fa8231f1b.json"
+    );
+    const GRAVECRAWLER: &str = include_str!(
+        "../../../../tests/fixtures/phase1-r7/27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8/09ff28b1-b6c9-48e6-b12e-2f0e644f709f.json"
+    );
+    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(LILIANA)
+    else {
+        panic!("Liliana did not lower");
+    };
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog
+        .definitions
+        .extend([*definition, lower(&dual_spell_record(GRAVECRAWLER))]);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let graveyard = Zone::Graveyard { owner: PlayerId(0) };
+    let mut game = Game::new(
+        Board::new(catalog, "graveyard-spell-face")
+            .step(TurnStep::PrecombatMain)
+            .seats(2)
+            .permanent_or_hand("Liliana, Untouched by Death", 0, 0, false)
+            .card("Stone Rain", 0, 0, graveyard)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .prepare(),
+    );
+    let card = Driver::object(&game, 1);
+    let cast_back = Action::CastBackFace { card };
+    assert!(!can(&Driver::request(&mut game, 1), cast_back.clone()));
+    let walker = Driver::object(&game, 0);
+    Driver::action(
+        &mut game,
+        Action::ActivateAbility {
+            object: walker,
+            ability: 2,
+        },
+    );
+    Driver::request(&mut game, 1);
+    settle_stack(&mut game);
+    let priority = Driver::request(&mut game, 1);
+    assert!(!can(&priority, Action::Cast { card }));
+    assert!(can(&priority, cast_back.clone()));
+    Driver::action(&mut game, cast_back);
+    Driver::pay(&mut game, &[2]);
+    assert_recoverable((&game).into());
+    settle_stack(&mut game);
+    let permanent = Driver::object(&game, 1);
+    assert_eq!(permanent.face, CardFace::Back);
+    assert_eq!(game.zone(permanent), Some(Zone::Battlefield));
+}
+
+#[test]
 fn modal_double_faced_cast_choice_uses_the_selected_spell_and_cost() {
     let raw = dual_spell_record(BOOMERANG);
     let mut game = Game::new(
@@ -350,7 +404,10 @@ fn modal_double_faced_cast_choice_uses_the_selected_spell_and_cost() {
     };
     assert_eq!(cost.generic, 0.into());
     assert_eq!(cost.colored, [Color::U, Color::U]);
-    assert_eq!(game.state.rules.stack[0].source.face, CardFace::Back);
+    assert_eq!(
+        game.state.rules.stack[0].source.unwrap().face,
+        CardFace::Back
+    );
     assert_eq!(view(&game, 1).view.stack[0].mana_value, Some(2.into()));
     assert_recoverable((&game).into());
 

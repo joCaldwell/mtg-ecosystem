@@ -157,6 +157,12 @@ pub enum StaticRule {
         player: PlayerExpr,
         allowance: Allowance,
     },
+    /// CR 113.6m: the source permits casting itself from its owner's graveyard.
+    CastSourceFromOwnGraveyard,
+    /// CR 611.3, 601.2i: casting with this source's permission uses it for the turn.
+    CastFromOwnGraveyardOnceEachTurn {
+        filter: Pred,
+    },
     CastAsThoughFlash {
         affects: Scope,
         caster: PlayerExpr,
@@ -506,6 +512,12 @@ impl StaticEffect {
                 condition: None,
             } => Capability::SelfSpellProtectionV1,
             Self::Rule {
+                rule:
+                    StaticRule::CastSourceFromOwnGraveyard
+                    | StaticRule::CastFromOwnGraveyardOnceEachTurn { .. },
+                ..
+            } => Capability::GraveyardPlayPermissionV1,
+            Self::Rule {
                 rule: StaticRule::RestrictStackActions,
                 condition: None,
             } => Capability::StackActionRestrictionV1,
@@ -793,7 +805,10 @@ fn pt_modifier_amount(amount: &Amount) -> bool {
 /// permanents by their current characteristics.
 pub(crate) fn cost_amount(amount: &Amount) -> bool {
     match amount {
-        Amount::CountPlayers { players } => *players == PlayerExpr::EachOpponent,
+        Amount::CountPlayers {
+            players,
+            such_that: None,
+        } => *players == PlayerExpr::EachOpponent,
         Amount::Greatest {
             set:
                 SetExpr::Matching {
@@ -1564,6 +1579,17 @@ impl crate::StaticAbility {
                         on_battlefield
                             && player_is_bound(player)
                             && !matches!(allowance, Allowance::Additional { count } if *count <= Quantity::zero())
+                    }
+                    StaticRule::CastSourceFromOwnGraveyard => {
+                        self.functioning_zone == crate::FunctioningZone::Graveyard
+                    }
+                    StaticRule::CastFromOwnGraveyardOnceEachTurn { filter } => {
+                        on_battlefield
+                            && condition.is_none()
+                            && definition.layout == crate::FaceLayout::Single
+                            && spell_scope(&Scope::Matching {
+                                filter: filter.clone(),
+                            })
                     }
                     StaticRule::CastAsThoughFlash { affects, caster } => {
                         on_battlefield

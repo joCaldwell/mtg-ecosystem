@@ -108,7 +108,7 @@ fn lore(g: &Game, card: u32) -> Quantity {
 
 fn chapter(g: &Game, source: ObjectId, index: u32, previous: i64, current: i64) {
     let entry = g.state.rules.stack.last().expect("chapter on the stack");
-    assert_eq!(entry.source, source);
+    assert_eq!(entry.source, Some(source));
     assert!(matches!(&entry.kind, StackKind::Triggered {
         ability: EffectiveTriggerAbility::Intrinsic { index: i },
         witness: TriggerEventWitness::LorePlaced { change, .. },
@@ -542,7 +542,7 @@ fn saga_rejects_unsupported_printed_rules_and_keeps_every_chapter() {
         ),
         (
             record!("89a2d5bc-df06-47e8-8b4a-6d1f0a63c78d"),
-            "account:vocabulary:effect=scan-library",
+            "account:vocabulary:trigger=final-chapter-ability",
         ),
         (
             record!("e376702a-f56e-4e47-aa8c-3f80384d12a9"),

@@ -102,7 +102,10 @@ fn equipment_timestamps_and_targeting() {
         Some(timestamp)
     );
     equip(&mut g, greaves, a);
-    assert_eq!(g.current(greaves).unwrap().attached_to, Some(a));
+    assert_eq!(
+        g.current(greaves).unwrap().attached_to,
+        Some(AttachmentHost::Object(a))
+    );
     let old_timestamp = g.current(greaves).unwrap().attachment_timestamp;
     assert!(!g.targetable_by(a, PlayerId(0)));
     assert!(!g.targetable_by(a, PlayerId(1)));
@@ -117,7 +120,10 @@ fn equipment_timestamps_and_targeting() {
     assert!(r.index(&Candidate::Object { object: a }).is_none());
     g.respond(r.player, r.id, r.targets(vec![b])).unwrap();
     mtg_witness::equipped::pay_and_resolve(&mut g, u64::MAX, vec![]);
-    assert_eq!(g.current(greaves).unwrap().attached_to, Some(b));
+    assert_eq!(
+        g.current(greaves).unwrap().attached_to,
+        Some(AttachmentHost::Object(b))
+    );
     assert!(g.current(greaves).unwrap().attachment_timestamp > old_timestamp);
     checked(&g);
 }
@@ -142,7 +148,7 @@ fn aura_target_concedes_before_or_after_entry() {
             mtg_witness::equipped::pay_and_resolve(&mut g, u64::MAX, vec![]);
             assert_eq!(
                 g.current(Driver::object(&g, 0)).unwrap().attached_to,
-                Some(creature)
+                Some(AttachmentHost::Object(creature))
             );
             assert!(g.has_restriction(creature, CreatureRestriction::CantAttackOrBlock));
             checked(&g);
@@ -176,7 +182,10 @@ fn bequeathal_leaves_before_its_dies_trigger_is_stacked() {
     g.respond(r.player, r.id, r.targets(vec![host])).unwrap();
     mtg_witness::equipped::pay_and_resolve(&mut g, u64::MAX, vec![]);
     let aura = Driver::object(&g, 0);
-    assert_eq!(g.current(aura).unwrap().attached_to, Some(host));
+    assert_eq!(
+        g.current(aura).unwrap().attached_to,
+        Some(AttachmentHost::Object(host))
+    );
     Driver::cast(&mut g, CardId(2));
     mtg_witness::equipped::pay_to_priority(
         &mut g,
@@ -203,7 +212,7 @@ fn bequeathal_leaves_before_its_dies_trigger_is_stacked() {
     let [pending] = g.state.rules.pending_triggers.as_slice() else {
         panic!("one pending Aura trigger")
     };
-    assert_eq!(pending.source, aura);
+    assert_eq!(pending.source, Some(aura));
     assert!(
         matches!(&pending.witness, TriggerEventWitness::ZoneChange { change: movement, .. } if movement.previous == host && movement.destination == graveyard)
     );
@@ -211,7 +220,7 @@ fn bequeathal_leaves_before_its_dies_trigger_is_stacked() {
     checked(&g);
 
     assert_eq!(Driver::request(&mut g, u64::MAX).reason, Reason::Priority);
-    assert_eq!(g.top().unwrap().source, aura);
+    assert_eq!(g.top().unwrap().source, Some(aura));
     assert!(matches!(g.top().unwrap().kind, StackKind::Triggered { .. }));
     let library = g.state.rules.libraries[&PlayerId(0)].len();
     mtg_witness::equipped::pay_and_resolve(&mut g, u64::MAX, vec![]);
@@ -292,7 +301,10 @@ fn gaining_protection_removes_aura_and_detaches_equipment() {
         g.current(Driver::object(&g, 0)).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(0) }
     );
-    assert_eq!(g.current(greaves).unwrap().attached_to, Some(host));
+    assert_eq!(
+        g.current(greaves).unwrap().attached_to,
+        Some(AttachmentHost::Object(host))
+    );
 }
 
 #[test]
@@ -391,7 +403,7 @@ fn aura_filter_governs_announcement_and_entry_on_noncreatures() {
         mtg_witness::equipped::pay_and_resolve(&mut g, u64::MAX, vec![]);
         assert_eq!(
             g.current(Driver::object(&g, 0)).unwrap().attached_to,
-            Some(host)
+            Some(AttachmentHost::Object(host))
         );
         checked(&g);
     }
@@ -433,7 +445,10 @@ fn equip_rechecks_control_and_keeps_its_previous_host() {
     }
     g.reconcile_controllers().unwrap();
     mtg_witness::equipped::pay_and_resolve(&mut g, u64::MAX, vec![]);
-    assert_eq!(g.current(boots).unwrap().attached_to, Some(first));
+    assert_eq!(
+        g.current(boots).unwrap().attached_to,
+        Some(AttachmentHost::Object(first))
+    );
     assert_eq!(g.current(boots).unwrap().attachment_timestamp, timestamp);
     assert_eq!(g.current(first).unwrap().controller, PlayerId(1));
     g.validate_state().unwrap();

@@ -53,7 +53,7 @@ impl RulesTxn {
     fn announcement_life_cost(&self, stack: &StackInstance) -> Result<Quantity, String> {
         let mut life = phyrexian_life(&stack.hybrid_colors);
         if stack.kind.is_spell()
-            && matches!(stack.cast_from, Zone::Graveyard { .. })
+            && stack.uses_printed_graveyard_route()
             && let Some(mtg_contracts::GraveyardPayment::Life { amount }) =
                 &self.stack_definition(stack)?.graveyard_payment
         {
@@ -115,9 +115,9 @@ impl RulesTxn {
 
     pub(super) fn announced_mana_use(&self, stack: &StackInstance) -> Result<ManaUse, String> {
         Ok(if stack.kind.is_spell() {
-            ManaUse::Spell(self.derived_characteristics_with_sources(stack.source, None)?)
+            ManaUse::Spell(self.derived_characteristics_with_sources(stack.source_id()?, None)?)
         } else {
-            self.activation_mana_use(stack.source, stack.source_facts.as_ref())?
+            self.activation_mana_use(stack.source_id()?, stack.source_facts.as_ref())?
         })
     }
 
@@ -613,14 +613,18 @@ impl RulesTxn {
                 activated.cost,
                 ActivationCost::DiscardSource { .. } | ActivationCost::ExileSource { .. }
             )
-            && !self.zone_source_payable(activated.functioning_zone, stack.controller, stack.source)
+            && !self.zone_source_payable(
+                activated.functioning_zone,
+                stack.controller,
+                stack.source_id()?,
+            )
         {
             return Ok(AnnouncementPayment::Unpayable);
         }
         if let StackKind::Activated { ability, .. } = stack.kind
             && let ActivationCost::Composite { costs } =
                 &self.stack_definition(&stack)?.activated[ability as usize].cost
-            && !self.permanent_source_costs_payable(stack.source, stack.controller, costs)
+            && !self.permanent_source_costs_payable(stack.source_id()?, stack.controller, costs)
         {
             return Ok(AnnouncementPayment::Unpayable);
         }
@@ -634,7 +638,7 @@ impl RulesTxn {
             _ => false,
         };
         if tap_with_sacrifice
-            && !self.current(stack.source).is_ok_and(|o| {
+            && !self.current(stack.source_id()?).is_ok_and(|o| {
                 o.present_on_battlefield() && o.controller == stack.controller && !o.tapped
             })
         {
@@ -721,13 +725,13 @@ impl RulesTxn {
         {
             self.commit(
                 ProposedEvent::DiscardCard {
-                    object: stack.source,
+                    object: stack.source_id()?,
                     player: stack.controller,
                 },
                 BatchCause::AbilityActivation {
                     stack_id: stack.id,
                     player: stack.controller,
-                    source: stack.source,
+                    source: stack.source_id()?,
                     decision_id: self.state.rules.revision,
                     ability: *ability,
                 },
@@ -743,13 +747,13 @@ impl RulesTxn {
         {
             self.commit(
                 ProposedEvent::Move {
-                    object: stack.source,
+                    object: stack.source_id()?,
                     destination: Zone::Exile,
                 },
                 BatchCause::AbilityActivation {
                     stack_id: stack.id,
                     player: stack.controller,
-                    source: stack.source,
+                    source: stack.source_id()?,
                     decision_id: self.state.rules.revision,
                     ability: *ability,
                 },
@@ -762,13 +766,13 @@ impl RulesTxn {
                 .clone()
         {
             self.pay_permanent_source_costs(
-                stack.source,
+                stack.source_id()?,
                 stack.controller,
                 &costs,
                 BatchCause::AbilityActivation {
                     stack_id: stack.id,
                     player: stack.controller,
-                    source: stack.source,
+                    source: stack.source_id()?,
                     decision_id: self.state.rules.revision,
                     ability,
                 },
@@ -777,12 +781,12 @@ impl RulesTxn {
         if tap_with_sacrifice && let StackKind::Activated { ability, .. } = stack.kind {
             self.commit(
                 ProposedEvent::Tap {
-                    object: stack.source,
+                    object: stack.source_id()?,
                 },
                 BatchCause::AbilityActivation {
                     stack_id: stack.id,
                     player: stack.controller,
-                    source: stack.source,
+                    source: stack.source_id()?,
                     decision_id: self.state.rules.revision,
                     ability,
                 },
@@ -799,13 +803,25 @@ impl RulesTxn {
             })?;
             self.finish_target_triggers(stack.id)?;
             self.collect_cast_triggers(&stack, &cast.spending_restricted)?;
+            if let Some(casting::GraveyardGrant::LimitedStatic(source)) = stack.graveyard_grant
+                && !self.rules_mut().cast_history[stack.controller.0 as usize]
+                    .limited_graveyard_grants
+                    .insert(source)
+            {
+                return Err("cast permission was already used".into());
+            }
             self.rules_mut().commanders.record_cast(
-                stack.source.card,
+                stack.source_id()?.card,
                 stack.controller,
                 stack.cast_from,
             )?;
         } else if let StackKind::Activated { ability, .. } = &stack.kind {
-            self.record_ability_activated(stack.id, stack.source, stack.controller, *ability)?;
+            self.record_ability_activated(
+                stack.id,
+                stack.source_id()?,
+                stack.controller,
+                *ability,
+            )?;
         }
         Ok(AnnouncementPayment::Completed(AnnouncementCompleted {
             stack_id: stack.id,

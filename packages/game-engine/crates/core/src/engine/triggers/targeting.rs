@@ -90,7 +90,7 @@ impl RulesTxn {
                     };
                     let identity = |r: &Ref| match r {
                         Ref::Source => Some(object.id),
-                        Ref::AttachedTo => object.attached_to,
+                        Ref::AttachedTo => object.attached_to.and_then(AttachmentHost::object),
                         _ => None,
                     };
                     if kind.matches(is_spell)
@@ -155,7 +155,7 @@ impl RulesTxn {
                 self.enqueue_trigger(
                     draft.ability,
                     draft.controller,
-                    *draft.source,
+                    Some(*draft.source),
                     None,
                     None,
                     (
@@ -171,7 +171,7 @@ impl RulesTxn {
                         .pending_triggers
                         .last_mut()
                         .ok_or("missing collected target trigger")?
-                        .source_facts = *last_known;
+                        .source_facts = Some(*last_known);
                 }
             }
         }

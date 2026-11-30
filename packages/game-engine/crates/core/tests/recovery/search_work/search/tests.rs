@@ -446,6 +446,7 @@ fn survivors_and_public_reversal_memories_are_owner_scoped() {
             entered_this_turn: false,
             mana_ability_used: None,
             attached_to: None,
+            attached_player: None,
             attachments: vec![],
             keywords: vec![],
             granted_mana: vec![],

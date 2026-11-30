@@ -1,7 +1,7 @@
 use super::*;
 use mtg_contracts::kir::{
     CharacteristicSet, CombatProhibitionScope, CombatRequirement, DamageKindFilter, PlayAction,
-    Pred,
+    PlayZone, Pred,
 };
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
@@ -188,6 +188,10 @@ visible_effects! {
     PlayPermission(handle) {
         origin: VisibleEffectSource<O> => nested,
         targets: Vec<VisibleTarget<O>> => targets,
+        #[serde(default, skip_serializing_if = "PlayZone::is_exile")]
+        zone: PlayZone,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter: Option<Pred>,
         action: PlayAction,
         expires_in_cleanup_of_turn: Option<u64>,
         through_controller_next_turn: bool,

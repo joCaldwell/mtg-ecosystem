@@ -37,7 +37,7 @@ impl RulesTxn {
             // after its mana window.
             if entry.kind.is_spell()
                 && !self.is_spell_copy(entry)
-                && matches!(entry.cast_from, Zone::Graveyard { .. })
+                && entry.uses_printed_graveyard_route()
             {
                 let definition = self.stack_definition(entry)?;
                 // CR 702.138a: escape exiles other graveyard cards.
@@ -214,7 +214,8 @@ impl RulesTxn {
         cost: &ChosenObjectCost,
         prefix: &[ObjectId],
     ) -> Result<Vec<ObjectId>, String> {
-        let mut eligible = self.eligible_cost_objects(entry.controller, entry.source, cost)?;
+        let mut eligible =
+            self.eligible_cost_objects(entry.controller, entry.source_id()?, cost)?;
         let Ok(count) = usize::try_from(cost.count) else {
             return Ok(vec![]);
         };
@@ -242,7 +243,8 @@ impl RulesTxn {
             .invocation_chosen_cost(entry)?
             .ok_or("missing chosen-object cost")?;
         if let Some(minimum) = cost.minimum_power {
-            let eligible = self.eligible_cost_objects(entry.controller, entry.source, &cost)?;
+            let eligible =
+                self.eligible_cost_objects(entry.controller, entry.source_id()?, &cost)?;
             let (choices, complete) = self.crew_choices(&eligible, selected, minimum)?;
             return Ok((complete || !choices.is_empty()).then(|| {
                 self.pick(
@@ -280,7 +282,8 @@ impl RulesTxn {
             .invocation_chosen_cost(entry)?
             .ok_or("missing chosen-object cost")?;
         if let Some(minimum) = cost.minimum_power {
-            let eligible = self.eligible_cost_objects(entry.controller, entry.source, &cost)?;
+            let eligible =
+                self.eligible_cost_objects(entry.controller, entry.source_id()?, &cost)?;
             let (choices, complete) = self.crew_choices(&eligible, &selected, minimum)?;
             if choices.is_empty() && !complete {
                 let undo = cast.undo_mana;
@@ -342,7 +345,7 @@ impl RulesTxn {
                 Err("unexpected cost selection".into())
             };
         };
-        self.chosen_cost_events(entry.controller, entry.source, &cost, selected)
+        self.chosen_cost_events(entry.controller, entry.source_id()?, &cost, selected)
             .map(Some)
     }
 
@@ -579,7 +582,7 @@ impl RulesTxn {
             let Some((source, rest)) = paid.split_first() else {
                 return Err("snapshot missing source tap payment".into());
             };
-            if source.before.object != entry.source
+            if source.before.object != entry.source_id()?
                 || source.before.characteristics.has_type(CardKind::Creature)
                     && !source.before.attack_ready
                     && !source.before.keywords.contains(&KeywordAbility::Haste)
@@ -621,7 +624,7 @@ impl RulesTxn {
         }
         for object in chosen {
             if ((cost.another || cost.tap_source && cost.action == Tap)
-                && object.before.object == entry.source)
+                && object.before.object == entry.source_id()?)
                 || !cost.filter.matches(&object.before.characteristics)
             {
                 return Err("snapshot chosen-object filter invariant".into());

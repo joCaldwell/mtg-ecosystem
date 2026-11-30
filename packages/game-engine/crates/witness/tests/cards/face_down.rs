@@ -202,7 +202,7 @@ fn a_face_down_spell_is_a_nameless_colorless_2_2_for_three_and_stays_private() {
     Driver::action(&mut game, Action::CastFaceDown { card: hermit });
     Driver::pay(&mut game, &[2, 3, 4]);
     // CR 708.4: on the stack it is a face-down creature spell.
-    let spell = game.state.rules.stack[0].source;
+    let spell = game.state.rules.stack[0].source.unwrap();
     assert!(game.current(spell).unwrap().face_down);
     assert_face_down_characteristics(&game.characteristics(spell).unwrap());
     let opponent = view(&game, 1);
@@ -328,7 +328,7 @@ fn turning_face_up_is_a_special_action_that_triggers_and_keeps_the_object() {
     assert_eq!(c.power, Some(1.into()));
     // CR 603.2, 702.37e: its "turned face up" ability triggered.
     assert_eq!(game.state.rules.stack.len(), 1);
-    assert_eq!(game.state.rules.stack[0].source, hermit);
+    assert_eq!(game.state.rules.stack[0].source, Some(hermit));
     assert_eq!(game.state.rules.priority, PlayerId(0));
     // Everyone sees it now.
     assert!(

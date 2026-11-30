@@ -32,7 +32,7 @@ impl RulesTxn {
             Scope::Target {
                 target: Ref::Source,
             } => {
-                let object = self.entry(frame.stack_id)?.source;
+                let object = self.entry(frame.stack_id)?.source_id()?;
                 if !self.is_battlefield_creature(object)? {
                     return Ok(None);
                 }

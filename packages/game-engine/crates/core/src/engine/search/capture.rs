@@ -41,6 +41,8 @@ impl RulesTxn {
             || !self.state.rules.stack.is_empty()
             || !self.state.rules.pending_triggers.is_empty()
             || !self.state.rules.effects.is_empty()
+            || !self.state.rules.linked_exile.is_empty()
+            || !self.state.rules.linked_returns.is_empty()
             || !self.state.rules.combat.is_empty()
             || self.state.rules.combat_declared
             || !self.state.rules.combat_defenders.is_empty()

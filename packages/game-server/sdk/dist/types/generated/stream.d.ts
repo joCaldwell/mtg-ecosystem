@@ -199,6 +199,12 @@ export type Action =
       card: string;
     }
   | {
+      action: "cast_granted";
+      card: string;
+      face: CardFace;
+      source?: string | null;
+    }
+  | {
       action: "cast_face_down";
       card: string;
     }
@@ -215,6 +221,15 @@ export type Action =
       action: "activate_ability";
       object: string;
     };
+/**
+ * CR 712.8a,d-f and 715.4: a two-part card has its front (or normal)
+ * characteristics until its back face (or Adventure) is chosen for the
+ * stack or battlefield, or the permanent transforms.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "CardFace".
+ */
+export type CardFace = "front" | "back";
 /**
  * Display facts. Bounds and joint constraints are carried by the shape.
  *
@@ -674,6 +689,7 @@ export type EventPlayerRole =
   | "activating_player"
   | "drawing_player"
   | "defending_player"
+  | "attacking_opponent"
   | "active_player";
 /**
  * What an earlier step of the same node produced.
@@ -745,6 +761,7 @@ export type Amount =
   | {
       amount: "count_players";
       players: PlayerExpr;
+      such_that?: PlayerTest | null;
     }
   | {
       amount: "count_chosen_creature_type";
@@ -907,6 +924,20 @@ export type ZoneExpr =
  * via the `definition` "ResultZone".
  */
 export type ResultZone = "battlefield" | "exile";
+/**
+ * A number each player has of their own.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PlayerMeasure".
+ */
+export type PlayerMeasure =
+  | {
+      filter: Pred;
+      measure: "controls";
+    }
+  | {
+      measure: "hand_size";
+    };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "Stat".
@@ -1114,15 +1145,6 @@ export type ManaSpendEffect =
       origin?: ManaOrigin | null;
     };
 /**
- * CR 712.8a,d-f and 715.4: a two-part card has its front (or normal)
- * characteristics until its back face (or Adventure) is chosen for the
- * stack or battlefield, or the permanent transforms.
- *
- * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "CardFace".
- */
-export type CardFace = "front" | "back";
-/**
  * CR 601.2h, 602.2b, 608.2d: purchases whose cost a mana unit can pay.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -1256,10 +1278,12 @@ export type VisibleEffect =
       action: PlayAction;
       effect: "play_permission";
       expires_in_cleanup_of_turn: number | null;
+      filter?: Pred | null;
       handle: string;
       origin: VisibleEffectSource;
       targets: VisibleTarget[];
       through_controller_next_turn: boolean;
+      zone?: PlayZone;
     };
 /**
  * CR 611.2c: a rules restriction can name one exact object or apply to a
@@ -1653,6 +1677,7 @@ export type Node =
         body: Node;
         count: number;
         player: PlayerExpr;
+        until?: RevealUntil | null;
         var: number;
       };
     }
@@ -1709,6 +1734,14 @@ export type Node =
  * via the `definition` "Verb".
  */
 export type Verb =
+  | {
+      verb: "return_from_linked_exile";
+    }
+  | {
+      designation: PlayerDesignation;
+      holder: PlayerExpr;
+      verb: "set_designation";
+    }
   | {
       amount: Amount;
       player: PlayerExpr;
@@ -1905,6 +1938,13 @@ export type Verb =
       verb: "shuffle";
     };
 /**
+ * CR 725.1: a designation belongs to a player, independently of any card.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PlayerDesignation".
+ */
+export type PlayerDesignation = "monarch";
+/**
  * Who or what damage is dealt to (CR 120.1-120.3).
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -1936,6 +1976,12 @@ export type Destination =
       to: "exile";
     }
   | {
+      to: "exile_until_source_leaves";
+    }
+  | {
+      to: "exile_linked_to_source";
+    }
+  | {
       to: "owner_hand";
     }
   | {
@@ -1943,6 +1989,9 @@ export type Destination =
     }
   | {
       to: "owner_library_bottom";
+    }
+  | {
+      to: "owner_library_bottom_random";
     }
   | {
       to: "owner_library_shuffled";
@@ -2301,6 +2350,9 @@ export type EventPattern =
       event: "attacks";
     }
   | {
+      event: "attached_player_attacked";
+    }
+  | {
       attackers: Pred;
       cmp: Cmp;
       count: number;
@@ -2479,6 +2531,13 @@ export type SpellTiming = "instant" | "main_phase";
  */
 export type VariableTargetCount = "any" | "exactly_x" | "up_to_x";
 /**
+ * CR 400.7, 611.2: zone from which a resolved play permission applies.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PlayZone".
+ */
+export type PlayZone = "exile" | "own_graveyard";
+/**
  * A CR 614.1c choice attached to one public battlefield incarnation.
  *
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -2547,6 +2606,10 @@ export type VisibleTriggerAbility =
     }
   | {
       origin: "followup";
+    }
+  | {
+      label: string;
+      origin: "rule";
     };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -2679,6 +2742,19 @@ export interface PermanentFilter {
    */
   tapped?: boolean;
   types: CardKind[];
+}
+/**
+ * CR 608.2h: one player's own measure compared with a number read for the
+ * resolving controller. A strict comparison is the inclusive one against
+ * the number plus or minus one (CR 107.1: counts are integers).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PlayerTest".
+ */
+export interface PlayerTest {
+  cmp: Cmp;
+  measure: PlayerMeasure;
+  value: Amount;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -3128,6 +3204,17 @@ export interface LookSelection {
   reveal: boolean;
 }
 /**
+ * CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
+ * the found cards are also bound as `BoundVar { id: found }`.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "RevealUntil".
+ */
+export interface RevealUntil {
+  filter: Pred;
+  found: number;
+}
+/**
  * CR 603.2: "your/their Nth [filtered] spell/card each turn", or with
  * `any_player` "the Nth [filtered] spell of a turn": the event triggers only
  * when it is the `nth` matching event of the current turn, counted from the
@@ -3230,6 +3317,7 @@ export interface KnownLibraryPosition {
  * via the `definition` "VisibleObject".
  */
 export interface VisibleObject {
+  attached_player?: number | null;
   attached_to?: string | null;
   attachments?: string[];
   attack_ready: boolean;
@@ -3373,6 +3461,7 @@ export interface VisiblePlayer {
     U?: ExactQuantity;
     W?: ExactQuantity;
   };
+  monarch?: boolean;
   player: number;
   poison_counters?: ExactQuantity;
   /**
@@ -3477,8 +3566,8 @@ export interface VisibleStackTarget {
 export interface VisibleTriggered {
   ability: VisibleTriggerAbility;
   handle: string;
-  oracle_id: string;
-  source: VisibleTarget;
+  oracle_id?: string | null;
+  source?: VisibleTarget | null;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema

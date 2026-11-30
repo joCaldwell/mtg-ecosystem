@@ -7,11 +7,28 @@ use std::borrow::Cow;
 pub struct DerivedObject<'a> {
     game: &'a RulesTxn,
     object: &'a Object,
+    proposed_face: Option<&'a Definition>,
 }
 
 impl RulesTxn {
     pub(crate) fn object_facts<'a>(&'a self, object: &'a Object) -> DerivedObject<'a> {
-        DerivedObject { game: self, object }
+        DerivedObject {
+            game: self,
+            object,
+            proposed_face: None,
+        }
+    }
+
+    pub(super) fn proposed_face_facts<'a>(
+        &'a self,
+        object: &'a Object,
+        face: &'a Definition,
+    ) -> DerivedObject<'a> {
+        DerivedObject {
+            game: self,
+            object,
+            proposed_face: Some(face),
+        }
     }
 }
 
@@ -63,6 +80,9 @@ impl ObjectFacts for DerivedObject<'_> {
             .contains_key(&self.object.id.card)
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
+        if let Some(face) = self.proposed_face {
+            return Some(Cow::Borrowed(&face.characteristics));
+        }
         self.game.copiable_characteristics(self.object).ok()
     }
     fn structural(&self) -> Option<Cow<'_, Characteristics>> {
@@ -81,12 +101,18 @@ impl ObjectFacts for DerivedObject<'_> {
         self.game.color_layer(self.object.id).ok()
     }
     fn derived(&self) -> Option<Cow<'_, Characteristics>> {
+        if self.proposed_face.is_some() {
+            return self.copiable();
+        }
         self.game
             .characteristics(self.object.id)
             .ok()
             .map(Cow::Owned)
     }
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
+        if let Some(face) = self.proposed_face {
+            return face.keywords.contains(&keyword).into();
+        }
         self.game
             .has_keyword(self.object.id, keyword)
             .map_or(Tri::Unknown, Tri::from)

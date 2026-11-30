@@ -1519,25 +1519,75 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
         who,
         action: ast::CardPlayInstructionAction::Cast,
         what,
-        from: None,
+        from,
         from_among: None,
         alternative_cost: None,
         optional_alternative_cost: None,
         required_if_able: None,
         additional_costs: None,
         spell_abilities: None,
-        timing: Some(_),
+        timing,
         using_keyword: None,
         as_adventure: None,
         occurrence: None,
         condition: guard,
-        use_limit: None,
+        use_limit,
         mana_payment: None,
         riders: None,
     } = permission
     else {
         return Err(gap("play-permission:qualifier"));
     };
+    if let Some(from) = from {
+        use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+        let ast::CardPlayInstructionFrom::ZoneRef(from) = from.as_ref() else {
+            return Err(gap("play-permission:origin"));
+        };
+        if from.zone != ast::Zone::Graveyard
+            || from.owner.as_deref() != Some(&Owner::Your)
+            || from.position.is_some()
+            || from.depth.is_some()
+            || timing.is_some()
+            || !matches!(who.as_ref(), ast::PlayerRef::You(_))
+        {
+            return Err(gap("play-permission:graveyard-scope"));
+        }
+        if let Some(use_limit) = use_limit {
+            let ast::CardPlayInstructionUseLimit::Turn(limit) = use_limit.as_ref() else {
+                return Err(gap("play-permission:turn-use-ledger"));
+            };
+            let ast::ObjectRef::Filter(what) = what.as_ref() else {
+                return Err(gap("play-permission:limited-scope"));
+            };
+            if limit.maximum != 1
+                || limit.during != ast::CardPlayInstructionUseLimitTurnDuring::Your
+                || !matches!(&*what.count, ast::Amount::Fixed(n) if n.value == 1)
+                || what.filter.cls != Some(ast::ObjectFilterCls::Spell)
+                || guard.is_some()
+            {
+                return Err(gap("play-permission:turn-use-ledger"));
+            }
+            let Scope::Matching { filter } = matching(&what.filter, true)? else {
+                unreachable!("matching gives a matching scope")
+            };
+            return Ok(rule(
+                FunctioningZone::Battlefield,
+                StaticRule::CastFromOwnGraveyardOnceEachTurn { filter },
+                None,
+            ));
+        }
+        if !matches!(what.as_ref(), ast::ObjectRef::This(this) if this.noun == "card") {
+            return Err(gap("play-permission:graveyard-scope"));
+        }
+        return Ok(rule(
+            FunctioningZone::Graveyard,
+            StaticRule::CastSourceFromOwnGraveyard,
+            guard.as_deref().map(condition).transpose()?,
+        ));
+    }
+    if timing.is_none() || use_limit.is_some() {
+        return Err(gap("play-permission:qualifier"));
+    }
     Ok(rule(
         FunctioningZone::Battlefield,
         StaticRule::CastAsThoughFlash {

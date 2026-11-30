@@ -52,6 +52,7 @@ enum Quantity<'a> {
     X,
     Hand,
     PerCounter(i64, &'a str),
+    PerPlayer(i64),
     PerCastThisTurn(i64),
     Expression,
 }
@@ -69,6 +70,7 @@ impl<'a> From<&'a ast::Amount> for Quantity<'a> {
                     }
                     _ => Self::Expression,
                 },
+                [Fixed(factor), PlayerCount(_)] => Self::PerPlayer(factor.value),
                 [Fixed(factor), CastCount(_)] => Self::PerCastThisTurn(factor.value),
                 _ => Self::Expression,
             },
@@ -351,6 +353,14 @@ fn proved_quantity(action: &Action<'_>, tail: &[&str]) -> Option<usize> {
         {
             // The account's reference proof binds the counted object.
             count + words.len() + 4
+        }
+        // CR 608.2h: "[N] for each [opponent | player] who ...". The typed
+        // lowerer proves the players' own filter.
+        (Quantity::PerPlayer(factor), None)
+            if printed == Quantity::Fixed(factor)
+                && matches!(after, ["for", "each", "opponent" | "player", ..]) =>
+        {
+            count + 3
         }
         (quantity, None) if quantity == printed => count,
         _ => return None,

@@ -29,7 +29,7 @@ impl RulesTxn {
         let target = match what {
             SetExpr::One {
                 object: Ref::Source,
-            } => entry.source,
+            } => entry.source_id()?,
             SetExpr::One {
                 object: Ref::Target { slot },
             } => {

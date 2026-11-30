@@ -93,13 +93,13 @@ fn simultaneous_deaths_share_lookback_observers_including_both_dying_artists() {
             .rules
             .pending_triggers
             .iter()
-            .filter(|t| t.source == fact.object)
+            .filter(|t| t.source == Some(fact.object))
             .collect();
         assert_eq!(captured.len(), 2);
         assert!(
             captured
                 .iter()
-                .all(|t| t.source_facts == fact && t.controller == fact.controller)
+                .all(|t| t.source_facts.as_ref() == Some(&fact) && t.controller == fact.controller)
         );
     }
     for occurrence in receipt.occurrences {
@@ -159,7 +159,7 @@ fn enters_use_resulting_battlefield_and_other_excludes_exact_source() {
         .rules
         .pending_triggers
         .iter()
-        .map(|t| t.source.card)
+        .map(|t| t.source.unwrap().card)
         .collect();
     assert_eq!(
         sources,
@@ -170,10 +170,13 @@ fn enters_use_resulting_battlefield_and_other_excludes_exact_source() {
         .rules
         .pending_triggers
         .iter()
-        .find(|t| t.source.card == CardId(4))
+        .find(|t| t.source.unwrap().card == CardId(4))
         .unwrap();
-    assert_eq!(visionary.source.incarnation, 1);
-    assert_eq!(visionary.source_facts.zone, Zone::Battlefield);
+    assert_eq!(visionary.source.unwrap().incarnation, 1);
+    assert_eq!(
+        visionary.source_facts.as_ref().unwrap().zone,
+        Zone::Battlefield
+    );
     let mut g = game();
     let leave = movement(&g, 3, Zone::Hand { owner: PlayerId(0) });
     g.commit_batch(BatchCause::Fixture, leaf(leave)).unwrap();
@@ -184,7 +187,7 @@ fn enters_use_resulting_battlefield_and_other_excludes_exact_source() {
             .rules
             .pending_triggers
             .iter()
-            .map(|t| t.source.card)
+            .map(|t| t.source.unwrap().card)
             .collect::<BTreeSet<_>>(),
         [CardId(17), CardId(29)].into()
     );

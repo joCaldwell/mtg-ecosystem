@@ -449,8 +449,8 @@ impl RulesTxn {
             && change.destination == Zone::Battlefield
             && change.successor.card == source.card
             && source.incarnation.checked_add(1) == Some(change.successor.incarnation)
-            && matches!(&self.state.rules.frame, Frame::Resolve { frame } if frame.stack_id == *stack_id && self.entry(frame.stack_id).is_ok_and(|entry| entry.source == *source))
-            && spell.source == *source
+            && matches!(&self.state.rules.frame, Frame::Resolve { frame } if frame.stack_id == *stack_id && self.entry(frame.stack_id).is_ok_and(|entry| entry.source == Some(*source)))
+            && spell.source == Some(*source)
             && spell.id == *stack_id
             && spell.controller == *player
             && spell.kind.is_spell()
@@ -744,10 +744,11 @@ impl RulesTxn {
         else {
             return Ok(None);
         };
-        if matches!(ability, EffectiveTriggerAbility::Followup { .. }) {
+        if !matches!(ability, EffectiveTriggerAbility::Intrinsic { .. }) {
             return Ok(None);
         }
-        let definition = self.effective_trigger(stack.source, stack.program_face(), *ability)?;
+        let definition =
+            self.effective_trigger(stack.source_id()?, stack.program_face(), *ability)?;
         let Some(condition) = intervening(&definition)? else {
             return Ok(None);
         };
@@ -755,7 +756,7 @@ impl RulesTxn {
             &condition,
             &self.state.rules.cast_history,
             stack.controller,
-            stack.source,
+            stack.source_id()?,
             stack
                 .source_facts
                 .as_ref()
@@ -772,7 +773,7 @@ impl RulesTxn {
             ),
         )?;
         self.record_event(Event::TriggerConditionChecked {
-            source: stack.source,
+            source: stack.source_id()?,
             controller: stack.controller,
             ability: *ability,
             stage: InterveningStage::ResolutionStart { stack_id: stack.id },
@@ -794,7 +795,7 @@ impl RulesTxn {
             StackKind::Triggered {
                 ability: ability @ EffectiveTriggerAbility::Intrinsic { .. },
                 ..
-            } => Some(self.effective_trigger(entry.source, entry.program_face(), ability)?),
+            } => Some(self.effective_trigger(entry.source_id()?, entry.program_face(), ability)?),
             _ => None,
         };
         let expected = match &definition {
@@ -828,7 +829,7 @@ impl RulesTxn {
                 if check.validates(
                     &condition,
                     entry.controller,
-                    entry.source,
+                    entry.source_id()?,
                     self.intervening_card_bound(entry.controller, &condition),
                     witness,
                 ) =>

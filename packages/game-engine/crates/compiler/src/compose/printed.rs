@@ -270,6 +270,15 @@ fn contains_path(field: &str, path: &str) -> bool {
             .is_some_and(|tail| tail.starts_with('/'))
 }
 
+/// CR 611.3, 601.2i: this clause limits use of a static permission.
+fn own_turn_cast_limit(ability: &ast::Ability) -> bool {
+    matches!(ability, ast::Ability::Static(block)
+        if matches!(&*block.effect, ast::StaticEffect::PlayPermission(permission)
+            if matches!(permission.permission.use_limit.as_deref(),
+                Some(ast::CardPlayInstructionUseLimit::Turn(limit))
+                    if limit.maximum == 1 && limit.during == ast::CardPlayInstructionUseLimitTurnDuring::Your)))
+}
+
 struct Carriers {
     clauses: Vec<(String, PrintedClause)>,
     unbounded: BTreeSet<String>,
@@ -289,6 +298,12 @@ impl Carriers {
         // an attack cost, read whole by its lowerer.
         if resolution::closed_attack_cost(ability).is_some() {
             clauses.push(("/effect/rule/who".to_owned(), PrintedClause::Unless));
+        }
+        if own_turn_cast_limit(ability) {
+            clauses.push((
+                "/effect/permission/useLimit".to_owned(),
+                PrintedClause::Condition,
+            ));
         }
         let mut unbounded = BTreeSet::new();
         for (path, node) in paths.nodes() {
@@ -407,6 +422,11 @@ pub(super) fn choices_printed(
     carriers.add("", None, &mut found);
     let text = rules_text(line);
     entry_decline_printed(&text, ability)?;
+    if own_turn_cast_limit(ability)
+        && !text.starts_with("once during each of your turns, you may cast ")
+    {
+        return Err(disagrees());
+    }
     if printed(&text, statics) != found {
         return Err(disagrees());
     }

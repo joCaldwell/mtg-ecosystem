@@ -48,7 +48,7 @@ pub(in crate::engine) enum EntryChoice {
 pub(super) struct EntryModifiers {
     pub(super) tapped: bool,
     pub(super) accepted: Option<bool>,
-    pub(super) attached_to: Option<ObjectId>,
+    pub(super) attached_to: Option<AttachmentHost>,
     pub(super) resolving_spell: Option<StackId>,
     pub(super) effects: EntryEffects,
 }

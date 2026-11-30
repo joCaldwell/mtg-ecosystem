@@ -178,6 +178,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     }
     let permanent = permanent(&source.type_line);
     let entry_choices = entry_choices(&typed);
+    let linked_exile = linked_exile::pair(&typed);
     let mut blocks = Vec::with_capacity(typed.len());
     for (block, (typed, line)) in typed.iter().zip(&face.lines).enumerate() {
         // CR 106.6: a mana ability's spending rider in one of the exact
@@ -188,10 +189,15 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         // reads whole.
         let omit = crate::resolution::closed_subtree(typed);
         let mut paths = AbilityPaths::new(typed);
-        if let Some(omit) = omit {
-            paths.omit_subtree(omit);
+        let mut whole = attached_player::whole_operands(typed);
+        whole.extend(omit.map(str::to_owned));
+        if linked_exile.is_some_and(|(_, leave)| leave == block) {
+            whole.extend(linked_exile::RETURN_OPERANDS.map(str::to_owned));
         }
-        let tree = Tree::new(typed, omit);
+        for operand in &whole {
+            paths.omit_subtree(operand);
+        }
+        let tree = Tree::new_omitting(typed, &whole);
         if let Err(decline) = unadmitted(&tree) {
             return Ok(Err(decline));
         }
@@ -581,8 +587,15 @@ fn holder(path: &str) -> Option<(&str, &str)> {
 impl<'a> Tree<'a> {
     /// The walk of `ability`, without the subtree at `omit`.
     fn new(ability: &'a ast::Ability, omit: Option<&str>) -> Self {
+        Self::new_omitting(
+            ability,
+            &omit.map(str::to_owned).into_iter().collect::<Vec<_>>(),
+        )
+    }
+
+    fn new_omitting(ability: &'a ast::Ability, omit: &[String]) -> Self {
         let omitted = |path: &str| {
-            omit.is_some_and(|omit| {
+            omit.iter().any(|omit| {
                 path.strip_prefix(omit)
                     .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
             })
@@ -700,29 +713,6 @@ fn unadmitted(tree: &Tree<'_>) -> Proof<()> {
                 N::Ability(ability) if !admitted_ability(ability) => return Err(tag("kind")),
                 N::Effect(effect) => {
                     instruction_position(tree, path)?;
-                    match effect {
-                        ast::Effect::Variant53(status)
-                            if status.effect == ast::EffectVariant53Effect::BecomeMonarch =>
-                        {
-                            return Err(Decline(
-                                "vocabulary:effect=become-monarch:designation-and-source-independent-triggers".into(),
-                            ));
-                        }
-                        ast::Effect::ExileUntil(exile) => {
-                            let missing = match exile.until.as_ref() {
-                                ast::EffectExileUntilUntil::LeavesBattlefield(_) => {
-                                    "immediate-linked-return-on-departure"
-                                }
-                                ast::EffectExileUntilUntil::BecomesMonarch(_) => {
-                                    "immediate-linked-return-on-designation"
-                                }
-                            };
-                            return Err(Decline(format!(
-                                "vocabulary:effect=exile-until:{missing}"
-                            )));
-                        }
-                        _ => {}
-                    }
                     if !admitted_effect(effect) {
                         return Err(tag("effect"));
                     }
@@ -816,6 +806,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
     use ast::Effect as E;
     match effect {
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
+        E::Variant53(status) => matches!(status.effect, ast::EffectVariant53Effect::BecomeMonarch),
         _ => matches!(
             effect,
             E::AddMana(_)
@@ -836,7 +827,9 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Discard(_)
                 | E::Draw(_)
                 | E::Exile(_)
+                | E::ExileUntil(_)
                 | E::Fight(_)
+                | E::ForEach(_)
                 | E::GainAbilities(_)
                 | E::GainControl(_)
                 | E::GrantPlayPermission(_)
@@ -856,6 +849,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::ReturnToHand(_)
                 | E::Reveal(_)
                 | E::Sacrifice(_)
+                | E::ScanLibrary(_)
                 | E::Search(_)
                 | E::SelfReplacement(_)
                 | E::SetPt(_)
@@ -921,6 +915,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::Enters(_)
                 | T::FirstEachTurn(_)
                 | T::GainsLife(_)
+                | T::IsAttacked(_)
                 | T::IsDealtDamage(_)
                 | T::Leaves(_)
                 | T::PhaseInTurn(_)
@@ -999,6 +994,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::ManaSymbols(_)
             | A::Minus(_)
             | A::OpponentCount(_)
+            | A::PlayerCount(_)
             | A::Plus(_)
             | A::Product(_)
             | A::StartingLifeTotal(_)
@@ -1045,7 +1041,12 @@ fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
     for (field, printed) in [
         ("additional-costs", additional_costs.is_some()),
         ("companion", companion.is_some()),
-        ("enchant-player:attachment-host", enchant_player.is_some()),
+        (
+            "enchant-player:attachment-host",
+            enchant_player.is_some_and(|host| {
+                host != ast::KeywordInstanceEnchantPlayer::Player || keyword.keyword != "enchant"
+            }),
+        ),
         ("gift", gift.is_some()),
         ("materials", materials.is_some()),
         ("paired-with", paired_with.is_some()),
@@ -2029,6 +2030,15 @@ impl<'a> Walker<'a> {
 
     /// A relation word at `path`, printed in `field`.
     fn word(&mut self, path: &str, field: &str, word: &str, you: You) -> Proof<()> {
+        // CR 610.3c: both words are fixed by the typed ExileUntil return.
+        if matches!(
+            (field, word),
+            ("to", "previous-zone") | ("battlefieldController", "owner")
+        ) && path.rsplit_once("/return/").is_some_and(|(effect, _)| {
+            matches!(self.paths.effect(effect), Some(ast::Effect::ExileUntil(_)))
+        }) {
+            return Ok(());
+        }
         match relation(field, word) {
             Relation::Controller => {
                 let you = controller(you)?;
@@ -2594,6 +2604,17 @@ impl<'a> Walker<'a> {
                     };
                     self.derive(path.to_owned(), PlayerRelation::Defending, of);
                 }
+                // CR 102.2-102.3, 608.2h: the players a count reads, each by
+                // its own measure; the base and filter are walked as members.
+                Some(PlayerRef::Filtered(_))
+                    if path.strip_suffix("/of").is_some_and(|count| {
+                        tree.nodes(count).any(|node| {
+                            matches!(node, AbilityNode::Amount(ast::Amount::PlayerCount(_)))
+                        })
+                    }) =>
+                {
+                    self.evaluated(path.to_owned());
+                }
                 _ => return Err(Decline(format!("player:{printed}"))),
             }
         } else if field == Some("to")
@@ -2822,6 +2843,13 @@ impl<'a> Walker<'a> {
                 },
                 path.to_owned(),
             ));
+            // CR 701.20a, 608.2c: revealing cards "until" some are found
+            // selects those cards from the group the step produced: "that
+            // card" names the found card and "the rest" the others.
+            if let Some(ast::Effect::ScanLibrary(_)) = effect {
+                self.refined.push(path.to_owned());
+                self.named.push((Named::Selection, format!("{path}/until")));
+            }
         } else if let Some(effect) = effect {
             if evidence::introduces(effect) {
                 self.introduced.push(path.to_owned());
@@ -2884,6 +2912,11 @@ impl<'a> Walker<'a> {
         let sentence_of = |p: &str| {
             let (option, rest) = local(p);
             option + &rest.split('/').take(3).collect::<Vec<_>>().join("/")
+        };
+        let next_sentence = |p: &str| {
+            let sentence = sentence_of(p);
+            let (head, n) = sentence.rsplit_once('/')?;
+            Some(format!("{head}/{}", n.parse::<usize>().ok()? + 1))
         };
         // "If it's a permanent card": a condition testing its object as a card.
         let tests_card = path
@@ -2998,7 +3031,12 @@ impl<'a> Walker<'a> {
             if matches!(named, Named::Produced { .. } | Named::Selection)
                 && self.refined.contains(at)
             {
-                if singular {
+                // CR 701.20a: "reveal cards until you reveal a creature
+                // card. Put that card ...": one card named after a reveal
+                // "until" is the card found.
+                if singular
+                    || (one && matches!(self.paths.effect(at), Some(ast::Effect::ScanLibrary(_))))
+                {
                     continue;
                 }
                 return Err(no("pronoun:refined-group"));
@@ -3116,9 +3154,10 @@ impl<'a> Walker<'a> {
             }
             if one
                 && matches!(named, Named::Selection)
-                && at.ends_with("/for")
-                && sentence_of(at) == sentence_of(path)
-                && after(step_of(at).unwrap_or_default(), path)
+                && (at.ends_with("/for")
+                    && sentence_of(at) == sentence_of(path)
+                    && after(step_of(at).unwrap_or_default(), path)
+                    || at.ends_with("/until") && next_sentence(at) == Some(sentence_of(path)))
             {
                 found.push(candidate.0.clone());
             } else if sentence_of(at) == sentence_of(path) {
@@ -3177,6 +3216,8 @@ impl<'a> Walker<'a> {
         // onto the battlefield": the pronoun names the card the sentence's
         // search found, over objects an earlier sentence named; an object a
         // later instruction of the sentence made (CR 400.7) may be meant.
+        // CR 701.20a: "reveal cards ... until you reveal a creature card. Put
+        // that card onto the battlefield" names the card the reveal found.
         if let [card] = found.as_slice()
             && candidates.len() > 1
             && !near

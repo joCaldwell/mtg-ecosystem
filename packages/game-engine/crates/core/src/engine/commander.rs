@@ -88,13 +88,17 @@ impl RulesTxn {
         caster: PlayerId,
         from: Zone,
         x: Option<&Quantity>,
+        ordinary_graveyard: bool,
     ) -> Result<ManaCost, String> {
         let lock = self.cost_lock_inputs(source, caster, from)?;
         self.construct_spell_cost(
             source,
             from,
             x,
-            costs::SpellCostChoices::default(),
+            costs::SpellCostChoices {
+                ordinary_graveyard,
+                ..Default::default()
+            },
             None,
             &lock,
         )

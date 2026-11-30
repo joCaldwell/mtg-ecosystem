@@ -325,6 +325,11 @@ pub enum InstructionOutcome {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
+    DesignationChanged {
+        designation: mtg_contracts::kir::PlayerDesignation,
+        previous: Option<PlayerId>,
+        next: Option<PlayerId>,
+    },
     XAnnounced {
         stack_id: StackId,
         player: PlayerId,
@@ -344,12 +349,14 @@ pub enum Event {
     },
     TriggerCollected {
         trigger_id: TriggerId,
-        source: ObjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<ObjectId>,
         player: PlayerId,
         ability: EffectiveTriggerAbility,
         occurrence: TriggerOccurrenceId,
         witness: TriggerEventWitness,
-        source_facts: Box<ObjectBefore>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_facts: Option<Box<ObjectBefore>>,
     },
     TriggersOrdered {
         player: PlayerId,

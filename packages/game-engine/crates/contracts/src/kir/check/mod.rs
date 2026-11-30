@@ -792,7 +792,13 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Amount::OtherCastsManaValue { caster: player } => self.player(player),
             // CR 102.2-102.3, 608.2h: the live players of a relative set as
             // the verb reads it.
-            Amount::CountPlayers { players } => self.player(players),
+            Amount::CountPlayers { players, such_that } => {
+                self.player(players)?;
+                match such_that {
+                    Some(test) => self.player_test(test),
+                    None => Ok(()),
+                }
+            }
             Amount::CommandZoneCasts { .. } => kind("command-zone cast count outside its static"),
             Amount::TurnCasts { player } => self.player(player),
             // CR 604.3: characteristic-defining values have no kernel reader.
@@ -826,9 +832,12 @@ impl<'a, 'e> Walk<'a, 'e> {
         match to {
             Destination::Battlefield { controller, .. } => self.player(controller),
             Destination::Exile
+            | Destination::ExileUntilSourceLeaves
+            | Destination::ExileLinkedToSource
             | Destination::OwnerHand
             | Destination::OwnerLibraryTop
             | Destination::OwnerLibraryBottom
+            | Destination::OwnerLibraryBottomRandom
             | Destination::OwnerLibraryShuffled
             | Destination::OneTappedRestOwnerHand
             | Destination::OwnerGraveyard
@@ -1006,6 +1015,22 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    /// CR 109.4, 402.1: a player's own measure counts that player's
+    /// permanents or hand; the compared number is read for the controller.
+    fn player_test(&mut self, test: &PlayerTest) -> Result<(), KirError> {
+        if let PlayerMeasure::Controls { filter } = &test.measure {
+            if filter
+                .0
+                .iter()
+                .any(|atom| matches!(atom, Atom::ControlledBy { .. }))
+            {
+                return kind("player measure names its own controller");
+            }
+            self.set(&SetExpr::battlefield(filter.clone()))?;
+        }
+        self.amount(&test.value)
+    }
+
     fn delayed(&mut self, event: &DelayedEvent) -> Result<(), KirError> {
         match event {
             DelayedEvent::NextUpkeep { of } => self.player(of),
@@ -1016,6 +1041,8 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// Scope and type of every operand of a verb. Total over [`Verb`].
     fn operands(&mut self, verb: &Verb) -> Result<(), KirError> {
         match verb {
+            Verb::SetDesignation { holder, .. } => self.player(holder),
+            Verb::ReturnFromLinkedExile => Ok(()),
             Verb::MoveCapturedPermanent { .. } => Ok(()),
             Verb::Discard { player, amount, .. } => {
                 self.player(player)?;
@@ -1418,6 +1445,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 var,
                 player,
                 count,
+                until,
                 body,
             } => {
                 self.player(player)?;
@@ -1433,7 +1461,23 @@ impl<'a, 'e> Walk<'a, 'e> {
                     return unaudited("reveal library subject or count");
                 }
                 self.bound.push((*var, RefKind::RevealedLibrary));
+                // CR 701.20a: the found cards are revealed library cards
+                // matching a filter that reads no hidden or private state.
+                if let Some(until) = until {
+                    if until.found == *var {
+                        self.bound.pop();
+                        return kind("reveal binds one variable twice");
+                    }
+                    if let Err(error) = Self::library_card_filter(&until.filter) {
+                        self.bound.pop();
+                        return Err(error);
+                    }
+                    self.bound.push((until.found, RefKind::RevealedLibrary));
+                }
                 let result = self.nested(body, true);
+                if until.is_some() {
+                    self.bound.pop();
+                }
                 self.bound.pop();
                 result
             }
@@ -1919,6 +1963,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 102.3, 608.2h: the controller's live opponents.
             Amount::CountPlayers {
                 players: PlayerExpr::EachOpponent,
+                such_that: None,
             } => Ok(()),
             _ => unaudited("resolution count"),
         }
@@ -1957,6 +2002,19 @@ impl<'a, 'e> Walk<'a, 'e> {
             return self.check_signature(signature, operands);
         }
         match verb {
+            Verb::ReturnFromLinkedExile
+                if self.env.context == Context::Triggered
+                    && self.env.event.is_some_and(|event| {
+                        matches!(event.pattern(),
+                    EventPattern::LeavesBattlefield { object, without_dying: false }
+                        if *object == Pred::source())
+                    }) =>
+            {
+                Ok(())
+            }
+            Verb::ReturnFromLinkedExile => unaudited("linked exile return event"),
+            Verb::SetDesignation { holder, .. } if holder.is_you() => Ok(()),
+            Verb::SetDesignation { .. } => unaudited("designation holder"),
             Verb::GainLife { .. }
             | Verb::LoseLife { .. }
             | Verb::Draw { .. }
@@ -2182,6 +2240,12 @@ impl<'a, 'e> Walk<'a, 'e> {
 /// targets (`Definition::requirements`).
 fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
     match verb {
+        Verb::ReturnFromLinkedExile => {
+            out.insert(Capability::LinkedZoneReturnV1);
+        }
+        Verb::SetDesignation { .. } => {
+            out.insert(Capability::PlayerDesignationV1);
+        }
         Verb::GainLife { player, .. } | Verb::LoseLife { player, .. } => {
             life::capabilities(matches!(verb, Verb::GainLife { .. }), player, out)
         }
@@ -2235,8 +2299,15 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
             rule: ReplacementRule::Damage { prevention },
             ..
         } => modify::prevention_capabilities(prevention, out),
-        Verb::ExileLibraryTop { .. } | Verb::GrantPlay { .. } => {
+        Verb::ExileLibraryTop { .. } => {
             out.insert(Capability::ExilePlayPermissionV1);
+        }
+        Verb::GrantPlay { what, .. } => {
+            out.insert(if matches!(what, SetExpr::LiveResult { .. }) {
+                Capability::ExilePlayPermissionV1
+            } else {
+                Capability::GraveyardPlayPermissionV1
+            });
         }
         Verb::Mill { amount, .. } => {
             out.insert(if amount.is_announced_x() {
@@ -2388,6 +2459,7 @@ fn event_player_roles(event: &TriggerCondition) -> &'static [EventPlayerRole] {
         // CR 601.2: the caster of the triggering spell.
         EventPattern::Cast { .. } => &[EventPlayerRole::Caster],
         EventPattern::Draws { .. } => &[EventPlayerRole::DrawingPlayer],
+        EventPattern::AttachedPlayerAttacked => &[EventPlayerRole::AttackingOpponent],
         // CR 506.2: the player the attacking creature was attacking.
         EventPattern::AttacksUnblocked { .. } | EventPattern::BecomesBlocked { .. } => {
             &[EventPlayerRole::DefendingPlayer]
