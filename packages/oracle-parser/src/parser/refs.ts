@@ -92,6 +92,8 @@ export function parseCount(c: Cursor): Amount | null {
       const wn = wordNumber(t.value);
       if (wn !== undefined) {
         c.pos++;
+        // "up to one hundred target creatures" (Baldin, Century Herdmaster).
+        if (wn < 10 && c.word("hundred") !== null) return c.mark({ amount: "fixed", value: wn * 100 }, start);
         return c.mark({ amount: "fixed", value: wn }, start);
       }
     }
@@ -1429,6 +1431,26 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
 
 const PERSONAL_ZONE_WORDS = new Set(["hand", "graveyard", "library", "hands", "graveyards", "libraries"]);
 
+/** "that's enchanted by an Aura you control" / "with another Aura attached
+ * to it": some Aura matching the description is attached (CR 303.4). */
+function parseHasAttachedQualifier(c: Cursor): ObjectFilter | null {
+  return c.attempt(c => {
+    if (c.words("that's", "enchanted", "by") || c.words("that", "is", "enchanted", "by")) {
+      if (c.word("a", "an") === null) return null;
+      const aura = parseFilter(c);
+      return aura?.subtypes?.length === 1 && aura.subtypes[0] === "Aura" ? { hasAttached: aura } : null;
+    }
+    if (c.word("with") === null) return null;
+    const other = c.word("another") !== null;
+    if (!other && c.word("an", "a") === null) return null;
+    // The noun phrase reads "Aura attached to it" as one description.
+    const aura = parseFilter(c);
+    const to = aura?.attachedTo;
+    if (!aura || Object.keys(aura).join() !== "subtypes,attachedTo" || aura.subtypes!.join() !== "Aura" || !to || !("ref" in to) || to.ref !== "it") return null;
+    return { hasAttached: { subtypes: aura.subtypes!, ...(other ? { other: true as const } : {}) } };
+  });
+}
+
 function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | null {
   return c.attempt((c): ObjectFilter | null => {
     const characteristicRelation = parseCharacteristicRelationQualifier(c, { parseObjectRef });
@@ -1450,6 +1472,8 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
     if (costTapper) return head.relation ? null : costTapper;
     const parity = parseParityQualifier(c);
     if (parity) return head.parity ? null : parity;
+    const attached = head.hasAttached ? null : parseHasAttachedQualifier(c);
+    if (attached) return attached;
     // "permanents you own that your opponents control": a relative control
     // clause after an ownership qualifier (CR 108.3, 110.2).
     if (head.own === "you" && !head.control && !head.controlledBy
@@ -1467,7 +1491,12 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
       c.word("a", "an");
       return parseObjectRelationPredicate(c) ?? parseFilterExpression(c, true);
     });
-    if (predicate) return predicate;
+    if (predicate) {
+      // "that's an artifact or that has mana value 3 or less": two relative
+      // clauses on one noun, either of which admits the object.
+      const alternative = c.attempt(c => c.word("or") !== null && c.isWord("that") ? parseFilterQualifier(c, head) : null);
+      return alternative ? { anyOf: [predicate, alternative] } : predicate;
+    }
     const negatedPredicate = parseNegatedPredicate(c, c => parseFilterExpression(c, true));
     if (negatedPredicate) return negatedPredicate;
     const relation = parseObjectRelationPredicate(c);
@@ -1768,7 +1797,7 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
     if (zoneChange) return { relation: zoneChange };
     const eventRelation = parseObjectRelation(c) ?? parseDevouredRelation(c, parseObjectRef) ?? parseCountersPutRelation(c, parseCounterSpec);
     if (eventRelation) return { relation: eventRelation };
-    return parseCounterConstraint(c) ?? parseAbilityConstraint(c, head.cls === "spell");
+    return parseCounterConstraint(c) ?? parseAbilityConstraint(c);
   });
 }
 
@@ -1815,10 +1844,12 @@ function parseCounterConstraint(c: Cursor, predicate = false): ObjectFilter | nu
  * Under negation, "without flying or reach" requires both to be absent.
  * CR 702.1: a keyword can stand for one or more abilities.
  * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
-function parseAbilityConstraint(c: Cursor, spellHead = false): ObjectFilter | null {
+function parseAbilityConstraint(c: Cursor): ObjectFilter | null {
   return c.attempt(c => {
     // "a spell that has convoke" states the same test as "with convoke".
-    const mode = c.word("with", "without") ?? (spellHead && c.words("that", "has") ? "with" : null);
+    // So does "each of those cards that has suspend" (any head, singular
+    // or plural agreement).
+    const mode = c.word("with", "without") ?? (c.words("that", "has") || c.words("that", "have") ? "with" : null);
     if (!mode) return null;
     if (mode === "with" && c.words("no", "abilities")) return { hasAbilities: false };
     // "with a morph ability" / "with morph abilities" name the keyword ability.
@@ -2660,7 +2691,7 @@ const RESULT_EVENTS = {
  * link: tapped is otherwise a status and returned/drawn have no bare
  * definite form ("the tapped creature" is a current-state description). */
 const LINKED_RESULT_EVENTS = {
-  tapped: "tap", returned: "return", countered: "counter", milled: "mill", drawn: "draw", chosen: "choose",
+  tapped: "tap", returned: "return", countered: "counter", milled: "mill", drawn: "draw", chosen: "choose", created: "create",
 } as const;
 /** "The milled card(s)" does have a bare definite form: milled is never a
  * status, so it can only name the cards a mill just moved (CR 701.17a). */
@@ -2685,7 +2716,7 @@ function parseObjectRelation(c: Cursor): ObjectRelation | null {
       return source && { relation: "linked-creation", source };
     }
     if (!event) {
-      const linked = c.word("tapped", "returned", "countered", "milled", "drawn", "chosen") as keyof typeof LINKED_RESULT_EVENTS | null;
+      const linked = c.word("tapped", "returned", "countered", "milled", "drawn", "chosen", "created") as keyof typeof LINKED_RESULT_EVENTS | null;
       if (!linked || !c.words("this", "way")) return null;
       return { relation: "event-result", event: LINKED_RESULT_EVENTS[linked], scope: "this-way", ...(who ? { who } : {}) };
     }
@@ -2932,6 +2963,8 @@ function parseAtomicCondition(c: Cursor): Condition | null {
       // "As long as any player controls a black permanent": some player does.
       else if (c.words("any", "player")) who = { player: "a-player" };
       else if (c.words("that", "player")) who = { player: "that-player" };
+      // "unless they control a commander": only a player controls objects.
+      else if (c.isWord("they") && c.tokens[c.pos + 1]?.value === "control") { c.pos++; who = { player: "they" }; }
       else if (c.words("defending", "player")) who = { player: "defending-player" };
       else if (c.words("your", "team")) who = { player: "your-team" };
       // "no opponent controls a white creature": no opponent controls one.
@@ -2973,6 +3006,27 @@ function parseAtomicCondition(c: Cursor): Condition | null {
         return second && isSingleIndefinite(second) ? second : null;
       }) : null;
       if (also) return { condition: "all-of", conditions: [{ condition: "control", who, what }, { condition: "control", who: structuredClone(who), what: also }] };
+      // "you control a God, a Demigod, or a legendary enchantment": a comma
+      // list of indefinites ending in "or" is satisfied by any one of them.
+      const alternatives = !tied && isSingleIndefinite(what) ? c.attempt(c => {
+        const more: ObjectFilter[] = [];
+        for (;;) {
+          if (!c.punct(",")) return null;
+          const last = c.word("or") !== null;
+          if (!c.isWord("a", "an")) return null;
+          const next = parseObjectRef(c);
+          if (!next || next.ref !== "filter") return null;
+          // The object grammar reads the tail "a Demigod, or a legendary
+          // enchantment" as its own two-item list; that closes this one.
+          const tail = !last && Object.keys(next.filter).join() === "anyOf" && next.count.amount === "fixed" && next.count.value === 1;
+          if (tail) { more.push(...next.filter.anyOf!); return more.length >= 2 ? more : null; }
+          if (!isSingleIndefinite(next)) return null;
+          more.push(next.filter);
+          if (last) return more.length >= 2 ? more : null;
+        }
+      }) : null;
+      if (alternatives && what.ref === "filter")
+        return { condition: "control", who, what: { ref: "filter", filter: { anyOf: [what.filter, ...alternatives] }, count: what.count } };
       return { condition: "control", who, what };
     });
     if (control) return control;

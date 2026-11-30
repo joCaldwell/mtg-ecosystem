@@ -311,7 +311,10 @@ describe("spell and ability descriptions used by cast and activate triggers", ()
     assert.deepEqual(trigger("Whenever you cast a spell that has an Adventure"), {
       trigger: "cast", who: { player: "you" }, what: { cls: "spell", adventure: true },
     });
-    // The relative "that has" keyword test is limited to spell descriptions.
-    assert.equal(parseOracleText("Put a time counter on each of those cards that has suspend.", "Fixture", { typeLine: "Sorcery" }).ok, false);
+    // The relative "that has" keyword test restricts any description, here
+    // the referenced cards to those with suspend (Ecstatic Beauty).
+    const restricted = parseOracleText("Put a time counter on each of those cards that has suspend.", "Fixture", { typeLine: "Sorcery" });
+    assert.equal(restricted.ok, true);
+    assert.match(JSON.stringify(restricted), /"filter":\{"cls":"card","withAbility":\["suspend"\]\}/);
   });
 });

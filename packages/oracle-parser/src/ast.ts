@@ -3390,7 +3390,7 @@ export type ObjectRelation = {
    * (resolution choices, CR 608.2d, or "choose target …" declarations,
    * 601.2c), by whichever players chose; never a fresh choice. */
   | { relation: "event-result"; event: "exile" | "sacrifice" | "discard" | "reveal" | "destroy"
-      | "tap" | "return" | "counter" | "mill" | "draw" | "die" | "cast" | "choose"; scope: "contextual" | "this-way" }
+      | "tap" | "return" | "counter" | "mill" | "draw" | "die" | "cast" | "choose" | "create"; scope: "contextual" | "this-way" }
   /** A completed move into the stated zone ("put into your graveyard from
    * the battlefield this turn", "returned to your hand this way", "exiled
    * from their hand this way": to exile, with that origin). Each move
@@ -3504,6 +3504,10 @@ export interface ObjectFilter {
    * A query/set operand tests membership: at least one related object matches.
    * Explicit universal or numeric relation quantifiers are unsupported. */
   attachedTo?: ObjectRef | PlayerRef;
+  /** CR 303.4, 301.5: at least one permanent matching this is attached to
+   * the filtered object ("enchanted by an Aura you control", "with another
+   * Aura attached to it"). */
+  hasAttached?: ObjectFilter;
   blocking?: ObjectRef;
   blockedBy?: ObjectRef;
   /** CR 508.1b, 506.4c: currently attacking one of these players or
