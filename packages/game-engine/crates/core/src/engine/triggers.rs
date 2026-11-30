@@ -1240,6 +1240,11 @@ impl RulesTxn {
                 // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
                 ProposedEvent::DeclareAttackers { .. } => {
                     let attacks = &occurrence.actual.attacks;
+                    let active = before
+                        .state
+                        .rules
+                        .active
+                        .ok_or("attack declaration has no active player")?;
                     let mut witnesses = Vec::new();
                     let mut declared = Vec::with_capacity(attacks.len());
                     // CR 508.1m, 603.10, 702.149a, 702.105a: training and
@@ -1253,7 +1258,14 @@ impl RulesTxn {
                     let most = self.apnap_players().into_iter().map(life).max().cloned();
                     for (attacker, defender, planeswalker) in attacks {
                         let prior = before.object_before(*attacker)?;
-                        declared.push(self.object_before(*attacker)?);
+                        // CR 508.1k: only creatures still controlled by the
+                        // active player become attacking at the declaration.
+                        let current = self.object_before(*attacker)?;
+                        if current.controller == active
+                            && current.characteristics.has_type(CardKind::Creature)
+                        {
+                            declared.push(current);
+                        }
                         let mut outpowered = false;
                         if let Some(own) = power(*attacker)? {
                             for (other, _, _) in attacks {
@@ -1281,9 +1293,9 @@ impl RulesTxn {
                             most_life,
                         });
                     }
-                    if let Some(first) = declared.first() {
+                    if !declared.is_empty() {
                         witnesses.push(TriggerEventWitness::AttackDeclared {
-                            player: first.controller,
+                            player: active,
                             attackers: declared,
                         });
                     }

@@ -52,8 +52,8 @@
 //! relation field's player word (`relation:<field>=<word>`); a
 //! nested ability other than a quoted grant, or a delayed or reflexive
 //! trigger whose instructions take unproved relations or bound values;
-//! only a reflexive body after a fixed mana payment may name its own
-//! targets (CR 603.7, 603.12). A pronoun inside a delayed trigger whose event
+//! only a reflexive body after fixed mana payment or the source's death-event
+//! exile may name its own targets (CR 603.7, 603.12). A pronoun inside a delayed trigger whose event
 //! has an object (CR 603.7c); more than one binding or an unannounced X; a
 //! keyword cost of a static keyword; a payer chosen at resolution ("unless
 //! any player pays"); intrinsic payment choices; an entry, alternative-cost
