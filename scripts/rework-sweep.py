@@ -589,7 +589,7 @@ def markdown(report):
                               ('Unselected mana payment proposal sites', metrics['unselected_mana_payment_proposal_sites']['count']),
                               ('Closed mana restriction variants', metrics['closed_mana_restrictions']['count']),
                               ('Binder fields', metrics['binder_fields']['count']),
-                              ('Retired R4 cut references', metrics['retired_cut_references']['count']),
+                              ('Retired cut admission references', metrics['retired_cut_references']['count']),
                               *((f'Mechanic-named {group}', data['count'])
                                 for group, data in metrics['mechanic_named_variants'].items())]), ''])
     return '\n'.join(lines)

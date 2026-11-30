@@ -20,12 +20,13 @@ def binder_guardrails(archive):
     return {'binder_fields': {'count': len(fields), 'names': sorted(fields)}}
 
 
-def retired_cut_references(crates, sources):
-    """Count live references to the retired R4 archive cut.
+def retired_cut_references(crates, sources, literals):
+    """Count R4 references and R5/R6 routes into current source admission.
 
-    Rust code (comments and literals masked) naming `ArchiveCut::R4` or
-    declaring the variant, registry rows with cut `r4`, and tracked R4
-    fixture files.
+    R4 is unregistered. R5 and R6 remain registered for frozen archive and
+    fixture tools. Count legacy intake at the single-row compile entry,
+    recompilation in runtime replay, and legacy fields on the current row
+    decoder. Registry references (including the R7 baseline) stay live.
     """
     names = []
     for name, code in sorted(sources.items()):
@@ -41,6 +42,32 @@ def retired_cut_references(crates, sources):
     if fixtures.exists():
         names.extend(sorted(path.relative_to(fixtures).as_posix() for path in fixtures.rglob('*')
                             if re.search(r'(^|-)r4(-|\.|$)', path.name)))
+    legacy_routes = (r'\b(?:ArchiveCut::R[56]|ArchiveEvidence::verify_fixture'
+                     r'|CardInput::(?:frozen_)?fixture|frozen::read_r[56]'
+                     r'|lower_frozen_fixture|compile_frozen_witness)\b')
+    path = 'compiler/src/lib.rs'
+    code = sources.get(path, '')
+    if entry := re.search(r'\bpub fn compile\s*\(', code):
+        names.extend(f'{path}:compile:{match.group()}' for match in
+                     re.finditer(legacy_routes, body(code, entry.end())))
+    path = 'sim/src/main.rs'
+    code = sources.get(path, '')
+    names.extend(f'{path}:{match.group()}' for match in
+                 re.finditer(legacy_routes + r'|\bembedded_catalog\b', code))
+    for path in ('compiler/src/ingest/r6.rs', 'compiler/src/ingest/schema5.rs'):
+        code = sources.get(path, '')
+        if row := re.search(r'\bstruct Schema5Record\b', code):
+            names.extend(f'{path}:Schema5Record::{match[1]}' for match in re.finditer(
+                r'\b(binding|binding_sha256|resolution|resolution_sha256)\s*:',
+                body(code, row.end())))
+    path = 'contracts/src/archives.rs'
+    code = sources.get(path, '')
+    if header := re.search(r'\bfn validate_header\s*\(', code):
+        opening = code.index('{', header.end())
+        closing = opening + len(body(code, header.end())) + 1
+        names.extend(f'{path}:validate_header:{literal[1:-1]}'
+                     for offset, literal in literals.get(path, []) if opening < offset < closing
+                     and literal in ('"bindingSummary"', '"resolutionSummary"'))
     return {'count': len(names), 'names': names}
 
 
@@ -1293,7 +1320,7 @@ def guardrails(crates):
             sources, 'core/src/engine/api/event_vocabulary.rs', 'enum Event {', 'Event', {'PlayersLost'}),
         'sampled_world_shortcuts': sampled_world_shortcuts(sources),
         'closed_mana_restrictions': {'count': len(mana_restrictions), 'names': sorted(mana_restrictions)},
-        'retired_cut_references': retired_cut_references(crates, sources),
+        'retired_cut_references': retired_cut_references(crates, sources, literals),
         'closed_group_node_references': closed_group_sites(sources),
         'closed_kir_vocabulary': closed_kir_vocabulary(enums),
         'direct_kernel_routes': direct_kernel_routes(dispatch_body),

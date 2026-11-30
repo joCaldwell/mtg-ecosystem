@@ -1,5 +1,8 @@
 //! Offline data-manifest catalog construction. No profile admission lives here.
-use crate::{CompileResult, compile, fixtures};
+use crate::{
+    CompileResult, compile_result, fixtures,
+    ingest::{ArchiveEvidence, CardInput},
+};
 use mtg_contracts::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -192,8 +195,27 @@ fn fixture_registry(
     Ok(proposed.into())
 }
 
-fn compiled(file: &str, header: &str, raw: &str) -> Result<Definition, CatalogError> {
-    match compile(header, raw) {
+pub(crate) fn lower_frozen_fixture(
+    archive: &AcceptedArchive,
+    raw: &str,
+) -> Result<Definition, crate::Failure> {
+    let verified = ArchiveEvidence::verify_fixture(archive, raw)?;
+    let input = CardInput::frozen_fixture(raw, verified.as_ref());
+    crate::compose::lower(archive, input)
+}
+
+/// Reproduce a frozen compiler witness, including intentionally edited R5 rows.
+#[cfg(any(test, feature = "frozen-witness"))]
+pub fn compile_frozen_witness(header: &str, raw: &str) -> CompileResult {
+    compile_result(
+        accepted_manifest(header)
+            .map_err(|e| crate::invalid("manifest", e))
+            .and_then(|archive| lower_frozen_fixture(archive, raw)),
+    )
+}
+
+fn compiled(file: &str, archive: &AcceptedArchive, raw: &str) -> Result<Definition, CatalogError> {
+    match compile_result(lower_frozen_fixture(archive, raw)) {
         CompileResult::Lowered { definition } => Ok(*definition),
         CompileResult::Unsupported { path, reason } => Err(CatalogError::UnsupportedSource {
             file: file.to_owned(),
@@ -268,7 +290,7 @@ fn build_with(
             )
             .into());
         }
-        let definition = compiled(file, &header, &raw)?;
+        let definition = compiled(file, archive, &raw)?;
         if definition.oracle_id != row.oracle_id
             || definition.provenance.source_sha256 != row.source_sha256
             || Some(definition.provenance.ast_sha256.as_str()) != row.ast_sha256.as_deref()
@@ -1157,7 +1179,7 @@ mod guard_tests {
             strict_read(&fs::read_to_string(scratch.0.join("provenance.json")).unwrap()).unwrap();
         assert_eq!(p.records[0].ast_sha256, None);
         assert!(matches!(
-            compile(fixtures::MANIFEST, std::str::from_utf8(&bytes).unwrap()),
+            compile_frozen_witness(fixtures::MANIFEST, std::str::from_utf8(&bytes).unwrap()),
             CompileResult::Unsupported { .. }
         ));
     }
@@ -1192,7 +1214,7 @@ mod guard_tests {
             strict_read(&fs::read_to_string(scratch.0.join("provenance.json")).unwrap()).unwrap();
         assert_eq!(p.records[0].ast_sha256, None);
         assert!(!matches!(
-            compile(fixtures::MANIFEST, std::str::from_utf8(&bytes).unwrap()),
+            compile_frozen_witness(fixtures::MANIFEST, std::str::from_utf8(&bytes).unwrap()),
             CompileResult::Lowered { .. }
         ));
     }

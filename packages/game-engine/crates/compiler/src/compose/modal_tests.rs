@@ -2,6 +2,7 @@
 //! ordinary program in printed order, and every departure from the printed
 //! declaration rejects by name (CR 601.2b, 700.2a-d, 608.2c).
 use super::*;
+use crate::compile_frozen_witness as compile;
 use serde_json::json;
 
 const R5: &str = include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json");

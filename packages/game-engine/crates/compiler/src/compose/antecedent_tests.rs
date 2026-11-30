@@ -5,6 +5,7 @@
 //! 700.7.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use crate::compile_frozen_witness as compile;
 use crate::reference_trace::{Bound, Resolved, traced};
 
 macro_rules! record {

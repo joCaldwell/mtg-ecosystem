@@ -40,6 +40,38 @@ pub(super) fn changed_source(raw: &str, change: impl FnOnce(&mut serde_json::Val
 }
 
 #[test]
+fn single_record_compile_requires_the_current_cut() {
+    macro_rules! fixture {
+        ($path:literal) => {
+            include_str!(concat!("../../../../tests/fixtures/", $path))
+        };
+    }
+
+    for manifest in [
+        fixtures::MANIFEST,
+        fixture!(
+            "archive-manifest-r6-candidate-6a4226a5e7c5ed8d0044770ac4ededc8c2e5586217b80e53b454dd4a9f952b37.json"
+        ),
+        fixture!(
+            "archive-manifest-r6-candidate-1732e894984e0574d8ae100411c9f01fc22aca12baaa46cd64bc43d7fab7b4af.json"
+        ),
+    ] {
+        assert!(matches!(
+            compile(manifest, "not a record"),
+            CompileResult::Invalid { path, .. } if path == "manifest"
+        ));
+    }
+
+    let r7 = fixture!(
+        "archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
+    );
+    let raw = fixture!("phase1-r7/a47b71df-9357-4118-90c0-f86fca6d362b.json");
+    let current = compile(r7, raw);
+    assert!(matches!(current, CompileResult::Lowered { .. }));
+    assert_eq!(current, compile_frozen_witness(r7, raw));
+}
+
+#[test]
 fn rejects_hash_version_unknown_field_and_incomplete_face() {
     let raw = include_str!("../../../../tests/fixtures/phase1-r5/unsummon.json");
     for bad in [
@@ -53,12 +85,15 @@ fn rejects_hash_version_unknown_field_and_incomplete_face() {
         raw.replace("\"sourceFaceIndex\":0", "\"sourceFaceIndex\":1"),
     ] {
         assert!(!matches!(
-            compile(fixtures::MANIFEST, &bad),
+            compile_frozen_witness(fixtures::MANIFEST, &bad),
             CompileResult::Lowered { .. }
         ));
     }
     let bad = fixtures::MANIFEST.replace("\"schemaVersion\":4", "\"schemaVersion\":3");
-    assert!(matches!(compile(&bad, raw), CompileResult::Invalid { .. }));
+    assert!(matches!(
+        compile_frozen_witness(&bad, raw),
+        CompileResult::Invalid { .. }
+    ));
 }
 
 #[test]

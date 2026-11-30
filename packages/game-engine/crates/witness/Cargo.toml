@@ -9,7 +9,7 @@ publish.workspace = true
 # mtg-compiler and run through mtg-core's `testkit` surface. No production crate
 # depends on this package, and engine build identity excludes it.
 [dependencies]
-mtg-compiler.workspace = true
+mtg-compiler = { workspace = true, features = ["frozen-witness"] }
 mtg-contracts.workspace = true
 mtg-core = { workspace = true, features = ["testkit"] }
 mtg-observe.workspace = true

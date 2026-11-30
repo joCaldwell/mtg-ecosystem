@@ -226,7 +226,7 @@ mod tests {
     fn fixture(raw: &str) -> (BlockResolution, Value) {
         let manifest = include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json");
         let (compiled, trace) =
-            crate::reference_trace::traced_record(|| crate::compile(manifest, raw));
+            crate::reference_trace::traced_record(|| crate::compile_frozen_witness(manifest, raw));
         assert!(matches!(compiled, crate::CompileResult::Lowered { .. }));
         let account = trace.proved_account.unwrap();
         let block = serde_json::from_value(account["faces"][0]["blocks"][0].clone()).unwrap();

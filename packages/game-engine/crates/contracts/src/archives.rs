@@ -163,6 +163,28 @@ fn validate_header(
     a: &AcceptedArchive,
     registry: &[AcceptedArchive],
 ) -> Result<(), String> {
+    const R7_FIELDS: &[&str] = &[
+        "artifactKind",
+        "baseline",
+        "cardsChecked",
+        "cardsOk",
+        "corpus",
+        "cut",
+        "excluded",
+        "executable",
+        "inputRecords",
+        "linesChecked",
+        "linesOk",
+        "nameCatalog",
+        "paperEvidence",
+        "parser",
+        "printed",
+        "printedSummary",
+        "recordType",
+        "rules",
+        "schemaVersion",
+        "scope",
+    ];
     if m["recordType"] != "manifest"
         || m["artifactKind"] != "oracle-ast-archive"
         || m["executable"] != false
@@ -198,9 +220,9 @@ fn validate_header(
                                 && m["baseline"]["manifestSha256"] == r.manifest_sha256
                                 && m["baseline"]["fileSha256"].as_str() == r.file_sha256.as_deref()
                         })
-                        && ["legacy", "bindingSummary", "resolutionSummary"]
-                            .iter()
-                            .all(|key| m.get(key).is_none())
+                        && m.as_object().is_some_and(|header| {
+                            header.keys().all(|key| R7_FIELDS.contains(&key.as_str()))
+                        })
                 }
             };
             let cut = match a.cut {
