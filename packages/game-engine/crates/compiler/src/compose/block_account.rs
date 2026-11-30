@@ -2900,10 +2900,10 @@ impl<'a> Walker<'a> {
         // last move ("sacrifice a land. If you do, search ... put them onto
         // the battlefield") is not an object that move could have named.
         let selected_after_move = matches!(entry, ResolvedRef::StepResult(result)
-            if result.role == StepResultRole::Selection
-                && self.last_move.as_deref().is_some_and(|moved| {
-                    after(moved, &result.step) && step_of(&result.step) != Some(moved)
-                }));
+        if result.role == StepResultRole::Selection
+            && self.last_move.as_deref().is_some_and(|moved| {
+                after(moved, &result.step) && step_of(&result.step) != Some(moved)
+            }));
         if self.moved_before && !selected_after_move {
             return Err(no("pronoun:after-move"));
         }
@@ -4068,11 +4068,7 @@ mod tests {
                 cuts!("2244bef9-1e4e-44ed-9b27-810f04f9e611"),
             ), // Entrapment Maneuver
             (
-                "account:pronoun:ambiguous",
-                cuts!("65d63518-3261-40b5-87b8-19c152b29ee3"),
-            ), // Roiling Regrowth
-            (
-                "account:pronoun:not-direct",
+                "account:printed:recipient:/effects/0/steps/1",
                 cuts!("860e744d-899c-43c7-84bb-d52c69d2f45a"),
             ), // Oblation
             (

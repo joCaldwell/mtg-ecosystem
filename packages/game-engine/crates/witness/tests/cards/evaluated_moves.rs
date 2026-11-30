@@ -555,11 +555,12 @@ fn reanimated_creature_triggers_for_its_controller_and_returns_to_its_owner() {
 
 /// CR 401.4: a permanent goes on top of or under its owner's library. No
 /// seat receives a library position the others lack, and the same seed
-/// plays the same way. Oblation's "shuffles it into their library" refers to
-/// its target through a pronoun the block account declines.
+/// plays the same way. Oblation's "shuffles it into their library" binds
+/// "it" to its target, but "then draws two cards" names the owner as an
+/// unprinted recipient the block account declines.
 #[test]
 fn library_moves_place_on_top_or_bottom_deterministically() {
-    crate::account_rejects(OBLATION, "account:pronoun:not-direct");
+    crate::account_rejects(OBLATION, "account:printed:recipient:/effects/0/steps/1");
     let run = || {
         let mut setup = board(&[RUN_AGROUND, NATURAL_OBSOLESCENCE], 2)
             .permanent_or_hand("Run Aground", 0, 0, true)

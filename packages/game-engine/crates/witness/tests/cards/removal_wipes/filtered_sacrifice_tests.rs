@@ -139,22 +139,20 @@ fn filtered_sacrifice_apnap_suspends_before_any_move() {
     ));
 }
 
-/// Roiling Regrowth and Planar Engineering sacrifice lands, then "put them
-/// onto the battlefield tapped": "them" could name the sacrificed or the
-/// found lands, an ambiguity the block account declines. A land with
+/// Planar Engineering: "Sacrifice two lands. Search your library for four
+/// basic land cards, put them onto the battlefield tapped": "them" agrees in
+/// number with both the sacrificed and the found lands, an ambiguity the
+/// block account declines. Roiling Regrowth's single sacrificed land cannot
+/// be "them" (witnessed in `library::pronoun_antecedents`). A land with
 /// hexproof keeps its own located rejection.
 #[test]
 fn sacrifice_then_search_rejects_its_ambiguous_found_lands_pronoun() {
-    for raw in [
-        include_str!(
-            "../../../../../tests/fixtures/phase1-r5/65d63518-3261-40b5-87b8-19c152b29ee3.json"
-        ),
+    crate::account_rejects(
         include_str!(
             "../../../../../tests/fixtures/phase1-r5/dc48079a-b1c4-4c43-a989-418c78a264ec.json"
         ),
-    ] {
-        crate::account_rejects(raw, "account:pronoun:ambiguous");
-    }
+        "account:pronoun:ambiguous",
+    );
     assert!(matches!(compile(include_str!(
         "../../../../../tests/fixtures/phase1-r5/134d5b82-7940-4b33-a922-7f9d1f403e50.json"
     )), mtg_compiler::CompileResult::Unsupported { reason, .. } if reason == "cell:keyword:hexproof:land"));
