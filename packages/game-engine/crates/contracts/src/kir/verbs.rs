@@ -56,6 +56,21 @@ pub enum PlayAction {
     Cast,
 }
 
+/// CR 400.7, 611.2: zone from which a resolved play permission applies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayZone {
+    #[default]
+    Exile,
+    OwnGraveyard,
+}
+
+impl PlayZone {
+    pub fn is_exile(&self) -> bool {
+        *self == Self::Exile
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LibraryPartitionDestination {
@@ -68,6 +83,11 @@ pub enum LibraryPartitionDestination {
 pub enum Destination {
     #[serde(deserialize_with = "no_operands")]
     Exile,
+    /// CR 610.3, 400.7: exile a battlefield object until the invocation's
+    /// source incarnation leaves. Then return the exiled incarnation.
+    #[serde(deserialize_with = "no_operands")]
+    ExileUntilSourceLeaves,
+    ExileLinkedToSource,
     /// CR 400.3: an object goes to its owner's hand, library or graveyard.
     #[serde(deserialize_with = "no_operands")]
     OwnerHand,
@@ -95,7 +115,10 @@ pub enum Destination {
         tapped: bool,
     },
     /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
-    BattlefieldWithEffects { haste: bool, exile_on_leave: bool },
+    BattlefieldWithEffects {
+        haste: bool,
+        exile_on_leave: bool,
+    },
 }
 
 #[derive(
@@ -571,14 +594,31 @@ pub enum ReplacementRule {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "verb", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Verb {
+    ReturnFromLinkedExile,
+    SetDesignation {
+        designation: PlayerDesignation,
+        holder: PlayerExpr,
+    },
     /// CR 121.1-121.2.
-    Draw { player: PlayerExpr, amount: Amount },
+    Draw {
+        player: PlayerExpr,
+        amount: Amount,
+    },
     /// CR 119.3.
-    GainLife { player: PlayerExpr, amount: Amount },
+    GainLife {
+        player: PlayerExpr,
+        amount: Amount,
+    },
     /// CR 119.3.
-    LoseLife { player: PlayerExpr, amount: Amount },
+    LoseLife {
+        player: PlayerExpr,
+        amount: Amount,
+    },
     /// CR 120: `source` deals `amount` damage to each recipient.
-    Fight { first: Ref, second: Ref },
+    Fight {
+        first: Ref,
+        second: Ref,
+    },
     Damage {
         source: Ref,
         to: DamageTo,
@@ -592,11 +632,18 @@ pub enum Verb {
         regeneration_forbidden: bool,
     },
     /// CR 400.3, 400.7: a zone change.
-    Move { what: SetExpr, to: Destination },
+    Move {
+        what: SetExpr,
+        to: Destination,
+    },
     /// CR 701.26a.
-    Tap { what: SetExpr },
+    Tap {
+        what: SetExpr,
+    },
     /// CR 701.26b.
-    Untap { what: SetExpr },
+    Untap {
+        what: SetExpr,
+    },
     /// CR 122.
     GiveCounters {
         player: PlayerExpr,
@@ -624,10 +671,16 @@ pub enum Verb {
         tapped: bool,
     },
     /// CR 701.17.
-    Mill { player: PlayerExpr, amount: Amount },
+    Mill {
+        player: PlayerExpr,
+        amount: Amount,
+    },
     /// CR 401.2, 406.3: exile the top cards of the player's library face up.
     /// The moved cards are the step's public result (CR 400.7).
-    ExileLibraryTop { player: PlayerExpr, amount: Amount },
+    ExileLibraryTop {
+        player: PlayerExpr,
+        amount: Amount,
+    },
     /// CR 611.2a-b: from resolution, the controller may play or cast the
     /// exact exiled cards of `what` until `until`. A card that leaves exile
     /// is a new object the permission does not name (CR 400.7).
@@ -673,14 +726,19 @@ pub enum Verb {
         greatest_power: bool,
     },
     /// CR 106.4.
-    AddMana { player: PlayerExpr, mana: ManaSpec },
+    AddMana {
+        player: PlayerExpr,
+        mana: ManaSpec,
+    },
     /// CR 701.23.
     Search {
         player: PlayerExpr,
         search: SearchSpec,
     },
     /// CR 701.6.
-    Counter { what: Ref },
+    Counter {
+        what: Ref,
+    },
     /// CR 613.1b.
     GainControl {
         what: SetExpr,
@@ -694,9 +752,15 @@ pub enum Verb {
         until: Until,
     },
     /// CR 305.2, 514.2, 613.11: increase the controller's land-play allowance this turn.
-    AdditionalLandPlays { player: PlayerExpr, amount: Amount },
+    AdditionalLandPlays {
+        player: PlayerExpr,
+        amount: Amount,
+    },
     /// CR 701.3.
-    Attach { what: Ref, to: Ref },
+    Attach {
+        what: Ref,
+        to: Ref,
+    },
     /// CR 611.2c: one continuous effect over the set captured as the verb is
     /// performed. `layer` states where `change` applies (CR 613).
     ModifyUntil {
@@ -712,13 +776,24 @@ pub enum Verb {
         until: Until,
     },
     /// CR 614.1, 615.1, 611.2a: a resolving replacement effect.
-    InstallReplacement { rule: ReplacementRule, until: Until },
+    InstallReplacement {
+        rule: ReplacementRule,
+        until: Until,
+    },
     /// CR 603.7c: move the captured battlefield incarnation if it is still present.
-    MoveCapturedPermanent { to: CapturedPermanentDestination },
+    MoveCapturedPermanent {
+        to: CapturedPermanentDestination,
+    },
     /// CR 701.27.
-    ChangeFace { what: Ref, change: FaceChange },
+    ChangeFace {
+        what: Ref,
+        change: FaceChange,
+    },
     /// CR 701.22.
-    ReorderLibraryTop { player: PlayerExpr, amount: Amount },
+    ReorderLibraryTop {
+        player: PlayerExpr,
+        amount: Amount,
+    },
     /// CR 401.2, 608.2d, 701.20e: privately inspect a library prefix,
     /// choose cards for hand, and put the remainder on the bottom.
     LookChooseHand {
@@ -735,5 +810,14 @@ pub enum Verb {
         destination: LibraryPartitionDestination,
     },
     /// CR 701.24.
-    Shuffle { player: PlayerExpr },
+    Shuffle {
+        player: PlayerExpr,
+    },
+}
+
+/// CR 725.1: a designation belongs to a player, independently of any card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerDesignation {
+    Monarch,
 }

@@ -228,6 +228,7 @@ impl RulesTxn {
             Scope::Attachment { filter, .. } => {
                 holder
                     .attached_to
+                    .and_then(AttachmentHost::object)
                     .is_some_and(|host| same_incarnation(host, d.source.object))
                     && self.damage_fact_matches(
                         filter,

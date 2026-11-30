@@ -337,7 +337,7 @@ fn abundant_growth_grants_only_its_enchanted_land() {
     assert_eq!(hand(&g), before + 1);
     assert_eq!(
         g.current(Driver::object(&g, 0)).unwrap().attached_to,
-        Some(plains)
+        Some(AttachmentHost::Object(plains))
     );
     assert_eq!(g.granted_mana_abilities(plains).len(), 1);
     assert!(g.granted_mana_abilities(mountain).is_empty());

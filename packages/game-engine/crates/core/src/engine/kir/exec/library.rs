@@ -42,7 +42,7 @@ pub(in crate::engine) enum EntryQuestion {
     /// The host a found Aura enters attached to.
     Attach {
         aura: ObjectId,
-        hosts: Vec<ObjectId>,
+        hosts: Vec<AttachmentHost>,
     },
     /// Whether to pay a found entrant's entry life cost.
     Pay { entrant: ObjectId },
@@ -146,10 +146,18 @@ impl RulesTxn {
     pub(in crate::engine) fn entry_hosts(
         &self,
         aura: ObjectId,
-    ) -> Result<Option<Vec<ObjectId>>, String> {
+    ) -> Result<Option<Vec<AttachmentHost>>, String> {
         let characteristics = self.structural_characteristics(aura)?;
-        if characteristics.kind != CardKind::Enchantment || characteristics.subtypes != ["Aura"] {
+        if !characteristics.has_supported_aura_subtypes() {
             return Ok(None);
+        }
+        if self.aura_enchants_player(aura)? {
+            return Ok(Some(
+                self.live_players()
+                    .into_iter()
+                    .map(|player| AttachmentHost::Player { player })
+                    .collect(),
+            ));
         }
         let mut hosts = vec![];
         for object in self.state.rules.objects.values() {
@@ -159,7 +167,7 @@ impl RulesTxn {
                 && self.attachment_target_type_valid(aura, object.id)?
                 && self.protected_from(object.id, &characteristics) == Ok(false)
             {
-                hosts.push(object.id);
+                hosts.push(AttachmentHost::Object(object.id));
             }
         }
         hosts.sort();
@@ -190,8 +198,8 @@ impl RulesTxn {
     pub(in crate::engine) fn search_entrants(
         &self,
         found: &[ObjectId],
-        hosts: &[(ObjectId, ObjectId)],
-    ) -> Result<Vec<(ObjectId, Option<ObjectId>)>, String> {
+        hosts: &[(ObjectId, AttachmentHost)],
+    ) -> Result<Vec<(ObjectId, Option<AttachmentHost>)>, String> {
         let mut entrants = vec![];
         for object in found {
             if !self.may_enter_battlefield(object.card)? {
@@ -225,7 +233,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         found: &[ObjectId],
-        hosts: &[(ObjectId, ObjectId)],
+        hosts: &[(ObjectId, AttachmentHost)],
         paid: &[(ObjectId, bool)],
         revealed: &[(ObjectId, Option<ObjectId>)],
     ) -> Result<Option<EntryQuestion>, String> {
@@ -242,16 +250,22 @@ impl RulesTxn {
             // host still here is exactly the legal incarnation chosen; one
             // gone left with its departed owner and could have been chosen.
             if let Some((_, host)) = attached.next_if(|(aura, _)| aura == object) {
-                let chosen = match self.state.rules.objects.get(&host.card) {
-                    Some(current) => current.id == *host && legal.contains(host),
-                    None => {
-                        self.state
-                            .rules
-                            .cards
-                            .get(&host.card)
-                            .is_some_and(|card| !self.is_live(card.owner))
-                            && self.historical_host_compatible(*object, *host)?
+                let chosen = match *host {
+                    AttachmentHost::Player { player } => {
+                        self.state.rules.original_seating.contains(&player)
+                            && self.aura_enchants_player(*object)?
                     }
+                    AttachmentHost::Object(id) => match self.state.rules.objects.get(&id.card) {
+                        Some(current) => current.id == id && legal.contains(host),
+                        None => {
+                            self.state
+                                .rules
+                                .cards
+                                .get(&id.card)
+                                .is_some_and(|card| !self.is_live(card.owner))
+                                && self.historical_host_compatible(*object, id)?
+                        }
+                    },
                 };
                 if !chosen {
                     return Err("search entry host invariant".into());
@@ -344,7 +358,7 @@ impl RulesTxn {
         player: PlayerId,
         maximum: usize,
         found: &[ObjectId],
-        hosts: &[(ObjectId, ObjectId)],
+        hosts: &[(ObjectId, AttachmentHost)],
         paid: &[(ObjectId, bool)],
         revealed: &[(ObjectId, Option<ObjectId>)],
     ) -> Result<bool, String> {
@@ -361,18 +375,28 @@ impl RulesTxn {
         let auras: Vec<_> = hosts.iter().map(|(aura, _)| *aura).collect();
         for (aura, host) in hosts {
             let printed = &self.definition(aura.card)?.characteristics;
-            if printed.kind != CardKind::Enchantment || printed.subtypes != ["Aura"] {
+            if !printed.has_supported_aura_subtypes() {
                 return Ok(false);
             }
             // CR 303.4f: the chosen host is still the exact permanent the
             // Aura could enchant, or left with its departed owner; read by
             // printed definitions, so this holds after the searcher left.
+            let Some(host) = host.object() else {
+                if !host
+                    .player()
+                    .is_some_and(|player| self.state.rules.original_seating.contains(&player))
+                    || !self.aura_enchants_player(*aura)?
+                {
+                    return Ok(false);
+                }
+                continue;
+            };
             let chosen = match self.state.rules.objects.get(&host.card) {
                 Some(current) => {
-                    current.id == *host
+                    current.id == host
                         && current.present_on_battlefield()
-                        && self.attachment_target_type_valid(*aura, *host)?
-                        && self.protected_from(*host, printed) == Ok(false)
+                        && self.attachment_target_type_valid(*aura, host)?
+                        && self.protected_from(host, printed) == Ok(false)
                 }
                 None => {
                     self.state
@@ -380,7 +404,7 @@ impl RulesTxn {
                         .cards
                         .get(&host.card)
                         .is_some_and(|card| !self.is_live(card.owner))
-                        && self.historical_host_compatible(*aura, *host)?
+                        && self.historical_host_compatible(*aura, host)?
                 }
             };
             if !chosen {
@@ -410,9 +434,10 @@ impl RulesTxn {
             || !ordered(&auras)
             || !ordered(&asked)
             || !ordered(&shown)
-            || hosts
-                .iter()
-                .any(|(aura, host)| aura == host || found.contains(host))
+            || hosts.iter().any(|(aura, host)| {
+                host.object()
+                    .is_some_and(|host| *aura == host || found.contains(&host))
+            })
         {
             return Ok(false);
         }
@@ -471,8 +496,8 @@ impl RulesTxn {
     pub(crate) fn commit_entry_group(
         &mut self,
         cause: BatchCause,
-        player: PlayerId,
-        entering: &[(ObjectId, Option<ObjectId>)],
+        payer: Option<PlayerId>,
+        entering: &[(ObjectId, Option<AttachmentHost>)],
         tapped: bool,
         foreign: Option<PlayerId>,
         paid: &[(ObjectId, bool)],
@@ -490,11 +515,12 @@ impl RulesTxn {
         let entries = EventGroup::Simultaneous { occurrences };
         let mut overrides = vec![];
         let mut payments = vec![];
-        let mut shown = vec![];
+        let mut shown = BTreeMap::<PlayerId, Vec<ObjectId>>::new();
         for (object, host) in entering {
             // CR 110.2a: a card enters under its owner's control unless the
             // effect puts it onto the battlefield under another player's.
             let owner = self.state.rules.cards[&object.card].owner;
+            let player = payer.unwrap_or(owner);
             let mut controller = foreign.filter(|p| owner != *p);
             if tapped && host.is_none() && controller.is_none() {
                 if !matches!(self.current(*object)?.zone, Zone::Library { owner: p } | Zone::Graveyard { owner: p } | Zone::Hand { owner: p } if p == owner)
@@ -522,7 +548,9 @@ impl RulesTxn {
                         .iter()
                         .find(|(o, _)| o == object)
                         .and_then(|(_, card)| *card);
-                    shown.extend(card);
+                    if let Some(card) = card {
+                        shown.entry(player).or_default().push(card);
+                    }
                     card.is_some()
                 }
                 None => false,
@@ -541,8 +569,8 @@ impl RulesTxn {
         }
         // CR 701.20a: the revealed cards stay in the player's hand,
         // publicly known there by identity.
-        if !shown.is_empty() {
-            self.remember_revealed_hand_cards(player, &shown)?;
+        for (player, cards) in shown {
+            self.remember_revealed_hand_cards(player, &cards)?;
         }
         let group = if payments.is_empty() {
             entries
@@ -566,11 +594,10 @@ impl RulesTxn {
         match question {
             EntryQuestion::Attach { aura, hosts } => {
                 let mut candidates = vec![Candidate::Object { object: aura }];
-                candidates.extend(
-                    hosts
-                        .iter()
-                        .map(|object| Candidate::Object { object: *object }),
-                );
+                candidates.extend(hosts.iter().map(|host| match *host {
+                    AttachmentHost::Object(object) => Candidate::Object { object },
+                    AttachmentHost::Player { player } => Candidate::Player { player },
+                }));
                 self.decision(
                     player,
                     Reason::EntryAttachment,
@@ -599,13 +626,17 @@ impl RulesTxn {
     pub(in crate::engine) fn answer_entry_question(
         question: EntryQuestion,
         input: &PendingInput,
-        hosts: &mut Vec<(ObjectId, ObjectId)>,
+        hosts: &mut Vec<(ObjectId, AttachmentHost)>,
         paid: &mut Vec<(ObjectId, bool)>,
         revealed: &mut EntryReveals,
     ) -> Result<(), String> {
         match question {
             EntryQuestion::Attach { aura, hosts: legal } => {
-                let host = input.object()?;
+                let host = match *input.one()? {
+                    Candidate::Object { object } => AttachmentHost::Object(object),
+                    Candidate::Player { player } => AttachmentHost::Player { player },
+                    _ => return Err("expected an attachment host".into()),
+                };
                 if !legal.contains(&host) {
                     return Err("entry host is not a legal host".into());
                 }

@@ -67,6 +67,8 @@ pub enum EventPattern {
     /// CR 508.3a: a creature is declared as an attacker. It is matched on its
     /// facts immediately before the declaration.
     Attacks { attacker: Pred },
+    /// CR 508.3a: a player this Aura enchants is directly attacked.
+    AttachedPlayerAttacked,
     /// CR 508.1m and 508.2: one completed declaration, with a count of
     /// all declared attackers matching the ability's predicate.
     AttackDeclaration {
@@ -234,6 +236,7 @@ impl EventPattern {
             Self::TurnedFaceUp { .. } => "turned_face_up",
             Self::Attacks { .. } => "attacks",
             Self::AttackDeclaration { .. } => "attack_declaration",
+            Self::AttachedPlayerAttacked => "attached_player_attacked",
             Self::AttacksAlone { .. } => "attacks_alone",
             Self::AttacksWithGreaterPower { .. } => "attacks_with_greater_power",
             Self::AttacksPlayerWithMostLife { .. } => "attacks_player_with_most_life",
@@ -306,6 +309,7 @@ impl EventPattern {
             | Self::StepBegins { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
+            | Self::AttachedPlayerAttacked
             | Self::AnyOf { .. } => None,
         }
     }

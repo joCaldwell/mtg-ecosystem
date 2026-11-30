@@ -12,7 +12,7 @@ impl RulesTxn {
         if !stack.kind.is_spell() {
             return Ok(self.finish_ability(id, resolved)?);
         }
-        let (source, controller) = (stack.source, stack.controller);
+        let (source, controller) = (stack.source_id()?, stack.controller);
         let owner = self.state.rules.cards[&source.card].owner;
         if self.current(source).is_ok() {
             let index = self
@@ -48,13 +48,16 @@ impl RulesTxn {
                 self.stack_departure(stack, destination)
             };
             if destination == Zone::Battlefield
-                && self.copiable_definition(source)?.characteristics.subtypes == ["Aura"]
+                && self
+                    .copiable_definition(source)?
+                    .characteristics
+                    .has_supported_aura_subtypes()
             {
-                let target = stack
-                    .targets
-                    .first()
-                    .copied()
-                    .ok_or("missing Aura target")?;
+                let target = if let Some(&player) = stack.player_targets.first() {
+                    AttachmentHost::Player { player }
+                } else {
+                    AttachmentHost::Object(*stack.targets.first().ok_or("missing Aura target")?)
+                };
                 self.finish_spell_aura_entry(source, controller, target, id)?;
             } else {
                 let completion = destination == Zone::Battlefield
@@ -102,7 +105,7 @@ impl RulesTxn {
             return Ok(None);
         }
         Ok(self
-            .copiable_definition(spell.source)?
+            .copiable_definition(spell.source_id()?)?
             .alternative_cost
             .as_ref()
             .filter(|cost| {

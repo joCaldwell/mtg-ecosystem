@@ -166,6 +166,7 @@ impl SampleBuildWork {
         game.rules_mut().objects.clear();
         game.rules_mut().libraries.clear();
         game.rules_mut().cast_history = projection.cast_history.clone();
+        game.rules_mut().monarch = projection.monarch;
         game.rules_mut().timestamps =
             TimestampAllocator::after_projection(projection.timestamp_count);
         game.rules_mut().active = view.active;
@@ -401,9 +402,13 @@ impl SampleBuildWork {
                     self.mapping
                         .get(&target.0)
                         .copied()
+                        .map(AttachmentHost::Object)
                         .ok_or_else(|| invariant("sampled attachment target"))
                 })
-                .transpose()?;
+                .transpose()?
+                .or(history
+                    .attached_player
+                    .map(|player| AttachmentHost::Player { player }));
             self.game.rules_mut().objects.insert(
                 object.card,
                 Object {
@@ -555,6 +560,11 @@ impl RootHandleMap {
                 },
                 Action::CastBackFace { card } => Action::CastBackFace {
                     card: object(card)?,
+                },
+                Action::CastGranted { card, face, source } => Action::CastGranted {
+                    card: object(card)?,
+                    face: *face,
+                    source: source.as_ref().map(object).transpose()?,
                 },
                 Action::CastFaceDown { card } => Action::CastFaceDown {
                     card: object(card)?,

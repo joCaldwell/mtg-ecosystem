@@ -411,7 +411,11 @@ const GRANT_PLAY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::GrantPlay,
     slots: &[OperandSlot {
         field: "what",
-        accepts: &[OperandClass::StepResult],
+        accepts: &[
+            OperandClass::StepResult,
+            OperandClass::Target,
+            OperandClass::Measure,
+        ],
         quantity: None,
         absent: Absent::SkipVerb,
     }],
@@ -516,7 +520,11 @@ const SACRIFICE: VerbSignature = VerbSignature {
 const TOKEN_SLOTS: &[OperandSlot] = &[
     OperandSlot {
         field: "controller",
-        accepts: &[OperandClass::Controller, OperandClass::TargetRelation],
+        accepts: &[
+            OperandClass::Controller,
+            OperandClass::TargetRelation,
+            OperandClass::EventPlayer,
+        ],
         quantity: None,
         absent: Absent::SkipVerb,
     },

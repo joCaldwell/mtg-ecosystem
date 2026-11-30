@@ -1,7 +1,7 @@
 //! The same ordered decision in rules identity space and in one seat's
 //! permitted identity space. Only the latter is exported to the host schema.
 use super::*;
-use mtg_contracts::{Color, HybridPayment, ManaCost, Quantity, TargetSpec};
+use mtg_contracts::{CardFace, Color, HybridPayment, ManaCost, Quantity, TargetSpec};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::fmt::Debug;
@@ -153,16 +153,39 @@ pub enum Flag {
 #[schemars(bound = "S: JsonSchema, S::Object: JsonSchema")]
 pub enum Action<S: Space> {
     Pass,
-    PlayLand { object: S::Object },
-    PlayLandBackFace { object: S::Object },
-    Cast { card: S::Object },
-    CastBackFace { card: S::Object },
+    PlayLand {
+        object: S::Object,
+    },
+    PlayLandBackFace {
+        object: S::Object,
+    },
+    Cast {
+        card: S::Object,
+    },
+    CastBackFace {
+        card: S::Object,
+    },
+    CastGranted {
+        card: S::Object,
+        face: CardFace,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<S::Object>,
+    },
     // CR 702.37a-c: cast face down as a 2/2 creature for {3}; CR 702.37e,
     // 116.2b: the special action turning a face-down permanent face up.
-    CastFaceDown { card: S::Object },
-    TurnFaceUp { object: S::Object },
-    ActivateMana { object: S::Object },
-    ActivateAbility { object: S::Object, ability: u32 },
+    CastFaceDown {
+        card: S::Object,
+    },
+    TurnFaceUp {
+        object: S::Object,
+    },
+    ActivateMana {
+        object: S::Object,
+    },
+    ActivateAbility {
+        object: S::Object,
+        ability: u32,
+    },
 }
 
 /// Describes why a decision was issued. During execution a rule may inspect a

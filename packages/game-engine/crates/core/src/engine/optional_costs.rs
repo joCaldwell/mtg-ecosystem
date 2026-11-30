@@ -6,9 +6,10 @@ use super::*;
 pub(super) fn alternative_cost_in_zone(
     definition: &Definition,
     zone: Zone,
+    ordinary_graveyard: bool,
 ) -> Option<&OptionalAdditionalManaCost> {
     if matches!(zone, Zone::Hand { .. } | Zone::Command { .. })
-        || (zone == Zone::Exile
+        || ((zone == Zone::Exile || ordinary_graveyard)
             && definition.alternative_cost.as_ref().is_some_and(|cost| {
                 cost.identity == mtg_contracts::SPECTACLE_COST
                     || definition.alternative_spell.is_some()
@@ -52,8 +53,9 @@ impl RulesTxn {
         definition: &'a Definition,
         zone: Zone,
         player: PlayerId,
+        ordinary_graveyard: bool,
     ) -> Option<&'a OptionalAdditionalManaCost> {
-        alternative_cost_in_zone(definition, zone).filter(|cost| {
+        alternative_cost_in_zone(definition, zone, ordinary_graveyard).filter(|cost| {
             cost.identity != mtg_contracts::SPECTACLE_COST
                 || self
                     .state
@@ -86,7 +88,12 @@ impl RulesTxn {
         } else if self.is_spell_copy(entry) {
             definition.alternative_cost.as_ref()
         } else {
-            self.alternative_cost_offer(definition, entry.cast_from, entry.controller)
+            self.alternative_cost_offer(
+                definition,
+                entry.cast_from,
+                entry.controller,
+                entry.graveyard_grant.is_some(),
+            )
         })
     }
 

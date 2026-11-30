@@ -284,7 +284,7 @@ impl RulesTxn {
                         // its power on the stack too.
                         power: {
                             let mut c = self.targeting_characteristics(e)?.into_owned();
-                            self.characteristic_power_toughness(e.source, &mut c)?;
+                            self.characteristic_power_toughness(e.source_id()?, &mut c)?;
                             c.power
                         },
                         mana_value: self.stack_mana_value(e)?,

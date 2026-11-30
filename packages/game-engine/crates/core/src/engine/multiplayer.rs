@@ -323,6 +323,7 @@ impl RulesTxn {
     ) -> Result<Vec<ObjectId>, String> {
         self.rules_mut().players[player.0 as usize].last_known = Some(last);
         self.rules_mut().players[player.0 as usize].status = PlayerStatus::Left;
+        self.transfer_departing_designation(player)?;
         self.record_event(Event::PlayerDeparted { player })?;
         // Owned objects leave, not a graveyard move and not an SBA (800.4a).
         let removed = self
@@ -418,10 +419,9 @@ impl RulesTxn {
             .rules
             .stack
             .iter()
-            .filter(|s| {
-                s.kind.is_spell() && s.controller == player && self.current(s.source).is_ok()
-            })
-            .map(|s| s.source)
+            .filter(|s| s.kind.is_spell() && s.controller == player)
+            .filter_map(|s| s.source)
+            .filter(|source| self.current(*source).is_ok())
             .collect::<Vec<_>>();
         if !foreign_spells.is_empty() {
             self.commit_batch(
@@ -444,7 +444,7 @@ impl RulesTxn {
             .iter()
             .filter(|s| {
                 if s.kind.is_spell() {
-                    self.current(s.source).is_err()
+                    s.source.is_none_or(|source| self.current(source).is_err())
                 } else {
                     !self.is_live(s.controller)
                 }
@@ -559,7 +559,7 @@ impl RulesTxn {
             let source_bad = cast.origin == AnnouncementOrigin::Activated
                 && (matches!(self.state.rules.frame, Frame::EntityTargets { .. })
                     || matches!(self.top()?.kind, StackKind::Activated {ability,..} if self.top().is_ok_and(|top| self.stack_definition(top).is_ok_and(|d| d.activated.get(ability as usize).is_some_and(|a| matches!(a.cost, ActivationCost::Composite {..} | ActivationCost::DiscardSource {..} | ActivationCost::ExileSource {..}))))))
-                && self.current(self.top()?.source).is_err();
+                && self.current(self.top()?.source_id()?).is_err();
             // CR 601.2e/601.6: proposal legality is checked before the
             // mana/payment stages (601.2f-h). A prohibition that appears
             // during those later stages cannot undo the legal proposal.

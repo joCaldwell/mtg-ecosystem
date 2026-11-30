@@ -73,7 +73,7 @@ impl RulesTxn {
                         .rules
                         .stack
                         .iter()
-                        .position(|e| e.source == o)
+                        .position(|e| e.source == Some(o))
                         .map_or(u64::MAX, |p| p as u64),
                 ),
                 _ => (2, 0),
@@ -341,7 +341,17 @@ impl RulesTxn {
             if priority && (hand || command || graveyard || adventure) {
                 for face in self.definition(id.card)?.faces() {
                     if land_play
-                        && (hand || adventure)
+                        && (hand
+                            || adventure
+                            || self
+                                .resolved_play_grant(
+                                    player,
+                                    obj,
+                                    face,
+                                    mtg_contracts::kir::PlayZone::OwnGraveyard,
+                                    true,
+                                )
+                                .is_some())
                         && self.playable_land_face(player, id.card, face)?
                     {
                         actions.push(match face {
@@ -354,6 +364,15 @@ impl RulesTxn {
                             CardFace::Front => Action::Cast { card: id },
                             CardFace::Back => Action::CastBackFace { card: id },
                         });
+                    }
+                    if graveyard {
+                        for source in self.graveyard_cast_choices(player, obj, face)? {
+                            actions.push(Action::CastGranted {
+                                card: id,
+                                face,
+                                source,
+                            });
+                        }
                     }
                 }
                 // CR 702.37a: a card with morph may also be cast face down.

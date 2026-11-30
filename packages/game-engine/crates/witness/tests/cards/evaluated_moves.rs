@@ -190,7 +190,10 @@ fn flickered_aura_chooses_a_new_host() {
     cast_at(&mut game, 1, 2, &[4, 5]);
     settle(&mut game);
     let aura = Driver::object(&game, 1);
-    assert_eq!(game.current(aura).unwrap().attached_to, Some(first_host));
+    assert_eq!(
+        game.current(aura).unwrap().attached_to,
+        Some(AttachmentHost::Object(first_host))
+    );
 
     cast_at(&mut game, 0, 1, &[6, 7]);
     let choice = next_choice(&mut game);
@@ -205,7 +208,10 @@ fn flickered_aura_chooses_a_new_host() {
     let returned = Driver::object(&game, 1);
     assert_eq!(returned.incarnation, aura.incarnation + 2);
     assert_eq!(game.zone(returned), Some(Zone::Battlefield));
-    assert_eq!(game.current(returned).unwrap().attached_to, Some(next_host));
+    assert_eq!(
+        game.current(returned).unwrap().attached_to,
+        Some(AttachmentHost::Object(next_host))
+    );
     assert_recoverable((&game).into());
 }
 

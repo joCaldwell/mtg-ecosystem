@@ -88,6 +88,11 @@ pub(super) fn proved(block: &ast::AbilityKeywords, text: &str) -> Result<bool, F
 /// for any other instance (a non-mana cost, a quality outside the forms
 /// below, or any further field), which is declined.
 fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
+    if keyword.enchant_player == Some(ast::KeywordInstanceEnchantPlayer::Player) {
+        return super::keywords::enchant(keyword, "Enchant player")
+            .ok()
+            .map(|_| "enchant player".into());
+    }
     let ast::KeywordInstance {
         keyword: name,
         cost,

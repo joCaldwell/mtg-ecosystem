@@ -79,7 +79,7 @@ impl RulesTxn {
             return Err("resolving spell shuffle is not its final instruction".into());
         }
         if let Some(index) = self.resolving_entry_index(entry.id)? {
-            let object = entry.source;
+            let object = entry.source_id()?;
             let owner = self.state.rules.cards[&object.card].owner;
             let destination = self.stack_departure(entry, Zone::Library { owner });
             self.move_and_shuffle_owner_library(

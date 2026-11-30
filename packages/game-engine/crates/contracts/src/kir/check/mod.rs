@@ -832,6 +832,8 @@ impl<'a, 'e> Walk<'a, 'e> {
         match to {
             Destination::Battlefield { controller, .. } => self.player(controller),
             Destination::Exile
+            | Destination::ExileUntilSourceLeaves
+            | Destination::ExileLinkedToSource
             | Destination::OwnerHand
             | Destination::OwnerLibraryTop
             | Destination::OwnerLibraryBottom
@@ -1039,6 +1041,8 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// Scope and type of every operand of a verb. Total over [`Verb`].
     fn operands(&mut self, verb: &Verb) -> Result<(), KirError> {
         match verb {
+            Verb::SetDesignation { holder, .. } => self.player(holder),
+            Verb::ReturnFromLinkedExile => Ok(()),
             Verb::MoveCapturedPermanent { .. } => Ok(()),
             Verb::Discard { player, amount, .. } => {
                 self.player(player)?;
@@ -1973,6 +1977,19 @@ impl<'a, 'e> Walk<'a, 'e> {
             return self.check_signature(signature, operands);
         }
         match verb {
+            Verb::ReturnFromLinkedExile
+                if self.env.context == Context::Triggered
+                    && self.env.event.is_some_and(|event| {
+                        matches!(event.pattern(),
+                    EventPattern::LeavesBattlefield { object, without_dying: false }
+                        if *object == Pred::source())
+                    }) =>
+            {
+                Ok(())
+            }
+            Verb::ReturnFromLinkedExile => unaudited("linked exile return event"),
+            Verb::SetDesignation { holder, .. } if holder.is_you() => Ok(()),
+            Verb::SetDesignation { .. } => unaudited("designation holder"),
             Verb::GainLife { .. }
             | Verb::LoseLife { .. }
             | Verb::Draw { .. }
@@ -2179,6 +2196,12 @@ impl<'a, 'e> Walk<'a, 'e> {
 /// targets (`Definition::requirements`).
 fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
     match verb {
+        Verb::ReturnFromLinkedExile => {
+            out.insert(Capability::LinkedZoneReturnV1);
+        }
+        Verb::SetDesignation { .. } => {
+            out.insert(Capability::PlayerDesignationV1);
+        }
         Verb::GainLife { player, .. } | Verb::LoseLife { player, .. } => {
             life::capabilities(matches!(verb, Verb::GainLife { .. }), player, out)
         }
@@ -2232,11 +2255,18 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
             rule: ReplacementRule::Damage { prevention },
             ..
         } => modify::prevention_capabilities(prevention, out),
-        Verb::ExileLibraryTop { .. } | Verb::GrantPlay { .. } => {
+        Verb::ExileLibraryTop { .. } => {
             out.insert(Capability::ExilePlayPermissionV1);
         }
         Verb::Play { .. } => {
             out.insert(Capability::ResolutionCastV1);
+        }
+        Verb::GrantPlay { what, .. } => {
+            out.insert(if matches!(what, SetExpr::LiveResult { .. }) {
+                Capability::ExilePlayPermissionV1
+            } else {
+                Capability::GraveyardPlayPermissionV1
+            });
         }
         Verb::Mill { amount, .. } => {
             out.insert(if amount.is_announced_x() {
@@ -2388,6 +2418,7 @@ fn event_player_roles(event: &TriggerCondition) -> &'static [EventPlayerRole] {
         // CR 601.2: the caster of the triggering spell.
         EventPattern::Cast { .. } => &[EventPlayerRole::Caster],
         EventPattern::Draws { .. } => &[EventPlayerRole::DrawingPlayer],
+        EventPattern::AttachedPlayerAttacked => &[EventPlayerRole::AttackingOpponent],
         // CR 506.2: the player the attacking creature was attacking.
         EventPattern::AttacksUnblocked { .. } | EventPattern::BecomesBlocked { .. } => {
             &[EventPlayerRole::DefendingPlayer]

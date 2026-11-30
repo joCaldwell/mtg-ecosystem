@@ -143,7 +143,7 @@ fn mulldrifter_evoke_replaces_its_cost_and_sacrifices_it_on_entry() {
                     stage,
                     check,
                     ..
-                } if source.card == drifter.card => Some((
+                } if source.card == drifter.unwrap().card => Some((
                     matches!(stage, InterveningStage::Match { .. }),
                     check.passed(),
                 )),

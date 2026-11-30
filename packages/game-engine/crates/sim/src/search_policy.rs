@@ -17,7 +17,7 @@ fn selected_program<'a>(
         let mtg_core::VisibleTriggerAbility::Intrinsic { index } = &trigger.ability else {
             return None;
         };
-        &search_candidates::definition(catalog, &trigger.oracle_id)
+        &search_candidates::definition(catalog, trigger.oracle_id.as_deref()?)
             .ok()?
             .triggered
             .get(usize::try_from(*index).ok()?)?

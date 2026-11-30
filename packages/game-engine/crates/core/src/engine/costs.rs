@@ -18,6 +18,7 @@ pub(super) struct SpellCostChoices<'a> {
     pub mode_mask: Option<u8>,
     /// CR 608.2g, 118.9: the effect casting this spell pays no mana cost.
     pub without_mana_cost: bool,
+    pub ordinary_graveyard: bool,
 }
 /// Pure construction: substitute only base, then X/additionals/increases.
 fn total_cost(
@@ -216,13 +217,13 @@ impl RulesTxn {
         &self,
         entry: &StackInstance,
     ) -> Result<&[ColorHybridSymbol], String> {
-        let definition = self.stack_definition(entry)?;
         Ok(match entry.kind {
             // CR 118.9, 608.2g: a cast without its mana cost pays no symbol.
             StackKind::Spell if entry.without_mana_cost => &[],
-            StackKind::Spell => &definition.characteristics.hybrid_mana,
+            StackKind::Spell => &self.stack_definition(entry)?.characteristics.hybrid_mana,
             StackKind::Activated { ability, .. } => {
-                &definition
+                &self
+                    .stack_definition(entry)?
                     .activated
                     .get(ability as usize)
                     .ok_or("missing activated hybrid definition")?
@@ -275,7 +276,12 @@ impl RulesTxn {
                 .as_ref()
                 .filter(|c| c.identity == *identity)
             {
-                if optional_costs::alternative_cost_in_zone(definition, from).is_none()
+                if optional_costs::alternative_cost_in_zone(
+                    definition,
+                    from,
+                    choices.ordinary_graveyard,
+                )
+                .is_none()
                     || choices.without_mana_cost
                     || x.is_some()
                     || hybrid.is_some()
@@ -300,10 +306,10 @@ impl RulesTxn {
                 // CR 702.34a, 118.9: the flashback cost replaces the mana cost
                 // of a spell cast from its owner's graveyard.
                 let mut cost = match from {
-                    // CR 118.9, 118.9a, 107.3b: casting without paying the mana
-                    // cost is the one alternative cost; X can only be 0, and no
-                    // hybrid symbol is paid. Additional costs and increases
-                    // still apply (CR 118.9d).
+                    // CR 118.9, 118.9a, 107.3b: casting without paying the
+                    // mana cost is the one alternative cost; X can only be
+                    // 0, and no hybrid symbol is paid. Additional costs
+                    // and increases still apply (CR 118.9d).
                     _ if choices.without_mana_cost => {
                         if self.is_face_down(source)
                             || hybrid.is_some()
@@ -323,6 +329,9 @@ impl RulesTxn {
                             return Err("a face-down cast announces no X or hybrid".into());
                         }
                         FaceDownCast::cast_cost()
+                    }
+                    Zone::Graveyard { .. } if choices.ordinary_graveyard => {
+                        alternative.unwrap_or_else(|| definition.characteristics.mana_cost.clone())
                     }
                     // CR 702.81a, 702.133a: retrace and jump-start use the
                     // mana cost; their discard is a chosen-object cost.
@@ -398,17 +407,18 @@ impl RulesTxn {
             .hybrid_mana
             .is_empty()
         {
-            self.validate_hybrid_colors(entry.source, &entry.hybrid_colors)?;
+            self.validate_hybrid_colors(entry.source_id()?, &entry.hybrid_colors)?;
         }
-        let lock = self.cost_lock_inputs(entry.source, entry.controller, entry.cast_from)?;
+        let lock = self.cost_lock_inputs(entry.source_id()?, entry.controller, entry.cast_from)?;
         let total = self.construct_spell_cost(
-            entry.source,
+            entry.source_id()?,
             entry.cast_from,
             entry.x.as_ref(),
             SpellCostChoices {
                 optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
                 mode_mask: entry.mode_mask,
                 without_mana_cost: entry.without_mana_cost,
+                ordinary_graveyard: entry.graveyard_grant.is_some(),
             },
             (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
             &lock,
@@ -508,13 +518,14 @@ impl RulesTxn {
                 && lock.increases != Quantity::zero())
                 || entry.total_cost
                     != self.construct_spell_cost(
-                        entry.source,
+                        entry.source_id()?,
                         entry.cast_from,
                         entry.x.as_ref(),
                         SpellCostChoices {
                             optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
                             mode_mask: entry.mode_mask,
                             without_mana_cost: entry.without_mana_cost,
+                            ordinary_graveyard: entry.graveyard_grant.is_some(),
                         },
                         (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
                         lock,

@@ -25,16 +25,23 @@ pub struct PendingTrigger {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_condition: Option<InterveningCheck>,
     pub id: TriggerId,
-    pub source: ObjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<ObjectId>,
     pub controller: PlayerId,
     pub ability: EffectiveTriggerAbility,
-    pub source_facts: ObjectBefore,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_facts: Option<ObjectBefore>,
     pub(super) source_handles: Vec<publish::StoredObjectHandle>,
     event: TriggerOccurrenceId,
     pub witness: TriggerEventWitness,
     pub(super) binding: EventBinding,
 }
 impl PendingTrigger {
+    fn source_id(&self) -> Result<ObjectId, String> {
+        self.source
+            .ok_or_else(|| "this trigger has no object source".into())
+    }
+
     /// CR 733.1: whether this trigger came from one of these members'
     /// occurrences; a reversed cost reverses every member of each.
     pub(super) fn caused_by_any(&self, events: &[EventId]) -> bool {
@@ -91,7 +98,7 @@ enum TriggerMovement {
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct TriggerMember<'a> {
-    source: ObjectId,
+    source: Option<ObjectId>,
     face: CardFace,
     ability: EffectiveTriggerAbility,
     event: &'a TriggerOccurrenceId,
@@ -130,6 +137,9 @@ pub struct TurnCastHistory {
     pub graveyard_casts: u32,
     #[serde(default, skip_serializing_if = "TurnCastHistory::is_zero")]
     pub graveyard_activations: u32,
+    /// CR 601.2i: successfully exercised limited permissions this turn.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub limited_graveyard_grants: BTreeSet<ObjectId>,
     /// Combat damage actually dealt to this seat, keyed by source incarnation.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub combat_damage_sources: BTreeSet<ObjectId>,
@@ -530,6 +540,10 @@ pub enum TriggerEventWitness {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         most_life: bool,
     },
+    PlayerAttacked {
+        attacker: PlayerId,
+        defender: PlayerId,
+    },
     AttackDeclared {
         player: PlayerId,
         attackers: Vec<ObjectBefore>,
@@ -687,6 +701,7 @@ impl TriggerEventWitness {
             | Self::PermanentDamaged { recipient: o, .. } => Some(o.object),
             Self::Discarded { movement, .. } => Some(movement.previous),
             Self::LifeGained { .. }
+            | Self::PlayerAttacked { .. }
             | Self::AttackDeclared { .. }
             | Self::StepBegan { .. }
             | Self::SpellCast { .. }
@@ -760,6 +775,7 @@ impl TriggerEventWitness {
             Self::AttackerUnblocked { defender, .. } | Self::BecameBlocked { defender, .. } => {
                 Some(*defender)
             }
+            Self::PlayerAttacked { attacker, .. } => Some(*attacker),
             Self::SpellCast { cast } => Some(cast.caster),
             _ => None,
         }
@@ -1247,6 +1263,7 @@ impl RulesTxn {
                         .ok_or("attack declaration has no active player")?;
                     let mut witnesses = Vec::new();
                     let mut declared = Vec::with_capacity(attacks.len());
+                    let mut defenders = BTreeSet::new();
                     // CR 508.1m, 603.10, 702.149a, 702.105a: training and
                     // dethrone read the completed declaration, with the
                     // continuous effects that apply once the attackers have
@@ -1265,6 +1282,9 @@ impl RulesTxn {
                             && current.characteristics.has_type(CardKind::Creature)
                         {
                             declared.push(current);
+                            if planeswalker.is_none() {
+                                defenders.insert(*defender);
+                            }
                         }
                         let mut outpowered = false;
                         if let Some(own) = power(*attacker)? {
@@ -1291,6 +1311,12 @@ impl RulesTxn {
                             alone: attacks.len() == 1,
                             outpowered,
                             most_life,
+                        });
+                    }
+                    for defender in defenders {
+                        witnesses.push(TriggerEventWitness::PlayerAttacked {
+                            attacker: active,
+                            defender,
                         });
                     }
                     if !declared.is_empty() {
@@ -1522,6 +1548,7 @@ impl RulesTxn {
                 })
             }));
             for witness in witnesses {
+                self.collect_designation_trigger(&occurrence.id, &witness)?;
                 self.collect_resolution_step(&occurrence.id, &witness)?;
                 if witness.dies()
                     || witness.enters()
@@ -1530,6 +1557,7 @@ impl RulesTxn {
                         TriggerEventWitness::StepBegan { .. }
                             | TriggerEventWitness::CreatureAttacked { .. }
                             | TriggerEventWitness::AttackDeclared { .. }
+                            | TriggerEventWitness::PlayerAttacked { .. }
                             | TriggerEventWitness::CardDrawn { .. }
                             | TriggerEventWitness::AttackerUnblocked { .. }
                             | TriggerEventWitness::DamageDealt { .. }
@@ -1594,7 +1622,7 @@ impl RulesTxn {
                 caster: entry.controller,
                 cast_from: entry.cast_from,
                 priority_paid_exile: entry.cast_from == Zone::Exile,
-                spell: self.object_before(entry.source)?,
+                spell: self.object_before(entry.source_id()?)?,
                 nth: None,
                 earlier_casts: None,
                 copy_target: None,
@@ -1681,7 +1709,7 @@ impl RulesTxn {
                 self.enqueue_trigger(
                     EffectiveTriggerAbility::Intrinsic { index: ability },
                     cast.caster,
-                    facts,
+                    Some(facts),
                     None,
                     None,
                     (occurrence, witness, binding),
@@ -1851,7 +1879,7 @@ impl RulesTxn {
             let you = object.controller;
             let identity = |r: &Ref| match r {
                 Ref::Source => Some(object.id),
-                Ref::AttachedTo => object.attached_to,
+                Ref::AttachedTo => object.attached_to.and_then(AttachmentHost::object),
                 _ => None,
             };
             for (ability, definition) in observers
@@ -1933,6 +1961,10 @@ impl RulesTxn {
                                 token: token(attacker.object),
                                 live: observers.is_live(attacker.controller),
                             }), you, attacker.object, &identity))
+                    }
+                    EventPattern::AttachedPlayerAttacked => {
+                        matches!(&witness, TriggerEventWitness::PlayerAttacked { defender, .. }
+                            if object.attached_to == Some(AttachmentHost::Player { player: *defender }))
                     }
                     EventPattern::AttackDeclaration { .. } => {
                         attack_declaration_holds(pattern, &witness, you, |attacker, pred| {
@@ -2406,7 +2438,7 @@ impl RulesTxn {
             self.enqueue_trigger(
                 ability,
                 source_facts.controller,
-                source_facts,
+                Some(source_facts),
                 death_controller,
                 match_condition,
                 (event.clone(), witness, binding),
@@ -2421,11 +2453,11 @@ impl RulesTxn {
     pub(super) fn trigger_use(trigger: &PendingTrigger) -> Option<TriggerUse> {
         match trigger.ability {
             EffectiveTriggerAbility::Intrinsic { index } => Some(TriggerUse {
-                source: trigger.source,
+                source: trigger.source?,
                 face: trigger.source_face,
                 ability: index,
             }),
-            EffectiveTriggerAbility::Followup { .. } => None,
+            _ => None,
         }
     }
     /// The turn ledger's spells are this turn's frozen casts by their row's
@@ -2445,6 +2477,16 @@ impl RulesTxn {
                 || (row.life_gained == Quantity::zero()) != (row.life_gains == 0)
             {
                 return Err("snapshot turn history invariant".into());
+            }
+            if !row.limited_graveyard_grants.is_empty()
+                && (seat != self.state.rules.turn_owner.0 as usize
+                    || row.limited_graveyard_grants.len() > row.graveyard_casts as usize
+                    || !row
+                        .limited_graveyard_grants
+                        .iter()
+                        .all(|id| self.valid_limited_graveyard_grant(*id)))
+            {
+                return Err("snapshot limited graveyard cast history invariant".into());
             }
             for spell in &row.spells {
                 self.validate_fact_identity(spell)?;
@@ -2560,7 +2602,7 @@ impl RulesTxn {
         &mut self,
         ability: EffectiveTriggerAbility,
         controller: PlayerId,
-        source_facts: ObjectBefore,
+        source_facts: Option<ObjectBefore>,
         death_controller: Option<PlayerId>,
         match_condition: Option<InterveningCheck>,
         (occurrence, witness, binding): (TriggerOccurrenceId, TriggerEventWitness, EventBinding),
@@ -2568,10 +2610,14 @@ impl RulesTxn {
         self.preflight_trigger_emission(1)?;
         let id = TriggerId(self.state.rules.next_trigger_id);
         self.rules_mut().next_trigger_id += 1;
-        let source = source_facts.object;
-        let source_handles = self.capture_trigger_source_handles(source)?;
-        // CR 113.7a: the face the facts were captured with as it triggered.
-        let source_face = face_after(source_facts.object.face, source_facts.transforms);
+        let source = source_facts.as_ref().map(|fact| fact.object);
+        let source_handles = source
+            .map(|source| self.capture_trigger_source_handles(source))
+            .transpose()?
+            .unwrap_or_default();
+        let source_face = source_facts.as_ref().map_or(CardFace::Front, |fact| {
+            face_after(fact.object.face, fact.transforms)
+        });
         self.rules_mut().pending_triggers.push(PendingTrigger {
             source_face,
             death_controller,
@@ -2593,7 +2639,7 @@ impl RulesTxn {
             ability,
             occurrence,
             witness,
-            source_facts: Box::new(source_facts),
+            source_facts: source_facts.map(Box::new),
         })?;
         Ok(id)
     }
@@ -2743,14 +2789,16 @@ impl RulesTxn {
                         .ok_or("missing ordered trigger")?;
                     let trigger = self.rules_mut().pending_triggers.remove(index);
                     trigger.binding.validate(self, &trigger.witness)?;
-                    self.validate_match_condition(
-                        trigger.source,
-                        trigger.source_face,
-                        trigger.ability,
-                        trigger.controller,
-                        trigger.match_condition.as_ref(),
-                        &trigger.witness,
-                    )?;
+                    if !matches!(trigger.ability, EffectiveTriggerAbility::Rule { .. }) {
+                        self.validate_match_condition(
+                            trigger.source_id()?,
+                            trigger.source_face,
+                            trigger.ability,
+                            trigger.controller,
+                            trigger.match_condition.as_ref(),
+                            &trigger.witness,
+                        )?;
+                    }
                     if !self.is_live(trigger.controller) {
                         self.rules_mut().frame = Frame::TriggerOrder { placement };
                         return Ok(());
@@ -2765,7 +2813,7 @@ impl RulesTxn {
                     let targeted = match trigger.ability {
                         EffectiveTriggerAbility::Intrinsic { .. } => {
                             let ability = self.effective_trigger(
-                                trigger.source,
+                                trigger.source_id()?,
                                 trigger.source_face,
                                 trigger.ability,
                             )?;
@@ -2774,6 +2822,7 @@ impl RulesTxn {
                         EffectiveTriggerAbility::Followup { creator } => {
                             !self.resolution_trigger_program(creator)?.targets.is_empty()
                         }
+                        EffectiveTriggerAbility::Rule { .. } => false,
                     };
                     let zero = ManaCost {
                         generic: Quantity::zero(),
@@ -2785,9 +2834,13 @@ impl RulesTxn {
                         EffectiveTriggerAbility::Followup { creator } => {
                             self.resolution_trigger_transforms(creator)?
                         }
-                        EffectiveTriggerAbility::Intrinsic { .. } => self
-                            .current(trigger.source)
-                            .map_or(trigger.source_facts.transforms, |o| o.transforms),
+                        EffectiveTriggerAbility::Intrinsic { .. } => {
+                            self.current(trigger.source_id()?).map_or_else(
+                                |_| trigger.source_facts.as_ref().map_or(0, |f| f.transforms),
+                                |o| o.transforms,
+                            )
+                        }
+                        EffectiveTriggerAbility::Rule { .. } => 0,
                     };
                     self.rules_mut().stack.push(StackInstance {
                         target_triggers: vec![],
@@ -2802,7 +2855,7 @@ impl RulesTxn {
                         sacrificed_set: vec![],
                         chosen_payment: vec![],
                         effect_source_handles: vec![],
-                        source_facts: Some(trigger.source_facts.clone()),
+                        source_facts: trigger.source_facts.clone(),
                         entity_targets: vec![],
                         announced_entity_targets: vec![],
                         stack_targets: vec![],
@@ -2831,7 +2884,11 @@ impl RulesTxn {
                         cast_children: vec![],
                         departure: StackDeparture::Unchanged,
                         total_cost: zero,
-                        cast_from: trigger.source_facts.zone,
+                        graveyard_grant: None,
+                        cast_from: trigger
+                            .source_facts
+                            .as_ref()
+                            .map_or(Zone::Stack, |f| f.zone),
                     });
                     placement.changed |= placement.cleanup;
                     self.rules_mut().passes.clear();
@@ -3015,6 +3072,9 @@ impl RulesTxn {
                 Some(self.effective_trigger(source, face, ability)?)
             }
             EffectiveTriggerAbility::Followup { .. } => None,
+            EffectiveTriggerAbility::Rule { .. } => {
+                return Err("object source on a rule trigger".into());
+            }
         };
         // CR 712.18: only a transforming card's ability can come from a
         // face other than the one its incarnation entered with. A bound
@@ -3301,6 +3361,14 @@ impl RulesTxn {
                 // Accepted-input replay proves actual member/kind/final amount
                 // and the separately frozen match appearance, including coherent
                 // rehashed lies that satisfy these guards.
+            }
+            TriggerEventWitness::PlayerAttacked { attacker, defender } => {
+                matches!(pattern, EventPattern::AttachedPlayerAttacked)
+                    && attacker != defender
+                    && self.state.rules.original_seating.contains(attacker)
+                    && self.state.rules.original_seating.contains(defender)
+                    && self.state.rules.turn_owner == *attacker
+                    && death_controller.is_none()
             }
             TriggerEventWitness::AttackDeclared { player, attackers } => {
                 let mut distinct = BTreeSet::new();
@@ -3876,7 +3944,7 @@ impl RulesTxn {
     }
 
     fn validate_trigger_occurrence<'a>(
-        source: ObjectId,
+        source: Option<ObjectId>,
         face: CardFace,
         ability: EffectiveTriggerAbility,
         event: &'a TriggerOccurrenceId,
@@ -3912,6 +3980,7 @@ impl RulesTxn {
         };
         if let Some(movement) = movement
             && let Some(subject) = subject
+            && let Some(source) = source
             && !seen
                 .movements
                 .insert((source, face, ability, subject, movement))
@@ -3938,8 +4007,29 @@ impl RulesTxn {
             return Ok(None);
         };
         binding.validate(self, witness)?;
+        if let EffectiveTriggerAbility::Rule { ability } = *ability {
+            self.validate_rule_trigger(ability, entry.controller, witness)?;
+            if entry.source.is_some()
+                || entry.source_facts.is_some()
+                || !source_handles.is_empty()
+                || match_condition.is_some()
+                || entry.death_controller.is_some()
+                || entry.cast_from != Zone::Stack
+                || entry.source_transforms != 0
+                || entry.source_face != CardFace::Front
+                || self.bound_target_count(entry) != 0
+                || entry.total_cost.generic != Quantity::zero()
+                || !entry.total_cost.colored.is_empty()
+                || entry.paid.as_ref() != Some(&entry.total_cost)
+                || trigger_id.0 >= self.state.rules.next_trigger_id
+                || !self.valid_trigger_occurrence(event, witness)
+            {
+                return Err("snapshot source-independent trigger invariant".into());
+            }
+            return Ok(Some(*trigger_id));
+        }
         self.validate_trigger_source(
-            entry.source,
+            entry.source_id()?,
             entry.program_face(),
             *ability,
             entry.controller,
@@ -3950,7 +4040,7 @@ impl RulesTxn {
             source_handles,
         )?;
         self.validate_match_condition(
-            entry.source,
+            entry.source_id()?,
             entry.program_face(),
             *ability,
             entry.controller,
@@ -3960,7 +4050,7 @@ impl RulesTxn {
         if let EffectiveTriggerAbility::Followup { creator } = *ability {
             self.validate_resolution_trigger_invocation(
                 creator,
-                entry.source,
+                entry.source_id()?,
                 entry.controller,
                 *trigger_id,
                 event,
@@ -3971,7 +4061,7 @@ impl RulesTxn {
             }
         } else {
             self.validate_trigger_witness(
-                entry.source,
+                entry.source_id()?,
                 entry.program_face(),
                 *ability,
                 entry.controller,
@@ -4021,22 +4111,6 @@ impl RulesTxn {
         let mut occurrences = TriggerOccurrences::default();
         for trigger in &self.state.rules.pending_triggers {
             trigger.binding.validate(self, &trigger.witness)?;
-            self.validate_trigger_source(
-                trigger.source,
-                trigger.source_face,
-                trigger.ability,
-                trigger.controller,
-                &trigger.source_facts,
-                &trigger.source_handles,
-            )?;
-            self.validate_match_condition(
-                trigger.source,
-                trigger.source_face,
-                trigger.ability,
-                trigger.controller,
-                trigger.match_condition.as_ref(),
-                &trigger.witness,
-            )?;
             if !self.is_live(trigger.controller)
                 || trigger.id.0 >= self.state.rules.next_trigger_id
                 || !ids.insert(trigger.id)
@@ -4044,28 +4118,61 @@ impl RulesTxn {
             {
                 return Err("snapshot pending trigger identity invariant".into());
             }
-            if let EffectiveTriggerAbility::Followup { creator } = trigger.ability {
-                self.validate_resolution_trigger_invocation(
-                    creator,
-                    trigger.source,
-                    trigger.controller,
-                    trigger.id,
-                    &trigger.event,
-                    &trigger.witness,
-                )?;
-                if trigger.death_controller.is_some() || !trigger.binding.object_handles.is_empty()
+            if let EffectiveTriggerAbility::Rule { ability } = trigger.ability {
+                self.validate_rule_trigger(ability, trigger.controller, &trigger.witness)?;
+                if trigger.source.is_some()
+                    || trigger.source_facts.is_some()
+                    || !trigger.source_handles.is_empty()
+                    || trigger.source_face != CardFace::Front
+                    || trigger.death_controller.is_some()
+                    || trigger.match_condition.is_some()
                 {
-                    return Err("resolution trigger has intrinsic event facts".into());
+                    return Err("snapshot source-independent pending trigger invariant".into());
                 }
             } else {
-                self.validate_trigger_witness(
-                    trigger.source,
+                self.validate_trigger_source(
+                    trigger.source_id()?,
                     trigger.source_face,
                     trigger.ability,
                     trigger.controller,
-                    trigger.death_controller,
-                    (&trigger.witness, !trigger.binding.object_handles.is_empty()),
+                    trigger
+                        .source_facts
+                        .as_ref()
+                        .ok_or("missing pending trigger source facts")?,
+                    &trigger.source_handles,
                 )?;
+                self.validate_match_condition(
+                    trigger.source_id()?,
+                    trigger.source_face,
+                    trigger.ability,
+                    trigger.controller,
+                    trigger.match_condition.as_ref(),
+                    &trigger.witness,
+                )?;
+                if let EffectiveTriggerAbility::Followup { creator } = trigger.ability {
+                    self.validate_resolution_trigger_invocation(
+                        creator,
+                        trigger.source_id()?,
+                        trigger.controller,
+                        trigger.id,
+                        &trigger.event,
+                        &trigger.witness,
+                    )?;
+                    if trigger.death_controller.is_some()
+                        || !trigger.binding.object_handles.is_empty()
+                    {
+                        return Err("resolution trigger has intrinsic event facts".into());
+                    }
+                } else {
+                    self.validate_trigger_witness(
+                        trigger.source_id()?,
+                        trigger.source_face,
+                        trigger.ability,
+                        trigger.controller,
+                        trigger.death_controller,
+                        (&trigger.witness, !trigger.binding.object_handles.is_empty()),
+                    )?;
+                }
             }
             Self::validate_trigger_occurrence(
                 trigger.source,
@@ -4266,6 +4373,7 @@ impl RulesTxn {
 pub enum EffectiveTriggerAbility {
     Intrinsic { index: u32 },
     Followup { creator: StackId },
+    Rule { ability: RuleTriggeredAbility },
 }
 
 impl RulesTxn {
@@ -4282,8 +4390,8 @@ impl RulesTxn {
                 .get(index as usize)
                 .map(std::borrow::Cow::Borrowed)
                 .ok_or_else(|| "missing intrinsic triggered definition".into()),
-            EffectiveTriggerAbility::Followup { .. } => {
-                Err("follow-up trigger has no intrinsic definition".into())
+            EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => {
+                Err("trigger has no intrinsic definition".into())
             }
         }
     }

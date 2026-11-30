@@ -309,7 +309,7 @@ pub fn encode(
         let id = source
             .map(|o| o.oracle_id.as_str())
             .or_else(|| s.ability.as_ref().map(|a| a.oracle_id.as_str()))
-            .or_else(|| s.triggered.as_ref().map(|t| t.oracle_id.as_str()))
+            .or_else(|| s.triggered.as_ref().and_then(|t| t.oracle_id.as_deref()))
             .unwrap_or("");
         row[..4].copy_from_slice(&[
             card(c, id)?,
@@ -436,6 +436,17 @@ pub fn encode(
                 Action::Cast { card: h } => (11, object(h), -1, 0, 0),
                 Action::PlayLandBackFace { object: h } => (10, object(h), -1, 1, 0),
                 Action::CastBackFace { card: h } => (11, object(h), -1, 1, 0),
+                Action::CastGranted {
+                    card: h,
+                    face,
+                    source,
+                } => (
+                    11,
+                    object(h),
+                    source.as_ref().map_or(-1, object),
+                    3 + i32::from(!face.is_front()),
+                    0,
+                ),
                 Action::CastFaceDown { card: h } => (11, object(h), -1, 2, 0),
                 Action::TurnFaceUp { object: h } => (16, object(h), -1, 0, 0),
                 Action::ActivateMana { object: h } => (12, object(h), -1, 0, 0),

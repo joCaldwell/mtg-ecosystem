@@ -12,9 +12,12 @@ pub struct CopyTarget {
 
 impl RulesTxn {
     pub(crate) fn is_spell_copy(&self, entry: &StackInstance) -> bool {
+        let Some(source) = entry.source else {
+            return false;
+        };
         entry.kind.is_spell()
-            && entry.source.incarnation == 0
-            && self.state.rules.tokens.get(&entry.source.card).is_some_and(|identity|
+            && source.incarnation == 0
+            && self.state.rules.tokens.get(&source.card).is_some_and(|identity|
                 matches!(identity.spec, TokenTemplate::SpellCopy { stack_id, .. } if stack_id == entry.id))
     }
 
@@ -101,7 +104,7 @@ impl RulesTxn {
         else {
             return Err("copy requires an exact source cast occurrence".into());
         };
-        if cast.spell.object != trigger.source || cast.earlier_casts.is_none() {
+        if Some(cast.spell.object) != trigger.source || cast.earlier_casts.is_none() {
             return Err("copy requires the trigger's source cast".into());
         }
         Ok(cast)
@@ -357,7 +360,7 @@ impl RulesTxn {
                 source_transforms: 0,
                 player_targets: players,
                 id,
-                source,
+                source: Some(source),
                 controller,
                 targets: vec![],
                 announced_targets: vec![vec![]; 4],
@@ -367,6 +370,7 @@ impl RulesTxn {
                 cast_children: vec![],
                 departure: StackDeparture::Unchanged,
                 total_cost: zero_mana_cost(),
+                graveyard_grant: None,
                 cast_from: Zone::Stack,
             };
             self.rules_mut().stack.push(entry);

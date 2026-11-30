@@ -242,7 +242,7 @@ impl RulesTxn {
                 }
                 Zone::Battlefield => {
                     // Phased-out attachments are still shown in the view.
-                    if let Some(host) = object.attached_to {
+                    if let Some(host) = object.attached_to.and_then(AttachmentHost::object) {
                         index.attachments.entry(host).or_default().push(object.id);
                     }
                     if self.indexed_static_source(object) {
@@ -313,7 +313,9 @@ impl RulesTxn {
             }
             let link = |o: &Object| {
                 if o.zone == Zone::Battlefield {
-                    o.attached_to.map(|host| (host, o.id))
+                    o.attached_to
+                        .and_then(AttachmentHost::object)
+                        .map(|host| (host, o.id))
                 } else {
                     None
                 }
@@ -397,10 +399,27 @@ impl RulesTxn {
             .iter()
             .find(|t| t.id == id)
             .ok_or("missing pending trigger")?;
+        let source = trigger
+            .source
+            .map(|source| -> Result<_, String> {
+                Ok(VisibleTarget {
+                    announced: trigger
+                        .source_handles
+                        .get(viewer.0 as usize)
+                        .ok_or("missing trigger source reference")?
+                        .into(),
+                    current: self.handle_for(viewer, source).ok(),
+                })
+            })
+            .transpose()?;
+        let label = match trigger.ability {
+            EffectiveTriggerAbility::Rule { ability } => Some(ability.label()),
+            _ => trigger.source.and_then(|source| {
+                self.trigger_source_label(source, trigger.source_face, trigger.ability)
+            }),
+        };
         Ok(VisiblePendingTrigger {
-            label: self
-                .trigger_source_label(trigger.source, trigger.source_face, trigger.ability)
-                .map(str::to_owned),
+            label: label.map(str::to_owned),
             handle: self
                 .state
                 .knowledge
@@ -409,15 +428,11 @@ impl RulesTxn {
                 .and_then(|k| k.trigger_handles.get(&id))
                 .ok_or("missing trigger handle")?
                 .clone(),
-            source: VisibleTarget {
-                announced: trigger
-                    .source_handles
-                    .get(viewer.0 as usize)
-                    .ok_or("missing trigger source reference")?
-                    .into(),
-                current: self.handle_for(viewer, trigger.source).ok(),
-            },
-            oracle_id: self.visible_ability_oracle_id(trigger.source)?.into(),
+            source,
+            oracle_id: trigger
+                .source
+                .map(|source| self.visible_ability_oracle_id(source).map(str::to_owned))
+                .transpose()?,
             ability: Self::visible_trigger_ability(trigger.ability),
         })
     }
@@ -428,6 +443,9 @@ impl RulesTxn {
                 VisibleTriggerAbility::Intrinsic { index }
             }
             EffectiveTriggerAbility::Followup { .. } => VisibleTriggerAbility::Followup {},
+            EffectiveTriggerAbility::Rule { ability } => VisibleTriggerAbility::Rule {
+                label: ability.label().into(),
+            },
         }
     }
     pub(crate) fn player_entity(
@@ -458,7 +476,7 @@ impl RulesTxn {
         // this authority. Cancellation ends current visibility; the existing
         // public observation journal preserves legitimately announced identity.
         if self.state.rules.stack.iter().any(|entry| {
-            entry.source == object.id
+            entry.source == Some(object.id)
                 && entry.cast_from == object.zone
                 && matches!(entry.cast_from, Zone::Hand { owner } if owner == entry.controller)
                 && matches!(&entry.kind, StackKind::Activated { ability, .. }
@@ -554,6 +572,7 @@ impl RulesTxn {
         let checked_count =
             |count| u32::try_from(count).map_err(|_| "zone count resource limit".to_string());
         Ok(VisiblePlayer {
+            monarch: self.state.rules.monarch == Some(player),
             poison_counters: p.poison_counters.clone(),
             energy_counters: p.energy_counters.clone(),
             exile: vec![],
@@ -681,6 +700,7 @@ impl RulesTxn {
                 restrictions: vec![],
                 attachments: vec![],
                 attached_to: None,
+                attached_player: None,
                 marked_damage: Quantity::zero(),
                 plus_one_counters: Quantity::zero(),
                 loyalty_counters: Quantity::zero(),
@@ -693,6 +713,7 @@ impl RulesTxn {
         }
         let attached_to = object
             .attached_to
+            .and_then(AttachmentHost::object)
             .filter(|t| self.current(*t).is_ok())
             .map(handle)
             .transpose()?;
@@ -709,7 +730,10 @@ impl RulesTxn {
                 .rules
                 .objects
                 .values()
-                .filter(|o| o.zone == Zone::Battlefield && o.attached_to == Some(object.id))
+                .filter(|o| {
+                    o.zone == Zone::Battlefield
+                        && o.attached_to == Some(AttachmentHost::Object(object.id))
+                })
                 .map(|o| handle(o.id))
                 .collect::<Result<_, _>>()?,
         };
@@ -750,6 +774,7 @@ impl RulesTxn {
             phased_out: object.phased_out.is_some(),
             entered_this_turn: object.battlefield_entry_turn == Some(self.state.rules.turn.number),
             attached_to,
+            attached_player: object.attached_to.and_then(AttachmentHost::player),
             attachments,
             keywords,
             granted_mana,
@@ -915,7 +940,7 @@ impl RulesTxn {
         let (spell, ability, triggered) = match &instance.kind {
             StackKind::Spell => (
                 Some(
-                    self.object_handle_id(viewer, instance.source)
+                    self.object_handle_id(viewer, instance.source_id()?)
                         .map(O::from)?,
                 ),
                 None,
@@ -930,17 +955,22 @@ impl RulesTxn {
                 None,
                 Some(VisibleTriggered {
                     handle: H::from(self.stack_handle_id(viewer, instance.id)?),
-                    source: VisibleTarget {
-                        announced: source_handles
-                            .get(viewer.0 as usize)
-                            .ok_or("missing triggered source reference")?
-                            .into(),
-                        current: self
-                            .object_handle_id(viewer, instance.source)
-                            .map(O::from)
-                            .ok(),
-                    },
-                    oracle_id: self.visible_ability_oracle_id(instance.source)?.into(),
+                    source: instance
+                        .source
+                        .map(|source| -> Result<_, String> {
+                            Ok(VisibleTarget {
+                                announced: source_handles
+                                    .get(viewer.0 as usize)
+                                    .ok_or("missing triggered source reference")?
+                                    .into(),
+                                current: self.object_handle_id(viewer, source).map(O::from).ok(),
+                            })
+                        })
+                        .transpose()?,
+                    oracle_id: instance
+                        .source
+                        .map(|source| self.visible_ability_oracle_id(source).map(str::to_owned))
+                        .transpose()?,
                     ability: Self::visible_trigger_ability(*ability),
                 }),
             ),
@@ -958,11 +988,13 @@ impl RulesTxn {
                             .ok_or("missing announced ability source")?
                             .into(),
                         current: self
-                            .object_handle_id(viewer, instance.source)
+                            .object_handle_id(viewer, instance.source_id()?)
                             .map(O::from)
                             .ok(),
                     },
-                    oracle_id: self.visible_ability_oracle_id(instance.source)?.into(),
+                    oracle_id: self
+                        .visible_ability_oracle_id(instance.source_id()?)?
+                        .into(),
                     ability: *ability,
                 }),
                 None,
@@ -1017,9 +1049,12 @@ impl RulesTxn {
             x: instance.x.clone(),
             hybrid_colors: instance.hybrid_colors.clone(),
             mana_value: (instance.kind.is_spell()
-                && !self.is_face_down(instance.source)
+                && !self.is_face_down(instance.source_id()?)
                 && (instance.x.is_some()
-                    || self.definition(instance.source.card)?.back_face.is_some()))
+                    || self
+                        .definition(instance.source_id()?.card)?
+                        .back_face
+                        .is_some()))
             .then(|| self.stack_mana_value(instance))
             .transpose()?,
             triggered,

@@ -38,6 +38,7 @@ mod board {
             entered_this_turn: false,
             mana_ability_used: None,
             attached_to: None,
+            attached_player: None,
             attachments: vec![],
             keywords: d.keywords.clone(),
             granted_mana: vec![],
@@ -2192,11 +2193,11 @@ fn generic_policy_pays_an_opponents_ward_it_can_afford() {
             mana_value: None,
             triggered: Some(mtg_core::VisibleTriggered {
                 handle: StackHandle("ward".into()),
-                source: mtg_core::VisibleTarget {
+                source: Some(mtg_core::VisibleTarget {
                     announced: source.handle.clone(),
                     current: Some(source.handle.clone()),
-                },
-                oracle_id: d.oracle_id.clone(),
+                }),
+                oracle_id: Some(d.oracle_id.clone()),
                 ability: mtg_core::VisibleTriggerAbility::Intrinsic { index },
             }),
             entity_targets: vec![],

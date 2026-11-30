@@ -464,6 +464,7 @@ export type EventPlayerRole =
   | "activating_player"
   | "drawing_player"
   | "defending_player"
+  | "attacking_opponent"
   | "active_player";
 /**
  * What an earlier step of the same node produced.
@@ -917,6 +918,14 @@ export type Node =
  */
 export type Verb =
   | {
+      verb: "return_from_linked_exile";
+    }
+  | {
+      designation: PlayerDesignation;
+      holder: PlayerExpr;
+      verb: "set_designation";
+    }
+  | {
       amount: Amount;
       player: PlayerExpr;
       verb: "draw";
@@ -1112,6 +1121,13 @@ export type Verb =
       verb: "shuffle";
     };
 /**
+ * CR 725.1: a designation belongs to a player, independently of any card.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "PlayerDesignation".
+ */
+export type PlayerDesignation = "monarch";
+/**
  * Who or what damage is dealt to (CR 120.1-120.3).
  *
  * This interface was referenced by `PublicManifest`'s JSON-Schema
@@ -1141,6 +1157,12 @@ export type DamageTo =
 export type Destination =
   | {
       to: "exile";
+    }
+  | {
+      to: "exile_until_source_leaves";
+    }
+  | {
+      to: "exile_linked_to_source";
     }
   | {
       to: "owner_hand";
@@ -1759,6 +1781,9 @@ export type EventPattern =
       event: "attacks";
     }
   | {
+      event: "attached_player_attacked";
+    }
+  | {
       attackers: Pred;
       cmp: Cmp;
       count: number;
@@ -2141,6 +2166,10 @@ export type Capability =
       | "board_wipes_v1"
       | "self_spell_protection_v1"
       | "stack_action_restriction_v1"
+      | "graveyard_play_permission_v1"
+      | "player_attachments_v1"
+      | "linked_zone_return_v1"
+      | "player_designation_v1"
       | "announced_x_draw_v1"
       | "each_player_draw_v1"
       | "announced_x_effects_v1"
@@ -2368,6 +2397,13 @@ export type StaticRule =
       allowance: Allowance;
       player: PlayerExpr;
       rule: "additional_land_plays";
+    }
+  | {
+      rule: "cast_source_from_own_graveyard";
+    }
+  | {
+      filter: Pred;
+      rule: "cast_from_own_graveyard_once_each_turn";
     }
   | {
       affects: Scope;

@@ -1128,6 +1128,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             combat::lower_rule(cx, &e.what, &e.rule, required(name, &e.duration)?)
         }
         E::Variant105(e) => {
+            if e.who.is_some() && e.effect == ast::EffectVariant105Effect::Untap {
+                reads_only(s, &["what", "who"])?;
+                return tap::attacking_opponent_untap(cx, e);
+            }
             reads_only(s, &["what"])?;
             match e.effect {
                 ast::EffectVariant105Effect::Untap => tap::untap(cx, &e.what),
@@ -1204,9 +1208,19 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::ReturnToHand(action) => return_to_hand::lower(cx, action),
         E::MoveZone(action) => move_zone::lower(cx, action),
         E::SetPt(action) => continuous::set_pt(cx, action, false),
-        // CR 610.3: a return linked to a duration has no executable
-        // delayed form yet.
-        E::ExileUntil(_) => Err(step(name, "linked_return")),
+        E::ExileUntil(e) => exile::lower_until(cx, e),
+        E::Variant53(e) => {
+            reads_only(s, &["who"])?;
+            if e.effect != ast::EffectVariant53Effect::BecomeMonarch
+                || !matches!(&*e.who, ast::PlayerRef::You(_))
+            {
+                return Err(step(name, "designation_holder"));
+            }
+            Ok(cx.act(Verb::SetDesignation {
+                designation: kir::PlayerDesignation::Monarch,
+                holder: PlayerExpr::you(cx.context),
+            }))
+        }
         E::CreateReplacement(e) => play_card::lower_graveyard_exile(cx, e),
         E::GrantPlayPermission(e) => play_permission::lower(cx, e),
         E::PlayCard(e) => play_card::lower(cx, e),
@@ -1328,7 +1342,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::VillainousChoice(_)
         | E::PayCost(_)
         | E::GrantLookPermission(_)
-        | E::Variant53(_)
         | E::TimeTravel(_)
         | E::AssembleContraption(_)
         | E::ChaosEnsues(_)

@@ -359,7 +359,7 @@ impl RulesTxn {
             },
             SetExpr::One {
                 object: Ref::Source,
-            } => vec![entry.source],
+            } => vec![entry.source_id()?],
             SetExpr::One {
                 object: Ref::Target { slot },
             } => {

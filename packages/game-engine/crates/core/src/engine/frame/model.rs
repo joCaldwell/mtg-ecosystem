@@ -73,6 +73,9 @@ pub enum Frame {
     BattlefieldEntry {
         entry: Box<battlefield_entry::PendingEntry>,
     },
+    LinkedReturn {
+        group: Box<linked_returns::PendingReturn>,
+    },
     /// CR 616.1: the affected object's controller orders noncommuting
     /// replacements; the answered step replays from `order.resume`.
     ReplacementOrder {

@@ -100,20 +100,20 @@ impl RulesTxn {
         needs_power: bool,
     ) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
         if self
-            .current(entry.source)
+            .current(entry.source_id()?)
             .is_ok_and(|o| o.phased_out.is_none())
         {
             if needs_power {
                 return self
-                    .characteristics(entry.source)
+                    .characteristics(entry.source_id()?)
                     .map(std::borrow::Cow::Owned);
             }
-            self.color_layer(entry.source)
+            self.color_layer(entry.source_id()?)
         } else {
             entry
                 .source_facts
                 .as_ref()
-                .filter(|facts| facts.object == entry.source)
+                .filter(|facts| Some(facts.object) == entry.source)
                 .map(|facts| std::borrow::Cow::Borrowed(&facts.characteristics))
                 .ok_or_else(|| "missing last-known targeting source".into())
         }
