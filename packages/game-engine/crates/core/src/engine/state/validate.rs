@@ -407,7 +407,7 @@ impl RulesTxn {
         }
         self.validate_battlefield_entry()?;
         self.validate_replacement_order()?;
-        self.validate_zone_change_group()?;
+        self.validate_pending_batch()?;
         self.validate_sacrifice_state()?;
         self.validate_nested_mana_frame(&s.rules.frame)?;
         // Paid mana damage can retain the resolving instruction even after its

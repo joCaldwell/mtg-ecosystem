@@ -65,11 +65,9 @@ macro_rules! frame_walk {
                 Frame::Kernel { task: _ } => {}
                 // The replayed step's frame is its parent.
                 Frame::ReplacementOrder { order: _ } => {}
-                Frame::ZoneChangeGroup { tx } => match & $($mutability)? tx.finish {
-                    GroupFinish::Instruction { frame } => visit($Held::Invocation(frame.stack_id)),
-                    GroupFinish::Cleanup => {}
-                    GroupFinish::Kernel { resume: _ } => {},
-                    GroupFinish::StateBased {
+                Frame::SettleBatch { batch } => match & $($mutability)? batch.completion {
+                    BatchCompletion::Instruction { frame } => visit($Held::Invocation(frame.stack_id)),
+                    BatchCompletion::StateBased {
                         resume: _,
                         checked: _,
                         kept: _,
@@ -190,11 +188,9 @@ macro_rules! frame_parent {
             Self::ReplacementOrder { order } => Some(&$($mutable)? order.resume),
             Self::ManaSourceChoice { resume, .. } => Some(resume),
             Self::ManaAbility { activation } => Some(&$($mutable)? activation.resume),
-            Self::ZoneChangeGroup { tx } => match &$($mutable)? tx.finish {
-                GroupFinish::StateBased { resume, .. } => Some(resume),
-                GroupFinish::Kernel { resume } => Some(resume),
-                GroupFinish::Instruction { frame } => procedure_link!($($mutable)? frame),
-                GroupFinish::Cleanup => None,
+            Self::SettleBatch { batch } => match &$($mutable)? batch.completion {
+                BatchCompletion::StateBased { resume, .. } => Some(resume),
+                BatchCompletion::Instruction { frame } => procedure_link!($($mutable)? frame),
             },
             Self::CommanderReturn {
                 continuation:
@@ -312,7 +308,7 @@ impl Frame {
             | Frame::Targets { cast }
             | Frame::Mana { cast }
             | Frame::Payment { cast } => Some(cast),
-            Frame::ZoneChangeGroup { tx: _ }
+            Frame::SettleBatch { .. }
             | Frame::ReplacementOrder { order: _ }
             | Frame::ManaSourceChoice {
                 player: _,

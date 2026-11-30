@@ -475,7 +475,7 @@ enum BatchAuthority<'a> {
         face: CardFace,
         face_down: bool,
     },
-    Regeneration(replacement::RegenerationPermission),
+    Regeneration(batch_settlement::RegenerationPermission),
     CreateRegenerationShield,
     CounterStackObject,
     PlaceCounters,
@@ -1542,7 +1542,17 @@ impl RulesTxn {
         cause: BatchCause,
         group: EventGroup,
     ) -> Result<CommittedBatch, String> {
-        self.commit_batch_inner(cause, group, false, &[], false)
+        self.commit_batch_inner(cause, group, false, &[], false, None)
+    }
+
+    /// Only the pending batch's checked producer can authorize regeneration.
+    pub(super) fn commit_settled_batch(
+        &mut self,
+        cause: BatchCause,
+        group: EventGroup,
+        regeneration: Option<batch_settlement::RegenerationPermission>,
+    ) -> Result<CommittedBatch, String> {
+        self.commit_batch_inner(cause, group, false, &[], false, regeneration)
     }
 
     pub(super) fn commit_entry_batch(
@@ -1554,7 +1564,7 @@ impl RulesTxn {
         if entries.is_empty() {
             return Err("an entry batch names its entrants".into());
         }
-        self.commit_batch_inner(cause, group, false, entries, false)
+        self.commit_batch_inner(cause, group, false, entries, false, None)
     }
 
     /// Only the authenticated payment paths can submit counter cost leaves.
@@ -1563,7 +1573,7 @@ impl RulesTxn {
         cause: BatchCause,
         group: EventGroup,
     ) -> Result<CommittedBatch, String> {
-        self.commit_batch_inner(cause, group, false, &[], true)
+        self.commit_batch_inner(cause, group, false, &[], true, None)
     }
 
     fn commit_batch_inner(
@@ -1573,8 +1583,8 @@ impl RulesTxn {
         library_append: bool,
         entry_override: &[(ObjectId, EntryOverride)],
         counter_cost: bool,
+        regeneration: Option<batch_settlement::RegenerationPermission>,
     ) -> Result<CommittedBatch, String> {
-        let replacement = self.prepare_zone_change_batch(&cause, &group)?;
         let mut events = vec![];
         {
             fn members(g: &EventGroup, depth: u32) -> Result<usize, u32> {
@@ -1813,7 +1823,7 @@ impl RulesTxn {
         {
             self.authorize_counter(&cause, &group)?;
             BatchAuthority::CounterStackObject
-        } else if let Some(permission) = replacement {
+        } else if let Some(permission) = regeneration {
             BatchAuthority::Regeneration(permission)
         } else if let (
             BatchCause::Casting {

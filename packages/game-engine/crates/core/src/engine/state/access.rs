@@ -12,7 +12,7 @@ impl RulesTxn {
                 .saturating_add(self.kernel_charge())
                 .saturating_add(self.cost_lock_charge())
                 .saturating_add(self.mana_continuation_charge()?)
-                .saturating_add(self.zone_change_charge())
+                .saturating_add(self.pending_batch_charge())
                 .saturating_add(self.counter_placement_charge())
                 .saturating_add(self.trigger_payload_charge()),
             |n, k| n.saturating_add(k.history.retention_charge()),

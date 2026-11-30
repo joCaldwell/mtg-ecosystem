@@ -359,23 +359,20 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
     cast_on(&mut game, 3, &[6, 7, 8], target);
     pass_round(&mut game);
     for _ in 0..32 {
-        if matches!(game.state.rules.frame, Frame::ZoneChangeGroup { .. }) {
+        if matches!(game.state.rules.frame, Frame::SettleBatch { .. }) {
             break;
         }
         game.advance(Budget::new(1));
     }
-    assert!(matches!(
-        game.state.rules.frame,
-        Frame::ZoneChangeGroup { .. }
-    ));
+    assert!(matches!(game.state.rules.frame, Frame::SettleBatch { .. }));
     assert_recoverable((&game).into());
     reject(
         &game,
         |state| {
-            state["frame"]["tx"]["group"]["occurrences"][0]["object"] =
+            state["frame"]["batch"]["occurrences"][0]["object"] =
                 serde_json::to_value(other).unwrap();
         },
-        "zone change group producer mismatch",
+        "event batch producer mismatch",
     );
     let mut departed =
         Game::restore(game.prepared.as_ref().clone(), &game.snapshot().unwrap()).unwrap();
@@ -407,6 +404,56 @@ fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
         Some(shield)
     );
     assert!(regeneration_tap.produced_by_effect());
+    assert_recoverable((&game).into());
+}
+
+#[test]
+fn counter_regeneration_lethal_damage_batch_resumes_after_concession() {
+    let mut board = add(board().seats(3), "Grizzly Bears", P1, false);
+    for (name, hand) in [
+        ("Mending Touch", true),
+        ("Lightning Bolt", true),
+        ("Forest", false),
+        ("Mountain", false),
+    ] {
+        board = add(board, name, P0, hand);
+    }
+    let mut game = Game::new(board.libraries("Forest", 4).prepare());
+    let target = Driver::object(&game, 0);
+    cast_on(&mut game, 1, &[3], target);
+    resolve(&mut game);
+    cast_on(&mut game, 2, &[4], target);
+    pass_round(&mut game);
+    for _ in 0..32 {
+        if matches!(game.state.rules.frame, Frame::SettleBatch { .. }) {
+            break;
+        }
+        game.advance(Budget::new(1));
+    }
+    let snapshot = game.snapshot().unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(saved["state"]["frame"]["stage"], "settle_batch");
+    assert_eq!(
+        saved["state"]["frame"]["batch"]["completion"]["completion"],
+        "state_based"
+    );
+    assert_eq!(game.current(target).unwrap().marked_damage, 3.into());
+    assert_recoverable((&game).into());
+
+    let mut departed = Game::restore(game.prepared.as_ref().clone(), &snapshot).unwrap();
+    departed.concede(P1).unwrap();
+    assert_eq!(Driver::request(&mut departed, Q).reason, Reason::Priority);
+    assert_eq!(departed.zone(target), None);
+    assert!(departed.state.rules.effects.is_empty());
+    assert_recoverable((&departed).into());
+
+    game.concede(PlayerId(2)).unwrap();
+    assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
+    let creature = game.current(target).unwrap();
+    assert_eq!(creature.zone, Zone::Battlefield);
+    assert!(creature.tapped);
+    assert_eq!(creature.marked_damage, Quantity::zero());
+    assert!(game.state.rules.effects.is_empty());
     assert_recoverable((&game).into());
 }
 
