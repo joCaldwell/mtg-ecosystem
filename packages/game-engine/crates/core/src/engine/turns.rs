@@ -90,6 +90,7 @@ impl RulesTxn {
                     .resolved_play_grant(
                         player,
                         object,
+                        face,
                         mtg_contracts::kir::PlayZone::OwnGraveyard,
                         true,
                     )

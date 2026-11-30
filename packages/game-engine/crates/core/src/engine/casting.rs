@@ -89,7 +89,8 @@ impl RulesTxn {
             }
             Some(GraveyardGrant::LimitedStatic(source))
         } else if matches!(grant, GrantChoice::Unlimited) {
-            let resolved = self.resolved_play_grant(player, object, PlayZone::OwnGraveyard, false);
+            let resolved =
+                self.resolved_play_grant(player, object, face, PlayZone::OwnGraveyard, false);
             if let Some(id) = resolved {
                 Some(GraveyardGrant::Resolved(id))
             } else if self.has_self_graveyard_grant(player, object)? {
@@ -763,7 +764,7 @@ impl RulesTxn {
                 .is_some_and(|card| card.owner == player)
             && (object.adventure_player == Some(player)
                 || self
-                    .resolved_play_grant(player, object, PlayZone::Exile, false)
+                    .resolved_play_grant(player, object, object.id.face, PlayZone::Exile, false)
                     .is_some())
     }
 
@@ -777,7 +778,7 @@ impl RulesTxn {
         self.exile_permitted(player, object)
             && ((object.adventure_player == Some(player) && face == CardFace::Front)
                 || self
-                    .resolved_play_grant(player, object, PlayZone::Exile, land)
+                    .resolved_play_grant(player, object, face, PlayZone::Exile, land)
                     .is_some())
     }
 
@@ -790,10 +791,12 @@ impl RulesTxn {
 
     /// CR 611.2c: a permission matching characteristics reads the current
     /// zone. CR 400.7: a permission naming a card binds the exact object.
+    /// CR 712.11c, 715.3a: evaluate spell qualities using the chosen face.
     pub(super) fn resolved_play_grant(
         &self,
         player: PlayerId,
         object: &Object,
+        face: CardFace,
         zone: PlayZone,
         land: bool,
     ) -> Option<EffectId> {
@@ -819,16 +822,29 @@ impl RulesTxn {
                 && (!land || *action == PlayAction::Play)
                 && (objects.contains(&object.id)
                     || filter.as_ref().is_some_and(|filter| {
-                        crate::query::matches_zone_pred(
-                            &self.object_facts(object),
-                            player,
-                            &ZoneExpr::Graveyards,
-                            filter,
-                        )
-                        .is_yes()
+                        self.graveyard_spell_matches(player, object, face, filter)
                     })))
             .then_some(effect.id)
         })
+    }
+
+    fn graveyard_spell_matches(
+        &self,
+        player: PlayerId,
+        object: &Object,
+        face: CardFace,
+        filter: &Pred,
+    ) -> bool {
+        self.face_definition(object.id.card, face)
+            .is_ok_and(|face| {
+                crate::query::matches_zone_pred(
+                    &self.proposed_face_facts(object, face),
+                    player,
+                    &ZoneExpr::Graveyards,
+                    filter,
+                )
+                .is_yes()
+            })
     }
 
     pub(super) fn valid_play_scope(
@@ -961,13 +977,7 @@ impl RulesTxn {
                             zone: entry.cast_from,
                             ..object.clone()
                         };
-                        crate::query::matches_zone_pred(
-                            &self.object_facts(&card),
-                            entry.controller,
-                            &ZoneExpr::Graveyards,
-                            filter,
-                        )
-                        .is_yes()
+                        self.graveyard_spell_matches(entry.controller, &card, source.face, filter)
                     })
                 }))
         })
