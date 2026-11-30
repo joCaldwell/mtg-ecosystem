@@ -517,8 +517,13 @@ pub(crate) fn lower_spend_trigger(
         {
             return Err(reject("spell relation"));
         }
-        spell.0.push(Atom::SharesCreatureTypeWithCommander {
-            player: PlayerExpr::you(kir::Context::Triggered),
+        spell.0.push(Atom::SharesCreatureTypeWith {
+            set: kir::SetExpr::Matching {
+                zone: kir::ZoneExpr::Anywhere,
+                filter: Pred(vec![Atom::CommanderOf {
+                    player: PlayerExpr::you(kir::Context::Triggered),
+                }]),
+            },
         });
     }
     if relations.len() > 1 {

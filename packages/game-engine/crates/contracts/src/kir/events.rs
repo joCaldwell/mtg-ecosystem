@@ -479,7 +479,7 @@ fn event_atom(atom: &Atom, depth: usize) -> Result<(), KirError> {
         }
         Atom::OwnedBy { .. }
         | Atom::CommanderOf { .. }
-        | Atom::SharesCreatureTypeWithCommander { .. }
+        | Atom::SharesCreatureTypeWith { .. }
         | Atom::Attacking
         | Atom::Blocking
         | Atom::Counters { .. }
@@ -494,6 +494,23 @@ fn event_atom(atom: &Atom, depth: usize) -> Result<(), KirError> {
             "event object atom {}",
             serde_json::to_string(atom).unwrap_or_default()
         )))
+    }
+}
+
+fn type_comparison_set(set: &SetExpr) -> bool {
+    let SetExpr::Matching { zone, filter } = set else {
+        return false;
+    };
+    match zone {
+        ZoneExpr::Battlefield | ZoneExpr::Graveyards => {
+            event_pred(filter, 0).is_ok()
+                && !mentions(filter, Ref::Source)
+                && !mentions(filter, Ref::AttachedTo)
+        }
+        // Across hidden zones, only compare the public commander designation.
+        ZoneExpr::Anywhere => matches!(filter.0.as_slice(),
+            [Atom::CommanderOf { player }] if *player == PlayerExpr::you(Context::Triggered)),
+        _ => false,
     }
 }
 
@@ -633,9 +650,8 @@ pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirEr
             return Err(KirError::Unaudited("blocking pair creature".into()));
         }
     }
-    // CR 106.6, 903.3: the spell a mana-spent trigger names may share a
-    // creature type with its controller's commander. The frozen witness
-    // records that comparison; every other atom is an event atom.
+    // CR 106.6, 608.2h: a mana-spent trigger can compare the spell's
+    // creature types to a set captured when the mana was spent.
     let compared;
     let object = match pattern {
         EventPattern::ManaSpent { spell } => {
@@ -644,8 +660,7 @@ pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirEr
                     .0
                     .iter()
                     .filter(|atom| {
-                        !matches!(atom, Atom::SharesCreatureTypeWithCommander { player }
-                            if *player == PlayerExpr::you(Context::Triggered))
+                        !matches!(atom, Atom::SharesCreatureTypeWith { set } if type_comparison_set(set))
                     })
                     .cloned()
                     .collect(),

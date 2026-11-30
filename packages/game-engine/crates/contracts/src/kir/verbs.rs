@@ -65,6 +65,14 @@ pub enum PlayZone {
     OwnGraveyard,
 }
 
+/// CR 601.2i: an allowance is used when the authorized action completes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TurnUseLimit {
+    pub maximum: u32,
+    pub only_your_turn: bool,
+}
+
 impl PlayZone {
     pub fn is_exile(&self) -> bool {
         *self == Self::Exile
@@ -588,12 +596,26 @@ pub enum ReplacementRule {
     /// CR 701.19: replace the next destruction with tapping, damage clearing
     /// and removal from combat.
     Destruction { what: SetExpr },
+    /// CR 614.1a: redirect a move before its proposed destination is reached.
+    Move {
+        affects: Scope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<ZoneExpr>,
+        to: ZoneExpr,
+        instead: Destination,
+    },
 }
 
 /// simultaneous event unless its rule says otherwise (CR 608.2c, 101.4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "verb", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Verb {
+    /// CR 707.10: put copies of the named spell on the stack without casting.
+    CopySpell {
+        what: Ref,
+        count: Amount,
+        may_retarget: bool,
+    },
     ReturnFromLinkedExile,
     SetDesignation {
         designation: PlayerDesignation,

@@ -20,6 +20,7 @@ const RESERVOIR: &str = r7!("5f15125e-ae89-471e-b055-226a783bc7c1");
 const INSTINCT: &str = r7!("9ba89c25-5302-414f-a2ec-436b8981999d");
 const INTELLIGENCE: &str = r7!("464bfcdb-a82b-4573-92a4-c5e463724fbe");
 const BUTLER: &str = r7!("426fa8e8-b0f9-4b6c-b22b-04ec2073187a");
+const TY_LEE: &str = r7!("3726b9a0-67cb-4f45-ab50-62db50f93568");
 const CLAW: &str = r7!("031cfc7d-8bda-454b-b88a-15d3f5fe47e2");
 const REAVER: &str = r7!("85643f9b-49ea-434b-9f27-c1431064345e");
 const CREBAIN: &str = r7!("9dd755a5-0bef-4bde-92fa-14ef2a1a1410");
@@ -213,6 +214,46 @@ fn reflexive_exile_only_creates_the_child_on_acceptance() {
             }
         );
         assert_eq!(hand(&game, 0), usize::from(accept));
+        assert_recoverable((&game).into());
+    }
+}
+
+#[test]
+fn reflexive_payment_targets_a_blocker_only_after_payment() {
+    for pay in [true, false] {
+        let mut game = Game::new(prepare(
+            board(&[TY_LEE], TurnStep::BeginningCombat)
+                .permanent_or_hand("Ty Lee, Artful Acrobat", 0, 0, false)
+                .permanent_or_hand("Grizzly Bears", 1, 1, false)
+                .permanent_or_hand("Mountain", 0, 0, false),
+        ));
+        let attacker = Driver::object(&game, 0);
+        let blocker = Driver::object(&game, 1);
+        let attack = until_reason(&mut game, Reason::Attackers);
+        let answer = attack.attack(vec![(attacker, PlayerId(1))]);
+        game.respond(attack.player, attack.id, answer).unwrap();
+        let payment = until_reason(&mut game, Reason::OptionalEffect);
+        assert!(game.top().unwrap().targets.is_empty());
+        let flag = if pay { Flag::Accept } else { Flag::Decline };
+        let answer = payment.pick_one(&Candidate::Flag { flag }).unwrap();
+        game.respond(payment.player, payment.id, answer).unwrap();
+        if pay {
+            Driver::pay(&mut game, &[2]);
+            let target = Driver::request(&mut game, 1);
+            let offered = target.objects_offered();
+            assert!(
+                offered.len() == 2 && offered.contains(&attacker) && offered.contains(&blocker)
+            );
+            assert_recoverable((&game).into());
+            Driver::answer(&mut game, 1, target.pick_object(blocker));
+        }
+        let blocks = until_reason(&mut game, Reason::Blockers);
+        assert_eq!(
+            crate::evasion::offered(&game, &blocks)
+                .get(&1)
+                .is_some_and(|allowed| allowed.contains(&0)),
+            !pay
+        );
         assert_recoverable((&game).into());
     }
 }

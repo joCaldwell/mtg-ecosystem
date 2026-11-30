@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from rework_sweep_diagnostics import UNASSIGNED, families, other_class, rejection_phase
-from rework_sweep_guardrails import binder_guardrails, guardrails
+from rework_sweep_guardrails import KIR_VARIANT_ENUMS, binder_guardrails, guardrails, single_producer_kir_variants
 
 spec = importlib.util.spec_from_file_location('rework_sweep', Path(__file__).with_name('rework-sweep.py'))
 sweep = importlib.util.module_from_spec(spec)
@@ -337,6 +337,16 @@ class SweepTests(unittest.TestCase):
                 enum BuiltinId { Proliferate }
                 enum DelayedEvent { NextEndStepAfterDash, NextTurn }
                 enum Verb { Draw, Fight, CreateMyriadToken { fields: BTreeMap<u32, u32> }, ExileMyriadTokens {} }
+                enum Node { Seq, StormCopy }
+                enum StaticEffect { Continuous }
+                enum StaticRule { Cast }
+                enum Atom { Type }
+                enum Destination { Battlefield }
+                enum ChoiceSubjects { Objects }
+                enum SubjectChoiceAction { Attach }
+                enum EventPattern { Cast }
+                enum Payment { Mana }
+                enum Amount { Fixed }
             ''',
             'contracts/src/kir/tiers.rs': 'enum Cell { Draw, Dash }',
             'contracts/src/kir/check/mod.rs': '''
@@ -380,7 +390,27 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(groups['Verb']['names'], ['CreateMyriadToken', 'ExileMyriadTokens'])
         self.assertEqual(groups['interpreter stages']['count'], 1)
         self.assertIn('Fight', groups['Verb']['all_variants'])
+        self.assertEqual(groups['Node']['names'], ['StormCopy'])
         self.assertEqual(groups['EventOutcome']['names'], ['DeathtouchWindowConsumed'])
+
+    def test_single_producer_counts_construction_sites_only(self):
+        groups = {group: [] for group in KIR_VARIANT_ENUMS}
+        groups['Verb'] = ['Draw', 'Fight']
+        sources = {'compiler/src/rules.rs': """
+fn lower(value: Verb) -> Verb {
+    if let Verb::Draw { .. } = value {}
+    let checked = matches!(value, Verb::Draw { .. } | Verb::Fight {});
+    match value {
+        Verb::Draw { .. } => Verb::Draw { amount: 1 },
+        Verb::Fight {} => Verb::Fight {},
+        _ => Verb::Fight {},
+    }
+}
+#[cfg(test)]
+mod tests { fn test() { let _ = Verb::Draw { amount: 2 }; } }
+"""}
+        self.assertEqual(single_producer_kir_variants(sources, groups),
+                         {'Verb::Draw': 'compiler/src/rules.rs:6'})
 
     def test_private_library_routes_exclude_tests_and_event_vocabulary(self):
         self.write_guardrail_sources(self.out)
@@ -1381,16 +1411,20 @@ class SweepTests(unittest.TestCase):
     def test_closed_group_reference_guardrail_counts_source_lines(self):
         self.write_guardrail_sources(self.out)
         path = self.out / 'contracts/src/kir/groups.rs'
+        verbs = self.out / 'contracts/src/kir/verbs.rs'
+        verbs.write_text(verbs.read_text().replace('enum Node { Seq, StormCopy }', ''))
         path.write_text('enum Node { TapTargets, RemoveTargets }\n// TappedReturnPayment\n')
         self.assertEqual(guardrails(self.out)['closed_group_node_references'],
                          {'count': 1, 'sites': ['contracts/src/kir/groups.rs:1']})
-        path.unlink()
+        path.write_text('enum Node { Seq }')
         self.assertEqual(guardrails(self.out)['closed_group_node_references'],
                          {'count': 0, 'sites': []})
 
     def test_closed_vocabulary_and_direct_kernel_route_counts(self):
         self.write_guardrail_sources(self.out)
         nodes = self.out / 'contracts/src/kir/nodes.rs'
+        verbs = self.out / 'contracts/src/kir/verbs.rs'
+        verbs.write_text(verbs.read_text().replace('enum Payment { Mana }', ''))
         nodes.write_text('''
             enum Cond { OpponentControlsMore { kind: CardKind }, Exists { set: SetExpr } }
             enum Payment { Sacrifice {}, DiscardArtifact {} }
@@ -1410,7 +1444,7 @@ class SweepTests(unittest.TestCase):
             'count': 1, 'recognizers': ['optional_target_destroy'],
         })
         dispatch.write_text('fn execute_kernel() { node.verb(); }')
-        nodes.unlink()
+        nodes.write_text('enum Payment { Mana }')
         report = guardrails(self.out)
         self.assertEqual(report['closed_kir_vocabulary']['count'], 0)
         self.assertEqual(report['direct_kernel_routes']['count'], 0)

@@ -23,15 +23,7 @@ impl Walk<'_, '_> {
         );
         match controller {
             _ if you => {}
-            PlayerExpr::Is {
-                who:
-                    Ref::EventPlayer {
-                        role: EventPlayerRole::AttackingOpponent,
-                    },
-            } if matches!(
-                self.env.event.map(TriggerCondition::pattern),
-                Some(EventPattern::AttachedPlayerAttacked)
-            ) => {}
+            player if self.supplies_event_player(player) => {}
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },
             } if self.target_has_facts(*slot) => {}

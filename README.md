@@ -1,5 +1,7 @@
 # Project Multiverse
 
+Kind: Architecture.
+
 An agent-first Commander platform: a deck library and product application backed
 by a finite, deterministic Rust rules engine. [AGENTS.md](AGENTS.md) owns package
 ownership and development constraints. [Multiverse](packages/multiverse/README.md)
@@ -9,22 +11,27 @@ process; product sign-in grants no Rust seat.
 
 ## Documentation map
 
+Every maintained document names its kind under its title: Goal, Architecture,
+Agent rules, Active plan, Runbook or Contract. Current support lives in code and
+tests, not in documents.
+
 | Task | Canonical starting point |
 | --- | --- |
 | Package/language ownership and dependency boundaries | [System architecture](#system-architecture), [application boundaries](packages/multiverse/web/ARCHITECTURE.md#application-boundaries) |
 | Product setup, browser conventions and launch gates | [Product README](packages/multiverse/README.md), [frontend architecture](packages/multiverse/web/ARCHITECTURE.md), [design](packages/multiverse/web/DESIGN.md), [game launch](packages/multiverse/web/ARCHITECTURE.md#game-launch) |
 | Deck behavior, permissions, MCP workflows and public compatibility | [Deck specification](docs/deck-builder-spec.md), [agent method skill](packages/deck-builder/skill/commander-deck-building/SKILL.md) |
 | Backend operations and checks | [Operations](packages/deck-builder/OPERATIONS.md), [test gate](packages/deck-builder/AGENTS.md#focused-test-gate) |
-| Client/session contracts, delivery and acceptance | [Game client](docs/game-client.md), [client setup](packages/game/README.md) |
-| Engine and parser rework: stages, gates and training target | [Rework plan](docs/game-engine-rework.md) |
-| Engine support and source-qualified acceptance | [Current engine map](docs/game-engine-current.md), [core mechanics](docs/game-engine-mechanics.md), [board mechanics](docs/game-engine-board-mechanics.md), [evidence](docs/game-engine-evidence.md) |
-| Engine environment, verification and storage | [Development and verification](docs/game-engine-development.md), [storage](docs/game-engine-storage.md) |
+| Client/session contracts | [Game client](docs/game-client.md), [client setup](packages/game/README.md) |
+| Engine and parser goal, foundation systems and measurement | [Foundation plan](docs/game-engine-rework.md) |
+| Engine invariants, pipeline, KIR, tiers, identity and code map | [Engine architecture](docs/game-engine-architecture.md) |
+| Engine environment, checks, publication and storage | [Development](docs/game-engine-development.md) |
+| Local hosting and generated protocol | [Host contract](docs/game-engine-server.md), [SDK manual](packages/game-server/sdk/AGENTS.md) |
 | Parser, archives and ingestion | [Parser](docs/oracle_parser.md), [data contracts](docs/oracle_parser.md#data-contracts), [Scryfall](docs/oracle_parser.md#ingestion) |
 
 Read the target package's `AGENTS.md` before editing and use its locked tools and
-focused checks; there is no root application/native acceptance command. Manuals
-describe current supported behavior; Rust/types/data and exact evidence identities
-resolve details ([handoff policy](AGENTS.md#documentation-and-handoff)).
+focused checks; there is no root application/native acceptance command.
+Rust/types/data and exact evidence identities resolve details
+([handoff policy](AGENTS.md#documentation-and-handoff)).
 
 ## System architecture
 
@@ -46,16 +53,14 @@ Scryfall → TypeScript parser → nonexecutable source/AST archive
                                           generated TypeScript SDK
 ```
 
-Compile complete supported sources or reject them. Parser acceptance/reference
-binding, compiler support, pod admission, hosting/search review and browser
-qualification are separate claims. Core imports the IR contracts and permitted view
+Compile complete supported sources or reject them. Parser acceptance, Rust
+reference resolution and compiler support, pod admission, hosting/search review
+and browser qualification are separate claims. Core imports the IR contracts and permitted view
 with no host I/O, clocks or OS randomness; profiles select admission data, never
 mechanics. The NumPy gym runs native matches and encodes the choosing seat's
 observation. The host owns HTTP/auth/SQLite, resource groups and exact durable
-recovery with its own build identity; [engine scope](docs/game-engine-current.md)
-and [host contracts](docs/game-engine-server.md) define the finite supported
-release. Per-set `build-ir` emission and complete printing/set indexes remain
-unfinished; generated card data is not hand-edited. The deck library uses
+recovery with its own build identity ([host contract](docs/game-engine-server.md)).
+Generated card data is not hand-edited. The deck library uses
 independent Scryfall/SQLite facts, not parser AST or Card IR; external agents use
 MCP over the same Actor-scoped capabilities as HTTP.
 

@@ -90,7 +90,6 @@ pub enum Payment {
 pub enum ChoiceSubjects {
     Objects { set: SetExpr },
     CounterHolders,
-    PreviousTokenCreation,
 }
 
 /// The instruction performed on the selected subjects.
@@ -99,16 +98,8 @@ pub enum ChoiceSubjects {
 pub enum SubjectChoiceAction {
     ReturnToOwnerHand,
     CopyToken,
-    AddExistingCounters {
-        amount: u32,
-    },
+    AddExistingCounters { amount: u32 },
     AttachSource,
-    /// Put +1/+1 counters on a chosen creature, then add a creature type
-    /// it doesn't already have. The type change has no stated duration.
-    GrowAndAddType {
-        amount: u32,
-        subtype: CreatureType,
-    },
 }
 
 /// CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
@@ -125,8 +116,6 @@ pub struct RevealUntil {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Node {
     Do(Verb),
-    /// Copy the source spell once per earlier cast in the same turn.
-    CopySourceForEarlierCasts,
     Seq(Vec<Node>),
     If {
         condition: Cond,
@@ -202,19 +191,32 @@ pub enum Node {
         capture_from: Option<u32>,
         program: Box<SpellProgram>,
     },
-    /// CR 603.12: paying this optional fixed cost creates a separate trigger.
+    /// CR 603.12: create a separate trigger upon performing an action.
     Reflexive {
-        payment: ManaCost,
-        program: Box<SpellProgram>,
-    },
-    /// CR 400.7j, 603.12: optionally exile the exact graveyard successor
-    /// named by the source's death event, then trigger if it reached exile.
-    ReflexiveExileAfterDeath {
+        when: ReflexiveWhen,
         program: Box<SpellProgram>,
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "performed", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReflexiveWhen {
+    PaidMana { payment: ManaCost },
+    Moved { step: u32, to: ResultZone },
+}
+
 impl Node {
+    /// The final action may create one independent resolution trigger.
+    pub fn resolution_followup(&self) -> Option<(&Self, &SpellProgram)> {
+        match self {
+            Self::Delayed { program, .. } | Self::Reflexive { program, .. } => {
+                Some((self, program))
+            }
+            Self::Seq(nodes) => nodes.last()?.resolution_followup(),
+            _ => None,
+        }
+    }
+
     /// The verb of a single-action node.
     pub fn verb(&self) -> Option<&Verb> {
         match self {
@@ -270,11 +272,8 @@ impl Node {
             | Self::RevealTop { .. }
             | Self::UnlessPays { .. }
             | Self::IfPays { .. } => true,
-            Self::Reflexive { .. } | Self::ReflexiveExileAfterDeath { .. } => true,
-            Self::Do(_)
-            | Self::Delayed { .. }
-            | Self::ChooseSubjects { .. }
-            | Self::CopySourceForEarlierCasts => false,
+            Self::Reflexive { .. } => true,
+            Self::Do(_) | Self::Delayed { .. } | Self::ChooseSubjects { .. } => false,
         }
     }
 }

@@ -140,8 +140,9 @@ pub enum StaticRule {
         affects: Scope,
     },
     RestrictStackActions,
-    /// CR 614.1a: replace a move of this exact source to a graveyard with exile.
-    ExileSourceInsteadOfGraveyard,
+    Replacement {
+        effect: ReplacementRule,
+    },
     SpellCost {
         affects: Scope,
         caster: PlayerExpr,
@@ -157,11 +158,13 @@ pub enum StaticRule {
         player: PlayerExpr,
         allowance: Allowance,
     },
-    /// CR 113.6m: the source permits casting itself from its owner's graveyard.
-    CastSourceFromOwnGraveyard,
-    /// CR 611.3, 601.2i: casting with this source's permission uses it for the turn.
-    CastFromOwnGraveyardOnceEachTurn {
-        filter: Pred,
+    /// CR 113.6m, 611.3: permit playing cards in the stated zone.
+    PlayPermission {
+        zone: PlayZone,
+        affects: Scope,
+        action: PlayAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        use_limit: Option<TurnUseLimit>,
     },
     CastAsThoughFlash {
         affects: Scope,
@@ -513,8 +516,10 @@ impl StaticEffect {
             } => Capability::SelfSpellProtectionV1,
             Self::Rule {
                 rule:
-                    StaticRule::CastSourceFromOwnGraveyard
-                    | StaticRule::CastFromOwnGraveyardOnceEachTurn { .. },
+                    StaticRule::PlayPermission {
+                        zone: PlayZone::OwnGraveyard,
+                        ..
+                    },
                 ..
             } => Capability::GraveyardPlayPermissionV1,
             Self::Rule {
@@ -642,7 +647,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
-        | Atom::SharesCreatureTypeWithCommander { .. }
+        | Atom::SharesCreatureTypeWith { .. }
         | Atom::ControllerTookSourceCombatDamage {} => false,
     })
 }
@@ -733,7 +738,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::CommanderOf { .. }
-        | Atom::SharesCreatureTypeWithCommander { .. }
+        | Atom::SharesCreatureTypeWith { .. }
         | Atom::ControllerTookSourceCombatDamage {} => false,
     })
 }
@@ -749,7 +754,7 @@ fn cda_set(set: &SetExpr) -> bool {
         ZoneExpr::Graveyards => cda_pred(filter, false),
         ZoneExpr::Graveyard { of } => player_is_bound(of) && cda_pred(filter, false),
         ZoneExpr::Hand { of } => player_is_bound(of) && filter.0.is_empty(),
-        ZoneExpr::Library { .. } | ZoneExpr::Exile | ZoneExpr::Stack => false,
+        ZoneExpr::Anywhere | ZoneExpr::Library { .. } | ZoneExpr::Exile | ZoneExpr::Stack => false,
     }
 }
 
@@ -923,7 +928,7 @@ fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::CommanderOf { .. }
-        | Atom::SharesCreatureTypeWithCommander { .. }
+        | Atom::SharesCreatureTypeWith { .. }
         | Atom::ControllerTookSourceCombatDamage {} => false,
     })
 }
@@ -1549,8 +1554,22 @@ impl crate::StaticAbility {
                             }
                     }
                     StaticRule::RestrictStackActions => on_stack && condition.is_none(),
-                    StaticRule::ExileSourceInsteadOfGraveyard => {
-                        self.functioning_zone == crate::FunctioningZone::Any && condition.is_none()
+                    StaticRule::Replacement { effect } => {
+                        let public = |zone: &ZoneExpr| {
+                            matches!(
+                                zone,
+                                ZoneExpr::Battlefield
+                                    | ZoneExpr::Exile
+                                    | ZoneExpr::Graveyards
+                                    | ZoneExpr::Stack
+                            )
+                        };
+                        self.functioning_zone == crate::FunctioningZone::Any
+                            && condition.is_none()
+                            && matches!(effect, ReplacementRule::Move {
+                                affects: Scope::Source, from, to,
+                                instead: Destination::Exile,
+                            } if from.as_ref().is_none_or(public) && public(to))
                     }
                     StaticRule::SpellCost {
                         affects,
@@ -1583,16 +1602,27 @@ impl crate::StaticAbility {
                             && player_is_bound(player)
                             && !matches!(allowance, Allowance::Additional { count } if *count <= Quantity::zero())
                     }
-                    StaticRule::CastSourceFromOwnGraveyard => {
-                        self.functioning_zone == crate::FunctioningZone::Graveyard
-                    }
-                    StaticRule::CastFromOwnGraveyardOnceEachTurn { filter } => {
-                        on_battlefield
-                            && condition.is_none()
-                            && definition.layout == crate::FaceLayout::Single
-                            && spell_scope(&Scope::Matching {
-                                filter: filter.clone(),
-                            })
+                    StaticRule::PlayPermission {
+                        zone,
+                        affects,
+                        action,
+                        use_limit,
+                    } => {
+                        *zone == PlayZone::OwnGraveyard
+                            && *action == PlayAction::Cast
+                            && use_limit.is_none_or(|limit| limit.maximum > 0)
+                            && match affects {
+                                Scope::Source => {
+                                    self.functioning_zone == crate::FunctioningZone::Graveyard
+                                        && use_limit.is_none()
+                                }
+                                Scope::Matching { .. } => {
+                                    on_battlefield
+                                        && definition.layout == crate::FaceLayout::Single
+                                        && spell_scope(affects)
+                                }
+                                Scope::Attachment { .. } => false,
+                            }
                     }
                     StaticRule::CastAsThoughFlash { affects, caster } => {
                         on_battlefield

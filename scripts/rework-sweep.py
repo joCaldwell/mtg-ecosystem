@@ -607,6 +607,8 @@ def markdown(report):
                               ('Binder fields', metrics['binder_fields']['count']),
                               ('Retired cut admission references', metrics['retired_cut_references']['count']),
                               ('Old-cut whole-archive sites', metrics['old_cut_whole_archive_sites']['count']),
+                              ('Single-producer KIR variants (report only)',
+                               metrics['single_producer_kir_variants']['count']),
                               *((f'Mechanic-named {group}', data['count'])
                                 for group, data in metrics['mechanic_named_variants'].items())]), ''])
     return '\n'.join(lines)

@@ -119,9 +119,7 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a String>) -> Result
         }
     }
     match node {
-        kir::Node::Do(_)
-        | kir::Node::ChooseSubjects { .. }
-        | kir::Node::CopySourceForEarlierCasts => Ok(()),
+        kir::Node::Do(_) | kir::Node::ChooseSubjects { .. } => Ok(()),
         kir::Node::Seq(nodes) => nodes.iter().try_for_each(|n| cost_conditions(n, out)),
         kir::Node::If {
             condition,
@@ -151,9 +149,7 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a String>) -> Result
         | kir::Node::Choose { body, .. }
         | kir::Node::ChooseCreatureType { body, .. }
         | kir::Node::RevealTop { body, .. } => cost_conditions(body, out),
-        kir::Node::Delayed { .. }
-        | kir::Node::Reflexive { .. }
-        | kir::Node::ReflexiveExileAfterDeath { .. } => Ok(()),
+        kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => Ok(()),
     }
 }
 
@@ -274,25 +270,13 @@ fn validate_program(
         .instructions
         .iter()
         .enumerate()
-        .filter(|(_, i)| {
-            matches!(
-                i,
-                Instruction::Kernel {
-                    node: kir::Node::Delayed { .. }
-                        | kir::Node::Reflexive { .. }
-                        | kir::Node::ReflexiveExileAfterDeath { .. },
-                    ..
-                }
-            )
+        .filter_map(|(offset, i)| match i {
+            Instruction::Kernel { node, source_block } => node
+                .resolution_followup()
+                .map(|(followup, program)| (offset, followup, program, *source_block)),
         })
         .collect();
-    if let [(offset, Instruction::Kernel { node, source_block })] = followups.as_slice() {
-        let body = match node {
-            kir::Node::Delayed { program, .. }
-            | kir::Node::Reflexive { program, .. }
-            | kir::Node::ReflexiveExileAfterDeath { program } => program,
-            _ => unreachable!(),
-        };
+    if let [(offset, node, body, source_block)] = followups.as_slice() {
         if let kir::Node::Delayed {
             capture_from: Some(producer),
             ..
@@ -318,24 +302,38 @@ fn validate_program(
     let mut used = BTreeSet::new();
     for (position, Instruction::Kernel { node, source_block }) in p.instructions.iter().enumerate()
     {
-        // CR 608.2c: this choice reads only the creation that immediately
-        // preceded it in the same printed ability.
-        if matches!(
-            node,
-            kir::Node::ChooseSubjects {
-                from: kir::ChoiceSubjects::PreviousTokenCreation,
-                ..
-            }
-        ) && !position.checked_sub(1).is_some_and(|prior| {
-            let creation = &p.instructions[prior];
-            creation.source_block() == *source_block
-                && matches!(creation.verb(), Some(kir::Verb::CreateTokens {
-                    controller,
-                    token: kir::TokenSpec::Creature { .. },
-                    ..
-                }) if *controller == kir::PlayerExpr::you(Context::Triggered))
-        }) {
-            return cell("program", "attachment_choice_requires_preceding_creation");
+        // CR 400.7, 608.2c: the result binds an earlier producer in this
+        // program that can leave actual objects on the battlefield.
+        if let kir::Node::ChooseSubjects {
+            from:
+                kir::ChoiceSubjects::Objects {
+                    set:
+                        kir::SetExpr::LiveResult {
+                            step,
+                            zone: kir::ResultZone::Battlefield,
+                        },
+                },
+            ..
+        } = node
+            && !((*step as usize) < position
+                && p.instructions.get(*step as usize).is_some_and(|producer| {
+                    producer.source_block() == *source_block
+                        && matches!(
+                            producer.verb(),
+                            Some(
+                                kir::Verb::CreateTokens { .. }
+                                    | kir::Verb::Move {
+                                        to: kir::Destination::Battlefield { .. },
+                                        ..
+                                    }
+                            )
+                        )
+                }))
+        {
+            return cell(
+                "program",
+                "live_result_requires_an_earlier_battlefield_producer",
+            );
         }
         used.extend(kir::check(node, &env)?.target_slots);
     }
@@ -1733,7 +1731,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             matches!(
                 ability.effect,
                 kir::StaticEffect::Rule {
-                    rule: kir::StaticRule::CastFromOwnGraveyardOnceEachTurn { .. },
+                    rule: kir::StaticRule::PlayPermission { .. },
                     ..
                 }
             )
@@ -1741,7 +1739,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         .count()
         > 1
     {
-        return cell("static", "duplicate_limited_graveyard_permission");
+        return cell("static", "multiple_static_play_permissions");
     }
     let mut linked_exiles = 0;
     let mut linked_returns = 0;
@@ -1762,7 +1760,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         let copies = matches!(
             ability.program.instructions.as_slice(),
             [Instruction::Kernel {
-                node: kir::Node::CopySourceForEarlierCasts,
+                node: kir::Node::Do(kir::Verb::CopySpell { .. }),
                 ..
             }]
         );
@@ -1773,9 +1771,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     || ability.condition.intervening_if().is_some()
                     || ability.modal.is_some()
                     || !ability.program.targets.is_empty()
-                    || !d.supports_copy_source_for_earlier_casts()))
+                    || !d.supports_cast_snapshot_copy()))
         {
-            return cell("trigger", "copy_source_for_earlier_casts");
+            return cell("trigger", "spell-copy-cast-snapshot");
         }
         if !copies
             && ability.programs().any(|program| {
@@ -1783,14 +1781,14 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     matches!(
                         instruction,
                         Instruction::Kernel {
-                            node: kir::Node::CopySourceForEarlierCasts,
+                            node: kir::Node::Do(kir::Verb::CopySpell { .. }),
                             ..
                         }
                     )
                 })
             })
         {
-            return cell("trigger", "copy_source_for_earlier_casts");
+            return cell("trigger", "spell-copy-cast-snapshot");
         }
     }
     // CR 714.2, 714.3: admit printed single-faced Saga enchantments
@@ -2180,15 +2178,6 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                         || (back.characteristics.kind == CardKind::Enchantment
                             && back.characteristics.subtypes == ["Aura"]))
                         && back.spell.is_some()
-                        && back.static_abilities.iter().any(|a| {
-                            matches!(
-                                a.effect,
-                                kir::StaticEffect::Rule {
-                                    rule: kir::StaticRule::ExileSourceInsteadOfGraveyard,
-                                    condition: None,
-                                }
-                            )
-                        })
                 }) => {}
         Some(cost)
             if cost.identity == crate::SPECTACLE_COST

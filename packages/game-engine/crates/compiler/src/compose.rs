@@ -112,7 +112,7 @@ fn check_block_fields(fields: &[(&str, bool)]) -> Result<(), Failure> {
 enum TriggerBody<'a> {
     Effects(&'a [ast::Sentence]),
     Reflexive(ManaCost, &'a ast::Sentence),
-    ReflexiveExileAfterDeath(&'a ast::Sentence),
+    ReflexiveAfterOptionalMove(&'a ast::Sentence),
     ReturnFromLinkedExile,
 }
 
@@ -464,7 +464,7 @@ fn trigger_event(
                     source_block(block)?,
                 )?);
         }
-        TriggerBody::ReflexiveExileAfterDeath(sentence) => {
+        TriggerBody::ReflexiveAfterOptionalMove(sentence) => {
             program
                 .instructions
                 .push(resolution_triggers::lower_exile_reflexive(
@@ -1835,12 +1835,12 @@ fn compose_face(
                 let reflexive = program
                     .and_then(|p| p.instructions.last())
                     .and_then(|i| match i {
-                        Instruction::Kernel {
-                            node:
-                                kir::Node::Reflexive { program, .. }
-                                | kir::Node::ReflexiveExileAfterDeath { program },
-                            source_block,
-                        } if *source_block == label => Some(program.targets.as_slice()),
+                        Instruction::Kernel { node, source_block } if *source_block == label => {
+                            node.resolution_followup().and_then(|(trigger, program)| {
+                                matches!(trigger, kir::Node::Reflexive { .. })
+                                    .then_some(program.targets.as_slice())
+                            })
+                        }
                         _ => None,
                     });
                 resolution.target_slots_with_reflexive(
@@ -1885,7 +1885,7 @@ fn compose_face(
         .triggered
         .iter()
         .any(|ability| ability.condition.pattern().casts_source())
-        && !definition.supports_copy_source_for_earlier_casts()
+        && !definition.supports_cast_snapshot_copy()
     {
         return Err(unsupported(
             "keyword",

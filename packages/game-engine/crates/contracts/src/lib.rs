@@ -2040,7 +2040,7 @@ impl Definition {
     /// The engine freezes an ordinary instant or sorcery invocation for
     /// a self-cast copy trigger. Alternate and modal programs need their
     /// own frozen selections.
-    pub fn supports_copy_source_for_earlier_casts(&self) -> bool {
+    pub fn supports_cast_snapshot_copy(&self) -> bool {
         matches!(
             self.characteristics.kind,
             CardKind::Instant | CardKind::Sorcery
@@ -2617,10 +2617,7 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         let Instruction::Kernel { node, .. } = instruction;
         set.extend(kir::node_capabilities(node));
         add_kernel_leaf_requirements(set, &program.targets, node);
-        if let kir::Node::Delayed { program, .. }
-        | kir::Node::Reflexive { program, .. }
-        | kir::Node::ReflexiveExileAfterDeath { program } = node
-        {
+        if let Some((_, program)) = node.resolution_followup() {
             add_program_requirements(set, program);
         }
     }
