@@ -30,15 +30,6 @@ const USAGE: &str = "usage: mtg-sim COMMAND
   bench-pair --help
   bench-pods (PROFILE | --bulk-artifact DIR --manifest-sha SHA --pod-decks JSON) [OPTIONS]";
 
-fn embedded_profile_catalog(name: &str) -> Result<mtg_contracts::Catalog, String> {
-    let profile = mtg_core::match_profile(name).ok_or("unknown match profile")?;
-    let manifest_name = Path::new(&profile.catalog_manifest)
-        .file_stem()
-        .and_then(|n| n.to_str())
-        .ok_or("catalog manifest name")?;
-    mtg_compiler::catalog::embedded_catalog(manifest_name).map_err(|e| e.to_string())
-}
-
 /// `catalog identity|compile`: exact named options, each once. Usage errors
 /// exit 2; located compile failures print `KIND: REASON` and exit 1.
 fn frozen_compile(args: &[String]) -> ! {
@@ -215,12 +206,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", canonical(&evidence)?);
         }
         Some("match-replay") if args.len() == 3 => {
-            let catalog = embedded_profile_catalog(&args[1])?;
+            let profile = mtg_core::match_profile(&args[1]).ok_or("unknown match profile")?;
             let e: play::Evidence = strict_read(&fs::read_to_string(&args[2])?)?;
             if e.config.profile != args[1] {
                 return Err("replay profile mismatch".into());
             }
-            play::verify(&catalog, &e)?;
+            play::verify(profile.catalog(), &e)?;
             println!(
                 "{}",
                 canonical(

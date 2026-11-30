@@ -5,6 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+frozen-witness = []
+
+[[example]]
+name = "inspect"
+required-features = ["frozen-witness"]
+
 [dependencies]
 mtg-contracts.workspace = true
 mtg-oracle-ast.workspace = true

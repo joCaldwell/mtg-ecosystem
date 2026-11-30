@@ -6,44 +6,31 @@ use serde_json::Value;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Status {
+pub(super) enum Status {
     Parsed,
     Unsupported,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Schema5Record {
-    record_type: String,
-    source_index: u32,
-    oracle_identity: String,
-    source_sha256: String,
-    source: Box<RawValue>,
-    status: Status,
-    faces: Vec<Schema5Face>,
+pub(super) struct Schema5Record {
+    pub(super) record_type: String,
+    pub(super) source_index: u32,
+    pub(super) oracle_identity: String,
+    pub(super) source_sha256: String,
+    pub(super) source: Box<RawValue>,
+    pub(super) status: Status,
+    pub(super) faces: Vec<Schema5Face>,
     #[serde(default, deserialize_with = "present")]
-    ast_sha256: Option<String>,
-    /// The retired binder's fields: an R6 row carries them and Rust never
-    /// reads or checks them; an R7 row must not carry them.
-    #[serde(default, rename = "binding", deserialize_with = "seen")]
-    binding: Option<()>,
-    #[serde(default, rename = "bindingSha256", deserialize_with = "seen")]
-    binding_sha256: Option<()>,
-    #[serde(default, rename = "resolution", deserialize_with = "seen")]
-    resolution: Option<()>,
-    #[serde(default, rename = "resolutionSha256", deserialize_with = "seen")]
-    resolution_sha256: Option<()>,
-    printed: Box<RawValue>,
-    printed_sha256: String,
-}
-
-// A present field, whatever its value; its contents are never read.
-fn seen<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<()>, D::Error> {
-    serde::de::IgnoredAny::deserialize(deserializer).map(|_| Some(()))
+    pub(super) ast_sha256: Option<String>,
+    pub(super) printed: Box<RawValue>,
+    pub(super) printed_sha256: String,
 }
 
 // A present hash must be a string. Unsupported cards omit the AST hash.
-fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+pub(super) fn present<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
     String::deserialize(deserializer).map(Some)
 }
 
@@ -84,18 +71,8 @@ struct Excluded {
 }
 
 impl Schema5Record {
-    fn read(raw: &str, cut: ArchiveCut) -> Result<Self, Failure> {
-        let row: Self = decode(raw, "printed.P1")?;
-        let binder = [
-            row.binding,
-            row.binding_sha256,
-            row.resolution,
-            row.resolution_sha256,
-        ];
-        if cut == ArchiveCut::R7 && binder.iter().any(Option::is_some) {
-            return Err(invalid("printed.P1", "an R7 row carries no binder field"));
-        }
-        Ok(row)
+    fn read(raw: &str) -> Result<Self, Failure> {
+        decode(raw, "printed.P1")
     }
 }
 
@@ -126,7 +103,7 @@ const R6_V4_PRINTED_GENERATOR_SHA256: &str =
 pub(crate) struct ArchiveEvidence<'a>(Option<Schema5Evidence<'a>>);
 
 struct Schema5Evidence<'a> {
-    cut: ArchiveCut,
+    read_record: Schema5Reader,
     pins: &'a R6Pins,
     source_hash: Sha256Sink,
     evidence_hash: Sha256Sink,
@@ -139,21 +116,12 @@ struct Schema5Evidence<'a> {
 
 impl<'a> ArchiveEvidence<'a> {
     pub(crate) fn new(archive: &'a AcceptedArchive, header_bytes: usize) -> Result<Self, String> {
-        if !archive.cut.is_schema5() {
+        let Some(read_record) = frozen_schema5_reader(archive.cut) else {
             return Ok(Self(None));
-        }
-        let pins = archive
-            .r6
-            .as_ref()
-            .ok_or("schema-5 archive has no measured pins")?;
-        if pins.printed_schema_sha256 != PRINTED_SCHEMA_SHA256
-            || pins.printed_vocabulary_sha256 != PRINTED_VOCABULARY_SHA256
-            || !ACCEPTED_PRINTED_GENERATORS.contains(&pins.printed_generator_sha256.as_str())
-        {
-            return Err("schema-5 printed decoder identity mismatch".into());
-        }
+        };
+        let pins = checked_pins(archive)?;
         Ok(Self(Some(Schema5Evidence {
-            cut: archive.cut,
+            read_record,
             pins,
             source_hash: Sha256Sink::new(),
             evidence_hash: Sha256Sink::new(),
@@ -199,21 +167,58 @@ impl<'a> ArchiveEvidence<'a> {
         archive: &'a AcceptedArchive,
         raw: &str,
     ) -> Result<Option<VerifiedRow>, Failure> {
-        if !archive.cut.is_schema5() {
-            return Ok(None);
-        }
-        Self::new(archive, 0).map_err(|e| invalid("manifest", e))?;
-        let raw = raw.strip_suffix('\n').unwrap_or(raw);
-        if !archive.record_sha256.contains(&sha256(raw.as_bytes())) {
-            return Err(invalid(
-                "record",
-                "schema-5 fixture is not pinned to its archive origin",
-            ));
-        }
-        // The reviewed raw-row pin carries the corpus-wide catalog check
-        // performed at registration. A standalone fixture has no source corpus.
-        verify_row(raw, archive.cut, &mut printed::NameClaims::default()).map(Some)
+        frozen_schema5_reader(archive.cut)
+            .map(|read_record| verify_pinned_fixture(archive, raw, read_record))
+            .transpose()
     }
+}
+
+type Schema5Reader = fn(&str) -> Result<Schema5Record, Failure>;
+
+fn frozen_schema5_reader(cut: ArchiveCut) -> Option<Schema5Reader> {
+    match cut {
+        ArchiveCut::R5 => None,
+        ArchiveCut::R6 => Some(super::frozen::read_r6),
+        ArchiveCut::R7 => Some(Schema5Record::read),
+    }
+}
+
+fn checked_pins(archive: &AcceptedArchive) -> Result<&R6Pins, String> {
+    let pins = archive
+        .r6
+        .as_ref()
+        .ok_or("schema-5 archive has no measured pins")?;
+    if pins.printed_schema_sha256 != PRINTED_SCHEMA_SHA256
+        || pins.printed_vocabulary_sha256 != PRINTED_VOCABULARY_SHA256
+        || !ACCEPTED_PRINTED_GENERATORS.contains(&pins.printed_generator_sha256.as_str())
+    {
+        return Err("schema-5 printed decoder identity mismatch".into());
+    }
+    Ok(pins)
+}
+
+pub(crate) fn verify_current_fixture(
+    archive: &AcceptedArchive,
+    raw: &str,
+) -> Result<VerifiedRow, Failure> {
+    verify_pinned_fixture(archive, raw, Schema5Record::read)
+}
+
+fn verify_pinned_fixture(
+    archive: &AcceptedArchive,
+    raw: &str,
+    read_record: Schema5Reader,
+) -> Result<VerifiedRow, Failure> {
+    checked_pins(archive).map_err(|e| invalid("manifest", e))?;
+    let raw = raw.strip_suffix('\n').unwrap_or(raw);
+    if !archive.record_sha256.contains(&sha256(raw.as_bytes())) {
+        return Err(invalid(
+            "record",
+            "schema-5 fixture is not pinned to its archive origin",
+        ));
+    }
+    // A reviewed raw-row pin carries the corpus-wide name catalog check.
+    verify_schema5_row(raw, read_record, &mut printed::NameClaims::default())
 }
 
 /// The exact source payload and checked results of a schema-5 row. Only the
@@ -265,7 +270,7 @@ impl Schema5Evidence<'_> {
                 "schema-5 archive requires an exact JSON object followed by LF",
             ));
         }
-        let row = verify_row(raw, self.cut, &mut self.claims)?;
+        let row = verify_schema5_row(raw, self.read_record, &mut self.claims)?;
         if row.origin.source_index != self.input_records
             || self.input_records >= self.pins.input_records
         {
@@ -293,9 +298,9 @@ impl Schema5Evidence<'_> {
     }
 }
 
-fn verify_row(
+fn verify_schema5_row(
     raw: &str,
-    cut: ArchiveCut,
+    read_record: Schema5Reader,
     claims: &mut printed::NameClaims,
 ) -> Result<VerifiedRow, Failure> {
     // Choose the exclusion envelope within the cut, never the wire schema.
@@ -329,7 +334,7 @@ fn verify_row(
             },
         )
     } else {
-        let r = Schema5Record::read(raw, cut)?;
+        let r = read_record(raw)?;
         let origin = RecordSource {
             source_index: r.source_index,
             oracle_identity: r.oracle_identity,
@@ -372,6 +377,15 @@ fn verify_row(
         ));
     }
     Ok(row)
+}
+
+#[cfg(test)]
+fn verify_row(
+    raw: &str,
+    cut: ArchiveCut,
+    claims: &mut printed::NameClaims,
+) -> Result<VerifiedRow, Failure> {
+    verify_schema5_row(raw, frozen_schema5_reader(cut).unwrap(), claims)
 }
 
 #[cfg(test)]
@@ -719,9 +733,11 @@ mod tests {
             verify_row(&row.to_string(), cut, &mut printed::NameClaims::default()).map(|_| ())
         };
         assert!(read(&row, ArchiveCut::R6).is_ok());
-        assert_eq!(
-            read(&row, ArchiveCut::R7).unwrap_err().reason,
-            "an R7 row carries no binder field"
+        assert!(
+            read(&row, ArchiveCut::R7)
+                .unwrap_err()
+                .reason
+                .contains("unknown field")
         );
         let map = row.as_object_mut().unwrap();
         for key in ["binding", "bindingSha256", "resolution", "resolutionSha256"] {
@@ -787,12 +803,12 @@ mod tests {
     fn envelopes_are_cut_specific_and_exclusion_has_no_sidecar() {
         let mut row = print_row("Example target three", "~ target three");
         rehash(&mut row);
-        assert!(super::super::r5::read(&row.to_string()).is_err());
+        assert!(super::super::frozen::read_r5(&row.to_string()).is_err());
         let map = row.as_object_mut().unwrap();
         map.remove("printed");
         map.remove("printedSha256");
-        assert!(super::super::r5::read(&row.to_string()).is_ok());
-        assert!(Schema5Record::read(&row.to_string(), ArchiveCut::R6).is_err());
+        assert!(super::super::frozen::read_r5(&row.to_string()).is_ok());
+        assert!(super::super::frozen::read_r6(&row.to_string()).is_err());
         let mut excluded = json!({
             "recordType": "card", "status":"excluded","reason":"layout:token",
             "sourceIndex":0,"oracleIdentity":ID,"source":row["source"],"sourceSha256":row["sourceSha256"],

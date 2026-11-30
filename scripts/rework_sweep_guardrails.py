@@ -43,7 +43,8 @@ def retired_cut_references(crates, sources, literals):
         names.extend(sorted(path.relative_to(fixtures).as_posix() for path in fixtures.rglob('*')
                             if re.search(r'(^|-)r4(-|\.|$)', path.name)))
     legacy_routes = (r'\b(?:ArchiveCut::R[56]|ArchiveEvidence::verify_fixture'
-                     r'|CardInput::fixture|compile_frozen_fixture|compile_frozen_witness)\b')
+                     r'|CardInput::(?:frozen_)?fixture|frozen::read_r[56]'
+                     r'|lower_frozen_fixture|compile_frozen_witness)\b')
     path = 'compiler/src/lib.rs'
     code = sources.get(path, '')
     if entry := re.search(r'\bpub fn compile\s*\(', code):

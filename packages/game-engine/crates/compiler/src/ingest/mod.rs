@@ -2,10 +2,10 @@
 //! printed evidence used to verify the source.
 use super::*;
 
+mod frozen;
 mod printed;
-mod r5;
 mod r6;
-pub(crate) use r6::{ArchiveEvidence, VerifiedRow};
+pub(crate) use r6::{ArchiveEvidence, VerifiedRow, verify_current_fixture};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,18 +43,6 @@ pub(crate) enum CardInput<'a> {
         checked_source: Option<&'a serde_json::Value>,
     },
     Schema5(&'a VerifiedRow),
-}
-
-impl<'a> CardInput<'a> {
-    pub(crate) fn fixture(raw: &'a str, verified: Option<&'a VerifiedRow>) -> Self {
-        verified.map_or(
-            Self::R5 {
-                raw,
-                checked_source: None,
-            },
-            VerifiedRow::card_input,
-        )
-    }
 }
 
 /// The card input shared by all cuts after decoding their wire envelopes.
@@ -221,7 +209,7 @@ fn incomplete_parse() -> Failure {
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 pub(crate) fn read_card(input: CardInput<'_>) -> Result<CardSource, Failure> {
     let legacy = match input {
-        CardInput::R5 { raw, .. } => Some(r5::read(raw)?),
+        CardInput::R5 { raw, .. } => Some(frozen::read_r5(raw)?),
         CardInput::Schema5(_) => None,
     };
     let (record, shape, parsed, face_count, expected_ast) = match input {

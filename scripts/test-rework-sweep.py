@@ -1350,7 +1350,8 @@ class SweepTests(unittest.TestCase):
         files = {
             'compiler/src/lib.rs':
                 'fn witness() { CardInput::fixture(raw, checked); }\n'
-                'pub fn compile() { ArchiveEvidence::verify_fixture(archive, raw); }\n',
+                'pub fn compile() { ArchiveEvidence::verify_fixture(archive, raw); '
+                'CardInput::frozen_fixture(raw, checked); lower_frozen_fixture(archive, raw); }\n',
             'compiler/src/ingest/r6.rs':
                 'struct Schema5Record { binding: Option<()> }\n',
             'compiler/src/frozen.rs':
@@ -1366,8 +1367,10 @@ class SweepTests(unittest.TestCase):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(code)
         self.assertEqual(guardrails(crates)['retired_cut_references'], {
-            'count': 4,
+            'count': 6,
             'names': ['compiler/src/lib.rs:compile:ArchiveEvidence::verify_fixture',
+                      'compiler/src/lib.rs:compile:CardInput::frozen_fixture',
+                      'compiler/src/lib.rs:compile:lower_frozen_fixture',
                       'sim/src/main.rs:embedded_catalog',
                       'compiler/src/ingest/r6.rs:Schema5Record::binding',
                       'contracts/src/archives.rs:validate_header:bindingSummary'],

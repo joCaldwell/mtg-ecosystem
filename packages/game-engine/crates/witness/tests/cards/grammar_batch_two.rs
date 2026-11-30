@@ -4,6 +4,7 @@
 use mtg_compiler::CompileResult;
 use mtg_contracts::kir::definition_tiers;
 use mtg_core::testkit::*;
+use mtg_witness::compile as compile_fixture;
 
 const HEADER: &str = include_str!(
     "../../../../tests/fixtures/archive-manifest-r6-candidate-1732e894984e0574d8ae100411c9f01fc22aca12baaa46cd64bc43d7fab7b4af.json"
@@ -30,10 +31,10 @@ fn board(card: &str, extra: Option<&str>, step: TurnStep) -> Board {
         .into_iter()
         .chain(extra.map(|raw| (mtg_witness::R5_MANIFEST, raw)))
     {
-        let CompileResult::Lowered { definition } = mtg_compiler::compile(manifest, raw) else {
+        let CompileResult::Lowered { definition } = compile_fixture(manifest, raw) else {
             panic!(
                 "whole-card witness did not lower: {:?}",
-                mtg_compiler::compile(manifest, raw)
+                compile_fixture(manifest, raw)
             );
         };
         definition_tiers(&definition).unwrap();
@@ -209,7 +210,7 @@ fn grammar_batch_two_announced_x_neighbours_lower_as_whole_cards() {
         frozen!("e38e3723-05f5-4a51-8364-1cda19f9cc49"),
         frozen!("fa8e5291-1a50-4c05-820c-8ae756364d33"),
     ] {
-        let result = mtg_compiler::compile(HEADER, raw);
+        let result = compile_fixture(HEADER, raw);
         let CompileResult::Lowered { definition } = result else {
             panic!("frozen announced-X witness did not lower: {result:?}");
         };

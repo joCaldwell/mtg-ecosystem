@@ -1,4 +1,5 @@
 use super::*;
+use mtg_compiler::compile_frozen_witness as compile_fixture;
 use mtg_contracts::canonical;
 use mtg_core::{Budget, Game, MatchConfig, Prepared, QueryResult, QueryValue};
 #[cfg(test)]
@@ -131,7 +132,7 @@ macro_rules! entry_record {
 fn entry_catalog(records: &[&str]) -> Catalog {
     let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
     for record in records {
-        let lowered = mtg_compiler::compile(
+        let lowered = compile_fixture(
             include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
             record,
         );
@@ -322,7 +323,7 @@ fn stack_spell(v: &mut PermittedView, c: &Catalog, name: &str, controller: u8) {
 #[test]
 fn split_development_plays_a_land_first_and_retries_only_the_other_half() {
     let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
-    let mtg_compiler::CompileResult::Lowered { definition } = mtg_compiler::compile(
+    let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
         include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
         include_str!(
             "../../../../tests/fixtures/phase1-r5/fcdeb83f-531c-4087-9254-7f19eb065f00.json"
@@ -1768,7 +1769,7 @@ mod shared_query_tests {
 /// Develop selects an affordable life payment only when offered.
 #[test]
 fn life_payment_activation_respects_affordability_and_offered_candidates() {
-    let mtg_compiler::CompileResult::Lowered { definition: greed } = mtg_compiler::compile(
+    let mtg_compiler::CompileResult::Lowered { definition: greed } = compile_fixture(
         include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
         include_str!(
             "../../../../tests/fixtures/phase1-r5/1ff62220-be95-4901-b8d8-812b9a1a1b0a.json"
