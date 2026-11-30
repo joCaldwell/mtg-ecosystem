@@ -141,6 +141,18 @@ export function parseHalfOwnLife(c: Cursor): Amount | null {
   });
 }
 
+/** "a third of their life, rounded up": a third of the named player's life
+ * total (CR 119.1), rounding stated directly (CR 107.1a). */
+export function parseThirdOwnLife(c: Cursor): Amount | null {
+  return c.attempt((c): Amount | null => {
+    if (!c.words("a", "third", "of")) return null;
+    const of = possessive(c);
+    if (!of || c.word("life") === null || !c.punct(",") || !c.words("rounded")) return null;
+    const round = c.word("up", "down") as "up" | "down" | null;
+    return round && { amount: "third", of: { amount: "life-total", of }, round };
+  });
+}
+
 /** "half their library, rounded down": half the number of cards in that
  * library, rounding stated directly. */
 export function parseHalfOwnLibrary(c: Cursor): Amount | null {

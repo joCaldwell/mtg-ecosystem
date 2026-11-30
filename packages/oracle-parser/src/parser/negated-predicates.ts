@@ -34,6 +34,9 @@ export function parseNegatedPredicate(c: Cursor, parsePredicate: (c: Cursor) => 
       return c.word("type") !== null ? { notChosenType: { choice: "chosen-type", ...(kind ? { kind } : {}) } } : null;
     });
     if (chosenType) return chosenType;
+    // "each creature that isn't all colors": lacks at least one of the five
+    // colors (CR 105.1, 105.2).
+    if (c.words("all", "colors")) return { noneOf: [{ colors: ["white", "blue", "black", "red", "green"] }] };
     // "that isn't enchanted": a status without an antonym word of its own;
     // tapped/untapped and face up/down are stated positively instead.
     const status = c.attempt(c => {

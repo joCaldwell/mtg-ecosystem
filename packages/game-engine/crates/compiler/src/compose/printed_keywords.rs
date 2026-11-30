@@ -1,7 +1,8 @@
 //! Printed proof of keyword lines, for the
 //! [`block_account`](super::block_account).
 //!
-//! **Supported.** A keyword block with no ability word, each keyword one of:
+//! **Supported.** A keyword block, with a printed ability word on equip
+//! allowed by CR 207.2c/207.2d, each keyword one of:
 //!
 //! | Form | Printed | Example |
 //! | --- | --- | --- |
@@ -45,12 +46,22 @@ use super::*;
 /// and a rejection for a line that differs.
 pub(super) fn proved(block: &ast::AbilityKeywords, text: &str) -> Result<bool, Failure> {
     let ast::AbilityKeywords {
-        ability_word: None,
+        ability_word,
         keywords,
-    } = block
-    else {
-        return Ok(false);
+    } = block;
+    let text = if ability_word.is_some() {
+        if !matches!(keywords.as_slice(), [keyword] if keyword.keyword == "equip") {
+            return Ok(false);
+        }
+        super::ability_word(ability_word, text)?
+    } else {
+        text
     };
+    if matches!(keywords.as_slice(), [keyword] if keyword.keyword == "for mirrodin!"
+        && keywords::bare(keyword))
+    {
+        return Ok(text == "For Mirrodin!");
+    }
     let Some(phrases) = keywords.iter().map(phrase).collect::<Option<Vec<_>>>() else {
         return Ok(matches!(keywords.as_slice(), [keyword]
             if keywords::proves_complex_keyword(keyword, text)));

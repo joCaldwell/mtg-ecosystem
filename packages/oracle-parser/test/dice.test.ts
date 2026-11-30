@@ -81,8 +81,17 @@ describe("dice instructions preserve the roll and its numerical interpretation",
     assert.deepEqual(complete(parseAmount, "the result minus 1"), { amount: "minus", a: resultAmount, b: one });
     assert.deepEqual(complete(parseCondition, "the total of those results is 3 or less"), { condition: "compare", value: { ...resultAmount, measure: "total" }, comparison: { op: "le", value: { amount: "fixed", value: 3 } } });
   });
+  it("keeps the chosen and the other of two results (Reckless Endeavor)", () => {
+    const json = JSON.stringify(effects("Roll two d12 and choose one result. ~ deals damage equal to that result to each creature. Then create a number of Treasure tokens equal to the other result."));
+    assert.match(json, /"count":\{"amount":"fixed","value":2\},"choose":"one-result"/);
+    assert.match(json, /"measure":"chosen"/);
+    assert.match(json, /"measure":"other"/);
+    // "that result" without a chosen result is not the chosen half.
+    assert.equal(parseOracleText("Roll two d6. Draw cards equal to that result.").ok, false);
+  });
+
   it("rejects unspecified dice, custom dice, unrepresented choices and reroll modifiers", () => {
-    for (const text of ["Roll a die.", "Roll a d0.", "Roll a d-6.", "Roll the party die.", "Roll two d6 and choose one result.", "Reroll a die.", "Roll again.", "Roll a d20. You may roll again.", "Roll a d20 and exchange its result with this creature's power.", "Roll a d20 until end of turn."])
+    for (const text of ["Roll a die.", "Roll a d0.", "Roll a d-6.", "Roll the party die.", "Roll three d6 and choose one result.", "Roll a d6 and choose one result.", "Reroll a die.", "Roll again.", "Roll a d20. You may roll again.", "Roll a d20 and exchange its result with this creature's power.", "Roll a d20 until end of turn."])
       assert.equal(parseOracleText(text).ok, false, text);
     for (const text of ["roll a d0", "roll two d20 and add 3", "roll again"]) {
       const c = new Cursor(lex(text));

@@ -1,10 +1,47 @@
-//! Public resolution choices for returning objects, copying tokens and adding
-//! counters to existing holders (CR 608.2c-d, 701.34, 701.36, 800.4a).
+//! Public resolution choices for returning objects, copying tokens, adding
+//! counters, and attachment (CR 608.2c-d, 701.3, 701.34, 701.36, 800.4a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{ChoiceSubjects, SubjectChoiceAction};
 
 impl RulesTxn {
+    fn previous_token_subjects(&self, frame: &Resolving) -> Result<Vec<ObjectId>, String> {
+        let entry = self.entry(frame.stack_id)?;
+        if !self.is_live(entry.controller) {
+            return Ok(vec![]);
+        }
+        let Some(InstructionOutcome::Effect { actual }) = frame.outcomes.last() else {
+            return Err("missing token creation outcome for attachment choice".into());
+        };
+        let Some(creation) = actual.as_ref().and_then(|facts| facts.creation.as_ref()) else {
+            return Ok(vec![]);
+        };
+        if creation.controller != entry.controller
+            || creation.objects.iter().any(|object| {
+                object.incarnation != 0
+                    || self
+                        .state
+                        .rules
+                        .tokens
+                        .get(&object.card)
+                        .is_none_or(|identity| {
+                            identity.source != entry.source
+                                || !matches!(&identity.spec, tokens::TokenTemplate::Created(spec)
+                                if creation.token.as_deref() == Some(spec))
+                        })
+            })
+        {
+            return Err("attachment choice has invalid token creation subjects".into());
+        }
+        let mut subjects = Vec::new();
+        for &object in &creation.objects {
+            if self.resolution_attachment_legal(entry.source, object)? {
+                subjects.push(object);
+            }
+        }
+        Ok(subjects)
+    }
+
     pub(in crate::engine) fn subject_choice_spec(
         &self,
         frame: &Resolving,
@@ -40,6 +77,11 @@ impl RulesTxn {
                     .then(|| self.pick_objects(player, Reason::ResolveObjectChoice, objects, 1)))
             }
             ChoiceSubjects::Objects { .. } => Err("invalid resolution object choice set".into()),
+            ChoiceSubjects::PreviousTokenCreation => {
+                let objects = self.previous_token_subjects(frame)?;
+                Ok((objects.len() > 1)
+                    .then(|| self.pick_objects(player, Reason::ResolveObjectChoice, objects, 1)))
+            }
             ChoiceSubjects::CounterHolders => {
                 let candidates: Vec<_> = self
                     .state
@@ -67,11 +109,34 @@ impl RulesTxn {
         &mut self,
         frame: Resolving,
     ) -> Result<(), String> {
+        let (_, action, source_block) = self.subject_choice_spec(&frame)?;
+        if action == SubjectChoiceAction::AttachSource {
+            let subjects = self.previous_token_subjects(&frame)?;
+            let selected = match subjects.as_slice() {
+                [] => None,
+                [only] => Some(*only),
+                _ => {
+                    let pending = self
+                        .rules_mut()
+                        .pending
+                        .take()
+                        .ok_or("missing attachment choice")?;
+                    self.validate_pending(&pending)?;
+                    Some(pending.object()?)
+                }
+            };
+            let actual = if let Some(target) = selected {
+                let source = self.entry(frame.stack_id)?.source;
+                self.attach_during_resolution(&frame, source, target, source_block)?
+            } else {
+                None
+            };
+            return self.finish_instruction(frame, InstructionOutcome::Effect { actual });
+        }
         let Some(request) = self.subject_choice_request(&frame)? else {
             self.rules_mut().pending = None;
             return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
         };
-        let (_, action, source_block) = self.subject_choice_spec(&frame)?;
         let pending = self
             .rules_mut()
             .pending
@@ -79,6 +144,7 @@ impl RulesTxn {
             .ok_or("missing subject choice")?;
         let cause = self.instruction_cause(&frame, source_block)?;
         match action {
+            SubjectChoiceAction::AttachSource => unreachable!("handled before requesting a choice"),
             SubjectChoiceAction::ReturnToOwnerHand => {
                 self.validate_pending(&pending)?;
                 self.return_chosen_to_owner_hand(frame, pending.object()?, source_block)

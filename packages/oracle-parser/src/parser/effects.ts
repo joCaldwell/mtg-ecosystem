@@ -104,7 +104,7 @@ import { foldEntrySentence } from "./entry-sentences.ts";
 import { carriesFreshChoice, parseCoordinatedSubjects, parseCopyPairFollowup } from "./subject-lists.ts";
 import { withConditionDifference } from "./condition-differences.ts";
 import { withinEmblem } from "./emblem-scope.ts";
-import { deferredHalf, parseHalfOwnLibrary, parseHalfOwnLife, parseWithSentenceRounding, resolveDeferredRounding, resolveRoundingHere, roundingFollowsSentence, withDeferredRounding } from "./half-amounts.ts";
+import { deferredHalf, parseHalfOwnLibrary, parseHalfOwnLife, parseThirdOwnLife, parseWithSentenceRounding, resolveDeferredRounding, resolveRoundingHere, roundingFollowsSentence, withDeferredRounding } from "./half-amounts.ts";
 import { splitsSharedScope } from "./shared-scope.ts";
 import {
   attachKeywordCostDefinition, grantsSuspendAfterCounterFilter, parseAbilitiesOf, parseAbilityProhibitionEffect, parseBareSuspendGrant, parseDeferredCostKeyword,
@@ -345,6 +345,12 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
       if (!clashOutcomeHasClash(sentences, s, containsEffect)) return c.fail("clash before its result is tested");
       if (!voteReferencesResolved(sentences, s)) return c.fail("vote offering the choice that its result names");
       if (!pileReferencesResolved(sentences, s)) return c.fail("separation into piles (and a pile choice) before a pile is used");
+      const suffix = conditionalSuffixes.get(s);
+      if (suffix) {
+        if (tokenDefinition) return c.fail("complete copiable token definition");
+        sentences.push(s, suffix);
+        continue;
+      }
       const thenPrefix = thenPrefixes.get(s);
       if (thenPrefix) {
         if (tokenDefinition) return c.fail("complete copiable token definition");
@@ -843,11 +849,23 @@ function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
       if (lateBinding && prefix) return c.fail("one instruction for a trailing X definition");
       if (lateBinding) sentence.bindings = [{ variable: "x", value: lateBinding }];
     }
+    // "Put a +1/+1 counter on it if it's a creature and a loyalty counter on
+    // it if it's a planeswalker": the second placement elides "put" and
+    // carries its own condition, so it is an instruction of its own.
+    const suffix = tailCondition === "if" && !prefix && sentence.steps.length === 1 && sentence.steps[0].effect === "put-counters"
+      && sentence.conditionPosition === "after" ? c.attempt((c): Sentence | null => {
+        if (c.word("and") === null) return null;
+        const placed = parseCounterGroup(c);
+        if (!placed || placed.length !== 1 || c.word("if") === null) return null;
+        const condition = parseCondition(c, { outcomes: true });
+        return condition && { steps: placed, condition, conditionKind: "if", conditionPosition: "after" };
+      }) : null;
 
     if (prefix && !isAllowlistedSplit(prefix.steps, sentence.steps, sentence.condition))
       return c.fail("unambiguous conditional instruction scope");
     if (!c.punct(".") && !c.done()) return null;
     if (prefix) thenPrefixes.set(sentence, prefix);
+    if (suffix) conditionalSuffixes.set(sentence, suffix);
     return sentence;
   });
   if (result === null) { ctx.lastSubject = previousSubject; ctx.lastPlayer = previousPlayer; }
@@ -863,6 +881,8 @@ function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
  * the final step is precisely the instruction after "then". Coordination
  * with "and" or a comma alone stays ambiguous and keeps failing. */
 const thenPrefixes = new WeakMap<Sentence, Sentence>();
+/** A second conditional instruction sharing the sentence's elided verb. */
+const conditionalSuffixes = new WeakMap<Sentence, Sentence>();
 
 function thenPrefixSteps(c: Cursor, start: number, end: number, steps: Effect[], ctx: EffectContext): Effect[] | null {
   let then = -1;
@@ -1273,7 +1293,8 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
       // "Sacrifice a permanent for each 1 life you lost": a unit of life
       // scales the one instruction's quantity, as counters do below.
       const unit = c.attempt(c => {
-        const life = c.words("for", "each") ? parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef }) : null;
+        const life = c.words("for", "each") ? parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef })
+          ?? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef }) : null;
         return life && scaleByUnit(e, life) ? life : null;
       });
       if (unit) {
@@ -1286,7 +1307,9 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
       // CR 122.1: counters are not objects; they scale the quantity instead.
       const counted = c.attempt(c => {
         const unit = c.words("for", "each") ? parseCounterUnit(c, { parseCounterSpec, parseObjectRef, parsePlayerRef, isPluralPlayerRef })
-          ?? parseKickCount(c, parseObjectRef) ?? parseManaSpentUnit(c) : null;
+          ?? parseKickCount(c, parseObjectRef) ?? parseManaSpentUnit(c)
+          // "Add {C} for each card you've drawn this turn": a completed-action count.
+          ?? (effects.length === 1 && e.effect === "add-mana" ? parseHistoryUnit(c) : null) : null;
         if (!unit) return null;
         if (effects.every(canScaleQuantity)) { effects.forEach(effect => scaleQuantity(effect, unit)); return true; }
         return effects.length === 1 && scaleByUnit(e, unit) ? true : null;
@@ -1369,6 +1392,9 @@ function setDuration(effect: Effect, duration: Duration): boolean {
     effect.options = options;
     return true;
   }
+  // "phases out until ~ leaves the battlefield": it stays phased out, skipping
+  // its phasing in (CR 702.26b), until that object leaves (CR 611.2b).
+  if (effect.effect === "phase-out") return duration.duration === "until-leaves-battlefield";
   // One member per line: parallel edits to this list merge cleanly.
   const continuous = new Set([
     "pump",
@@ -1478,7 +1504,13 @@ function parseObjectRefList(c: Cursor, parseSelection = parseObjectSelection): O
     const item = (c: Cursor, previous: ObjectRef): { ref: ObjectRef; startPos: number; shared: boolean } | null => {
       const start = c.peek();
       const startPos = c.pos;
-      const nxt = parseSelection(c);
+      // "All creatures and graveyards": the determiner "all" distributes over
+      // the elided "all graveyards", every card in each graveyard (CR 404.1).
+      // A zone-qualified first member ("all cards from your hand and
+      // graveyards") instead lists zones, which this ellipsis cannot read.
+      const nxt = previous.ref === "all" && !previous.filter.zone && c.word("graveyards") !== null
+        ? c.mark<ObjectRef>({ ref: "zone-cards", zone: "graveyard", owner: { player: "each-player" } }, startPos)
+        : parseSelection(c);
       if (!nxt) return null;
       // A pronoun followed by a finite verb is the subject of the next
       // instruction ("tap that creature and it doesn't untap ..."), not
@@ -2139,7 +2171,15 @@ const parseDiscard: StepParser = transactionalStep((c, ctx) => {
     const count = c.word("cards") !== null ? parseEqualTo(c) : null;
     return count && { ref: "filter", filter: { cls: "card" }, count };
   });
-  const what = counted ?? parseObjectRef(c);
+  // "discard one or more land cards": the discarding player chooses how many.
+  const chosen = counted ? null : c.attempt((c): ObjectRef | null => {
+    const countAt = c.pos;
+    if (!c.words("one", "or", "more")) return null;
+    const count = c.mark({ amount: "chosen" as const, minimum: 1 }, countAt);
+    const filter = parseFilter(c);
+    return filter && filter.cls === "card" && !filter.zone ? { ref: "filter", filter, count } : null;
+  });
+  const what = counted ?? chosen ?? parseObjectRef(c);
   if (!what) return null;
   const random = c.attempt((c) => (c.words("at", "random") ? true : null)) === true;
   return [{ effect: "discard", who, what, random: random || undefined }];
@@ -2295,7 +2335,16 @@ function parseDisjointCounterRecipients(c: Cursor): ObjectRef | null {
 
 function parseCounterGroup(c: Cursor): Extract<Effect, { effect: "put-counters" }>[] | null {
   return c.attempt(c => {
-    const dynamic = c.words("a", "number", "of");
+    // "put +1/+1 counters on that creature equal to its power" states the
+    // count only through its "equal to" clause, like "a number of".
+    const dynamic = c.words("a", "number", "of") || c.attempt(c => {
+      const start = c.pos;
+      const counted = c.attempt(parseAmount) !== null;
+      c.pos = start;
+      const bare = !counted && parseCounterSpec(c) !== null && c.isWord("counters");
+      c.pos = start;
+      return bare || null;
+    }) === true;
     const spec = (c: Cursor): { counter: CounterSpec; count: Amount; upTo?: true } | null => c.attempt(c => {
       // "Up to X counters": the player chooses how many, from zero to X.
       const upTo = c.words("up", "to");
@@ -2510,7 +2559,7 @@ const parseLifeGainLoss: StepParser = transactionalStep((c, ctx) => {
   // CR 107.1b, 119.3: a negative result loses zero life. This cannot gain life.
   if (floor) return [{ effect: "lose-life", who,
     amount: { amount: "minus", a: { amount: "life-total", of: who }, b: floor } }];
-  const half = c.attempt(parseHalfOwnLife);
+  const half = c.attempt(parseHalfOwnLife) ?? c.attempt(parseThirdOwnLife);
   if (half) return [{ effect: gained ? "gain-life" : "lose-life", who, amount: half }];
   let amount = c.attempt(parseAmount);
   if (c.word("life") === null) return null;
@@ -2945,9 +2994,14 @@ const parseCant: StepParser = transactionalStep((c) => {
   const indefinite = c.isWord("a", "an");
   let what = parseObjectRef(c);
   if (!what) return null;
+  // "Creature spells you cast this turn can't be countered": every spell on
+  // the stack was cast this turn (CR 500.2), so the period is the duration.
+  const thisTurn = what.ref === "each" && what.filter.cls === "spell" && what.filter.cast !== undefined
+    && c.attempt(c => c.words("this", "turn") ? true : null) === true;
   if (c.word("can't") === null) return null;
   const action = parseCantAction(c);
   if (!action) return null;
+  if (thisTurn) return action === "be-countered" ? [{ effect: "cant", what, action, duration: { duration: "this-turn" } }] : null;
   // A generic restriction applies to every matching object (e.g. each
   // creature damaged this way after redirection), not one resolution choice.
   // Explicit targets and definite event references retain their cardinality.

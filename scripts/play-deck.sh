@@ -26,7 +26,7 @@ shared() {
     fi
 }
 decks=$(shared phase1-target-decks.json)
-archive=$(shared oracle-ast-r7-grammar-b1-candidate.jsonl)
+archive=$(shared oracle-ast-r7-grammar-b2-candidate.jsonl)
 if [[ $1 == --decklist ]]; then
     select=(--decklist "$(realpath -e "$2")")
     shift 2

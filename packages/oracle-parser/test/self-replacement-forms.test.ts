@@ -36,9 +36,12 @@ describe('leading "instead" self-replacements', () => {
         targetPolicy: 'retain-original', replacementChoice: { who: you, declined: 'original' } }] }],
     }]);
   });
-  it('keeps an optional original unreplaced by a mandatory or trailing alternative', () => {
+  it('reads a trailing optional alternative like the leading one (Emeria Shepherd)', () => {
+    const leading = abilities("At the beginning of your upkeep, you may put a land card from your hand onto the battlefield. If you're the monarch, instead you may put a creature card from your hand onto the battlefield.", 'Enchantment');
+    assert.deepEqual(abilities("At the beginning of your upkeep, you may put a land card from your hand onto the battlefield. If you're the monarch, you may put a creature card from your hand onto the battlefield instead.", 'Enchantment'), leading);
+  });
+  it('keeps an optional original unreplaced by a mandatory alternative', () => {
     fails("At the beginning of your upkeep, you may put a land card from your hand onto the battlefield. If you're the monarch, instead put a creature card from your hand onto the battlefield.", 'Enchantment');
-    fails("At the beginning of your upkeep, you may put a land card from your hand onto the battlefield. If you're the monarch, you may put a creature card from your hand onto the battlefield instead.", 'Enchantment');
     fails("At the beginning of your upkeep, you may draw a card. If you're the monarch, instead target opponent may draw two cards.", 'Enchantment');
     fails("At the beginning of your upkeep, each player draws a card. If you're the monarch, only you draw a card instead.", 'Enchantment');
   });

@@ -178,8 +178,10 @@ describe("keyword predicates", () => {
   });
 
   it("does not reinterpret keyword counters, statuses, parameters, or unknown names", () => {
-    for (const clause of ["it has imaginarywalk", "it has modified", "it has ward {2}", "it had flying", "it has flying and unknownwalk"])
+    for (const clause of ["it has imaginarywalk", "it has modified", "it has ward {2}", "it has flying and unknownwalk"])
       assert.equal(parseOracleText(`If ${clause}, draw a card.`).ok, false, clause);
+    // The past tense keeps its look-back (CR 603.10a) instead of becoming "has".
+    assert.deepEqual(condition("it had flying"), { condition: "is-filter", what: { ref: "it" }, filter: { withAbility: ["flying"] }, time: "previous" });
     assert.equal(condition("it has a flying counter on it").condition, "is-filter");
   });
 });

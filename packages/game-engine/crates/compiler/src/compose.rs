@@ -84,16 +84,13 @@ impl Card<'_> {
 /// CR 207.2c: an ability word has no rules meaning, but it is printed. An
 /// empty annotation, or one the block does not open with, is an archive
 /// defect rather than something to ignore.
-fn ability_word(word: &Option<String>, line: &str) -> Result<(), Failure> {
-    if let Some(word) = word
-        && (word.trim().is_empty() || !line.starts_with(&format!("{word} \u{2014} ")))
-    {
-        return Err(unsupported(
-            "abilities.abilityWord",
-            "empty or unprinted annotation",
-        ));
-    }
-    Ok(())
+fn ability_word<'a>(word: &Option<String>, line: &'a str) -> Result<&'a str, Failure> {
+    let Some(word) = word else {
+        return Ok(line);
+    };
+    line.strip_prefix(&format!("{word} \u{2014} "))
+        .filter(|_| !word.trim().is_empty())
+        .ok_or_else(|| unsupported("abilities.abilityWord", "empty or unprinted annotation"))
 }
 
 /// A typed ability can carry additional fields that the block tables do
@@ -839,8 +836,8 @@ fn compose_face(
                         .collect();
                     let (wards, keywords): (Vec<_>, Vec<_>) =
                         listed.into_iter().partition(|k| k.keyword == "ward");
-                    ability_word(&word, &result.lines[block].text)?;
                     let text = &result.lines[block].text;
+                    let rules_text = ability_word(&word, text)?;
                     // CR 702.116a, 702.141a: the whole keyword needs a
                     // simultaneous cohort with captured incarnations.
                     if let Some(retired) = keywords
@@ -929,6 +926,19 @@ fn compose_face(
                                 .push(keywords::affinity(one, text)?);
                             labels.statics.push(label);
                         }
+                        [one] if one.keyword == "split second" => {
+                            if definition.spell.is_none() || text != "Split second" {
+                                return Err(unsupported("keyword", "keyword:split-second:printed"));
+                            }
+                            definition.static_abilities.push(StaticAbility {
+                                functioning_zone: FunctioningZone::Stack,
+                                effect: kir::StaticEffect::Rule {
+                                    rule: kir::StaticRule::RestrictStackActions,
+                                    condition: None,
+                                },
+                            });
+                            labels.statics.push(label);
+                        }
                         listed
                             if !listed.is_empty()
                                 && listed.iter().all(|keyword| keyword.keyword == "undaunted") =>
@@ -947,7 +957,28 @@ fn compose_face(
                         [one] if one.keyword == "equip" => {
                             definition
                                 .activated
-                                .push(keywords::equip(&card, one, label, text)?);
+                                .push(keywords::equip(&card, one, label, rules_text)?);
+                            labels.activated.push(label);
+                        }
+                        [one]
+                            if matches!(
+                                one.keyword.as_str(),
+                                "living weapon" | "for mirrodin!" | "job select"
+                            ) =>
+                        {
+                            definition.triggered.push(keywords::token_equipment(
+                                &card,
+                                one,
+                                label,
+                                text,
+                                &card_source.source,
+                            )?);
+                            labels.triggered.push(label);
+                        }
+                        [one] if one.keyword == "outlast" => {
+                            definition
+                                .activated
+                                .push(keywords::outlast(&card, one, label, text)?);
                             labels.activated.push(label);
                         }
                         [one] if one.keyword == "cycling" => {

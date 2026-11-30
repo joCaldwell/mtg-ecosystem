@@ -80,7 +80,8 @@ function parseTest(c: Cursor, g: Grammar, context: "filter" | "condition"): Pars
       if (c.word("share", "shares", "sharing") !== null) {
         // "shares one of those types with it": a card type from the preceding type list.
         const among = !negative && c.words("one", "of", "those", "types");
-        if (!among && c.word("a", "an") === null) return null;
+        // "shares at least one creature type with it" is "shares a creature type".
+        if (!among && c.word("a", "an") === null && !(!negative && c.words("at", "least", "one"))) return null;
         const property = among ? "card-type" : characteristic(c);
         if (!property || c.word("with") === null) return null;
         const withOperand = operand(c, g);

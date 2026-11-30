@@ -410,6 +410,12 @@ function parseCombatHistory(c: Cursor, g: ConditionGrammar): Condition | null {
       if (!who) return null;
       const negate = parsePastNegation(c);
       if (c.word("attacked", ...(negate ? ["attack"] : [])) === null) return null;
+      const defending = negate ? null : c.attempt(c => {
+        const defending = g.parsePlayerRef(c);
+        const own = who.player === "you" ? "your" : "their";
+        return defending && c.words("during", own, "last", "turn") ? defending : null;
+      });
+      if (defending) return { condition: "attacked-player", who, defending, during: "own-last-turn" };
       let withFilter: ObjectFilter | undefined;
       let groupConstraints: GroupConstraint[] | undefined;
       let attackerCount: Comparison | undefined;
@@ -490,16 +496,23 @@ function parseHistoryOwner(c: Cursor, g: ConditionGrammar): PlayerRef | null {
 function parseHasKeyword(c: Cursor, g: ConditionGrammar): Condition | null {
   return c.attempt(c => {
     const offset = c.tokens.slice(c.pos).findIndex(token => token.kind === "word" && !token.possessive &&
-      ["has", "have", "doesn't", "don't"].includes(token.value));
+      ["has", "have", "doesn't", "don't", "had", "didn't"].includes(token.value));
     if (offset <= 0) return null;
     const subject = new Cursor(c.tokens.slice(c.pos, c.pos + offset));
     const what = g.parseObjectRef(subject);
     if (!what || !subject.done()) return null;
     c.pos += offset;
-    const negate = c.word("doesn't", "don't") !== null;
-    if (negate ? c.word("have") === null : c.word("has", "have") === null) return null;
+    // "if it didn't have decayed" in a leaves-the-battlefield trigger: the
+    // past tense asks about the object as it last existed (CR 603.10a), the
+    // same object that "it" already denotes there.
+    const past = c.isWord("had", "didn't");
+    if (past && what.ref !== "it") return null;
+    const negate = c.word("doesn't", "don't", "didn't") !== null;
+    if (negate ? c.word("have") === null : c.word("has", "have", "had") === null) return null;
     const keyword = parseKeywordName(c);
     if (!keyword) return null;
+    // The look-back stays explicit, like "if it had counters on it".
+    if (past) return negated({ condition: "is-filter", what, filter: { withAbility: [keyword] }, time: "previous" }, negate);
     return negated({ condition: "has-keyword", what, keyword }, negate);
   });
 }

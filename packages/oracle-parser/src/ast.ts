@@ -577,7 +577,9 @@ export type Trigger = {
    * singleSource ("by a single source"): one source dealt that much. */
   | { trigger: "player-dealt-damage"; who: PlayerRef; combat?: boolean; amount?: Comparison; singleSource?: true }
   | { trigger: "gains-life"; who: PlayerRef }
-  | { trigger: "loses-life"; who: PlayerRef }
+  /** grouping "one-or-more" ("one or more opponents lose life"): one
+   * trigger per life-loss event, however many of those players lose life. */
+  | { trigger: "loses-life"; who: PlayerRef; grouping?: "one-or-more" }
   /** except: every draw other than the first card that player draws in each
    * of their own draw steps (same exception as ReplacementEvent "draw"). */
   | { trigger: "draws"; who: PlayerRef; except?: "first-in-each-draw-step" }
@@ -676,7 +678,11 @@ export type Trigger = {
       producingChosenColor?: ChosenValueRef<"color"> }
   /** CR 605.1b: mana production caused by an ability of the specified source. */
   | { trigger: "adds-mana-from-ability"; who: PlayerRef; abilitySource: ObjectRef;
-      color: ChosenValueRef<"color">; quantity: Comparison });
+      color: ChosenValueRef<"color">; quantity: Comparison }
+  /** "Whenever damage that would be dealt to you is prevented": each
+   * prevention of damage that would be dealt to `who` (CR 615.1, 615.5);
+   * "that much" / "that many" is the prevented amount. */
+  | { trigger: "damage-to-player-prevented"; who: PlayerRef });
 
 export type TriggerEventGate =
   | { gate: "condition"; condition: Condition }
@@ -872,6 +878,10 @@ export type Effect = EffectBase &
         /** Ignored dice never produce roll events or usable results (706.6).
          * The roller chooses between tied lowest results when necessary. */
         ignore?: { ignore: "lowest"; count: 1 } | { ignore: "all-but-highest" };
+        /** "Roll two d12 and choose one result": the roller chooses one of
+         * the two results; "that result" and "the other result" later in the
+         * same ability are the chosen and unchosen results (CR 706.2). */
+        choose?: "one-result";
         table?: DiceResultTable }
     /** CR 706.3c: a fresh roll using the enclosing table's original die kind,
      * count and applicable modifiers, followed by that table again. This is
@@ -1609,6 +1619,10 @@ export type PlayerRule = { who: PlayerRef } & (
    * can't be chosen); CR 701.23: can't search any library; CR 702.29a:
    * can't cycle cards, i.e. can't activate cycling abilities. */
   | { rule: "cant-draw-cards" | "cant-search-libraries" | "cant-cycle-cards" }
+  /** "can't draw more than one card each turn": once the player has drawn
+   * `maximum` cards this turn, counting draws before the rule began, each
+   * further draw is not performed (CR 101.2, 121.1). */
+  | { rule: "draw-limit"; maximum: Amount; period: "turn" }
   /** CR 101.2, 104.2b, 104.3: overrides every rule or effect by which the
    * player would win / lose, except 104.2a and conceding (104.3a). In a team
    * game it applies to the player's whole team (810.8a). */
@@ -2963,14 +2977,25 @@ export type Condition =
    * 608.2c). The restatement identifies that step, which need not be the
    * directly preceding one; it is neither a new instruction nor a fresh
    * test of whether the action is possible now. */
-  | { condition: "restated-action-unable"; who: PlayerRef; action: { action: "sacrifice"; what: ObjectRef } };
+  | { condition: "restated-action-unable"; who: PlayerRef; action: { action: "sacrifice"; what: ObjectRef } }
+  /** "that player attacked you during their last turn": `who` declared an
+   * attacker attacking the player `defending` itself, not a planeswalker or
+   * battle (CR 506.3, 508.1b), during `who`'s own most recent turn (CR 800.4i
+   * uses "their last turn" this way). */
+  | { condition: "attacked-player"; who: PlayerRef; defending: PlayerRef; during: "own-last-turn" }
+  /** "if it isn't being declared as an attacker": `what` became tapped as
+   * part of the attack declaration in progress (CR 508.1f), not otherwise. */
+  | { condition: "being-declared-attacker"; what: ObjectRef };
 
 export type PlayerDesignation = "monarch" | "initiative" | "city's-blessing"
   /** CR 702.195b: kept for the rest of the game; any number of players. */
   | "enduring-story";
 
 export type LinkedChoiceKeyword = "bargain" | "gift" | "collect-evidence" | "tribute" | "escape"
-  | "prowl" | "surge" | "madness" | "spectacle" | "emerge" | "freerunning" | "mayhem" | "sneak" | "teamwork";
+  | "prowl" | "surge" | "madness" | "spectacle" | "emerge" | "freerunning" | "mayhem" | "sneak" | "teamwork"
+  /** CR 702.143e: "if this spell was foretold" asks whether it was cast from
+   * exile after being foretold. */
+  | "foretell";
 
 /** A per-player quantity for player-comparison. `of` has no controller of
  * its own; each compared player supplies it. */
@@ -3018,7 +3043,10 @@ export type Duration =
   | { duration: "during-next-turn-of"; who: PlayerRef }
   /** Likewise limited to that player's next combat phase ("attacks during
    * its controller's next combat phase if able"), not the whole turn. */
-  | { duration: "during-next-combat-of"; who: PlayerRef };
+  | { duration: "during-next-combat-of"; who: PlayerRef }
+  /** "until ~ leaves the battlefield": ends when that object leaves the
+   * battlefield (CR 611.2b, 610.3), not at any turn boundary. */
+  | { duration: "until-leaves-battlefield"; what: ObjectRef };
 
 /** CR 502.3 and 611.2: an untap-step restriction is not a prohibition on
  * untapping at other times. Controller ownership is evaluated separately
@@ -3187,7 +3215,7 @@ export interface PlayerFilter {
   /** The candidate gained or lost any life during the period (CR 119.3):
    * at least one such event, of any size and from any cause, damage and
    * life payments included; a net change of life total is irrelevant. */
-  lifeChange?: { change: "gained" | "lost"; during: "this-turn" };
+  lifeChange?: { change: "gained" | "lost"; during: "this-turn"; comparison?: Comparison };
   /** "Players who chose war": the candidate's own choice in the named-option
    * choice of this object's linked ability was this printed option (CR
    * 607.2d). A player who made no such choice did not choose it. */
@@ -3370,7 +3398,7 @@ export type ObjectRelation = {
    * (resolution choices, CR 608.2d, or "choose target …" declarations,
    * 601.2c), by whichever players chose; never a fresh choice. */
   | { relation: "event-result"; event: "exile" | "sacrifice" | "discard" | "reveal" | "destroy"
-      | "tap" | "return" | "counter" | "mill" | "draw" | "die" | "cast" | "choose"; scope: "contextual" | "this-way" }
+      | "tap" | "return" | "counter" | "mill" | "draw" | "die" | "cast" | "choose" | "create" | "goad"; scope: "contextual" | "this-way" }
   /** A completed move into the stated zone ("put into your graveyard from
    * the battlefield this turn", "returned to your hand this way", "exiled
    * from their hand this way": to exile, with that origin). Each move
@@ -3484,6 +3512,10 @@ export interface ObjectFilter {
    * A query/set operand tests membership: at least one related object matches.
    * Explicit universal or numeric relation quantifiers are unsupported. */
   attachedTo?: ObjectRef | PlayerRef;
+  /** CR 303.4, 301.5: at least one permanent matching this is attached to
+   * the filtered object ("enchanted by an Aura you control", "with another
+   * Aura attached to it"). */
+  hasAttached?: ObjectFilter;
   blocking?: ObjectRef;
   blockedBy?: ObjectRef;
   /** CR 508.1b, 506.4c: currently attacking one of these players or
@@ -3496,6 +3528,8 @@ export interface ObjectFilter {
   permanent?: true;
   /** CR 903.3: persistent card designation, not a card type or subtype. */
   commander?: true;
+  /** "noncommander": not a commander (CR 903.3). */
+  nonCommander?: true;
   /** CR 701.54b: has the Ring-bearer designation (not a copiable value). */
   ringBearer?: true;
   /** Currently has at least one sticker of this kind on it; "any" is a
@@ -3691,7 +3725,7 @@ export type Amount =
    * binding. Numeric results exclude planar dice (706.7); no last-number
    * heuristic supplies this contextual reference. "difference" is the
    * difference between the two results of one two-dice roll. */
-  | { amount: "dice-result"; roll: { roll: "contextual" }; measure: "result" | "total" | "difference" }
+  | { amount: "dice-result"; roll: { roll: "contextual" }; measure: "result" | "total" | "difference" | "chosen" | "other" }
   | { amount: "fixed"; value: number }
   /** CR 701.38: the number of votes cast for the named choice of the
    * preceding vote. */
@@ -3761,6 +3795,9 @@ export type Amount =
    * (CR 102.2-102.3). `of` is a quantified reference (each player / each
    * opponent, with its eligibility filter), never a selection or a target. */
   | { amount: "player-count"; of: PlayerRef }
+  /** Players who have lost the game. A player who loses leaves the game
+   * (CR 104.3, 800.4a), so these are never counted by `player-count`. */
+  | { amount: "lost-player-count" }
   /** Distinct creature incarnations declared as attackers in this window,
    * across all players. Repeated attacks by the same incarnation count once;
    * leaving the battlefield or ceasing to be a creature does not erase the
@@ -3795,6 +3832,9 @@ export type Amount =
   /** Multiplies a quantity inside one instruction/event; this is not a loop
    * that performs the instruction as separate events. */
   | { amount: "product"; factors: Amount[] }
+  /** "equal to 2 or the greatest power among …, whichever is greater": the
+   * larger of the stated values, each determined as the effect applies. */
+  | { amount: "greater-of"; of: [Amount, Amount] }
   /** `total`: one sum over every player `on` denotes ("poison counters your
    * opponents have" is collective possession, CR 122.1), never a per-player
    * value. */
@@ -3861,7 +3901,10 @@ export type Amount =
   /** "the chosen number" / "the last chosen number": the value of a linked
    * number choice (CR 607.2d), not a fresh choice. */
   | { amount: "chosen-number"; which: "chosen" | "last-chosen" }
-  | { amount: "that-much" };
+  | { amount: "that-much" }
+  /** "a third of their life, rounded up": one third of `of`, rounded in the
+   * stated direction (CR 107.1a); `exact` as for `half`. */
+  | { amount: "third"; of: Amount; round: "up" | "down" | "exact" };
 
 /** A count taken for one candidate player of a per-player extremum. `of`
  * has no controller or actor of its own; the candidate supplies it. */

@@ -2293,7 +2293,10 @@ fn keyword_instances_outside_their_rows_reject_by_name() {
             json!({"keyword":"cycling","cost":[{"cost":"mana","symbols":["2"]}],"filter":{"types":["land"]}}),
             "keyword:cycling:field:filter",
         ),
-        (json!({"keyword":"split-second"}), "keyword:split-second"),
+        (
+            json!({"keyword":"split second","amount":1}),
+            "keyword:split second:field:amount",
+        ),
         (
             json!({"keyword":"protection","from":[{"scope":"everything"}]}),
             "keyword:protection:quality",
