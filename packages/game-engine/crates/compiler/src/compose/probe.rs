@@ -53,12 +53,18 @@ mod state {
         with(|probe| probe.stage = stage);
     }
 
+    /// Entering a face or block clears earlier declines, so
+    /// `first_collected` only ever sees the current block's.
     pub(crate) fn at_face(face: usize) {
-        at(Stage::Account { face, block: None });
+        with(|probe| {
+            probe.declines.clear();
+            probe.stage = Stage::Account { face, block: None };
+        });
     }
 
     pub(crate) fn at_block(block: usize) {
         with(|probe| {
+            probe.declines.clear();
             if let Stage::Account { face, .. } = probe.stage {
                 probe.stage = Stage::Account {
                     face,
