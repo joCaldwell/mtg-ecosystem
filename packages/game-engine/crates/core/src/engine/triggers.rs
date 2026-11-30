@@ -2827,6 +2827,9 @@ impl RulesTxn {
                         announced_targets: vec![vec![]; 4],
                         paid: (!targeted).then_some(zero.clone()),
                         mana_uncounterable: false,
+                        without_mana_cost: false,
+                        cast_children: vec![],
+                        departure: StackDeparture::Unchanged,
                         total_cost: zero,
                         cast_from: trigger.source_facts.zone,
                     });

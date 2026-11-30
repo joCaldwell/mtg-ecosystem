@@ -747,6 +747,9 @@ impl RulesTxn {
             announced_targets: vec![vec![]; 4],
             paid: (!mana && !targeted && !chosen).then_some(total_cost.clone()),
             mana_uncounterable: false,
+            without_mana_cost: false,
+            cast_children: vec![],
+            departure: StackDeparture::Unchanged,
             total_cost,
             cast_from,
         };
@@ -765,6 +768,7 @@ impl RulesTxn {
                 mana_activations: vec![],
                 undo_mana: false,
                 revealed_hand_consumed: false,
+                resume: None,
             };
             self.continue_announcement(cast)?;
         } else if targeted {
@@ -795,6 +799,7 @@ impl RulesTxn {
                 mana_activations: vec![],
                 undo_mana: false,
                 revealed_hand_consumed: false,
+                resume: None,
             };
             self.rules_mut().frame = if modal {
                 Frame::ChooseModes { cast }
@@ -822,6 +827,7 @@ impl RulesTxn {
                     mana_activations: vec![],
                     undo_mana: false,
                     revealed_hand_consumed: false,
+                    resume: None,
                 },
             };
         } else if chosen {
@@ -839,6 +845,7 @@ impl RulesTxn {
                 mana_activations: vec![],
                 undo_mana: false,
                 revealed_hand_consumed: false,
+                resume: None,
             };
             self.rules_mut().frame = if matches!(cost, ActivationCost::ChooseObjects(_)) {
                 Self::chosen_cost_frame(cast)
@@ -1213,38 +1220,57 @@ impl RulesTxn {
                     .definition(entry.source.card)?
                     .transformed_cast_cost()
                     .is_some();
-            let consistent = entry.controller == owner
-                && (!transformed_back || matches!(entry.cast_from, Zone::Graveyard { .. }))
-                && match entry.cast_from {
-                    Zone::Hand { owner: from } => from == owner,
-                    Zone::Command { owner: from } => {
-                        from == owner
-                            && self
-                                .state
-                                .rules
-                                .commanders
-                                .history(entry.source.card)
-                                .is_some()
-                    }
-                    Zone::Graveyard { owner: from } => {
-                        from == owner && {
-                            let d = self.stack_definition(entry)?;
-                            d.can_cast_from_graveyard() || transformed_back
+            // CR 608.2g: an effect cast it while resolving, from the zone
+            // that effect named, under the effect controller's control.
+            let consistent = (entry.without_mana_cost
+                && !transformed_back
+                && matches!(
+                    entry.cast_from,
+                    Zone::Hand { .. } | Zone::Graveyard { .. } | Zone::Exile | Zone::Library { .. }
+                ))
+                || entry.controller == owner
+                    && (!transformed_back || matches!(entry.cast_from, Zone::Graveyard { .. }))
+                    && match entry.cast_from {
+                        Zone::Hand { owner: from } => from == owner,
+                        Zone::Command { owner: from } => {
+                            from == owner
+                                && self
+                                    .state
+                                    .rules
+                                    .commanders
+                                    .history(entry.source.card)
+                                    .is_some()
                         }
-                    }
-                    // CR 715.3d: an adventurer exiled by its resolving
-                    // Adventure, cast normally. Replay authenticates the
-                    // exiled incarnation's permission. CR 611.2a-b: or a
-                    // card cast under a resolved effect's permission.
-                    Zone::Exile => {
-                        self.adventurer_cast_from_exile(entry)?
-                            || self.permitted_cast_from_exile(entry)
-                    }
-                    Zone::Battlefield | Zone::Library { .. } | Zone::Stack => false,
-                };
+                        Zone::Graveyard { owner: from } => {
+                            from == owner && {
+                                let d = self.stack_definition(entry)?;
+                                d.can_cast_from_graveyard() || transformed_back
+                            }
+                        }
+                        // CR 715.3d: an adventurer exiled by its resolving
+                        // Adventure, cast normally. Replay authenticates the
+                        // exiled incarnation's permission. CR 611.2a-b: or a
+                        // card cast under a resolved effect's permission.
+                        Zone::Exile => {
+                            self.adventurer_cast_from_exile(entry)?
+                                || self.permitted_cast_from_exile(entry)
+                        }
+                        Zone::Battlefield | Zone::Library { .. } | Zone::Stack => false,
+                    };
             if !consistent {
                 return Err("snapshot spell casting origin invariant".into());
             }
+        }
+        // CR 614.1a: a departure stamp is exactly what its cast fixed: the
+        // printed graveyard route, or an effect that cast it while resolving.
+        let departure_consistent = match entry.departure {
+            StackDeparture::ExileInsteadOfGraveyard => {
+                entry.kind.is_spell() && entry.without_mana_cost
+            }
+            printed => printed == self.printed_departure(entry),
+        };
+        if !departure_consistent {
+            return Err("snapshot stack departure invariant".into());
         }
         self.validate_modes(entry)?;
         self.validate_cost_lock(entry)?;
@@ -1254,6 +1280,7 @@ impl RulesTxn {
 
         if entry.kind.is_spell()
             && entry.cast_from == Zone::Exile
+            && !entry.without_mana_cost
             && !self.adventurer_cast_from_exile(entry)?
             && !self.permitted_cast_from_exile(entry)
         {

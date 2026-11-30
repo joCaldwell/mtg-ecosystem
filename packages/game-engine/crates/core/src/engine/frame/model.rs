@@ -31,6 +31,10 @@ pub struct Casting {
     /// publicly known copy of its identity there; a reversal restores it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub revealed_hand_consumed: bool,
+    /// CR 608.2g: the suspended resolution this cast returns to; no
+    /// player receives priority after it is cast.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<FrameLink>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

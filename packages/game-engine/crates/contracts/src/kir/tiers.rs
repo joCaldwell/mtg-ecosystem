@@ -263,6 +263,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::SelfSpellProtectionV1
         | C::StackActionRestrictionV1
         | C::ExilePlayPermissionV1
+        | C::ResolutionCastV1
         | C::AnnouncedXDrawV1
         | C::EachPlayerDrawV1
         | C::AnnouncedXEffectsV1

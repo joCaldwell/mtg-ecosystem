@@ -190,6 +190,7 @@ impl Task {
             Stage::Step(StepProgress::SelectCaptured { ref captured }) => Some(captured.chooser),
             Stage::Step(StepProgress::PartitionCaptured { ref captured }) => Some(captured.chooser),
             Stage::Step(StepProgress::Collect { ref remaining, .. }) => remaining.first().copied(),
+            Stage::Step(StepProgress::Plays { ref play }) => Some(play.chooser),
             Stage::Step(StepProgress::Moves {
                 ref remaining,
                 controller,
@@ -645,6 +646,9 @@ impl RulesTxn {
         if matches!(task.stage, Stage::Step(StepProgress::Moves { .. })) {
             return self.move_request(task);
         }
+        if matches!(task.stage, Stage::Step(StepProgress::Plays { .. })) {
+            return self.play_request(task);
+        }
         if matches!(task.stage, Stage::Ask(AskKind::ObjectPayment { .. })) {
             let (node, _) = self.node_at(task)?;
             let required = matches!(node, Node::IfPays { required: true, .. });
@@ -844,6 +848,9 @@ impl RulesTxn {
             {
                 self.validate_sampled_cards(task)
             }
+            (Stage::Step(StepProgress::Plays { play }), Node::Do(Verb::Play { .. })) => {
+                self.validate_plays(task, play, depth)
+            }
             (Stage::Step(progress @ StepProgress::Moves { .. }), Node::Do(Verb::Move { .. }))
                 if depth == self.state.rules.frames.len() =>
             {
@@ -1023,6 +1030,7 @@ impl RulesTxn {
             Stage::Step(StepProgress::Sample { .. }) => return self.step_sample(task),
             Stage::Step(StepProgress::SampleCards { .. }) => return self.step_sampled_cards(task),
             Stage::Step(StepProgress::Moves { .. }) => return self.step_moves(task),
+            Stage::Step(StepProgress::Plays { .. }) => return self.step_plays(task),
             Stage::Step(_) => return Err("a specialist transaction resumes this step".into()),
             _ => {}
         }

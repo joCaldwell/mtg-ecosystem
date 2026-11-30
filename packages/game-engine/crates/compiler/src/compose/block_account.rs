@@ -797,6 +797,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
     use ast::Effect as E;
     match effect {
         E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
+        E::CreateReplacement(replacement) => crate::rules::spell_graveyard_exile(replacement),
         _ => matches!(
             effect,
             E::AddMana(_)
@@ -830,6 +831,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::MoveZone(_)
                 | E::OptionalGroup(_)
                 | E::PayCost(_)
+                | E::PlayCard(_)
                 | E::PreventDamage(_)
                 | E::Pump(_)
                 | E::PutCounters(_)
@@ -2375,7 +2377,10 @@ impl<'a> Walker<'a> {
                     let types = description
                         .and_then(|filter| filter.types.as_deref())
                         .unwrap_or_default();
-                    let named = self.antecedent(path, it, one, cls, types)?;
+                    let named = match self.cast_spell(path) {
+                        Some(cast) => step_result(cast, StepResultRole::Objects),
+                        None => self.antecedent(path, it, one, cls, types)?,
+                    };
                     // CR 608.2c: "reveal a card from among them" ("put one
                     // of them") selects one of the instruction's objects,
                     // or of the cards a search found (CR 701.23a).
@@ -2469,6 +2474,16 @@ impl<'a> Walker<'a> {
                         .is_some_and(|block| resolution::affected_source(block, path)) =>
                 {
                     self.refer(path.to_owned(), source());
+                }
+                // CR 614.1a: the folded "exile it instead" exiles the spell
+                // the preceding resolution cast made.
+                Reference::Object(ObjectRef::ReplacementEventObject(_))
+                    if let Some(step) =
+                        path.strip_suffix("/replacement/replace/effects/0/steps/0/what")
+                        && let Some(cast) =
+                            self.cast_spell(&format!("{step}/replacement/event/what")) =>
+                {
+                    self.refer(path.to_owned(), step_result(cast, StepResultRole::Objects));
                 }
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }
@@ -2851,6 +2866,26 @@ impl<'a> Walker<'a> {
     /// instruction. The trigger's own source, and the source named by an
     /// instruction of a permanent's ability, are meant only when nothing
     /// else is named.
+    /// CR 608.2g, 614.1a: in "If that spell would be put into a graveyard,
+    /// exile it instead." right after a sentence that casts a card while
+    /// resolving, "that spell" is the spell that cast made.
+    fn cast_spell(&self, path: &str) -> Option<String> {
+        let step = path.strip_suffix("/replacement/event/what")?;
+        let ast::Effect::CreateReplacement(replacement) = self.paths.effect(step)? else {
+            return None;
+        };
+        let sentence = step.strip_suffix("/steps/0")?;
+        let (head, n) = sentence.rsplit_once('/')?;
+        let previous = format!("{head}/{}", n.parse::<usize>().ok()?.checked_sub(1)?);
+        let last = (0..)
+            .map(|k| format!("{previous}/steps/{k}"))
+            .take_while(|step| self.paths.effect(step).is_some())
+            .last()?;
+        (crate::rules::spell_graveyard_exile(replacement)
+            && matches!(self.paths.effect(&last), Some(ast::Effect::PlayCard(_))))
+        .then_some(last)
+    }
+
     fn antecedent(
         &self,
         path: &str,

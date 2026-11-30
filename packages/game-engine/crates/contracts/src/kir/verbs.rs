@@ -636,6 +636,23 @@ pub enum Verb {
         action: PlayAction,
         until: Until,
     },
+    /// CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one
+    /// card of `what`, or with `any_number` each in turn, while this
+    /// instruction resolves. A cast spell becomes the topmost object and no
+    /// player receives priority; without its mana cost, X is 0 and no other
+    /// alternative cost applies (CR 107.3b, 118.9a).
+    Play {
+        what: SetExpr,
+        action: PlayAction,
+        #[serde(default, skip_serializing_if = "is_false")]
+        without_mana_cost: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        any_number: bool,
+        /// CR 614.1a: "if that spell would be put into a graveyard, exile it
+        /// instead" for each spell cast this way.
+        #[serde(default, skip_serializing_if = "is_false")]
+        graveyard_exile: bool,
+    },
     /// CR 701.9.
     Discard {
         player: PlayerExpr,

@@ -363,6 +363,9 @@ impl RulesTxn {
                 announced_targets: vec![vec![]; 4],
                 paid: None,
                 mana_uncounterable: false,
+                without_mana_cost: false,
+                cast_children: vec![],
+                departure: StackDeparture::Unchanged,
                 total_cost: zero_mana_cost(),
                 cast_from: Zone::Stack,
             };

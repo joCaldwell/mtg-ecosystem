@@ -16,6 +16,8 @@ pub enum EvaluatedVerb {
     ExileLibraryTop,
     /// CR 611.2a-b: a permission to play exact exiled cards.
     GrantPlay,
+    /// CR 608.2g: cast or play exact cards during resolution.
+    Play,
     CreateTokens,
     /// CR 400.3, 400.7: a zone change.
     Move,
@@ -385,6 +387,24 @@ const EXILE_LIBRARY_TOP: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::ExileLibraryTop,
     ..MILL
 };
+/// CR 608.2g, 400.7: the live cards the controller may cast or play now.
+const PLAY: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Play,
+    slots: &[OperandSlot {
+        field: "what",
+        accepts: &[
+            OperandClass::StepResult,
+            OperandClass::Target,
+            OperandClass::Measure,
+            OperandClass::ObjectRelation,
+        ],
+        quantity: None,
+        absent: Absent::SkipVerb,
+    }],
+    distribution: Distribution::Single,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[],
+};
 /// CR 611.2a-b, 400.7: the exact live exiled successors a prior step of the
 /// same instruction sequence produced. The controller is the permitted player.
 const GRANT_PLAY: VerbSignature = VerbSignature {
@@ -586,6 +606,12 @@ pub enum Evaluated<'a> {
         action: PlayAction,
         until: Until,
     },
+    Play {
+        what: &'a SetExpr,
+        action: PlayAction,
+        without_mana_cost: bool,
+        any_number: bool,
+    },
 }
 
 impl<'a> Evaluated<'a> {
@@ -607,7 +633,8 @@ impl<'a> Evaluated<'a> {
             | Self::ChangeFace { .. }
             | Self::Counter { .. }
             | Self::Shuffle { .. }
-            | Self::GrantPlay { .. } => None,
+            | Self::GrantPlay { .. }
+            | Self::Play { .. } => None,
         }
     }
 
@@ -645,7 +672,8 @@ impl<'a> Evaluated<'a> {
             Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
             Self::TapStatus { what, .. }
             | Self::Destroy { what, .. }
-            | Self::GrantPlay { what, .. } => vec![(slot(0), OperandClass::set(what))],
+            | Self::GrantPlay { what, .. }
+            | Self::Play { what, .. } => vec![(slot(0), OperandClass::set(what))],
             Self::ChangeFace { what, .. } | Self::Counter { what } => {
                 vec![(slot(0), OperandClass::reference(what))]
             }
@@ -772,6 +800,21 @@ impl Verb {
             Self::ExileLibraryTop { player, amount } => Some((
                 &EXILE_LIBRARY_TOP,
                 Evaluated::PlayerAmount { player, amount },
+            )),
+            Self::Play {
+                what,
+                action,
+                without_mana_cost,
+                any_number,
+                ..
+            } => Some((
+                &PLAY,
+                Evaluated::Play {
+                    what,
+                    action: *action,
+                    without_mana_cost: *without_mana_cost,
+                    any_number: *any_number,
+                },
             )),
             Self::GrantPlay {
                 what,

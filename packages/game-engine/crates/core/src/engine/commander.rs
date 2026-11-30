@@ -88,13 +88,17 @@ impl RulesTxn {
         caster: PlayerId,
         from: Zone,
         x: Option<&Quantity>,
+        without_mana_cost: bool,
     ) -> Result<ManaCost, String> {
         let lock = self.cost_lock_inputs(source, caster, from)?;
         self.construct_spell_cost(
             source,
             from,
             x,
-            costs::SpellCostChoices::default(),
+            costs::SpellCostChoices {
+                without_mana_cost,
+                ..Default::default()
+            },
             None,
             &lock,
         )

@@ -79,7 +79,11 @@ impl RulesTxn {
             return Ok(None);
         }
         let definition = self.stack_definition(entry)?;
-        Ok(if self.is_spell_copy(entry) {
+        Ok(if entry.without_mana_cost {
+            // CR 118.9a: casting without paying the mana cost is already
+            // this spell's one alternative cost.
+            None
+        } else if self.is_spell_copy(entry) {
             definition.alternative_cost.as_ref()
         } else {
             self.alternative_cost_offer(definition, entry.cast_from, entry.controller)

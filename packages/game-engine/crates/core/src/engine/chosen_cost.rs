@@ -37,6 +37,7 @@ impl RulesTxn {
             // after its mana window.
             if entry.kind.is_spell()
                 && !self.is_spell_copy(entry)
+                && !entry.without_mana_cost
                 && matches!(entry.cast_from, Zone::Graveyard { .. })
             {
                 let definition = self.stack_definition(entry)?;
@@ -282,7 +283,11 @@ impl RulesTxn {
             let (choices, complete) = self.crew_choices(&eligible, &selected, minimum)?;
             if choices.is_empty() && !complete {
                 let undo = cast.undo_mana;
+                let resumes = cast.resume.is_some();
                 self.reverse_cast(cast, "crew cost no longer payable", undo)?;
+                if resumes {
+                    return Ok(());
+                }
                 return Ok(self.stabilize()?);
             }
             let picked = self
@@ -307,7 +312,11 @@ impl RulesTxn {
         let eligible = self.next_chosen_objects(entry, &cost, &selected)?;
         if eligible.is_empty() {
             let undo = cast.undo_mana;
+            let resumes = cast.resume.is_some();
             self.reverse_cast(cast, "chosen-object cost no longer payable", undo)?;
+            if resumes {
+                return Ok(());
+            }
             return Ok(self.stabilize()?);
         }
         let object = self

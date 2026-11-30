@@ -16,6 +16,8 @@ pub struct CostLock {
 pub(super) struct SpellCostChoices<'a> {
     pub optional: &'a [String],
     pub mode_mask: Option<u8>,
+    /// CR 608.2g, 118.9: the effect casting this spell pays no mana cost.
+    pub without_mana_cost: bool,
 }
 /// Pure construction: substitute only base, then X/additionals/increases.
 fn total_cost(
@@ -216,6 +218,8 @@ impl RulesTxn {
     ) -> Result<&[ColorHybridSymbol], String> {
         let definition = self.stack_definition(entry)?;
         Ok(match entry.kind {
+            // CR 118.9, 608.2g: a cast without its mana cost pays no symbol.
+            StackKind::Spell if entry.without_mana_cost => &[],
             StackKind::Spell => &definition.characteristics.hybrid_mana,
             StackKind::Activated { ability, .. } => {
                 &definition
@@ -272,6 +276,7 @@ impl RulesTxn {
                 .filter(|c| c.identity == *identity)
             {
                 if optional_costs::alternative_cost_in_zone(definition, from).is_none()
+                    || choices.without_mana_cost
                     || x.is_some()
                     || hybrid.is_some()
                 {
@@ -295,6 +300,22 @@ impl RulesTxn {
                 // CR 702.34a, 118.9: the flashback cost replaces the mana cost
                 // of a spell cast from its owner's graveyard.
                 let mut cost = match from {
+                    // CR 118.9, 118.9a, 107.3b: casting without paying the mana
+                    // cost is the one alternative cost; X can only be 0, and no
+                    // hybrid symbol is paid. Additional costs and increases
+                    // still apply (CR 118.9d).
+                    _ if choices.without_mana_cost => {
+                        if self.is_face_down(source)
+                            || hybrid.is_some()
+                            || x.is_some_and(|x| *x != Quantity::zero())
+                        {
+                            return Err(
+                                "a cast without its mana cost pays no X, hybrid or face-down cost"
+                                    .into(),
+                            );
+                        }
+                        zero_mana_cost()
+                    }
                     // CR 702.37a, c: a face-down spell pays {3} rather than
                     // its mana cost (an alternative cost, CR 118.9).
                     _ if self.is_face_down(source) => {
@@ -387,6 +408,7 @@ impl RulesTxn {
             SpellCostChoices {
                 optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
                 mode_mask: entry.mode_mask,
+                without_mana_cost: entry.without_mana_cost,
             },
             (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
             &lock,
@@ -492,6 +514,7 @@ impl RulesTxn {
                         SpellCostChoices {
                             optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
                             mode_mask: entry.mode_mask,
+                            without_mana_cost: entry.without_mana_cost,
                         },
                         (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
                         lock,

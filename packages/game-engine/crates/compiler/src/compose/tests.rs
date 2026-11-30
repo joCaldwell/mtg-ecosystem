@@ -2451,10 +2451,10 @@ fn unlowered_mirror_shapes_reject_at_their_owner_on_both_cuts() {
             both_cuts!("0b2481d6-97a0-4f92-b7e5-3451863fd7fb"),
             "verb:become:duration",
         ),
-        // Counterlash: cast a card from hand without paying.
+        // Counterlash: the free cast's "shares a card type with it" relation.
         (
             both_cuts!("16de96d0-a58e-42a7-9a13-45358542a246"),
-            "account:account_vocabulary_effect_play_card",
+            "operand:filter:characteristic_relations",
         ),
         // Exalted Angel: "Whenever this creature deals damage".
         (

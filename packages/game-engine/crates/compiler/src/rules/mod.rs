@@ -12,4 +12,5 @@ pub(crate) use statics::*;
 pub(crate) use triggers::*;
 pub(crate) use verbs::{
     append_spell_effects, card_result, each_other_player, look, reads_only, reveal,
+    spell_graveyard_exile,
 };

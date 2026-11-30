@@ -54,6 +54,7 @@ impl RulesTxn {
         let mut life = phyrexian_life(&stack.hybrid_colors);
         if stack.kind.is_spell()
             && matches!(stack.cast_from, Zone::Graveyard { .. })
+            && !stack.without_mana_cost
             && let Some(mtg_contracts::GraveyardPayment::Life { amount }) =
                 &self.stack_definition(stack)?.graveyard_payment
         {
@@ -566,7 +567,16 @@ impl RulesTxn {
         cast: Casting,
         selected: &[ObjectId],
     ) -> Result<(), String> {
+        let resume = cast.resume;
         match self.pay_announcement_costs(&cast, selected)? {
+            // CR 608.2g: no player receives priority after a spell is cast
+            // during resolution; the resolving owner continues.
+            AnnouncementPayment::Completed(completed) if resume.is_some() => {
+                return self.resume_resolution_cast(
+                    resume.ok_or("missing resolution cast owner")?,
+                    Some(completed.stack_id),
+                );
+            }
             AnnouncementPayment::Completed(completed) => {
                 self.rules_mut().priority = completed.controller;
                 self.rules_mut().frame = Frame::Priority;
@@ -581,6 +591,9 @@ impl RulesTxn {
                     "insufficient life or prohibited life payment"
                 };
                 self.reverse_cast(cast, reason, undo)?;
+                if resume.is_some() {
+                    return Ok(());
+                }
             }
         }
         Ok(self.stabilize()?)

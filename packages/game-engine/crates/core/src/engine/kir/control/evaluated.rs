@@ -9,6 +9,8 @@ mod movement;
 mod partition;
 use partition::CapturedPartition;
 mod perform;
+mod play;
+use play::PlayProgress;
 mod sampled_cards;
 mod search;
 pub(super) use search::SearchProgress;
@@ -78,6 +80,10 @@ pub(super) enum StepProgress {
     },
     Search {
         search: SearchProgress,
+    },
+    /// CR 608.2g: casting cards of the step one at a time while resolving.
+    Plays {
+        play: PlayProgress,
     },
     PartitionCaptured {
         captured: CapturedPartition,
@@ -575,6 +581,37 @@ impl RulesTxn {
                 atom => rest.push(atom.clone()),
             }
         }
+        // CR 400.3, 404.2: the cards in one denoted player's hand or
+        // graveyard, read in object order with the filter's characteristics.
+        if let ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } = zone {
+            if controllers.is_some() {
+                return Err("an owned-zone set has no controller filter".into());
+            }
+            let owner = match self.measured_player(task, of)? {
+                Resolved::Present(owner) => owner,
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            };
+            let at = if matches!(zone, ZoneExpr::Hand { .. }) {
+                Zone::Hand { owner }
+            } else {
+                Zone::Graveyard { owner }
+            };
+            let you = self.entry(self.kernel_root()?.stack_id)?.controller;
+            let rest = Pred(rest);
+            return Ok(Resolved::Present(
+                self.state
+                    .rules
+                    .objects
+                    .values()
+                    .filter(|object| {
+                        object.zone == at
+                            && crate::query::matches_pred(&self.object_facts(object), you, &rest)
+                                .is_yes()
+                    })
+                    .map(|object| object.id)
+                    .collect(),
+            ));
+        }
         let (objects, _) = self.kernel_set(self.kernel_root()?, zone, &Pred(rest))?;
         Ok(Resolved::Present(match controllers {
             Some(players) => objects
@@ -902,7 +939,7 @@ impl RulesTxn {
                 }
                 false
             }
-            Evaluated::GrantPlay { what, .. } => {
+            Evaluated::GrantPlay { what, .. } | Evaluated::Play { what, .. } => {
                 matches!(self.evaluated_objects(task, what)?, Resolved::Present(objects) if !objects.is_empty())
             }
             Evaluated::Counter { .. }
@@ -960,6 +997,9 @@ impl RulesTxn {
         }
         if let Evaluated::Shuffle { player } = operands {
             return self.evaluate_shuffle(task, player, block);
+        }
+        if let Evaluated::Play { what, .. } = operands {
+            return self.begin_plays(task, what);
         }
         if let Evaluated::GrantPlay {
             what,

@@ -31,6 +31,7 @@ mod r7_grammar_batch_two;
 mod removal_wipes;
 mod replacement_prevention;
 mod replacements;
+mod resolution_cast;
 mod resolution_moves;
 mod reveal_until;
 mod sagas;

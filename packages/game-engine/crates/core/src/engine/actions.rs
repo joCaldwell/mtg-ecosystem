@@ -457,10 +457,15 @@ impl RulesTxn {
         children: &[StackId],
     ) -> Result<Option<usize>, String> {
         if let Some(index) = self.state.rules.stack.iter().position(|s| s.id == id) {
+            // CR 608.2g: spells cast during this resolution sit above it first.
             if !self.state.rules.stack[index + 1..]
                 .iter()
                 .map(|entry| entry.id)
-                .eq(children.iter().copied())
+                .eq(self.state.rules.stack[index]
+                    .cast_children
+                    .iter()
+                    .chain(children)
+                    .copied())
             {
                 return Err("exact resolving owner completion invariant".into());
             }
@@ -557,8 +562,13 @@ impl RulesTxn {
                 || !self.state.rules.stack[position + 1..]
                     .iter()
                     .map(|s| s.id)
-                    .eq(children.iter().copied())
-                || children.first().is_some_and(|child| *child <= entry.id)
+                    .eq(entry.cast_children.iter().chain(children).copied())
+                || entry
+                    .cast_children
+                    .iter()
+                    .chain(children)
+                    .next()
+                    .is_some_and(|child| *child <= entry.id)
             {
                 return Err("snapshot resolving owner/child binding".into());
             }

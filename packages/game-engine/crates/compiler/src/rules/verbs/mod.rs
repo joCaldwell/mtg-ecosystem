@@ -25,8 +25,10 @@ mod life;
 pub(crate) mod look;
 mod mill;
 mod move_zone;
+mod play_card;
 mod play_permission;
 pub(crate) mod prevention;
+pub(crate) use play_card::spell_graveyard_exile;
 pub(crate) use prevention::damage_kind;
 mod pump;
 mod regenerate;
@@ -1205,8 +1207,9 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         // CR 610.3: a return linked to a duration has no executable
         // delayed form yet.
         E::ExileUntil(_) => Err(step(name, "linked_return")),
-        E::CreateReplacement(_) => Err(step(name, "replacement")),
+        E::CreateReplacement(e) => play_card::lower_graveyard_exile(cx, e),
         E::GrantPlayPermission(e) => play_permission::lower(cx, e),
+        E::PlayCard(e) => play_card::lower(cx, e),
         E::AdditionalLandPlays(e) => {
             reads_only(s, &["allowance", "duration"])?;
             continuous::land_plays(cx, &e.allowance, &e.duration)
@@ -1324,7 +1327,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::Choice(_)
         | E::VillainousChoice(_)
         | E::PayCost(_)
-        | E::PlayCard(_)
         | E::GrantLookPermission(_)
         | E::Variant53(_)
         | E::TimeTravel(_)

@@ -1076,7 +1076,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             Verb::Destroy { what, .. }
             | Verb::Tap { what }
             | Verb::Untap { what }
-            | Verb::GrantPlay { what, .. } => self.set(what),
+            | Verb::GrantPlay { what, .. }
+            | Verb::Play { what, .. } => self.set(what),
             Verb::InstallReplacement {
                 rule: ReplacementRule::Destruction { what },
                 ..
@@ -1981,6 +1982,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::Mill { .. }
             | Verb::ExileLibraryTop { .. }
             | Verb::GrantPlay { .. }
+            | Verb::Play { .. }
             | Verb::Discard { .. }
             | Verb::CreateTokens { .. }
             | Verb::AdditionalLandPlays { .. }
@@ -2232,6 +2234,9 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         } => modify::prevention_capabilities(prevention, out),
         Verb::ExileLibraryTop { .. } | Verb::GrantPlay { .. } => {
             out.insert(Capability::ExilePlayPermissionV1);
+        }
+        Verb::Play { .. } => {
+            out.insert(Capability::ResolutionCastV1);
         }
         Verb::Mill { amount, .. } => {
             out.insert(if amount.is_announced_x() {
