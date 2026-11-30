@@ -720,17 +720,6 @@ impl Instruction {
             source_block,
         )
     }
-    /// The recipe and count of a kernel token creation.
-    pub fn created_tokens(&self) -> Option<(&kir::TokenSpec, u32)> {
-        match self {
-            kernel!(CreateTokens {
-                count: fixed!(count),
-                token,
-                ..
-            }) => Some((token, count.to_u32()?)),
-            _ => None,
-        }
-    }
     /// CR 611.2c, 613.4c, 514.2: `what` gets +`power`/+`toughness` until end
     /// of turn.
     pub fn pump(
@@ -828,16 +817,6 @@ impl Instruction {
         Self::act(
             kir::Verb::Untap {
                 what: kir::SetExpr::lands_you_control(context),
-            },
-            source_block,
-        )
-    }
-    /// CR 701.8: destroy every creature.
-    pub fn destroy_all_creatures(source_block: u32) -> Self {
-        Self::act(
-            kir::Verb::Destroy {
-                what: kir::SetExpr::battlefield(kir::Pred::creatures()),
-                regeneration_forbidden: false,
             },
             source_block,
         )

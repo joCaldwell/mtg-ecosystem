@@ -1,9 +1,9 @@
 //! A record of the reference selections Rust made while lowering one card.
 //!
 //! The Rust antecedent rule and the proved account are the only source of
-//! meaning; witnesses read this record to name what they chose. Recording is
-//! off unless [`traced`] enables it on the current thread, and never changes
-//! lowering.
+//! meaning; unit witnesses read this record to name what they chose. It
+//! exists only in test builds, is off unless [`traced`] enables it on the
+//! current thread, and never changes lowering.
 use serde::Serialize;
 use std::cell::RefCell;
 
@@ -27,10 +27,6 @@ pub enum Resolved {
         role: String,
         /// The trigger's event object is the source itself (CR 201.5).
         is_source: bool,
-    },
-    StepResult {
-        step: String,
-        role: &'static str,
     },
     Other {
         reference: String,
@@ -66,7 +62,7 @@ pub(crate) fn record_proved_account(account: impl FnOnce() -> serde_json::Value)
 }
 
 /// Run `work` with recording enabled and return what it recorded.
-pub fn traced<T>(work: impl FnOnce() -> T) -> (T, Vec<Bound>) {
+pub(crate) fn traced<T>(work: impl FnOnce() -> T) -> (T, Vec<Bound>) {
     let (result, recorded) = traced_record(work);
     (result, recorded.bound)
 }

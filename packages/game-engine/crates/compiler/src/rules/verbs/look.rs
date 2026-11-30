@@ -307,8 +307,7 @@ pub(super) fn choose_hand(context: Context, amount: u32, selection: LookSelectio
     }
 }
 
-/// Lower the optional revealed selection block and report the selection's
-/// pronoun binding for the frozen reference comparison.
+/// Lower the optional revealed selection block.
 pub(super) fn optional(
     effects: &[ast::Sentence],
     context: Context,
@@ -316,24 +315,6 @@ pub(super) fn optional(
 ) -> Option<Result<Instruction, Failure>> {
     let lowered = optional_block(effects)?;
     Some(lowered.map(|(amount, selection)| {
-        // The block's single local selection producer binds the pronoun.
-        if let ast::Effect::OptionalGroup(group) = &effects[1].steps[0]
-            && let Some(object) = group.steps.get(1).and_then(into_hand)
-            && let Some(word) = match object {
-                ast::ObjectRef::It(_) => Some("it"),
-                ast::ObjectRef::That(_) => Some("that"),
-                _ => None,
-            }
-        {
-            crate::reference_trace::record(|| crate::reference_trace::Bound {
-                block,
-                word,
-                resolved: crate::reference_trace::Resolved::StepResult {
-                    step: "/effects/1/steps/0/steps/0/what".into(),
-                    role: "selection",
-                },
-            });
-        }
         Instruction::act(choose_hand(context, amount, selection), block)
     }))
 }
