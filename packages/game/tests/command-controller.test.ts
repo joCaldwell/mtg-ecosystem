@@ -93,6 +93,35 @@ test('authorization, Web Lock, manifest and actual viewer precede scan; one curs
   r.session.stop(); r.waits[1]!.resolve(); await running; assert.ok(r.record(), 'local stop retains unresolved slot');
 });
 
+test('a lifecycle-only poll keeps the decision and fences its old cursor before any command effect', async () => {
+  const r = rig();
+  const next = '9007199254740993', terminal = '9007199254740994';
+  const cursors: string[] = [];
+  r.transport.poll = async after => {
+    cursors.push(after);
+    return after === original.next
+      ? { protocol_version: 2, entries: [{ cursor: next, publication: { kind: 'lifecycle', status: { status: 'running' } } }], next, has_more: false }
+      : { protocol_version: 2, entries: [{ cursor: terminal, publication: { kind: 'outcome', result: { outcome: 'draw' } } }], next: terminal, has_more: false };
+  };
+  const running = r.session.join('seat'); await flush();
+  const originalIntent = r.intent();
+  const before = r.session.getSnapshot().read!;
+  r.waits[0]!.resolve(); await flush();
+  const context = r.session.commandContext()!;
+  assert.equal(context.incarnation, originalIntent.context.incarnation);
+  assert.equal(context.token, originalIntent.context.token);
+  assert.equal(context.revision, next);
+  assert.equal(r.session.getSnapshot().read?.state, before.state);
+  await r.session.submitIntent(originalIntent);
+  assert.ok(!r.events.includes('persist'));
+  assert.equal(r.stats().sends, 0);
+  r.waits[1]!.resolve(); await running;
+  assert.deepEqual(cursors, [original.next, next]);
+  assert.equal(r.session.getSnapshot().read?.next, terminal);
+  assert.equal(r.session.getSnapshot().read?.state, before.state);
+  assert.equal(r.session.getSnapshot().read?.outcome?.outcome, 'draw');
+});
+
 test('read-only API has no journal access and denied lock or wrong current viewer never scans', async () => {
   const r = rig(); r.effects.acquire = async () => null;
   await r.session.join('seat'); assert.equal(r.session.getSnapshot().connection, 'blocked'); assert.ok(!r.events.includes('scan'));

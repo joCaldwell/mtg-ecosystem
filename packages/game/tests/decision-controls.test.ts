@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bindingKey, completeDecision, decisionSurface, draftError, emptyDraft, reconcileDraft, reorderDraft, toggleDraft, type DecisionBinding, type DecisionRequest, type LocalControl } from '../web/src/decisions/controls.ts';
+import { parseQuantity } from '../web/src/decisions/quantity.ts';
 
 // All requests in this file are synthetic structural samples. They contain no
 // source/card facts and prove no hosted-profile reachability or semantic legality.
@@ -81,4 +82,12 @@ test('number preserves canonical quantities and enforces the declared inclusive 
   const complete=(quantity:string)=>completeDecision(d,[],{...emptyDraft,quantity});
   assert.deepEqual(complete('9007199254740993'),{answer:'number',value:'9007199254740993'});
   for (const value of ['', '0','-1','01','1e20','9007199254740994']) assert.equal(complete(value),null);
+});
+
+test('quantity syntax preserves values beyond Number precision and rejects coercion', () => {
+  assert.equal(parseQuantity('9007199254740993', 20), 9007199254740993n);
+  assert.equal(parseQuantity('0', 20), 0n);
+  for (const text of ['', '-1', '+1', '01', '1.0', '1e4', ' 1', '1 ', '1\n', '1\r', '1\r\n', '١', '1000']) {
+    assert.equal(parseQuantity(text, 3), null, text);
+  }
 });
