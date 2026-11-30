@@ -9,8 +9,8 @@
 use super::*;
 use mtg_contracts::kir::{
     Allowance, Amount, Atom, Change, CharacteristicSet, Cmp, CombatProhibitionScope,
-    CombatRequirement, Cond, HandSizeChange, Layer, PlayerExpr, Pred, Ref, Scope, SetExpr,
-    SpellCostChange, StaticRule, Until, ZoneExpr,
+    CombatRequirement, Cond, HandSizeChange, Layer, Node, PlayAction, PlayerExpr, Pred, Ref, Scope,
+    SetExpr, SpellCostChange, StaticRule, Until, Verb, ZoneExpr,
 };
 
 macro_rules! effect_id {
@@ -88,12 +88,35 @@ impl ResolvedEffect {
             ResolvedEffectKind::GainControl {
                 until: Until::Indefinite | Until::SourceLeaves,
                 ..
+            } | ResolvedEffectKind::PlayPermission {
+                until: Until::EndOfControllerNextTurn | Until::Indefinite,
+                ..
             }
         )
     }
 
-    fn survives_cleanup(&self) -> bool {
-        self.extends_beyond_creation_turn()
+    /// CR 514.2: "until end of turn" effects end in this cleanup step. One
+    /// lasting until the end of its controller's next turn ends in the
+    /// cleanup step of a later turn that player takes.
+    fn survives_cleanup(&self, active: Option<PlayerId>, turn: u64) -> bool {
+        match self.kind {
+            ResolvedEffectKind::PlayPermission {
+                until: Until::EndOfControllerNextTurn,
+                ..
+            } => active != Some(self.origin.controller) || turn <= self.expires_in_cleanup_of_turn,
+            _ => self.extends_beyond_creation_turn(),
+        }
+    }
+
+    /// CR 611.2a-b, 400.7: this effect lets `player` play the exact exiled
+    /// incarnation `object` as `action` permits.
+    pub(super) fn play_permission(&self, player: PlayerId, object: ObjectId) -> Option<PlayAction> {
+        match &self.kind {
+            ResolvedEffectKind::PlayPermission {
+                objects, action, ..
+            } if self.origin.controller == player && objects.contains(&object) => Some(*action),
+            _ => None,
+        }
     }
 
     pub(super) fn additional_land_plays(&self, player: PlayerId, turn: u64) -> Option<&Quantity> {
@@ -169,6 +192,13 @@ pub enum ResolvedEffectKind {
     },
     AdditionalLandPlays {
         count: Quantity,
+    },
+    /// CR 611.2a-b, 400.7: the controller may play or cast these exact
+    /// exiled incarnations until `until`.
+    PlayPermission {
+        objects: Vec<ObjectId>,
+        action: PlayAction,
+        until: Until,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1516,7 +1546,10 @@ impl RulesTxn {
             | ResolvedEffectKind::GrantKeywordsSet { targets, .. }
             | ResolvedEffectKind::GainControl { targets, .. }
             | ResolvedEffectKind::SetCharacteristics { targets, .. }
-            | ResolvedEffectKind::PumpAnnouncedX { targets, .. } => {
+            | ResolvedEffectKind::PumpAnnouncedX { targets, .. }
+            | ResolvedEffectKind::PlayPermission {
+                objects: targets, ..
+            } => {
                 let capacity = self.event_group_limit();
                 if targets.len() > capacity {
                     return Err(self.capacity_error(RuleFault::EventGroupCapacityExceeded {
@@ -1930,8 +1963,14 @@ impl RulesTxn {
                 {
                     return Err("invalid effect creation identity".into());
                 }
-                let frame = match (&self.state.rules.frame, &effect.kind) {
-                    (Frame::Resolve { frame }, _) => frame,
+                // A play permission may follow an earlier step of its own
+                // kernel instruction, created from the node at the task's
+                // address.
+                let (frame, nested) = match (&self.state.rules.frame, &effect.kind) {
+                    (Frame::Resolve { frame }, _) => (frame, None),
+                    (Frame::Kernel { task }, ResolvedEffectKind::PlayPermission { .. }) => {
+                        (self.kernel_root()?, Some(self.node_at(task)?))
+                    }
                     _ => return Err("effect outside resolving instruction".into()),
                 };
                 let entry = self.entry(frame.stack_id)?;
@@ -1949,6 +1988,11 @@ impl RulesTxn {
                     .instructions
                     .get(frame.cursor as usize)
                     .ok_or("effect instruction absent")?;
+                let nested = nested.map(|(node, source_block)| Instruction::Kernel {
+                    node: node.clone(),
+                    source_block,
+                });
+                let instruction = nested.as_ref().unwrap_or(instruction);
                 let valid = match (instruction, &effect.kind) {
                     (
                         kernel!(InstallReplacement { rule, until: Until::EndOfTurn } @ source_block),
@@ -1960,7 +2004,7 @@ impl RulesTxn {
                     }
                     (
                         Instruction::Kernel {
-                            node: mtg_contracts::kir::Node::Do(verb),
+                            node: Node::Do(verb),
                             source_block,
                         },
                         kind @ (ResolvedEffectKind::GainControl { .. }
@@ -1973,6 +2017,20 @@ impl RulesTxn {
                     ) => {
                         *source_block == effect.origin.source_block
                             && self.continuous_kind(frame, verb)?.as_ref() == Some(kind)
+                    }
+                    (
+                        kernel!(GrantPlay { action, until, .. } @ source_block),
+                        ResolvedEffectKind::PlayPermission {
+                            objects,
+                            action: granted,
+                            until: lasts,
+                        },
+                    ) => {
+                        self.is_live(effect.origin.controller)
+                            && *source_block == effect.origin.source_block
+                            && action == granted
+                            && until == lasts
+                            && self.exiled_own_cards(effect.origin.controller, objects)
                     }
                     (
                         kernel!(AdditionalLandPlays { amount, .. } @ source_block),
@@ -2010,7 +2068,10 @@ impl RulesTxn {
                     | ResolvedEffectKind::GrantKeywordsSet { targets, .. }
                     | ResolvedEffectKind::GainControl { targets, .. }
                     | ResolvedEffectKind::SetCharacteristics { targets, .. }
-                    | ResolvedEffectKind::PumpAnnouncedX { targets, .. } => {
+                    | ResolvedEffectKind::PumpAnnouncedX { targets, .. }
+                    | ResolvedEffectKind::PlayPermission {
+                        objects: targets, ..
+                    } => {
                         targets.len() <= self.event_group_limit()
                             && effect.target_handles.len() == targets.len() * 4
                             && targets.iter().enumerate().all(|(i, o)| {
@@ -2065,15 +2126,18 @@ impl RulesTxn {
                 })
             }
             ProposedEvent::CleanupEffects => {
+                let (active, turn) = (self.active_player(), self.state.rules.turn.number);
                 let expired = self
                     .state
                     .rules
                     .effects
                     .iter()
-                    .filter(|e| !e.survives_cleanup())
+                    .filter(|e| !e.survives_cleanup(active, turn))
                     .map(|e| e.id)
                     .collect();
-                self.rules_mut().effects.retain(|e| e.survives_cleanup());
+                self.rules_mut()
+                    .effects
+                    .retain(|e| e.survives_cleanup(active, turn));
                 let previous = self
                     .rules_mut()
                     .objects
@@ -2294,6 +2358,25 @@ impl RulesTxn {
                                 self.current(object)
                                     .is_ok_and(|o| o.zone == Zone::Battlefield)
                             })
+                    }
+                    // CR 400.7: a permitted card that has since left exile is
+                    // a new object; the record stays and no longer applies.
+                    (
+                        Instruction::Kernel { node, source_block },
+                        ResolvedEffectKind::PlayPermission {
+                            objects,
+                            action: granted,
+                            until: lasts,
+                        },
+                    ) => {
+                        *source_block == e.origin.source_block
+                            && local_node(node, &|node| {
+                                matches!(node, Node::Do(Verb::GrantPlay { action, until, .. })
+                                    if action == granted && until == lasts)
+                            })
+                            && !objects.is_empty()
+                            && objects.len() <= self.event_group_limit()
+                            && objects.windows(2).all(|pair| pair[0] < pair[1])
                     }
                     (
                         kernel!(AdditionalLandPlays { amount, .. } @ source_block),
@@ -2969,6 +3052,19 @@ impl RulesTxn {
                     expires_in_cleanup_of_turn: e.expires_in_cleanup_of_turn,
                 }
             }
+            ResolvedEffectKind::PlayPermission {
+                objects,
+                action,
+                until,
+            } => VisibleEffect::PlayPermission {
+                handle,
+                origin,
+                targets: set_views(objects)?,
+                action: *action,
+                expires_in_cleanup_of_turn: (*until == Until::EndOfTurn)
+                    .then_some(e.expires_in_cleanup_of_turn),
+                through_controller_next_turn: *until == Until::EndOfControllerNextTurn,
+            },
         })
     }
     #[cfg(feature = "testkit")]
@@ -3741,4 +3837,27 @@ impl RulesTxn {
 
         Ok(())
     }
+}
+
+/// A node of `node`'s own kernel instruction, at any address a kernel task
+/// can reach (not a delayed or reflexive program's).
+fn local_node(node: &Node, found: &impl Fn(&Node) -> bool) -> bool {
+    found(node)
+        || match node {
+            Node::Seq(nodes) => nodes.iter().any(|node| local_node(node, found)),
+            Node::If {
+                then, otherwise, ..
+            } => {
+                local_node(then, found)
+                    || otherwise.as_deref().is_some_and(|n| local_node(n, found))
+            }
+            Node::ForEach { body, .. }
+            | Node::Choose { body, .. }
+            | Node::ChooseCreatureType { body, .. }
+            | Node::RevealTop { body, .. }
+            | Node::Optional { node: body, .. }
+            | Node::UnlessPays { node: body, .. }
+            | Node::IfPays { node: body, .. } => local_node(body, found),
+            _ => false,
+        }
 }

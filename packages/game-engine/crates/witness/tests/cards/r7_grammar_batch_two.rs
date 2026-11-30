@@ -39,11 +39,12 @@ const REJECTED: [(&str, &str, &str); 8] = [
         "account",
         "account:vocabulary:amount=player-action-count",
     ),
-    // Wall of Mourning: a face-down library exile per opponent.
+    // Wall of Mourning: a face-down library exile per opponent. The
+    // opponent count lowers; face-down exile (CR 406.3) has no machinery.
     (
         frozen!("585c9671-7451-4506-8b21-0d64106c4cd7"),
-        "account",
-        "account:vocabulary:amount=opponent-count",
+        "effects.steps",
+        "verb:exile:exiled_state",
     ),
     // Reckless Endeavor: roll two d12 and choose one result.
     (

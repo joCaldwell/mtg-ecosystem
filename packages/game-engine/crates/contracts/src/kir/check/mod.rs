@@ -324,7 +324,8 @@ impl StepProducer {
             Verb::Move {
                 to: Destination::Exile,
                 ..
-            } => Some(ResultZone::Exile),
+            }
+            | Verb::ExileLibraryTop { .. } => Some(ResultZone::Exile),
             Verb::Move {
                 to: Destination::Battlefield { .. },
                 ..
@@ -789,8 +790,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::Devotion { player, .. }
             | Amount::LifeOf { player }
             | Amount::OtherCastsManaValue { caster: player } => self.player(player),
+            // CR 102.2-102.3, 608.2h: the live players of a relative set as
+            // the verb reads it.
+            Amount::CountPlayers { players } => self.player(players),
             // CR 604.3: characteristic-defining values have no kernel reader.
-            Amount::CountPlayers { .. } => kind("live player count outside its cost lock"),
             Amount::Distinct { .. } => kind("characteristic-defining amount outside its static"),
             Amount::Total { .. } => kind("total outside a cost change or trigger predicate"),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
@@ -1024,6 +1027,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::GiveCounters { player, amount, .. }
             | Verb::LoseLife { player, amount }
             | Verb::Mill { player, amount }
+            | Verb::ExileLibraryTop { player, amount }
             | Verb::ReorderLibraryTop { player, amount }
             | Verb::LookChooseHand { player, amount, .. }
             | Verb::PartitionLibraryTop { player, amount, .. } => {
@@ -1044,9 +1048,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.damage_to(to)?;
                 self.amount(amount)
             }
-            Verb::Destroy { what, .. } | Verb::Tap { what } | Verb::Untap { what } => {
-                self.set(what)
-            }
+            Verb::Destroy { what, .. }
+            | Verb::Tap { what }
+            | Verb::Untap { what }
+            | Verb::GrantPlay { what, .. } => self.set(what),
             Verb::InstallReplacement {
                 rule: ReplacementRule::Destruction { what },
                 ..
@@ -1818,6 +1823,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ..
             }
             | Amount::OpponentsAttacked {} => Ok(()),
+            // CR 102.3, 608.2h: the controller's live opponents.
+            Amount::CountPlayers {
+                players: PlayerExpr::EachOpponent,
+            } => Ok(()),
             _ => unaudited("resolution count"),
         }
     }
@@ -1862,6 +1871,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::PutCounters { .. }
             | Verb::Sacrifice { .. }
             | Verb::Mill { .. }
+            | Verb::ExileLibraryTop { .. }
+            | Verb::GrantPlay { .. }
             | Verb::Discard { .. }
             | Verb::CreateTokens { .. }
             | Verb::AdditionalLandPlays { .. }
@@ -2111,6 +2122,9 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
             rule: ReplacementRule::Damage { prevention },
             ..
         } => modify::prevention_capabilities(prevention, out),
+        Verb::ExileLibraryTop { .. } | Verb::GrantPlay { .. } => {
+            out.insert(Capability::ExilePlayPermissionV1);
+        }
         Verb::Mill { amount, .. } => {
             out.insert(if amount.is_announced_x() {
                 Capability::AnnouncedXEffectsV1

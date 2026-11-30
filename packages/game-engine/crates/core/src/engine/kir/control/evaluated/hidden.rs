@@ -272,6 +272,69 @@ impl RulesTxn {
         Ok(())
     }
 
+    /// CR 401.2, 406.3, 608.2c: each affected library's actual prefix moves
+    /// to exile face up in one simultaneous event. A shorter library exiles
+    /// every card it has. Each public successor is the step's result.
+    pub(super) fn perform_library_exile(
+        &mut self,
+        task: &Task,
+        players: Vec<PlayerId>,
+        amount: &Quantity,
+        block: u32,
+    ) -> Result<(), String> {
+        let mut occurrences = Vec::new();
+        let mut owners = BTreeMap::new();
+        for player in players {
+            for object in self.library_prefix(player, amount)? {
+                owners.insert(object, player);
+                occurrences.push(ProposedEvent::Move {
+                    object,
+                    destination: Zone::Exile,
+                });
+            }
+        }
+        let mut result = StepResult {
+            amount: Some(Quantity::zero()),
+            ..StepResult::default()
+        };
+        if occurrences.is_empty() {
+            return self.complete_evaluated(
+                task,
+                Some(result),
+                [InstructionOutcome::SetMoved {
+                    movements: vec![],
+                    destroyed_creatures: 0,
+                }],
+            );
+        }
+        let cause = self.instruction_cause(self.kernel_root()?, block)?;
+        let batch = self.commit_batch(cause, EventGroup::Simultaneous { occurrences })?;
+        let mut movements = Vec::new();
+        for receipt in &batch.occurrences {
+            let Some(movement) = &receipt.actual.movement else {
+                return Err("unexpected library exile receipt".into());
+            };
+            let player = *owners
+                .get(&movement.previous)
+                .ok_or("library exile movement invariant")?;
+            result.events.push(receipt.id.clone());
+            result.record_move(
+                player,
+                movement,
+                self.public_move_characteristics(movement, Some(&batch))?,
+            );
+            movements.push(movement.clone());
+        }
+        self.complete_evaluated(
+            task,
+            Some(result),
+            [InstructionOutcome::SetMoved {
+                movements,
+                destroyed_creatures: 0,
+            }],
+        )
+    }
+
     /// CR 701.17a-b and 608.2c: compute each affected library's actual
     /// prefix before committing any member of the simultaneous event.
     pub(super) fn perform_mill(
