@@ -1129,7 +1129,7 @@ fn relation(field: &str, word: &str) -> Relation {
         // Words of these fields that name no player of the block: this
         // turn, the next turn, any or every player's, a damage recipient.
         ("during", "this-turn" | "this-game")
-        | ("owner", "all-opponents" | "all-players" | "any")
+        | ("owner", "all-opponents" | "all-players" | "any" | "each-player")
         | ("to", "any" | "any-target" | "each" | "object" | "player" | "your")
         | ("turn", "next")
         | ("whose", "each-player") => Relation::Unrelated,
@@ -1233,7 +1233,12 @@ fn operand(path: &str) -> bool {
     let Some(key) = rest.strip_prefix('/') else {
         return false;
     };
-    instruction && letters(key.strip_prefix("permission/").unwrap_or(key))
+    // A play permission's or a resolution cast's own operands (CR 608.2g).
+    let key = key
+        .strip_prefix("permission/")
+        .or_else(|| key.strip_prefix("instruction/"))
+        .unwrap_or(key);
+    instruction && letters(key)
 }
 
 fn letters(key: &str) -> bool {
@@ -1970,6 +1975,9 @@ impl<'a> Walker<'a> {
                 let child = &tree.objects[*child];
                 match child.field.as_deref() {
                     Some("steps") if sentence => 0,
+                    // CR 608.2c: the group a selection is made "from among"
+                    // exists before the selection drawn from it.
+                    Some("fromAmong") => 0,
                     Some("count") if counters => 2,
                     Some("forEach" | "by") => 2,
                     _ if tree

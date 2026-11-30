@@ -21,6 +21,7 @@ macro_rules! r7 {
 const RISHKARS_EXPERTISE: &str = r7!("97407cd0-2bd2-4074-94d3-4ec3d243fa78");
 const GOBLIN_DARK_DWELLERS: &str = r7!("bab0ab8d-74d2-49a3-b258-b93d19925d99");
 const TORRENTIAL_GEARHULK: &str = r7!("a6395447-677d-4c39-8eda-2d57e527c94e");
+const ETALI_PRIMAL_STORM: &str = r7!("078def07-ae5d-4591-8db6-d156834aab97");
 const MIND_SPRING: &str = r7!("3428287b-cfd5-45bc-b5f9-1e3f5a425a68");
 const DILUVIAN_PRIMORDIAL: &str = r7!("f21ce158-2925-4658-ab7b-b73718d31965");
 const IMPULSIVITY: &str = r7!("02b6900b-219f-4832-8f93-6ef27ee76c0c");
@@ -34,6 +35,7 @@ fn board() -> Board {
         RISHKARS_EXPERTISE,
         GOBLIN_DARK_DWELLERS,
         TORRENTIAL_GEARHULK,
+        ETALI_PRIMAL_STORM,
         MIND_SPRING,
     ] {
         let result = mtg_witness::compile_pinned(raw);
@@ -422,4 +424,78 @@ fn casts_from_other_graveyards_reject_by_name() {
             "account:vocabulary:effect=create-replacement"
         );
     }
+}
+
+/// Cards 0 Etali, Primal Storm, 1 Grizzly Bears for the opponent, then the
+/// top of your library (2) and of theirs (3), above four Islands each.
+/// Etali attacks; its trigger exiles both top cards (CR 406.3).
+fn etali(yours: &str, theirs: &str) -> Game {
+    let b = board()
+        .step(TurnStep::BeginningCombat)
+        .permanent_or_hand("Etali, Primal Storm", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .library_card(yours, 0)
+        .library_card(theirs, 1)
+        .libraries("Island", 4);
+    let mut g = Game::new(b.prepare());
+    let etali = Driver::object(&g, 0);
+    for _ in 0..16 {
+        let d = Driver::request(&mut g, 1);
+        match d.reason {
+            Reason::Attackers => {
+                let answer = d.attack(vec![(etali, P1)]);
+                g.respond(d.player, d.id, answer).unwrap();
+                return g;
+            }
+            Reason::Priority => Driver::pass(&mut g),
+            reason => panic!("unexpected decision {reason:?}"),
+        }
+    }
+    panic!("no attack declaration");
+}
+
+fn pick(g: &mut Game, d: &Decision<Rules>, card: u32) {
+    let object = Driver::object(g, card);
+    let answer = d.pick_one(&Candidate::Object { object }).unwrap();
+    g.respond(d.player, d.id, answer).unwrap();
+}
+
+/// Etali exiles Lightning Bolt from your library and the opponent's Grizzly
+/// Bears from theirs, then you cast both for free, one at a time: the Bears
+/// you cast enter under your control though the opponent owns them, and
+/// Bolt deals 3 (CR 608.2g, 108.3, 110.2).
+#[test]
+fn etali_casts_spells_from_every_players_library() {
+    let mut g = etali("Lightning Bolt", "Grizzly Bears");
+    let expected = life_after(&g, P1, 3);
+    let d = offer(&mut g, &[2, 3]);
+    assert_eq!(zone(&g, 2), Zone::Exile);
+    assert_eq!(zone(&g, 3), Zone::Exile);
+    pick(&mut g, &d, 3);
+    free(&mut g);
+    let d = offer(&mut g, &[2]);
+    pick(&mut g, &d, 2);
+    bolt_player(&mut g, P1);
+    settle(&mut g);
+    assert_eq!(g.state.rules.players[1].life, expected);
+    assert_eq!(zone(&g, 2), Zone::Graveyard { owner: P0 });
+    assert_eq!(zone(&g, 3), Zone::Battlefield);
+    assert_eq!(g.current(Driver::object(&g, 3)).unwrap().controller, P0);
+}
+
+/// A land exiled this way is never offered (CR 305.9 lands are played, not
+/// cast), and declining leaves the exiled spell in exile.
+#[test]
+fn etali_offers_no_land_and_may_decline() {
+    let mut g = etali("Island", "Lightning Bolt");
+    let d = offer(&mut g, &[3]);
+    let answer = d
+        .pick_one(&Candidate::Flag {
+            flag: Flag::Decline,
+        })
+        .unwrap();
+    g.respond(d.player, d.id, answer).unwrap();
+    settle(&mut g);
+    assert_eq!(zone(&g, 2), Zone::Exile);
+    assert_eq!(zone(&g, 3), Zone::Exile);
 }
