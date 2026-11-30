@@ -95,7 +95,7 @@ fn resolve(g: &mut Game, quantum: u64, accept: bool, target: Option<TargetEntity
                 return;
             }
             Reason::Priority => mtg_witness::temporary::pass(&d),
-            Reason::Targets { .. } => d.entity_targets(vec![target.clone().expect("no target")]),
+            Reason::Targets { .. } => d.entity_targets(vec![target.expect("no target")]),
             Reason::OrderTriggers => Answer::Order {
                 order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
             },
