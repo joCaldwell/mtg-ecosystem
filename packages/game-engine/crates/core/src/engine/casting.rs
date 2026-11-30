@@ -77,7 +77,19 @@ impl RulesTxn {
         if let Some(reason) =
             self.spell_proposal_obstacle(program, player, &definition.characteristics)?
         {
-            return Err(RuleError::illegal(reason));
+            match &definition.alternative_spell {
+                Some(alternate)
+                    if optional_costs::alternative_cost_in_zone(definition, object.zone)
+                        .is_some()
+                        && self
+                            .spell_proposal_obstacle(
+                                alternate,
+                                player,
+                                &definition.characteristics,
+                            )?
+                            .is_none() => {}
+                _ => return Err(RuleError::illegal(reason)),
+            }
         }
         // CR 702.81a, 601.2b: a retrace cast needs a land card to discard.
         if definition.retrace
@@ -238,7 +250,24 @@ impl RulesTxn {
             face: proposal.face,
             ..proposal.original_object
         };
+        let definition = self.copiable_definition(source)?;
+        self.validate_ordinary_cast_quote(definition, viewer)?;
         self.casting_cost(source, viewer, proposal.cast_from, x)
+    }
+
+    fn validate_ordinary_cast_quote(
+        &self,
+        definition: &Definition,
+        viewer: PlayerId,
+    ) -> Result<(), String> {
+        if definition.alternative_spell.is_some()
+            && let Some(base) = &definition.spell
+            && let Some(reason) =
+                self.spell_proposal_obstacle(base, viewer, &definition.characteristics)?
+        {
+            return Err(reason.into());
+        }
+        Ok(())
     }
 
     /// CR 601.2b/f, 702.33c: quote a cast with its declared optional
@@ -259,6 +288,7 @@ impl RulesTxn {
             ..proposal.original_object
         };
         let definition = self.copiable_definition(source)?;
+        self.validate_ordinary_cast_quote(definition, viewer)?;
         let program = definition
             .spell
             .as_ref()
@@ -271,7 +301,17 @@ impl RulesTxn {
         }
         optional_costs::validate_cost_selections(&program.optional_additional_costs, selected)?;
         let lock = self.cost_lock_inputs(source, viewer, proposal.cast_from)?;
-        self.construct_spell_cost(source, proposal.cast_from, x, selected, None, &lock)
+        self.construct_spell_cost(
+            source,
+            proposal.cast_from,
+            x,
+            costs::SpellCostChoices {
+                optional: selected,
+                ..Default::default()
+            },
+            None,
+            &lock,
+        )
     }
 
     /// CR 107.4e-f, 601.2f: the same quote with one announced alternative
@@ -316,15 +356,14 @@ impl RulesTxn {
             source,
             proposal.cast_from,
             x,
-            &[],
+            costs::SpellCostChoices::default(),
             (!hybrid.is_empty()).then_some(hybrid),
             &lock,
         )
     }
 
-    /// CR 118.9, 601.2f: quote the printed alternative cost (evoke, CR
-    /// 702.74a, or dash, CR 702.109a) of the same front-face proposal from
-    /// hand or the command zone, with the commander tax, increases and
+    /// CR 118.9, 601.2f: quote the printed alternative cost of the
+    /// front-face proposal, with the commander tax, increases and
     /// reductions that would lock with it. Graveyard routes (flashback,
     /// retrace, escape) are the proposal's own cost: see `quote_cast_cost`.
     pub fn quote_alternative_cast_cost(
@@ -332,17 +371,26 @@ impl RulesTxn {
         viewer: PlayerId,
         card: &ObjectHandle,
     ) -> Result<Option<(String, ManaCost)>, String> {
+        self.quote_face_alternative_cast_cost(viewer, card, CardFace::Front)
+    }
+
+    /// CR 709.3a: quote the alternative cost of the permitted face.
+    pub fn quote_face_alternative_cast_cost(
+        &self,
+        viewer: PlayerId,
+        card: &ObjectHandle,
+        face: CardFace,
+    ) -> Result<Option<(String, ManaCost)>, String> {
         let object = self.resolve_handle(viewer, card)?;
-        let proposal =
-            self.priority_spell_announcement(viewer, object.card, CardFace::Front, false)?;
-        if !matches!(proposal.cast_from, Zone::Hand { .. } | Zone::Command { .. }) {
-            return Ok(None);
-        }
+        let proposal = self.priority_spell_announcement(viewer, object.card, face, false)?;
         let source = ObjectId {
             face: proposal.face,
             ..proposal.original_object
         };
-        let Some(alternative) = self.copiable_definition(source)?.alternative_cost.as_ref() else {
+        let definition = self.copiable_definition(source)?;
+        let Some(alternative) =
+            optional_costs::alternative_cost_in_zone(definition, proposal.cast_from)
+        else {
             return Ok(None);
         };
         let lock = self.cost_lock_inputs(source, viewer, proposal.cast_from)?;
@@ -350,7 +398,10 @@ impl RulesTxn {
             source,
             proposal.cast_from,
             None,
-            std::slice::from_ref(&alternative.identity),
+            costs::SpellCostChoices {
+                optional: std::slice::from_ref(&alternative.identity),
+                ..Default::default()
+            },
             None,
             &lock,
         )?;

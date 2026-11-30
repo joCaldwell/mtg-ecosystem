@@ -55,6 +55,10 @@ fn single_record_compile_requires_the_current_cut() {
         fixture!(
             "archive-manifest-r6-candidate-1732e894984e0574d8ae100411c9f01fc22aca12baaa46cd64bc43d7fab7b4af.json"
         ),
+        // A superseded header of the current cut.
+        fixture!(
+            "archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
+        ),
     ] {
         assert!(matches!(
             compile(manifest, "not a record"),
@@ -63,9 +67,12 @@ fn single_record_compile_requires_the_current_cut() {
     }
 
     let r7 = fixture!(
-        "archive-manifest-r7-candidate-0afa21ef4e5f422c8594140c27e7c87e4c0680a3301594a47ac285e9c5f90322.json"
+        "archive-manifest-r7-candidate-33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453.json"
     );
-    let raw = fixture!("phase1-r7/a47b71df-9357-4118-90c0-f86fca6d362b.json");
+    // Urza's Tower, from the newest registered R7 header.
+    let raw = fixture!(
+        "phase1-r7/33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453/32fbb638-ab14-4e8b-a07a-d4c44e3496f2.json"
+    );
     let current = compile(r7, raw);
     assert!(matches!(current, CompileResult::Lowered { .. }));
     assert_eq!(current, compile_frozen_witness(r7, raw));

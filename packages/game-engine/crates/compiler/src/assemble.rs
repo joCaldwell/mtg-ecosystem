@@ -67,7 +67,6 @@ pub(crate) fn shell(
         layout: FaceLayout::Single,
         back_face: None,
         source_labels: None,
-        composed: true,
         x_mana_cost: printed_cost.x,
         flashback: None,
         face_down: None,
@@ -77,6 +76,7 @@ pub(crate) fn shell(
         convoke: false,
         improvise: false,
         alternative_cost: None,
+        alternative_spell: None,
         oracle_id: r.oracle_identity.clone(),
         name: source.name,
         characteristics: Characteristics {

@@ -1040,17 +1040,6 @@ function parseStaticBase(c: Cursor): StaticEffect | null {
     });
     if (cant) return cant;
 
-    // "<subject> attacks each combat if able."
-    const mustAttack = c.attempt((c): StaticEffect | null => {
-      const what = parseStaticSubject(c);
-      if (!what) return null;
-      if (!c.words("attacks", "each", "combat", "if", "able")) return null;
-      c.punct(".");
-      if (!c.done() && !c.isWord("otherwise")) return null;
-      return { static: "must-attack", what };
-    });
-    if (mustAttack) return mustAttack;
-
     // Anthem: "<subject> get(s)/have/gain(s) <modifiers> (as long as …)?"
     // A targeted subject or a one-shot duration ("until end of turn") means this
     // is resolution text, not a continuous ability — reject and let the spell

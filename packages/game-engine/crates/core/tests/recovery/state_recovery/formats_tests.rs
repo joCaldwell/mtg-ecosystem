@@ -33,7 +33,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "23abed4736160d10b7892cf83d42051f01bd3dfbcb124976028a04d81306984d",
+    "08e2159b52c7daa0e084f377daa6248fdc3d6917109cfcf692e57157f2baa579",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -1500,6 +1500,59 @@ fn repeatable_cost_shapes() -> [Game; 2] {
     [choice, game]
 }
 
+/// CR 702.96: the targetless alternative is a required announcement when
+/// the printed spell cannot bind a target.
+fn targetless_cost_shapes() -> [Game; 2] {
+    use mtg_contracts::{OVERLOAD_COST, OptionalAdditionalManaCost, kir};
+    let mut catalog = FixtureCatalog::Base.get().clone();
+    let spell = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Unsummon")
+        .unwrap();
+    spell.source_labels = None;
+    let mut alternate = spell.spell.clone().unwrap();
+    alternate.targets.clear();
+    alternate.instructions = vec![mtg_contracts::Instruction::act(
+        kir::Verb::Move {
+            what: kir::SetExpr::Matching {
+                zone: kir::ZoneExpr::Battlefield,
+                filter: kir::Pred::creatures(),
+            },
+            to: kir::Destination::OwnerHand,
+        },
+        0,
+    )];
+    spell.alternative_spell = Some(alternate);
+    spell.alternative_cost = Some(OptionalAdditionalManaCost {
+        identity: OVERLOAD_COST.into(),
+        source_block: 0,
+        mana: ManaCost {
+            generic: 2.into(),
+            colored: vec![Color::U],
+        },
+        repeatable: false,
+        permanent_completion: None,
+    });
+    spell.capabilities = spell.requirements();
+    let mut game = Game::new(
+        Board::new(catalog, "snapshot-targetless-cost")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Unsummon", 0, 0, true)
+            .libraries("Island", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let d = Driver::request(&mut game, u64::MAX);
+    assert_eq!(d.reason, Reason::AdditionalCosts);
+    let choice = game.fork();
+    game.respond(d.player, d.id, d.pick_one(&d.candidates[0]).unwrap())
+        .unwrap();
+    Driver::request(&mut game, u64::MAX);
+    [choice, game]
+}
+
 /// CR 603.7c, 702.109a: the paid alternative cost registers a delayed
 /// body against the exact battlefield incarnation produced by resolution.
 fn registered_permanent_completion() -> Game {
@@ -1774,6 +1827,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         .chain(activation_condition_shapes())
         .chain(suspended_mana_replacements())
         .chain(repeatable_cost_shapes())
+        .chain(targetless_cost_shapes())
         .map(|g| g.snapshot().unwrap())
         .chain(library_entry_shapes())
         .chain(kernel_choice_shapes())

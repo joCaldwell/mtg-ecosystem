@@ -1449,8 +1449,7 @@ pub(crate) fn validate<T>(
         .as_array()
         .filter(|faces| faces.len() == 2)
         .ok_or("two-part definition requires two printed faces")?;
-    if !back.composed
-        || !back.layout.is_single()
+    if !back.layout.is_single()
         || back.back_face.is_some()
         || back.oracle_id != d.oracle_id
         || back.characteristics.color_identity != d.characteristics.color_identity
@@ -1891,6 +1890,13 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             )
         })
         .collect::<Vec<_>>();
+    if d.alternative_spell.is_some()
+        && d.alternative_cost
+            .as_ref()
+            .is_none_or(|cost| cost.identity != crate::OVERLOAD_COST)
+    {
+        return cell("keyword", "alternative-program");
+    }
     match &d.alternative_cost {
         None if evoke_triggers.is_empty() => {}
         Some(cost)
@@ -1929,6 +1935,29 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                                     kir::DelayedEvent::NextEndStep,
                                     kir::CapturedPermanentDestination::OwnersHand,
                                 )
+                    }) => {}
+        Some(cost)
+            if cost.identity == crate::OVERLOAD_COST
+                && !cost.repeatable
+                && cost.permanent_completion.is_none()
+                && evoke_triggers.is_empty()
+                && matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
+                && !d.x_mana_cost
+                && c.hybrid_mana.is_empty()
+                && d.modal_spell.is_none()
+                && !cost.mana.generic.is_negative()
+                && d.spell
+                    .as_ref()
+                    .zip(d.alternative_spell.as_ref())
+                    .is_some_and(|(base, alternate)| {
+                        base.targets.len() == 1
+                            && alternate.targets.is_empty()
+                            && !alternate.optional_target
+                            && alternate.variable_target_count().is_none()
+                            && alternate.timing == base.timing
+                            && alternate.resolution == base.resolution
+                            && alternate.additional_sacrifice == base.additional_sacrifice
+                            && alternate.optional_additional_costs == base.optional_additional_costs
                     }) => {}
         _ => return cell("keyword", "alternative-cost"),
     }
@@ -2109,7 +2138,7 @@ fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
 /// Multiple spell targets share the object announcement route.
 fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result<(), String> {
     let count = modal.labels.len();
-    let choices = ModalSpell::choices(count, modal.min, modal.max, modal.repeat);
+    let choices = modal.announced_choices();
     if !(2..=ModalSpell::MAX_MODES).contains(&count)
         || modal.labels.iter().any(|label| label.trim().is_empty())
         || modal.max == 0
@@ -2127,6 +2156,16 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
         || !base.optional_additional_costs.is_empty()
     {
         return cell("modal", "announcement_shape");
+    }
+    if let Some(cost) = &modal.mode_cost {
+        let mana = match cost {
+            crate::ModeCost::All { mana } if (modal.max as usize) < count => mana,
+            crate::ModeCost::EachBeyondFirst { mana } if modal.max as usize == count => mana,
+            _ => return cell("modal", "mode_cost_shape"),
+        };
+        if ability || modal.repeat || modal.min != 1 || mana.generic.is_negative() {
+            return cell("modal", "mode_cost_shape");
+        }
     }
     for (&mask, variant) in &modal.selections {
         if mask == 0 {
@@ -2198,7 +2237,6 @@ mod tests {
     }
     fn with(change: impl FnOnce(&mut Definition)) -> Definition {
         let mut d = bears();
-        d.composed = true;
         change(&mut d);
         d.capabilities = d.requirements();
         d
@@ -2404,7 +2442,7 @@ mod tests {
         valid.validate().unwrap();
         assert!(valid.capabilities.contains(&Capability::ComposedAbilityV1));
 
-        // The marker and its capability are inseparable in both directions.
+        // The marker capability is required and admits nothing beside it.
         let mut hidden = valid.clone();
         hidden.capabilities.remove(&Capability::ComposedAbilityV1);
         assert!(hidden.validate().is_err());
@@ -2414,14 +2452,6 @@ mod tests {
             extra.validate().unwrap_err(),
             "invalid identity, characteristics, or capability closure"
         );
-        let mut forged = bears();
-        forged.composed = false;
-        assert!(forged.validate().is_err());
-        // Without the marker the same ability is not a family shape.
-        let mut unmarked = valid.clone();
-        unmarked.composed = false;
-        unmarked.capabilities = unmarked.requirements();
-        assert!(unmarked.validate().is_err());
 
         // Instruction row: event-bound and announced-X operations stay out.
         {

@@ -452,6 +452,20 @@ Cost keywords with dedicated announcement or payment cells are `Executes`-only.
   exact payments for conditional or per-payment counters (CR 400.7d,
   614.12). A new entry from another zone carries no such payments.
   Develop quotes the total before planning a repeatable payment.
+- **Entwine and escalate** add fixed mana for the mode announcement
+  (CR 601.2b/f, 702.42, 702.120). Entwine offers all modes alongside the
+  printed choice. Escalate prices each selected mode beyond the first.
+  The selection sets the targets before payment, and its instructions
+  run in printed order. Develop chooses a free selection.
+- **Overload** (CR 702.96, 612) offers a fixed alternative cost. Paying
+  it replaces the checked spell program's single battlefield target with
+  a matching set. The admitted effects destroy, move to exile or owners'
+  hands, or deal fixed damage. The overloaded program can be announced
+  with no legal targets for the ordinary program and uses the same stack
+  mana value. More complex text changes reject at the keyword.
+- **Devoid** uses the card's colorless characteristics everywhere while
+  retaining the printed mana symbols and color identity (CR 604.3,
+  702.114, 903.4).
 - **Buyback** (instant/sorcery) is an optional fixed additional mana cost; on
   successful resolution the paid spell goes to its owner’s hand. A copy ceases
   to exist and flashback still exiles the original on departure (CR 702.27a,
@@ -470,9 +484,10 @@ Cost keywords with dedicated announcement or payment cells are `Executes`-only.
 - **Dash** (creature without X or hybrid) is a fixed alternative mana cost
   announced like evoke (CR 702.109a). The paid cost registers a
   [delayed body](game-engine-board-mechanics.md#delayed-and-reflexive-triggers)
-  and grants haste to the permanent the spell becomes. Encore, rebound,
-  cumulative upkeep, eternalize, embalm, madness and scavenge reject as
-  `keyword:<name>`.
+  and grants haste to the permanent the spell becomes. The
+  [keyword lowerer](../packages/game-engine/crates/compiler/src/compose/keywords.rs)
+  lists the machinery still needed by madness, bestow, foretell, cascade
+  and rebound.
 - **Flashback** (instant/sorcery without X or hybrid) casts from its owner's
   graveyard at normal timing (CR 702.34a, 118.9) and is exiled instead of
   leaving the stack any other way; an abandoned cast returns it to the

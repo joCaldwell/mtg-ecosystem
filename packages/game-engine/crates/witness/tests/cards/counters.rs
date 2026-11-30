@@ -24,14 +24,19 @@ const CONTAGION_CLASP: &str = record!("43f2d81e-aa01-4fa9-9046-6a27a05dbd2d");
 const SCAR: &str = record!("4eafe158-abff-43e9-aeae-596430c5ce21");
 const SPIKE_FEEDER: &str = record!("5b147eab-39dd-4c2a-8f59-d778037788aa");
 const SPONTANEOUS_FLIGHT: &str = record!("04da8c46-9703-47f2-974b-c144464ec380");
-const DARING_FIENDBONDER: &str = record!("0a746c49-cc44-467a-85b7-3c498559aea7");
+// The must-attack form reads as the attack-requirement combat rule from
+// grammar batch R7-1; earlier cuts' rows carry the retired variant.
+const DARING_FIENDBONDER: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/phase1-r7/33f7fe92d707c0e03fa5106b6db110bcedfd3446cd7bcb4e3e26944bee90d453/0a746c49-cc44-467a-85b7-3c498559aea7.json"
+));
 
 /// A two-seat main-phase board whose catalog adds `cards`, each compiled
 /// from frozen source and checked against its expected execution tiers, if given.
 fn board(cards: &[(&str, Option<Tiers>)]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for &(raw, expected_tiers) in cards {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen counter witness failed: {result:?}");
         };

@@ -16,6 +16,7 @@
 use super::*;
 
 mod activation_restrictions;
+mod alternate_spell;
 #[cfg(test)]
 mod antecedent_tests;
 mod block_account;
@@ -786,6 +787,7 @@ fn compose_face(
     };
     // CR 115.3: each printed block announces its own target occurrences.
     let mut slots = BTreeMap::new();
+    let mut has_mode_cost = false;
     for (block, ability) in canonical.into_iter().enumerate() {
         // `lower` stops at the first failing block; `blockers` records the
         // first failure of each block and goes on to the next.
@@ -847,6 +849,27 @@ fn compose_face(
                         ));
                     }
                     match keywords.as_slice() {
+                        [one] if matches!(one.keyword.as_str(), "entwine" | "escalate") => {
+                            has_mode_cost = true;
+                        }
+                        [one] if one.keyword == mtg_contracts::OVERLOAD_COST => {
+                            if !spell_kind || definition.alternative_cost.is_some() {
+                                return Err(unsupported("keyword", "keyword:overload:source"));
+                            }
+                            definition.alternative_cost =
+                                Some(keywords::overload(one, label, text)?);
+                        }
+                        // CR 702.114a and 604.3: devoid applies in every zone.
+                        // The frozen colors include the CDA. Preserve the mana
+                        // symbols and color identity independently (CR 903.4).
+                        [one] if one.keyword == "devoid" => {
+                            if !wards.is_empty() {
+                                return Err(unsupported("keyword", "keyword:devoid:combined-line"));
+                            }
+                            if !definition.characteristics.colors.is_empty() {
+                                return Err(unsupported("keyword", "keyword:devoid:source-colors"));
+                            }
+                        }
                         // CR 702.21a: each ward instance is its own
                         // triggered ability beside the listed keywords.
                         _ if !wards.is_empty() => {
@@ -1168,6 +1191,7 @@ fn compose_face(
                             program.timing,
                             &result.lines[block].text,
                             &site,
+                            keywords::mode_cost(&typed_blocks, &result.lines)?,
                         )?);
                         return printed::choices_printed(
                             &result.lines[block].text,
@@ -1691,6 +1715,20 @@ fn compose_face(
             .is_some_and(|(index, _)| *index >= block_offset)
     }) {
         return Err(unsupported("compose", BLOCKS_FAILED));
+    }
+    if has_mode_cost && definition.modal_spell.is_none() {
+        return Err(unsupported(
+            "keyword",
+            "keyword:mode-cost:missing-modal-spell",
+        ));
+    }
+    if definition
+        .alternative_cost
+        .as_ref()
+        .is_some_and(|cost| cost.identity == mtg_contracts::OVERLOAD_COST)
+    {
+        definition.alternative_spell =
+            Some(alternate_spell::replace_target_with_each(&definition)?);
     }
     // Checked once every block lowered, so a block that fails keeps its own
     // first blocker.

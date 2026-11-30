@@ -1,11 +1,57 @@
-//! Keyword table: keywords that are complete without parameters.
+//! Keyword table for complete printed keyword rules.
 //!
-//! CR 702.2-702.21 (pinned 2026-09-25). Cycling, kicker and flashback with
-//! their reviewed cost shapes lower to their own rows below; other
-//! parameterized or linked keywords (cascade, bestow) reject;
-//! adding one here means adding one row and its runtime.
+//! CR 702 (pinned 2026-09-25). Entwine and escalate add fixed mana for
+//! the chosen modes. Overload switches one simple battlefield target to
+//! a matching set. Affinity and escape share their existing lowerers'
+//! printed operand proof. Devoid's all-zone color is part of the copiable
+//! characteristics.
+//!
+//! Located gaps:
+//! - Madness (702.35) needs a discard replacement and a resolving trigger
+//!   that owns the one-use paid exile cast or sends the card to its graveyard.
+//! - Bestow (702.103) needs alternative stack characteristics, Aura entry
+//!   and the fallback to the creature when attachment becomes illegal.
+//! - Foretell (702.143) needs a private face-down exile special action and
+//!   incarnation-scoped paid permission starting on a later turn.
+//! - Cascade (702.85) needs an ordered exile reveal, the spell mana-value
+//!   comparison against the cast part, a resolving free cast and randomized
+//!   library-bottom placement of every remaining card.
+//! - Rebound (702.88) needs a successful hand-cast departure replacement
+//!   linked to the exact card's one-use next-upkeep free-cast offer.
+//! - Nonmana entwine and escalate need mode-dependent nonmana payment.
+//! - Nonmana flashback needs a compound graveyard-cast payment.
+//! - Unproved enchant qualities need proof of the same predicate in the
+//!   Aura's announcement target, entry attachment and state-based checks.
+//!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+
+pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
+    match name {
+        "madness" => Some("keyword:madness:discard-replacement-and-exile-cast-trigger"),
+        "bestow" => Some("keyword:bestow:cast-characteristics-and-aura-fallback"),
+        "foretell" => Some("keyword:foretell:private-exile-and-later-turn-cast"),
+        "cascade" => Some("keyword:cascade:ordered-exile-and-resolving-free-cast"),
+        "rebound" => Some("keyword:rebound:hand-cast-replacement-and-next-upkeep-cast"),
+        _ => None,
+    }
+}
+
+pub(super) fn unproved_form(keyword: &ast::KeywordInstance) -> Option<&'static str> {
+    let nonmana = keyword
+        .cost
+        .as_deref()
+        .is_some_and(|cost| cost.iter().any(|part| !matches!(part, ast::Cost::Mana(_))));
+    match keyword.keyword.as_str() {
+        "entwine" if nonmana => Some("keyword:entwine:mode-dependent-nonmana-payment"),
+        "escalate" if nonmana => Some("keyword:escalate:mode-dependent-nonmana-payment"),
+        "flashback" if nonmana => Some("keyword:flashback:compound-graveyard-cast-payment"),
+        "enchant" if keyword.filter.is_some() => {
+            Some("keyword:enchant:qualified-attachment-predicate")
+        }
+        _ => None,
+    }
+}
 
 /// CR 702.41, 601.2f: each printed instance contributes its own generic
 /// reduction using the existing stack-static cost lock.
@@ -17,6 +63,42 @@ pub(super) fn affinity(
         Amount, Atom, PlayerExpr, Pred, Scope, SetExpr, SpellCostChange, StaticRule, ZoneExpr,
     };
 
+    let caster = PlayerExpr::static_controller();
+    let mut filter = Pred(affinity_atoms(keyword, text)?);
+    filter.0.push(Atom::ControlledBy {
+        player: caster.clone(),
+    });
+    Ok(StaticAbility {
+        functioning_zone: FunctioningZone::Stack,
+        effect: kir::StaticEffect::Rule {
+            rule: StaticRule::SpellCost {
+                affects: Scope::Source,
+                caster,
+                change: SpellCostChange::Reduce {
+                    mana: ManaCost {
+                        generic: 1.into(),
+                        colored: vec![],
+                    },
+                },
+                multiplier: Some(Amount::Count {
+                    set: SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    },
+                }),
+            },
+            condition: None,
+        },
+    })
+}
+
+/// The reviewed correspondence between one printed affinity quality and its
+/// typed predicate (CR 702.41a). Used by the printed proof and lowering.
+pub(super) fn affinity_atoms(
+    keyword: &ast::KeywordInstance,
+    text: &str,
+) -> Result<Vec<kir::Atom>, Failure> {
+    use kir::{Atom, Pred};
     let quality = text
         .strip_prefix("Affinity for ")
         .ok_or_else(|| unsupported("keyword", "keyword:affinity:parameters"))?;
@@ -24,7 +106,7 @@ pub(super) fn affinity(
     let filter = keyword.filter.as_deref().ok_or_else(reject)?;
     let types = |kinds: &[&str]| only(filter, "types", &filter.types, kinds);
     let union = permanent_union(filter);
-    let atoms = match quality {
+    Ok(match quality {
         "artifacts" if types(&["artifact"]) => {
             vec![Atom::Type {
                 kind: CardKind::Artifact,
@@ -119,34 +201,15 @@ pub(super) fn affinity(
                 subtype: subtype.into(),
             }]
         }
-    };
-    let caster = PlayerExpr::static_controller();
-    let mut filter = Pred(atoms);
-    filter.0.push(Atom::ControlledBy {
-        player: caster.clone(),
-    });
-    Ok(StaticAbility {
-        functioning_zone: FunctioningZone::Stack,
-        effect: kir::StaticEffect::Rule {
-            rule: StaticRule::SpellCost {
-                affects: Scope::Source,
-                caster,
-                change: SpellCostChange::Reduce {
-                    mana: ManaCost {
-                        generic: 1.into(),
-                        colored: vec![],
-                    },
-                },
-                multiplier: Some(Amount::Count {
-                    set: SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        filter,
-                    },
-                }),
-            },
-            condition: None,
-        },
     })
+}
+
+pub(super) fn proves_complex_keyword(keyword: &ast::KeywordInstance, text: &str) -> bool {
+    match keyword.keyword.as_str() {
+        "affinity" if parameters(keyword) == ["filter"] => affinity_atoms(keyword, text).is_ok(),
+        "escape" if parameters(keyword) == ["cost"] => escape(keyword, text).is_ok(),
+        _ => false,
+    }
 }
 
 /// The outlaw creature types of "affinity for outlaws", in printed order.
@@ -242,10 +305,12 @@ pub(crate) fn basic_landwalk(filter: &ast::ObjectFilter) -> Option<KeywordAbilit
 /// Keywords a printed keyword block may name besides the
 /// [`KeywordAbility`] names; any other keyword rejects by name.
 const NAMED: &[&str] = &[
-    "bestow",
     "equip",
     "enchant",
-    "cascade",
+    "devoid",
+    "entwine",
+    "escalate",
+    "overload",
     "kicker",
     "multikicker",
     "buyback",
@@ -347,6 +412,9 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
         _ => {}
     }
     let name = keyword.keyword.as_str();
+    if let Some(reason) = missing_machinery(name) {
+        return Err(gap(reason.into()));
+    }
     if !NAMED.contains(&name)
         && KeywordAbility::deserialize(
             serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name),
@@ -356,9 +424,9 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
         return Err(gap(format!("keyword:{name}")));
     }
     let allowed: &[&str] = match name {
-        "bestow" | "equip" | "kicker" | "multikicker" | "buyback" | "evoke" | "echo"
-        | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback" | "morph"
-        | "megamorph" => &["cost"],
+        "equip" | "kicker" | "multikicker" | "buyback" | "evoke" | "echo" | "entwine"
+        | "escalate" | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling"
+        | "flashback" | "morph" | "megamorph" => &["cost"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "typecycling" => &["cost", "filter"],
         "protection" => &["from"],
@@ -956,6 +1024,54 @@ pub(super) fn escape(keyword: &ast::KeywordInstance, text: &str) -> Result<Escap
 /// CR 702.34a: "Flashback [cost]" with one fixed mana cost.
 pub(super) fn flashback(keyword: &ast::KeywordInstance, text: &str) -> Result<ManaCost, Failure> {
     keyword_mana(keyword, "Flashback", text)
+}
+
+pub(super) fn overload(
+    keyword: &ast::KeywordInstance,
+    block: u32,
+    text: &str,
+) -> Result<OptionalAdditionalManaCost, Failure> {
+    Ok(OptionalAdditionalManaCost {
+        identity: mtg_contracts::OVERLOAD_COST.into(),
+        source_block: block,
+        mana: keyword_mana(keyword, "Overload", text)?,
+        repeatable: false,
+        permanent_completion: None,
+    })
+}
+
+/// CR 702.42a, 702.120a: a fixed mana cost applies to the selected modes.
+pub(super) fn mode_cost(
+    blocks: &[ast::Ability],
+    lines: &[crate::ingest::SourceLine],
+) -> Result<Option<mtg_contracts::ModeCost>, Failure> {
+    use mtg_contracts::ModeCost;
+    let mut found = None;
+    for (block, line) in blocks.iter().zip(lines) {
+        let ast::Ability::Keywords(block) = block else {
+            continue;
+        };
+        let Some(keyword) = block
+            .keywords
+            .iter()
+            .find(|keyword| matches!(keyword.keyword.as_str(), "entwine" | "escalate"))
+        else {
+            continue;
+        };
+        if found.is_some() || block.keywords.len() != 1 {
+            return Err(unsupported("keyword", "keyword:mode-cost:multiple"));
+        }
+        found = Some(match keyword.keyword.as_str() {
+            "entwine" => ModeCost::All {
+                mana: keyword_mana(keyword, "Entwine", &line.text)?,
+            },
+            "escalate" => ModeCost::EachBeyondFirst {
+                mana: keyword_mana(keyword, "Escalate", &line.text)?,
+            },
+            _ => unreachable!("matched mode cost"),
+        });
+    }
+    Ok(found)
 }
 
 /// CR 702.37a-b: "Morph [cost]" or "Megamorph [cost]" with one fixed mana

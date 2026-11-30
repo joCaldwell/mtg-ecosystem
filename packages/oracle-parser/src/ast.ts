@@ -2381,8 +2381,7 @@ export type StaticEffect =
    * ("as though its power were N greater", 609.4) or its toughness. Its
    * power is unchanged for every other purpose. */
   | { static: "crew-contribution"; what: ObjectRef; actions: ("crew" | "saddle" | "station")[];
-      value: { value: "power-plus"; amount: number } | { value: "toughness" } }
-  | { static: "must-attack"; what: ObjectRef };
+      value: { value: "power-plus"; amount: number } | { value: "toughness" } };
 
 /** Modifiers in one static.modify are parts of one continuous effect. Once
  * its affected set is established in an earlier layer, later-layer parts

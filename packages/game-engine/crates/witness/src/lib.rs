@@ -30,3 +30,21 @@ pub fn compile(manifest: &str, raw: &str) -> CompileResult {
     cache.lock().unwrap().insert(key, result.clone());
     result
 }
+
+/// Compile a fixture row under the registered header that pins its exact
+/// bytes, for witness helpers that read rows of more than one cut.
+pub fn compile_pinned(raw: &str) -> CompileResult {
+    let digest = mtg_contracts::sha256(raw.trim_end().as_bytes());
+    let archive = mtg_contracts::accepted_archives()
+        .unwrap()
+        .iter()
+        .find(|archive| archive.record_sha256.contains(&digest))
+        .unwrap_or_else(|| panic!("fixture row {digest} is pinned by no registered header"));
+    let path = format!(
+        "{}/../../tests/fixtures/{}",
+        env!("CARGO_MANIFEST_DIR"),
+        archive.manifest_file
+    );
+    let header = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    compile(&header, raw)
+}

@@ -359,13 +359,12 @@ fn keyword_rows_reject_parameters_and_unknown_keywords() {
         )
         .is_err()
     );
-    assert!(
-        keywords::lower(
-            creature,
-            &keywords(json!([{"keyword":"cascade"}])),
-            "Cascade"
-        )
-        .is_err()
+    let mut cascade = serde_json::from_value(json!({"keyword":"cascade"})).unwrap();
+    let failure = keywords::admit(&mut cascade).unwrap_err();
+    assert_eq!(failure.path, "keyword");
+    assert_eq!(
+        failure.reason,
+        "keyword:cascade:ordered-exile-and-resolving-free-cast"
     );
 }
 
@@ -823,7 +822,6 @@ fn composed(raw: &str) -> Definition {
     let CompileResult::Lowered { definition } = compile(R5, raw) else {
         panic!("composed frozen source must lower: {:?}", compile(R5, raw));
     };
-    assert!(definition.composed);
     assert!(
         definition
             .capabilities
@@ -849,7 +847,7 @@ fn frozen_witnesses_lower_block_by_block_and_round_trip_executable_ir() {
     for raw in WITNESSES {
         let definition = composed(raw);
         definition.validate().unwrap();
-        // Executable IR v1 round trip: the marker and capability survive, and
+        // Executable IR v1 round trip: the marker capability survives, and
         // the strict reader accepts exactly what the compiler emitted.
         let catalog = Catalog {
             schema_version: CURRENT_IR_VERSION,
@@ -858,7 +856,6 @@ fn frozen_witnesses_lower_block_by_block_and_round_trip_executable_ir() {
             definitions: vec![definition.clone()],
         };
         let json = serde_json::to_string(&catalog).unwrap();
-        assert!(json.contains("\"composed\":true"));
         assert_eq!(Catalog::read(&json).unwrap().definitions, [definition]);
     }
 }
@@ -1192,7 +1189,6 @@ fn timing_table_lowers_printed_sorcery_speed() {
     let CompileResult::Lowered { definition } = compile(R5, &sorcery) else {
         panic!("timing row must lower")
     };
-    assert!(definition.composed);
     assert_eq!(
         definition.activated[0].program.timing,
         SpellTiming::MainPhase
@@ -2716,6 +2712,28 @@ fn printed_keyword_cards_compile_from_text_without_the_binder() {
             "printed keyword line differs from its keywords"
         )
     );
+}
+
+#[test]
+fn devoid_cannot_consume_an_unlowered_keyword_on_the_same_line() {
+    let (nighthawk, _) = both_cuts!("feb244f8-bcb1-44cf-9940-2719221a7309");
+    let raw = changed(nighthawk, |row| {
+        let text = "Devoid, ward {1}";
+        let oracle = row["source"]["oracle_text"]
+            .as_str()
+            .unwrap()
+            .replacen("Flying", text, 1);
+        row["source"]["oracle_text"] = json!(oracle);
+        row["source"]["colors"] = json!([]);
+        row["faces"][0]["result"]["lines"][0]["text"] = json!(text);
+        row["faces"][0]["result"]["abilities"][0]["keywords"] = json!([
+            {"keyword":"devoid"},
+            {"keyword":"ward","cost":[{"cost":"mana","symbols":["1"]}]}
+        ]);
+    });
+    let failure = lower(accepted_manifest(R5).unwrap(), &raw).unwrap_err();
+    assert_eq!(failure.path, "keyword");
+    assert_eq!(failure.reason, "keyword:devoid:combined-line");
 }
 
 /// The pinned account of a frozen record's card

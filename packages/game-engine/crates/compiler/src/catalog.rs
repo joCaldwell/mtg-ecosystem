@@ -785,12 +785,6 @@ mod guard_tests {
                 let catalog =
                     embedded_catalog(path.file_stem().unwrap().to_str().unwrap()).unwrap();
                 assert!(!catalog.definitions.is_empty());
-                assert!(
-                    catalog
-                        .definitions
-                        .iter()
-                        .all(|definition| definition.composed)
-                );
                 let disk = Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("../../tests/fixtures")
                     .join(path);
