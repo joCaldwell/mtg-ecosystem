@@ -1,126 +1,121 @@
-"""Exercise stage-deck.py selection, Commander checks and archive binding without a compiler."""
+"""Check R7 staging orchestration without running a whole-archive compiler."""
+import importlib.util
 import json
 from pathlib import Path
-import runpy
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
-module = runpy.run_path(str(Path(__file__).with_name("stage-deck.py")))
-POLICY = {"named_bans": [{"oracle_id": "banned"}], "offensive_policy": {"records": []}}
-
-
-def source(name, type_line, identity=("G",), legal="legal"):
-    return {"source": {"name": name, "type_line": type_line, "color_identity": list(identity),
-                       "legalities": {"commander": legal}}}
-
-
-def deck(*cards):
-    return {"name": "Test Deck", "cards": [
-        {"oracle_id": key, "name": name, "quantity": quantity, "is_commander": commander}
-        for key, name, quantity, commander in cards]}
+spec = importlib.util.spec_from_file_location("stage", Path(__file__).with_name("stage-deck.py"))
+stage = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(stage)
 
 
 class StageDeckTests(unittest.TestCase):
     def setUp(self):
-        self.rows = {
-            "leader": (b"", source("Leader", "Legendary Creature — Elf"), 2),
-            "forest": (b"", source("Forest", "Basic Land — Forest", ()), 3),
-            "elf": (b"", source("Elf", "Creature — Elf"), 4),
-            "blue": (b"", source("Blue", "Instant", ("U",)), 5),
-            "banned": (b"", source("Banned", "Sorcery"), 6),
-        }
-
-    def check(self, cards):
-        return module["validate_deck"](cards, self.rows, POLICY)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.archive = self.root / "nearby-archive.jsonl"
+        self.archive.write_bytes(b"archive bytes")
+        self.sim = self.root / "sim"
+        self.sim.write_text("producer")
+        self.deck = {"name": "Test Deck", "cards": [
+            {"oracle_id": "leader", "quantity": 1, "is_commander": True},
+            {"oracle_id": "forest", "quantity": 99},
+        ]}
 
     def test_slug_and_named_selection(self):
-        self.assertEqual(module["slug"]("Jo's Cascade"), "jo-s-cascade")
-        with tempfile.TemporaryDirectory() as temp:
-            decks = Path(temp) / "decks.json"
-            decks.write_text(json.dumps({"decks": [{"id": 11, "name": "Jo's Cascade"}, {"id": 3, "name": "Other"}]}))
-            for name in ["Jo's Cascade", "jo-s-cascade", "11"]:
-                args = type("Args", (), {"decklist": None, "decks": decks, "deck": name})()
-                self.assertEqual(module["select_deck"](args)["id"], 11)
-            args = type("Args", (), {"decklist": None, "decks": decks, "deck": "missing"})()
-            with self.assertRaisesRegex(ValueError, "expected one deck"):
-                module["select_deck"](args)
+        decks = self.root / "decks.json"
+        stage.write(decks, {"decks": [{"id": 11, "name": "Jo's Cascade"}, {"id": 3, "name": "Other"}]})
+        for name in ["Jo's Cascade", "jo-s-cascade", "11"]:
+            args = type("Args", (), {"decklist": None, "decks": decks, "deck": name})()
+            self.assertEqual(stage.select_deck(args)["id"], 11)
 
-    def test_commander_deck_rules(self):
-        legal = deck(("leader", "Leader", 1, True), ("forest", "Forest", 98, False), ("elf", "Elf", 1, False))
-        self.assertEqual(self.check(legal), "leader")
-        cases = {
-            "exactly 100": deck(("leader", "Leader", 1, True), ("forest", "Forest", 98, False)),
-            "ineligible deck entry Elf": deck(("leader", "Leader", 1, True), ("forest", "Forest", 97, False),
-                                              ("elf", "Elf", 2, False)),
-            "ineligible deck entry Blue": deck(("leader", "Leader", 1, True), ("forest", "Forest", 98, False),
-                                               ("blue", "Blue", 1, False)),
-            "ineligible deck entry Banned": deck(("leader", "Leader", 1, True), ("forest", "Forest", 98, False),
-                                                 ("banned", "Banned", 1, False)),
-            "ineligible commander Elf": deck(("elf", "Elf", 1, True), ("forest", "Forest", 99, False)),
-            "differs from archived": deck(("leader", "Leader", 1, True), ("forest", "Forest", 98, False),
-                                          ("elf", "Wrong", 1, False)),
+    def test_frozen_inputs_relocate_paths_and_keep_pins(self):
+        source = self.root / "source"
+        source.mkdir()
+        for name in ("oracle.json", "paper.json", "header.json"):
+            (source / name).write_text(name)
+        manifest = source / "inputs.json"
+        original = {
+            "archive": {"file": "pinned-r7.jsonl", "bytes": self.archive.stat().st_size, "sha256": "archive-pin"},
+            "oracle": {"path": "oracle.json", "sha256": "oracle-pin"},
+            "paperEvidence": {"path": "paper.json", "sha256": "paper-pin"},
+            "r6": {"archiveManifest": "header.json", "printed": "printed-pins"},
         }
-        for message, cards in cases.items():
-            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
-                self.check(cards)
+        stage.write(manifest, original)
+        scratch = self.root / "compile"
+        scratch.mkdir()
+        with patch.object(stage, "INPUTS", manifest):
+            inputs, cache = stage.frozen_inputs(scratch, self.archive)
+        relocated = stage.read(inputs)
+        self.assertEqual(relocated["archive"], original["archive"])
+        self.assertEqual((cache / relocated["archive"]["file"]).read_bytes(), self.archive.read_bytes())
+        for role in ("oracle", "paperEvidence"):
+            self.assertEqual(relocated[role]["sha256"], original[role]["sha256"])
+            self.assertEqual((scratch / relocated[role]["path"]).resolve(), source / original[role]["path"])
+        self.assertEqual((scratch / relocated["r6"]["archiveManifest"]).resolve(), source / "header.json")
+        self.assertEqual(relocated["r6"]["printed"], "printed-pins")
+        self.assertEqual(stage.read(manifest), original)
 
-    def test_quantities_must_be_positive_json_integers(self):
-        for bad in [0, -1, 0.5, True, "1", None]:
-            cards = deck(("leader", "Leader", 1, True), ("forest", "Forest", 98, False), ("elf", "Elf", bad, False))
-            with self.subTest(bad), self.assertRaisesRegex(ValueError, "positive integer"):
-                self.check(cards)
+    def test_stage_delegates_to_frozen_compile_and_native_pod_admission(self):
+        calls = []
+        output = self.root / "out"
+        expected = [
+            {"oracle_id": "leader", "quantity": 1, "role": "commander"},
+            {"oracle_id": "forest", "quantity": 99, "role": "main"},
+        ]
 
-    def test_only_the_registered_r5_origin_is_accepted(self):
-        with tempfile.TemporaryDirectory() as temp:
-            fixtures, archive = Path(temp), Path(temp) / "archive.jsonl"
-            header = b'{"recordType":"manifest","n":1}\n'
-            archive.write_bytes(header + b'{"oracleIdentity":"elf"}\n')
-            sha = module["sha"]
+        def native(binary, *args):
+            self.assertEqual(binary, self.sim)
+            calls.append(args)
+            if args[:2] == ("catalog", "compile"):
+                self.assertEqual(args[2:7], ("--inputs", self.archive, "--cache", self.root, "--out"))
+                args[7].mkdir()
+                return {"compile_manifest_sha256": "compile-pin",
+                        "compile_manifest": {"files": {"manifest.json": {"sha256": "pin"}}}}
+            self.assertEqual(args[:2], ("pod-match", "--bulk-artifact"))
+            self.assertEqual(args[3:6], ("--manifest-sha", "pin", "--pod-decks"))
+            self.assertEqual(stage.read(args[6]), {"decks": [expected] * 4})
+            self.assertEqual(args[7:], ("admit", "commander-deck-test-deck-v1"))
+            self.assertFalse(output.exists())
+            return {"bulk_manifest_sha256": "pin", "admission_digest": "admitted"}
 
-            def register(origins):
-                (fixtures / "accepted-archives.json").write_text(json.dumps(origins))
-                for origin in origins:
-                    (fixtures / origin["manifest_file"]).write_bytes(header)
+        with patch.object(stage, "frozen_inputs", return_value=(self.archive, self.root)), patch.object(stage, "native", native):
+            self.assertEqual(stage.stage(self.sim, output, self.deck, self.archive), "commander-deck-test-deck-v1")
+        self.assertEqual(len(calls), 2)
+        self.assertTrue((output / "bulk").is_dir())
+        producer = stage.read(output / "producer.json")
+        self.assertEqual(producer["compile_manifest_sha256"], "compile-pin")
+        self.assertEqual(producer["admission"]["admission_digest"], "admitted")
 
-            exact = {"file_sha256": sha(archive.read_bytes()), "manifest_sha256": sha(header.rstrip())}
-            other = {"file_sha256": "0" * 64, "manifest_sha256": "1" * 64}
-            # A valid, registered older origin (e.g. schema-3 current) is not R5.
-            register([dict(exact, manifest_file="archive-manifest-current.json"),
-                      dict(other, manifest_file=module["R5_MANIFEST"])])
-            with self.assertRaisesRegex(ValueError, "not the registered Archive R5 file"):
-                module["accepted_origin"](archive, fixtures)
-            register([dict(other, manifest_file="archive-manifest-current.json"),
-                      dict(exact, manifest_file=module["R5_MANIFEST"])])
-            origin, got_header, _ = module["accepted_origin"](archive, fixtures)
-            self.assertEqual((origin["manifest_file"], got_header), (module["R5_MANIFEST"], header))
-            (fixtures / module["R5_MANIFEST"]).write_bytes(b'{"recordType":"manifest","n":2}\n')
-            with self.assertRaisesRegex(ValueError, "not the registered Archive R5 file"):
-                module["accepted_origin"](archive, fixtures)
-            with self.assertRaisesRegex(ValueError, "lacks rows"):
-                module["archive_rows"](archive.read_bytes(), {"elf", "leader"})
+    def test_failed_admission_does_not_publish_output(self):
+        report = {"compile_manifest": {"files": {"manifest.json": {"sha256": "pin"}}}}
+        output = self.root / "out"
+        with patch.object(stage, "frozen_inputs", return_value=(self.archive, self.root)), patch.object(
+            stage, "native", side_effect=[report, subprocess.CalledProcessError(1, ["pod-match"])]
+        ):
+            with self.assertRaises(subprocess.CalledProcessError):
+                stage.stage(self.sim, output, self.deck, self.archive)
+        self.assertFalse(output.exists())
 
     def test_output_is_new_and_published_without_replacement(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            dangling = root / "dangling"
-            dangling.symlink_to(root / "missing")
-            existing = root / "existing"
-            existing.mkdir()
-            for path in [dangling, existing]:
-                with self.subTest(path.name), self.assertRaisesRegex(ValueError, "already exists"):
-                    module["new_output"](path)
-            linked = root / "linked"
-            linked.symlink_to(root)
-            self.assertEqual(module["new_output"](linked / "out"), root.resolve() / "out")
-            staged = root / "staged"
-            staged.mkdir()
-            empty = root / "appeared"
-            empty.mkdir()
-            with self.assertRaises(FileExistsError):
-                module["publish"](staged, empty)
-            self.assertTrue(staged.is_dir())
-            module["publish"](staged, root / "published")
-            self.assertTrue((root / "published").is_dir() and not staged.exists())
+        dangling = self.root / "dangling"
+        dangling.symlink_to(self.root / "missing")
+        existing = self.root / "existing"
+        existing.mkdir()
+        for path in (dangling, existing):
+            with self.subTest(path.name), self.assertRaisesRegex(ValueError, "already exists"):
+                stage.new_output(path)
+        staged = self.root / "staged"
+        staged.mkdir()
+        with self.assertRaises(FileExistsError):
+            stage.publish(staged, existing)
+        self.assertTrue(staged.is_dir())
+        stage.publish(staged, self.root / "published")
+        self.assertTrue((self.root / "published").is_dir() and not staged.exists())
 
 
 if __name__ == "__main__":

@@ -34,10 +34,11 @@ profile uses the R5 match catalog; its decklists, catalog digest and engine buil
 bind the host and search inputs. Smoke and rules witnesses use smaller
 source-lowered catalogs.
 
-Product setup embeds a qualified sample; standalone client acceptance covers
-joining and opening choices. Full decisions, automated launch, account-to-seat
-provisioning and arbitrary library-deck admission remain unfinished. Product
-sign-in grants no Rust seat; [client contracts](game-client.md) own integration.
+The product preview uses a captured sample. The authorized live table
+submits decisions, and one exact Foundations release passed hosted completion.
+Deck admission, private provisioning and owned automated seats gate launch.
+[Client contracts](game-client.md#delivered-scope-and-remaining-gates) own delivery.
+Offline deck staging and play use the registered R7 headless pod path.
 
 Read active snapshot/public/query formats from source. Exact build/catalog
 identity fences recovery and private artifacts; historical formats are not

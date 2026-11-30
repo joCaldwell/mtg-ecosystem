@@ -1,24 +1,19 @@
 #!/usr/bin/env bash
-# Stage any 100%-compiled deck from Archive R5 and play/replay one seeded,
+# Stage a deck from the registered R7 bundle and play/replay one seeded
 # headless four-seat match from the committed HEAD:
 #
-#   scripts/play-deck.sh "Jo's Cascade" [SEED] [--decks FILE] [--archive R5.jsonl]
-#   scripts/play-deck.sh --decklist deck.json [SEED] [--archive R5.jsonl]
+#   scripts/play-deck.sh "Jo's Cascade" [SEED] [--decks FILE] [--archive R7.jsonl]
+#   scripts/play-deck.sh --decklist deck.json [SEED] [--archive R7.jsonl]
 #
 # A detached checkout of HEAD under the printed evidence directory runs its own
 # scripts/stage-deck.py and builds release mtg-sim: nothing from the invoking
 # checkout's working tree enters the evidence except the resolved archive and
-# deck inputs. Each build holds the checkout's target lock across the cache
-# budget check, Cargo, executable selection and copy. Staging installs only new
-# fixture files (the Commander policy is compared byte for byte); the rebuilt
-# mtg-sim embeds the profile and runs match-game with --journal-dir inside the
-# evidence directory, so live journals stay outside the checkout, then
-# match-replay. The checkout, stage, journals, game and replay stay
-# under the evidence directory, including on failure; retire the checkout as
-# docs/game-engine-storage.md describes.
+# deck inputs. The one build holds the checkout's target lock through the
+# cache check, Cargo and executable copy. The same binary stages the bulk pod,
+# runs it with a live journal and verifies both the game and journal.
 set -euo pipefail
 if [[ $# -lt 1 ]]; then
-    echo "Usage: $0 DECK|--decklist FILE [SEED] [--decks FILE] [--archive R5.jsonl]" >&2
+    echo "Usage: $0 DECK|--decklist FILE [SEED] [--decks FILE] [--archive R7.jsonl]" >&2
     exit 2
 fi
 root=$(git rev-parse --show-toplevel)
@@ -31,7 +26,7 @@ shared() {
     fi
 }
 decks=$(shared phase1-target-decks.json)
-archive=$(shared oracle-ast-phase1-r5.jsonl)
+archive=$(shared oracle-ast-phase1-r7-candidate.jsonl)
 if [[ $1 == --decklist ]]; then
     select=(--decklist "$(realpath -e "$2")")
     shift 2
@@ -69,30 +64,26 @@ CARGO_TARGET_DIR="$run/source/target/engine"
 export CARGO_TARGET_DIR
 lock=$(sh scripts/engine-env.sh python3 -B scripts/engine-cache.py lock)
 mkdir -p "$(dirname -- "$lock")"
-# build_sim LABEL DESTINATION: one admitted, locked release build and copy.
-build_sim() {
-    (
-        flock -x 9
-        MTG_ENGINE_LOCK_FD=9 sh scripts/engine-env.sh python3 -B scripts/engine-cache.py check > "$run/$1-cache.json"
-        sh scripts/engine-env.sh cargo build --locked --release -p mtg-sim --message-format=json > "$run/$1.jsonl"
-        executable=$(jq -rs '[.[] | select(.reason=="compiler-artifact" and .target.name=="mtg-sim" and .executable!=null) | .executable] | last // error("missing sim executable")' "$run/$1.jsonl")
-        cp "$executable" "$2"
-    ) 9>>"$lock"
-}
-build_sim compiler-build "$run/compiler"
-profile=$(python3 -B scripts/stage-deck.py "$run/compiler" "$run/stage" "${select[@]}" "${inputs[@]}")
-fixtures=packages/game-engine/tests/fixtures
-for policy in "$run/stage"/commander-banned-*.json; do cmp "$policy" "$fixtures/${policy##*/}"; done
-(cd "$run/stage" && find . -type f ! -name 'commander-banned-*.json' ! -name producer.json) | while read -r file; do
-    [[ ! -e "$fixtures/$file" && ! -L "$fixtures/$file" ]] || { echo "Refusing to replace $fixtures/$file" >&2; exit 1; }
-    mkdir -p "$(dirname "$fixtures/$file")"
-    cp "$run/stage/$file" "$fixtures/$file"
-done
-build_sim sim-build "$run/mtg-sim"
+(
+    flock -x 9
+    MTG_ENGINE_LOCK_FD=9 sh scripts/engine-env.sh python3 -B scripts/engine-cache.py check > "$run/sim-build-cache.json"
+    sh scripts/engine-env.sh cargo build --locked --release -p mtg-sim --message-format=json > "$run/sim-build.jsonl"
+    executable=$(jq -rs '[.[] | select(.reason=="compiler-artifact" and .target.name=="mtg-sim" and .executable!=null) | .executable] | last // error("missing sim executable")' "$run/sim-build.jsonl")
+    cp "$executable" "$run/mtg-sim"
+) 9>>"$lock"
+stage="$run/stage"
+seed_domain=$(python3 -B scripts/stage-deck.py "$run/mtg-sim" "$stage" "${select[@]}" "${inputs[@]}")
+pin=$(jq -er '.admission.bulk_manifest_sha256' "$stage/producer.json")
+pod=("$run/mtg-sim" pod-match --bulk-artifact "$stage/bulk" --manifest-sha "$pin" --pod-decks "$stage/pod-decks.json")
 # Live journals (accepted inputs, the only record of an interrupted match) land
 # in $run/live-journals, outside the disposable detached checkout.
-"$run/mtg-sim" match-game "$profile" "$seed" --journal-dir "$run/live-journals" > "$run/game.json"
+"${pod[@]}" game "$seed_domain" "$seed" --journal-dir "$run/live-journals" > "$run/game.json"
 jq -e '.outcome=="finished" or .outcome=="draw"' "$run/game.json" >/dev/null
-"$run/mtg-sim" match-replay "$profile" "$run/game.json" > "$run/replay.json"
+"${pod[@]}" replay "$run/game.json" > "$run/replay.json"
 jq -e --slurpfile game "$run/game.json" '.status=="match_replay_verified" and .state_sha256==$game[0].final_state_sha256' "$run/replay.json"
-echo "Verified $profile seed $seed: $run" >&2
+"${pod[@]}" replay-live "$run/live-journals"/run-*.jsonl > "$run/live-replay.json"
+jq -e --slurpfile game "$run/game.json" '
+    .status == "live_journal_footer_verified" and .outcome_verification == "rules_terminal"
+    and .state_sha256 == $game[0].final_state_sha256 and .accepted_inputs == $game[0].decisions
+' "$run/live-replay.json" >/dev/null
+echo "Verified $seed_domain seed $seed: $run" >&2

@@ -118,9 +118,10 @@ external documents and grants no evidence deletion.
 
 `scripts/play-deck.sh` evidence directories (`generated/deck-play.*`) hold one
 detached HEAD checkout (`source/`), which the helper refuses by design, beside
-`compiler`, `mtg-sim`, `stage/`, build/cache receipts, `game.json`, `replay.json`
-and `live-journals/`, the only record of an interrupted match's accepted inputs.
-Older runs may hold `p5-live-journals/` there or under
+`mtg-sim`, `stage/`, build/cache receipts, `game.json`, `replay.json`,
+`live-replay.json` and `live-journals/`, the only record of an interrupted
+match's accepted inputs. Older runs may hold a separate compiler and
+`p5-live-journals/` there or under
 `source/generated/p5-live-journals/`; move the latter beside the checkout first.
 After recording those receipts (or retaining the directory in the evidence store)
 and confirming no process or document references the checkout, its owner retires

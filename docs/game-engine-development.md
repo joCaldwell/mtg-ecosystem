@@ -218,11 +218,14 @@ npm run engine:decks -- bench SIM --bulk-artifact DIR --manifest-sha SHA --pod-d
 
 `coverage` joins `catalog coverage` receipts to the deck snapshot (`--all`: the
 whole archive) and ranks blockers by family, counting the deck slots and cards
-each family touches and alone blocks. `stage` accepts only the registered Archive
-R5 file, requires every card to compile and templates the reviewed
-`commander-foundations-v1` profile. `play` stages and plays one seeded match from a
-detached HEAD under `generated/deck-play.*` (live journals in its
-`live-journals/`). `bench` runs the [paired runner](#paired-deck-experiments) and
+each family touches and alone blocks. `stage` runs the registered R7 frozen compile
+from cached inputs and admits four copies of the selected deck through the native
+headless pod template. The new directory retains the bulk bundle, pod deck input
+and admission pins. `play` builds once from detached HEAD, stages the pod and
+verifies both the full match evidence and live journal after seeded play under
+`generated/deck-play.*`. For an interrupted run, follow `mtg-sim pod-match --help`
+using that run's binary, stage pins and `replay-live` journal. `bench` runs the
+[paired runner](#paired-deck-experiments) and
 also writes `report.json` and `summary.md`.
 [rework-sweep.py](../scripts/rework-sweep.py) compares fixed rework cohorts and
 source guardrails; the [catalog contract](game-engine-catalogs.md#verb-signatures)
