@@ -17,6 +17,7 @@ mod destroy;
 mod discard;
 mod draw;
 mod exile;
+mod for_each;
 mod gain_abilities;
 mod keyword_actions;
 mod library;
@@ -1021,6 +1022,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
                 e.for_each.as_deref(),
             )
         }
+        E::ForEach(e) => {
+            reads_only(s, &["each", "effects", "processing"])?;
+            for_each::lower(cx, &e.each, &e.effects)
+        }
         E::Variant52(e) => {
             reads_only(s, &["action", "who", "times"])?;
             keyword_actions::lower(cx, e.action, &e.who, e.times.as_deref())
@@ -1146,7 +1151,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::AddSteps(_)
         | E::AddPhases(_)
         | E::Variant4(_)
-        | E::ForEach(_)
         | E::RollDice(_)
         | E::RollAgain(_)
         | E::FlipCoin(_)

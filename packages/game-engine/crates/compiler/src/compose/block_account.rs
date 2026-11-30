@@ -785,6 +785,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Draw(_)
                 | E::Exile(_)
                 | E::Fight(_)
+                | E::ForEach(_)
                 | E::GainAbilities(_)
                 | E::GainControl(_)
                 | E::GrantPlayPermission(_)
