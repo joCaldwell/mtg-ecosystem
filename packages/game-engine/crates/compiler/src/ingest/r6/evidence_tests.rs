@@ -85,9 +85,7 @@ fn change_field(row: &mut Value, index: usize, path: &str, value: Value) {
 
 fn expect_check(label: &str, row: &mut Value, expected: &str) {
     let raw = rehash(row);
-    let failure = verified(&raw, ArchiveCut::R7)
-        .err()
-        .expect("mutation passed the verifier");
+    let failure = verified(&raw, ArchiveCut::R7).expect_err("mutation passed the verifier");
     assert!(
         !failure.unsupported && failure.path.ends_with(expected),
         "{label}: {failure:?}"
@@ -277,9 +275,7 @@ fn frozen_quote_rejects_swapped_target_linkage() {
     // Retraction Helix exchanges its inner and outer selection IDs and
     // the field and scope links, keeping the fact owners and tokens fixed.
     let raw = include_str!("fixtures/retraction-helix-swapped-targets.jsonl");
-    let failure = verified(raw, ArchiveCut::R6)
-        .err()
-        .expect("swapped target linkage passed intake");
+    let failure = verified(raw, ArchiveCut::R6).expect_err("swapped target linkage passed intake");
     assert!(
         !failure.unsupported && failure.path.ends_with("P9"),
         "{failure:?}"
