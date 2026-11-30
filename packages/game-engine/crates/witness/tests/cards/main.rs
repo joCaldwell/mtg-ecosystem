@@ -14,6 +14,7 @@ mod counted_amounts;
 mod counted_results;
 mod counter_regeneration;
 mod counters;
+mod damage_sources;
 mod damage_triggers;
 mod entry_color_mana;
 mod evaluated_moves;
