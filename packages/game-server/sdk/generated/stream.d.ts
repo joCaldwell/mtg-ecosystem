@@ -745,6 +745,7 @@ export type Amount =
   | {
       amount: "count_players";
       players: PlayerExpr;
+      such_that?: PlayerTest | null;
     }
   | {
       amount: "count_chosen_creature_type";
@@ -907,6 +908,20 @@ export type ZoneExpr =
  * via the `definition` "ResultZone".
  */
 export type ResultZone = "battlefield" | "exile";
+/**
+ * A number each player has of their own.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PlayerMeasure".
+ */
+export type PlayerMeasure =
+  | {
+      filter: Pred;
+      measure: "controls";
+    }
+  | {
+      measure: "hand_size";
+    };
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "Stat".
@@ -1653,6 +1668,7 @@ export type Node =
         body: Node;
         count: number;
         player: PlayerExpr;
+        until?: RevealUntil | null;
         var: number;
       };
     }
@@ -1943,6 +1959,9 @@ export type Destination =
     }
   | {
       to: "owner_library_bottom";
+    }
+  | {
+      to: "owner_library_bottom_random";
     }
   | {
       to: "owner_library_shuffled";
@@ -2681,6 +2700,19 @@ export interface PermanentFilter {
   types: CardKind[];
 }
 /**
+ * CR 608.2h: one player's own measure compared with a number read for the
+ * resolving controller. A strict comparison is the inclusive one against
+ * the number plus or minus one (CR 107.1: counts are integers).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "PlayerTest".
+ */
+export interface PlayerTest {
+  cmp: Cmp;
+  measure: PlayerMeasure;
+  value: Amount;
+}
+/**
  * This interface was referenced by `StreamPage`'s JSON-Schema
  * via the `definition` "VisibleCommanderReturnChoice".
  */
@@ -3126,6 +3158,17 @@ export interface LookSelection {
   optional: boolean;
   random_bottom: boolean;
   reveal: boolean;
+}
+/**
+ * CR 701.20a, 608.2c: reveal "until" cards matching `filter` are found;
+ * the found cards are also bound as `BoundVar { id: found }`.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "RevealUntil".
+ */
+export interface RevealUntil {
+  filter: Pred;
+  found: number;
 }
 /**
  * CR 603.2: "your/their Nth [filtered] spell/card each turn", or with
