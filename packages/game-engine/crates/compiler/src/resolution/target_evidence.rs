@@ -135,11 +135,11 @@ impl<'a> Paths<'a> {
         }
     }
 
-    /// CR 608.2c: "Discard up to two cards, then draw that many cards" and
-    /// "Exile all creatures you control. Then create that many tokens":
-    /// "that many" at `path` counts the objects the immediately preceding
-    /// instruction of its own sequence (or mode) discarded, sacrificed or
-    /// exiled, for one player. The instruction carrying "that many" is a
+    /// CR 608.2c: "Discard all the cards in your hand, then draw that many
+    /// cards": "that many" at `path` counts the cards the immediately
+    /// preceding instruction of its own sequence (or mode) discarded, for one
+    /// player. A sacrifice or exile producer waits for a card that lowers to
+    /// witness it. The instruction carrying "that many" is a
     /// direct sentence step; a new sentence follows only an unconditional
     /// one, and is itself unconditional or "if you do". Returns the
     /// producing step.
@@ -185,8 +185,6 @@ impl<'a> Paths<'a> {
         }
         let counted = match self.effect(&previous)? {
             ast::Effect::Discard(discard) => one(&discard.who) && plain!(discard),
-            ast::Effect::Sacrifice(sacrifice) => one(&sacrifice.who) && plain!(sacrifice),
-            ast::Effect::Exile(exile) => exile.who.as_deref().is_none_or(one) && plain!(exile),
             _ => false,
         };
         counted.then_some(previous)

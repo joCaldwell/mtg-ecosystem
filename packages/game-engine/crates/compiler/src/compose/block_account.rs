@@ -66,7 +66,14 @@
 //! looked-at cards). After a cost moved the source, "it" names the source
 //! only as a damage source, by its last known information (CR 608.2h).
 //! "If you do"/"If you don't" follows exactly one optional instruction of
-//! the preceding sentence (CR 608.2c-d).
+//! the preceding sentence (CR 608.2c-d); "If you do" also follows a bare
+//! mandatory sacrifice, which may find nothing to sacrifice (CR 701.21a;
+//! Victimize). A move or introduced object hides earlier antecedents only
+//! within its own mode (CR 700.2). "That many" after one player's discard
+//! counts the cards that instruction discarded (CR 608.2c; Tolarian Winds,
+//! Heartwarming Redemption); a measured
+//! trigger's "that much" is read only by its first instruction, and an
+//! each-player or up-to producer rejects.
 //!
 //! "That player" names one player (CR 603.2, 603.10a, 608.2c, 608.2h):
 //!
@@ -1314,6 +1321,20 @@ struct Walker<'a> {
     out: Vec<RefEntry>,
 }
 
+/// CR 700.2: whether an instruction at `at` ran before `path`'s reference
+/// could: another mode of the same modal choice never did.
+fn in_scope(at: &str, path: &str) -> bool {
+    let (mode, _) = mode_split(at);
+    let Some(options) = mode.rfind("/options/") else {
+        return true;
+    };
+    let within = |prefix: &str| {
+        path.strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    within(mode) || !within(&mode[..options + "/options".len()])
+}
+
 /// CR 608.2c-d: "If you do"/"If you don't" refers to the one optional
 /// instruction of the preceding sentence: a bare sentence of instructions,
 /// exactly one of them optional and none decided by another player. "If
@@ -1357,7 +1378,7 @@ fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         let performed = matches!(
             (sentence.condition.as_deref(), steps.as_slice()),
             (Some(ast::Condition::YouDo(_)), [ast::Effect::Sacrifice(sacrifice)])
-                if sacrifice.optional.is_none()
+                if sacrifice.optional.is_none() && matches!(*sacrifice.who, ast::PlayerRef::You(_))
         );
         (performed
             || steps
@@ -2083,12 +2104,11 @@ impl<'a> Walker<'a> {
             _ => None,
         });
         // CR 603.2, 608.2c: "that much" in the ability's first instruction
-        // is the quantity the triggering event measured; after another
-        // instruction it may count that instruction's result ("discards
-        // their hand, then draws that many cards").
-        // After a discard, sacrifice or exile it counts that instruction's
-        // objects instead; a measured trigger's later "that much" could name
-        // either quantity and stays rejected.
+        // is the quantity the triggering event measured. After one player's
+        // discard it counts the cards that discard moved ("discard all the
+        // cards in your hand, then draw that many cards"); a measured
+        // trigger's later "that much" could name either quantity and stays
+        // rejected.
         if matches!(amount, Some(ast::Amount::ThatMuch(_))) {
             let measures = self.kind == "triggered" && self.trigger.is_some_and(measured);
             let first = step_of(path).is_some_and(first_instruction);
@@ -3099,19 +3119,7 @@ impl<'a> Walker<'a> {
         // after the last move ("sacrifice a land. If you do, search ... put
         // them onto the battlefield", "shuffles it ..., then reveals the top
         // card") is not an object that move could have named.
-        // CR 700.2: another mode of the same choice never ran before this
-        // one.
-        let reaches = |at: &&String| {
-            let (mode, _) = mode_split(at);
-            let Some(at) = mode.rfind("/options/") else {
-                return true;
-            };
-            let within = |prefix: &str| {
-                path.strip_prefix(prefix)
-                    .is_some_and(|rest| rest.starts_with('/'))
-            };
-            within(mode) || !within(&mode[..at + "/options".len()])
-        };
+        let reaches = |at: &&String| in_scope(at, path);
         let last_move = self.moves.iter().rfind(reaches);
         let selected_after_move = matches!(entry, ResolvedRef::StepResult(result)
         if matches!(result.role, StepResultRole::Selection | StepResultRole::Objects)
@@ -4047,7 +4055,56 @@ mod tests {
             you_do.clone()
         ]));
         assert!(!linked(vec![json!({"steps":[draw]}), you_do.clone()]));
-        assert!(!linked(vec![json!({"steps":[decided]}), you_do]));
+        assert!(!linked(vec![json!({"steps":[decided]}), you_do.clone()]));
+        // CR 701.21a: a bare mandatory sacrifice may find nothing, so "If
+        // you do" follows it; "If you don't" and an each-player sacrifice
+        // do not.
+        let sacrifice = json!({"effect":"sacrifice","who":{"player":"you"},
+            "what":{"ref":"filter","filter":{"types":["creature"]},"count":one}});
+        assert!(linked(vec![json!({"steps":[sacrifice]}), you_do.clone()]));
+        assert!(!linked(vec![json!({"steps":[sacrifice]}), you_dont]));
+        let mut each = sacrifice.clone();
+        each["who"] = json!({"player":"each-player"});
+        assert!(!linked(vec![json!({"steps":[each]}), you_do]));
+    }
+
+    #[test]
+    fn a_move_hides_antecedents_only_within_its_own_mode() {
+        let mode = |option: usize, rest: &str| format!("/modes/options/{option}{rest}");
+        let moved = mode(0, "/effects/0/steps/0");
+        // CR 700.2: a later instruction of the same mode, or of the ability
+        // after the modal choice, follows the move; another mode does not.
+        assert!(in_scope(&moved, &mode(0, "/effects/1/steps/0/what")));
+        assert!(!in_scope(&moved, &mode(1, "/effects/0/steps/0/what")));
+        assert!(in_scope(
+            "/effects/0/steps/0",
+            &mode(1, "/effects/0/steps/0/what")
+        ));
+    }
+
+    #[test]
+    fn that_many_counts_the_previous_single_player_move() {
+        let one = json!({"amount":"fixed","value":1});
+        let discard = json!({"effect":"discard","who":{"player":"you"},
+            "what":{"ref":"all","filter":{"cls":"card","zone":{"zone":"hand","owner":"your"}}}});
+        let draw = json!({"effect":"draw","who":{"player":"you"},"amount":{"amount":"that-much"}});
+        let producer = |steps: Vec<Value>| {
+            let ability =
+                ast::Ability::deserialize(json!({"kind":"spell","effects":[{"steps":steps}]}))
+                    .unwrap();
+            AbilityPaths::new(&ability).counted_producer("/effects/0/steps/1/amount")
+        };
+        assert_eq!(
+            producer(vec![discard.clone(), draw.clone()]).as_deref(),
+            Some("/effects/0/steps/0")
+        );
+        // CR 608.2c: each player's discard is a per-player count, and an
+        // instruction that moves nothing is no producer.
+        let mut each = discard.clone();
+        each["who"] = json!({"player":"each-player"});
+        assert_eq!(producer(vec![each, draw.clone()]), None);
+        let gain = json!({"effect":"gain-life","who":{"player":"you"},"amount":one});
+        assert_eq!(producer(vec![gain, draw]), None);
     }
 
     #[test]

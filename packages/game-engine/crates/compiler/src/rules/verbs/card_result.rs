@@ -10,6 +10,8 @@
 //! name the actual new incarnation. An explicit "exiled this way" names
 //! the unique earlier exile in its sequence. A singular mention needs a
 //! single-object producer.
+//! CR 608.2c: "that many" after the immediately preceding discard is the
+//! number of cards that instruction discarded.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
@@ -130,8 +132,6 @@ pub(crate) enum ResultFamily {
     Draw,
     Discard,
     Mill,
-    /// CR 701.21a: the permanents a player sacrificed.
-    Sacrifice,
     /// CR 406.2: a move to exile.
     Exile,
     /// CR 400.3: a move to a hand or onto the battlefield.
@@ -142,9 +142,7 @@ impl ResultFamily {
     fn produces(self, verb: &Verb) -> bool {
         match (self, verb) {
             (Self::Draw, Verb::Draw { .. }) => true,
-            (Self::Discard, Verb::Discard { .. })
-            | (Self::Mill, Verb::Mill { .. })
-            | (Self::Sacrifice, Verb::Sacrifice { .. }) => true,
+            (Self::Discard, Verb::Discard { .. }) | (Self::Mill, Verb::Mill { .. }) => true,
             (
                 Self::Exile,
                 Verb::Move {
@@ -315,15 +313,10 @@ pub(super) fn counted(cx: &mut StepCx<'_>) -> Result<Amount, Failure> {
         .instructions
         .last()
         .and_then(|Instruction::Kernel { node, .. }| node.verb());
-    let family = [
-        ResultFamily::Discard,
-        ResultFamily::Sacrifice,
-        ResultFamily::Exile,
-    ]
-    .into_iter()
-    .find(|family| last.is_some_and(|verb| family.produces(verb)))
-    .ok_or_else(|| operand("result", "unbound_counted_result"))?;
-    if link(cx, family)? + 1 != cx.program.instructions.len() {
+    if !last.is_some_and(|verb| ResultFamily::Discard.produces(verb)) {
+        return Err(operand("result", "unbound_counted_result"));
+    }
+    if link(cx, ResultFamily::Discard)? + 1 != cx.program.instructions.len() {
         return Err(operand("result", "unbound_counted_result"));
     }
     Ok(Amount::Var {
