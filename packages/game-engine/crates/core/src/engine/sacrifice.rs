@@ -38,12 +38,19 @@ impl RulesTxn {
         entry: &'a StackInstance,
     ) -> Option<(&'a SacrificeFilter, u32, Option<ObjectId>)> {
         match entry.kind {
-            StackKind::Spell => self
-                .program_for(entry)
-                .ok()?
-                .additional_sacrifice
-                .as_ref()
-                .map(|f| (f, 1, None)),
+            StackKind::Spell => {
+                if matches!(entry.cast_from, Zone::Graveyard { .. })
+                    && let Some(mtg_contracts::GraveyardPayment::Sacrifice { filter, count }) =
+                        &self.stack_definition(entry).ok()?.graveyard_payment
+                {
+                    return Some((filter, *count, None));
+                }
+                self.program_for(entry)
+                    .ok()?
+                    .additional_sacrifice
+                    .as_ref()
+                    .map(|f| (f, 1, None))
+            }
             StackKind::Activated { ability, .. } => match &self
                 .stack_definition(entry)
                 .ok()?

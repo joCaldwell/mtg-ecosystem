@@ -277,6 +277,10 @@ export type Amount =
       set: SetExpr;
     }
   | {
+      amount: "count_players";
+      players: PlayerExpr;
+    }
+  | {
       amount: "count_chosen_creature_type";
       set: SetExpr;
       var: number;
@@ -2062,6 +2066,26 @@ export type Capability =
  */
 export type FaceDownKind = "morph" | "megamorph";
 /**
+ * CR 601.2h, 702.34a, 702.133a: a graveyard cast can owe a nonmana
+ * payment in addition to its mana, while the same card in hand does not.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "GraveyardPayment".
+ */
+export type GraveyardPayment =
+  | {
+      amount: ExactQuantity;
+      kind: "life";
+    }
+  | {
+      count: number;
+      filter: SacrificeFilter;
+      kind: "sacrifice";
+    }
+  | {
+      kind: "discard_card";
+    };
+/**
  * How the two printed parts of one physical card relate (CR 712, 715).
  * <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
  *
@@ -2478,6 +2502,7 @@ export interface Definition {
    * and is exiled whenever it would leave the stack.
    */
   flashback?: ManaCost | null;
+  graveyard_payment?: GraveyardPayment | null;
   improvise?: boolean;
   intrinsic_zone: FunctioningZone | null;
   keywords?: KeywordAbility[];

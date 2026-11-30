@@ -388,10 +388,13 @@ Grants never follow a successor incarnation; ordering never comes from object
 IDs or map iteration; simultaneous competing attachments reject (CR 613.7m).
 
 Equip announces one controlled creature at sorcery timing and moves the
-Equipment if both incarnations remain legal. Enchant creature, artifact, land
-and permanent use one predicate for targeting and ongoing legality; enchant
-player rejects. Protection or an ineligible host sends an Aura to its owner's
-graveyard and detaches Equipment (CR 704.5m–n). Attachment scopes apply keyword
+Equipment if both incarnations remain legal. Equip can require a legendary
+creature or a creature of one supported subtype when targeting (CR 702.6c).
+Enchant permanent, one permanent type or a union of permanent types uses
+the same type test for targeting, entry and ongoing legality. Enchant player
+rejects at the player host boundary. Protection or an ineligible host sends an
+Aura to its owner's graveyard and detaches Equipment (CR 704.5m–n).
+Attachment scopes apply keyword
 grants, combat restrictions and signed stats to the current host. Attack and
 combat-damage triggers match the host at the event; dies triggers read the
 pre-event attachment (CR 603.10a).

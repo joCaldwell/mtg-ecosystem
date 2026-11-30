@@ -303,9 +303,13 @@ impl RulesTxn {
                         }
                         FaceDownCast::cast_cost()
                     }
-                    // CR 702.81a: retrace pays the mana cost; its land
-                    // discard is a chosen-object cost.
-                    Zone::Graveyard { .. } if definition.retrace => {
+                    // CR 702.81a, 702.133a: retrace and jump-start use the
+                    // mana cost; their discard is a chosen-object cost.
+                    Zone::Graveyard { .. }
+                        if definition.retrace
+                            || definition.graveyard_payment
+                                == Some(mtg_contracts::GraveyardPayment::DiscardCard) =>
+                    {
                         definition.characteristics.mana_cost.clone()
                     }
                     // CR 702.138a, 118.9: the escape cost replaces it.

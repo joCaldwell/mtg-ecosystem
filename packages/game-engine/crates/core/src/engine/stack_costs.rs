@@ -1198,7 +1198,7 @@ impl RulesTxn {
         self.validate_paid_chosen_cost(entry)?;
         // CR 601.2a, 702.34a, 903.8: a spell is cast by its owner from that
         // owner's own hand, from the command zone as that owner's commander,
-        // or from that owner's own graveyard only with flashback. No other
+        // or from that owner's own graveyard with a supported permission. No other
         // origin exists for a cast spell (a copy is never cast).
         if entry.kind.is_spell() && !self.is_spell_copy(entry) {
             let owner = self
@@ -1223,7 +1223,7 @@ impl RulesTxn {
                     Zone::Graveyard { owner: from } => {
                         from == owner && {
                             let d = self.stack_definition(entry)?;
-                            d.flashback.is_some() || d.retrace || d.escape.is_some()
+                            d.can_cast_from_graveyard()
                         }
                     }
                     // CR 715.3d: an adventurer exiled by its resolving

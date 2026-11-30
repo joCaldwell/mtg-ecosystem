@@ -16,6 +16,11 @@ pub enum Amount {
     Count {
         set: SetExpr,
     },
+    /// CR 601.2f: the number of live players in a relative player set as
+    /// a cost locks.
+    CountPlayers {
+        players: PlayerExpr,
+    },
     /// CR 608.2h: the members of a public set with a type chosen in
     /// the enclosing resolution.
     CountChosenCreatureType {

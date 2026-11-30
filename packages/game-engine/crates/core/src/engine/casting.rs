@@ -44,16 +44,15 @@ impl RulesTxn {
             return Err(RuleError::illegal("card cannot be cast as that face"));
         }
         let definition = root.face(face).ok_or("missing cast face")?;
-        // CR 702.34a: flashback permits casting from its owner's graveyard.
+        // CR 702.34a, 702.81a, 702.133a, 702.138a: a printed graveyard
+        // route permits the owner to cast the card from their graveyard.
         // CR 715.3d: an exiled Adventure's controller may cast its card, but
         // not as an Adventure.
         if !(object.zone == (Zone::Hand { owner: player })
             || (object.zone == (Zone::Command { owner: player })
                 && self.state.rules.commanders.history(card).is_some())
             || (object.zone == (Zone::Graveyard { owner: player })
-                && (definition.flashback.is_some()
-                    || definition.retrace
-                    || definition.escape.is_some()))
+                && definition.can_cast_from_graveyard())
             || (object.zone == Zone::Exile
                 && object.adventure_player == Some(player)
                 && face == CardFace::Front))
@@ -105,6 +104,29 @@ impl RulesTxn {
             return Err(RuleError::illegal(
                 "retrace requires a land card to discard",
             ));
+        }
+        if object.zone == (Zone::Graveyard { owner: player }) {
+            use mtg_contracts::GraveyardPayment;
+            match &definition.graveyard_payment {
+                Some(GraveyardPayment::DiscardCard)
+                    if !self.state.rules.objects.values().any(|o| {
+                        o.zone == (Zone::Hand { owner: player })
+                            && !self.state.rules.tokens.contains_key(&o.id.card)
+                    }) =>
+                {
+                    return Err(RuleError::illegal(
+                        "graveyard cast requires a card to discard",
+                    ));
+                }
+                Some(GraveyardPayment::Sacrifice { filter, count })
+                    if self.sacrifice_candidates(player, filter).len() < *count as usize =>
+                {
+                    return Err(RuleError::illegal(
+                        "graveyard cast requires permanents to sacrifice",
+                    ));
+                }
+                _ => {}
+            }
         }
         // CR 702.138a, 601.2b: an escape cast needs enough other cards to exile.
         if let Some(escape) = &definition.escape
@@ -223,10 +245,10 @@ impl RulesTxn {
     }
 
     /// Quote an ordinary front-face cast for its priority holder using the
-    /// same cost construction that will lock at CR 601.2f, including a
-    /// graveyard cast's flashback or escape cost or retrace's mana cost (CR
-    /// 702.34a, 702.81a, 702.138a). Optional and hybrid costs are left to
-    /// their respective announcement choices.
+    /// same cost construction that will lock at CR 601.2f, including the
+    /// mana cost on the announced graveyard route (CR 702.34a, 702.81a,
+    /// 702.133a, 702.138a). Optional and hybrid costs are left to their
+    /// respective announcement choices.
     pub fn quote_cast_cost(
         &self,
         viewer: PlayerId,
@@ -252,6 +274,13 @@ impl RulesTxn {
         };
         let definition = self.copiable_definition(source)?;
         self.validate_ordinary_cast_quote(definition, viewer)?;
+        if matches!(proposal.cast_from, Zone::Graveyard { .. })
+            && let Some(mtg_contracts::GraveyardPayment::Life { amount }) =
+                &definition.graveyard_payment
+            && !self.state.rules.players[viewer.0 as usize].can_pay_life(amount)
+        {
+            return Err("insufficient life for graveyard cast".into());
+        }
         self.casting_cost(source, viewer, proposal.cast_from, x)
     }
 
@@ -627,9 +656,6 @@ impl RulesTxn {
             ) => Frame::Targets { cast },
         })
     }
-    /// CR 702.34a: a spell whose flashback cost was paid (the one way a spell
-    /// is cast from a graveyard) is exiled instead of moving anywhere else as
-    /// it leaves the stack. A copy was never cast and keeps `destination`.
     /// CR 715.3d: a spell cast from exile with an Adventure's permission is
     /// its card's normal characteristics.
     pub(super) fn adventurer_cast_from_exile(&self, entry: &StackInstance) -> Result<bool, String> {
@@ -648,12 +674,14 @@ impl RulesTxn {
             && self.definition(entry.source.card)?.layout == FaceLayout::Adventurer)
     }
     pub(super) fn stack_departure(&self, entry: &StackInstance, destination: Zone) -> Zone {
-        // CR 702.81a: a retrace spell has no departure replacement.
+        // CR 702.34a, 702.133a: flashback and jump-start exile the card when
+        // it would leave the stack. Retrace has no departure replacement.
         if entry.kind.is_spell()
             && matches!(entry.cast_from, Zone::Graveyard { .. })
-            && self
-                .stack_definition(entry)
-                .is_ok_and(|d| d.flashback.is_some())
+            && self.stack_definition(entry).is_ok_and(|d| {
+                d.flashback.is_some()
+                    || d.graveyard_payment == Some(mtg_contracts::GraveyardPayment::DiscardCard)
+            })
         {
             Zone::Exile
         } else {

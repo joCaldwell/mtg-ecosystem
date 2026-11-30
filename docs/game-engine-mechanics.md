@@ -381,8 +381,9 @@ Stack targets use public handles and exclude incomplete entries and the
 targeting invocation. Spell filters read types, exclusions and stack mana
 value, including announced X. Uncounterable spells remain legal targets.
 Countered abilities leave the stack; countered spells go to their owners'
-graveyards, with flashback exile applied on departure. An audited fixed generic
-tax offers the target spell's controller payment (CR 118.12a, 701.6, 702.34a).
+graveyards, with flashback and jump-start exile applied on departure. An
+audited fixed generic tax offers the target spell's controller payment (CR
+118.12a, 701.6, 702.34a, 702.133a).
 Paid costs stay spent. Spell copies are counterable nonlegendary token spells.
 
 Target legality is checked at proposal and resolution start; losing it during
@@ -422,6 +423,8 @@ Cost keywords with dedicated announcement or payment cells are `Executes`-only.
   permanents at CR 601.2f (CR 702.41), each instance using the stack-static
   cost lock. Parameters: artifact, creature, artifact creature, enchantment,
   token, supported subtypes, historic permanents and outlaws.
+- **Undaunted** reduces generic mana by one per live opponent for each printed
+  instance at the same cost lock (CR 702.125). Develop quotes that total.
 - **Cost changes** "costs {N} less/more [for each ...] [if ...]" apply as the
   total locks (CR 601.2f): spells' static changes and an activated ability's own
   `cost_changes`, read from the source like its statics and locked on the
@@ -489,9 +492,15 @@ Cost keywords with dedicated announcement or payment cells are `Executes`-only.
   lists the machinery still needed by madness, bestow, foretell, cascade
   and rebound.
 - **Flashback** (instant/sorcery without X or hybrid) casts from its owner's
-  graveyard at normal timing (CR 702.34a, 118.9) and is exiled instead of
-  leaving the stack any other way; an abandoned cast returns it to the
-  graveyard (CR 733.1). The public stack entry marks it.
+  graveyard at normal timing (CR 702.34a, 118.9). Its alternative cost supports
+  fixed mana, fixed life payment or sacrificing a fixed number of creatures
+  or lands of one basic land type. A nonmana payment can also accompany fixed
+  mana. The public stack entry marks it and the spell is exiled on departure.
+  An abandoned cast returns it to the graveyard (CR 733.1).
+- **Jump-start** casts from its owner's graveyard at normal timing for its
+  mana cost and discarding one card as a private chosen-object cost. The
+  cast requires a card to discard and exiles the spell on departure
+  (CR 702.133a, 601.2h).
 - **Retrace** (instant/sorcery without X or flashback) also casts from its
   owner's graveyard at normal timing for its mana cost, discarding one land
   card from hand as a chosen-object cost after mana; it is not offered without
@@ -501,7 +510,7 @@ Cost keywords with dedicated announcement or payment cells are `Executes`-only.
   replaces the mana cost and whose exile picks N other own graveyard cards
   after mana; it is not offered with fewer, and the spell leaves the stack
   normally (CR 118.9, 702.138a). Other escape costs and "escapes with" reject.
-  Develop plans retrace and escape only from the engine quote.
+  Develop plans chosen-payment graveyard casts from the engine quote.
 - **Additional sacrifice** ("As an additional cost to cast this spell,
   sacrifice a/an [quality]") is paid after mana and not offered with nothing to
   sacrifice (CR 601.2b, 701.21a). Other additional costs reject as

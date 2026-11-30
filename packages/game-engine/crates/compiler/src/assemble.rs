@@ -69,6 +69,7 @@ pub(crate) fn shell(
         source_labels: None,
         x_mana_cost: printed_cost.x,
         flashback: None,
+        graveyard_payment: None,
         face_down: None,
         retrace: false,
         escape: None,
