@@ -154,8 +154,14 @@ impl RulesTxn {
                         // This solver uses independent static source bundles. A
                         // counted activation needs the board after earlier taps.
                         ManaProduction::Counted { .. } => {}
+                        ManaProduction::SourceCounters { color, counter } => {
+                            let amount = self.current(source)?.counter_count(counter);
+                            if amount > Quantity::zero() {
+                                options.push(vec![(*color, amount)]);
+                            }
+                        }
                         production @ ManaProduction::ChooseDevotion {} => {
-                            for color in self.mana_colors(player, production)? {
+                            for color in self.mana_colors(player, production, Some(source))? {
                                 let amount = self.devotion(player, &[color])?;
                                 if amount > Quantity::zero() {
                                     options.push(vec![(color, amount)]);
@@ -163,7 +169,7 @@ impl RulesTxn {
                             }
                         }
                         production => options.extend(
-                            self.mana_colors(player, production)?
+                            self.mana_colors(player, production, Some(source))?
                                 .into_iter()
                                 .map(|color| vec![(color, one.clone())]),
                         ),

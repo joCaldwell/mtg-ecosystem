@@ -258,6 +258,34 @@ fn rule(
     ability(functioning_zone, StaticEffect::Rule { rule, condition })
 }
 
+/// CR 400.7d, 702.33e: the condition and the entry placement refer to
+/// the same arriving permanent and the cast that put it on the stack.
+pub(crate) fn kicked_entry_counters(
+    effect: &ast::StaticEffect,
+) -> Option<&ast::StaticEffectEntersWithCounters> {
+    let ast::StaticEffect::Conditional(clause) = effect else {
+        return None;
+    };
+    let ast::Condition::Kicked(kicked) = &*clause.condition else {
+        return None;
+    };
+    let ast::StaticEffect::EntersWithCounters(counters) = &*clause.effect else {
+        return None;
+    };
+    (clause.otherwise.is_none()
+        && entry_source(&kicked.what)
+        && kicked.kicker_cost.is_none()
+        && kicked.comparison.op == ast::ComparisonOp::Ge
+        && matches!(&*kicked.comparison.value, ast::Amount::Fixed(n) if n.value == 1)
+        && matches!(&*counters.what, ast::ObjectRef::It(_))
+        && counters.multiplier.is_none()
+        && counters.additional.is_none()
+        && counters.condition.is_none()
+        && counters.condition_kind.is_none()
+        && counters.bindings.is_none())
+    .then_some(counters)
+}
+
 pub(crate) fn lower_static(
     effect: &ast::StaticEffect,
     site: &StaticSite<'_>,
@@ -291,6 +319,29 @@ pub(crate) fn lower_static(
             if x.otherwise.is_some() {
                 return Err(gap("conditional:otherwise"));
             }
+            // CR 400.7d, 702.33e: a fixed entry placement may depend on
+            // the entrant's linked caster declaration. Compound entry riders
+            // still require their own entry operations.
+            if matches!(&*x.condition, ast::Condition::Kicked(_)) {
+                let counters = kicked_entry_counters(effect).ok_or_else(|| {
+                    if matches!(&*x.effect, S::EntersWithCounters(_)) {
+                        gap("conditional:kicked-entry")
+                    } else {
+                        gap("conditional:kicked-entry-rider")
+                    }
+                })?;
+                let kind = object_counter_kind(&counters.counter.r#type)
+                    .map_err(|_| gap("enters-with-counters:kind"))?;
+                return Ok(vec![ability(
+                    Battlefield,
+                    StaticEffect::EntersWithCostCounters {
+                        kind,
+                        count: fixed_nonnegative(&counters.count)?,
+                        identity: mtg_contracts::KICKER_COST.into(),
+                        per_payment: false,
+                    },
+                )]);
+            }
             let guard = condition(&x.condition)?;
             let mut abilities = lower_static(&x.effect, site)?;
             for a in &mut abilities {
@@ -314,7 +365,8 @@ pub(crate) fn lower_static(
                         return Err(gap("entry-choice:conditional"));
                     }
                     StaticEffect::EntersWithCounters { .. }
-                    | StaticEffect::EntersWithAnnouncedXCounters { .. } => {
+                    | StaticEffect::EntersWithAnnouncedXCounters { .. }
+                    | StaticEffect::EntersWithCostCounters { .. } => {
                         return Err(gap("enters-with-counters:conditional"));
                     }
                     // CR 604.3a(5): a conditional value is not a CDA.
@@ -568,8 +620,16 @@ pub(crate) fn lower_static(
                     }
                     Some(set)
                 }
-                Some(ast::Amount::KickerCount(_)) => {
-                    return Err(gap("enters-with-counters:kicker-count"));
+                Some(ast::Amount::KickerCount(amount)) if entry_source(&amount.of) => {
+                    return Ok(vec![ability(
+                        Battlefield,
+                        StaticEffect::EntersWithCostCounters {
+                            kind,
+                            count,
+                            identity: mtg_contracts::KICKER_COST.into(),
+                            per_payment: true,
+                        },
+                    )]);
                 }
                 Some(_) => return Err(gap("enters-with-counters:multiplier")),
             };

@@ -2,6 +2,27 @@
 //! invocation. A spell copy retains those decisions under CR 707.10.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+
+/// CR 601.2b: each announcement must name a declaration offered by this
+/// invocation. Only a repeatable declaration may occur more than once.
+pub(super) fn validate_cost_selections<'a>(
+    declarations: impl IntoIterator<Item = &'a OptionalAdditionalManaCost>,
+    selected: &[String],
+) -> Result<(), String> {
+    let declarations = declarations.into_iter().collect::<Vec<_>>();
+    let mut singles = BTreeSet::new();
+    for identity in selected {
+        let cost = declarations
+            .iter()
+            .find(|cost| cost.identity == *identity)
+            .ok_or("foreign optional cost selection")?;
+        if !cost.repeatable && !singles.insert(identity) {
+            return Err("duplicate optional cost selection".into());
+        }
+    }
+    Ok(())
+}
+
 impl RulesTxn {
     /// CR 118.9, 601.2b: the printed alternative cost an original cast may
     /// announce. Only casts from hand or the command zone offer it; a
@@ -44,15 +65,10 @@ impl RulesTxn {
             || !top.kind.is_spell()
             || declarations.is_empty()
             || top.selected_additional_costs.is_some()
-            || selected.len() > declarations.len()
-            || selected.iter().enumerate().any(|(i, identity)| {
-                selected[..i].contains(identity)
-                    || !declarations.iter().any(|c| c.identity == *identity)
-            })
         {
-            return Err("foreign, duplicate or stale optional cost selection".into());
+            return Err("stale optional cost selection".into());
         }
-        Ok(())
+        validate_cost_selections(declarations, selected)
     }
     pub(super) fn bind_additional_costs(&mut self, cast: Casting) -> Result<(), String> {
         let input = self
@@ -97,14 +113,9 @@ impl RulesTxn {
                 Err("missing optional cost announcement identity".into())
             };
         };
-        if !entry.kind.is_spell()
-            || selected.len() > declarations.len()
-            || selected.iter().enumerate().any(|(i, id)| {
-                selected[..i].contains(id) || !declarations.iter().any(|c| c.identity == *id)
-            })
-        {
+        if !entry.kind.is_spell() {
             return Err("optional cost declaration/selection/locked total invariant".into());
         }
-        Ok(())
+        validate_cost_selections(declarations, selected)
     }
 }

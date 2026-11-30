@@ -931,6 +931,8 @@ pub enum SpellResolution {
 }
 /// CR 702.27a: the optional mana cost that changes successful spell completion.
 pub const BUYBACK_COST: &str = "buyback";
+/// CR 702.33a/c: the one linked kicker declaration of an admitted spell.
+pub const KICKER_COST: &str = "kicker";
 /// CR 702.74a: the alternative cost whose payment makes the entering
 /// permanent's controller sacrifice it.
 pub const EVOKE_COST: &str = "evoke";
@@ -955,6 +957,9 @@ pub struct OptionalAdditionalManaCost {
     pub identity: String,
     pub source_block: u32,
     pub mana: ManaCost,
+    /// CR 601.2b, 702.33c: the caster may announce this cost more than once.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repeatable: bool,
     /// An effect of resolving a permanent spell whose alternative cost was paid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permanent_completion: Option<PermanentCompletion>,
@@ -1185,6 +1190,12 @@ pub enum ManaProduction {
         zone: kir::ZoneExpr,
         filter: kir::Pred,
         factor: Quantity,
+    },
+    /// CR 605.3b, 608.2h: add one of this type for each named counter
+    /// currently on the mana ability's source.
+    SourceCounters {
+        color: Color,
+        counter: kir::CounterKind,
     },
     Bundles {
         options: Vec<Vec<Color>>,
