@@ -500,7 +500,17 @@ fn as_enters_reads_exactly_one_unqualified_controller_choice() {
         |step| json!({"static":"as-enters","what":{"ref":"self"},"effects":[{"steps":[step]}]});
     for (step, expected) in [
         (choose("creature-type"), CreatureType),
-        (choose("color"), Color),
+        (choose("color"), Color { excluding: vec![] }),
+        (
+            {
+                let mut other = choose("color");
+                other["excluding"] = json!(["green"]);
+                other
+            },
+            Color {
+                excluding: vec![mtg_contracts::Color::G],
+            },
+        ),
         (choose_player("a-player"), Player { opponent: false }),
         (choose_player("an-opponent"), Player { opponent: true }),
     ] {

@@ -247,12 +247,22 @@ struct Choice {
 }
 
 /// CR 614.12, 607.2d: the choices "as this enters" abilities make, which the
-/// face's other abilities name as "the chosen" value.
+/// face's other abilities name as "the chosen" value. A static group's
+/// sentences ("This land enters tapped. As it enters, choose a color") are
+/// one block, so an "as this enters" member is an entry block too.
 fn entry_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
+    let entry = |effect: &ast::StaticEffect| match effect {
+        ast::StaticEffect::AsEnters(_) => true,
+        ast::StaticEffect::Group(group) => group
+            .effects
+            .iter()
+            .any(|member| matches!(member, ast::StaticEffect::AsEnters(_))),
+        _ => false,
+    };
     let mut choices = vec![];
     for (block, ability) in abilities.iter().enumerate() {
-        if let ast::Ability::Static(entry) = ability
-            && matches!(&*entry.effect, ast::StaticEffect::AsEnters(_))
+        if let ast::Ability::Static(static_ability) = ability
+            && entry(&static_ability.effect)
         {
             let evidence = ScalarEvidence::new(ability);
             choices.extend(evidence.made.into_iter().map(|(step, category)| Choice {

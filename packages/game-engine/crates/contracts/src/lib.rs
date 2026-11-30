@@ -1261,6 +1261,13 @@ pub enum ManaProduction {
     AnyColor,
     /// CR 607.2d: the linked public color chosen as the source entered.
     SourceChosenColor,
+    /// CR 106.1a, 607.2d: one mana of a color in `colors` or of the linked
+    /// color chosen as the source entered ("Add {G} or one mana of the
+    /// chosen color"). Like [`Self::SourceChosenColor`], it is bound by
+    /// [`Self::bind_color`] before anything adds or plans its mana.
+    ChooseOrSourceChosen {
+        colors: Vec<Color>,
+    },
     CommanderColor,
     /// `amount` mana of one color its controller chooses from `colors` as
     /// the ability resolves (CR 106.1a, 605.3b): "Add {W} or {U}" and "Add
@@ -1297,11 +1304,35 @@ pub enum ManaReplacementCondition {
 }
 
 impl ManaProduction {
+    /// Whether the production reads the source's entry color (CR 607.2d)
+    /// and so needs [`Self::bind_color`] before use.
+    pub fn reads_source_chosen(&self) -> bool {
+        matches!(
+            self,
+            Self::SourceChosenColor | Self::ChooseOrSourceChosen { .. }
+        )
+    }
+
     pub fn bind_color(&self, chosen: Option<Color>) -> Self {
         match self {
             Self::SourceChosenColor => Self::Fixed {
                 symbols: chosen.into_iter().collect(),
             },
+            Self::ChooseOrSourceChosen { colors } => {
+                let mut colors = colors.clone();
+                if let Some(color) = chosen.filter(|color| !colors.contains(color)) {
+                    colors.push(color);
+                }
+                match colors.as_slice() {
+                    [color] => Self::Fixed {
+                        symbols: vec![*color],
+                    },
+                    _ => Self::Choose {
+                        colors,
+                        amount: Quantity::from(1),
+                    },
+                }
+            }
             production => production.clone(),
         }
     }

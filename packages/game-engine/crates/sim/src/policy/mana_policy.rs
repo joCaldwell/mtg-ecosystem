@@ -480,6 +480,8 @@ fn production_colors(
     match active_production(view, controller, mana) {
         ManaProduction::Fixed { symbols } => symbols.clone(),
         ManaProduction::SourceChosenColor => vec![],
+        // Unbound, only the printed colors are known.
+        ManaProduction::ChooseOrSourceChosen { colors } => colors.clone(),
         ManaProduction::Instead { .. } => vec![],
         ManaProduction::Counted { color, .. } => vec![*color],
         ManaProduction::SourceCounters { color, counter } => source

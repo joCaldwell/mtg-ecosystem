@@ -645,7 +645,8 @@ fn entry_source(what: &ast::ObjectRef) -> bool {
 }
 
 /// CR 614.1c, 614.12a: the entering permanent's controller makes a
-/// single, unqualified choice as part of the entry replacement.
+/// single, unqualified choice as part of the entry replacement. A color
+/// choice may exclude named colors (CR 105.1).
 fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
     use kir::EntryChoiceSpec as Choice;
     let [
@@ -696,14 +697,20 @@ fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
                 for_each_vote: None,
                 duration: None,
                 count: None,
-                excluding: None,
+                excluding,
                 options: None,
                 among: None,
             } = value.as_ref()
             else {
                 return None;
             };
-            (who, Choice::Color)
+            // CR 105.1: "a color other than green" excludes named colors.
+            let excluding: Vec<_> = excluding
+                .iter()
+                .flatten()
+                .map(crate::operands::color)
+                .collect();
+            (who, Choice::Color { excluding })
         }
         ast::Effect::ChooseObject(value) => {
             let ast::EffectChooseObject {

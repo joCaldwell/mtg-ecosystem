@@ -226,6 +226,32 @@ fn production(mana: &ast::ManaProduction) -> Result<ManaProduction, Failure> {
         {
             ManaProduction::CommanderColor
         }
+        // CR 106.1a, 607.2d: "Add {G} or one mana of the chosen color".
+        M::Choice(choice)
+            if choice
+                .options
+                .iter()
+                .any(|option| matches!(option, M::ChosenColor(_))) =>
+        {
+            let mut colors = vec![];
+            let mut chosen = 0;
+            for option in &choice.options {
+                match production(option)? {
+                    ManaProduction::Fixed { symbols } if symbols.len() == 1 => {
+                        if colors.contains(&symbols[0]) || symbols[0] == Color::C {
+                            return Err(unsupported_production());
+                        }
+                        colors.push(symbols[0]);
+                    }
+                    ManaProduction::SourceChosenColor => chosen += 1,
+                    _ => return Err(unsupported_production()),
+                }
+            }
+            if chosen != 1 || colors.is_empty() {
+                return Err(unsupported_production());
+            }
+            ManaProduction::ChooseOrSourceChosen { colors }
+        }
         M::Choice(choice) => {
             let mut bundles = vec![];
             for option in &choice.options {

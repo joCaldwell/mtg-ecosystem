@@ -794,6 +794,23 @@ fn linked_entry_choice(
             Category::Color
         }
         (BlockKind::Static, "/effect/what/filter/chosenColor") => Category::Color,
+        // CR 106.1a: "Add {G} or one mana of the chosen color".
+        (BlockKind::Activated, path)
+            if path
+                .strip_prefix("/effects/0/steps/0/mana/options/")
+                .and_then(|rest| rest.strip_suffix("/choice"))
+                .and_then(|index| index.parse::<usize>().ok())
+                .is_some_and(|index| {
+                    mana.is_some_and(|mana| {
+                        matches!(&*mana.mana,
+                        ast::ManaProduction::Choice(choice)
+                            if matches!(choice.options.get(index),
+                                Some(ast::ManaProduction::ChosenColor(_))))
+                    })
+                }) =>
+        {
+            Category::Color
+        }
         _ => return false,
     };
     let Some(ast::Ability::Static(producer)) = usize::try_from(link.block)
@@ -802,14 +819,31 @@ fn linked_entry_choice(
     else {
         return false;
     };
-    let ast::StaticEffect::AsEnters(entry) = &*producer.effect else {
-        return false;
+    // CR 614.12: the entry ability alone, or one member of a static group.
+    let (entry, prefix) = match &*producer.effect {
+        ast::StaticEffect::AsEnters(entry) => (entry, "/effect".to_owned()),
+        ast::StaticEffect::Group(group) => {
+            let mut members =
+                group
+                    .effects
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, member)| match member {
+                        ast::StaticEffect::AsEnters(entry) => Some((entry, i)),
+                        _ => None,
+                    });
+            let (Some((entry, i)), None) = (members.next(), members.next()) else {
+                return false;
+            };
+            (entry, format!("/effect/effects/{i}"))
+        }
+        _ => return false,
     };
     let step = entry
         .effects
         .first()
         .and_then(|sentence| sentence.steps.first());
-    link.step == "/effect/effects/0/steps/0"
+    link.step == format!("{prefix}/effects/0/steps/0")
         && match category {
             Category::CreatureType => matches!(step, Some(ast::Effect::CreatureType(_))),
             Category::Color => matches!(step, Some(ast::Effect::Color(_))),

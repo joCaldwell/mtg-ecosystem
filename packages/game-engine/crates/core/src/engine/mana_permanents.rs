@@ -317,7 +317,7 @@ impl RulesTxn {
         source: ObjectId,
         mut ability: ManaAbility,
     ) -> Result<ManaAbility, String> {
-        if matches!(ability.production, ManaProduction::SourceChosenColor) {
+        if ability.production.reads_source_chosen() {
             let chosen = self
                 .current(source)?
                 .entry_selection
@@ -532,7 +532,9 @@ impl RulesTxn {
     ) -> Result<Vec<Color>, String> {
         Ok(match self.active_mana_production(player, production)? {
             ManaProduction::Fixed { symbols } => symbols.clone(),
-            ManaProduction::SourceChosenColor => return Err("unbound mana production".into()),
+            ManaProduction::SourceChosenColor | ManaProduction::ChooseOrSourceChosen { .. } => {
+                return Err("unbound mana production".into());
+            }
             ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
             ManaProduction::Counted {
                 color,
