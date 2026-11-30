@@ -404,7 +404,11 @@ fn requirement(d: &Decision<Rules>, attacker: ObjectId) -> (u32, Vec<Candidate<R
 /// Advance past a declaration that costs nothing: no payment is asked.
 fn unpaid(g: &mut Game) {
     let next = Driver::request(g, u64::MAX);
-    assert!(!matches!(next.shape, Shape::Pay { .. }), "{:?}", next.reason);
+    assert!(
+        !matches!(next.shape, Shape::Pay { .. }),
+        "{:?}",
+        next.reason
+    );
 }
 
 /// CR 508.1d: a creature that attacks each combat if able is not obliged
@@ -415,14 +419,15 @@ fn unpaid(g: &mut Game) {
 #[test]
 fn a_must_attack_creature_is_obliged_only_when_some_defender_is_free() {
     let opponents = [P1, PlayerId(2), PlayerId(3)];
-    let setup = |taxing: &[PlayerId]| {
-        let mut b = board_with(vec![lowered(PROPAGANDA), lowered(JUGGERNAUT)])
-            .permanent_or_hand("Juggernaut", 0, 0, false);
-        for seat in taxing {
-            b = b.permanent_or_hand("Propaganda", seat.0, seat.0, false);
-        }
-        Game::new(b.libraries("Plains", 4).prepare())
-    };
+    let setup =
+        |taxing: &[PlayerId]| {
+            let mut b = board_with(vec![lowered(PROPAGANDA), lowered(JUGGERNAUT)])
+                .permanent_or_hand("Juggernaut", 0, 0, false);
+            for seat in taxing {
+                b = b.permanent_or_hand("Propaganda", seat.0, seat.0, false);
+            }
+            Game::new(b.libraries("Plains", 4).prepare())
+        };
     let defenders: Vec<_> = opponents
         .iter()
         .map(|&player| Candidate::Player { player })
