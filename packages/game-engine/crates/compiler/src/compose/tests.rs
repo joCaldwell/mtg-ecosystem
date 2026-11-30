@@ -359,13 +359,12 @@ fn keyword_rows_reject_parameters_and_unknown_keywords() {
         )
         .is_err()
     );
-    assert!(
-        keywords::lower(
-            creature,
-            &keywords(json!([{"keyword":"cascade"}])),
-            "Cascade"
-        )
-        .is_err()
+    let mut cascade = serde_json::from_value(json!({"keyword":"cascade"})).unwrap();
+    let failure = keywords::admit(&mut cascade).unwrap_err();
+    assert_eq!(failure.path, "keyword");
+    assert_eq!(
+        failure.reason,
+        "keyword:cascade:ordered-exile-and-resolving-free-cast"
     );
 }
 
