@@ -2713,6 +2713,7 @@ impl RulesTxn {
                     });
                 }
                 let spell = entry.kind.is_spell();
+                let source = entry.source;
                 let movement = if spell {
                     let source = entry.source_id()?;
                     let owner = self
@@ -2742,7 +2743,6 @@ impl RulesTxn {
                 } else {
                     None
                 };
-                let source = entry.source;
                 self.rules_mut().stack.remove(index);
                 EventFacts {
                     movement,
