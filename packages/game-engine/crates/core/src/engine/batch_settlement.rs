@@ -1,7 +1,8 @@
 //! Settle a simultaneous proposal on one common prior (CR 616.1, 700.1).
-//! A pending batch keeps its proposal and producer across a rule boundary.
-//! It revalidates on departure, then uses the same atomic commit as a batch
-//! that did not need to suspend.
+//! Retained proposals include state-based waves, instruction destruction and
+//! damage groups from combat, fights, mana riders and evaluated instructions.
+//! A retained batch holds the proposal, checked producer and any selected
+//! replacements until the shared atomic commit (CR 120.4, 615.7, 701.19).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{Node, Ref, SetExpr, Verb};
@@ -18,15 +19,39 @@ impl RegenerationPermission {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum SettlementAuthority {
+    Regeneration(RegenerationPermission),
+    Damage(DamagePermission),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DamagePermission(());
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "completion", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BatchCompletion {
     /// CR 701.8: resume destruction with the movements that actually settled.
-    Instruction { frame: Resolving },
+    Instruction {
+        frame: Resolving,
+    },
     StateBased {
         resume: FrameLink,
         checked: Vec<ObjectId>,
         kept: Vec<ObjectId>,
+    },
+    Combat {
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        toughness_sources: BTreeSet<ObjectId>,
+    },
+    Fight {
+        frame: Box<Resolving>,
+    },
+    Mana {
+        activation: Box<ManaActivation>,
+    },
+    Evaluated {
+        resume: FrameLink,
     },
 }
 
@@ -34,19 +59,25 @@ pub enum BatchCompletion {
 #[serde(deny_unknown_fields)]
 pub struct PendingBatch {
     pub(super) completion: BatchCompletion,
-    cause: BatchCause,
-    occurrences: Vec<ProposedEvent>,
+    pub(super) cause: BatchCause,
+    pub(super) occurrences: Vec<ProposedEvent>,
 }
 
 impl BatchCompletion {
     pub(super) fn frame_mut(&mut self) -> Option<&mut Resolving> {
         match self {
             Self::Instruction { frame, .. } => Some(frame),
+            Self::Fight { frame } => Some(frame),
             _ => None,
         }
     }
 
-    fn complete(self, game: &mut RulesTxn, batch: Option<&CommittedBatch>) -> Result<(), String> {
+    fn complete(
+        self,
+        game: &mut RulesTxn,
+        batch: Option<&CommittedBatch>,
+        journal: Option<&ActualJournal>,
+    ) -> Result<(), String> {
         let occurrences = batch.map_or(&[][..], |b| b.occurrences.as_slice());
         match self {
             Self::StateBased {
@@ -86,12 +117,49 @@ impl BatchCompletion {
                     },
                 );
             }
+            Self::Combat { .. } => game.grant_turn_priority()?,
+            Self::Fight { frame } => {
+                let [receipt] = occurrences else {
+                    return Err("fight requires one damage receipt".into());
+                };
+                game.finish_instruction(
+                    *frame,
+                    InstructionOutcome::Damage {
+                        actual: Some(receipt.actual.clone()),
+                    },
+                )?;
+            }
+            Self::Mana { activation } => game.resume_mana_riders(*activation)?,
+            Self::Evaluated { resume } => game.complete_evaluated_damage(
+                resume,
+                batch.ok_or("missing evaluated damage batch")?,
+                journal.ok_or("missing evaluated damage actuals")?,
+            )?,
         }
         Ok(())
     }
 }
 
 impl PendingBatch {
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn completion(&self) -> &BatchCompletion {
+        &self.completion
+    }
+
+    pub fn damage(&self) -> Option<&DamageGroup> {
+        match self.occurrences.as_slice() {
+            [ProposedEvent::Damage { group }] => Some(group),
+            _ => None,
+        }
+    }
+
+    pub fn damage_mut(&mut self) -> Option<&mut DamageGroup> {
+        match self.occurrences.as_mut_slice() {
+            [ProposedEvent::Damage { group }] => Some(group),
+            _ => None,
+        }
+    }
+
     fn object(event: &ProposedEvent) -> Option<ObjectId> {
         match event {
             ProposedEvent::Sacrifice { object, .. }
@@ -104,7 +172,7 @@ impl PendingBatch {
             _ => None,
         }
     }
-    fn authorize(&self, game: &RulesTxn) -> Result<RegenerationPermission, String> {
+    fn authorize(&self, game: &RulesTxn) -> Result<SettlementAuthority, String> {
         if self.occurrences.len() > game.event_group_limit() {
             return Err("event batch retention bounds".into());
         }
@@ -145,9 +213,9 @@ impl PendingBatch {
                 {
                     return Err("event batch producer mismatch".into());
                 }
-                Ok(RegenerationPermission {
+                Ok(SettlementAuthority::Regeneration(RegenerationPermission {
                     allowed: !regeneration_forbidden,
-                })
+                }))
             }
             BatchCompletion::StateBased {
                 resume, checked, ..
@@ -179,7 +247,70 @@ impl PendingBatch {
                         _ => return Err("event batch producer mismatch".into()),
                     }
                 }
-                Ok(RegenerationPermission { allowed: true })
+                Ok(SettlementAuthority::Regeneration(RegenerationPermission {
+                    allowed: true,
+                }))
+            }
+            completion => {
+                let damage = self
+                    .damage()
+                    .ok_or("missing simultaneous damage proposal")?;
+                game.validate_damage_group(damage)?;
+                match (damage.kind, completion) {
+                    (DamageKind::Combat, BatchCompletion::Combat { toughness_sources })
+                        if self.cause == BatchCause::Combat =>
+                    {
+                        let mut assigned = BTreeMap::<_, (Quantity, _)>::new();
+                        for hit in &damage.entries {
+                            let entry = assigned
+                                .entry(hit.source.object)
+                                .or_insert_with(|| (Quantity::zero(), &hit.source));
+                            entry.0.add(&hit.original_amount);
+                        }
+                        if toughness_sources
+                            .iter()
+                            .any(|source| !assigned.contains_key(source))
+                            || assigned.into_iter().any(|(source, (total, facts))| {
+                                let stats = &facts.characteristics;
+                                let characteristic = if toughness_sources.contains(&source) {
+                                    &stats.toughness
+                                } else {
+                                    &stats.power
+                                };
+                                characteristic.as_ref() != Some(&total)
+                            })
+                        {
+                            return Err("invalid frozen combat assignment total".into());
+                        }
+                    }
+                    (DamageKind::Noncombat, BatchCompletion::Fight { frame }) => {
+                        game.validate_resolving(frame)?;
+                        let instruction = game
+                            .program_for(game.entry(frame.stack_id)?)?
+                            .instructions
+                            .get(frame.cursor as usize)
+                            .ok_or("missing fight instruction")?;
+                        let kernel!(Fight { first, second } @ source_block) = instruction else {
+                            return Err("fight batch requires a fight instruction".into());
+                        };
+                        game.validate_fight_damage(
+                            damage,
+                            &self.cause,
+                            frame,
+                            first,
+                            second,
+                            *source_block,
+                        )?;
+                    }
+                    (DamageKind::Noncombat, BatchCompletion::Mana { activation }) => {
+                        game.validate_mana_rider_damage(damage, &self.cause, activation)?;
+                    }
+                    (DamageKind::Noncombat, BatchCompletion::Evaluated { resume }) => {
+                        game.validate_evaluated_damage(damage, &self.cause, *resume)?;
+                    }
+                    _ => return Err("wrong damage batch completion".into()),
+                }
+                Ok(SettlementAuthority::Damage(DamagePermission(())))
             }
         }
     }
@@ -187,24 +318,127 @@ impl PendingBatch {
     fn commit(
         self,
         game: &mut RulesTxn,
-        regeneration: Option<RegenerationPermission>,
+        authority: Option<SettlementAuthority>,
     ) -> Result<(), String> {
-        let batch = if self.occurrences.is_empty() {
-            None
+        let group = if self.damage().is_some() {
+            EventGroup::Occurrence {
+                proposed: self
+                    .occurrences
+                    .into_iter()
+                    .next()
+                    .ok_or("missing damage proposal")?,
+            }
+        } else if self.occurrences.is_empty() {
+            return self.completion.complete(game, None, None);
         } else {
-            Some(game.commit_settled_batch(
-                self.cause,
-                EventGroup::Simultaneous {
-                    occurrences: self.occurrences,
-                },
-                regeneration,
-            )?)
+            EventGroup::Simultaneous {
+                occurrences: self.occurrences,
+            }
         };
-        self.completion.complete(game, batch.as_ref())
+        if matches!(self.completion, BatchCompletion::Evaluated { .. }) {
+            let (batch, journal) = game.with_actual_journal(|game| {
+                game.commit_settled_batch(self.cause, group, authority)
+            })?;
+            self.completion.complete(game, Some(&batch), Some(&journal))
+        } else {
+            let batch = game.commit_settled_batch(self.cause, group, authority)?;
+            self.completion.complete(game, Some(&batch), None)
+        }
+    }
+
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn commit_damage_fixture(
+        &self,
+        game: &mut RulesTxn,
+    ) -> Result<CommittedBatch, String> {
+        let damage = self.damage().ok_or("missing damage proposal")?;
+        let authority = self.authorize(game)?;
+        if game.damage_offer(damage)?.is_some() {
+            return Err("incomplete damage transformation".into());
+        }
+        game.commit_settled_batch(
+            self.cause.clone(),
+            EventGroup::Occurrence {
+                proposed: self.occurrences[0].clone(),
+            },
+            Some(authority),
+        )
     }
 }
 
 impl RulesTxn {
+    pub(super) fn propose_damage(
+        &mut self,
+        kind: DamageKind,
+        entries: Vec<PreparedDamage>,
+        cause: BatchCause,
+        completion: BatchCompletion,
+    ) -> Result<(), String> {
+        if entries.len() > self.damage_limit() {
+            return Err(self.capacity_error(RuleFault::DamageCapacityExceeded {
+                capacity: self.damage_limit(),
+                requested: entries.len(),
+            }));
+        }
+        if entries.is_empty() || entries.iter().any(|hit| hit.amount <= Quantity::zero()) {
+            return Err("invalid prepared damage group".into());
+        }
+        let id = self.state.rules.next_damage_transaction_id;
+        self.rules_mut().next_damage_transaction_id =
+            id.checked_add(1).ok_or("damage identity limit")?;
+        self.settle_event_batch(
+            cause,
+            vec![ProposedEvent::Damage {
+                group: Box::new(DamageGroup {
+                    id: DamageTransactionId(id),
+                    kind,
+                    entries,
+                    applications: vec![],
+                }),
+            }],
+            completion,
+        )
+    }
+
+    pub(crate) fn pending_damage(&self) -> Result<&DamageGroup, String> {
+        if let Frame::SettleBatch { batch } = &self.state.rules.frame
+            && let Some(damage) = batch.damage()
+        {
+            return Ok(damage);
+        }
+        Err("missing retained damage proposal".into())
+    }
+
+    pub(super) fn settlement_decision(
+        &self,
+        batch: &PendingBatch,
+    ) -> Result<Option<Decision<Rules>>, String> {
+        let Some(group) = batch.damage() else {
+            return Ok(None);
+        };
+        let Some((player, recipient, pairs)) = self.damage_offer(group)? else {
+            return Ok(None);
+        };
+        if self.automatic_damage_pair(&pairs) {
+            return Ok(None);
+        }
+        Ok(Some(
+            self.pick(
+                player,
+                Reason::DamageEffect { recipient },
+                pairs
+                    .into_iter()
+                    .map(|pair| Candidate::DamageEffect {
+                        effect: pair.effect,
+                        damage: pair.damage,
+                    })
+                    .collect(),
+                1,
+                1,
+            ),
+        ))
+    }
+
     pub(super) fn settle_event_batch(
         &mut self,
         cause: BatchCause,
@@ -222,7 +456,7 @@ impl RulesTxn {
             cause,
             occurrences,
         };
-        if !self.destruction_wave_has_shield(&batch.occurrences)? {
+        if batch.damage().is_none() && !self.destruction_wave_has_shield(&batch.occurrences)? {
             return batch.commit(self, None);
         }
         self.rules_mut().frame = Frame::SettleBatch {
@@ -238,6 +472,18 @@ impl RulesTxn {
         let Frame::SettleBatch { batch } = &self.state.rules.frame else {
             return Ok(());
         };
+        if batch.damage().is_some() {
+            if self
+                .state
+                .rules
+                .pending
+                .as_ref()
+                .is_some_and(|input| self.validate_pending(input).is_err())
+            {
+                self.rules_mut().pending = None;
+            }
+            return Ok(());
+        }
         let mut batch = batch.clone();
         let mut aura_sbas = vec![];
         let mut legend_moves = BTreeSet::new();
@@ -292,25 +538,71 @@ impl RulesTxn {
     }
 
     pub(super) fn pending_batch_charge(&self) -> usize {
-        let frame = frame::retained_effect_frame(&self.state.rules.frames, &self.state.rules.frame);
-        if matches!(frame, Frame::SettleBatch { .. }) {
-            stored_history::payload_charge(frame)
-        } else {
-            0
-        }
+        self.state
+            .rules
+            .frames
+            .iter()
+            .chain(std::iter::once(&self.state.rules.frame))
+            .filter(|frame| matches!(frame, Frame::SettleBatch { .. }))
+            .map(stored_history::payload_charge)
+            .fold(0, usize::saturating_add)
     }
 
     pub(super) fn validate_pending_batch(&self) -> Result<(), String> {
-        if let Frame::SettleBatch { batch } =
-            frame::retained_effect_frame(&self.state.rules.frames, &self.state.rules.frame)
+        for frame in self
+            .state
+            .rules
+            .frames
+            .iter()
+            .chain(std::iter::once(&self.state.rules.frame))
         {
-            batch.authorize(self)?;
+            if let Frame::SettleBatch { batch } = frame {
+                batch.authorize(self)?;
+            }
         }
         Ok(())
     }
 
-    pub(super) fn settle_pending_batch(&mut self, batch: PendingBatch) -> Result<(), String> {
-        let permission = batch.authorize(self)?;
-        batch.commit(self, Some(permission))
+    pub(super) fn settle_pending_batch(&mut self, mut batch: PendingBatch) -> Result<(), String> {
+        let authority = batch.authorize(self)?;
+        if let Some(damage) = batch.damage_mut()
+            && let Some((_, _, pairs)) = self.damage_offer(damage)?
+        {
+            let automatic = self.automatic_damage_pair(&pairs);
+            let input = self.rules_mut().pending.take();
+            let pair = replacement::next_replacement(
+                pairs,
+                &[],
+                |pair| pair.clone(),
+                |pairs| {
+                    if automatic {
+                        return Ok(0);
+                    }
+                    let Some(Candidate::DamageEffect { effect, damage }) =
+                        input.as_ref().map(|input| input.one()).transpose()?
+                    else {
+                        return Err("missing damage replacement choice".into());
+                    };
+                    pairs
+                        .iter()
+                        .position(|pair| pair.effect == *effect && pair.damage == *damage)
+                        .ok_or_else(|| "invalid damage replacement choice".into())
+                },
+            )?
+            .ok_or("empty damage replacement offer")?;
+            let application = self.damage_application(damage, &pair)?;
+            let hit = damage
+                .entries
+                .get_mut(pair.damage.0 as usize)
+                .ok_or("missing damage occurrence")?;
+            hit.amount = application.after.clone();
+            hit.applied.push(pair.effect);
+            damage.applications.push(application);
+            self.rules_mut().frame = Frame::SettleBatch {
+                batch: Box::new(batch),
+            };
+            return Ok(());
+        }
+        batch.commit(self, Some(authority))
     }
 }

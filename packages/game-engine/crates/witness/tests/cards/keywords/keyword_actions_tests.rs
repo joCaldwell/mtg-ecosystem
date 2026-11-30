@@ -253,7 +253,8 @@ fn fight_uses_power_after_the_preceding_effect_and_rejects_forged_power() {
         Driver::pass(&mut game);
     }
     for _ in 0..100 {
-        if matches!(game.state.rules.frame, Frame::DamageEffects { .. }) {
+        if matches!(game.state.rules.frame, Frame::SettleBatch { ref batch } if batch.damage().is_some())
+        {
             break;
         }
         assert!(matches!(
@@ -263,7 +264,7 @@ fn fight_uses_power_after_the_preceding_effect_and_rejects_forged_power() {
     }
     assert!(matches!(
         game.state.rules.frame,
-        Frame::DamageEffects { .. }
+        Frame::SettleBatch { ref batch } if batch.damage().is_some()
     ));
     checked(&game);
     reject(

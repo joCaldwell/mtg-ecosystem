@@ -78,11 +78,11 @@ impl RulesTxn {
         }
         let cause = self.instruction_cause(&frame, block)?;
         frame.fight = Some(fighters);
-        self.begin_damage(
+        self.propose_damage(
             DamageKind::Noncombat,
             entries,
             cause,
-            DamageContinuation::Instruction {
+            BatchCompletion::Fight {
                 frame: Box::new(frame),
             },
         )
@@ -90,7 +90,8 @@ impl RulesTxn {
 
     pub(in crate::engine) fn validate_fight_damage(
         &self,
-        tx: &DamageTransaction,
+        tx: &DamageGroup,
+        cause: &BatchCause,
         frame: &Resolving,
         first: &Ref,
         second: &Ref,
@@ -128,7 +129,7 @@ impl RulesTxn {
             return Err("inconsistent self-fight participant".into());
         }
         let expected = strikes(fighters).collect::<Vec<_>>();
-        if tx.cause != self.instruction_cause(frame, block)?
+        if *cause != self.instruction_cause(frame, block)?
             || tx.entries.len() != expected.len()
             || tx
                 .entries

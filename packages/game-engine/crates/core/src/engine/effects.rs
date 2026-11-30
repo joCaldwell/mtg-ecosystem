@@ -213,35 +213,11 @@ pub struct ActualDamage {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DamageTransaction {
+pub struct DamageGroup {
     pub id: DamageTransactionId,
     pub kind: DamageKind,
     pub entries: Vec<PreparedDamage>,
     pub applications: Vec<DamageApplication>,
-    pub cause: BatchCause,
-    pub continuation: DamageContinuation,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "continuation", rename_all = "snake_case", deny_unknown_fields)]
-pub enum DamageContinuation {
-    Combat {
-        // Frozen at assignment, before replacement choices or concessions.
-        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        toughness_sources: BTreeSet<ObjectId>,
-    },
-    Instruction {
-        frame: Box<Resolving>,
-    },
-    /// CR 605.1a, 605.3b: a resolving mana ability's damage rider; the
-    /// activation resumes with its next rider.
-    Mana {
-        activation: Box<ManaActivation>,
-    },
-    /// CR 608.2c: an evaluated kernel step; its saved task resumes with the
-    /// damage actually dealt.
-    Kernel {
-        resume: FrameLink,
-    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1619,57 +1595,12 @@ impl RulesTxn {
             .collect::<Result<Vec<_>, String>>()?;
         self.rules_mut().damage_choices.clear();
         self.rules_mut().defender_damage_choices.clear();
-        self.begin_damage(
+        self.propose_damage(
             DamageKind::Combat,
             entries,
             BatchCause::Combat,
-            DamageContinuation::Combat { toughness_sources },
+            BatchCompletion::Combat { toughness_sources },
         )
-    }
-    pub(super) fn begin_damage(
-        &mut self,
-        kind: DamageKind,
-        entries: Vec<PreparedDamage>,
-        cause: BatchCause,
-        continuation: DamageContinuation,
-    ) -> Result<(), String> {
-        if entries.len() > self.damage_limit() {
-            return Err(self.capacity_error(RuleFault::DamageCapacityExceeded {
-                capacity: self.damage_limit(),
-                requested: entries.len(),
-            }));
-        }
-        if entries.is_empty()
-            || entries.len() > self.damage_limit()
-            || entries.iter().any(|e| e.amount <= Quantity::zero())
-        {
-            return Err("invalid prepared damage group".into());
-        }
-        let id = DamageTransactionId(self.state.rules.next_damage_transaction_id);
-        self.rules_mut().next_damage_transaction_id = self
-            .state
-            .rules
-            .next_damage_transaction_id
-            .checked_add(1)
-            .ok_or("damage transaction limit")?;
-        self.rules_mut().frame = Frame::DamageEffects {
-            transaction: DamageTransaction {
-                id,
-                kind,
-                entries,
-                applications: vec![],
-                cause,
-                continuation,
-            },
-        };
-        Ok(())
-    }
-    pub(crate) fn damage_transaction(&self) -> Result<&DamageTransaction, String> {
-        if let Frame::DamageEffects { transaction } = &self.state.rules.frame {
-            Ok(transaction)
-        } else {
-            Err("missing damage transaction".into())
-        }
     }
     pub(super) fn recipient_chooser(
         &self,
@@ -1771,9 +1702,9 @@ impl RulesTxn {
         Ok(keys)
     }
 
-    fn application(
+    pub(super) fn damage_application(
         &self,
-        tx: &DamageTransaction,
+        tx: &DamageGroup,
         pair: &DamageEffectCandidate,
     ) -> Result<DamageApplication, String> {
         let d = tx
@@ -1864,12 +1795,10 @@ impl RulesTxn {
             prevented,
         })
     }
-    pub(crate) fn damage_effect_group(
+    pub(super) fn damage_offer(
         &self,
+        tx: &DamageGroup,
     ) -> Result<Option<(PlayerId, TargetEntity, Vec<DamageEffectCandidate>)>, String> {
-        let Frame::DamageEffects { transaction: tx } = &self.state.rules.frame else {
-            return Ok(None);
-        };
         let mut order = self.state.rules.original_seating.clone();
         let anchor = order
             .iter()
@@ -1908,7 +1837,7 @@ impl RulesTxn {
                             damage: d.id,
                         })
                 })
-                .filter(|p| self.application(tx, p).is_ok())
+                .filter(|p| self.damage_application(tx, p).is_ok())
                 .collect::<Vec<_>>();
             if !pairs.is_empty() {
                 return Ok(Some((player, recipient.entity(), pairs)));
@@ -1919,7 +1848,7 @@ impl RulesTxn {
     /// One effect applies without a choice, except that a CR 615.7 shield
     /// offered for several simultaneous events lets the recipient choose
     /// which damage it prevents.
-    fn automatic_pair(&self, pairs: &[DamageEffectCandidate]) -> bool {
+    pub(super) fn automatic_damage_pair(&self, pairs: &[DamageEffectCandidate]) -> bool {
         let Some(first) = pairs.first() else {
             return false;
         };
@@ -1939,95 +1868,6 @@ impl RulesTxn {
         pairs.iter().all(|pair| pair.effect == first.effect) && (pairs.len() == 1 || !shield)
     }
 
-    pub(crate) fn damage_effect_request(&self) -> Result<Option<Decision<Rules>>, String> {
-        let Some((player, recipient, pairs)) = self.damage_effect_group()? else {
-            return Ok(None);
-        };
-        if self.automatic_pair(&pairs) {
-            return Ok(None);
-        }
-        let candidates = pairs
-            .into_iter()
-            .map(|p| Candidate::DamageEffect {
-                effect: p.effect,
-                damage: p.damage,
-            })
-            .collect();
-        Ok(Some(self.pick(
-            player,
-            Reason::DamageEffect { recipient },
-            candidates,
-            1,
-            1,
-        )))
-    }
-
-    pub(crate) fn damage_effect_step(&mut self) -> Result<(), String> {
-        if let Some((_, _, pairs)) = self.damage_effect_group()? {
-            let pair = if self.automatic_pair(&pairs) {
-                self.rules_mut().pending = None;
-                pairs[0].clone()
-            } else {
-                let input = self
-                    .rules_mut()
-                    .pending
-                    .take()
-                    .ok_or("missing damage effect choice")?;
-                let Candidate::DamageEffect { effect, damage } = input.one()?.clone() else {
-                    return Err("damage effect response invariant".into());
-                };
-                DamageEffectCandidate { effect, damage }
-            };
-            let tx = self.damage_transaction()?.clone();
-
-            self.commit(
-                ProposedEvent::ApplyDamageEffect {
-                    transaction: tx.id,
-                    damage: pair.damage,
-                    effect: pair.effect,
-                },
-                tx.cause,
-            )?;
-        } else {
-            let tx = self.damage_transaction()?.clone();
-            if let DamageContinuation::Kernel { resume } = tx.continuation {
-                let (batch, journal) = self.with_actual_journal(|this| {
-                    this.commit_batch(
-                        tx.cause,
-                        EventGroup::Occurrence {
-                            proposed: ProposedEvent::CommitDamage { transaction: tx.id },
-                        },
-                    )
-                })?;
-                return self.finish_kernel_damage(resume, &batch, &journal);
-            }
-            let actual =
-                self.commit(ProposedEvent::CommitDamage { transaction: tx.id }, tx.cause)?;
-            match tx.continuation {
-                DamageContinuation::Kernel { .. } => unreachable!("kernel damage continuation"),
-                DamageContinuation::Combat { .. } => self.grant_turn_priority()?,
-                DamageContinuation::Mana { activation } => self.resume_mana_riders(*activation)?,
-                DamageContinuation::Instruction { frame } => self.finish_instruction(
-                    *frame,
-                    InstructionOutcome::Damage {
-                        actual: Some(actual),
-                    },
-                )?,
-            }
-        }
-        Ok(())
-    }
-    pub(super) fn revalidate_damage_departure(&mut self) -> Result<(), String> {
-        if let Frame::DamageEffects { .. } = self.state.rules.frame
-            && let Some(input) = &self.state.rules.pending
-        {
-            let valid = self.validate_pending(input).is_ok();
-            if !valid {
-                self.rules_mut().pending = None;
-            }
-        }
-        Ok(())
-    }
     fn reserve_effect_slot(&mut self) -> Result<(), String> {
         let requested = self.state.rules.effects.len() + 1;
         let capacity = self.effect_limit();
@@ -2190,47 +2030,6 @@ impl RulesTxn {
                     ..Default::default()
                 })
             }
-            ProposedEvent::ApplyDamageEffect {
-                transaction,
-                damage,
-                effect,
-            } => {
-                let tx = self.damage_transaction()?;
-                self.validate_damage_transaction(tx)?;
-                if tx.id != *transaction {
-                    return Err("wrong damage transaction".into());
-                }
-                let pair = DamageEffectCandidate {
-                    effect: effect.clone(),
-                    damage: *damage,
-                };
-                let Some((_, _, pairs)) = self.damage_effect_group()? else {
-                    return Err("no applicable effects".into());
-                };
-                if !pairs.contains(&pair) {
-                    return Err("wrong affected recipient/application".into());
-                }
-
-                let a = self.application(tx, &pair)?;
-
-                let Frame::DamageEffects { transaction: tx } = &mut self.rules_mut().frame else {
-                    return Err("missing damage frame".into());
-                };
-                let d = tx
-                    .entries
-                    .iter_mut()
-                    .find(|d| d.id == *damage)
-                    .ok_or("missing damage occurrence")?;
-                d.amount = a.after.clone();
-                d.applied.push(effect.clone());
-                tx.applications.push(a.clone());
-                Ok(EventFacts {
-                    application: Some(Box::new(a)),
-                    ..Default::default()
-                })
-            }
-
-            ProposedEvent::CommitDamage { transaction } => self.commit_actual_damage(*transaction),
             ProposedEvent::CleanupEffects => {
                 let expired = self
                     .state
@@ -2256,15 +2055,7 @@ impl RulesTxn {
             _ => Err("not an effects event".into()),
         }
     }
-    fn commit_actual_damage(&mut self, id: DamageTransactionId) -> Result<EventFacts, String> {
-        if !matches!(self.state.rules.frame, Frame::DamageEffects { .. }) {
-            return Err("damage commit while allocation incomplete".into());
-        }
-        let tx = self.damage_transaction()?.clone();
-        self.validate_damage_transaction(&tx)?;
-        if tx.id != id || self.damage_effect_group()?.is_some() {
-            return Err("incomplete damage transformation".into());
-        }
+    pub(super) fn write_damage(&mut self, tx: &DamageGroup) -> Result<EventFacts, String> {
         let mut actual = vec![];
         let mut source_appearances = BTreeMap::new();
         let mut cancelled = vec![];
@@ -2359,10 +2150,10 @@ impl RulesTxn {
             });
         }
         let life_gains = self.damage_keywords(&actual, &source_appearances, &gain_prior)?;
-        self.consume_prevention_shields(&tx)?;
+        self.consume_prevention_shields(tx)?;
         Ok(EventFacts {
             damage: Some(DamageSettlement {
-                transaction: id,
+                transaction: tx.id,
                 hits: actual,
                 results,
                 commander_damage,
@@ -2717,22 +2508,6 @@ impl RulesTxn {
             }
         }
 
-        if let Frame::DamageEffects { transaction: tx } = &self.state.rules.frame {
-            self.validate_damage_transaction(tx)?;
-            for (i, d) in tx.entries.iter().enumerate() {
-                let unique = d.applied.iter().collect::<BTreeSet<_>>();
-                if d.id != DamageId(i as u32)
-                    || d.original_amount <= Quantity::zero()
-                    || d.amount.is_negative()
-                    || d.controller.0 >= 4
-                    || d.source.controller.0 >= 4
-                    || unique.len() != d.applied.len()
-                    || !self.state.rules.cards.contains_key(&d.source.object.card)
-                {
-                    return Err("prepared damage invariant".into());
-                }
-            }
-        }
         Ok(())
     }
 
@@ -2802,25 +2577,6 @@ impl RulesTxn {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DamageTransactionBefore {
-    pub id: DamageTransactionId,
-    pub kind: DamageKind,
-    pub entries: Vec<PreparedDamage>,
-    pub applications: Vec<DamageApplication>,
-}
-impl From<&DamageTransaction> for DamageTransactionBefore {
-    fn from(tx: &DamageTransaction) -> Self {
-        Self {
-            id: tx.id,
-            kind: tx.kind,
-            entries: tx.entries.clone(),
-            applications: tx.applications.clone(),
-        }
-    }
-}
-
 impl RulesTxn {
     /// Returns the live keys it published handles for. They depend on rules
     /// state alone, so one publication reuses them for every viewer.
@@ -2829,7 +2585,7 @@ impl RulesTxn {
         // A printed keyword is already on the public creature. Only a pending
         // damage occurrence needs a command handle for the affected controller.
         let mut intrinsic: [Vec<EffectKey>; 4] = Default::default();
-        if let Ok(tx) = self.damage_transaction() {
+        if let Ok(tx) = self.pending_damage() {
             let statics = self.static_damage_keys()?;
             for d in &tx.entries {
                 let Some(controller) = self.recipient_chooser(&d.recipient)? else {
@@ -2850,14 +2606,14 @@ impl RulesTxn {
                         effect: key.clone(),
                         damage: d.id,
                     };
-                    if !handles.contains(&key) && self.application(tx, &candidate).is_ok() {
+                    if !handles.contains(&key) && self.damage_application(tx, &candidate).is_ok() {
                         handles.push(key);
                     }
                 }
             }
         }
         let damages = self
-            .damage_transaction()
+            .pending_damage()
             .ok()
             .map(|tx| tx.entries.iter().map(|d| (tx.id, d.id)).collect::<Vec<_>>())
             .unwrap_or_default();
@@ -3203,8 +2959,8 @@ impl RulesTxn {
         viewer: PlayerId,
         pair: &DamageEffectCandidate,
     ) -> Result<VisibleDamageEffectCandidate, String> {
-        let tx = self.damage_transaction()?;
-        let a = self.application(tx, pair)?;
+        let tx = self.pending_damage()?;
+        let a = self.damage_application(tx, pair)?;
         let d = tx
             .entries
             .iter()
@@ -3329,7 +3085,7 @@ impl RulesTxn {
             .find(|(_, h)| *h == handle)
             .map(|(k, _)| k.clone())
             .ok_or("invalid effect handle")?;
-        let tx = self.damage_transaction()?;
+        let tx = self.pending_damage()?;
         let damage = k
             .damage_handles
             .iter()
@@ -3681,7 +3437,7 @@ impl RulesTxn {
                 && self.frozen_damage_source_matches(latest, current)
         })
     }
-    pub(crate) fn validate_damage_transaction(&self, tx: &DamageTransaction) -> Result<(), String> {
+    pub(crate) fn validate_damage_group(&self, tx: &DamageGroup) -> Result<(), String> {
         let existing_limit = self
             .damage_limit()
             .saturating_mul(self.effect_limit().saturating_add(2));
@@ -3711,7 +3467,6 @@ impl RulesTxn {
                 tx.entries.iter().map(|d| (d.source.object, &d.recipient)),
             )?;
         }
-        let mut assigned_by_source: BTreeMap<ObjectId, Quantity> = BTreeMap::new();
         for (i, d) in tx.entries.iter().enumerate() {
             let physical = self
                 .state
@@ -3789,61 +3544,7 @@ impl RulesTxn {
                 if !battlefield_creature || d.source.controller != d.controller {
                     return Err("invalid assigned combat source".into());
                 }
-                assigned_by_source
-                    .entry(d.source.object)
-                    .or_default()
-                    .add(&d.original_amount);
             }
-        }
-        match (&tx.kind, &tx.continuation) {
-            (DamageKind::Combat, DamageContinuation::Combat { toughness_sources }) => {
-                if tx.cause != BatchCause::Combat {
-                    return Err("wrong combat damage cause".into());
-                }
-                if toughness_sources
-                    .iter()
-                    .any(|source| !assigned_by_source.contains_key(source))
-                {
-                    return Err("unknown toughness assignment source".into());
-                }
-                for (source, assigned) in assigned_by_source {
-                    let fact = &tx
-                        .entries
-                        .iter()
-                        .find(|d| d.source.object == source)
-                        .ok_or("missing combat source")?
-                        .source;
-                    let characteristic = if toughness_sources.contains(&source) {
-                        &fact.characteristics.toughness
-                    } else {
-                        &fact.characteristics.power
-                    };
-                    if characteristic.as_ref() != Some(&assigned) {
-                        return Err(
-                            "combat assigned total differs from frozen characteristic".into()
-                        );
-                    }
-                }
-            }
-            (DamageKind::Noncombat, DamageContinuation::Mana { activation }) => {
-                self.validate_mana_rider_damage(tx, activation)?;
-            }
-            (DamageKind::Noncombat, DamageContinuation::Kernel { resume }) => {
-                self.validate_kernel_damage(tx, *resume)?;
-            }
-            (DamageKind::Noncombat, DamageContinuation::Instruction { frame }) => {
-                self.validate_resolving(frame)?;
-                let instruction = self
-                    .program_for(self.entry(frame.stack_id)?)?
-                    .instructions
-                    .get(frame.cursor as usize)
-                    .ok_or("missing damage continuation instruction")?;
-                let kernel!(Fight { first, second } @ source_block) = instruction else {
-                    return Err("damage continuation does not name a fight".into());
-                };
-                self.validate_fight_damage(tx, frame, first, second, *source_block)?;
-            }
-            _ => return Err("wrong damage continuation kind".into()),
         }
         let mut amounts = tx
             .entries

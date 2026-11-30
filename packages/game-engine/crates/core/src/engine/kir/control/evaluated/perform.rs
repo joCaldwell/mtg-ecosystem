@@ -28,7 +28,7 @@ impl RulesTxn {
                 if amount == Quantity::zero() || recipients.is_empty() {
                     return self.complete_evaluated(&task, Some(performed), [empty]);
                 }
-                self.begin_kernel_damage(task, facts, controller, recipients, amount, block)
+                self.propose_evaluated_damage(task, facts, controller, recipients, amount, block)
             }
             (Distribution::EachSimultaneous, Evaluated::Counters { on, counter, .. }) => {
                 let recipients = self.counter_recipients(&task, on, counter)?;
@@ -284,7 +284,7 @@ impl RulesTxn {
         self.capture_trigger_source_handles(source.object)
     }
 
-    fn begin_kernel_damage(
+    fn propose_evaluated_damage(
         &mut self,
         mut task: Task,
         source: ObjectBefore,
@@ -317,16 +317,16 @@ impl RulesTxn {
         let resume = self.save_frame(Frame::Kernel {
             task: Box::new(task),
         });
-        self.begin_damage(
+        self.propose_damage(
             DamageKind::Noncombat,
             entries,
             cause,
-            DamageContinuation::Kernel { resume },
+            BatchCompletion::Evaluated { resume },
         )
     }
 
     /// CR 120.3, 120.4: record the damage actually dealt, after prevention.
-    pub(in crate::engine) fn finish_kernel_damage(
+    pub(in crate::engine) fn complete_evaluated_damage(
         &mut self,
         resume: FrameLink,
         batch: &CommittedBatch,
@@ -379,9 +379,10 @@ impl RulesTxn {
 
     /// A damage transaction that resumes a task deals the damage its saved
     /// step read: the same source, amount and a subset of its recipients.
-    pub(in crate::engine) fn validate_kernel_damage(
+    pub(in crate::engine) fn validate_evaluated_damage(
         &self,
-        tx: &DamageTransaction,
+        tx: &DamageGroup,
+        cause: &BatchCause,
         resume: FrameLink,
     ) -> Result<(), String> {
         let Frame::Kernel { task } = self.saved_frame(resume)? else {
@@ -404,7 +405,7 @@ impl RulesTxn {
         };
         let frame = self.kernel_root()?;
         if tx.kind != DamageKind::Noncombat
-            || tx.cause != self.instruction_cause(frame, block)?
+            || *cause != self.instruction_cause(frame, block)?
             || *amount <= Quantity::zero()
             || recipients.is_empty()
             || recipients.len() > self.damage_limit()

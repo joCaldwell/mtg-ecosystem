@@ -232,19 +232,20 @@ fn verb_operands_guttersnipe_damages_every_opponent_and_concentrate_draws_three(
         .collect::<Vec<_>>();
     Driver::cast(&mut game, CardId(0));
     Driver::pay(&mut game, &[2, 3, 4, 5]);
-    advance_until(&mut game, |stage| {
-        matches!(stage, Frame::DamageEffects { .. })
-    });
+    advance_until(
+        &mut game,
+        |stage| matches!(stage, Frame::SettleBatch { batch } if batch.damage().is_some()),
+    );
     assert_recoverable((&game).into());
 
     let mut wrong_scope = game.fork();
-    let Frame::DamageEffects { transaction } = &mut wrong_scope.state.rules.frame else {
+    let Frame::SettleBatch { batch } = &mut wrong_scope.state.rules.frame else {
         panic!("prepared set damage");
     };
-    let DamageContinuation::Kernel { resume } = transaction.continuation else {
+    let BatchCompletion::Evaluated { resume } = *batch.completion() else {
         panic!("kernel damage continuation");
     };
-    transaction.entries[0].recipient = DamageRecipient::Player {
+    batch.damage_mut().unwrap().entries[0].recipient = DamageRecipient::Player {
         player: PlayerId(0),
     };
     let Frame::Kernel { task } = &mut wrong_scope.state.rules.frames[resume.0] else {

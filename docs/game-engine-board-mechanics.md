@@ -36,7 +36,9 @@ shared blocker connects variable assignments and trample, the attacker
 controller assigns the source totals together and each trample allocation
 checks combined lethal damage (CR 510.1e, 702.19b).
 
-Simultaneous damage is validated before life/history writes. Combat source
+The retained event batch keeps damage assignments and the applied replacement
+prefix through choices. One commit writes the settled damage and its results
+(CR 120.4, 615.7, 616.1). Combat source
 validation reads the captured creature type and keywords from resolved and
 static grants (CR 510.2); current or latest-departure source facts govern
 damage-time deathtouch, lifelink and beneficiary, including after Equipment

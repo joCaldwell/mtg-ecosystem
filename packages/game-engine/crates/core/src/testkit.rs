@@ -214,13 +214,9 @@ pub trait GameTestkit {
     fn current_keywords(&self, object: ObjectId) -> Vec<KeywordAbility>;
     fn granted_mana_abilities(&self, object: ObjectId) -> Vec<ManaAbility>;
 
-    fn damage_effect_group(
-        &self,
-    ) -> Result<Option<(PlayerId, TargetEntity, Vec<DamageEffectCandidate>)>, String>;
-    fn damage_effect_request(&self) -> Result<Option<Decision<Rules>>, String>;
-    fn damage_effect_step(&mut self) -> Result<(), String>;
     fn damage_limit(&self) -> usize;
-    fn damage_transaction(&self) -> Result<&DamageTransaction, String>;
+    fn pending_damage(&self) -> Result<&DamageGroup, String>;
+    fn commit_prepared_damage(&mut self) -> Result<CommittedBatch, String>;
     fn definition(&self, card: CardId) -> Result<&Definition, String>;
     fn derived_characteristics(&self, object: ObjectId) -> Result<Characteristics, String>;
     fn derived_controllers(&self) -> Result<BTreeMap<ObjectId, PlayerId>, String>;
@@ -443,7 +439,7 @@ pub trait GameTestkit {
     fn validate_condition_cache(&self, frame: &Resolving) -> Result<(), String>;
     fn validate_control_state(&self) -> Result<(), String>;
     fn validate_cost_lock(&self, entry: &StackInstance) -> Result<(), String>;
-    fn validate_damage_transaction(&self, tx: &DamageTransaction) -> Result<(), String>;
+    fn validate_damage_group(&self, tx: &DamageGroup) -> Result<(), String>;
     fn validate_effect_state(&self) -> Result<(), String>;
     fn validate_land_play(&self, player: PlayerId, card: CardId) -> Result<(), String>;
     fn validate_mana_activation(&self, player: PlayerId, object: ObjectId) -> Result<(), String>;
@@ -672,13 +668,7 @@ impl GameTestkit for Game {
             self.state.rules.typed_fault = staged.state.rules.typed_fault.clone();
             return Err(error);
         }
-        let transaction = staged.damage_transaction()?.id;
-        let result = match staged.commit_batch(
-            BatchCause::Combat,
-            EventGroup::Occurrence {
-                proposed: ProposedEvent::CommitDamage { transaction },
-            },
-        ) {
+        let result = match staged.commit_prepared_damage() {
             Ok(result) => result,
             Err(error) => {
                 self.state.rules.typed_fault = staged.state.rules.typed_fault.clone();
@@ -731,23 +721,17 @@ impl GameTestkit for Game {
             .collect()
     }
 
-    fn damage_effect_group(
-        &self,
-    ) -> Result<Option<(PlayerId, TargetEntity, Vec<DamageEffectCandidate>)>, String> {
-        RulesTxn::damage_effect_group(self)
-    }
-    fn damage_effect_request(&self) -> Result<Option<Decision<Rules>>, String> {
-        RulesTxn::damage_effect_request(self)
-    }
-    fn damage_effect_step(&mut self) -> Result<(), String> {
-        RulesTxn::damage_effect_step(self)?;
-        RulesTxn::retire_returned_frames(self)
-    }
     fn damage_limit(&self) -> usize {
         RulesTxn::damage_limit(self)
     }
-    fn damage_transaction(&self) -> Result<&DamageTransaction, String> {
-        RulesTxn::damage_transaction(self)
+    fn pending_damage(&self) -> Result<&DamageGroup, String> {
+        RulesTxn::pending_damage(self)
+    }
+    fn commit_prepared_damage(&mut self) -> Result<CommittedBatch, String> {
+        let Frame::SettleBatch { batch } = self.state.rules.frame.clone() else {
+            return Err("missing damage batch".into());
+        };
+        batch.commit_damage_fixture(self)
     }
     fn definition(&self, card: CardId) -> Result<&Definition, String> {
         Ok(RulesTxn::definition(self, card)?)
@@ -1178,8 +1162,8 @@ impl GameTestkit for Game {
     fn validate_cost_lock(&self, entry: &StackInstance) -> Result<(), String> {
         RulesTxn::validate_cost_lock(self, entry)
     }
-    fn validate_damage_transaction(&self, tx: &DamageTransaction) -> Result<(), String> {
-        RulesTxn::validate_damage_transaction(self, tx)
+    fn validate_damage_group(&self, tx: &DamageGroup) -> Result<(), String> {
+        RulesTxn::validate_damage_group(self, tx)
     }
     fn validate_effect_state(&self) -> Result<(), String> {
         RulesTxn::validate_effect_state(self)

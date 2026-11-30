@@ -220,8 +220,9 @@ fn overlapping_clear_damage_composition_and_invalid_aggregate_roll_back_atomical
         amount: 2.into(),
     }])
     .unwrap();
-    let transaction = g.damage_transaction().unwrap().id;
-    let damage = ProposedEvent::CommitDamage { transaction };
+    let damage = ProposedEvent::Damage {
+        group: Box::new(g.pending_damage().unwrap().clone()),
+    };
     let before = g.snapshot().unwrap();
     assert!(
         g.commit_batch(
@@ -244,31 +245,22 @@ fn overlapping_clear_damage_composition_and_invalid_aggregate_roll_back_atomical
             BatchCause::Combat,
             EventGroup::Ordered {
                 children: vec![
-                    EventGroup::Occurrence { proposed: damage },
                     EventGroup::Occurrence {
-                        proposed: ProposedEvent::CommitDamage {
-                            transaction: DamageTransactionId(transaction.0 + 1)
-                        }
-                    }
+                        proposed: damage.clone()
+                    },
+                    EventGroup::Occurrence { proposed: damage },
                 ]
             }
         )
         .is_err()
     );
     assert_eq!(g.snapshot().unwrap(), before);
-    let Frame::DamageEffects { transaction } = &mut g.state.rules.frame else {
+    let Frame::SettleBatch { batch } = &mut g.state.rules.frame else {
         panic!("missing transaction")
     };
-    transaction.entries[0].controller = PlayerId(3);
-    let transaction = transaction.id;
+    batch.damage_mut().unwrap().entries[0].controller = PlayerId(3);
     let before = g.snapshot().unwrap();
-    assert!(
-        g.commit(
-            ProposedEvent::CommitDamage { transaction },
-            BatchCause::Combat
-        )
-        .is_err()
-    );
+    assert!(g.commit_prepared_damage().is_err());
     assert_eq!(g.snapshot().unwrap(), before);
 }
 #[test]

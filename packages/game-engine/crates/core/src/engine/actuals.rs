@@ -960,7 +960,9 @@ impl RulesTxn {
                     }),
                 ..
             } => {
-                let tx = before.damage_transaction()?;
+                let ProposedEvent::Damage { group: tx } = &occurrence.proposed else {
+                    return Err("damage result without damage proposal".into());
+                };
                 if tx.id != *transaction {
                     return Err("damage transaction identity changed".into());
                 }

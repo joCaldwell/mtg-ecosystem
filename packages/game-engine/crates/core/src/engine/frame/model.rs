@@ -130,9 +130,6 @@ pub enum Frame {
     CounterPlacement {
         transaction: CounterPlacementTransaction,
     },
-    DamageEffects {
-        transaction: DamageTransaction,
-    },
     TriggerOrder {
         placement: TriggerPlacement,
     },

@@ -47,8 +47,6 @@ pub struct EventFacts {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cleared_damage: Vec<(ObjectId, Quantity)>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub application: Option<Box<DamageApplication>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub damage: Option<DamageSettlement>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub life: Option<LifeChange>,
