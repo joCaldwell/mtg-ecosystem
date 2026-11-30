@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare whole-archive coverage on fixed Engine Rework deck and card cohorts.
+"""Compare whole-archive coverage on fixed Engine Rework deck snapshots.
 
 Run via sh scripts/engine-env.sh python3 -B scripts/rework-sweep.py --help.
 Each run accepts a simulator, whole-archive coverage receipts, or both. A
@@ -8,8 +8,7 @@ when supplied. Receipt-only comparisons may supply a matching bulk artifact
 and admission.json from an earlier run. Held-out snapshots contribute only
 pool-wide slot totals, and are never passed to the simulator.
 
-The cohort directory holds the four frozen, sorted Oracle-ID lists. Optional
-qualification receipts use {manifest_sha256, configuration_sha256, games:
+Optional qualification receipts use {manifest_sha256, configuration_sha256, games:
 [{deck_id, seed, status}]}; deck_id is the original Pool B training snapshot
 ID and status is complete, censored or failed. Each row describes one deck's
 participation in a seeded game under the pinned training configuration.
@@ -46,8 +45,6 @@ TRAIN = 'Pool B training (active)'
 HELD = 'Pool B held-out (active aggregate)'
 CONTROL = 'Pool B training (Sweep 5 control)'
 HELD_CONTROL = 'Pool B held-out (Sweep 5 aggregate)'
-COHORTS = {'pilot-439': 439, 'pilot-481': 481, 'mixed-803': 803, 'ambiguity-311': 311}
-PILOT_SHA = 'fdf409faa8b0bcf89c169daf39db6383fa17d65aae709e7f8e843b7ff9ac36b0'
 SHA = re.compile(r'[0-9a-f]{64}')
 COMPILE_GAPS = {'archive_missing', 'archive_excluded', 'unparsed', 'compiler_unsupported', 'compiler_invalid'}
 
@@ -111,23 +108,6 @@ def load_pools(a_path, b_path, control_path):
                     'active Pool B must be an unchanged subset of its Sweep 5 control')
         pools.update({CONTROL: control, HELD_CONTROL: control_held})
     return pools
-
-
-def load_cohorts(directory):
-    cohorts = {}
-    pins = {}
-    for name, count in COHORTS.items():
-        path = directory / f'{name}-oracle-ids.txt'
-        data = path.read_bytes()
-        ids = data.decode('ascii').splitlines()
-        require(len(ids) == count and ids == sorted(set(ids))
-                and all(re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', oid) for oid in ids)
-                and data == ''.join(oid + '\n' for oid in ids).encode(),
-                f'invalid sorted {name} cohort in {path}')
-        cohorts[name] = set(ids)
-        pins[name] = hashlib.sha256(data).hexdigest()
-    require(pins['pilot-439'] == PILOT_SHA, f"pilot-439 SHA-256 mismatch: {pins['pilot-439']}")
-    return cohorts, pins
 
 
 def blocked_slots(slots, supported):
@@ -327,7 +307,7 @@ def qualification_report(path, artifact, active, admitted):
             'deck_game_outcomes': {key: outcomes[key] for key in ('complete', 'censored', 'failed')}}
 
 
-def measure_run(options, archive, pools, cohorts, out):
+def measure_run(options, archive, pools, out):
     out.mkdir()
     sim, receipts, bulk, admission, source, qualification = options
     native_decks = rankable_decks(pools)
@@ -366,19 +346,6 @@ def measure_run(options, archive, pools, cohorts, out):
                 active_admitted = admitted
         report['pools'][pool] = scores
 
-    report['cohorts'] = {}
-    for name, members in cohorts.items():
-        require(members <= legal, f'{name} cohort contains identities outside the legal archive')
-        lowered = members & supported
-        report['cohorts'][name] = {'cards': len(members), 'supported_cards': len(lowered),
-                                   'rankable_slots': sum(slots[oid] for oid in members),
-                                   'supported_rankable_slots': sum(slots[oid] for oid in lowered)}
-    unresolved = cohorts['ambiguity-311'] - supported
-    active = {d['id']: deck_slots(d) for d in pools[TRAIN]}
-    blocked = [deck.keys() & unresolved for deck in active.values()]
-    report['ambiguity_union'] = {'unresolved_cards': len(unresolved),
-                                 'active_training_identities': len(set().union(*blocked)),
-                                 'active_training_decks': sum(bool(ids) for ids in blocked)}
     report.update(
         artifact=artifact,
         simulator_sha256=sha256(sim) if sim else None,
@@ -470,7 +437,7 @@ def display(number):
 
 def markdown(report):
     lines = ['# Engine rework sweep', '',
-             'Each run uses the same deck snapshots and fixed cohort membership. '
+             'Each run uses the same deck snapshots. '
              'The JSON report identifies the archive, coverage receipts, Rust source, and any bulk and admission artifacts.',
              '', 'Phase counts use archive residuals first, then a tagged phase or the primary Rust reason. '
              'Invalid records are counted separately as archive outcomes. '
@@ -526,15 +493,7 @@ def markdown(report):
                               *((label, f"{v['legal_cards']:,}", f"{v['rankable_slots']:,}")
                                 for label, v in other['subclasses'].items()),
                               *((label, f"{v['legal_cards']:,}", f"{v['rankable_slots']:,}")
-                                for label, v in run.get('account_families', {}).items())]), '',
-                      *table(['Fixed cohort', 'Supported cards', 'Supported rankable slots'],
-                             [(cohort, f"{v['supported_cards']:,} / {v['cards']:,}",
-                               f"{v['supported_rankable_slots']:,} / {v['rankable_slots']:,}")
-                              for cohort, v in run['cohorts'].items()]), ''])
-        ambiguity = run['ambiguity_union']
-        lines.extend([f"Ambiguity remains on {ambiguity['unresolved_cards']} frozen identities. "
-                      f"{ambiguity['active_training_identities']} appear across "
-                      f"{ambiguity['active_training_decks']} active training decks.", ''])
+                                for label, v in run.get('account_families', {}).items())]), ''])
         if qualification := run['qualification']:
             outcomes = qualification['deck_game_outcomes']
             lines.extend([f"{qualification['decks_with_complete_seeded_game']} active training decks have a complete "
@@ -616,7 +575,7 @@ def markdown(report):
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ('archive', 'pool-a', 'pool-b', 'cohorts', 'out'):
+    for name in ('archive', 'pool-a', 'pool-b', 'out'):
         parser.add_argument(f'--{name}', type=Path, required=True)
     parser.add_argument('--pool-b-control', type=Path, help='original 161/45 Sweep 5 snapshot')
     parser.add_argument('--candidate-archive', type=Path, help='alternate archive of the same frozen corpus and rules')
@@ -652,18 +611,16 @@ def main(argv=None):
         baseline_options = run_options(args, 'baseline')
         candidate_options = run_options(args, 'candidate')
         pools = load_pools(args.pool_a, args.pool_b, args.pool_b_control)
-        cohorts, pins = load_cohorts(args.cohorts)
         out = new_directory(args.out)
-        baseline = measure_run(baseline_options, args.archive, pools, cohorts, out / 'baseline')
+        baseline = measure_run(baseline_options, args.archive, pools, out / 'baseline')
         report = {'format_version': 1,
                   'input_sha256': {'pool_a': sha256(args.pool_a), 'pool_b': sha256(args.pool_b),
-                                   'pool_b_control': sha256(args.pool_b_control) if args.pool_b_control else None,
-                                   'cohorts': pins},
+                                   'pool_b_control': sha256(args.pool_b_control) if args.pool_b_control else None},
                   'rankable_set': '176 Sweep 5 decks (15 Pool A and 161 Pool B training)' if CONTROL in pools
                                   else '172 active decks (15 Pool A and 157 Pool B training)',
                   'runs': {'baseline': baseline.report}}
         if candidate_options:
-            candidate = measure_run(candidate_options, args.candidate_archive or args.archive, pools, cohorts, out / 'candidate')
+            candidate = measure_run(candidate_options, args.candidate_archive or args.archive, pools, out / 'candidate')
             report['comparison'] = compare(baseline, candidate)
             report['runs']['candidate'] = candidate.report
         write_json(out / 'report.json', report)
