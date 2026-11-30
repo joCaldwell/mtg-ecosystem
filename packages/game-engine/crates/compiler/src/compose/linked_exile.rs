@@ -16,22 +16,21 @@ pub(crate) fn pair(blocks: &[ast::Ability]) -> Option<(usize, usize)> {
         let Some(effect) = lone_effect(ability) else {
             continue;
         };
-        match (&*ability.trigger, effect) {
+        let selected = match (&*ability.trigger, effect) {
             (ast::Trigger::Enters(event), ast::Effect::Exile(exile))
                 if source(&event.what) && matches!(&*exile.what, ast::ObjectRef::Target(_)) =>
             {
-                if enters.replace(block).is_some() {
-                    return None;
-                }
+                &mut enters
             }
             (ast::Trigger::Leaves(event), ast::Effect::MoveZone(movement))
                 if source(&event.what) && returns_exiled_card(movement) =>
             {
-                if leaves.replace(block).is_some() {
-                    return None;
-                }
+                &mut leaves
             }
-            _ => {}
+            _ => continue,
+        };
+        if selected.replace(block).is_some() {
+            return None;
         }
     }
     Some((enters?, leaves?))
