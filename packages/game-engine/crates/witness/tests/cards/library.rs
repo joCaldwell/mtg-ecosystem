@@ -906,14 +906,180 @@ fn consider_surveils_into_the_graveyard_then_draws() {
     }
 }
 
-/// Cultivate, Kodama's Reach and Troop of Ponies "put one onto the
-/// battlefield tapped and the other into your hand": "the other" is a rest
-/// of the found group the block account declines, so each rejects whole.
-#[test]
-fn split_basic_land_searches_reject_their_other_found_land() {
-    for raw in [CULTIVATE, KODAMAS_REACH, TROOP_OF_PONIES] {
-        crate::account_rejects(raw, "account:rest:group");
+/// Pass priority at `quantum` until the next decision that is not priority.
+fn pending(g: &mut Game, quantum: u64) -> Decision<Rules> {
+    for _ in 0..16 {
+        let d = Driver::request(g, quantum);
+        if d.reason != Reason::Priority {
+            return d;
+        }
+        let pass = d
+            .pick_one(&Candidate::Action {
+                action: Action::Pass,
+            })
+            .unwrap();
+        g.respond(d.player, d.id, pass).unwrap();
     }
+    panic!("no choice within 16 priority passes")
+}
+
+fn offered(d: &Decision<Rules>) -> Vec<ObjectId> {
+    d.candidates
+        .iter()
+        .map(|c| match c {
+            Candidate::Object { object } => *object,
+            other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
+fn pick(g: &mut Game, d: &Decision<Rules>, objects: &[ObjectId]) {
+    let picks = objects
+        .iter()
+        .map(|object| d.index(&Candidate::Object { object: *object }).unwrap())
+        .collect();
+    g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
+        .unwrap();
+}
+
+/// Cultivate, Kodama's Reach and Troop of Ponies: "Search your library for
+/// up to two basic land cards, reveal those cards (them), put one onto the
+/// battlefield tapped and the other into your hand, then shuffle." "One" and
+/// "the other" divide the cards the search found (CR 608.2c, 701.23a): the
+/// searcher picks the land that enters tapped while both revealed cards are
+/// public (CR 701.20b), and the other goes to hand. A single found land
+/// enters tapped with no split choice.
+#[test]
+fn split_basic_land_searches_put_one_found_land_onto_the_battlefield() {
+    // Kodama's Reach and Troop of Ponies print the same instruction.
+    catalog(&[KODAMAS_REACH, TROOP_OF_PONIES]);
+    let modes = [
+        TraceMode::Off,
+        TraceMode::Compact,
+        TraceMode::Stream,
+        TraceMode::Detailed,
+    ];
+    for (mode, quantum, both) in modes
+        .into_iter()
+        .flat_map(|mode| [1, u64::MAX].map(|quantum| (mode, quantum)))
+        .flat_map(|(mode, quantum)| [true, false].map(|both| (mode, quantum, both)))
+    {
+        let prepared = board(&[CULTIVATE])
+            .permanent_or_hand("Cultivate", 0, 0, true)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .library_card("Island", 0)
+            .library_card("Grizzly Bears", 0)
+            .library_card("Plains", 0)
+            .library_card("Forest", 0)
+            .library_card("Forest", 1)
+            .prepare();
+        let mut g = Game::with_trace(prepared, mode);
+        Driver::cast(&mut g, CardId(0));
+        Driver::pay(&mut g, &[1, 2, 3]);
+        let d = pending(&mut g, quantum);
+        assert_eq!((d.player, &d.reason), (PlayerId(0), &Reason::SearchLibrary));
+        assert_eq!(offered(&d), objects(&g, &[4, 6, 7]));
+        let Shape::Pick { slots, .. } = &d.shape else {
+            panic!("{d:?}")
+        };
+        assert_eq!((slots[0].min, slots[0].max), (0, 2));
+        private_to(&mut g, 0, 4);
+        assert_recoverable((&g).into());
+        let found = objects(&g, if both { &[4, 6] } else { &[4] });
+        pick(&mut g, &d, &found);
+        assert_recoverable((&g).into());
+        let (battlefield, hand) = if both {
+            let d = pending(&mut g, quantum);
+            assert_eq!(
+                (d.player, &d.reason),
+                (PlayerId(0), &Reason::SearchSplitBattlefield)
+            );
+            assert_eq!(offered(&d), found);
+            // The other seat learns the two revealed identities, not their
+            // library objects or positions.
+            let o = observation(&g, 1);
+            let mut revealed = vec![
+                (PlayerId(0), identity("Island")),
+                (PlayerId(0), identity("Plains")),
+            ];
+            revealed.sort();
+            assert_eq!(o.view.revealed_library_cards, revealed);
+            assert!(
+                o.view
+                    .objects
+                    .iter()
+                    .all(|o| !matches!(o.zone, Zone::Library { .. }))
+            );
+            checked(&g);
+            pick(&mut g, &d, &found[1..]);
+            assert_recoverable((&g).into());
+            (6, Some(4))
+        } else {
+            (4, None)
+        };
+        settle(&mut g);
+        let land = g.current(Driver::object(&g, battlefield)).unwrap();
+        assert_eq!(
+            (land.zone, land.tapped, land.controller),
+            (Zone::Battlefield, true, PlayerId(0))
+        );
+        if let Some(hand) = hand {
+            assert_eq!(
+                g.zone(Driver::object(&g, hand)),
+                Some(Zone::Hand { owner: PlayerId(0) })
+            );
+        }
+        let mut remaining = library(&g, 0);
+        remaining.sort();
+        let expected: Vec<_> = [4, 5, 6, 7]
+            .into_iter()
+            .filter(|id| *id != battlefield && Some(*id) != hand)
+            .map(CardId)
+            .collect();
+        assert_eq!(remaining, expected);
+        assert_eq!((shuffles(&g, 0), shuffles(&g, 1)), (1, 0));
+    }
+}
+
+/// Troop of Ponies activates the same split search after sacrificing
+/// itself as a cost (CR 602.2b).
+#[test]
+fn troop_of_ponies_splits_its_found_lands_after_sacrificing_itself() {
+    let prepared = board(&[TROOP_OF_PONIES])
+        .permanent_or_hand("Troop of Ponies", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .library_card("Island", 0)
+        .library_card("Mountain", 0)
+        .library_card("Forest", 1)
+        .prepare();
+    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    let troop = Driver::object(&g, 0);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: troop,
+            ability: 0,
+        },
+    );
+    Driver::pay(&mut g, &[1, 2]);
+    assert_eq!(
+        g.zone(Driver::object(&g, 0)),
+        Some(Zone::Graveyard { owner: PlayerId(0) })
+    );
+    let found = objects(&g, &[3, 4]);
+    answer(&mut g, 0, Reason::SearchLibrary, &found);
+    answer(&mut g, 0, Reason::SearchSplitBattlefield, &found[..1]);
+    settle(&mut g);
+    let island = g.current(Driver::object(&g, 3)).unwrap();
+    assert_eq!((island.zone, island.tapped), (Zone::Battlefield, true));
+    assert_eq!(
+        g.zone(Driver::object(&g, 4)),
+        Some(Zone::Hand { owner: PlayerId(0) })
+    );
+    assert_eq!(shuffles(&g, 0), 1);
 }
 
 /// CR 608.2c, n, 701.24c: the resolving instant deals damage, then goes

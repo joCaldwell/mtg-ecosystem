@@ -90,7 +90,8 @@ impl Walk<'_, '_> {
                 return unaudited("grouped search destination");
             }
             match group {
-                SearchGroup::DifferentNames if !search.filter.0.is_empty() => {}
+                SearchGroup::DifferentNames | SearchGroup::SharedLandType
+                    if !search.filter.0.is_empty() => {}
                 SearchGroup::Separate { slots }
                     if (2..=8).contains(&slots.len())
                         && search.filter.0.is_empty()

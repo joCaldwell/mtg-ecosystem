@@ -1,6 +1,8 @@
-//! Constraints on one hidden library search (CR 201.2b, 701.23a–b, h).
+//! Constraints on one hidden library search (CR 201.2b, 205.3i, 701.23a–b,
+//! h).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use crate::query::ObjectFacts;
 
 impl RulesTxn {
     /// A grouped search offers only legal extensions. Stopping is permitted
@@ -74,6 +76,30 @@ impl RulesTxn {
                     }
                 }
                 Ok(true)
+            }
+            // CR 205.3i: the land types of each found card's current
+            // characteristics; every pair of found cards has one in common.
+            SearchGroup::SharedLandType => {
+                let mut land_types = Vec::with_capacity(found.len());
+                for &card in found {
+                    let facts = self.object_facts(self.current(card)?);
+                    let types: BTreeSet<String> = facts
+                        .structural()
+                        .map(|c| {
+                            c.subtypes
+                                .iter()
+                                .filter(|s| mtg_contracts::kir::is_land_subtype(s))
+                                .cloned()
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    land_types.push(types);
+                }
+                Ok(land_types.iter().enumerate().all(|(i, a)| {
+                    land_types[i + 1..]
+                        .iter()
+                        .all(|b| a.intersection(b).next().is_some())
+                }))
             }
             SearchGroup::Separate { slots } => {
                 let eligible = found

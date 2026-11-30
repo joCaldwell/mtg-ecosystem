@@ -1987,7 +1987,8 @@ export type SearchGroup =
       separate: {
         slots: Pred[];
       };
-    };
+    }
+  | "shared_land_type";
 /**
  * How long a continuous effect lasts (CR 611.2a-b).
  *
