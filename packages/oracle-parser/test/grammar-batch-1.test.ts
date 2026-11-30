@@ -99,6 +99,14 @@ describe("grammar batch 1", () => {
       [{ cost: "pay-life", amount: fixed(4) }],
     ]);
     rejects("As an additional cost to cast this spell, sacrifice a creature, discard a card, and or pay 4 life.", "Qq");
+    // Chthonian Nightmare: a serial list without "or" pays every cost.
+    const nightmare = ast("Pay X {E}, Sacrifice a creature, Return this enchantment to its owner's hand: Return target creature card with mana value X from your graveyard to the battlefield. Activate only as a sorcery.", "Chthonian Nightmare");
+    assert.equal(find(nightmare, node => node.cost === "choice").length, 0);
+    assert.deepEqual(find(nightmare, node => Array.isArray(node.costs))[0].costs, [
+      { cost: "energy", amount: { amount: "x" } },
+      { cost: "sacrifice", what: { ref: "filter", filter: { types: ["creature"] }, count: fixed(1) } },
+      { cost: "return", what: { ref: "this", noun: "enchantment" }, to: "hand", owner: "owner" },
+    ]);
   });
 
   it("lets the two-word Time Lord subtype join a nominal or-list", () => {

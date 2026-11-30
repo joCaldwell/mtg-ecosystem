@@ -309,7 +309,8 @@ function parseSerialActionChoice(c: Cursor): Cost[] | null {
     const action = parseActionCost(c);
     if (!action) return null;
     options.push([action]);
-    if (!c.punct(",")) break;
+    // A serial list without the closing "or" is the conjunctive cost list.
+    if (!c.punct(",")) return null;
     if (c.word("or") !== null) {
       const last = parseActionCost(c);
       if (!last) return null;
