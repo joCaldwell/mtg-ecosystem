@@ -12,14 +12,25 @@
 //!   choice's lower bound (CR 608.2d), so control does not wrap this
 //!   optional step ([`shows_prefix`]).
 //!
+//! * "[player] reveals the top card of their library. If it's a [filter]
+//!   card, [they] put it onto the battlefield": the last step of a sentence
+//!   and the whole next sentence, [`Node::RevealTop`] of one card over a
+//!   move of the revealed card matching the filter onto the battlefield
+//!   under the revealing player's control (CR 110.2). A card that does not
+//!   match stays revealed on top of the library. The revealing player is
+//!   "you", or the owner or controller of an announced target, whom the
+//!   block account proves "they" names (CR 608.2c); earlier steps of the
+//!   sentence lower first ("The owner of target permanent shuffles it into
+//!   their library, then reveals the top card of their library", whose
+//!   shuffled target is known only by last known information, CR 608.2h).
+//!   [`top_card_pair`] keeps the condition with its reveal.
+//!
 //! Unlike a look (CR 701.20e), every player sees the revealed cards while
 //! they stay on top of the library (CR 701.20a-b). The choice and the rest
 //! are both bound to that one reveal before any card moves, so the rest is
 //! the original prefix less the choice even when the chosen card could not
 //! move. Any other player, library, count, consumer sequence, destination
-//! or rider rejects under `verb:reveal:<detail>`; that includes a single
-//! revealed card tested by a condition and a reveal after a shuffle, which
-//! no admitted definition lowers.
+//! or rider rejects under `verb:reveal:<detail>`.
 //!
 //! Pinned Comprehensive Rules 2026-09-25:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
@@ -232,4 +243,146 @@ fn lower(
         },
         source_block,
     })
+}
+
+/// "[player] reveals the top card of their library": one card of the
+/// revealing player's own library.
+fn top_card(step: &ast::Effect) -> Option<&ast::EffectReveal> {
+    let ast::Effect::Reveal(reveal) = step else {
+        return None;
+    };
+    let ast::ObjectRef::LibraryCards(prefix) = reveal.what.as_ref() else {
+        return None;
+    };
+    let own = match reveal.who.as_ref() {
+        ast::PlayerRef::You(_) => Owner::Your,
+        _ => Owner::Their,
+    };
+    (step.first_unread_field(&["who", "what"]).is_none()
+        && prefix.position == ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top
+        && matches!(prefix.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
+        && matches!(
+            prefix.of.as_ref(),
+            ast::ZoneRef {
+                zone: ast::Zone::Library,
+                owner: Some(owner),
+                depth: None,
+                position: None,
+            } if **owner == own
+        ))
+    .then_some(reveal.as_ref())
+}
+
+/// "If it's a [filter] card, [they] put it onto the battlefield": the
+/// filter and the player who puts it.
+fn put_if_card(next: &ast::Sentence) -> Option<(&ast::ObjectFilter, &ast::PlayerRef)> {
+    let ast::Sentence {
+        condition: Some(condition),
+        condition_kind: Some(ast::SentenceConditionKind::If),
+        condition_position: None,
+        otherwise: None,
+        after_conditional: None,
+        bindings,
+        steps,
+    } = next
+    else {
+        return None;
+    };
+    let ast::Condition::IsFilter(test) = condition.as_ref() else {
+        return None;
+    };
+    let [movement] = steps.as_slice() else {
+        return None;
+    };
+    let PlainMove {
+        what: ast::ObjectRef::It(_),
+        to:
+            ast::ZoneRef {
+                zone: ast::Zone::Battlefield,
+                owner: None,
+                depth: None,
+                position: None,
+            },
+        order: None,
+        tapped: None,
+        controller: None,
+        who: Some(who),
+    } = plain_move(movement)?
+    else {
+        return None;
+    };
+    (bindings.as_ref().is_none_or(Vec::is_empty)
+        && test.time.is_none()
+        && matches!(test.what.as_ref(), ast::ObjectRef::It(_))
+        && test.filter.cls == Some(ast::ObjectFilterCls::Card))
+    .then_some((test.filter.as_ref(), who))
+}
+
+/// CR 608.2c: a sentence ending in a one-card reveal and the conditional
+/// put that tests that card are lowered together, so control leaves the
+/// condition with them.
+pub(crate) fn top_card_pair(effects: &[ast::Sentence]) -> bool {
+    effects
+        .windows(2)
+        .any(|pair| tests_revealed(&pair[0], &pair[1]))
+}
+
+/// `next` is the conditional put of the card `sentence` ends by revealing.
+pub(crate) fn tests_revealed(sentence: &ast::Sentence, next: &ast::Sentence) -> bool {
+    sentence.steps.last().and_then(top_card).is_some() && put_if_card(next).is_some()
+}
+
+/// Lower a one-card reveal and the next sentence's conditional put
+/// ([`top_card_pair`]), or `None` when they are not that pair.
+pub(crate) fn top_card_put(
+    cx: &mut StepCx<'_>,
+    step: &ast::Effect,
+    next: &ast::Sentence,
+) -> Option<Result<Instruction, Failure>> {
+    let reveal = top_card(step)?;
+    let (filter, putter) = put_if_card(next)?;
+    Some((|| {
+        // CR 608.2c: "they" is the revealing player the account proved it
+        // names: the owner or controller of an announced target.
+        let named = match (reveal.who.as_ref(), putter) {
+            (ast::PlayerRef::You(_), ast::PlayerRef::You(_)) => true,
+            (
+                ast::PlayerRef::Owner(relation),
+                ast::PlayerRef::They(_) | ast::PlayerRef::ThatPlayer(_),
+            ) => {
+                matches!(relation.of.as_ref(), ast::ObjectRef::Target(_))
+            }
+            (
+                ast::PlayerRef::Controller(relation),
+                ast::PlayerRef::They(_) | ast::PlayerRef::ThatPlayer(_),
+            ) => {
+                matches!(relation.of.as_ref(), ast::ObjectRef::Target(_))
+            }
+            _ => false,
+        };
+        if !named {
+            return Err(reject("top_card_player"));
+        }
+        let player = pilot_player(cx, &reveal.who)?;
+        let filter = lower_card_filter(filter)?;
+        Ok(Instruction::Kernel {
+            node: Node::RevealTop {
+                var: 0,
+                player: player.clone(),
+                count: 1,
+                body: Box::new(Node::Do(Verb::Move {
+                    what: SetExpr::Revealed {
+                        var: 0,
+                        filter,
+                        except: None,
+                    },
+                    to: Destination::Battlefield {
+                        controller: player,
+                        tapped: false,
+                    },
+                })),
+            },
+            source_block: cx.source_block,
+        })
+    })())
 }

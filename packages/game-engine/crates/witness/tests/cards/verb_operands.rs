@@ -934,16 +934,6 @@ fn lane1_counter_target_rechecks_after_annihilation() {
     );
 }
 
-/// Assault Intercessor's "that player loses 2 life" is an ambiguous "that
-/// player"; the block account declines it, so the card rejects whole.
-#[test]
-fn lane1_death_player_card_rejects_its_ambiguous_player() {
-    crate::account_rejects(
-        record!("3ba19659-461f-482c-b882-b4fca7d5d1f8"),
-        "account:player:that-player:ambiguous",
-    );
-}
-
 /// Tectonic Hazard's "each creature they control" has an ambiguous "they",
 /// which the block account declines.
 #[test]

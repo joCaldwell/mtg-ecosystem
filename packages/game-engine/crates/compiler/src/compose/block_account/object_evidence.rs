@@ -141,6 +141,16 @@ pub(super) fn produced(effect: &Effect) -> Option<Produced> {
     }
 }
 
+/// Instructions that move the objects they name into a library, a hidden
+/// zone (CR 400.2, 608.2h).
+pub(super) fn hides(effect: &Effect) -> bool {
+    match effect {
+        Effect::ShuffleIntoLibrary(_) => true,
+        Effect::MoveZone(effect) => effect.to.zone == ast::Zone::Library,
+        _ => false,
+    }
+}
+
 /// With no accounted producer, later pronouns cannot borrow an earlier
 /// name across one of these instructions.
 pub(super) fn introduces(effect: &Effect) -> bool {

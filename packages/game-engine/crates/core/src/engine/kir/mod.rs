@@ -284,6 +284,17 @@ impl RulesTxn {
                 who: Ref::Controller { .. },
             } => Players::One(self.entry(frame.stack_id)?.controller),
             PlayerExpr::Is {
+                who:
+                    Ref::EventPlayer {
+                        role: role @ mtg_contracts::kir::EventPlayerRole::ControllerOfEventObject,
+                    },
+            } => self
+                .entry(frame.stack_id)?
+                .kind
+                .event_binding()?
+                .role_player(*role)
+                .map_or(Players::Nobody, Players::One),
+            PlayerExpr::Is {
                 who: Ref::EventPlayer { .. },
             } => self
                 .entry(frame.stack_id)?

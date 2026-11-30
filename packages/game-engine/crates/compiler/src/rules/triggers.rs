@@ -194,6 +194,17 @@ pub(crate) fn trigger_player_binding(condition: &TriggerCondition) -> PlayerBind
         PlayerBinding::LifeGain
     } else if *condition.pattern() == EventPattern::opponent_creature_dies() {
         PlayerBinding::DeathController
+    } else if let Some(role) = condition.pattern().object_role()
+        && condition.pattern().object().is_some_and(|object| {
+            object.0.contains(&Atom::ControlledBy {
+                player: PlayerExpr::EachOpponent,
+            })
+        })
+    {
+        // CR 603.2, 608.2h: "a creature an opponent controls" names the
+        // opponent who controlled it as the event occurred; "that player"
+        // is that opponent.
+        PlayerBinding::EventPlayer(kir::EventPlayerRole::ControllerOfEventObject, Some(role))
     } else if let Some(role) = condition.pattern().object_role() {
         PlayerBinding::EventObject(role)
     } else {
