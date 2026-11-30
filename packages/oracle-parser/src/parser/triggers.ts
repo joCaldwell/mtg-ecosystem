@@ -845,20 +845,17 @@ function parseObjectEvent(c: Cursor, subject: ObjectRef): Trigger | null {
       return filter && { trigger: "exploits", what: subject, exploited: { ref: "filter", filter, count: { amount: "fixed", value: 1 } } };
     }
     if (c.word("blocks", "block") !== null) {
-      if (c.words("or", "becomes", "blocked")) {
-        if (c.word("by") !== null) {
-          const other = parseTriggerSubject(c);
-          if (!other) return null;
-          // "by one or more black creatures": each side is one occurrence per
-          // declaration of the matching group (CR 509.3e).
-          return { trigger: "any-of", events: [
-            { trigger: "blocks", what: subject, blocking: other.what,
-              ...(other.grouping ? { blockingGrouping: other.grouping } : {}), ...(other.groupSize ? { blockingSize: other.groupSize } : {}) },
-            { trigger: "becomes-blocked", what: subject, by: other.what,
-              ...(other.grouping ? { byGrouping: other.grouping } : {}), ...(other.groupSize ? { bySize: other.groupSize } : {}) },
-          ] };
-        }
-        return { trigger: "blocks", what: subject, orBecomesBlocked: true };
+      if (c.attempt(c => c.words("or", "becomes", "blocked", "by") ? true : null)) {
+        const other = parseTriggerSubject(c);
+        if (!other) return null;
+        // A trailing "by" qualifies both branches. Each side matches the
+        // same printed opponent or group (CR 509.3b, 509.3d–e).
+        return { trigger: "any-of", events: [
+          { trigger: "blocks", what: subject, blocking: other.what,
+            ...(other.grouping ? { blockingGrouping: other.grouping } : {}), ...(other.groupSize ? { blockingSize: other.groupSize } : {}) },
+          { trigger: "becomes-blocked", what: subject, by: other.what,
+            ...(other.grouping ? { byGrouping: other.grouping } : {}), ...(other.groupSize ? { bySize: other.groupSize } : {}) },
+        ] };
       }
       // "blocks one or more black creatures" / "blocks two or more creatures".
       const group = c.attempt(c => { const g = parseTriggerSubject(c); return g?.grouping ? g : null; });
@@ -878,7 +875,7 @@ function parseObjectEvent(c: Cursor, subject: ObjectRef): Trigger | null {
         const filter = parseFilter(c);
         return filter && { ref: "filter", filter, count: { amount: "fixed", value: 1 } };
       });
-      return { trigger: "becomes-blocked", what: subject, by: by ?? undefined };
+      return { trigger: "becomes-blocked", what: subject, ...(by ? { by } : {}) };
     }
     if (c.words("becomes", "tapped") || c.words("become", "tapped")) return { trigger: "becomes-tapped", what: subject };
     if (c.words("becomes", "untapped") || c.words("become", "untapped")) return { trigger: "becomes-untapped", what: subject };

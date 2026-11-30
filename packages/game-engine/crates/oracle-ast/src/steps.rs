@@ -1418,12 +1418,12 @@ rewrite! { TriggerEventGateCondition, |this, path, f| { at(path, "condition", |p
 rewrite! { TriggerEventGated, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "event", |path| this.event.rewrite(path, f))?; at(path, "gate", |path| this.gate.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerState, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "condition", |path| this.condition.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerEnters, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "notFrom", |path| this.not_from.rewrite(path, f))?; Ok(()) } }
+rewrite! { TriggerPutsOntoBattlefield, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
+rewrite! { TriggerLosesControl, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
+rewrite! { TriggerGainsControl, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerLeaves, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerLeavesZone, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerDies, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerEntersOrLeaves, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerEntersOrAttacks, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerEntersOrDies, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerPutIntoGraveyardFromZoneRef, |this, path, f| { at(path, "owner", |path| this.owner.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerPutIntoGraveyard, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; at(path, "notFrom", |path| this.not_from.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerPutIntoZone, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "fromAnyOf", |path| this.from_any_of.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; Ok(()) } }
@@ -1483,15 +1483,12 @@ rewrite! { TriggerFinalChapterAbility, |this, path, f| { at(path, "groupSize", |
 rewrite! { TriggerPaysUpkeepCost, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerPlayersFinishVoting, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerVariant59, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerLosesControl, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerGainsControl, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerTaps, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerCounters, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "by", |path| this.by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerClashes, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerCoinFlip, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerCreatesToken, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerMills, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
-rewrite! { TriggerPutsOntoBattlefield, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerExerts, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerExploits, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "what", |path| this.what.rewrite(path, f))?; at(path, "exploited", |path| this.exploited.rewrite(path, f))?; Ok(()) } }
 rewrite! { TriggerCommitsCrime, |this, path, f| { at(path, "groupSize", |path| this.group_size.rewrite(path, f))?; at(path, "controller", |path| this.controller.rewrite(path, f))?; at(path, "causedBy", |path| this.caused_by.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
@@ -2127,7 +2124,7 @@ rewrite! { TriggerTransformsInto, |this, path, f| match this { TriggerTransforms
 rewrite! { TriggerVariant37Whose, |this, path, f| match this { TriggerVariant37Whose::PlayerRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { TurnRef, |this, path, f| match this { TurnRef::Next(member) => member.rewrite(path, f), TurnRef::First(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { TriggerDealsDamageTo, |this, path, f| match this { TriggerDealsDamageTo::ObjectRef(member) => member.rewrite(path, f), TriggerDealsDamageTo::PlayerRef(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { Trigger, |this, path, f| match this { Trigger::AnyOf(member) => member.rewrite(path, f), Trigger::EventGated(member) => member.rewrite(path, f), Trigger::State(member) => member.rewrite(path, f), Trigger::Enters(member) => member.rewrite(path, f), Trigger::Leaves(member) => member.rewrite(path, f), Trigger::LeavesZone(member) => member.rewrite(path, f), Trigger::Dies(member) => member.rewrite(path, f), Trigger::EntersOrLeaves(member) => member.rewrite(path, f), Trigger::EntersOrAttacks(member) => member.rewrite(path, f), Trigger::EntersOrDies(member) => member.rewrite(path, f), Trigger::PutIntoGraveyard(member) => member.rewrite(path, f), Trigger::PutIntoZone(member) => member.rewrite(path, f), Trigger::Cast(member) => member.rewrite(path, f), Trigger::Plays(member) => member.rewrite(path, f), Trigger::Attacks(member) => member.rewrite(path, f), Trigger::AttacksAndIsntBlocked(member) => member.rewrite(path, f), Trigger::YouAttack(member) => member.rewrite(path, f), Trigger::IsAttacked(member) => member.rewrite(path, f), Trigger::PlayerAttacks(member) => member.rewrite(path, f), Trigger::Blocks(member) => member.rewrite(path, f), Trigger::BecomesBlocked(member) => member.rewrite(path, f), Trigger::BecomesTarget(member) => member.rewrite(path, f), Trigger::PlayerBecomesTarget(member) => member.rewrite(path, f), Trigger::BecomesAttached(member) => member.rewrite(path, f), Trigger::BecomesUnattached(member) => member.rewrite(path, f), Trigger::Variant25(member) => member.rewrite(path, f), Trigger::BecomesStatus(member) => member.rewrite(path, f), Trigger::BecomesClassLevel(member) => member.rewrite(path, f), Trigger::Activate(member) => member.rewrite(path, f), Trigger::CounterChange(member) => member.rewrite(path, f), Trigger::RollDice(member) => member.rewrite(path, f), Trigger::Cycle(member) => member.rewrite(path, f), Trigger::Copy(member) => member.rewrite(path, f), Trigger::Variant33(member) => member.rewrite(path, f), Trigger::Variant34(member) => member.rewrite(path, f), Trigger::Recipient(member) => member.rewrite(path, f), Trigger::Transforms(member) => member.rewrite(path, f), Trigger::Variant37(member) => member.rewrite(path, f), Trigger::FirstEachTurn(member) => member.rewrite(path, f), Trigger::DayNightChanges(member) => member.rewrite(path, f), Trigger::PhaseInTurn(member) => member.rewrite(path, f), Trigger::PhaseInstance(member) => member.rewrite(path, f), Trigger::DealsDamage(member) => member.rewrite(path, f), Trigger::IsDealtDamage(member) => member.rewrite(path, f), Trigger::PlayerDealtDamage(member) => member.rewrite(path, f), Trigger::GainsLife(member) => member.rewrite(path, f), Trigger::LosesLife(member) => member.rewrite(path, f), Trigger::Draws(member) => member.rewrite(path, f), Trigger::Discards(member) => member.rewrite(path, f), Trigger::Sacrifices(member) => member.rewrite(path, f), Trigger::Variant50(member) => member.rewrite(path, f), Trigger::Variant51(member) => member.rewrite(path, f), Trigger::TurnsFaceUp(member) => member.rewrite(path, f), Trigger::RevealsLinked(member) => member.rewrite(path, f), Trigger::PutsSticker(member) => member.rewrite(path, f), Trigger::PaysLife(member) => member.rewrite(path, f), Trigger::FinalChapterAbility(member) => member.rewrite(path, f), Trigger::PaysUpkeepCost(member) => member.rewrite(path, f), Trigger::PlayersFinishVoting(member) => member.rewrite(path, f), Trigger::Variant59(member) => member.rewrite(path, f), Trigger::LosesControl(member) => member.rewrite(path, f), Trigger::GainsControl(member) => member.rewrite(path, f), Trigger::Taps(member) => member.rewrite(path, f), Trigger::Counters(member) => member.rewrite(path, f), Trigger::Clashes(member) => member.rewrite(path, f), Trigger::CoinFlip(member) => member.rewrite(path, f), Trigger::CreatesToken(member) => member.rewrite(path, f), Trigger::Mills(member) => member.rewrite(path, f), Trigger::PutsOntoBattlefield(member) => member.rewrite(path, f), Trigger::Exerts(member) => member.rewrite(path, f), Trigger::Exploits(member) => member.rewrite(path, f), Trigger::CommitsCrime(member) => member.rewrite(path, f), Trigger::Expends(member) => member.rewrite(path, f), Trigger::UnlocksDoor(member) => member.rewrite(path, f), Trigger::FullyUnlocks(member) => member.rewrite(path, f), Trigger::Cranks(member) => member.rewrite(path, f), Trigger::TapsForMana(member) => member.rewrite(path, f), Trigger::AddsManaFromAbility(member) => member.rewrite(path, f), Trigger::DamageToPlayerPrevented(member) => member.rewrite(path, f), } }
+rewrite! { Trigger, |this, path, f| match this { Trigger::AnyOf(member) => member.rewrite(path, f), Trigger::EventGated(member) => member.rewrite(path, f), Trigger::State(member) => member.rewrite(path, f), Trigger::Enters(member) => member.rewrite(path, f), Trigger::PutsOntoBattlefield(member) => member.rewrite(path, f), Trigger::LosesControl(member) => member.rewrite(path, f), Trigger::GainsControl(member) => member.rewrite(path, f), Trigger::Leaves(member) => member.rewrite(path, f), Trigger::LeavesZone(member) => member.rewrite(path, f), Trigger::Dies(member) => member.rewrite(path, f), Trigger::PutIntoGraveyard(member) => member.rewrite(path, f), Trigger::PutIntoZone(member) => member.rewrite(path, f), Trigger::Cast(member) => member.rewrite(path, f), Trigger::Plays(member) => member.rewrite(path, f), Trigger::Attacks(member) => member.rewrite(path, f), Trigger::AttacksAndIsntBlocked(member) => member.rewrite(path, f), Trigger::YouAttack(member) => member.rewrite(path, f), Trigger::IsAttacked(member) => member.rewrite(path, f), Trigger::PlayerAttacks(member) => member.rewrite(path, f), Trigger::Blocks(member) => member.rewrite(path, f), Trigger::BecomesBlocked(member) => member.rewrite(path, f), Trigger::BecomesTarget(member) => member.rewrite(path, f), Trigger::PlayerBecomesTarget(member) => member.rewrite(path, f), Trigger::BecomesAttached(member) => member.rewrite(path, f), Trigger::BecomesUnattached(member) => member.rewrite(path, f), Trigger::Variant25(member) => member.rewrite(path, f), Trigger::BecomesStatus(member) => member.rewrite(path, f), Trigger::BecomesClassLevel(member) => member.rewrite(path, f), Trigger::Activate(member) => member.rewrite(path, f), Trigger::CounterChange(member) => member.rewrite(path, f), Trigger::RollDice(member) => member.rewrite(path, f), Trigger::Cycle(member) => member.rewrite(path, f), Trigger::Copy(member) => member.rewrite(path, f), Trigger::Variant33(member) => member.rewrite(path, f), Trigger::Variant34(member) => member.rewrite(path, f), Trigger::Recipient(member) => member.rewrite(path, f), Trigger::Transforms(member) => member.rewrite(path, f), Trigger::Variant37(member) => member.rewrite(path, f), Trigger::FirstEachTurn(member) => member.rewrite(path, f), Trigger::DayNightChanges(member) => member.rewrite(path, f), Trigger::PhaseInTurn(member) => member.rewrite(path, f), Trigger::PhaseInstance(member) => member.rewrite(path, f), Trigger::DealsDamage(member) => member.rewrite(path, f), Trigger::IsDealtDamage(member) => member.rewrite(path, f), Trigger::PlayerDealtDamage(member) => member.rewrite(path, f), Trigger::GainsLife(member) => member.rewrite(path, f), Trigger::LosesLife(member) => member.rewrite(path, f), Trigger::Draws(member) => member.rewrite(path, f), Trigger::Discards(member) => member.rewrite(path, f), Trigger::Sacrifices(member) => member.rewrite(path, f), Trigger::Variant50(member) => member.rewrite(path, f), Trigger::Variant51(member) => member.rewrite(path, f), Trigger::TurnsFaceUp(member) => member.rewrite(path, f), Trigger::RevealsLinked(member) => member.rewrite(path, f), Trigger::PutsSticker(member) => member.rewrite(path, f), Trigger::PaysLife(member) => member.rewrite(path, f), Trigger::FinalChapterAbility(member) => member.rewrite(path, f), Trigger::PaysUpkeepCost(member) => member.rewrite(path, f), Trigger::PlayersFinishVoting(member) => member.rewrite(path, f), Trigger::Variant59(member) => member.rewrite(path, f), Trigger::Taps(member) => member.rewrite(path, f), Trigger::Counters(member) => member.rewrite(path, f), Trigger::Clashes(member) => member.rewrite(path, f), Trigger::CoinFlip(member) => member.rewrite(path, f), Trigger::CreatesToken(member) => member.rewrite(path, f), Trigger::Mills(member) => member.rewrite(path, f), Trigger::Exerts(member) => member.rewrite(path, f), Trigger::Exploits(member) => member.rewrite(path, f), Trigger::CommitsCrime(member) => member.rewrite(path, f), Trigger::Expends(member) => member.rewrite(path, f), Trigger::UnlocksDoor(member) => member.rewrite(path, f), Trigger::FullyUnlocks(member) => member.rewrite(path, f), Trigger::Cranks(member) => member.rewrite(path, f), Trigger::TapsForMana(member) => member.rewrite(path, f), Trigger::AddsManaFromAbility(member) => member.rewrite(path, f), Trigger::DamageToPlayerPrevented(member) => member.rewrite(path, f), } }
 rewrite! { PlayerQuantity, |this, path, f| match this { PlayerQuantity::ControlledCount(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ConditionPlayerComparisonThan, |this, path, f| match this { ConditionPlayerComparisonThan::PlayerRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ConditionGraveyardPositionAbove, |this, path, f| match this { ConditionGraveyardPositionAbove::Directly(member) => member.rewrite(path, f), ConditionGraveyardPositionAbove::Count(member) => member.rewrite(path, f), } }
@@ -4581,6 +4578,55 @@ impl Visit for TriggerEnters {
     }
 }
 
+impl Visit for TriggerPutsOntoBattlefield {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
+        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
+        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
+        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerLosesControl {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
+        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
+        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
+        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+    }
+}
+
+impl Visit for TriggerGainsControl {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
+        at(path, "groupSize", |path| self.group_size.visit(path, walk));
+        at(path, "controller", |path| self.controller.visit(path, walk));
+        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
+        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
+        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
+        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
+        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+        at(path, "what", |path| self.what.visit(path, walk));
+        at(path, "from", |path| self.from.visit(path, walk));
+    }
+}
+
 impl Visit for TriggerLeaves {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -4613,51 +4659,6 @@ impl Visit for TriggerLeavesZone {
 }
 
 impl Visit for TriggerDies {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerEntersOrLeaves {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerEntersOrAttacks {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerEntersOrDies {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
@@ -5683,39 +5684,6 @@ impl Visit for TriggerVariant59 {
     }
 }
 
-impl Visit for TriggerLosesControl {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerGainsControl {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-        at(path, "from", |path| self.from.visit(path, walk));
-    }
-}
-
 impl Visit for TriggerTaps {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -5796,22 +5764,6 @@ impl Visit for TriggerCreatesToken {
 }
 
 impl Visit for TriggerMills {
-    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
-        if walk.steps_only { return; }
-        if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
-        at(path, "groupSize", |path| self.group_size.visit(path, walk));
-        at(path, "controller", |path| self.controller.visit(path, walk));
-        at(path, "occurrence", |path| self.occurrence.visit(path, walk));
-        at(path, "notOccurrence", |path| self.not_occurrence.visit(path, walk));
-        if let Some(value) = self.during.spelling() { at(path, "during", |path| walk.scalar(path, value)); }
-        at(path, "inPhase", |path| self.in_phase.visit(path, walk));
-        at(path, "causedBy", |path| self.caused_by.visit(path, walk));
-        at(path, "who", |path| self.who.visit(path, walk));
-        at(path, "what", |path| self.what.visit(path, walk));
-    }
-}
-
-impl Visit for TriggerPutsOntoBattlefield {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         if let Some(value) = self.grouping.spelling() { at(path, "grouping", |path| walk.scalar(path, value)); }
@@ -14025,12 +13977,12 @@ impl Visit for Trigger {
             Self::EventGated(_) => { at(path, "trigger", |path| walk.scalar(path, "event-gated")); }
             Self::State(_) => { at(path, "trigger", |path| walk.scalar(path, "state")); }
             Self::Enters(_) => { at(path, "trigger", |path| walk.scalar(path, "enters")); }
+            Self::PutsOntoBattlefield(_) => { at(path, "trigger", |path| walk.scalar(path, "puts-onto-battlefield")); }
+            Self::LosesControl(_) => { at(path, "trigger", |path| walk.scalar(path, "loses-control")); }
+            Self::GainsControl(_) => { at(path, "trigger", |path| walk.scalar(path, "gains-control")); }
             Self::Leaves(_) => { at(path, "trigger", |path| walk.scalar(path, "leaves")); }
             Self::LeavesZone(_) => { at(path, "trigger", |path| walk.scalar(path, "leaves-zone")); }
             Self::Dies(_) => { at(path, "trigger", |path| walk.scalar(path, "dies")); }
-            Self::EntersOrLeaves(_) => { at(path, "trigger", |path| walk.scalar(path, "enters-or-leaves")); }
-            Self::EntersOrAttacks(_) => { at(path, "trigger", |path| walk.scalar(path, "enters-or-attacks")); }
-            Self::EntersOrDies(_) => { at(path, "trigger", |path| walk.scalar(path, "enters-or-dies")); }
             Self::PutIntoGraveyard(_) => { at(path, "trigger", |path| walk.scalar(path, "put-into-graveyard")); }
             Self::PutIntoZone(_) => { at(path, "trigger", |path| walk.scalar(path, "put-into-zone")); }
             Self::Cast(_) => { at(path, "trigger", |path| walk.scalar(path, "cast")); }
@@ -14072,15 +14024,12 @@ impl Visit for Trigger {
             Self::FinalChapterAbility(_) => { at(path, "trigger", |path| walk.scalar(path, "final-chapter-ability")); }
             Self::PaysUpkeepCost(_) => { at(path, "trigger", |path| walk.scalar(path, "pays-upkeep-cost")); }
             Self::PlayersFinishVoting(_) => { at(path, "trigger", |path| walk.scalar(path, "players-finish-voting")); }
-            Self::LosesControl(_) => { at(path, "trigger", |path| walk.scalar(path, "loses-control")); }
-            Self::GainsControl(_) => { at(path, "trigger", |path| walk.scalar(path, "gains-control")); }
             Self::Taps(_) => { at(path, "trigger", |path| walk.scalar(path, "taps")); }
             Self::Counters(_) => { at(path, "trigger", |path| walk.scalar(path, "counters")); }
             Self::Clashes(_) => { at(path, "trigger", |path| walk.scalar(path, "clashes")); }
             Self::CoinFlip(_) => { at(path, "trigger", |path| walk.scalar(path, "coin-flip")); }
             Self::CreatesToken(_) => { at(path, "trigger", |path| walk.scalar(path, "creates-token")); }
             Self::Mills(_) => { at(path, "trigger", |path| walk.scalar(path, "mills")); }
-            Self::PutsOntoBattlefield(_) => { at(path, "trigger", |path| walk.scalar(path, "puts-onto-battlefield")); }
             Self::Exerts(_) => { at(path, "trigger", |path| walk.scalar(path, "exerts")); }
             Self::Exploits(_) => { at(path, "trigger", |path| walk.scalar(path, "exploits")); }
             Self::CommitsCrime(_) => { at(path, "trigger", |path| walk.scalar(path, "commits-crime")); }
@@ -14098,12 +14047,12 @@ impl Visit for Trigger {
             Self::EventGated(member) => member.visit(path, walk),
             Self::State(member) => member.visit(path, walk),
             Self::Enters(member) => member.visit(path, walk),
+            Self::PutsOntoBattlefield(member) => member.visit(path, walk),
+            Self::LosesControl(member) => member.visit(path, walk),
+            Self::GainsControl(member) => member.visit(path, walk),
             Self::Leaves(member) => member.visit(path, walk),
             Self::LeavesZone(member) => member.visit(path, walk),
             Self::Dies(member) => member.visit(path, walk),
-            Self::EntersOrLeaves(member) => member.visit(path, walk),
-            Self::EntersOrAttacks(member) => member.visit(path, walk),
-            Self::EntersOrDies(member) => member.visit(path, walk),
             Self::PutIntoGraveyard(member) => member.visit(path, walk),
             Self::PutIntoZone(member) => member.visit(path, walk),
             Self::Cast(member) => member.visit(path, walk),
@@ -14154,15 +14103,12 @@ impl Visit for Trigger {
             Self::PaysUpkeepCost(member) => member.visit(path, walk),
             Self::PlayersFinishVoting(member) => member.visit(path, walk),
             Self::Variant59(member) => member.visit(path, walk),
-            Self::LosesControl(member) => member.visit(path, walk),
-            Self::GainsControl(member) => member.visit(path, walk),
             Self::Taps(member) => member.visit(path, walk),
             Self::Counters(member) => member.visit(path, walk),
             Self::Clashes(member) => member.visit(path, walk),
             Self::CoinFlip(member) => member.visit(path, walk),
             Self::CreatesToken(member) => member.visit(path, walk),
             Self::Mills(member) => member.visit(path, walk),
-            Self::PutsOntoBattlefield(member) => member.visit(path, walk),
             Self::Exerts(member) => member.visit(path, walk),
             Self::Exploits(member) => member.visit(path, walk),
             Self::CommitsCrime(member) => member.visit(path, walk),
@@ -16308,12 +16254,12 @@ impl Trigger {
             Self::EventGated(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::State(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::Enters(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::PutsOntoBattlefield(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::LosesControl(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
+            Self::GainsControl(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::Leaves(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::LeavesZone(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::Dies(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::EntersOrLeaves(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::EntersOrAttacks(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::EntersOrDies(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::PutIntoGraveyard(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::PutIntoZone(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::Cast(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
@@ -16364,15 +16310,12 @@ impl Trigger {
             Self::PaysUpkeepCost(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::PlayersFinishVoting(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::Variant59(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::LosesControl(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::GainsControl(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::Taps(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::Counters(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::Clashes(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::CoinFlip(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::CreatesToken(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::Mills(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
-            Self::PutsOntoBattlefield(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::Exerts(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::Exploits(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
             Self::CommitsCrime(t) => take(&mut t.during, &mut t.occurrence, &mut t.grouping, fold_grouping),
@@ -16393,12 +16336,12 @@ impl Trigger {
             Self::EventGated(t) => t.grouping.is_some(),
             Self::State(t) => t.grouping.is_some(),
             Self::Enters(t) => t.grouping.is_some(),
+            Self::PutsOntoBattlefield(t) => t.grouping.is_some(),
+            Self::LosesControl(t) => t.grouping.is_some(),
+            Self::GainsControl(t) => t.grouping.is_some(),
             Self::Leaves(t) => t.grouping.is_some(),
             Self::LeavesZone(t) => t.grouping.is_some(),
             Self::Dies(t) => t.grouping.is_some(),
-            Self::EntersOrLeaves(t) => t.grouping.is_some(),
-            Self::EntersOrAttacks(t) => t.grouping.is_some(),
-            Self::EntersOrDies(t) => t.grouping.is_some(),
             Self::PutIntoGraveyard(t) => t.grouping.is_some(),
             Self::PutIntoZone(t) => t.grouping.is_some(),
             Self::Cast(t) => t.grouping.is_some(),
@@ -16449,15 +16392,12 @@ impl Trigger {
             Self::PaysUpkeepCost(t) => t.grouping.is_some(),
             Self::PlayersFinishVoting(t) => t.grouping.is_some(),
             Self::Variant59(t) => t.grouping.is_some(),
-            Self::LosesControl(t) => t.grouping.is_some(),
-            Self::GainsControl(t) => t.grouping.is_some(),
             Self::Taps(t) => t.grouping.is_some(),
             Self::Counters(t) => t.grouping.is_some(),
             Self::Clashes(t) => t.grouping.is_some(),
             Self::CoinFlip(t) => t.grouping.is_some(),
             Self::CreatesToken(t) => t.grouping.is_some(),
             Self::Mills(t) => t.grouping.is_some(),
-            Self::PutsOntoBattlefield(t) => t.grouping.is_some(),
             Self::Exerts(t) => t.grouping.is_some(),
             Self::Exploits(t) => t.grouping.is_some(),
             Self::CommitsCrime(t) => t.grouping.is_some(),

@@ -601,6 +601,19 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                             second: Box::new(second),
                         }));
                     }
+                    if let (T::Blocks(blocks), T::BecomesBlocked(blocked)) = (a, b)
+                        && only(a, &["what"])
+                        && only(b, &["what"])
+                    {
+                        return Ok(Some(EventPattern::AnyOf {
+                            first: Box::new(EventPattern::Blocks {
+                                blocker: subject(card, &blocks.what)?,
+                            }),
+                            second: Box::new(EventPattern::BecomesBlocked {
+                                attacker: subject(card, &blocked.what)?,
+                            }),
+                        }));
+                    }
                     // CR 119.9: the source's entry or a player's life gain.
                     let (gain, other) = match (a, b) {
                         (T::GainsLife(gains), _) => (Some((a, gains)), b),
@@ -689,26 +702,16 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 without_dying: leaves.without_dying.is_some(),
             }))
         }),
-        // CR 509.3a, 509.3c: a block, a blocking pair, or a block or becoming
-        // blocked.
+        // CR 509.3a, 509.3b: a block or a blocking pair.
         T::Blocks(blocks) => tiers(None, Err(unbound()), &|| {
             if let Some(event) = blocking(trigger)? {
                 return Ok(Some(event));
             }
-            if !only(trigger, &["what", "orBecomesBlocked"])
-                || blocks.or_becomes_blocked == Some(false)
-            {
+            if !only(trigger, &["what"]) {
                 return Ok(None);
             }
-            let object = subject(card, &blocks.what)?;
-            Ok(Some(match blocks.or_becomes_blocked {
-                Some(true) => EventPattern::AnyOf {
-                    first: Box::new(EventPattern::Blocks {
-                        blocker: object.clone(),
-                    }),
-                    second: Box::new(EventPattern::BecomesBlocked { attacker: object }),
-                },
-                _ => EventPattern::Blocks { blocker: object },
+            Ok(Some(EventPattern::Blocks {
+                blocker: subject(card, &blocks.what)?,
             }))
         }),
         T::BecomesBlocked(blocked) => tiers(None, Err(unbound()), &|| {
