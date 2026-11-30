@@ -121,6 +121,10 @@ pub enum Frame {
     TurnFaceUp {
         payment: face_down::FaceUpPayment,
     },
+    /// CR 508.1h-j: paying a declaration's locked-in cost to attack.
+    AttackPayment {
+        payment: attack_cost::AttackPayment,
+    },
 
     ManaAbility {
         activation: Box<ManaActivation>,

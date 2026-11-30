@@ -22,6 +22,7 @@
 //! | an entry static's filter; what happens as the permanent enters | the static's controller; the entering controller | CR 109.5, 614.12 |
 //! | "under its owner's control", "its owner's library" | the moved object's owner | CR 110.2a |
 //! | defending player | the attacker's defending player | CR 506.2, 508.1b |
+//! | a cost to attack's payer and counted attackers, read whole by its lowerer | the attacking creatures' controller | CR 508.1d, 508.1h |
 //! | an ability a static grants in quotes | its own block's account, scoped to it | CR 113.10 |
 //! | "it"/"that"/"them" | the one antecedent below | CR 608.2c |
 //!
@@ -182,9 +183,9 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         // forms the mana-rider lowerer reads whole ("that spell can't be
         // countered") is read without its references; its steps stay in
         // the block's step map.
-        let omit = crate::resolution::closed_rider(typed)
-            .is_some()
-            .then_some("/effects/0/steps/0/riders");
+        // CR 508.1h: so is an attack-cost rule in the form its lowerer
+        // reads whole.
+        let omit = crate::resolution::closed_subtree(typed);
         let mut paths = AbilityPaths::new(typed);
         if let Some(omit) = omit {
             paths.omit_subtree(omit);

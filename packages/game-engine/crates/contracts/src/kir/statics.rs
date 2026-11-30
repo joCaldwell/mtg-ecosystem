@@ -176,6 +176,20 @@ pub enum StaticRule {
         affects: Scope,
         defender: PlayerExpr,
     },
+    /// CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`
+    /// or, when printed, a planeswalker that player controls, unless the
+    /// attacking player pays `mana` (times `multiplier`, read as the cost is
+    /// determined) for each such creature. The declaration's total is locked
+    /// in once determined and paid before any creature becomes an attacker.
+    AttackCost {
+        #[serde(default, skip_serializing_if = "crate::is_false")]
+        planeswalkers: bool,
+        affects: Scope,
+        defender: PlayerExpr,
+        mana: crate::ManaCost,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        multiplier: Option<Amount>,
+    },
     /// CR 615.1, 615.10: a static prevention effect applied to each matching
     /// damage event once, under the affected recipient's choice (CR 616.1).
     PreventDamage {
@@ -1578,6 +1592,25 @@ impl crate::StaticAbility {
                         on_battlefield
                             && declaration_scope_valid(affects, definition, kind)
                             && *defender == PlayerExpr::static_controller()
+                    }
+                    StaticRule::AttackCost {
+                        affects,
+                        defender,
+                        mana,
+                        multiplier,
+                        ..
+                    } => {
+                        on_battlefield
+                            && declaration_scope_valid(affects, definition, kind)
+                            && *defender == PlayerExpr::static_controller()
+                            && !mana.generic.is_negative()
+                            && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
+                            && !mana.colored.contains(&crate::Color::C)
+                            && multiplier.as_ref().is_none_or(|m| {
+                                mana.colored.is_empty()
+                                    && cost_amount(m)
+                                    && !m.as_fixed().is_some_and(Quantity::is_negative)
+                            })
                     }
                     StaticRule::PreventDamage { event, prevent } => {
                         on_battlefield

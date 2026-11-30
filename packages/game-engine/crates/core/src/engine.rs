@@ -30,6 +30,7 @@ pub use phasing::{PhaseReturn, PhasingSchedule};
 mod batch_settlement;
 pub mod regeneration;
 pub use batch_settlement::{BatchCompletion, PendingBatch};
+pub mod attack_cost;
 pub mod face_down;
 pub mod hideaway;
 pub use hideaway::HideawayLink;

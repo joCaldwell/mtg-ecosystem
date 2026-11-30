@@ -442,6 +442,9 @@ impl RulesTxn {
         if let Frame::TurnFaceUp { payment } = self.underlying_mana_frame(&s.rules.frame)? {
             self.validate_face_up_payment(payment)?;
         }
+        if let Frame::AttackPayment { payment } = self.underlying_mana_frame(&s.rules.frame)? {
+            self.validate_attack_payment(payment)?;
+        }
         match self.underlying_mana_frame(&s.rules.frame)? {
             Frame::ChooseModes { cast }
             | Frame::AdditionalCosts { cast }

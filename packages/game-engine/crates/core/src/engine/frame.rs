@@ -83,6 +83,7 @@ macro_rules! frame_walk {
                 Frame::ResolutionPayment { frame, payment: _ } => visit($Held::Invocation(frame.stack_id)),
                 Frame::ManaAbility { activation: _ } => {}
                 Frame::TurnFaceUp { payment: _ } => {}
+                Frame::AttackPayment { payment: _ } => {}
                 Frame::CounterPlacement { transaction } => visit($Held::Invocation(transaction.frame.stack_id)),
                 Frame::TriggerOrder { placement: _ } => {}
                 Frame::TriggerTargets {
@@ -206,6 +207,7 @@ macro_rules! frame_parent {
             | Self::SacrificeCost { .. }
             | Self::ChosenObjectCost { .. }
             | Self::TurnFaceUp { .. }
+            | Self::AttackPayment { .. }
             | Self::Setup
             | Self::EntityTargets { .. }
             | Self::StackTargets { .. }
@@ -302,6 +304,7 @@ impl Frame {
                 payment: _,
             }
             | Frame::TurnFaceUp { payment: _ }
+            | Frame::AttackPayment { payment: _ }
             | Frame::Kernel { task: _ }
             | Frame::ManaAbility { activation: _ }
             | Frame::Setup

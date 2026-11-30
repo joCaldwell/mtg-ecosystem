@@ -71,6 +71,7 @@ impl Frame {
                     payment: _,
                 }
                 | Frame::TurnFaceUp { payment: _ }
+                | Frame::AttackPayment { payment: _ }
                 | Frame::ManaAbility { activation: _ }
                 | Frame::Setup
                 | Frame::CounterPlacement { transaction: _ }

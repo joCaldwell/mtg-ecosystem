@@ -1286,38 +1286,24 @@ fn combat_rule(what: &ast::ObjectRef, value: &ast::CombatRule) -> Result<StaticA
             });
         }
         C::AttackRestriction(x) => {
-            // CR 508.1b: player and planeswalker attack restrictions are distinct.
-            let you = PlayerExpr::static_controller();
-            let mut players = vec![];
-            let mut planeswalkers = false;
-            for defender in &x.defenders {
-                match defender {
-                    ast::CombatDefender::Player(p) => players.push(player(&p.who)?),
-                    ast::CombatDefender::Object(o) => match &*o.what {
-                        ast::ObjectRef::Each(each)
-                            if each.filter.types.as_deref()
-                                == Some(&["planeswalker".to_owned()])
-                                && each.filter.control == Some(ast::ObjectFilterControl::You)
-                                && present_fields(&each.filter).len() == 2 =>
-                        {
-                            planeswalkers = true;
-                        }
-                        _ => return Err(gap("combat-rule:attack-restriction:defender")),
-                    },
-                    _ => return Err(gap("combat-rule:attack-restriction:defender")),
-                }
-            }
-            if players != [you.clone()] {
-                return Err(gap("combat-rule:attack-restriction:defender"));
-            }
+            let planeswalkers = attack_defenders(&x.defenders)
+                .map_err(|_| gap("combat-rule:attack-restriction:defender"))?;
             let condition = qualified_condition(x.condition.as_deref(), x.condition_kind)?;
             return Ok(rule(
                 FunctioningZone::Battlefield,
                 StaticRule::AttackRestriction {
                     affects: declaration_scope(what)?,
-                    defender: you,
+                    defender: PlayerExpr::static_controller(),
                     planeswalkers,
                 },
+                condition,
+            ));
+        }
+        C::DeclarationCost(x) => {
+            let condition = qualified_condition(x.condition.as_deref(), x.condition_kind)?;
+            return Ok(rule(
+                FunctioningZone::Battlefield,
+                attack_cost(what, x)?,
                 condition,
             ));
         }
@@ -1331,6 +1317,128 @@ fn combat_rule(what: &ast::ObjectRef, value: &ast::CombatRule) -> Result<StaticA
         },
         condition,
     ))
+}
+
+/// CR 508.1b: "you" alone, or "you or planeswalkers you control" (true);
+/// player and planeswalker defenders are distinct.
+fn attack_defenders(defenders: &[ast::CombatDefender]) -> Result<bool, Failure> {
+    let mut players = vec![];
+    let mut planeswalkers = false;
+    for defender in defenders {
+        match defender {
+            ast::CombatDefender::Player(p) => players.push(player(&p.who)?),
+            ast::CombatDefender::Object(o) => match &*o.what {
+                ast::ObjectRef::Each(each)
+                    if !planeswalkers
+                        && each.filter.types.as_deref() == Some(&["planeswalker".to_owned()])
+                        && each.filter.control == Some(ast::ObjectFilterControl::You)
+                        && present_fields(&each.filter).len() == 2 =>
+                {
+                    planeswalkers = true;
+                }
+                _ => return Err(gap("combat-rule:defender")),
+            },
+            _ => return Err(gap("combat-rule:defender")),
+        }
+    }
+    if players != [PlayerExpr::static_controller()] {
+        return Err(gap("combat-rule:defender"));
+    }
+    Ok(planeswalkers)
+}
+
+/// CR 508.1d, 508.1h: "[Creatures] can't attack you [or planeswalkers you
+/// control] unless their controller pays [cost] for each creature they
+/// control that's attacking you" (or "for each of those creatures"). Both
+/// spellings charge the cost once per affected creature attacking a named
+/// defender, paid by the attacking player; "their" and "they" name the
+/// affected creatures' controller, the only player who declares them
+/// (CR 508.1a), so the account reads the rule whole. An `{X}` cost binds X
+/// as a static cost change does (CR 107.3, 601.2f).
+pub(crate) fn attack_cost(
+    what: &ast::ObjectRef,
+    x: &ast::CombatRuleDeclarationCost,
+) -> Result<StaticRule, Failure> {
+    let ast::CombatRuleDeclarationCost {
+        condition: _,
+        condition_kind: _,
+        action: ast::CombatRuleDeclarationCostAction::Attack,
+        who,
+        costs,
+        scope,
+        multiplier,
+        defenders: Some(defenders),
+        attackers: None,
+        bindings,
+    } = x
+    else {
+        return Err(gap("combat-rule:declaration-cost:shape"));
+    };
+    let their = matches!(&**who, ast::PlayerRef::Controller(c)
+        if matches!(&*c.of, ast::ObjectRef::Them(_)));
+    if !their {
+        return Err(gap("combat-rule:declaration-cost:payer"));
+    }
+    let planeswalkers = attack_defenders(defenders)?;
+    // "for each creature they control that's attacking you": the count of
+    // the affected creatures attacking the same defenders.
+    let per_attacker = match (scope, multiplier.as_deref()) {
+        (ast::CombatRuleDeclarationCostScope::EachAffectedCreature, None) => true,
+        (ast::CombatRuleDeclarationCostScope::Declaration, Some(ast::Amount::Count(count))) => {
+            let filter = &count.of;
+            filter.types.as_deref() == Some(&["creature".to_owned()])
+                && matches!(
+                    filter.controlled_by.as_deref(),
+                    Some(ast::PlayerRef::They(_))
+                )
+                && filter.attacking.as_ref() == Some(defenders)
+                && present_fields(filter).len() == 3
+                && declaration_scope(what)?
+                    == (Scope::Matching {
+                        filter: kir::Pred(vec![Atom::Type {
+                            kind: CardKind::Creature,
+                        }]),
+                    })
+        }
+        _ => false,
+    };
+    if !per_attacker {
+        return Err(gap("combat-rule:declaration-cost:scope"));
+    }
+    let [ast::Cost::Mana(cost)] = costs.as_slice() else {
+        return Err(gap("combat-rule:declaration-cost:cost"));
+    };
+    if cost.multiplier.is_some()
+        || cost.symbols.is_empty()
+        || cost.symbols.iter().any(|s| s.contains(['{', '}']))
+    {
+        return Err(gap("combat-rule:declaration-cost:cost"));
+    }
+    let (mana, multiplier) = match (cost.symbols.as_slice(), bindings.as_deref()) {
+        ([x], Some([binding])) if x == "X" => (
+            ManaCost {
+                generic: 1.into(),
+                colored: vec![],
+            },
+            Some(cost_amount(&binding.value)?),
+        ),
+        (symbols, None) if !symbols.iter().any(|s| s == "X") => {
+            let text = symbols
+                .iter()
+                .map(|s| format!("{{{s}}}"))
+                .collect::<String>();
+            let mana = mana_cost(&text).map_err(|_| gap("combat-rule:declaration-cost:symbols"))?;
+            (mana, None)
+        }
+        _ => return Err(gap("combat-rule:declaration-cost:binding")),
+    };
+    Ok(StaticRule::AttackCost {
+        affects: declaration_scope(what)?,
+        defender: PlayerExpr::static_controller(),
+        planeswalkers,
+        mana,
+        multiplier,
+    })
 }
 
 /// CR 509.1b, 613.11: block restrictions read the affected creature and its

@@ -833,7 +833,7 @@ impl RulesTxn {
         if !o.present_on_battlefield()
             || o.controller != player
             || !self.is_live(player)
-            || (a.taps_source() && o.tapped)
+            || (a.taps_source() && self.tapped_for_costs(o))
             || a.costs
                 .pay_life
                 .as_ref()
@@ -1299,7 +1299,7 @@ impl RulesTxn {
         self.current(source).is_ok_and(|o| {
             o.present_on_battlefield()
                 && o.controller == player
-                && !(costs.tap && o.tapped)
+                && !(costs.tap && self.tapped_for_costs(o))
                 && costs
                     .remove_source_counters
                     .as_ref()
@@ -1580,6 +1580,10 @@ impl RulesTxn {
             self.rules_mut().frame = frame.clone();
             return self.revalidate_face_up_departure();
         }
+        if let frame @ Frame::AttackPayment { .. } = self.saved_frame(a.resume)? {
+            self.rules_mut().frame = frame.clone();
+            return self.revalidate_attack_payment_departure();
+        }
         self.rules_mut().passes.clear();
         self.rules_mut().frame = Frame::Priority;
         Ok(self.stabilize()?)
@@ -1595,6 +1599,10 @@ impl RulesTxn {
                 }
                 Frame::TurnFaceUp { payment } => {
                     payment.player == a.player && payment.stage == face_down::FaceUpStage::Mana
+                }
+                Frame::AttackPayment { payment } => {
+                    payment.player == a.player
+                        && payment.stage == attack_cost::AttackPaymentStage::Mana
                 }
                 Frame::Mana { cast } => self
                     .top()
@@ -1665,6 +1673,11 @@ impl RulesTxn {
             Frame::TurnFaceUp { payment } if payment.stage == face_down::FaceUpStage::Mana => {
                 payment.receipts.extend(receipts)
             }
+            Frame::AttackPayment { payment }
+                if payment.stage == attack_cost::AttackPaymentStage::Mana =>
+            {
+                payment.receipts.extend(receipts)
+            }
             Frame::Priority => {
                 if retained {
                     self.rules_mut().passes.clear();
@@ -1677,6 +1690,7 @@ impl RulesTxn {
             return Ok(self.stabilize()?);
         }
         self.revalidate_face_up_departure()?;
+        self.revalidate_attack_payment_departure()?;
         self.revalidate_resolution_payment_departure()
     }
     /// CR 733.1: reverse every receipt, newest first, and report true; or,

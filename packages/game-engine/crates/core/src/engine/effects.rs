@@ -494,7 +494,9 @@ impl RulesTxn {
             .filter(|(_, rule)| {
                 matches!(
                     rule,
-                    StaticRule::Block { .. } | StaticRule::AttackRestriction { .. }
+                    StaticRule::Block { .. }
+                        | StaticRule::AttackRestriction { .. }
+                        | StaticRule::AttackCost { .. }
                 )
             }))
     }

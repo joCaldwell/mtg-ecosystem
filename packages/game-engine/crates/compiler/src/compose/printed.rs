@@ -285,6 +285,11 @@ impl Carriers {
             }
             _ => {}
         });
+        // CR 508.1d: "can't attack you unless their controller pays" is
+        // an attack cost, read whole by its lowerer.
+        if resolution::closed_attack_cost(ability).is_some() {
+            clauses.push(("/effect/rule/who".to_owned(), PrintedClause::Unless));
+        }
         let mut unbounded = BTreeSet::new();
         for (path, node) in paths.nodes() {
             match node {

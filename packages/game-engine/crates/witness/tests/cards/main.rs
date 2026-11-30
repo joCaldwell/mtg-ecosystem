@@ -3,6 +3,7 @@ mod activation_costs;
 mod actuals;
 mod antecedents;
 mod attachments;
+mod attack_costs;
 mod card_movement;
 mod changeling;
 mod characteristic_pt;
