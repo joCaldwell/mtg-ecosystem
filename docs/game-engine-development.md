@@ -168,9 +168,11 @@ Top-level `generated/` is a cache and may be deleted at any time. Every producer
 rebuilds from tracked code and [locked inputs](../inputs.lock.json). Add a lock
 entry for each new external download used by a producer. Never put the only copy
 of anything in this cache. Cite the reproduction command in docs, briefs and
-code. Keep handwritten scripts and curated data in Git, local handoffs in
-`~/.local/share/mtg-ecosystem/agent-state/`, and unique local evidence, including
-live deck-play journals, in `~/.local/share/mtg-ecosystem/engine-evidence/`.
+code. Keep handwritten scripts and curated data in Git and local handoffs in
+`~/.local/share/mtg-ecosystem/agent-state/`. Deck-play runs
+(`generated/deck-play.*`) are reproducible and hold a detached checkout with its
+own target; remove them with `git worktree remove --force`. Git tracks the SDK
+outputs under `packages/game-server/sdk/{dist,generated}/`; they are not cache.
 
 The [resolver](../scripts/inputs.py) keeps immutable bytes at
 `~/.local/share/mtg-ecosystem/inputs/sha256/<hex>` (`MTG_INPUT_STORE` overrides

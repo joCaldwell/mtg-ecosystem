@@ -47,7 +47,9 @@ if [[ ${select[0]} == --deck && -n $decks ]]; then
     inputs+=(--decks "$(realpath -e "$decks")")
 fi
 cd "$root"
-evidence=${MTG_ENGINE_EVIDENCE_DIR:-"$HOME/.local/share/mtg-ecosystem/engine-evidence"}
+# Runs are reproducible and each holds a checkout with its own Cargo target, so
+# they default to the deletable generated/ cache.
+evidence=${MTG_ENGINE_EVIDENCE_DIR:-"$root/generated"}
 mkdir -p "$evidence"
 run=$(mktemp -d "$(realpath -e "$evidence")/deck-play.XXXXXXXX")
 echo "Evidence: $run" >&2
