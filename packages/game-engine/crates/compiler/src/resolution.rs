@@ -1004,7 +1004,18 @@ impl Word {
             | Node::LoyaltyCostAmount(_)
             | Node::GainedAbility(_)
             | Node::TextReplacement(_)
-            | Node::StaticEffect(_) => return None,
+            | Node::StaticEffect(_)
+            | Node::Keyword(_)
+            | Node::Duration(_)
+            | Node::PermissionDuration(_)
+            | Node::PlayCost(_)
+            | Node::CostScope(_)
+            | Node::ComparedPlayer(_)
+            | Node::RiderEntry(_)
+            | Node::SolvedAbility(_)
+            | Node::AnchorAbility(_)
+            | Node::StaticAbility(_)
+            | Node::TriggeredAbility(_) => return None,
         })
     }
 
