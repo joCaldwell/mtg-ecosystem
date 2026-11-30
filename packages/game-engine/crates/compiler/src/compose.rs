@@ -1455,7 +1455,7 @@ fn compose_face(
                         // on the face at the index the spend rule names.
                         if let Some(rider) = spend_trigger_rider(&peeled.sentences) {
                             let trigger = crate::rules::lower_spend_trigger(rider, block)?;
-                            labels.triggered.push(label.clone());
+                            labels.triggered.push(label);
                             definition.triggered.push(trigger);
                         }
                         labels.mana.push(label);
