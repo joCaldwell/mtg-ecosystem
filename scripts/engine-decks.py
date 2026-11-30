@@ -317,7 +317,7 @@ def main(argv=None):
     cov.add_argument('sim', type=Path)
     cov.add_argument('--out', type=Path, required=True)
     cov.add_argument('--decks', type=Path, default=shared_generated('phase1-target-decks.json'))
-    cov.add_argument('--archive', type=Path, default=shared_generated('oracle-ast-r7-grammar-b1-candidate.jsonl'))
+    cov.add_argument('--archive', type=Path, default=shared_generated('oracle-ast-r7-grammar-b2-candidate.jsonl'))
     cov.add_argument('--all', action='store_true', help='scan the whole archive, not only snapshot IDs')
     cov.add_argument('--baseline', type=Path)
     commands.add_parser('stage', help='forwarded verbatim to stage-deck.py')

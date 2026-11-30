@@ -569,7 +569,8 @@ mod tests {
             [
                 R6_V4_PRINTED_GENERATOR_SHA256,
                 R6_BATCH2_PRINTED_GENERATOR_SHA256,
-                // R7 and R7 grammar batch 1 share the current generator.
+                // R7 and its grammar batches 1 and 2 share the current generator.
+                PRINTED_GENERATOR_SHA256,
                 PRINTED_GENERATOR_SHA256,
                 PRINTED_GENERATOR_SHA256
             ]
