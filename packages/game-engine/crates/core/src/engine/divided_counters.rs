@@ -20,13 +20,24 @@ impl RulesTxn {
                     UpToX => entry.x.is_some() && announced.is_none_or(|x| count <= x as usize),
                 };
         }
-        if program.optional_target {
-            return count <= program.targets.len()
-                && entry.targets.iter().collect::<BTreeSet<_>>().len() == count;
+        if !(program.minimum_target_count()..=program.targets.len()).contains(&count) {
+            return false;
         }
-        // CR 115.3: one counted occurrence never names an object twice.
-        count == program.targets.len()
-            && (program.target_group().is_none()
-                || entry.targets.iter().collect::<BTreeSet<_>>().len() == count)
+        // CR 115.3: one counted occurrence names each object once. Independent
+        // slots require distinct objects only where their announcement says so.
+        (program.target_group().is_none()
+            || entry.targets.iter().collect::<BTreeSet<_>>().len() == count)
+            && program
+                .targets
+                .iter()
+                .zip(&entry.targets)
+                .all(|(spec, object)| {
+                    spec.announcement.distinct_from.iter().all(|&prior| {
+                        entry
+                            .targets
+                            .get(prior as usize)
+                            .is_some_and(|prior| prior != object)
+                    })
+                })
     }
 }

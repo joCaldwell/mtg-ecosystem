@@ -226,6 +226,57 @@ fn fight_both_creatures_deal_damage_and_both_die() {
 }
 
 #[test]
+fn pit_fight_distinguishes_two_occurrences_of_target_creature() {
+    // CR 115.3: the second target can be controlled by either player,
+    // but it must be a different creature from the first.
+    let mut game = fight_game("Pit Fight", PIT_FIGHT, false);
+    let mine = card(&game, "Grizzly Bears", 0, false);
+    let theirs = card(&game, "Grizzly Bears", 1, false);
+    cast(&mut game, "Pit Fight", 0);
+    let cost = Driver::request(&mut game, 1);
+    assert_eq!(cost.reason, Reason::ManaCostChoices);
+    pick(
+        &mut game,
+        &cost,
+        &[Candidate::HybridPayment {
+            payment: HybridPayment::Mana(Color::G),
+        }],
+    );
+    let targets = Driver::request(&mut game, 1);
+    let own = targets.index(&Candidate::Object { object: mine }).unwrap();
+    let other = targets
+        .index(&Candidate::Object { object: theirs })
+        .unwrap();
+    assert!(
+        targets
+            .shape
+            .check(&Answer::Pick {
+                picks: vec![vec![own], vec![own]],
+            })
+            .is_err()
+    );
+    assert!(game.object_target_legal(game.top().unwrap(), 1, mine));
+    assert_recoverable((&game).into());
+    game.respond(
+        targets.player,
+        targets.id,
+        Answer::Pick {
+            picks: vec![vec![own], vec![other]],
+        },
+    )
+    .unwrap();
+    pay(&mut game, 0, &["Forest", "Forest"]);
+    empty_stack(&mut game);
+    for object in [mine, theirs] {
+        assert!(matches!(
+            game.state.rules.objects[&object.card].zone,
+            Zone::Graveyard { .. }
+        ));
+    }
+    checked(&game);
+}
+
+#[test]
 fn fight_resolves_on_the_front_of_a_modal_double_faced_card() {
     let mut game = fight_game(
         "Khalni Ambush",
@@ -579,12 +630,10 @@ fn keyword_action_allowlist_preserves_residual_clauses() {
         compile(KARN_S_BASTION),
         mtg_compiler::CompileResult::Lowered { .. }
     ));
-    for raw in [PIT_FIGHT, CONSULATE_SURVEILLANCE] {
-        assert!(matches!(
-            compile(raw),
-            mtg_compiler::CompileResult::Unsupported { .. }
-        ));
-    }
+    assert!(matches!(
+        compile(CONSULATE_SURVEILLANCE),
+        mtg_compiler::CompileResult::Unsupported { .. }
+    ));
 }
 
 /// CR 122.1a, 613.4c, 701.34a: the counter stays on a land after its

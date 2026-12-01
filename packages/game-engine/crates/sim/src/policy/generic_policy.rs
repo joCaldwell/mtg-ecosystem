@@ -470,7 +470,7 @@ impl Strategy<'_> {
             Tri::No => false,
             Tri::Unknown => authoritative_candidate,
         };
-        if !settled(query::matches_target_domain(&facts, v.viewer, t.domain)) {
+        if !settled(query::matches_target_domain(&facts, v.viewer, &t.domain)) {
             return false;
         }
         if matches!(
@@ -645,35 +645,41 @@ impl Strategy<'_> {
         v.stack
             .iter()
             .filter(|s| {
-                (s.controller == v.viewer) == (t.domain == TargetDomain::ControlledCreatureSpell)
-                    && s.cast_complete
+                s.cast_complete
                     && s.handle
                         .as_ref()
                         .is_some_and(|h| candidates.is_none_or(|cs| cs.contains(h)))
             })
-            .filter(|s| match t.domain {
-                TargetDomain::StackActivatedOrTriggeredAbility => {
-                    s.ability.is_some() || s.triggered.is_some()
+            .filter(|s| {
+                use mtg_contracts::StackTargetClass;
+                let TargetDomain::Stack { classes, predicate } = &t.domain else {
+                    return false;
+                };
+                if s.controller == v.viewer && !predicate.as_ref().is_some_and(|p| p.names_you()) {
+                    return false;
                 }
-                TargetDomain::StackSpell => {
-                    s.spell.is_some()
-                        && t.filter.as_ref().is_none_or(|f| {
+                if s.spell.is_some() {
+                    classes.contains(&StackTargetClass::Spell)
+                        && predicate.as_ref().is_none_or(|predicate| {
                             self.entry_program(v, s).is_some_and(|(d, _)| {
                                 let mana_value = s
                                     .mana_value
                                     .clone()
                                     .unwrap_or_else(|| d.characteristics.printed_mana_value());
-                                query::spell_matches_filter(&d.characteristics, &mana_value, f)
+                                query::spell_matches_predicate(
+                                    &d.characteristics,
+                                    &mana_value,
+                                    s.controller,
+                                    v.viewer,
+                                    predicate,
+                                )
                             })
                         })
+                } else {
+                    s.ability.is_some() && classes.contains(&StackTargetClass::ActivatedAbility)
+                        || s.triggered.is_some()
+                            && classes.contains(&StackTargetClass::TriggeredAbility)
                 }
-                TargetDomain::ControlledCreatureSpell => {
-                    s.spell.is_some()
-                        && self
-                            .entry_program(v, s)
-                            .is_some_and(|(d, _)| d.characteristics.has_type(CardKind::Creature))
-                }
-                _ => false,
             })
             .max_by_key(|s| {
                 (
@@ -1436,11 +1442,7 @@ impl Strategy<'_> {
         }
         p.targets.iter().all(|t| match t.domain {
             TargetDomain::PlayerGraveyardCards { .. } => true, // The owning player is mandatory, cards are optional.
-            TargetDomain::StackSpell
-            | TargetDomain::ControlledCreatureSpell
-            | TargetDomain::StackActivatedOrTriggeredAbility => {
-                self.stack_target(v, t, None).is_some()
-            }
+            TargetDomain::Stack { .. } => self.stack_target(v, t, None).is_some(),
             TargetDomain::PlayerOrPlaneswalker => !v.live_turn_order.is_empty(),
             TargetDomain::AnyPlayer
             | TargetDomain::OpponentPlayer

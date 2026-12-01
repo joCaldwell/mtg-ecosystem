@@ -10,10 +10,6 @@ pub enum StackKind {
         /// matched.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         match_condition: Option<ConditionEvidence>,
-        /// CR 601.2, 603.4: the completed spell whose entry triggered this
-        /// ability, kept when its condition reads that cast.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        entry_cast: Option<EntryCast>,
         ability: EffectiveTriggerAbility,
         source_handles: Vec<publish::StoredObjectHandle>,
         trigger_id: TriggerId,
@@ -31,6 +27,22 @@ pub enum StackKind {
     },
 }
 impl StackKind {
+    pub(super) fn frozen_cast(&self) -> Option<StackId> {
+        match self {
+            Self::Triggered { witness, .. } => RulesTxn::frozen_cast_id(witness),
+            _ => None,
+        }
+    }
+
+    pub(super) fn target_class(&self) -> mtg_contracts::StackTargetClass {
+        use mtg_contracts::StackTargetClass;
+        match self {
+            Self::Spell => StackTargetClass::Spell,
+            Self::Activated { .. } => StackTargetClass::ActivatedAbility,
+            Self::Triggered { .. } => StackTargetClass::TriggeredAbility,
+        }
+    }
+
     pub(super) fn activated_index(&self) -> Option<u32> {
         match self {
             Self::Activated { ability, .. } => Some(*ability),
@@ -60,9 +72,7 @@ impl StackKind {
 #[serde(tag = "choice", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolutionChoice {
     Subjects {},
-    CopyTargets {
-        selected: Vec<spell_copy::CopyTarget>,
-    },
+    CopyTargets { progress: spell_copy::CopyProgress },
 }
 impl RulesTxn {
     pub(super) fn opponents(&self, player: PlayerId) -> Vec<PlayerId> {
@@ -108,7 +118,7 @@ impl RulesTxn {
         source: &Characteristics,
         source_object: Option<ObjectId>,
     ) -> Result<bool, String> {
-        if program.optional_target || program.variable_target_count().is_some() {
+        if program.minimum_target_count() == 0 || program.variable_target_count().is_some() {
             return Ok(true);
         }
         let legal_object = |spec| -> Result<bool, String> {
@@ -143,8 +153,15 @@ impl RulesTxn {
             }
             return Ok(eligible >= count);
         }
-        for spec in &program.targets {
-            let present = match spec.domain {
+        let required = &program.targets[..program.minimum_target_count()];
+        if required
+            .iter()
+            .any(|spec| !spec.announcement.distinct_from.is_empty())
+        {
+            return self.has_distinct_targets(required, player, source, source_object, &mut vec![]);
+        }
+        for spec in required {
+            let present = match &spec.domain {
                 TargetDomain::PlayerGraveyardCards { .. } => false,
                 TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
                     !self.live_players().is_empty() || legal_object(spec)?
@@ -152,9 +169,7 @@ impl RulesTxn {
                 domain @ (TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer) => {
                     !self.eligible_players(domain, player).is_empty()
                 }
-                TargetDomain::StackSpell
-                | TargetDomain::ControlledCreatureSpell
-                | TargetDomain::StackActivatedOrTriggeredAbility => !self
+                TargetDomain::Stack { .. } => !self
                     .eligible_stack_targets_for(spec, player, None)
                     .is_empty(),
                 _ => legal_object(spec)?,
@@ -164,6 +179,46 @@ impl RulesTxn {
             }
         }
         Ok(true)
+    }
+    /// CR 115.3, 601.2c: each required slot needs a compatible choice.
+    /// Check the combination where individual availability is insufficient.
+    fn has_distinct_targets(
+        &self,
+        specs: &[TargetSpec],
+        player: PlayerId,
+        source: &Characteristics,
+        source_object: Option<ObjectId>,
+        selected: &mut Vec<ObjectId>,
+    ) -> Result<bool, String> {
+        let Some(spec) = specs.get(selected.len()) else {
+            return Ok(true);
+        };
+        for object in self.state.rules.objects.values() {
+            if spec
+                .announcement
+                .distinct_from
+                .iter()
+                .any(|&prior| selected[prior as usize] == object.id)
+                || !self.object_target_legal_by(
+                    object.id,
+                    player,
+                    source,
+                    source_object,
+                    spec,
+                    XBound::Unannounced,
+                )?
+            {
+                continue;
+            }
+            selected.push(object.id);
+            let possible =
+                self.has_distinct_targets(specs, player, source, source_object, selected)?;
+            selected.pop();
+            if possible {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
     pub(crate) fn announced_target_legality(
         &self,
@@ -176,17 +231,18 @@ impl RulesTxn {
                 .map(|t| self.entity_target_legal(*t, entry))
                 .collect()
         } else if !entry.stack_targets.is_empty() {
+            let program = self.program_for(entry)?;
             Ok(entry
                 .stack_targets
                 .iter()
                 .enumerate()
                 .map(|(slot, target)| {
-                    self.program_for(entry).is_ok_and(|program| {
-                        program.targets.get(slot).is_some_and(|spec| {
-                            self.eligible_stack_targets_for(spec, entry.controller, Some(entry.id))
-                                .contains(target)
+                    *target != entry.id
+                        && program.targets.get(slot).is_some_and(|spec| {
+                            self.entry(*target).is_ok_and(|target| {
+                                self.stack_target_legal(target, entry.controller, &spec.domain)
+                            })
                         })
-                    })
                 })
                 .collect())
         } else if !entry.player_targets.is_empty() {
@@ -361,8 +417,8 @@ impl RulesTxn {
             } => self.subject_choice_request(frame),
             Frame::ResolutionChoice {
                 frame,
-                choice: ResolutionChoice::CopyTargets { selected },
-            } => self.copy_target_request(frame, selected.len()),
+                choice: ResolutionChoice::CopyTargets { progress },
+            } => self.copy_target_request(frame, progress),
             _ => Ok(None),
         }
     }
@@ -398,9 +454,9 @@ impl RulesTxn {
             }
             Frame::ResolutionChoice {
                 frame,
-                choice: ResolutionChoice::CopyTargets { selected },
+                choice: ResolutionChoice::CopyTargets { progress },
             } => {
-                return self.copy_target_step(frame, selected);
+                return self.copy_target_step(frame, progress);
             }
             _ => return Err("action frame invariant".into()),
         }
@@ -547,7 +603,7 @@ impl RulesTxn {
         for (instruction, outcome) in program.instructions.iter().zip(&frame.outcomes) {
             self.validate_library_reorder_outcome(frame, Some(instruction), outcome)?;
             self.validate_look_selection_outcome(frame, instruction, outcome)?;
-            self.validate_counter_outcome(frame, outcome)?;
+            self.validate_counter_outcome(frame, instruction, outcome)?;
             if matches!(
                 instruction.verb(),
                 Some(mtg_contracts::kir::Verb::Move {
@@ -636,10 +692,10 @@ impl RulesTxn {
         }
         if let Frame::ResolutionChoice {
             frame,
-            choice: ResolutionChoice::CopyTargets { selected },
+            choice: ResolutionChoice::CopyTargets { progress },
         } = &self.state.rules.frame
         {
-            self.validate_copy_choice(frame, selected)?;
+            self.validate_copy_choice(frame, progress)?;
         }
         Ok(())
     }

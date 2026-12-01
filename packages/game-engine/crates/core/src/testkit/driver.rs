@@ -62,7 +62,6 @@ impl Driver {
                 timing: SpellTiming::Instant,
                 resolution: SpellResolution::Instructions,
                 functioning_zone: FunctioningZone::Stack,
-                optional_target: false,
                 variable_target_count: None,
                 targets: vec![TargetSpec {
                     slot: 0,
@@ -70,6 +69,7 @@ impl Driver {
                     chooser: Chooser::Controller,
                     stage: EvaluationStage::Announcement,
                     domain: TargetDomain::AnyDamageTarget,
+                    announcement: Default::default(),
                     filter: None,
                 }],
                 instructions: vec![Instruction::act(

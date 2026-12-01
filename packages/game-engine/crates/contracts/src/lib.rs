@@ -540,7 +540,19 @@ pub enum Chooser {
 pub enum EvaluationStage {
     Announcement,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// CR 112.1, 113.1c, 115.1: the sorts of objects that may be targets on the
+/// stack. An activated mana ability never becomes a stack object (CR 605.3b).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum StackTargetClass {
+    Spell,
+    ActivatedAbility,
+    TriggeredAbility,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum TargetDomain {
     CreatureOrPlaneswalker,
@@ -561,14 +573,41 @@ pub enum TargetDomain {
         opponents_only: bool,
     },
     OpponentPlayer,
-    StackSpell,
-    ControlledCreatureSpell,
-    StackActivatedOrTriggeredAbility,
+    Stack {
+        classes: Vec<StackTargetClass>,
+        /// A restriction on the spell alternative (CR 115.1, 202.3).
+        /// Ability alternatives have no spell characteristics.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        predicate: Option<kir::Pred>,
+    },
     /// CR 115.4: creatures, players, planeswalkers and battles. The closed
     /// scenario admits creature, player and planeswalker inhabitants.
     AnyDamageTarget,
     PlayerOrPlaneswalker,
     AnyPlayer,
+}
+
+impl TargetDomain {
+    pub fn stack_spells() -> Self {
+        Self::Stack {
+            classes: vec![StackTargetClass::Spell],
+            predicate: None,
+        }
+    }
+
+    pub fn stack_abilities() -> Self {
+        Self::Stack {
+            classes: vec![
+                StackTargetClass::ActivatedAbility,
+                StackTargetClass::TriggeredAbility,
+            ],
+            predicate: None,
+        }
+    }
+
+    pub fn stack_allows(&self, class: StackTargetClass) -> bool {
+        matches!(self, Self::Stack { classes, .. } if classes.contains(&class))
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -578,8 +617,27 @@ pub struct TargetSpec {
     pub chooser: Chooser,
     pub stage: EvaluationStage,
     pub domain: TargetDomain,
+    #[serde(default, skip_serializing_if = "TargetAnnouncement::is_empty")]
+    pub announcement: TargetAnnouncement,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<PermanentFilter>,
+}
+/// Additional constraints on the choice ordered by CR 601.2c (CR 115.3).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetAnnouncement {
+    /// "Up to one" allows the slot to be left empty (CR 601.2c).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub optional: bool,
+    /// Earlier slots that "other" requires to name distinct objects (CR 115.3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub distinct_from: Vec<u32>,
+}
+
+impl TargetAnnouncement {
+    fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
 }
 /// Finite CR 115 filters; an empty type set means any permanent. Types are
 /// alternatives; exclusions, controller and tapped restrictions are intersections.
@@ -1051,9 +1109,6 @@ pub struct SpellProgram {
     pub timing: SpellTiming,
     pub resolution: SpellResolution,
     pub functioning_zone: FunctioningZone,
-    /// CR 115.1d, 601.2c: the sole announced battlefield occurrence may be omitted.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub optional_target: bool,
     /// CR 115.3, 601.2b–c: cardinality of the sole announced occurrence.
     /// Its one target specification applies to every distinct chosen member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2080,32 +2135,6 @@ impl Definition {
             .map(|cost| &cost.mana)
     }
 
-    /// The engine freezes an ordinary instant or sorcery invocation for
-    /// a self-cast copy trigger. Alternate and modal programs need their
-    /// own frozen selections.
-    pub fn supports_cast_snapshot_copy(&self) -> bool {
-        matches!(
-            self.characteristics.kind,
-            CardKind::Instant | CardKind::Sorcery
-        ) && self.layout == FaceLayout::Single
-            && self.modal_spell.is_none()
-            && self.alternative_cost.is_none()
-            && self.alternative_spell.is_none()
-            && !self.can_cast_from_graveyard()
-            && self.spell.as_ref().is_some_and(|program| {
-                matches!(
-                    program.targets.as_slice(),
-                    [] | [TargetSpec {
-                        domain: TargetDomain::AnyDamageTarget | TargetDomain::AnyPlayer,
-                        ..
-                    }]
-                ) && !program.optional_target
-                    && program.variable_target_count().is_none()
-                    && program.optional_additional_costs.is_empty()
-                    && program.additional_sacrifice.is_none()
-            })
-    }
-
     /// Executable versions of the spell program. For a modal spell the base
     /// program carries timing and resolution; effects belong to selections.
     pub fn spell_programs(&self) -> impl Iterator<Item = &SpellProgram> {
@@ -2494,14 +2523,14 @@ pub fn supported_temporary_keywords(keywords: &[KeywordAbility]) -> bool {
 /// CR 701.8: a destroy of one announced permanent (the permanent-removal
 /// surface), as distinct from a destroy of one announced creature.
 fn permanent_destroy(program: &SpellProgram, instruction: &Instruction) -> bool {
-    target_destroy_domain(program, instruction) == Some(TargetDomain::BattlefieldPermanent)
+    target_destroy_domain(program, instruction) == Some(&TargetDomain::BattlefieldPermanent)
 }
-fn target_destroy_domain(
-    program: &SpellProgram,
+fn target_destroy_domain<'a>(
+    program: &'a SpellProgram,
     instruction: &Instruction,
-) -> Option<TargetDomain> {
+) -> Option<&'a TargetDomain> {
     let (slot, ..) = instruction.target_destroy()?;
-    program.targets.get(slot as usize).map(|t| t.domain)
+    program.targets.get(slot as usize).map(|t| &t.domain)
 }
 fn has_destroy_permanent(program: &SpellProgram) -> bool {
     program
@@ -2590,11 +2619,11 @@ pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Ca
 // One primitive mapping for targeted and set grants, including schema closure.
 
 fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgram) {
-    if program.optional_target {
+    if program.has_optional_targets() {
         set.insert(Capability::OptionalObjectTargetV1);
     }
     if program.target_group().is_some() {
-        set.insert(if program.optional_target {
+        set.insert(if program.has_optional_targets() {
             Capability::OptionalTargetGroupV1
         } else {
             Capability::CountedTargetGroupV1
@@ -2635,6 +2664,24 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         if target.filter.as_ref().is_some_and(|filter| filter.tapped) {
             set.insert(Capability::TappedPermanentTargetV1);
         }
+        if let TargetDomain::Stack { classes, predicate } = &target.domain {
+            for class in classes {
+                set.insert(match class {
+                    StackTargetClass::Spell => Capability::StackSpellTargetV1,
+                    StackTargetClass::ActivatedAbility | StackTargetClass::TriggeredAbility => {
+                        Capability::StackAbilityTargetV1
+                    }
+                });
+            }
+            if predicate.as_ref().is_some_and(|pred| {
+                pred.0
+                    .iter()
+                    .any(|atom| matches!(atom, kir::Atom::ManaValue { .. }))
+            }) {
+                set.insert(Capability::TargetCharacteristicsV1);
+            }
+            continue;
+        }
         set.insert(match target.domain {
             TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => {
                 Capability::PermanentRemovalV1
@@ -2648,10 +2695,7 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
             TargetDomain::OwnGraveyardCard => Capability::OwnGraveyardCardReturnV1,
             TargetDomain::PlayerGraveyardCards { .. } => Capability::PlayerGraveyardShuffleV1,
             TargetDomain::OpponentPlayer => Capability::OpponentTargetV1,
-            TargetDomain::StackSpell | TargetDomain::ControlledCreatureSpell => {
-                Capability::StackSpellTargetV1
-            }
-            TargetDomain::StackActivatedOrTriggeredAbility => Capability::StackAbilityTargetV1,
+            TargetDomain::Stack { .. } => unreachable!("stack requirements handled above"),
             TargetDomain::AnyDamageTarget => Capability::AnyDamageTargetV1,
             TargetDomain::PlayerOrPlaneswalker => Capability::PlayerOrPlaneswalkerTargetV1,
             TargetDomain::AnyPlayer => Capability::AnyPlayerTargetV1,
@@ -2671,7 +2715,7 @@ fn add_kernel_leaf_requirements(
     targets: &[TargetSpec],
     node: &kir::Node,
 ) {
-    let target_domain = |slot: u32| targets.get(slot as usize).map(|target| target.domain);
+    let target_domain = |slot: u32| targets.get(slot as usize).map(|target| &target.domain);
     kir::visit_verbs(node, &mut |verb| {
         let capability = match verb {
             Verb::Draw {
@@ -2698,7 +2742,7 @@ fn add_kernel_leaf_requirements(
             Verb::Move {
                 what: target_object!(slot),
                 to: kir::Destination::OwnerHand,
-            } if target_domain(*slot) == Some(TargetDomain::BattlefieldPermanent) => {
+            } if target_domain(*slot) == Some(&TargetDomain::BattlefieldPermanent) => {
                 Capability::PermanentOwnerHandMoveV1
             }
             Verb::GainLife { player, amount } | Verb::LoseLife { player, amount }

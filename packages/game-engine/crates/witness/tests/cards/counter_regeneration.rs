@@ -19,6 +19,7 @@ fn board() -> Board {
         record!("3407fe41-fdd3-4119-8f70-4bc4590a379f"), // Negate
         record!("46665089-aa3d-44c3-964d-6638dfbb5782"), // Essence Scatter
         record!("b3b00911-ece7-4484-bc36-f211ce72b6cc"), // Stifle
+        record!("fcc38b0b-d54a-4ecf-96f7-e09709227735"), // Sister of Silence
         record!("d91b3c6f-f8a1-4859-90ca-22cd79517552"), // Minor Misstep
         record!("c61fe162-2202-4e56-9ba0-393547f9875f"), // Mana Leak
         record!("d64b0848-0193-4025-ba62-63ecd8fb9f50"), // Spell Pierce
@@ -38,7 +39,13 @@ fn board() -> Board {
                     catalog.definitions.push(*definition);
                 }
             }
-            other => panic!("frozen counter or regeneration witness: {other:?}"),
+            other => {
+                let record: serde_json::Value = serde_json::from_str(raw).unwrap();
+                panic!(
+                    "frozen counter or regeneration witness {}: {other:?}",
+                    record["source"]["name"]
+                );
+            }
         }
     }
     catalog
@@ -288,6 +295,91 @@ fn counter_regeneration_ability_counter_removes_only_the_invocation() {
     assert!(game.state.rules.effects.is_empty());
     assert!(game.current(Driver::object(&game, 2)).unwrap().tapped);
     assert_eq!(zone(&game, 0), Zone::Battlefield);
+}
+
+/// CR 115.1, 603.3d, 701.6: the trigger can target either qualifying stack
+/// class. Removing the ability leaves its source and paid cost in place.
+#[test]
+fn counter_regeneration_sister_announces_a_spell_or_ability() {
+    for counter_spell in [false, true] {
+        let mut fixture = board().seats(2);
+        for (name, controller, hand) in [
+            ("Grizzly Bears", P0, true),
+            ("Drudge Skeletons", P0, false),
+            ("Think Twice", P0, true),
+            ("Sister of Silence", P1, true),
+            ("Forest", P0, false),
+            ("Forest", P0, false),
+            ("Swamp", P0, false),
+            ("Island", P0, false),
+            ("Island", P0, false),
+        ] {
+            fixture = add(fixture, name, controller, hand);
+        }
+        for _ in 0..5 {
+            fixture = add(fixture, "Island", P1, false);
+        }
+        let mut game = Game::new(fixture.libraries("Forest", 4).prepare());
+        Driver::cast(&mut game, CardId(0));
+        Driver::pay(&mut game, &[4, 5]);
+        let source = Driver::object(&game, 1);
+        Driver::action(
+            &mut game,
+            Action::ActivateAbility {
+                object: source,
+                ability: 0,
+            },
+        );
+        Driver::pay(&mut game, &[6]);
+        Driver::cast(&mut game, CardId(2));
+        Driver::pay(&mut game, &[7, 8]);
+        let [creature, ability, instant] =
+            std::array::from_fn(|index| game.state.rules.stack[index].id);
+        Driver::pass(&mut game);
+        Driver::cast(&mut game, CardId(3));
+        Driver::pay(&mut game, &[9, 10, 11, 12, 13]);
+        pass_round(&mut game);
+        let request = Driver::request(&mut game, Q);
+        assert_eq!(request.player, P1);
+        assert_eq!(
+            request.candidates,
+            [
+                Candidate::Stack { stack: ability },
+                Candidate::Stack { stack: instant }
+            ]
+        );
+        assert_recoverable((&game).into());
+        let target = if counter_spell { instant } else { ability };
+        select(&mut game, Candidate::Stack { stack: target });
+        assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
+        resolve(&mut game);
+        assert!(
+            !game
+                .state
+                .rules
+                .stack
+                .iter()
+                .any(|entry| entry.id == target)
+        );
+        assert!(
+            game.state
+                .rules
+                .stack
+                .iter()
+                .any(|entry| entry.id == creature)
+        );
+        assert_eq!(
+            zone(&game, 2),
+            if counter_spell {
+                Zone::Graveyard { owner: P0 }
+            } else {
+                Zone::Stack
+            }
+        );
+        assert_eq!(zone(&game, 1), Zone::Battlefield);
+        assert!(game.current(Driver::object(&game, 6)).unwrap().tapped);
+        assert_recoverable((&game).into());
+    }
 }
 
 #[test]

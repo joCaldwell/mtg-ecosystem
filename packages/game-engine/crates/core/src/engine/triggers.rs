@@ -26,10 +26,6 @@ pub struct PendingTrigger {
     death_controller: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_condition: Option<ConditionEvidence>,
-    /// CR 601.2, 603.4: the completed spell whose entry triggered this
-    /// ability, kept when its condition reads that cast.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entry_cast: Option<EntryCast>,
     pub id: TriggerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<ObjectId>,
@@ -52,7 +48,6 @@ impl PendingTrigger {
             controller: self.controller,
             source_facts: self.source_facts.as_ref(),
             witness: &self.witness,
-            entry_cast: self.entry_cast,
         }
     }
     fn source_id(&self) -> Result<ObjectId, String> {
@@ -166,7 +161,7 @@ testkit_fields! {
         /// CR 707.10c: the exact target and its handles survive removal
         /// of the original spell, and even removal of the target.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub(super) copy_target: Option<spell_copy::CopyTarget>,
+        pub(super) announcement: Option<spell_copy::SpellAnnouncement>,
         /// CR 601.2c: the permanents the spell targets as it becomes cast.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub targets: Vec<ObjectId>,
@@ -1506,7 +1501,7 @@ impl RulesTxn {
                 cast_from: entry.cast_from,
                 priority_paid_exile: entry.cast_from == Zone::Exile,
                 spell: self.object_before(entry.source_id()?)?,
-                copy_target: None,
+                announcement: None,
                 targets: Self::targeted_permanents(entry).into_iter().collect(),
                 target_facts: vec![],
                 comparison_types: vec![],
@@ -1590,7 +1585,7 @@ impl RulesTxn {
                     cast.caster,
                     Some(facts),
                     None,
-                    (None, None),
+                    None,
                     (occurrence, witness, binding),
                 )?;
             }
@@ -2110,10 +2105,10 @@ impl RulesTxn {
                             *controller_at_match = you;
                         }
                         if let TriggerEventWitness::SpellCast { cast } = &mut matched_witness
-                            && spell_copy::program_copies_spell(&definition.program)
+                            && definition.programs().any(spell_copy::copies_event_spell)
                         {
-                            cast.copy_target =
-                                observers.copy_target_from_entry(observers.top()?)?;
+                            cast.announcement =
+                                Some(observers.freeze_spell_announcement(observers.top()?)?);
                         }
                         if let TriggerEventWitness::SpellCast { cast } = &mut matched_witness
                             && matches!(pattern, EventPattern::Cast { target, .. } if !target.is_empty())
@@ -2182,15 +2177,6 @@ impl RulesTxn {
                         }
                         // CR 603.4: the first of the condition's two reads.
                         let condition = choices::intervening(definition)?;
-                        let entry_cast = condition.as_ref().and_then(|condition| {
-                            before.as_ref().and_then(|context| {
-                                context.prior.trigger_entry_cast(
-                                    condition,
-                                    context.members,
-                                    &witness,
-                                )
-                            })
-                        });
                         let match_condition = condition
                             .as_ref()
                             .map(|condition| {
@@ -2206,7 +2192,6 @@ impl RulesTxn {
                                         controller: you,
                                         source_facts: Some(&source_facts),
                                         witness: &matched_witness,
-                                        entry_cast,
                                     },
                                     TriggerStage::Match,
                                 )
@@ -2275,7 +2260,7 @@ impl RulesTxn {
                             source_facts.controller,
                             Some(source_facts),
                             death_controller,
-                            (match_condition, entry_cast),
+                            match_condition,
                             (event.clone(), matched_witness, binding),
                         )?;
 
@@ -2406,7 +2391,7 @@ impl RulesTxn {
         controller: PlayerId,
         source_facts: Option<ObjectBefore>,
         death_controller: Option<PlayerId>,
-        (match_condition, entry_cast): (Option<ConditionEvidence>, Option<EntryCast>),
+        match_condition: Option<ConditionEvidence>,
         (occurrence, witness, binding): (TriggerOccurrenceId, TriggerEventWitness, EventBinding),
     ) -> Result<TriggerId, String> {
         self.preflight_trigger_emission(1)?;
@@ -2420,11 +2405,28 @@ impl RulesTxn {
         let source_face = source_facts.as_ref().map_or(CardFace::Front, |fact| {
             face_after(fact.object.face, fact.transforms)
         });
+        if let TriggerEventWitness::SpellCast { cast } = &witness
+            && let Some(announcement) = &cast.announcement
+        {
+            let digest = mtg_contracts::digest(announcement)?;
+            let receipt = self
+                .rules_mut()
+                .history
+                .cast_mut(cast.stack_id)
+                .ok_or("missing cast for a frozen announcement")?;
+            if receipt
+                .announcement_sha256
+                .as_ref()
+                .is_some_and(|stored| stored != &digest)
+            {
+                return Err("inconsistent frozen cast announcement".into());
+            }
+            receipt.announcement_sha256 = Some(digest);
+        }
         self.rules_mut().pending_triggers.push(PendingTrigger {
             source_face,
             death_controller,
             match_condition,
-            entry_cast,
             id,
             source,
             controller,
@@ -2489,6 +2491,52 @@ impl RulesTxn {
     pub(super) fn apnap_players(&self) -> Vec<PlayerId> {
         self.apnap_seats().filter(|p| self.is_live(*p)).collect()
     }
+
+    pub(super) fn frozen_cast_id(witness: &TriggerEventWitness) -> Option<StackId> {
+        match witness {
+            TriggerEventWitness::SpellCast { cast } if cast.announcement.is_some() => {
+                Some(cast.stack_id)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn has_frozen_cast(&self, cast: StackId) -> bool {
+        let rules = &self.state.rules;
+        rules
+            .pending_triggers
+            .iter()
+            .any(|trigger| Self::frozen_cast_id(&trigger.witness) == Some(cast))
+            || rules
+                .stack
+                .iter()
+                .chain(rules.detached.values())
+                .any(|entry| entry.kind.frozen_cast() == Some(cast))
+    }
+
+    pub(super) fn retire_frozen_cast(&mut self, cast: StackId) {
+        if !self.has_frozen_cast(cast)
+            && let Some(receipt) = self.rules_mut().history.cast_mut(cast)
+        {
+            receipt.announcement_sha256 = None;
+        }
+    }
+
+    fn remove_departed_pending_triggers(&mut self) {
+        let live = self.live_players();
+        let mut frozen_casts = Vec::new();
+        self.rules_mut().pending_triggers.retain(|trigger| {
+            if live.contains(&trigger.controller) {
+                return true;
+            }
+            frozen_casts.extend(Self::frozen_cast_id(&trigger.witness));
+            false
+        });
+        for cast in frozen_casts {
+            self.retire_frozen_cast(cast);
+        }
+    }
+
     pub(crate) fn begin_trigger_placement(
         &mut self,
         resume: Frame,
@@ -2498,10 +2546,7 @@ impl RulesTxn {
         if self.state.rules.pending_triggers.is_empty() {
             return Ok(false);
         }
-        let live = self.live_players();
-        self.rules_mut()
-            .pending_triggers
-            .retain(|t| live.contains(&t.controller));
+        self.remove_departed_pending_triggers();
         if self.state.rules.pending_triggers.is_empty() {
             return Ok(false);
         }
@@ -2597,6 +2642,9 @@ impl RulesTxn {
                         trigger.match_condition.as_ref(),
                     )?;
                     if !self.is_live(trigger.controller) {
+                        if let Some(cast) = Self::frozen_cast_id(&trigger.witness) {
+                            self.retire_frozen_cast(cast);
+                        }
                         self.rules_mut().frame = Frame::TriggerOrder { placement };
                         return Ok(());
                     }
@@ -2661,7 +2709,6 @@ impl RulesTxn {
                         source_transforms,
                         kind: StackKind::Triggered {
                             match_condition: trigger.match_condition,
-                            entry_cast: trigger.entry_cast,
                             ability: trigger.ability,
 
                             source_handles: trigger.source_handles,
@@ -2770,7 +2817,17 @@ impl RulesTxn {
                     .pending
                     .take()
                     .ok_or("missing trigger target input")?;
-                let players = input.players()?;
+                let stack_slots = self
+                    .program()?
+                    .targets
+                    .first()
+                    .is_some_and(|spec| matches!(spec.domain, TargetDomain::Stack { .. }));
+                let players = if stack_slots {
+                    self.store_stack_targets(stack_id, input.stack_targets()?)?;
+                    Vec::new()
+                } else {
+                    input.players()?
+                };
                 let top = self
                     .rules_mut()
                     .stack
@@ -2797,10 +2854,7 @@ impl RulesTxn {
         Ok(())
     }
     pub(super) fn revalidate_trigger_departure(&mut self) -> Result<(), String> {
-        let live = self.live_players();
-        self.rules_mut()
-            .pending_triggers
-            .retain(|t| live.contains(&t.controller));
+        self.remove_departed_pending_triggers();
         let revalidate = |mut placement: TriggerPlacement, game: &RulesTxn| {
             placement.remaining.retain(|p| game.is_live(*p));
             placement.order.retain(|id| {
@@ -3581,9 +3635,9 @@ impl RulesTxn {
                     matches!(pattern, EventPattern::Cast { target, .. } if !target.is_empty());
                 let mut announced = cast.targets.iter();
                 self.valid_cast_facts(cast)?
-                    && self.validate_cast_copy_target(
+                    && self.validate_frozen_announcement(
                         cast,
-                        spell_copy::program_copies_spell(&definition.program),
+                        definition.programs().any(spell_copy::copies_event_spell),
                     )?
                     && (reads_targets || cast.target_facts.is_empty())
                     && cast
@@ -3878,7 +3932,6 @@ impl RulesTxn {
             event,
             witness,
             match_condition,
-            entry_cast,
             binding,
         } = &entry.kind
         else {
@@ -3891,7 +3944,6 @@ impl RulesTxn {
                 || entry.source_facts.is_some()
                 || !source_handles.is_empty()
                 || match_condition.is_some()
-                || entry_cast.is_some()
                 || entry.death_controller.is_some()
                 || entry.cast_from != Zone::Stack
                 || entry.source_transforms != 0
@@ -3966,7 +4018,6 @@ impl RulesTxn {
                             | TargetDomain::OwnGraveyardCard
                     )
                 }))
-            || !entry.stack_targets.is_empty()
             || entry.total_cost
                 != (ManaCost {
                     generic: Quantity::zero(),
@@ -4011,7 +4062,6 @@ impl RulesTxn {
                     || trigger.source_face != CardFace::Front
                     || trigger.death_controller.is_some()
                     || trigger.match_condition.is_some()
-                    || trigger.entry_cast.is_some()
                 {
                     return Err("snapshot source-independent pending trigger invariant".into());
                 }
@@ -4193,7 +4243,11 @@ impl RulesTxn {
         if top.id != stack_id {
             return Err("rejected placement is not the top trigger".into());
         }
+        let frozen_cast = top.kind.frozen_cast();
         self.rules_mut().stack.pop();
+        if let Some(cast) = frozen_cast {
+            self.retire_frozen_cast(cast);
+        }
         self.record_event(Event::TriggeredAbilityNotPlaced {
             trigger_id,
             stack_id,

@@ -1053,12 +1053,28 @@ impl RulesTxn {
             };
             if let Some(entrant) = actual.entrant() {
                 let appearance = self.object_before(entrant)?;
+                let completed_cast = match (actual.facet(FacetKind::Moved), &actual.cause) {
+                    (
+                        Some(Facet::Moved {
+                            change,
+                            how: MoveKind::Resolved { stack_id },
+                            ..
+                        }),
+                        BatchCause::SpellCompletion { player, .. },
+                    ) => self.state.rules.history.cast(*stack_id).and_then(|cast| {
+                        (cast.spell.object == Some(change.previous)
+                            && cast.spell.controller == *player)
+                            .then_some(*stack_id)
+                    }),
+                    _ => None,
+                };
                 push(
                     appearance.controller,
                     HistoryFact::Moved {
                         from: actual.zone_change().map(|change| change.from),
                         to: Some(Zone::Battlefield),
                         appearance: Box::new((&appearance).into()),
+                        completed_cast,
                     },
                 );
             }
@@ -1069,6 +1085,7 @@ impl RulesTxn {
                         from: Some(Zone::Battlefield),
                         to: actual.zone_change().map(|change| change.destination),
                         appearance: Box::new(prior.into()),
+                        completed_cast: None,
                     },
                 );
             }

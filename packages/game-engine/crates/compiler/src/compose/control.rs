@@ -665,6 +665,10 @@ impl Site<'_> {
     /// CR 608.2c, 109.5: a board condition the continuation reads.
     fn condition(&self, path: &str, condition: &ast::Condition) -> Result<Cond, Failure> {
         use ast::Condition as C;
+        // CR 608.2c, 707.10. The Time Spiral Remastered release notes,
+        // Return to Dust entry, confirm the cast phase controls resolution
+        // and leaves the second announced target intact, including on copies.
+        // https://media.wizards.com/2021/downloads/TSR_Release_Notes/EN_MTGTSR_FAQ_20210118.pdf#page=70
         if self.context == Context::Spell
             && let Some(check) =
                 super::turn_facts::spell_cast(condition, kir::HistoryWindow::CommittedCast)

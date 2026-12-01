@@ -299,7 +299,7 @@ fn resolution_trigger_body(program: &SpellProgram) -> Result<&Node, KirError> {
         || program.timing != SpellTiming::Instant
         || program.functioning_zone != FunctioningZone::Stack
         || !program.optional_additional_costs.is_empty()
-        || program.optional_target
+        || program.has_optional_targets()
         || program.additional_sacrifice.is_some()
     {
         return unaudited("resolution trigger program shell");
@@ -386,9 +386,9 @@ impl<'a, 'e> Walk<'a, 'e> {
         })
     }
 
-    fn domain(&self, slot: u32) -> Result<TargetDomain, KirError> {
+    fn domain(&self, slot: u32) -> Result<&'e TargetDomain, KirError> {
         match self.env.targets.get(slot as usize) {
-            Some(target) if target.slot == slot => Ok(target.domain),
+            Some(target) if target.slot == slot => Ok(&target.domain),
             _ => scope(format!("target slot {slot} is not announced")),
         }
     }
@@ -397,7 +397,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     // 608.2b). A disjunction that includes another type cannot prove creature.
     fn creature_target(&self, slot: u32) -> Result<bool, KirError> {
         let domain = self.domain(slot)?;
-        Ok(domain == TargetDomain::BattlefieldCreature
+        Ok(domain == &TargetDomain::BattlefieldCreature
             || (matches!(
                 domain,
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
@@ -453,9 +453,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         RefKind::Entity
                     }
                     TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => RefKind::Player,
-                    TargetDomain::StackSpell
-                    | TargetDomain::ControlledCreatureSpell
-                    | TargetDomain::StackActivatedOrTriggeredAbility => RefKind::StackObject,
+                    TargetDomain::Stack { .. } => RefKind::StackObject,
                     TargetDomain::PlayerGraveyardCards { .. } => RefKind::Pool,
                 }
             }
@@ -474,8 +472,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 RefKind::Player
             }
             Ref::EventStackObject => {
-                if !self.targeting_event() {
-                    return scope("event stack object outside a targeting trigger");
+                if !self.targeting_event() && !self.cast_stack_event() {
+                    return scope("event does not bind a stack object");
                 }
                 RefKind::StackObject
             }
@@ -570,6 +568,46 @@ impl<'a, 'e> Walk<'a, 'e> {
                     .alternatives()
                     .all(|branch| matches!(branch, EventPattern::BecomesTarget { .. }))
             })
+    }
+
+    fn cast_stack_event(&self) -> bool {
+        self.env.context == Context::Triggered
+            && self.env.event.is_some_and(|event| {
+                event
+                    .pattern()
+                    .alternatives()
+                    .all(|branch| matches!(branch, EventPattern::Cast { .. }))
+            })
+    }
+
+    /// CR 201.5, 112.1: the source in a spell's stack operand names
+    /// that invocation. Other source references remain ordinary objects.
+    fn stack_operand_domain(&self, what: &Ref) -> Result<Option<TargetDomain>, KirError> {
+        Ok(match what {
+            Ref::Source if self.env.context == Context::Spell => Some(TargetDomain::stack_spells()),
+            Ref::Target { slot } => match self.domain(*slot)? {
+                domain @ TargetDomain::Stack { .. } => Some(domain.clone()),
+                _ => None,
+            },
+            Ref::EventStackObject if self.cast_stack_event() => Some(TargetDomain::stack_spells()),
+            Ref::EventStackObject if self.targeting_event() => Some(TargetDomain::Stack {
+                classes: vec![
+                    crate::StackTargetClass::Spell,
+                    crate::StackTargetClass::ActivatedAbility,
+                    crate::StackTargetClass::TriggeredAbility,
+                ],
+                predicate: None,
+            }),
+            _ => None,
+        })
+    }
+
+    fn stack_operand(&mut self, what: &Ref) -> Result<(), KirError> {
+        if *what == Ref::Source && self.env.context == Context::Spell {
+            return Ok(());
+        }
+        self.expect(what, &[RefKind::StackObject], "stack object")
+            .map(drop)
     }
 
     fn player(&mut self, player: &PlayerExpr) -> Result<(), KirError> {
@@ -936,10 +974,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 object: Ref::Target { slot },
             } if !matches!(
                 self.domain(*slot)?,
-                TargetDomain::AnyDamageTarget
-                    | TargetDomain::StackSpell
-                    | TargetDomain::ControlledCreatureSpell
-                    | TargetDomain::StackActivatedOrTriggeredAbility
+                TargetDomain::AnyDamageTarget | TargetDomain::Stack { .. }
             ) =>
             {
                 Ok(())
@@ -1082,12 +1117,14 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// Scope and type of every operand of a verb. Total over [`Verb`].
     fn operands(&mut self, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::CopySpell { what, count, .. } => {
-                self.expect(
-                    what,
-                    &[RefKind::Object, RefKind::StackObject],
-                    "spell copy source",
-                )?;
+            Verb::CopySpell {
+                what,
+                copier,
+                count,
+                ..
+            } => {
+                self.stack_operand(what)?;
+                self.control_player(copier, true)?;
                 self.amount(count)
             }
             Verb::SetDesignation { holder, .. } => self.player(holder),
@@ -1262,9 +1299,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.amount(&search.maximum)?;
                 self.destination(&search.to)
             }
-            Verb::Counter { what } => self
-                .expect(what, &[RefKind::StackObject], "stack object")
-                .map(drop),
+            Verb::Counter { what } => self.stack_operand(what),
             Verb::GainControl {
                 what, controller, ..
             } => {
@@ -1475,18 +1510,20 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // that player has left, the draw cannot be performed.
                 let own_draw = matches!(child.verb(), Some(Verb::Draw { player, .. })
                     if player == chooser);
+                let own_copy = matches!(child.verb(), Some(Verb::CopySpell { copier, .. })
+                    if copier == chooser);
                 if self.target_controller_chooser(chooser) {
                     // CR 608.2h, 800.4a, 800.4g: the last-known controller
                     // of a filtered target may only search or shuffle their
                     // own library. Once they leave, that library left with
                     // them, so skipping the choice deprives no live player.
                     self.player(chooser)?;
-                    if !self.scan && !own_draw && !Self::own_library(child, chooser) {
+                    if !self.scan && !own_draw && !own_copy && !Self::own_library(child, chooser) {
                         return unaudited("target controller choice outside their library");
                     }
                 } else {
                     self.control_player(chooser, !own_draw)?;
-                    if !self.scan && !chooser.is_you() && !own_draw {
+                    if !self.scan && !chooser.is_you() && !own_draw && !own_copy {
                         return unaudited("optional choice on behalf of another player");
                     }
                 }
@@ -1957,6 +1994,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             Verb::Search { search, .. } if search.random => {
                 unaudited("random card selection needs a top-level instruction")
             }
+            Verb::CopySpell { .. } => Ok(()),
             _ if verb.is_evaluated() => Ok(()),
             _ => unaudited("nested verb requires an evaluated signature"),
         }
@@ -1972,7 +2010,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     /// The target domain of a player expression that names one target.
-    fn player_target(&self, player: &PlayerExpr) -> Result<Option<TargetDomain>, KirError> {
+    fn player_target(&self, player: &PlayerExpr) -> Result<Option<&'e TargetDomain>, KirError> {
         player
             .target_slot()
             .map(|slot| self.domain(slot))
@@ -2066,18 +2104,15 @@ impl<'a, 'e> Walk<'a, 'e> {
             return self.check_signature(signature, operands);
         }
         match verb {
-            Verb::CopySpell {
-                what: Ref::Source,
-                count,
-                ..
-            } if self
-                .env
-                .event
-                .is_some_and(|event| event.pattern().casts_source()) =>
-            {
+            Verb::CopySpell { what, count, .. } => {
+                let spell = matches!(self.stack_operand_domain(what)?,
+                    Some(TargetDomain::Stack { classes, .. })
+                        if classes.as_slice() == [crate::StackTargetClass::Spell]);
+                if !spell {
+                    return unaudited("spell copy requires a bound spell occurrence");
+                }
                 self.audit_copy_count(count)
             }
-            Verb::CopySpell { .. } => unaudited("spell copy requires a bound spell occurrence"),
             Verb::ReturnFromLinkedExile
                 if self.env.context == Context::Triggered
                     && self.env.event.is_some_and(|event| {
@@ -2172,7 +2207,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 what: Ref::Source,
                 to: Ref::Target { slot: 0 },
             } if self.env.context == Context::Activated
-                && self.domain(0)? == TargetDomain::ControlledBattlefieldCreature =>
+                && self.domain(0)? == &TargetDomain::ControlledBattlefieldCreature =>
             {
                 Ok(())
             }

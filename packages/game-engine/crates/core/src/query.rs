@@ -404,7 +404,7 @@ pub fn matches_sacrifice_filter(
 pub fn matches_target_domain(
     object: &impl ObjectFacts,
     you: PlayerId,
-    domain: TargetDomain,
+    domain: &TargetDomain,
 ) -> Tri {
     let battlefield_creature = || {
         if present(object) {
@@ -424,7 +424,7 @@ pub fn matches_target_domain(
     match domain {
         TargetDomain::GraveyardCard { opponents_only } => match object.zone() {
             Zone::Graveyard { owner }
-                if !object.is_token() && (!opponents_only || owner != you) =>
+                if !object.is_token() && (!*opponents_only || owner != you) =>
             {
                 object
                     .owner()
@@ -471,28 +471,25 @@ pub fn matches_target_domain(
                 Tri::No
             }
         }
-        TargetDomain::OpponentPlayer
-        | TargetDomain::StackSpell
-        | TargetDomain::ControlledCreatureSpell
-        | TargetDomain::StackActivatedOrTriggeredAbility
-        | TargetDomain::AnyPlayer => Tri::No,
+        TargetDomain::OpponentPlayer | TargetDomain::Stack { .. } | TargetDomain::AnyPlayer => {
+            Tri::No
+        }
     }
 }
 
 /// CR 202.3e, 601.2c: use the announced spell's types and stack mana value.
-pub fn spell_matches_filter(
+pub fn spell_matches_predicate(
     spell: &Characteristics,
     mana_value: &Quantity,
-    filter: &PermanentFilter,
+    controller: PlayerId,
+    chooser: PlayerId,
+    predicate: &Pred,
 ) -> bool {
-    (filter.types.is_empty() || filter.types.iter().any(|kind| spell.has_type(*kind)))
-        && !filter.non_types.iter().any(|kind| spell.has_type(*kind))
-        && filter.predicate.as_ref().is_none_or(|pred| {
-            pred.0.iter().all(|atom| match atom {
-                Atom::ManaValue { cmp, value } => compare(Some(mana_value), *cmp, value),
-                _ => false,
-            })
-        })
+    predicate.0.iter().all(|atom| match atom {
+        Atom::ManaValue { cmp, value } => compare(Some(mana_value), *cmp, value),
+        Atom::ControlledBy { player } => player.is_you() && controller == chooser,
+        _ => atom.matches_characteristics(spell).unwrap_or(false),
+    })
 }
 
 /// A visible object alone. Facts that need the surrounding view are unknown;

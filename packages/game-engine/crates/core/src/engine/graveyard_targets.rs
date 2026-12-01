@@ -26,7 +26,7 @@ impl RulesTxn {
         &self,
         object: &Object,
         player: PlayerId,
-        domain: TargetDomain,
+        domain: &TargetDomain,
     ) -> bool {
         if let TargetDomain::GraveyardCard { opponents_only } = domain {
             return matches!(object.zone, Zone::Graveyard { owner } if (!opponents_only || owner != player) && self.player_graveyard_card(object, owner));
@@ -49,7 +49,7 @@ impl RulesTxn {
         spec: &mtg_contracts::TargetSpec,
         x: XBound<'_>,
     ) -> bool {
-        self.graveyard_target_legal(object, player, spec.domain)
+        self.graveyard_target_legal(object, player, &spec.domain)
             && spec.filter.as_ref().is_none_or(|filter| {
                 (filter.types.is_empty()
                     || self.copiable_characteristics(object).is_ok_and(|printed| {
