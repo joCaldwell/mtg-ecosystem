@@ -78,6 +78,8 @@ pub(crate) fn delayed(
         &mut BTreeMap::new(),
         PlayerBinding::Unbound,
         Context::Triggered,
+        // CR 603.7, 603.12: the created trigger is its own ability.
+        &VarIds::default(),
     )?;
     Ok(Instruction::Kernel {
         node: Node::Delayed {
@@ -189,6 +191,8 @@ pub(super) fn lower_exile_reflexive(
         &mut BTreeMap::new(),
         PlayerBinding::Unbound,
         Context::Triggered,
+        // CR 603.7, 603.12: the created trigger is its own ability.
+        &VarIds::default(),
     )?;
     Ok(Instruction::Kernel {
         node: Node::Seq(vec![
@@ -270,6 +274,8 @@ pub(super) fn lower_reflexive(
         &mut BTreeMap::new(),
         PlayerBinding::Unbound,
         Context::Triggered,
+        // CR 603.7, 603.12: the created trigger is its own ability.
+        &VarIds::default(),
     )?;
     Ok(Instruction::Kernel {
         node: Node::Reflexive {

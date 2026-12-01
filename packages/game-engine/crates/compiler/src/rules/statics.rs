@@ -971,6 +971,7 @@ fn entry_condition(value: &ast::Condition) -> Result<Cond, Failure> {
         committed: crate::compose::condition::Committed::Source,
         turn_history: true,
         leaf: None,
+        vars: &crate::compose::vars::VarIds::default(),
     };
     Ok(Cond::Not {
         condition: Box::new(crate::compose::condition::lower(&site, "", value)?),
@@ -1106,6 +1107,7 @@ fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
         committed: crate::compose::condition::Committed::Source,
         turn_history: true,
         leaf: None,
+        vars: &crate::compose::vars::VarIds::default(),
     };
     crate::compose::condition::lower(&site, "", value)
 }
