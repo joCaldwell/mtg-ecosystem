@@ -126,6 +126,7 @@ pub use choices::*;
 pub(in crate::engine) mod ability_layers;
 mod damage_rules;
 pub mod effects;
+pub(in crate::engine) mod layers;
 pub use crate::build_id;
 // Cargo profile of this test build, recorded by build.rs for diagnostic receipts.
 // Profile settings never depend on source, so this adds no rebuild trigger.

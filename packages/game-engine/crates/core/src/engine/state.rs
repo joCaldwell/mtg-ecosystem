@@ -82,13 +82,13 @@ impl RulesState {
     }
     pub(in crate::engine) fn layer_cache(
         &self,
-    ) -> &std::sync::OnceLock<Arc<crate::engine::ability_layers::GlobalTypes>> {
+    ) -> &std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>> {
         &self.layers.0
     }
 }
 /// Equal for every pair, so the cache never distinguishes two states.
 #[derive(Clone, Default)]
-pub struct LayerCache(std::sync::OnceLock<Arc<crate::engine::ability_layers::GlobalTypes>>);
+pub struct LayerCache(std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>>);
 impl PartialEq for LayerCache {
     fn eq(&self, _: &Self) -> bool {
         true
