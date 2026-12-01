@@ -91,6 +91,10 @@ export type Candidate =
       color: Color;
     }
   | {
+      candidate: "cost_term";
+      order: number[];
+    }
+  | {
       candidate: "creature_type";
       kind: CreatureType;
     }
@@ -308,6 +312,9 @@ export type Reason =
     }
   | {
       reason: "order_triggers";
+    }
+  | {
+      reason: "order_costs";
     }
   | {
       bottom_if_mulligan: number;
@@ -1167,10 +1174,14 @@ export type Zone =
       zone: "stack";
     };
 /**
+ * CR 118.1, 701.9, 701.13, 701.21, 701.26. Discard takes an owned hand
+ * card, exile takes an owned graveyard card, and tap and sacrifice take a
+ * controlled battlefield permanent. Written tap also requires it untapped.
+ *
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "ChosenCostAction".
  */
-export type ChosenCostAction = "discard" | "tap" | "exile_from_graveyard";
+export type ChosenCostAction = "discard" | "exile_from_graveyard" | "sacrifice" | "tap";
 /**
  * This interface was referenced by `SeatResume`'s JSON-Schema
  * via the `definition` "LibraryPartitionDestination".
@@ -1560,18 +1571,6 @@ export type EntrySelection =
  */
 export type FaceLayout = "single" | "modal_double_faced" | "transforming" | "adventurer" | "split";
 /**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "ChosenCostFilter".
- */
-export type ChosenCostFilter =
-  | ("any" | "artifact_or_creature")
-  | {
-      type: CardKind;
-    }
-  | {
-      subtype: string;
-    };
-/**
  * Conditions evaluated against the current invocation and its results.
  *
  * This interface was referenced by `SeatResume`'s JSON-Schema
@@ -1638,6 +1637,57 @@ export type Measure =
     }
   | {
       measure: "source_entered_this_turn";
+    };
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "CostTerm".
+ */
+export type CostTerm =
+  | {
+      cost: ManaCost;
+      term: "mana";
+    }
+  | {
+      term: "tap_source";
+    }
+  | {
+      cost: ObjectCost;
+      term: "object";
+    }
+  | {
+      amount: ExactQuantity;
+      term: "pay_life";
+    }
+  | {
+      cost: RemoveCounterCost;
+      term: "remove_source_counters";
+    }
+  | {
+      change: ExactQuantity;
+      term: "loyalty";
+    };
+/**
+ * This interface was referenced by `SeatResume`'s JSON-Schema
+ * via the `definition` "ObjectCost".
+ */
+export type ObjectCost =
+  | {
+      action: ChosenCostAction;
+      subject: "source";
+    }
+  | {
+      action: ChosenCostAction;
+      /**
+       * CR 109.1: "another" excludes the paying ability's source.
+       */
+      another: boolean;
+      count: number;
+      filter: SacrificeFilter;
+      /**
+       * CR 702.122a: if set, choose any positive number with this total power.
+       */
+      minimum_power?: number | null;
+      subject: "chosen";
     };
 /**
  * CR 106.1, 106.4: the mana added by one resolving instruction.
@@ -3292,17 +3342,12 @@ export interface VisibleFaces {
  */
 export interface ManaAbility {
   /**
-   * CR 118.3, 302.6, 605.3a: a chosen-object cost can pay both the
-   * source's tap symbol and one additional written tap.
-   */
-  chosen_cost?: ChosenObjectCost | null;
-  /**
    * CR 602.5, 605.3a: "Activate only if"; one
    * [`kir::Cond`] read as the activation begins, admitted by
    * [`kir::check_cond`] at the activation site.
    */
   condition?: Cond | null;
-  costs: PermanentActivationCosts;
+  costs: CostTerm[];
   /**
    * CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana
    * cost, in printed order, each announced as one of its colors before
@@ -3322,37 +3367,24 @@ export interface ManaAbility {
   spend_restriction?: ManaUnitRule | null;
 }
 /**
- * CR 602.2b, 601.2g-h: one fixed chosen-object term paid after any mana.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
- *
  * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "ChosenObjectCost".
+ * via the `definition` "SacrificeFilter".
  */
-export interface ChosenObjectCost {
-  action: ChosenCostAction;
-  another: boolean;
-  count: number;
-  filter: ChosenCostFilter;
-  mana: ManaCost | null;
-  minimum_power?: number | null;
-  tap_source: boolean;
-}
-/**
- * Finite permanent costs; costs are committed only after complete payment.
- *
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "PermanentActivationCosts".
- */
-export interface PermanentActivationCosts {
-  mana?: ManaCost | null;
+export interface SacrificeFilter {
   /**
-   * CR 118.3, 119.4: "Pay N life", paid only by a player whose life total
-   * is at least N; paying life is loss of life, never damage.
+   * CR 105.2, 202.2: the listed color (at most one) is one of the
+   * permanent's colors.
    */
-  pay_life?: ExactQuantity | null;
-  remove_source_counters?: RemoveCounterCost | null;
-  sacrifice: boolean;
-  tap: boolean;
+  colors?: Color[];
+  subtypes: string[];
+  /**
+   * CR 111.1: whether the permanent must (or must not) be a token.
+   */
+  token?: boolean | null;
+  /**
+   * A union of card types; empty means any type.
+   */
+  types: CardKind[];
 }
 /**
  * CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.
@@ -3473,26 +3505,6 @@ export interface SpellProgram {
    * Its one target specification applies to every distinct chosen member.
    */
   variable_target_count?: VariableTargetCount | null;
-}
-/**
- * This interface was referenced by `SeatResume`'s JSON-Schema
- * via the `definition` "SacrificeFilter".
- */
-export interface SacrificeFilter {
-  /**
-   * CR 105.2, 202.2: the listed color (at most one) is one of the
-   * permanent's colors.
-   */
-  colors?: Color[];
-  subtypes: string[];
-  /**
-   * CR 111.1: whether the permanent must (or must not) be a token.
-   */
-  token?: boolean | null;
-  /**
-   * A union of permanent types; empty means any permanent type.
-   */
-  types: CardKind[];
 }
 /**
  * CR 702.33a/e: one source-bound optional fixed mana declaration. The

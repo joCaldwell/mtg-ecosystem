@@ -2,57 +2,31 @@
 
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ActivationCost".
+ * via the `definition` "CostTerm".
  */
-export type ActivationCost =
-  | ("sacrifice_source" | "tap_source")
+export type CostTerm =
   | {
-      discard_source: {
-        mana: ManaCost;
-      };
+      cost: ManaCost;
+      term: "mana";
     }
   | {
-      exile_source: {
-        mana: ManaCost;
-      };
+      term: "tap_source";
     }
   | {
-      choose_objects: ChosenObjectCost;
+      cost: ObjectCost;
+      term: "object";
     }
   | {
-      sacrifice_permanent: {
-        /**
-         * CR 109.1, 701.21a: "another" excludes the ability's own source.
-         */
-        another?: boolean;
-        count?: number;
-        filter: SacrificeFilter;
-        mana?: ManaCost | null;
-        /**
-         * CR 602.2b, 701.21a: "{T}" is paid with the sacrifice, after mana.
-         */
-        tap?: boolean;
-      };
+      amount: ExactQuantity;
+      term: "pay_life";
     }
   | {
-      loyalty: {
-        change: ExactQuantity;
-      };
+      cost: RemoveCounterCost;
+      term: "remove_source_counters";
     }
   | {
-      tap_pay_life_sacrifice_source: {
-        life: ExactQuantity;
-      };
-    }
-  | {
-      mana: {
-        cost: ManaCost;
-      };
-    }
-  | {
-      composite: {
-        costs: PermanentActivationCosts;
-      };
+      change: ExactQuantity;
+      term: "loyalty";
     };
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
@@ -66,21 +40,36 @@ export type Color = "W" | "U" | "B" | "R" | "G" | "C";
 export type ExactQuantity = string;
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ChosenCostAction".
+ * via the `definition` "ObjectCost".
  */
-export type ChosenCostAction = "discard" | "tap" | "exile_from_graveyard";
-/**
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ChosenCostFilter".
- */
-export type ChosenCostFilter =
-  | ("any" | "artifact_or_creature")
+export type ObjectCost =
   | {
-      type: CardKind;
+      action: ChosenCostAction;
+      subject: "source";
     }
   | {
-      subtype: string;
+      action: ChosenCostAction;
+      /**
+       * CR 109.1: "another" excludes the paying ability's source.
+       */
+      another: boolean;
+      count: number;
+      filter: SacrificeFilter;
+      /**
+       * CR 702.122a: if set, choose any positive number with this total power.
+       */
+      minimum_power?: number | null;
+      subject: "chosen";
     };
+/**
+ * CR 118.1, 701.9, 701.13, 701.21, 701.26. Discard takes an owned hand
+ * card, exile takes an owned graveyard card, and tap and sacrifice take a
+ * controlled battlefield permanent. Written tap also requires it untapped.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "ChosenCostAction".
+ */
+export type ChosenCostAction = "discard" | "exile_from_graveyard" | "sacrifice" | "tap";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "CardKind".
@@ -2128,6 +2117,7 @@ export type Capability =
       | "cast_artifact_v1"
       | "permanent_mana_v1"
       | "composite_activation_cost_v1"
+      | "order_costs_v1"
       | "cast_enchantment_v1"
       | "planeswalker_v1"
       | "temporary_power_toughness_v1"
@@ -2744,7 +2734,7 @@ export interface Definition {
  * via the `definition` "ActivatedAbility".
  */
 export interface ActivatedAbility {
-  cost: ActivationCost;
+  cost: CostTerm[];
   /**
    * CR 601.2f, 602.2b: "This ability costs [mana] more/less to activate",
    * in printed order, locked into the total as the activation begins.
@@ -2779,22 +2769,6 @@ export interface ManaCost {
   generic: ExactQuantity;
 }
 /**
- * CR 602.2b, 601.2g-h: one fixed chosen-object term paid after any mana.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "ChosenObjectCost".
- */
-export interface ChosenObjectCost {
-  action: ChosenCostAction;
-  another: boolean;
-  count: number;
-  filter: ChosenCostFilter;
-  mana: ManaCost | null;
-  minimum_power?: number | null;
-  tap_source: boolean;
-}
-/**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "SacrificeFilter".
  */
@@ -2810,26 +2784,9 @@ export interface SacrificeFilter {
    */
   token?: boolean | null;
   /**
-   * A union of permanent types; empty means any permanent type.
+   * A union of card types; empty means any type.
    */
   types: CardKind[];
-}
-/**
- * Finite permanent costs; costs are committed only after complete payment.
- *
- * This interface was referenced by `PublicManifest`'s JSON-Schema
- * via the `definition` "PermanentActivationCosts".
- */
-export interface PermanentActivationCosts {
-  mana?: ManaCost | null;
-  /**
-   * CR 118.3, 119.4: "Pay N life", paid only by a player whose life total
-   * is at least N; paying life is loss of life, never damage.
-   */
-  pay_life?: ExactQuantity | null;
-  remove_source_counters?: RemoveCounterCost | null;
-  sacrifice: boolean;
-  tap: boolean;
 }
 /**
  * CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.
@@ -3029,17 +2986,12 @@ export interface SearchSpec {
  */
 export interface ManaAbility {
   /**
-   * CR 118.3, 302.6, 605.3a: a chosen-object cost can pay both the
-   * source's tap symbol and one additional written tap.
-   */
-  chosen_cost?: ChosenObjectCost | null;
-  /**
    * CR 602.5, 605.3a: "Activate only if"; one
    * [`kir::Cond`] read as the activation begins, admitted by
    * [`kir::check_cond`] at the activation site.
    */
   condition?: Cond | null;
-  costs: PermanentActivationCosts;
+  costs: CostTerm[];
   /**
    * CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana
    * cost, in printed order, each announced as one of its colors before
