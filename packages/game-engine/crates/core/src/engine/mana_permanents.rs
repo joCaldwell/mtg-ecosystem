@@ -811,7 +811,7 @@ impl RulesTxn {
             && let Ok(top) = self.top()
             && top.source_id()? == source
             && self.stack_cost_terms(top).is_some_and(|terms| {
-                terms.taps_source() || terms.source_action(ChosenCostAction::Sacrifice)
+                terms.taps_source() || terms.has_source_object_cost(ChosenCostAction::Sacrifice)
             })
         {
             return Ok(true);
@@ -1354,7 +1354,10 @@ impl RulesTxn {
                 .into_iter()
                 .filter(|c| !pool.contains_key(c))
                 .collect(),
-            sacrificed: a.ability.costs.source_action(ChosenCostAction::Sacrifice),
+            sacrificed: a
+                .ability
+                .costs
+                .has_source_object_cost(ChosenCostAction::Sacrifice),
             tapped_other: selection.selected.filter(|_| {
                 a.ability
                     .costs

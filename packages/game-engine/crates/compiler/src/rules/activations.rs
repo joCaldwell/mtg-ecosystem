@@ -795,7 +795,7 @@ pub(crate) fn lower_mana_ability(
             .0
             .retain(|term| !matches!(term, CostTerm::Mana { cost } if *cost == zero_cost()));
     }
-    let sacrifices = costs.source_action(ChosenCostAction::Sacrifice);
+    let sacrifices = costs.has_source_object_cost(ChosenCostAction::Sacrifice);
     if !costs.taps_source() && costs.removed_counters().is_some() {
         if costs.mana().is_some()
             || !hybrid_mana.is_empty()

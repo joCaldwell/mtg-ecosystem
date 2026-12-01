@@ -879,7 +879,7 @@ mod activated_permanent_tap_policy_tests {
             d.activated[0].cost.taps_source()
                 && !d.activated[0]
                     .cost
-                    .source_action(mtg_contracts::ChosenCostAction::Sacrifice)
+                    .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
                 && d.activated[0]
                     .cost
                     .mana()
@@ -1194,7 +1194,7 @@ mod temporal_adept_policy_tests {
             d.activated[0].cost.taps_source()
                 && !d.activated[0]
                     .cost
-                    .source_action(mtg_contracts::ChosenCostAction::Sacrifice)
+                    .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
                 && d.activated[0]
                     .cost
                     .mana()

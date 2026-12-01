@@ -139,17 +139,16 @@ pub(super) fn funding(
                     if terms.chosen().is_none()
                         && !terms.tap_life_sacrifice()
                         && ((!singleton && terms.taps_source())
-                            || (terms.source_action(ChosenCostAction::Sacrifice)
+                            || (terms.has_source_object_cost(ChosenCostAction::Sacrifice)
                                 && (!singleton
                                     || def.characteristics.kind
                                         != mtg_contracts::CardKind::Creature)))
                     {
                         return 2;
                     }
-                    let Some(cost) = terms
-                        .mana()
-                        .filter(|_| !terms.source_action(ChosenCostAction::ExileFromGraveyard))
-                    else {
+                    let Some(cost) = terms.mana().filter(|_| {
+                        !terms.has_source_object_cost(ChosenCostAction::ExileFromGraveyard)
+                    }) else {
                         return 1;
                     };
                     // CR 107.4e-f: a hybrid announcement is not a fixed cost;

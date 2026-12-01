@@ -374,7 +374,7 @@ fn usable_printed(
 ) -> bool {
     !ability
         .costs
-        .source_action(mtg_contracts::ChosenCostAction::Sacrifice)
+        .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
         && ability
             .costs
             .chosen()

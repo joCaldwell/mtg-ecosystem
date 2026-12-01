@@ -92,6 +92,26 @@ test('mode and stack candidates label from core output without guessing', () => 
     [['Draw a card. + Gain 3 life.', ''], ['Stack item', 's1']],
   );
 });
+test('a cost order uses the supplied labels and submits the candidate index', () => {
+  const d: Decision = {
+    ...base,
+    reason: { reason: 'order_costs' },
+    candidates: [
+      { candidate: 'cost_term', order: [0, 1] },
+      { candidate: 'cost_term', order: [1, 0] },
+    ],
+    shape: {
+      shape: 'pick',
+      slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }],
+      rules: [],
+    },
+  };
+  const context = { candidates: [{ text: 'Tap, then sacrifice' }, { text: 'Sacrifice, then tap' }] };
+  const surface = decisionSurface(d, [], context);
+  if (surface.status !== 'supported' || surface.control.kind !== 'choice') assert.fail('expected a choice');
+  assert.deepEqual(surface.control.options.map(({ label }) => label), ['Tap, then sacrifice', 'Sacrifice, then tap']);
+  assert.deepEqual(completeDecision(d, [], { ...emptyDraft, selected: ['1'] }, context), { answer: 'pick', picks: [[1]] });
+});
 test('back-face priority actions use core action text without duplicating the front name', () => {
   const d: Decision = {
     token: 'original',

@@ -122,7 +122,7 @@ impl ActivationCost {
         // consumes its source, a chosen permanent may not consume it too.
         !self.chosen().is_some_and(|cost| {
             cost.action == ChosenCostAction::Sacrifice
-                && self.source_action(ChosenCostAction::Sacrifice)
+                && self.has_source_object_cost(ChosenCostAction::Sacrifice)
         })
     }
 
@@ -144,7 +144,7 @@ impl ActivationCost {
         self.0.contains(&CostTerm::TapSource)
     }
 
-    pub fn source_action(&self, action: ChosenCostAction) -> bool {
+    pub fn has_source_object_cost(&self, action: ChosenCostAction) -> bool {
         self.0.contains(&CostTerm::Object {
             cost: ObjectCost::Source { action },
         })
@@ -181,7 +181,7 @@ impl ActivationCost {
         self.0.len() == 3
             && self.taps_source()
             && self.life().is_some()
-            && self.source_action(ChosenCostAction::Sacrifice)
+            && self.has_source_object_cost(ChosenCostAction::Sacrifice)
     }
 
     pub fn loyalty(&self) -> Option<&Quantity> {

@@ -2157,9 +2157,9 @@ impl Definition {
                 } else {
                     Capability::ChosenObjectCostV1
                 }
-            } else if terms.source_action(ChosenCostAction::Discard) {
+            } else if terms.has_source_object_cost(ChosenCostAction::Discard) {
                 Capability::DiscardSourceCostV1
-            } else if terms.source_action(ChosenCostAction::ExileFromGraveyard) {
+            } else if terms.has_source_object_cost(ChosenCostAction::ExileFromGraveyard) {
                 Capability::ExileSourceCostV1
             } else if terms.tap_life_sacrifice() {
                 set.extend([

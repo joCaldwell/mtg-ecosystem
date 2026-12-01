@@ -999,7 +999,9 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         }
         modal_shape(&a.program, modal, true)?;
     }
-    if a.cost.source_action(ChosenCostAction::ExileFromGraveyard) {
+    if a.cost
+        .has_source_object_cost(ChosenCostAction::ExileFromGraveyard)
+    {
         if a.restriction.is_some() || a.cost.0.len() != 2 || a.cost.mana().is_none() {
             return cell("activated", "off_battlefield_cost");
         }
@@ -1338,7 +1340,7 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
         CardKind::Creature | CardKind::Artifact | CardKind::Land
     ) || !a.costs.validate_terms(FunctioningZone::Battlefield, true)
         || !a.taps_source()
-        || a.costs.source_action(ChosenCostAction::Sacrifice)
+        || a.costs.has_source_object_cost(ChosenCostAction::Sacrifice)
         || a.restriction.is_some()
         || a.spend_restriction.as_ref().is_some_and(|r| {
             !r.valid_production()
@@ -2229,10 +2231,9 @@ fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
     // CR 603.7e: the source is the activated permanent; a sacrificed one
     // would name a later incarnation. (No mana ability with a sacrifice
     // cost executes today; this keeps the trigger closed if one does.)
-    if d.mana_abilities
-        .iter()
-        .any(|m| creates(m).is_some() && m.costs.source_action(ChosenCostAction::Sacrifice))
-    {
+    if d.mana_abilities.iter().any(|m| {
+        creates(m).is_some() && m.costs.has_source_object_cost(ChosenCostAction::Sacrifice)
+    }) {
         return cell("trigger", "mana_spent:sacrifice");
     }
     // CR 603.7a: each activation creates one delayed trigger. An admitted

@@ -8,7 +8,7 @@ fn cycling_cost(a: &ActivatedAbility) -> bool {
     a.functioning_zone == FunctioningZone::Hand
         && a.restriction.is_none()
         && a.cost.0.len() == 2
-        && a.cost.source_action(ChosenCostAction::Discard)
+        && a.cost.has_source_object_cost(ChosenCostAction::Discard)
         && a.cost
             .mana()
             .is_some_and(|mana| !mana.generic.is_negative() && !mana.colored.contains(&Color::C))

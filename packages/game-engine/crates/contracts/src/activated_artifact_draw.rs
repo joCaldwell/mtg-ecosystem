@@ -11,7 +11,10 @@ pub fn activated_artifact_draw_ability(ability: &ActivatedAbility) -> bool {
     let p = &ability.program;
     ability.functioning_zone == FunctioningZone::Battlefield
         && ability.cost.taps_source()
-        && !ability.cost.source_action(ChosenCostAction::Sacrifice)
+        && !ability
+            .cost
+            .has_source_object_cost(ChosenCostAction::Sacrifice)
+        && ability.cost.chosen().is_none()
         && ability.cost.mana().is_some()
         && ability
             .cost

@@ -315,7 +315,7 @@ fn activated_permanent_tap_program(d: &Definition, p: &SpellProgram) -> bool {
                 && a.cost.taps_source()
                 && !a
                     .cost
-                    .source_action(mtg_contracts::ChosenCostAction::Sacrifice)
+                    .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
                 && a.cost.chosen().is_none()
                 && a.cost.mana().is_some()
         })
@@ -2008,7 +2008,7 @@ impl Strategy<'_> {
         use mtg_contracts::ChosenCostAction::{Discard, Sacrifice};
         let terms = &a.cost;
         let tap = terms.taps_source();
-        let sac = terms.source_action(Sacrifice);
+        let sac = terms.has_source_object_cost(Sacrifice);
         if terms.tap_life_sacrifice()
             || terms
                 .removed_counters()
@@ -2020,7 +2020,7 @@ impl Strategy<'_> {
                     .find(|r| r.player == v.viewer)
                     .is_none_or(|r| r.life <= *life)
             })
-            || (terms.source_action(Discard)
+            || (terms.has_source_object_cost(Discard)
                 && (self.library_count(v) < 2
                     || !a.program.instructions.iter().any(|i| {
                         matches!(
@@ -2240,7 +2240,7 @@ impl Strategy<'_> {
                     if a.program.timing == SpellTiming::Instant
                         && (self.reactive_ready(v, d, &a.program)
                             || a.cost
-                                .source_action(mtg_contracts::ChosenCostAction::Sacrifice)
+                                .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
                             || a.cost.chosen().is_some_and(|cost| {
                                 cost.action == mtg_contracts::ChosenCostAction::Sacrifice
                             }))

@@ -736,10 +736,13 @@ impl RulesTxn {
             // entry keeps it in place and a paid entry has moved it away.
             let shape = if activated
                 .cost
-                .source_action(ChosenCostAction::ExileFromGraveyard)
+                .has_source_object_cost(ChosenCostAction::ExileFromGraveyard)
             {
                 activated.functioning_zone == FunctioningZone::Graveyard
-            } else if activated.cost.source_action(ChosenCostAction::Discard) {
+            } else if activated
+                .cost
+                .has_source_object_cost(ChosenCostAction::Discard)
+            {
                 hand_discard_activation(activated)
             } else {
                 // CR 702.84a: unearth pays mana; its card stays until resolution.
