@@ -4279,6 +4279,63 @@ mod tests {
         assert_eq!(reason, "ref:moved");
     }
 
+    fn ability(raw: &str, index: usize) -> Value {
+        let row: Value = serde_json::from_str(raw).unwrap();
+        row["faces"][0]["result"]["abilities"][index].clone()
+    }
+
+    const RUNDVELT_HORDEMASTER: &str =
+        include_str!("../../../../tests/fixtures/cards/1e080c7d-102c-4d28-bcb9-62b36d400d13.json");
+    const GRAVE_PERIL: &str =
+        include_str!("../../../../tests/fixtures/cards/f5a74cee-6b17-4ed4-bc05-94fac53f87d7.json");
+
+    /// CR 400.2, 400.7j, 608.2h: a card an instruction put into a hidden
+    /// zone has no object a later part of the effect can find. Rundvelt
+    /// Hordemaster's "exile the top card of your library. If it's a Goblin
+    /// creature card, …" with the exile replaced by a move to its owner's
+    /// hand or the bottom of their library keeps `ref:moved`.
+    #[test]
+    fn a_read_of_a_card_moved_to_a_hidden_zone_stays_unproved() {
+        let printed = ability(RUNDVELT_HORDEMASTER, 1);
+        for to in [
+            json!({"zone": "hand", "owner": "its-owner"}),
+            json!({"zone": "library", "owner": "its-owner", "position": "bottom"}),
+        ] {
+            let mut hidden = printed.clone();
+            let what = hidden["effects"][0]["steps"][0]["what"].clone();
+            hidden["effects"][0]["steps"][0] =
+                json!({"effect": "move-zone", "what": what, "to": to});
+            let Err(Decline(reason)) = test_refs(hidden, true) else {
+                panic!("a read of a card moved to {to} is proved");
+            };
+            assert_eq!(reason, "ref:moved", "{to}");
+        }
+    }
+
+    /// CR 400.7: a sacrifice by each opponent may take any creature, the
+    /// trigger's entering creature included, so an action on that creature
+    /// after it keeps `ref:moved`. Grave Peril's "sacrifice this enchantment.
+    /// If you do, destroy that creature" with the sacrifice replaced by
+    /// "each opponent sacrifices a creature" (and no "If you do").
+    #[test]
+    fn an_action_after_a_group_sacrifice_stays_unproved() {
+        let mut group = first_ability(GRAVE_PERIL);
+        group["effects"][0]["steps"][0] = json!({
+            "effect": "sacrifice",
+            "who": {"player": "each-opponent"},
+            "what": {"ref": "filter", "filter": {"types": ["creature"]},
+                     "count": {"amount": "fixed", "value": 1}},
+            "chosenBy": {"player": "each-opponent"},
+        });
+        let then = group["effects"][1].as_object_mut().unwrap();
+        then.remove("condition");
+        then.remove("conditionKind");
+        let Err(Decline(reason)) = test_refs(group, true) else {
+            panic!("an action after a group sacrifice is proved");
+        };
+        assert_eq!(reason, "ref:moved");
+    }
+
     /// Negative neighbours: a pronoun after its object moved, an indirect
     /// target pronoun and an X no ability announces each reject the whole
     /// card, located at `account`. The witness crate's player
