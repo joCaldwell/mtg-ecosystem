@@ -1127,6 +1127,18 @@ fn abort_after_counter_payment_discards_publication() {
                 ability: 1,
             },
         );
+        // Announcement binds the invocation before the payment step.
+        assert!(matches!(
+            ready.advance(Budget::new(1)),
+            Advance::Suspended { .. }
+        ));
+        assert!(matches!(
+            ready.state.rules.frame,
+            Frame::Payment {
+                activation: None,
+                ..
+            }
+        ));
         assert_recoverable((&ready).into());
 
         // The next rule step alone publishes the removal, writes history
@@ -1170,7 +1182,7 @@ fn abort_after_counter_payment_discards_publication() {
             );
             assert_eq!(aborted.state.rules.history, ready.state.rules.history);
             assert!(aborted.state.rules.pending_triggers.is_empty());
-            assert!(aborted.state.rules.stack.is_empty());
+            assert_eq!(aborted.state.rules.stack, ready.state.rules.stack);
             assert_eq!(aborted.trace(), ready.trace());
         }
     }
