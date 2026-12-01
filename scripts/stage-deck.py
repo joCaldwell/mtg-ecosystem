@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from inputs import CURRENT_COMPILE_INPUTS as INPUTS, TARGET_DECKS, current_archive, input_path
+from inputs import TARGET_DECKS, current_archive, current_compile_inputs, input_path
 
 
 def read(path):
@@ -67,7 +67,8 @@ def new_output(path):
 
 
 def frozen_inputs(scratch, archive):
-    pins = read(INPUTS)
+    current = current_compile_inputs()
+    pins = read(current)
     archive_name = pins["archive"]["file"]
     if not archive.is_file() or archive.stat().st_size != pins["archive"]["bytes"]:
         raise ValueError(f"{archive} is not the registered R7 archive size")
@@ -87,9 +88,9 @@ def frozen_inputs(scratch, archive):
     for role in ("oracle", "paperEvidence"):
         source = input_path(Path(pins[role]["path"]).name)
         pins[role]["path"] = os.path.relpath(source, scratch)
-    header = INPUTS.parent / pins["r6"]["archiveManifest"]
+    header = current.parent / pins["r6"]["archiveManifest"]
     pins["r6"]["archiveManifest"] = os.path.relpath(header.resolve(), scratch)
-    inputs = scratch / INPUTS.name
+    inputs = scratch / current.name
     write(inputs, pins)
     return inputs, cache
 
