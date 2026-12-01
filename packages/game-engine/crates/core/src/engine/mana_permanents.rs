@@ -2,7 +2,7 @@
 //! 903.4a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use activation_payment::{ActivationPayment, validate_order_representative};
+use activation_payment::{ActivationPayment, refresh_order, validate_order_representative};
 use mtg_contracts::kir::{Amount, Node, Ref, SetExpr, Verb};
 
 fn is_zero(n: &u32) -> bool {
@@ -2004,7 +2004,11 @@ impl RulesTxn {
                 || (a.paid.is_none()
                     && self
                         .validate_permanent_mana_costs(a.player, a.source, a.slot())
-                        .is_err());
+                        .is_err())
+                || a.order.as_ref().is_some_and(|order| {
+                    self.bound_mana_payment(a, order)
+                        .map_or(true, |payment| payment.orders(self).is_empty())
+                });
             f = self.saved_frame(a.resume)?;
         }
         if let Frame::Mana { cast } = f {
@@ -2048,6 +2052,21 @@ impl RulesTxn {
                 self.rules_mut().frame = self.saved_frame(a.resume)?.clone();
             }
             self.rules_mut().pending = None;
+        }
+        if let Frame::ManaAbility { activation } = &self.state.rules.frame
+            && let Some(selection) = &activation.order
+        {
+            let payment = self.bound_mana_payment(activation, selection)?;
+            let mut selection = selection.clone();
+            if refresh_order(&payment.orders(self), &mut selection.order) {
+                let mut activation = ManaActivation::clone(activation);
+                activation.order = Some(selection);
+                let rules = self.rules_mut();
+                rules.pending = None;
+                rules.frame = Frame::ManaAbility {
+                    activation: Box::new(activation),
+                };
+            }
         }
         // CR 800.4a: a departed permanent no longer pays the written tap
         // cost. Ask again when another eligible permanent remains.

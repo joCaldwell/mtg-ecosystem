@@ -691,6 +691,38 @@ impl RulesTxn {
         validate_order_representative(&payment.orders(self), selection.order.as_deref())
     }
 
+    /// CR 800.4a: a departure can remove a bound subject or a continuous
+    /// effect that made two payment orders distinct.
+    pub(super) fn revalidate_activation_order_departure(&mut self) -> Result<(), String> {
+        let Frame::Payment {
+            cast,
+            activation: Some(selection),
+        } = &self.state.rules.frame
+        else {
+            return Ok(());
+        };
+        let orders = self
+            .stack_activation_payment(cast, &selection.selected)
+            .ok()
+            .flatten()
+            .map_or_else(Vec::new, |payment| payment.orders(self));
+        let cast = cast.clone();
+        if orders.is_empty() {
+            let undo = cast.undo_mana;
+            return self.reverse_cast(cast, "departure made activation costs unpayable", undo);
+        }
+        let mut selection = selection.clone();
+        if refresh_order(&orders, &mut selection.order) {
+            let rules = self.rules_mut();
+            rules.pending = None;
+            rules.frame = Frame::Payment {
+                cast,
+                activation: Some(selection),
+            };
+        }
+        Ok(())
+    }
+
     pub(super) fn activation_order_step(
         &mut self,
         cast: Casting,
@@ -727,10 +759,23 @@ pub(super) fn validate_order_representative(
     orders: &[Vec<u8>],
     selected: Option<&[u8]>,
 ) -> Result<(), String> {
-    if orders.len() < 2
-        || selected.is_some_and(|order| !orders.iter().any(|offered| offered == order))
-    {
+    if !selected.map_or(orders.len() > 1, |order| {
+        orders.iter().any(|offered| offered == order)
+    }) {
         return Err("activation cost order was not offered".into());
     }
     Ok(())
+}
+
+/// Preserve a selected representative if it is still payable. An order
+/// that becomes unique after a departure can resume without a new offer.
+pub(super) fn refresh_order(orders: &[Vec<u8>], selected: &mut Option<Vec<u8>>) -> bool {
+    if validate_order_representative(orders, selected.as_deref()).is_ok() {
+        return false;
+    }
+    *selected = match orders {
+        [only] => Some(only.clone()),
+        _ => None,
+    };
+    true
 }

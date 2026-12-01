@@ -162,6 +162,27 @@ fn poacher_with_bears_coalesces_equivalent_orders() {
 }
 
 #[test]
+fn departing_owner_cancels_the_ordered_payment_for_its_permanent() {
+    let mut g = Game::new(
+        board(&[(POACHER, None), (MARAXUS, None)])
+            .permanent_or_hand("Bushmeat Poacher", 0, 0, false)
+            .permanent_or_hand("Forest", 0, 0, false)
+            .permanent_or_hand("Maraxus of Keld", 2, 0, false)
+            .libraries("Island", 2)
+            .prepare(),
+    );
+    let source = begin(&mut g);
+    Driver::pay(&mut g, &[1]);
+    sacrifice(&mut g, 2);
+    expect(&mut g, 0, Reason::OrderCosts);
+    g.concede(PlayerId(2)).unwrap();
+    expect(&mut g, 0, Reason::Priority);
+    assert!(g.stack().is_empty());
+    assert!(!g.current(source).unwrap().tapped);
+    assert_recoverable((&g).into());
+}
+
+#[test]
 fn restore_rejects_a_rehashed_order_outside_the_offered_representatives() {
     let mut g = poacher("Maraxus of Keld");
     begin(&mut g);
