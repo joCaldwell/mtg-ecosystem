@@ -12,13 +12,13 @@ spec = importlib.util.spec_from_file_location('archive_cut', Path(__file__).with
 cut = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cut)
 LOCK = '{\n  "schemaVersion": 1,\n  "inputs": {\n    "a.json": {\n      "sha256": "aa",\n      "bytes": 1\n    }\n  },\n  "collections": {}\n}\n'
-ENTRY = {'file_sha256': 'b' * 64, 'manifest_sha256': 'c' * 64}
+ENTRY = {'file_sha256': 'b' * 64, 'manifest_sha256': 'c' * 64, 'r6': {'file_bytes': 7}}
 
 
-def row(oid, name, status='parsed', ast='x', lines=(('Flying', True, 'static'),)):
+def row(oid, name, status='parsed', ast='x', lines=(('Flying', True, 'static'),), printing=None):
     result = {'name': name, 'ok': all(ok for _, ok, _ in lines),
               'lines': [{'text': text, 'ok': ok, **({'ability': {'kind': kind}} if ok else {})} for text, ok, kind in lines]}
-    return {'oracleIdentity': oid, 'source': {'name': name}, 'status': status, 'astSha256': ast,
+    return {'oracleIdentity': oid, 'source': {'id': printing or oid, 'name': name}, 'status': status, 'astSha256': ast,
             'printedSha256': f'p{ast}', 'faces': [{'sourceFaceIndex': 0, 'status': status, 'result': result}]}
 
 
@@ -34,19 +34,21 @@ class ArchiveCut(unittest.TestCase):
                 cut.archive_name(bad)
 
     def test_lock_entry_appends_without_reformatting(self):
-        text = cut.lock_entry(LOCK, 'oracle-ast-new.jsonl', ENTRY, 7)
+        text = cut.lock_entry(LOCK, 'oracle-ast-new.jsonl', ENTRY, '2026-11-01')
         self.assertTrue(text.startswith(LOCK.split('\n  },\n  "collections"')[0] + ',\n    "oracle-ast-new.jsonl": {'))
         value = json.loads(text)['inputs']['oracle-ast-new.jsonl']
         self.assertEqual((value['sha256'], value['bytes']), (ENTRY['file_sha256'], 7))
+        self.assertEqual(value['captured'], '2026-11-01')
         self.assertIn(ENTRY['manifest_sha256'], value['origin'])
         with self.assertRaises(ValueError):
-            cut.lock_entry(LOCK.replace('"collections"', '"other"'), 'x.jsonl', ENTRY, 1)
+            cut.lock_entry(LOCK.replace('"collections"', '"other"'), 'x.jsonl', ENTRY, '2026-11-01')
 
     def test_register_refuses_a_locked_name_before_reading_anything(self):
         locked = next(name for name in json.loads(cut.LOCK.read_bytes())['inputs'] if name.startswith('oracle-ast-r7'))
         args = argparse.Namespace(name=locked.removeprefix('oracle-ast-').removesuffix('.jsonl'), archive=None,
                                   fixture=['00000000-0000-0000-0000-000000000000'], sim=Path('sim'))
-        with patch.object(cut.subprocess, 'run') as run, self.assertRaisesRegex(ValueError, 'already locked'):
+        with TemporaryDirectory() as tmp, patch.object(cut, 'BUILDS', Path(tmp)), \
+                patch.object(cut.subprocess, 'run') as run, self.assertRaisesRegex(ValueError, 'already locked'):
             cut.register(args)
         run.assert_not_called()
 
@@ -91,11 +93,12 @@ class ArchiveCut(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             old, new = tmp / 'old.jsonl', tmp / 'new.jsonl'
+            duplicate = row('c', 'Reworded', 'excluded', None, (), printing='duplicate')
             write_archive(old, [row('a', 'Same'), row('b', 'Fixed', 'unparsed', None, (('Draw a card.', False, None),)),
-                                row('c', 'Reworded', ast='1'), row('d', 'Evidence')])
+                                row('c', 'Reworded', ast='1'), row('d', 'Evidence'), duplicate])
             write_archive(new, [row('a', 'Same'), row('b', 'Fixed', lines=(('Draw a card.', True, 'spell'),)),
                                 row('c', 'Reworded', ast='2', lines=(('Flying', False, None),)),
-                                {**row('d', 'Evidence'), 'printedSha256': 'other'}])
+                                {**row('d', 'Evidence'), 'printedSha256': 'other'}, duplicate])
             (tmp / 'provenance.json').write_text(json.dumps({'records': [{'oracle_id': 'c'}, {'oracle_id': 'a'}]}))
             with patch.object(cut, 'FIXTURES', tmp):
                 result = cut.report(argparse.Namespace(old=str(old), new=str(new), out=tmp / 'out'))
@@ -104,8 +107,31 @@ class ArchiveCut(unittest.TestCase):
             self.assertEqual((tmp / 'out/changed-ids.txt').read_text(), 'b\nc\nd\n')
             text = (tmp / 'out/report.md').read_text()
             for line in ('| unparsed -> parsed | 1 | Fixed |', '| parsed, AST changed | 1 | Reworded |',
-                         '| parsed, evidence only | 1 | Evidence |', '| spell | +1 |', '| static | -1 |', '- c'):
+                         '| parsed, evidence only | 1 | Evidence |', '| spell | 1 | +1 |', '| static | 2 | -1 |', '- c'):
                 self.assertIn(line, text)
+
+    def test_registration_rolls_back_if_a_tracked_write_fails(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staged = root / 'staged'
+            staged.mkdir()
+            for name, text in [('first', 'new first'), ('second', 'new second'), ('new', 'new file')]:
+                (staged / name).write_text(text)
+            for name in ('first', 'second'):
+                (root / name).write_text(f'old {name}')
+            replace = cut.os.replace
+
+            def fail_second(source, target):
+                if source == staged / 'second':
+                    raise OSError('injected write failure')
+                replace(source, target)
+
+            with patch.object(cut, 'FIXTURES', root), patch.object(cut.os, 'replace', side_effect=fail_second):
+                with self.assertRaisesRegex(OSError, 'injected write failure'):
+                    cut.install_registration(staged, ['new'], [root / 'first', root / 'second'])
+            self.assertFalse((root / 'new').exists())
+            self.assertEqual((root / 'first').read_text(), 'old first')
+            self.assertEqual((root / 'second').read_text(), 'old second')
 
 
 if __name__ == '__main__':

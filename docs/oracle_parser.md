@@ -161,8 +161,9 @@ the four retired binder fields from each R6 row. Exclusions retain their full
 bytes. D0 independently checks source and AST hash preimages, the source record
 chain, compact printed JSON and field order, the evidence envelope, the ordered
 printed digest and its summary. `--legacy-baseline PATH --verify-candidate PATH`
-runs D0 against an existing candidate. The receipt includes the R7 registry
-pins, baseline identity, evidence counts, elapsed time and largest raw line.
+runs D0 against an existing candidate from the same parser sources. The
+receipt includes the R7 registry pins, baseline identity, evidence counts and
+largest raw line.
 
 For future grammar batches, `--legacy-rows changed` permits canonical in-scope
 rows with the same source and passing hash checks. The header's acceptance

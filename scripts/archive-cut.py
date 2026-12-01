@@ -20,11 +20,12 @@ the name catalog over every row before anything is installed.
 
 import argparse
 import collections
-import datetime
+import fcntl
 import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -41,7 +42,9 @@ BUILDS = ROOT / 'generated/archive-cuts'
 NAME = re.compile(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*')
 ORACLE_ID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 # The writer's own sources; a build must come from a committed parser.
-PARSER_SOURCES = ['packages/oracle-parser', 'scripts/archive-parser.ts', 'scripts/archive-r7.ts', 'scripts/lib']
+PARSER_SOURCES = ['packages/oracle-parser', 'scripts/archive-parser.ts', 'scripts/archive-r7.ts', 'scripts/lib',
+                  'scripts/build-paper-evidence.ts', 'scripts/generate-rust-ast.ts', 'scripts/ingest-scryfall.ts',
+                  'scripts/validate-parser.ts']
 
 
 def require(condition, message):
@@ -76,11 +79,11 @@ def git(*args):
 
 
 def build(args):
-    output = (args.out or BUILDS) / archive_name(args.name)
+    output = (args.out or BUILDS).resolve() / archive_name(args.name)
     receipt = output.with_suffix('.receipt.json')
     require(archive_name(args.name) not in inputs.locked_inputs(), f'{output.name} is already a locked input')
     require(not os.path.lexists(output) and not os.path.lexists(receipt), f'{output} already exists')
-    require(not git('status', '--porcelain', '--', *PARSER_SOURCES),
+    require(not git('status', '--porcelain', '--untracked-files=all', '--', *PARSER_SOURCES),
             'commit the parser first: the registered producer revision must reproduce this cut')
     revision = git('rev-parse', 'HEAD')
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -89,10 +92,20 @@ def build(args):
          '--legacy-rows', 'changed', '--output', str(output)],
         cwd=ROOT, capture_output=True, text=True, check=False)
     require(done.returncode == 0, f'archive writer failed: {done.stderr.strip()}')
-    report = {**json.loads(done.stdout), 'producerRevision': revision}
-    pretty(receipt, report)
-    return {'archive': str(output), 'receipt': str(receipt), 'sha256': report['registryEntry']['file_sha256'],
-            'd0': report['d0']['status'], 'producer_revision': revision}
+    try:
+        require(revision == git('rev-parse', 'HEAD'), 'checkout revision changed during build')
+        require(not git('status', '--porcelain', '--untracked-files=all', '--', *PARSER_SOURCES),
+                'parser sources changed during build')
+        report = {**json.loads(done.stdout), 'producerRevision': revision}
+        with tempfile.NamedTemporaryFile(dir=output.parent, mode='w', encoding='utf-8') as handle:
+            handle.write(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
+            handle.flush()
+            os.link(handle.name, receipt)
+    except BaseException:
+        output.unlink()
+        raise
+    return {'archive': os.path.relpath(output, ROOT), 'receipt': os.path.relpath(receipt, ROOT),
+            'sha256': report['registryEntry']['file_sha256'], 'd0': report['d0']['status'], 'producer_revision': revision}
 
 
 def verify_d0(archive, receipt):
@@ -139,11 +152,11 @@ def compile_inputs(entry, header, archive_file):
     return manifest
 
 
-def lock_entry(lock_text, name, entry, size):
+def lock_entry(lock_text, name, entry, date):
     """Append one input to inputs.lock.json, keeping its hand-kept layout."""
-    value = {'sha256': entry['file_sha256'], 'bytes': size,
+    value = {'sha256': entry['file_sha256'], 'bytes': entry['r6']['file_bytes'],
              'origin': f'Frozen parser cut with header SHA-256 {entry["manifest_sha256"]}',
-             'captured': datetime.date.today().isoformat(),
+             'captured': date,
              'usedBy': 'Registered archive admission, witnesses and cut comparisons'}
     marker = '\n  },\n  "collections": {'
     require(lock_text.count(marker) == 1, 'unexpected inputs.lock.json layout')
@@ -159,23 +172,35 @@ def register(args):
     name = archive_name(args.name)
     require(len(set(args.fixture)) == len(args.fixture) and all(ORACLE_ID.fullmatch(i) for i in args.fixture),
             'invalid or repeated --fixture Oracle IDs')
+    BUILDS.mkdir(parents=True, exist_ok=True)
+    # Serialize registration in this checkout, including reads of the registry and lock.
+    with (BUILDS / '.register.lock').open('a') as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        return register_cut(args, name)
+
+
+def register_cut(args, name):
     registry = json.loads((FIXTURES / 'accepted-archives.json').read_bytes())
     lock_text = LOCK.read_text(encoding='utf-8')
     locked = json.loads(lock_text)['inputs']
     inputs_name = f'compile-inputs-{args.name}.json'
     require(name not in locked, f'{name} is already locked')
-    require(not (FIXTURES / inputs_name).exists(), f'{inputs_name} already exists')
+    require(not os.path.lexists(FIXTURES / inputs_name), f'{inputs_name} already exists')
     archive = (args.archive or BUILDS / name).resolve()
     receipt = json.loads(archive.with_suffix('.receipt.json').read_bytes())
 
     entry, raw, header = verify_d0(archive, receipt)
     require(all(pin['sha256'] != entry['file_sha256'] for pin in locked.values()), 'this archive is already locked')
     require(all(a['manifest_sha256'] != entry['manifest_sha256'] for a in registry), 'this header is already registered')
-    require(not (FIXTURES / entry['manifest_file']).exists(), f'{entry["manifest_file"]} already exists')
+    require(not os.path.lexists(FIXTURES / entry['manifest_file']), f'{entry["manifest_file"]} already exists')
     fixture_dir = f'phase1-r7/{entry["manifest_sha256"]}'
-    require(not (FIXTURES / fixture_dir).exists(), f'{fixture_dir} already exists')
+    require(not os.path.lexists(FIXTURES / fixture_dir), f'{fixture_dir} already exists')
+    revision = entry['parser_revision']
+    producer_date = git('show', '-s', '--format=%cs', revision)
+    require(not git('diff', '--name-only', revision, '--', *PARSER_SOURCES)
+            and not git('ls-files', '--others', '--exclude-standard', '--', *PARSER_SOURCES),
+            'the build receipt does not name the committed parser in this checkout')
 
-    BUILDS.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.register-', dir=BUILDS) as scratch:
         staged = Path(scratch)
         provenance = json.loads((FIXTURES / 'provenance.json').read_bytes())
@@ -205,25 +230,47 @@ def register(args):
         require(pins[:-1] == registry and pins[-1]['record_sha256'] == sorted(r['record_sha256'] for r in new_rows),
                 'registration altered old pins or failed to pin the new rows')
         pretty(staged / inputs_name, compile_inputs(pins[-1], header, name))
-        (staged / 'inputs.lock.json').write_text(lock_entry(lock_text, name, entry, archive.stat().st_size),
+        (staged / 'inputs.lock.json').write_text(lock_entry(lock_text, name, entry, producer_date),
                                                  encoding='utf-8')
 
-        # Admit the bytes to the input store before any tracked file changes.
-        lock = json.loads((staged / 'inputs.lock.json').read_bytes())['inputs'][name]
-        pin = inputs.Pin(lock['sha256'], lock['bytes'], None)
-        inputs.publish(archive, inputs.store() / pin.sha256, pin)
+        # Copy and verify the store bytes independently of the editable build output.
+        pin = inputs.Pin(entry['file_sha256'], entry['r6']['file_bytes'], None)
+        inputs.publish(archive, inputs.store() / pin.sha256, pin, copy=True)
 
-        files = [entry['manifest_file'], inputs_name, *(row['file'] for row in new_rows),
-                 'accepted-archives.json', 'provenance.json']
-        targets = [(staged / f, FIXTURES / f) for f in files] + [(staged / 'inputs.lock.json', LOCK)]
-        for source, target in targets:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target.with_name(target.name + '.archive-cut'))
-        for _, target in targets:
-            os.replace(target.with_name(target.name + '.archive-cut'), target)
+        new_paths = [entry['manifest_file'], inputs_name, fixture_dir]
+        replacements = [FIXTURES / 'accepted-archives.json', FIXTURES / 'provenance.json', LOCK]
+        install_registration(staged, new_paths, replacements)
     return {'cut': args.name, 'archive': name, 'archive_sha256': entry['file_sha256'],
             'header_sha256': entry['manifest_sha256'], 'producer_revision': entry['parser_revision'],
             'archive_rows': header['inputRecords'], 'fixtures': len(new_rows), 'compile_inputs': inputs_name}
+
+
+def install_registration(staged, new_paths, replacements):
+    """Keep tracked files intact if a registration write fails."""
+    backups = []
+    for target in replacements:
+        backup = staged / (target.name + '.before')
+        shutil.copyfile(target, backup)
+        backups.append((backup, target))
+    installed = []
+    replaced = []
+    try:
+        for path in new_paths:
+            target = FIXTURES / path
+            os.rename(staged / path, target)
+            installed.append(target)
+        for backup, target in backups:
+            os.replace(staged / target.name, target)
+            replaced.append((backup, target))
+    except BaseException:
+        for backup, target in reversed(replaced):
+            os.replace(backup, target)
+        for target in reversed(installed):
+            if target.is_dir():
+                shutil.rmtree(target)
+            else:
+                target.unlink()
+        raise
 
 
 def archive_path(value):
@@ -235,37 +282,54 @@ def archive_path(value):
 
 
 def summarize(path):
-    """oracleIdentity -> (name, status, astSha256, printedSha256, lines, kinds)."""
+    """Compare by Oracle identity and printing so exclusions cannot mask an in-scope row."""
     rows = {}
     with path.open('rb') as handle:
         handle.readline()
         for raw in handle:
             row = json.loads(raw)
             lines, kinds = {}, collections.Counter()
+            partial = []
             for face in row.get('faces') or []:
+                abilities = []
                 for line in (face.get('result') or {}).get('lines') or []:
                     lines[line['text']] = lines.get(line['text'], True) and bool(line['ok'])
-                    if line['ok'] and isinstance(line.get('ability'), dict):
-                        kinds[line['ability'].get('kind', '?')] += 1
-            rows[row['oracleIdentity']] = (row['source'].get('name', '?'), row['status'], row.get('astSha256'),
-                                           row.get('printedSha256'), lines, kinds)
+                    if line['ok']:
+                        ability = line['ability']
+                        kinds[ability['kind']] += 1
+                        abilities.append(ability)
+                partial.append(abilities)
+            ast = row.get('astSha256')
+            if ast is None and row['status'] == 'unsupported':
+                ast = sha(json.dumps(partial, sort_keys=True).encode())
+            identity = (row['oracleIdentity'], row['source']['id'])
+            rows[identity] = (row['source']['name'], row['status'], ast,
+                              row.get('printedSha256'), lines, kinds)
     return rows
 
 
 def report(args):
-    old, new = summarize(archive_path(args.old)), summarize(archive_path(args.new))
-    statuses, kinds = collections.Counter(), collections.Counter()
+    old_path, new_path = archive_path(args.old), archive_path(args.new)
+    old, new = summarize(old_path), summarize(new_path)
+    statuses, kinds, changed_kinds = (collections.Counter() for _ in range(3))
     examples = collections.defaultdict(list)
-    changed, parsed, failed = [], 0, 0
-    for oid in sorted(old.keys() | new.keys()):
-        a, b = old.get(oid), new.get(oid)
+    changed, parsed, failed = set(), 0, 0
+    for key in sorted(old.keys() | new.keys()):
+        oid, _ = key
+        a, b = old.get(key), new.get(key)
         if a is None or b is None:
             statuses['added' if a is None else 'removed'] += 1
-            changed.append(oid)
+            changed.add(oid)
+            if a is None:
+                kinds.update(b[5])
+                changed_kinds.update(b[5].keys())
+            else:
+                kinds.subtract(a[5])
+                changed_kinds.update(a[5].keys())
             continue
         if a[1:4] == b[1:4]:
             continue
-        changed.append(oid)
+        changed.add(oid)
         transition = f'{a[1]} -> {b[1]}' if a[1] != b[1] else (
             f'{a[1]}, AST changed' if a[2] != b[2] else f'{a[1]}, evidence only')
         statuses[transition] += 1
@@ -277,21 +341,30 @@ def report(args):
             failed += (not ok) and was is True
         kinds.update(b[5])
         kinds.subtract(a[5])
+        changed_kinds.update(a[5].keys() | b[5].keys())
     witnesses = sorted({row['oracle_id'] for row in json.loads((FIXTURES / 'provenance.json').read_bytes())['records']}
-                       & set(changed))
+                       & changed)
     args.out.mkdir(parents=True, exist_ok=True)
-    (args.out / 'changed-ids.txt').write_text(''.join(f'{oid}\n' for oid in changed), encoding='utf-8')
+    changed_ids = args.out / 'changed-ids.txt'
+    changed_ids.write_text(''.join(f'{oid}\n' for oid in sorted(changed)), encoding='utf-8')
+    changed_rows = statuses.total()
     out = [f'# Archive cut report: {args.old} -> {args.new}', '',
-           f'{len(changed)} of {len(new)} rows changed. Lines (by text) newly parsed: {parsed}; newly failed: {failed}.',
+           f'Changed rows: {changed_rows}. Lines (by text) newly parsed: {parsed}; newly failed: {failed}.',
            '', '| Change | Rows | Examples |', '| --- | --- | --- |']
     out += [f'| {t} | {n} | {", ".join(examples[t])} |' for t, n in statuses.most_common()]
-    out += ['', '| Ability kind (changed rows) | Net parsed lines |', '| --- | --- |']
-    out += [f'| {kind} | {n:+d} |' for kind, n in sorted(kinds.items(), key=lambda kv: (-abs(kv[1]), kv[0])) if n]
-    out += ['', f'Witness fixtures whose rows changed: {len(witnesses)}', *(f'- {oid}' for oid in witnesses[:50]),
-            '', 'Blocker deltas on the changed rows:',
-            f'`python3 scripts/blocker-probe.py run --archive NEW --only {args.out / "changed-ids.txt"}`', '']
+    out += ['', '| Ability kind | Changed rows containing kind | Net parsed lines |', '| --- | --- | --- |']
+    out += [f'| {kind} | {n} | {kinds[kind]:+d} |' for kind, n in sorted(changed_kinds.items())]
+    out += ['', f'Witness fixtures whose rows changed: {len(witnesses)}', *(f'- {oid}' for oid in witnesses),
+            '', 'To compare blocker concepts, run each probe from the checkout where its archive is current.',
+            '', '```sh']
+    probe_dirs = [args.out / 'old-blockers', args.out / 'new-blockers']
+    for path, destination in zip((old_path, new_path), probe_dirs, strict=True):
+        out.append(shlex.join(['python3', 'scripts/blocker-probe.py', 'run', '--archive', str(path.resolve()),
+                               '--only', str(changed_ids.resolve()), '--out', str(destination.resolve())]))
+    out += [shlex.join(['python3', 'scripts/blocker-probe.py', 'compare',
+                        *(str((path / 'blockers.jsonl').resolve()) for path in probe_dirs)]), '```', '']
     (args.out / 'report.md').write_text('\n'.join(out), encoding='utf-8')
-    return {'changed': len(changed), 'newly_parsed_lines': parsed, 'newly_failed_lines': failed,
+    return {'changed': changed_rows, 'newly_parsed_lines': parsed, 'newly_failed_lines': failed,
             'witness_fixtures_changed': len(witnesses), 'report': str(args.out / 'report.md')}
 
 
@@ -313,7 +386,7 @@ def main():
     args = parser.parse_args()
     try:
         result = {'build': build, 'register': register, 'report': report}[args.command](args)
-    except (ValueError, OSError, KeyError) as error:
+    except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
         raise SystemExit(f'archive-cut {args.command}: {error}') from None
     print(json.dumps(result, indent=2))
 

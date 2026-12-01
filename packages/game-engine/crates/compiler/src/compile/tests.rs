@@ -37,7 +37,10 @@ fn current_text() -> String {
             strict_read::<Value>(text).unwrap()["archive"]["headerSha256"] == newest.manifest_sha256
         });
     let text = matches.next().expect("newest R7 header has compile inputs");
-    assert!(matches.next().is_none(), "newest R7 header has one compile inputs file");
+    assert!(
+        matches.next().is_none(),
+        "newest R7 header has one compile inputs file"
+    );
     text
 }
 
