@@ -48,7 +48,8 @@ class StageDeckTests(unittest.TestCase):
         stage.write(manifest, original)
         scratch = self.root / "compile"
         scratch.mkdir()
-        with patch.object(stage, "INPUTS", manifest), patch.object(stage, "input_path", side_effect=lambda name: source / name):
+        with patch.object(stage, "current_compile_inputs", return_value=manifest), \
+                patch.object(stage, "input_path", side_effect=lambda name: source / name):
             inputs, cache = stage.frozen_inputs(scratch, self.archive)
         relocated = stage.read(inputs)
         self.assertEqual(relocated["archive"], original["archive"])

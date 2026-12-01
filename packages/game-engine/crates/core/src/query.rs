@@ -340,7 +340,7 @@ pub fn matches_battlefield_pred(object: &impl ObjectFacts, you: PlayerId, pred: 
     matches_pred(object, you, pred)
 }
 
-/// CR 608.2h: whether an object belongs to a kernel set of one public zone.
+/// CR 608.2h: whether an object belongs to a kernel zone set.
 /// CR 404.1, 111.8: a token is never a graveyard card.
 pub fn matches_zone_pred(
     object: &impl ObjectFacts,
@@ -349,8 +349,15 @@ pub fn matches_zone_pred(
     pred: &Pred,
 ) -> Tri {
     match zone {
-        ZoneExpr::Anywhere if matches!(pred.0.as_slice(), [Atom::CommanderOf { player }] if player.is_you()) => {
-            object.commander_for(you)
+        ZoneExpr::Anywhere if matches!(pred.0.as_slice(), [Atom::CommanderOf { player }] if player.is_you()) =>
+        {
+            // CR 702.26b, 903.3e: all zones are visible to this comparison,
+            // and a phased-out permanent is treated as absent.
+            if object.phased_out() {
+                Tri::No
+            } else {
+                object.commander_for(you)
+            }
         }
         ZoneExpr::Battlefield => matches_battlefield_pred(object, you, pred),
         ZoneExpr::Graveyard { of } if of.is_you() => {

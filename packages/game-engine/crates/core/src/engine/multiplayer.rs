@@ -459,6 +459,7 @@ impl RulesTxn {
                 self.unstack(index)?;
             }
         }
+        self.remove_departed_resolution_casts(&lost_stack);
         self.revalidate_trigger_departure()?;
         for stack_id in &lost_stack {
             self.record_event(Event::StackRemovedForDeparture {
@@ -505,26 +506,28 @@ impl RulesTxn {
         }
         self.revalidate_pending_batch()?;
         self.revalidate_mana_departure()?;
-        // CR 608.2m: a started invocation owns its frozen instance and keeps
-        // resolving after its source leaves. Only an unfinished casting frame
-        // whose own source left is discarded; lower departures cannot replace it.
+        // CR 608.2g/m: discard an unfinished announcement whose source left.
+        // When it came from a resolving instruction, resume that instruction.
         if let Some(cast) = self.state.rules.frame.announcement()
             && lost_stack.contains(&cast.stack_id)
         {
             let cast = cast.clone();
-            self.rules_mut().pending = None;
-            self.rules_mut().frame = Frame::Priority;
-            // The departure removes the unfinished spell, but does not undo
-            // legal casting-time mana activations. Those interrupt CR 117.4's
-            // consecutive pass round even if their controller has now left.
-            self.rules_mut().passes = if cast.mana_activations.is_empty() {
-                cast.prior_passes
-                    .into_iter()
-                    .filter(|p| live.contains(p))
-                    .collect()
+            if let Some(resume) = cast.resume {
+                self.resume_resolution_cast(resume, None)?;
             } else {
-                vec![]
-            };
+                self.rules_mut().pending = None;
+                self.rules_mut().frame = Frame::Priority;
+                // Legal casting-time mana activations interrupt the old pass
+                // round even when the unfinished spell leaves (CR 117.4).
+                self.rules_mut().passes = if cast.mana_activations.is_empty() {
+                    cast.prior_passes
+                        .into_iter()
+                        .filter(|p| live.contains(p))
+                        .collect()
+                } else {
+                    vec![]
+                };
+            }
         }
         if let Some(cast) = self.state.rules.frame.announcement().cloned() {
             // CR601.2e/601.6 (also602.2b): proposal legality precedes
