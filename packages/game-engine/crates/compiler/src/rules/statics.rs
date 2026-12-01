@@ -941,6 +941,10 @@ fn entry_condition(value: &ast::Condition) -> Result<Cond, Failure> {
         set: &counted_set,
         amount: &amount,
         reject: &|what| gap(&format!("enters-tapped:{what}")),
+        object: None,
+        committed: crate::compose::condition::Committed::Source,
+        turn_history: true,
+        leaf: None,
     };
     Ok(Cond::Not {
         condition: Box::new(crate::compose::condition::lower(&site, "", value)?),
@@ -1072,6 +1076,10 @@ fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
         set: &counted_set,
         amount: &amount,
         reject: &|what| gap(&format!("conditional:{what}")),
+        object: None,
+        committed: crate::compose::condition::Committed::Source,
+        turn_history: true,
+        leaf: None,
     };
     crate::compose::condition::lower(&site, "", value)
 }

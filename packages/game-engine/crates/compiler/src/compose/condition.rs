@@ -17,6 +17,25 @@ pub(crate) type PlayerAt<'a> = dyn Fn(&str) -> Result<Option<PlayerExpr>, Failur
 pub(crate) type SetAt<'a> =
     dyn Fn(&ast::ObjectFilter, Option<PlayerExpr>) -> Result<kir::SetExpr, Failure> + 'a;
 
+/// CR 608.2c, 608.2h: the object a printed mention at a path names, where
+/// the site binds one; any other mention rejects.
+pub(crate) type ObjectAt<'a> = dyn Fn(&str, &ast::ObjectRef) -> Result<kir::Ref, Failure> + 'a;
+
+/// A printed condition only this site reads, tried at every level before the
+/// shared forms; `None` when the clause is not one of them.
+pub(crate) type LeafAt<'a> = dyn Fn(&str, &ast::Condition) -> Result<Option<Cond>, Failure> + 'a;
+
+/// CR 601.2: which committed cast "if you cast it" reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Committed {
+    /// The source's own cast; [`kir::check_cond`] admits it only on the
+    /// source's own entry.
+    Source,
+    /// None: at resolution "it" names an antecedent, and this spell's own
+    /// cast reads are the site's leaves.
+    Unnamed,
+}
+
 /// Where a printed condition is read.
 pub(crate) struct Site<'a> {
     /// CR 109.5: "you".
@@ -31,6 +50,15 @@ pub(crate) struct Site<'a> {
     pub(crate) amount: &'a dyn Fn(&ast::Amount) -> Result<kir::Amount, Failure>,
     /// A rejection naming the unread form.
     pub(crate) reject: &'a dyn Fn(&str) -> Failure,
+    /// The objects the site binds to printed mentions (resolution only).
+    pub(crate) object: Option<&'a ObjectAt<'a>>,
+    pub(crate) committed: Committed,
+    /// Whether printed turn history lowers through [`turn_facts::lower`].
+    /// Temporary: false only at resolution, whose two graveyard history
+    /// reads are its own leaves (`compose::control`). Owner S3: folding
+    /// those into `turn_facts` with witnesses drops this flag.
+    pub(crate) turn_history: bool,
+    pub(crate) leaf: Option<&'a LeafAt<'a>>,
 }
 
 /// Lower `clause`, printed at `path`. Every field of each form is read; any
@@ -38,7 +66,14 @@ pub(crate) struct Site<'a> {
 pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Cond, Failure> {
     use ast::Condition as C;
     let reject = |what: &str| (site.reject)(what);
-    if let Some(turn_facts::Check { query, cmp, value }) = turn_facts::lower(clause) {
+    if let Some(leaf) = site.leaf
+        && let Some(cond) = leaf(path, clause)?
+    {
+        return Ok(cond);
+    }
+    if site.turn_history
+        && let Some(turn_facts::Check { query, cmp, value }) = turn_facts::lower(clause)
+    {
         if matches!(
             clause,
             C::Attacked(_) | C::LifeChange(_) | C::PlayerActionHistory(_) | C::CastCount(_)
@@ -110,7 +145,8 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
                 from: None,
                 not_from: None,
                 when: None,
-            } if matches!(**what, ast::ObjectRef::It(_))
+            } if site.committed == Committed::Source
+                && matches!(**what, ast::ObjectRef::It(_))
                 && matches!(**by, ast::PlayerRef::You(_)) =>
             {
                 kir::HistoryQuery::own_cast().compare(Cmp::AtLeast, 1.into())
@@ -280,6 +316,23 @@ pub(crate) fn lower(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Res
                 },
                 cmp: Cmp::AtLeast,
                 value: n.ok_or_else(|| reject("controls_subset"))?.into(),
+            }
+        }
+        // CR 400.7, 608.2h: "if it was a [card filter]", the printed
+        // characteristics of the card the site binds the mention to.
+        C::IsFilter(is) => {
+            let ast::ConditionIsFilter { what, filter, time } = is.as_ref();
+            let Some(object) = site.object else {
+                return Err(reject("is_filter"));
+            };
+            require(
+                site,
+                time.is_some() && filter.cls == Some(ast::ObjectFilterCls::Card),
+                "is_filter",
+            )?;
+            Cond::Satisfies {
+                object: object(&format!("{path}/what"), what)?,
+                filter: crate::operands::lower_card_filter(filter)?,
             }
         }
         // CR 110.5, 506.4: the source's tap or combat status.

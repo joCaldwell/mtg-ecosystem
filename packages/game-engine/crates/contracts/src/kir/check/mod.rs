@@ -1031,6 +1031,10 @@ impl<'a, 'e> Walk<'a, 'e> {
         if self.scan {
             return Ok(());
         }
+        self.audit_control_amount(amount)
+    }
+
+    fn audit_control_amount(&self, amount: &Amount) -> Result<(), KirError> {
         match amount {
             Amount::Fixed { .. } | Amount::History { .. } => Ok(()),
             Amount::Var {
@@ -1089,47 +1093,43 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    /// CR 608.2c: a resolving "if". This pass walks the operands for their
+    /// references, scope and result steps; [`super::check_cond`] at
+    /// [`CondSite::Resolution`] decides admission through this walk's
+    /// [`ResolutionScope`].
     fn condition(&mut self, condition: &Cond) -> Result<(), KirError> {
+        self.condition_operands(condition)?;
+        if self.scan {
+            return Ok(());
+        }
+        super::check_cond(CondSite::Resolution { scope: &*self }, condition)
+    }
+
+    fn condition_operands(&mut self, condition: &Cond) -> Result<(), KirError> {
         match condition {
             Cond::Compare { left, right, .. } => {
-                self.control_amount(left)?;
-                self.control_amount(right)
+                self.amount(left)?;
+                self.amount(right)
             }
-            Cond::Exists {
-                set: set @ SetExpr::Result { .. },
-            } => self.set(set),
-            Cond::Exists { set } => self.control_set(set),
-            Cond::ActivePlayer { .. } => unaudited("active-player condition outside statics"),
-            Cond::Not { condition } => self.condition(condition),
-            Cond::All { conditions } => conditions.iter().try_for_each(|c| self.condition(c)),
-            Cond::Satisfies {
-                object: Ref::Target { slot },
-                filter,
-            } if self.scan
-                || (matches!(
-                    self.domain(*slot)?,
-                    TargetDomain::GraveyardCard { .. }
-                        | TargetDomain::OwnGraveyardCard
-                        | TargetDomain::OwnGraveyardCreatureCard
-                ) && filter.0.as_slice()
-                    == [Atom::Type {
-                        kind: CardKind::Creature,
-                    }]) =>
-            {
-                self.expect(
-                    &Ref::Target { slot: *slot },
-                    &[RefKind::Object],
-                    "graveyard card type",
-                )?;
+            Cond::Exists { set } => self.set(set),
+            Cond::Not { condition } => self.condition_operands(condition),
+            Cond::All { conditions } => conditions
+                .iter()
+                .try_for_each(|c| self.condition_operands(c)),
+            Cond::Satisfies { object, .. } => {
+                self.expect(object, &[RefKind::Object], "condition object")?;
                 if !self.scan {
                     self.out.tiers = Tiers::EXECUTES;
                 }
                 Ok(())
             }
-            // CR 603.4, 602.5: only trigger and activation sites read these,
-            // through [`super::check_cond`]; no resolving control node does.
-            Cond::Satisfies { .. } | Cond::AnyPlayer { .. } | Cond::Measured { .. } => {
-                unaudited("intervening condition in a resolving node")
+            // No resolving reader: a scan stops here, as the check rejects.
+            Cond::ActivePlayer { .. } | Cond::AnyPlayer { .. } | Cond::Measured { .. } => {
+                if self.scan {
+                    unaudited("condition leaf without a resolution reader")
+                } else {
+                    Ok(())
+                }
             }
         }
     }
@@ -2405,6 +2405,45 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
         }
         Ok(())
+    }
+}
+
+/// CR 608.2c, 608.2h: the resolving frame's operand audits for
+/// [`super::check_cond`].
+impl ResolutionScope for Walk<'_, '_> {
+    fn amount(&self, amount: &Amount) -> Result<(), KirError> {
+        self.audit_control_amount(amount)
+    }
+
+    fn set(&self, set: &SetExpr) -> Result<(), KirError> {
+        match set {
+            // Audited with its producing step by the operand pass.
+            SetExpr::Result { .. } => Ok(()),
+            _ => self.audit_control_set(set),
+        }
+    }
+
+    /// CR 400.7, 608.2h, 712.8a: an announced graveyard card's printed
+    /// type, read even after an earlier instruction moved it; the core
+    /// reader reads exactly this (`engine::condition`). Moved objects and
+    /// step results are E1's (S1).
+    fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError> {
+        match object {
+            Ref::Target { slot }
+                if matches!(
+                    self.domain(*slot)?,
+                    TargetDomain::GraveyardCard { .. }
+                        | TargetDomain::OwnGraveyardCard
+                        | TargetDomain::OwnGraveyardCreatureCard
+                ) && filter.0.as_slice()
+                    == [Atom::Type {
+                        kind: CardKind::Creature,
+                    }] =>
+            {
+                Ok(())
+            }
+            _ => unaudited("resolving condition object"),
+        }
     }
 }
 

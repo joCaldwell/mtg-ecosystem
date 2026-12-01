@@ -161,6 +161,10 @@ pub(super) fn condition(
         set: &set,
         amount: &|_| Err(reject()),
         reject: &|_| reject(),
+        object: None,
+        committed: condition::Committed::Source,
+        turn_history: true,
+        leaf: None,
     };
     let cond = condition::lower(&site, path, clause)?;
     kir::check_cond(kir::CondSite::Activation { source: true }, &cond).map_err(|_| reject())?;
