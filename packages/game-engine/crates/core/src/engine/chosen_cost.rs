@@ -2,7 +2,7 @@
 //! after targets and any mana window, then pay all terms in one rule step.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use ChosenCostAction::{Discard, ExileFromGraveyard, Tap};
+use ChosenCostAction::{Discard, ExileFromGraveyard, Sacrifice, Tap};
 
 mod mana;
 
@@ -45,11 +45,9 @@ impl RulesTxn {
                     return Ok(Some(ChosenObjectCost {
                         minimum_power: None,
                         action: ExileFromGraveyard,
-                        filter: ChosenCostFilter::Any,
+                        filter: SacrificeFilter::default(),
                         count: escape.exile_other,
                         another: true,
-                        tap_source: false,
-                        mana: Some(escape.mana.clone()),
                     }));
                 }
                 if definition.retrace
@@ -60,32 +58,54 @@ impl RulesTxn {
                         minimum_power: None,
                         action: Discard,
                         filter: if definition.retrace {
-                            ChosenCostFilter::Type(CardKind::Land)
+                            SacrificeFilter {
+                                types: vec![CardKind::Land],
+                                ..Default::default()
+                            }
                         } else {
-                            ChosenCostFilter::Any
+                            SacrificeFilter::default()
                         },
                         count: 1,
                         another: false,
-                        tap_source: false,
-                        mana: Some(definition.characteristics.mana_cost.clone()),
                     }));
                 }
             }
             return Ok(None);
         };
-        let definition = self.stack_definition(entry)?;
-        match &definition
+        let activation = self
+            .stack_definition(entry)?
             .activated
             .get(index as usize)
-            .ok_or("missing activation cost")?
+            .ok_or("missing activation cost")?;
+        Ok(activation
             .cost
-        {
-            ActivationCost::ChooseObjects(cost) => Ok(Some(cost.clone())),
-            _ => Ok(None),
-        }
+            .chosen()
+            .filter(|cost| cost.action != Sacrifice)
+            .cloned())
     }
 
-    fn source_tap_payable(&self, player: PlayerId, source: ObjectId) -> Result<bool, String> {
+    pub(super) fn stack_cost_terms(&self, entry: &StackInstance) -> Option<&ActivationCost> {
+        let index = entry.kind.activated_index()?;
+        Some(
+            &self
+                .stack_definition(entry)
+                .ok()?
+                .activated
+                .get(index as usize)?
+                .cost,
+        )
+    }
+
+    fn chosen_tap_reservation(&self, entry: &StackInstance) -> bool {
+        self.stack_cost_terms(entry)
+            .is_some_and(ActivationCost::taps_source)
+    }
+
+    pub(super) fn source_tap_payable(
+        &self,
+        player: PlayerId,
+        source: ObjectId,
+    ) -> Result<bool, String> {
         // CR 302.6 applies to the source's {T} symbol only.
         let Ok(o) = self.current(source) else {
             return Ok(false);
@@ -103,33 +123,46 @@ impl RulesTxn {
         player: PlayerId,
         source: ObjectId,
         cost: &ChosenObjectCost,
+        reserve_source_tap: bool,
     ) -> Result<Vec<ObjectId>, String> {
-        if cost.tap_source && !self.source_tap_payable(player, source)? {
+        if reserve_source_tap && !self.source_tap_payable(player, source)? {
             return Ok(vec![]);
         }
         let mut eligible = vec![];
         for object in self.state.rules.objects.values() {
-            if (cost.another || cost.action == Tap && cost.tap_source) && object.id == source {
+            if (cost.another || cost.action == Tap && reserve_source_tap) && object.id == source {
                 continue;
             }
             let matches_zone = match cost.action {
                 Discard => object.zone == (Zone::Hand { owner: player }),
                 ExileFromGraveyard => object.zone == (Zone::Graveyard { owner: player }),
-                Tap => {
+                Tap | Sacrifice => {
                     object.present_on_battlefield()
                         && object.controller == player
-                        && !self.tapped_for_costs(object)
+                        && (cost.action == Sacrifice || !self.tapped_for_costs(object))
                 }
             };
             if matches_zone
-                && (cost.action == Tap || !self.state.rules.tokens.contains_key(&object.id.card))
-                && (cost.filter == ChosenCostFilter::Any
-                    || cost.filter.matches(&self.characteristics(object.id)?))
+                && (matches!(cost.action, Tap | Sacrifice)
+                    || !self.state.rules.tokens.contains_key(&object.id.card))
+                && (cost.filter == SacrificeFilter::default()
+                    || self.chosen_filter_matches(&cost.filter, object.id)?)
             {
                 eligible.push(object.id);
             }
         }
         Ok(eligible)
+    }
+
+    fn chosen_filter_matches(
+        &self,
+        filter: &SacrificeFilter,
+        object: ObjectId,
+    ) -> Result<bool, String> {
+        Ok(filter
+            .token
+            .is_none_or(|token| token == self.state.rules.tokens.contains_key(&object.card))
+            && filter.matches(&self.characteristics(object)?))
     }
 
     fn crew_power(&self, object: ObjectId) -> Result<Quantity, String> {
@@ -141,7 +174,7 @@ impl RulesTxn {
     /// CR 702.122a: each next pick must admit a completion. Using all
     /// remaining positive contributors as the upper bound lets players pick
     /// in any order without exposing private identities of face-down objects.
-    fn crew_choices(
+    pub(super) fn crew_choices(
         &self,
         eligible: &[ObjectId],
         prefix: &[ObjectId],
@@ -189,9 +222,10 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
+        terms: &ActivationCost,
         cost: &ChosenObjectCost,
     ) -> Result<bool, String> {
-        let eligible = self.eligible_cost_objects(player, source, cost)?;
+        let eligible = self.eligible_cost_objects(player, source, cost, terms.taps_source())?;
         if let Some(minimum) = cost.minimum_power {
             let (choices, complete) = self.crew_choices(&eligible, &[], minimum)?;
             return Ok(complete || !choices.is_empty());
@@ -202,9 +236,10 @@ impl RulesTxn {
         if eligible.len() < count {
             return Ok(false);
         }
-        match &cost.mana {
-            Some(mana) => self.can_fund_chosen_cost(player, source, cost, mana, &eligible, count),
-            None => Ok(true),
+        if let Some(mana) = terms.mana().filter(|_| cost.action != Sacrifice) {
+            self.can_fund_chosen_cost(player, source, cost, terms.taps_source(), mana, &eligible)
+        } else {
+            Ok(true)
         }
     }
 
@@ -214,8 +249,12 @@ impl RulesTxn {
         cost: &ChosenObjectCost,
         prefix: &[ObjectId],
     ) -> Result<Vec<ObjectId>, String> {
-        let mut eligible =
-            self.eligible_cost_objects(entry.controller, entry.source_id()?, cost)?;
+        let mut eligible = self.eligible_cost_objects(
+            entry.controller,
+            entry.source_id()?,
+            cost,
+            self.chosen_tap_reservation(entry),
+        )?;
         let Ok(count) = usize::try_from(cost.count) else {
             return Ok(vec![]);
         };
@@ -243,8 +282,12 @@ impl RulesTxn {
             .invocation_chosen_cost(entry)?
             .ok_or("missing chosen-object cost")?;
         if let Some(minimum) = cost.minimum_power {
-            let eligible =
-                self.eligible_cost_objects(entry.controller, entry.source_id()?, &cost)?;
+            let eligible = self.eligible_cost_objects(
+                entry.controller,
+                entry.source_id()?,
+                &cost,
+                self.chosen_tap_reservation(entry),
+            )?;
             let (choices, complete) = self.crew_choices(&eligible, selected, minimum)?;
             return Ok((complete || !choices.is_empty()).then(|| {
                 self.pick(
@@ -282,8 +325,12 @@ impl RulesTxn {
             .invocation_chosen_cost(entry)?
             .ok_or("missing chosen-object cost")?;
         if let Some(minimum) = cost.minimum_power {
-            let eligible =
-                self.eligible_cost_objects(entry.controller, entry.source_id()?, &cost)?;
+            let eligible = self.eligible_cost_objects(
+                entry.controller,
+                entry.source_id()?,
+                &cost,
+                self.chosen_tap_reservation(entry),
+            )?;
             let (choices, complete) = self.crew_choices(&eligible, &selected, minimum)?;
             if choices.is_empty() && !complete {
                 let undo = cast.undo_mana;
@@ -364,7 +411,7 @@ impl RulesTxn {
         cost: &ChosenObjectCost,
         selected: &[ObjectId],
     ) -> Result<EventGroup, String> {
-        let eligible = self.eligible_cost_objects(player, source, cost)?;
+        let eligible = self.eligible_cost_objects(player, source, cost, false)?;
         let payable = if let Some(minimum) = cost.minimum_power {
             self.crew_choices(&eligible, selected, minimum)?.1
         } else {
@@ -382,22 +429,11 @@ impl RulesTxn {
                     object,
                     destination: Zone::Exile,
                 },
+                Sacrifice => ProposedEvent::Sacrifice { object, player },
                 Tap => ProposedEvent::Tap { object },
             })
             .collect();
-        let group = EventGroup::Simultaneous { occurrences };
-        Ok(if cost.tap_source {
-            EventGroup::Ordered {
-                children: vec![
-                    EventGroup::Occurrence {
-                        proposed: ProposedEvent::Tap { object: source },
-                    },
-                    group,
-                ],
-            }
-        } else {
-            group
-        })
+        Ok(EventGroup::Simultaneous { occurrences })
     }
 
     pub(super) fn commit_chosen_payment(
@@ -415,8 +451,14 @@ impl RulesTxn {
             },
             group,
         )?;
-        let paid = batch
-            .occurrences
+        self.record_chosen_payment(batch.occurrences)
+    }
+
+    pub(super) fn record_chosen_payment(
+        &mut self,
+        occurrences: Vec<OccurrenceResult>,
+    ) -> Result<(), String> {
+        let paid = occurrences
             .into_iter()
             .map(|event| {
                 let (id, outcome) = match event.actual {
@@ -513,8 +555,7 @@ impl RulesTxn {
         cast: &Casting,
         prefix: &[ObjectId],
     ) -> Result<(), String> {
-        let cost = self
-            .invocation_chosen_cost(entry)?
+        self.invocation_chosen_cost(entry)?
             .ok_or("snapshot lacks chosen-object cost")?;
         let spending = cast
             .spending
@@ -527,49 +568,12 @@ impl RulesTxn {
             &cast.spending_restricted,
         )?;
         if (!prefix.is_empty() && self.chosen_cost_request(prefix)?.is_none())
-            || (cost.mana.is_none() && (!cast.mana_activations.is_empty() || cast.undo_mana))
+            || (self
+                .stack_cost_terms(entry)
+                .is_some_and(|terms| terms.mana().is_none())
+                && (!cast.mana_activations.is_empty() || cast.undo_mana))
         {
             return Err("snapshot chosen-object cost progress invariant".into());
-        }
-        Ok(())
-    }
-
-    pub(super) fn validate_chosen_announcement_stage(
-        &self,
-        entry: &StackInstance,
-        cost: &ChosenObjectCost,
-        stage: &Frame,
-    ) -> Result<(), String> {
-        let target = self.program_for(entry)?.targets.first().map(|t| &t.domain);
-        let valid = match stage {
-            Frame::Targets { cast } => {
-                cast.spending.is_none()
-                    && matches!(
-                        target,
-                        Some(
-                            TargetDomain::BattlefieldCreature
-                                | TargetDomain::BattlefieldPermanent
-                                | TargetDomain::ControlledBattlefieldCreature
-                                | TargetDomain::ControlledBattlefieldPermanent
-                        )
-                    )
-            }
-            Frame::EntityTargets { cast } => {
-                cast.spending.is_none() && target == Some(&TargetDomain::AnyDamageTarget)
-            }
-            Frame::Mana { cast } | Frame::SpendMana { cast } => {
-                cost.mana.is_some() && cast.spending.is_none()
-            }
-            Frame::Payment { cast } => {
-                cost.mana.is_some()
-                    && cast.spending.is_none()
-                    && !self.can_pay_announced(entry, &entry.total_cost)?
-            }
-            Frame::ChosenObjectCost { .. } | Frame::Fault { .. } | Frame::Finished { .. } => true,
-            _ => false,
-        };
-        if !valid {
-            return Err("snapshot chosen-object cost announcement order invariant".into());
         }
         Ok(())
     }
@@ -586,7 +590,8 @@ impl RulesTxn {
                 Err("snapshot unexpected chosen-object cost payment".into())
             };
         };
-        let chosen = if cost.tap_source {
+        let reserve_source_tap = self.chosen_tap_reservation(entry);
+        let chosen = if reserve_source_tap {
             let Some((source, rest)) = paid.split_first() else {
                 return Err("snapshot missing source tap payment".into());
             };
@@ -631,7 +636,7 @@ impl RulesTxn {
             return Err("snapshot chosen-object cost count or order invariant".into());
         }
         for object in chosen {
-            if ((cost.another || cost.tap_source && cost.action == Tap)
+            if ((cost.another || reserve_source_tap && cost.action == Tap)
                 && object.before.object == entry.source_id()?)
                 || !cost.filter.matches(&object.before.characteristics)
             {
@@ -705,7 +710,7 @@ impl RulesTxn {
     }
 }
 
-fn valid_selection_prefix(prefix: &[ObjectId], eligible: &[ObjectId]) -> bool {
+pub(super) fn valid_selection_prefix(prefix: &[ObjectId], eligible: &[ObjectId]) -> bool {
     prefix.windows(2).all(|w| w[0] < w[1])
         && prefix.iter().all(|id| eligible.binary_search(id).is_ok())
 }

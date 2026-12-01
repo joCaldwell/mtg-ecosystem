@@ -248,17 +248,10 @@ fn granted_mana() -> Game {
             },
             vec![Change::AddManaAbilities {
                 abilities: vec![mtg_contracts::ManaAbility {
-                    chosen_cost: None,
                     spend_restriction: None,
                     restriction: None,
                     condition: None,
-                    costs: mtg_contracts::PermanentActivationCosts {
-                        remove_source_counters: None,
-                        tap: true,
-                        mana: None,
-                        sacrifice: false,
-                        pay_life: None,
-                    },
+                    costs: mtg_contracts::ActivationCost(vec![mtg_contracts::CostTerm::TapSource]),
                     hybrid_mana: vec![],
                     production: mtg_contracts::ManaProduction::AnyColor,
                     riders: vec![],
@@ -672,15 +665,15 @@ fn chosen_cost_shapes() -> Vec<Game> {
             hybrid_mana: vec![],
             modal: None,
             cost_changes: vec![],
-            cost: ActivationCost::ChooseObjects(ChosenObjectCost {
-                minimum_power: None,
-                action,
-                filter: ChosenCostFilter::Any,
-                count: 1,
-                another: false,
-                tap_source: false,
-                mana: None,
-            }),
+            cost: ActivationCost(vec![CostTerm::Object {
+                cost: ObjectCost::Chosen(ChosenObjectCost {
+                    minimum_power: None,
+                    action,
+                    filter: SacrificeFilter::default(),
+                    count: 1,
+                    another: false,
+                }),
+            }]),
             functioning_zone: FunctioningZone::Battlefield,
             restriction: None,
             program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
@@ -750,12 +743,12 @@ fn activation_condition_shapes() -> Vec<Game> {
             d.activated.push(ActivatedAbility {
                 x_mana_cost: false,
                 hybrid_mana: vec![],
-                cost: ActivationCost::Mana {
+                cost: ActivationCost(vec![CostTerm::Mana {
                     cost: ManaCost {
                         generic: 2.into(),
                         colored: vec![],
                     },
-                },
+                }]),
                 functioning_zone: FunctioningZone::Battlefield,
                 restriction: Some(ActivationRestriction {
                     window: None,
@@ -888,9 +881,11 @@ fn suspended_repeated_mana() -> Game {
         .find(|d| d.name == "Sol Ring")
         .unwrap();
     let ability = &mut ring.mana_abilities[0];
-    ability.costs.mana = Some(ManaCost {
-        generic: 1.into(),
-        colored: vec![],
+    ability.costs.0.push(CostTerm::Mana {
+        cost: ManaCost {
+            generic: 1.into(),
+            colored: vec![],
+        },
     });
     ability.production = ManaProduction::Repeated {
         symbols: vec![Color::C],
@@ -1363,9 +1358,9 @@ fn loyalty_activation() -> String {
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
-        cost: ActivationCost::Loyalty {
+        cost: ActivationCost(vec![CostTerm::Loyalty {
             change: (-1).into(),
-        },
+        }]),
         functioning_zone: FunctioningZone::Battlefield,
         restriction: None,
         program: SpellProgram::instructions(SpellTiming::MainPhase).with_instructions([

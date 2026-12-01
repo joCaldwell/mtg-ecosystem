@@ -1,6 +1,5 @@
-//! Cost table: each printed cost term lowers independently, then the complete
-//! term set selects one runtime cost. A term set the runtime cannot pay as one
-//! atomic cost is rejected; no term is dropped or reordered.
+//! Each cost term lowers in its printed position. CR 601.2h governs the
+//! order in which the player pays the completed, locked cost.
 //!
 //! CR 602.1a (cost before the colon), 118.1-118.3 (costs are paid in full),
 //! 701.21a (sacrifice), 106.1/107.4 (mana symbols), 119.4 (paying life) -
@@ -9,19 +8,6 @@
 use super::*;
 
 pub(crate) mod chosen;
-
-#[derive(Default)]
-struct Terms {
-    tap: bool,
-    mana: Option<ManaCost>,
-    hybrid: Vec<ColorHybridSymbol>,
-    x: bool,
-    sacrifice_source: bool,
-    sacrifice_other: Option<SacrificeOther>,
-    chosen: Option<ChosenObjectCost>,
-    life: Option<Quantity>,
-    counters: Option<RemoveCounterCost>,
-}
 
 fn duplicate() -> Failure {
     unsupported("compose.cost", "repeated cost term")
@@ -216,66 +202,6 @@ fn sacrifice_quality(filter: &ast::ObjectFilter) -> Result<SacrificeFilter, Fail
     Ok(result)
 }
 
-fn term(card: &Card<'_>, terms: &mut Terms, cost: &ast::Cost) -> Result<(), Failure> {
-    match cost {
-        ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::Exile(_) => {
-            if terms.chosen.replace(chosen::lower(cost)?).is_some() {
-                return Err(duplicate());
-            }
-        }
-        ast::Cost::TapSelf(_) => {
-            if std::mem::replace(&mut terms.tap, true) {
-                return Err(duplicate());
-            }
-        }
-        ast::Cost::Mana(mana) => {
-            // Each parser symbol is one complete mana symbol; reject injected
-            // braces instead of reinterpreting them.
-            let mana = activation_mana(unmultiplied(mana)?, "compose.cost")?;
-            if mana.base.colored.contains(&Color::C) {
-                return Err(unsupported("compose.cost", "colorless-specific cost"));
-            }
-            if terms.mana.replace(mana.base).is_some() {
-                return Err(duplicate());
-            }
-            terms.hybrid = mana.hybrid;
-            terms.x = mana.x;
-        }
-        ast::Cost::Sacrifice(sacrifice) => {
-            if matches!(&*sacrifice.what, ast::ObjectRef::This(this) if card.is_self(&this.noun)) {
-                if std::mem::replace(&mut terms.sacrifice_source, true) {
-                    return Err(duplicate());
-                }
-            } else if terms
-                .sacrifice_other
-                .replace(sacrifice_filter(&sacrifice.what)?)
-                .is_some()
-            {
-                return Err(duplicate());
-            }
-        }
-        // CR 119.4: a fixed positive life payment.
-        ast::Cost::PayLife(pay) => {
-            if pay.multiplier.is_some() {
-                return Err(multiplied());
-            }
-            let life = fixed_positive_amount(&pay.amount)?;
-            if terms.life.replace(life).is_some() {
-                return Err(duplicate());
-            }
-        }
-        ast::Cost::RemoveCounters(remove) => {
-            let counters =
-                crate::rules::lower_remove_counter_cost(remove, &|noun| card.is_self(noun))?;
-            if terms.counters.replace(counters).is_some() {
-                return Err(duplicate());
-            }
-        }
-        other => return Err(unread(other)),
-    }
-    Ok(())
-}
-
 /// CR 602.1a: an activated ability is printed "[cost]: [effect]", its cost a
 /// comma-separated list. Each AST term must be the printed term at the same
 /// position: `{T}` for tapping, the same mana symbols for mana, and a
@@ -347,13 +273,13 @@ pub(super) fn exile_source(
     {
         return Err(exile_gap());
     }
-    let ActivationCost::Mana { cost } = lower(card, std::slice::from_ref(mana))? else {
-        return Err(exile_gap());
-    };
-    Ok(Some((
-        ActivationCost::ExileSource { mana: cost },
-        FunctioningZone::Graveyard,
-    )))
+    let ActivationCost(mut terms) = lower(card, std::slice::from_ref(mana))?;
+    terms.push(CostTerm::Object {
+        cost: ObjectCost::Source {
+            action: ChosenCostAction::ExileFromGraveyard,
+        },
+    });
+    Ok(Some((ActivationCost(terms), FunctioningZone::Graveyard)))
 }
 
 /// A cost whose mana term announces nothing: a keyword or graveyard
@@ -374,102 +300,87 @@ pub(super) fn announced(
     card: &Card<'_>,
     costs: &[ast::Cost],
 ) -> Result<(ActivationCost, Vec<ColorHybridSymbol>, bool), Failure> {
+    announced_terms(costs, &|noun| card.is_self(noun))
+}
+
+/// Both routes read the same printed terms. The caller supplies its own
+/// CR 602/605 announcement site and checks which bindings it can supply.
+pub(crate) fn announced_terms(
+    costs: &[ast::Cost],
+    is_self: &dyn Fn(&str) -> bool,
+) -> Result<(ActivationCost, Vec<ColorHybridSymbol>, bool), Failure> {
     if costs.is_empty() {
         return Err(unsupported("compose.cost", "missing activation cost"));
     }
-    let mut terms = Terms::default();
+    let mut terms = Vec::with_capacity(costs.len());
+    let mut hybrid = Vec::new();
+    let mut x = false;
     for cost in costs {
-        term(card, &mut terms, cost)?;
-    }
-    let Terms {
-        tap,
-        mana,
-        hybrid,
-        x,
-        sacrifice_source,
-        sacrifice_other,
-        chosen,
-        life,
-        counters,
-    } = terms;
-    if let Some(mut cost) = chosen {
-        if sacrifice_source || sacrifice_other.is_some() || life.is_some() || counters.is_some() {
-            return Err(unsupported(
-                "compose.cost",
-                "unsupported chosen-object cost combination",
-            ));
-        }
-        cost.tap_source = tap;
-        cost.mana = mana;
-        return Ok((ActivationCost::ChooseObjects(cost), hybrid, x));
-    }
-    if life.is_some() || counters.is_some() {
-        if sacrifice_other.is_some() {
-            return Err(unsupported(
-                "compose.cost",
-                "life or counter payment with another sacrificed permanent",
-            ));
-        }
-        // CR 602.2b, 118.3: "{T}, Pay N life, Sacrifice [this]" keeps its
-        // atomic ordered batch; every other source-bound term set is paid
-        // by the composite cost after its mana (CR 601.2h, 119.4, 122.1).
-        let cost = match (tap, mana, sacrifice_source, life, counters) {
-            (true, None, true, Some(life), None) => {
-                ActivationCost::TapPayLifeSacrificeSource { life }
+        let term = match cost {
+            ast::Cost::TapSelf(_) => CostTerm::TapSource,
+            ast::Cost::Mana(mana) => {
+                // A parser symbol is a complete symbol. Reject embedded
+                // braces instead of reinterpreting them as other terms.
+                let mana = activation_mana(unmultiplied(mana)?, "compose.cost")?;
+                if mana.base.colored.contains(&Color::C) {
+                    return Err(unsupported("compose.cost", "colorless-specific cost"));
+                }
+                hybrid = mana.hybrid;
+                x = mana.x;
+                CostTerm::Mana { cost: mana.base }
             }
-            (tap, mana, sacrifice, pay_life, counters) => ActivationCost::Composite {
-                costs: PermanentActivationCosts {
-                    remove_source_counters: counters,
-                    tap,
-                    mana,
-                    sacrifice,
-                    pay_life,
-                },
+            ast::Cost::Sacrifice(sacrifice) => {
+                use ChosenCostAction::Sacrifice;
+                let cost = if matches!(&*sacrifice.what, ast::ObjectRef::This(this) if is_self(&this.noun))
+                {
+                    ObjectCost::Source { action: Sacrifice }
+                } else {
+                    let SacrificeOther {
+                        count,
+                        filter,
+                        another,
+                    } = sacrifice_filter(&sacrifice.what)?;
+                    ObjectCost::Chosen(ChosenObjectCost {
+                        action: Sacrifice,
+                        count,
+                        filter,
+                        another,
+                        minimum_power: None,
+                    })
+                };
+                CostTerm::Object { cost }
+            }
+            ast::Cost::Discard(_) | ast::Cost::TapObjects(_) | ast::Cost::Exile(_) => {
+                CostTerm::Object {
+                    cost: ObjectCost::Chosen(chosen::lower(cost)?),
+                }
+            }
+            ast::Cost::PayLife(pay) => {
+                if pay.multiplier.is_some() {
+                    return Err(multiplied());
+                }
+                CostTerm::PayLife {
+                    amount: fixed_positive_amount(&pay.amount)?,
+                }
+            }
+            ast::Cost::RemoveCounters(remove) => CostTerm::RemoveSourceCounters {
+                cost: crate::rules::lower_remove_counter_cost(remove, is_self)?,
             },
+            other => return Err(unread(other)),
         };
-        return Ok((cost, hybrid, x));
+        if terms.iter().any(|prior| same_slot(prior, &term)) {
+            return Err(duplicate());
+        }
+        terms.push(term);
     }
-    let cost = match (tap, mana, sacrifice_source, sacrifice_other) {
-        // CR 602.2b: tapping the source and mana are paid with the chosen
-        // sacrifice as one complete cost.
-        (
-            tap,
-            mana,
-            false,
-            Some(SacrificeOther {
-                count,
-                filter,
-                another,
-            }),
-        ) => ActivationCost::SacrificePermanent {
-            count,
-            filter,
-            mana,
-            tap,
-            another,
-        },
-        (_, _, _, Some(_)) => {
-            return Err(unsupported(
-                "compose.cost",
-                "sacrificing another permanent and the source",
-            ));
-        }
-        (true, None, false, None) => ActivationCost::TapSource,
-        (false, Some(cost), false, None) => ActivationCost::Mana { cost },
-        (false, None, true, None) if card.kind == CardKind::Creature => {
-            ActivationCost::SacrificeSource
-        }
-        (tap, mana, sacrifice, None) => ActivationCost::Composite {
-            costs: PermanentActivationCosts {
-                remove_source_counters: None,
-                tap,
-                mana,
-                sacrifice,
-                pay_life: None,
-            },
-        },
-    };
-    Ok((cost, hybrid, x))
+    Ok((ActivationCost(terms), hybrid, x))
+}
+
+fn same_slot(left: &CostTerm, right: &CostTerm) -> bool {
+    if let (CostTerm::Object { cost: left }, CostTerm::Object { cost: right }) = (left, right) {
+        return std::mem::discriminant(left) == std::mem::discriminant(right);
+    }
+    std::mem::discriminant(left) == std::mem::discriminant(right)
 }
 
 /// CR 601.2b, 601.2f-h, 701.21a: "As an additional cost to cast this spell,

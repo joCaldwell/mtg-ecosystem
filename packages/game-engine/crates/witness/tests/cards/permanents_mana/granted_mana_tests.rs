@@ -133,7 +133,7 @@ fn quoted_mana_grants_lower_with_distinct_recipients() {
     assert_eq!(lantern.mana_abilities.len(), 1);
     for a in abilities.iter().chain(&lantern.mana_abilities) {
         assert_eq!(a.production, ManaProduction::AnyColor);
-        assert!(a.costs.tap && a.riders.is_empty() && a.costs.mana.is_none());
+        assert!(a.costs.taps_source() && a.riders.is_empty() && a.costs.mana().is_none());
     }
     // "All Slivers": every controller's Slivers.
     let (scope, _) = grant(find("Gemhide Sliver"));
@@ -439,14 +439,22 @@ fn unadmitted_mana_grant_shapes_reject() {
         };
         filter.0.push(Atom::Untapped);
     }));
-    rejected(ability(&|a| a.costs.sacrifice = true));
     rejected(ability(&|a| {
-        a.costs.mana = Some(mtg_contracts::ManaCost {
-            generic: 1.into(),
-            colored: vec![],
+        a.costs.0.push(mtg_contracts::CostTerm::Object {
+            cost: mtg_contracts::ObjectCost::Source {
+                action: mtg_contracts::ChosenCostAction::Sacrifice,
+            },
         })
     }));
-    rejected(ability(&|a| a.costs.tap = false));
+    rejected(ability(&|a| {
+        a.costs.0.push(mtg_contracts::CostTerm::Mana {
+            cost: mtg_contracts::ManaCost {
+                generic: 1.into(),
+                colored: vec![],
+            },
+        })
+    }));
+    rejected(ability(&|a| a.costs.0.clear()));
     // CR 602.5b: an activation condition belongs to its own admission row.
     rejected(ability(&|a| {
         a.condition = Some(mtg_contracts::kir::Cond::ActivePlayer {

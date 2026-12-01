@@ -312,38 +312,6 @@ impl RulesTxn {
         }
         Ok(())
     }
-    fn pay_tap_life_sacrifice_source(
-        &mut self,
-        player: PlayerId,
-        source: ObjectId,
-        life: &Quantity,
-        cause: BatchCause,
-    ) -> Result<(), String> {
-        self.validate_tap_life_sacrifice_source(player, source, life)?;
-        let mut children = vec![EventGroup::Occurrence {
-            proposed: ProposedEvent::Tap { object: source },
-        }];
-        // Paying life is loss of life, not damage. Reuse the existing exact
-        // life-change occurrence; zero costs deliberately emit no life event.
-        if *life > Quantity::zero() {
-            children.push(EventGroup::Occurrence {
-                proposed: ProposedEvent::LoseLife {
-                    player,
-                    amount: life.clone(),
-                },
-            });
-        }
-        children.push(EventGroup::Occurrence {
-            proposed: ProposedEvent::Sacrifice {
-                object: source,
-                player,
-            },
-        });
-        // One ordered batch inside the staged rule step: no SBA/priority or
-        // observable partial tap/debit before the complete cost has committed.
-        self.commit_batch(cause, EventGroup::Ordered { children })?;
-        Ok(())
-    }
     /// CR 602.2b, 601.2c: the announcement stage for an activation's first
     /// target domain.
     pub(super) fn activation_target_frame(domain: &TargetDomain, cast: Casting) -> Frame {
@@ -379,35 +347,6 @@ impl RulesTxn {
             return Err("unpayable loyalty activation cost".into());
         }
         Ok(remaining)
-    }
-
-    /// CR 606.3–4: pay a loyalty ability's cost. The balance change and the
-    /// activation-use stamp are separate writes, so a `[0]` ability stamps
-    /// the use and changes no counter.
-    pub(super) fn pay_loyalty(
-        &mut self,
-        cause: BatchCause,
-        change: &Quantity,
-    ) -> Result<(), String> {
-        let BatchCause::AbilityActivation { player, source, .. } = cause else {
-            return Err("loyalty payment requires an ability activation".into());
-        };
-        let remaining = self.loyalty_after_cost(player, source, change)?;
-        self.commit_counter_cost_batch(
-            cause,
-            EventGroup::Occurrence {
-                proposed: ProposedEvent::PayCounterCost {
-                    object: source,
-                    cost: CounterCost::Loyalty {
-                        change: change.clone(),
-                    },
-                },
-            },
-        )?;
-        if self.current(source)?.loyalty_counters != remaining {
-            return Err("loyalty cost balance invariant".into());
-        }
-        Ok(())
     }
 
     /// CR 606.4: put `change` loyalty counters on the source or remove
@@ -474,7 +413,7 @@ impl RulesTxn {
     pub(crate) fn announce_ability(
         &mut self,
         player: PlayerId,
-        decision_id: u64,
+        _decision_id: u64,
         object: ObjectId,
         ability: u32,
     ) -> Result<(), String> {
@@ -517,25 +456,12 @@ impl RulesTxn {
                 .cost_changes,
         )?;
         let total_cost = costs::locked_activation_total(cost.fixed_mana(), cost_lock.as_ref())?;
-        let chosen = matches!(
-            cost,
-            ActivationCost::SacrificePermanent { .. } | ActivationCost::ChooseObjects(_)
-        );
-        let mana = matches!(
-            cost,
-            ActivationCost::Mana { .. }
-                | ActivationCost::DiscardSource { .. }
-                | ActivationCost::ExileSource { .. }
-                | ActivationCost::SacrificePermanent { mana: Some(_), .. }
-        ) || matches!(&cost, ActivationCost::Composite { costs } if costs.mana.is_some())
-            || matches!(&cost, ActivationCost::ChooseObjects(cost) if cost.mana.is_some());
         let activated = &self.copiable_definition(object)?.activated[ability as usize];
         // CR 107.3a, 107.4e-f, 602.2b: hybrid symbols, then X, are announced
         // before targets and the mana window.
         let announces = activated.x_mana_cost || !activated.hybrid_mana.is_empty();
         // CR 602.2b, 700.2a: modes are chosen first, then their targets.
-        let modal = activated.modal.is_some();
-        let targeted = !activated.program.targets.is_empty() || modal;
+        let targeted = !activated.program.targets.is_empty() || activated.modal.is_some();
         let entry = StackInstance {
             target_triggers: vec![],
             mode_mask: None,
@@ -569,7 +495,7 @@ impl RulesTxn {
             controller: player,
             targets: vec![],
             announced_targets: vec![vec![]; 4],
-            paid: (!mana && !targeted && !chosen).then_some(total_cost.clone()),
+            paid: None,
             mana_uncounterable: false,
             without_mana_cost: false,
             cast_children: vec![],
@@ -579,173 +505,27 @@ impl RulesTxn {
             cast_from,
         };
         self.rules_mut().stack.push(entry);
-        if announces {
-            let cast = Casting {
-                sacrifices: vec![],
-                origin: AnnouncementOrigin::Activated,
-                spending: None,
-                delve: None,
-                tap_payment: None,
-                spending_restricted: vec![],
-                stack_id: id,
-                original_object: object,
-                prior_passes: self.state.rules.passes.clone(),
-                mana_activations: vec![],
-                undo_mana: false,
-                revealed_hand_consumed: false,
-                resume: None,
-            };
-            self.continue_announcement(cast)?;
-        } else if targeted {
-            if cost != ActivationCost::TapSource
-                && !matches!(
-                    cost,
-                    ActivationCost::Mana { .. }
-                        | ActivationCost::ExileSource { .. }
-                        | ActivationCost::Composite { .. }
-                        | ActivationCost::SacrificePermanent { .. }
-                        | ActivationCost::ChooseObjects(_)
-                        | ActivationCost::SacrificeSource
-                        | ActivationCost::Loyalty { .. }
-                )
-            {
-                return Err("unsupported targeted activation cost".into());
-            }
-            let cast = Casting {
-                sacrifices: vec![],
-                origin: AnnouncementOrigin::Activated,
-                spending: None,
-                delve: None,
-                tap_payment: None,
-                spending_restricted: vec![],
-                stack_id: id,
-                original_object: object,
-                prior_passes: self.state.rules.passes.clone(),
-                mana_activations: vec![],
-                undo_mana: false,
-                revealed_hand_consumed: false,
-                resume: None,
-            };
-            self.rules_mut().frame = if modal {
-                Frame::ChooseModes { cast }
-            } else {
-                Self::activation_target_frame(
-                    &self.copiable_definition(object)?.activated[ability as usize]
-                        .program
-                        .targets[0]
-                        .domain,
-                    cast,
-                )
-            };
-        } else if mana {
-            self.rules_mut().frame = Frame::Mana {
-                cast: Casting {
-                    sacrifices: vec![],
-                    origin: AnnouncementOrigin::Activated,
-                    spending: None,
-                    delve: None,
-                    tap_payment: None,
-                    spending_restricted: vec![],
-                    stack_id: id,
-                    original_object: object,
-                    prior_passes: self.state.rules.passes.clone(),
-                    mana_activations: vec![],
-                    undo_mana: false,
-                    revealed_hand_consumed: false,
-                    resume: None,
-                },
-            };
-        } else if chosen {
-            // CR 602.2b/601.2g-h: no mana opportunity for a cost with no mana.
-            let cast = Casting {
-                sacrifices: vec![],
-                origin: AnnouncementOrigin::Activated,
-                spending: Some(BTreeMap::new()),
-                delve: None,
-                tap_payment: None,
-                spending_restricted: vec![],
-                stack_id: id,
-                original_object: object,
-                prior_passes: self.state.rules.passes.clone(),
-                mana_activations: vec![],
-                undo_mana: false,
-                revealed_hand_consumed: false,
-                resume: None,
-            };
-            self.rules_mut().frame = if matches!(cost, ActivationCost::ChooseObjects(_)) {
-                Self::chosen_cost_frame(cast)
-            } else {
-                Frame::SacrificeCost { cast }
-            };
-        } else {
-            if let ActivationCost::TapPayLifeSacrificeSource { life } = &cost {
-                self.pay_tap_life_sacrifice_source(
-                    player,
-                    object,
-                    life,
-                    BatchCause::AbilityActivation {
-                        stack_id: id,
-                        player,
-                        source: object,
-                        decision_id,
-                        ability,
-                    },
-                )?;
-            } else if let ActivationCost::Loyalty { change } = &cost {
-                self.pay_loyalty(
-                    BatchCause::AbilityActivation {
-                        stack_id: id,
-                        player,
-                        source: object,
-                        decision_id,
-                        ability,
-                    },
-                    change,
-                )?;
-            } else if let ActivationCost::Composite { costs } = &cost {
-                self.pay_permanent_source_costs(
-                    object,
-                    player,
-                    costs,
-                    BatchCause::AbilityActivation {
-                        stack_id: id,
-                        player,
-                        source: object,
-                        decision_id,
-                        ability,
-                    },
-                )?;
-            } else {
-                let proposed = match cost {
-                    ActivationCost::SacrificeSource => ProposedEvent::Sacrifice { object, player },
-                    ActivationCost::TapSource => ProposedEvent::Tap { object },
-                    ActivationCost::TapPayLifeSacrificeSource { .. }
-                    | ActivationCost::Composite { .. }
-                    | ActivationCost::Mana { .. }
-                    | ActivationCost::DiscardSource { .. }
-                    | ActivationCost::ExileSource { .. }
-                    | ActivationCost::ChooseObjects(_)
-                    | ActivationCost::Loyalty { .. }
-                    | ActivationCost::SacrificePermanent { .. } => {
-                        return Err("activated cost branch invariant".into());
-                    }
-                };
-                self.commit(
-                    proposed,
-                    BatchCause::AbilityActivation {
-                        stack_id: id,
-                        player,
-                        source: object,
-                        decision_id,
-                        ability,
-                    },
-                )?;
-            }
-            self.record_ability_activated(id, object, player, ability)?;
-            self.rules_mut().priority = player;
-            self.stabilize()?;
-        }
+        let cast = Casting {
+            sacrifices: vec![],
+            origin: AnnouncementOrigin::Activated,
+            spending: None,
+            delve: None,
+            tap_payment: None,
+            spending_restricted: vec![],
+            stack_id: id,
+            original_object: object,
+            prior_passes: self.state.rules.passes.clone(),
+            mana_activations: vec![],
+            undo_mana: false,
+            revealed_hand_consumed: false,
+            resume: None,
+        };
         self.rules_mut().passes.clear();
+        if announces || targeted {
+            self.activated_announcement(cast)?;
+        } else {
+            self.continue_activation_after_targets(cast)?;
+        }
         Ok(())
     }
     /// CR 107.3a, 107.4e-f, 601.2f, 602.2b: the next announcement stage of
@@ -784,37 +564,18 @@ impl RulesTxn {
             .ok_or("missing announced activation")?
             .total_cost = total;
         let entry = self.top()?;
-        self.rules_mut().frame =
-            if !activated.hybrid_mana.is_empty() && entry.hybrid_colors.is_empty() {
-                Frame::HybridCost { cast }
-            } else if activated.x_mana_cost && entry.x.is_none() {
-                Frame::AnnounceX { cast }
-            } else if let Some(target) = activated.program.targets.first() {
-                Self::activation_target_frame(&target.domain, cast)
-            } else if self.announced_without_mana(entry)? {
-                let mut cast = cast;
-                cast.spending = Some(BTreeMap::new());
-                // The announcement stage ends before the costs are paid.
-                self.rules_mut().frame = Frame::Payment { cast: cast.clone() };
-                return self.payment_step(cast);
-            } else {
-                Frame::Mana { cast }
-            };
-        Ok(())
-    }
-    /// CR 601.2g: an activation whose announcements leave no mana to pay
-    /// has no mana window.
-    pub(super) fn announced_without_mana(&self, entry: &StackInstance) -> Result<bool, String> {
-        let StackKind::Activated { ability, .. } = entry.kind else {
-            return Ok(false);
+        self.rules_mut().frame = if activated.modal.is_some() && entry.mode_mask.is_none() {
+            Frame::ChooseModes { cast }
+        } else if !activated.hybrid_mana.is_empty() && entry.hybrid_colors.is_empty() {
+            Frame::HybridCost { cast }
+        } else if activated.x_mana_cost && entry.x.is_none() {
+            Frame::AnnounceX { cast }
+        } else if let Some(target) = self.program_for(entry)?.targets.first() {
+            Self::activation_target_frame(&target.domain, cast)
+        } else {
+            return self.continue_activation_after_targets(cast);
         };
-        let activated = self
-            .stack_definition(entry)?
-            .activated
-            .get(ability as usize)
-            .ok_or("missing announced activated ability")?;
-        Ok((activated.x_mana_cost || !activated.hybrid_mana.is_empty())
-            && entry.total_cost == zero_mana_cost())
+        Ok(())
     }
     /// The spell or activation announcement stage after a hybrid or X
     /// choice.
@@ -839,7 +600,7 @@ impl RulesTxn {
             .ok_or("snapshot missing activated definition")?;
         // CR 606.3: payment consumes the turn's activation for this incarnation.
         if entry.paid.is_some()
-            && matches!(activated.cost, ActivationCost::Loyalty { .. })
+            && activated.cost.loyalty().is_some()
             && self.current(entry.source_id()?).is_ok_and(|source| {
                 source.zone == Zone::Battlefield
                     && source.loyalty_used_turn != Some(self.state.rules.turn.number)
@@ -905,7 +666,7 @@ impl RulesTxn {
             | Frame::SacrificeCost { cast }
             | Frame::ChosenObjectCost { cast, .. }
             | Frame::SpendMana { cast }
-            | Frame::Payment { cast } => {
+            | Frame::Payment { cast, .. } => {
                 cast.stack_id == entry.id && cast.origin == AnnouncementOrigin::Activated
             }
             _ => matches!(
@@ -958,30 +719,11 @@ impl RulesTxn {
                 }
             || match &entry.paid {
                 Some(paid) => *paid != expected,
-                None => {
-                    !announcing
-                        || !(matches!(
-                            activated.cost,
-                            ActivationCost::Mana { .. }
-                                | ActivationCost::DiscardSource { .. }
-                                | ActivationCost::ExileSource { .. }
-                                | ActivationCost::Composite { .. }
-                                | ActivationCost::SacrificePermanent { .. }
-                                | ActivationCost::ChooseObjects(_)
-                                | ActivationCost::SacrificeSource
-                                | ActivationCost::Loyalty { .. }
-                        ) || (!program.targets.is_empty()))
-                }
+                None => !announcing,
             }
         {
             return Err("snapshot activated invocation invariant".into());
         }
-        if let ActivationCost::ChooseObjects(cost) = &activated.cost
-            && entry.paid.is_none()
-        {
-            self.validate_chosen_announcement_stage(entry, cost, stage)?;
-        }
-
         if matches!(
             activated.functioning_zone,
             FunctioningZone::Hand | FunctioningZone::Graveyard
@@ -992,13 +734,16 @@ impl RulesTxn {
                 .ok_or("missing hand activation source facts")?;
             // CR 602.2b, 601.2h: the source card is the cost, so an unpaid
             // entry keeps it in place and a paid entry has moved it away.
-            let shape = match activated.cost {
-                ActivationCost::ExileSource { .. } => {
-                    activated.functioning_zone == FunctioningZone::Graveyard
-                }
-                ActivationCost::DiscardSource { .. } => hand_discard_activation(activated),
+            let shape = if activated
+                .cost
+                .source_action(ChosenCostAction::ExileFromGraveyard)
+            {
+                activated.functioning_zone == FunctioningZone::Graveyard
+            } else if activated.cost.source_action(ChosenCostAction::Discard) {
+                hand_discard_activation(activated)
+            } else {
                 // CR 702.84a: unearth pays mana; its card stays until resolution.
-                _ => activated.is_unearth(),
+                activated.is_unearth()
             };
             if !shape
                 || fact.object != entry.source_id()?

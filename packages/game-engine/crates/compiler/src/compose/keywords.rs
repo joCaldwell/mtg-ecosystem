@@ -859,15 +859,18 @@ pub(super) fn crew(
         cost_changes: vec![],
         functioning_zone: FunctioningZone::Battlefield,
         restriction: None,
-        cost: ActivationCost::ChooseObjects(ChosenObjectCost {
-            action: ChosenCostAction::Tap,
-            filter: ChosenCostFilter::Type(CardKind::Creature),
-            count: 1,
-            minimum_power: Some(amount),
-            another: true,
-            tap_source: false,
-            mana: None,
-        }),
+        cost: ActivationCost(vec![CostTerm::Object {
+            cost: ObjectCost::Chosen(ChosenObjectCost {
+                action: ChosenCostAction::Tap,
+                filter: SacrificeFilter {
+                    types: vec![CardKind::Creature],
+                    ..Default::default()
+                },
+                count: 1,
+                minimum_power: Some(amount),
+                another: true,
+            }),
+        }]),
         program,
     })
 }
@@ -934,13 +937,7 @@ pub(super) fn outlast(
         cost_changes: vec![],
         functioning_zone: FunctioningZone::Battlefield,
         restriction: None,
-        cost: ActivationCost::Composite {
-            costs: mtg_contracts::PermanentActivationCosts {
-                tap: true,
-                mana: Some(mana),
-                ..Default::default()
-            },
-        },
+        cost: ActivationCost(vec![CostTerm::Mana { cost: mana }, CostTerm::TapSource]),
         program,
     })
 }
@@ -1151,7 +1148,14 @@ pub(super) fn cycling(
         cost_changes: vec![],
         functioning_zone: FunctioningZone::Hand,
         restriction: None,
-        cost: ActivationCost::DiscardSource { mana },
+        cost: ActivationCost(vec![
+            CostTerm::Mana { cost: mana },
+            CostTerm::Object {
+                cost: ObjectCost::Source {
+                    action: ChosenCostAction::Discard,
+                },
+            },
+        ]),
         program,
     })
 }
@@ -1223,7 +1227,14 @@ pub(super) fn typecycling(
         cost_changes: vec![],
         functioning_zone: FunctioningZone::Hand,
         restriction: None,
-        cost: ActivationCost::DiscardSource { mana },
+        cost: ActivationCost(vec![
+            CostTerm::Mana { cost: mana },
+            CostTerm::Object {
+                cost: ObjectCost::Source {
+                    action: ChosenCostAction::Discard,
+                },
+            },
+        ]),
         program,
     })
 }

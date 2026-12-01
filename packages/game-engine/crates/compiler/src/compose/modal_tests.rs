@@ -269,20 +269,28 @@ fn modal_ability_executable_shape_is_closed() {
             d.capabilities = d.requirements();
         }
     };
-    let mana = ActivationCost::Mana {
+    let mana = ActivationCost(vec![CostTerm::Mana {
         cost: ManaCost {
             generic: Quantity::from(1),
             colored: vec![],
         },
-    };
+    }]);
     let mut admitted = behemoth.clone();
     activated(mana.clone(), FunctioningZone::Battlefield)(&mut admitted);
     admitted.validate().unwrap();
     rejects(&activated(mana, FunctioningZone::Hand));
     rejects(&activated(
-        ActivationCost::TapPayLifeSacrificeSource {
-            life: Quantity::from(1),
-        },
+        ActivationCost(vec![
+            CostTerm::TapSource,
+            CostTerm::PayLife {
+                amount: Quantity::from(1),
+            },
+            CostTerm::Object {
+                cost: ObjectCost::Source {
+                    action: ChosenCostAction::Sacrifice,
+                },
+            },
+        ]),
         FunctioningZone::Battlefield,
     ));
 }

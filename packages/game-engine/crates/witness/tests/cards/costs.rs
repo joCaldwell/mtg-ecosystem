@@ -27,6 +27,7 @@ mod alternative_costs;
 mod announced_activations;
 mod cast_and_life_keywords;
 mod chosen_objects;
+mod funding_projection;
 mod graveyard_and_target_costs;
 mod keyword_actions;
 mod linked_additional_costs;

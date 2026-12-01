@@ -876,8 +876,14 @@ mod activated_permanent_tap_policy_tests {
                 .contains(&mtg_contracts::Capability::ActivatedTapPermanentV1)
         );
         assert!(
-            matches!(&d.activated[0].cost, ActivationCost::Composite { costs }
-            if costs.tap && !costs.sacrifice && costs.mana.as_ref().is_some_and(|m| m.generic == Quantity::from(1) && m.colored.is_empty()))
+            d.activated[0].cost.taps_source()
+                && !d.activated[0]
+                    .cost
+                    .source_action(mtg_contracts::ChosenCostAction::Sacrifice)
+                && d.activated[0]
+                    .cost
+                    .mana()
+                    .is_some_and(|m| m.generic == Quantity::from(1) && m.colored.is_empty())
         );
         let mut v = board::view();
         v.active = Some(v.viewer);
@@ -1070,7 +1076,7 @@ mod activated_headless_policy_tests {
             d.capabilities
                 .contains(&mtg_contracts::Capability::TapSourceDestroyV1)
         );
-        assert_eq!(d.activated[0].cost, ActivationCost::TapSource);
+        assert_eq!(d.activated[0].cost.0, [mtg_contracts::CostTerm::TapSource]);
         let p = &d.activated[0].program;
         assert!(p.targets[0].filter.as_ref().unwrap().tapped);
         let mut source = board::card(&c, "Royal Assassin", v.viewer.0, Zone::Battlefield);
@@ -1185,8 +1191,15 @@ mod temporal_adept_policy_tests {
                 .contains(&mtg_contracts::Capability::ActivatedPermanentOwnerHandV1)
         );
         assert!(
-            matches!(&d.activated[0].cost, ActivationCost::Composite { costs }
-            if costs.tap && !costs.sacrifice && costs.mana.as_ref().is_some_and(|m| m.generic == Quantity::zero() && m.colored == [Color::U, Color::U, Color::U]))
+            d.activated[0].cost.taps_source()
+                && !d.activated[0]
+                    .cost
+                    .source_action(mtg_contracts::ChosenCostAction::Sacrifice)
+                && d.activated[0]
+                    .cost
+                    .mana()
+                    .is_some_and(|m| m.generic == Quantity::zero()
+                        && m.colored == [Color::U, Color::U, Color::U])
         );
         let mut v = board::view();
         v.active = Some(v.viewer);

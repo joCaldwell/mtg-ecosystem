@@ -90,12 +90,7 @@ impl Walk<'_, '_> {
                 counter: Some(counter),
             } if counter.admitted() => {
                 if let Some(a) = immediate
-                    && (a.costs
-                        != (crate::PermanentActivationCosts {
-                            tap: true,
-                            ..Default::default()
-                        })
-                        || a.chosen_cost.is_some()
+                    && (a.costs.0.as_slice() != [crate::CostTerm::TapSource]
                         || !a.hybrid_mana.is_empty())
                 {
                     return unaudited("source-counter mana requires a tap-only cost");
@@ -176,9 +171,9 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
     Ok(
         if reviewed_production
             && a.spend_restriction.is_none()
-            && a.costs.mana.is_none()
+            && a.costs.mana().is_none()
             && a.hybrid_mana.is_empty()
-            && a.costs.pay_life.is_none()
+            && a.costs.life().is_none()
             && a.riders.is_empty()
         {
             Tiers::ALL
@@ -221,12 +216,7 @@ pub(crate) fn mana_replacement(a: &ManaAbility) -> bool {
         _ => None,
     };
     condition_supported
-        && a.costs
-            == (crate::PermanentActivationCosts {
-                tap: true,
-                ..Default::default()
-            })
-        && a.chosen_cost.is_none()
+        && a.costs.0.as_slice() == [crate::CostTerm::TapSource]
         && a.hybrid_mana.is_empty()
         && a.condition.is_none()
         && a.restriction.is_none()

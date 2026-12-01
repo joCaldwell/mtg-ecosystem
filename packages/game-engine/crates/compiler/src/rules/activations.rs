@@ -94,71 +94,6 @@ pub(crate) fn is_mana_activation(ability: &ast::Ability) -> Result<bool, Failure
 
 const ALL_COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 
-/// A mana ability's costs and its two-color hybrid symbols (CR 107.4e).
-pub(crate) fn lower_permanent_costs(
-    costs: &[ast::Cost],
-    kind: CardKind,
-    is_self: &dyn Fn(&str) -> bool,
-) -> Result<(PermanentActivationCosts, Vec<ColorHybridSymbol>), Failure> {
-    let noun = match kind {
-        CardKind::Artifact => "artifact",
-        CardKind::Enchantment => "enchantment",
-        CardKind::Land => "land",
-        _ => "creature",
-    };
-    let mut hybrid = vec![];
-    let mut result = PermanentActivationCosts::default();
-    for cost in costs {
-        match cost {
-            ast::Cost::RemoveCounters(remove) if result.remove_source_counters.is_none() => {
-                result.remove_source_counters = Some(lower_remove_counter_cost(remove, is_self)?);
-            }
-            ast::Cost::TapSelf(_) if !result.tap => result.tap = true,
-            ast::Cost::Mana(mana)
-                if mana.multiplier.is_none() && result.mana.is_none() && hybrid.is_empty() =>
-            {
-                let m = activation_mana(&mana.symbols, "cost")?;
-                if m.base.colored.contains(&Color::C) {
-                    return Err(unsupported("cost", "colorless-specific costs excluded"));
-                }
-                // CR 107.3, 107.4f: a mana ability announces no X, and its
-                // Phyrexian life payment is not admitted.
-                if m.x {
-                    return Err(unsupported("cost", "mana ability with X"));
-                }
-                if m.hybrid
-                    .iter()
-                    .any(|h| h.colors.contains(&HybridPayment::PayTwoLife))
-                {
-                    return Err(unsupported("cost", "mana ability with Phyrexian mana"));
-                }
-                hybrid = m.hybrid;
-                // A cost of hybrid symbols alone has no fixed part.
-                if m.base != zero_cost() || hybrid.is_empty() {
-                    result.mana = Some(m.base);
-                }
-            }
-            // CR 118.3, 119.4: a fixed positive life payment.
-            ast::Cost::PayLife(pay) if pay.multiplier.is_none() && result.pay_life.is_none() => {
-                result.pay_life = Some(fixed_positive_amount(&pay.amount)?);
-            }
-            ast::Cost::Sacrifice(sacrifice)
-                if !result.sacrifice
-                    && matches!(&*sacrifice.what, ast::ObjectRef::This(this) if this.noun == noun) =>
-            {
-                result.sacrifice = true
-            }
-            _ => {
-                return Err(unsupported(
-                    "cost",
-                    "unsupported complete permanent activation costs",
-                ));
-            }
-        }
-    }
-    Ok((result, hybrid))
-}
-
 /// CR 602.1a: the cost names the source, one counter kind and a positive
 /// fixed number. "Remove a counter" of any kind (CR 122.1), a count of X
 /// or "all" (CR 107.3a) and counters distributed among several permanents
@@ -777,7 +712,6 @@ pub(crate) fn lower_mana_ability(
     effects: &[ast::Sentence],
     restriction: Option<ManaActivationRestriction>,
     block: usize,
-    kind: CardKind,
     is_self: &dyn Fn(&str) -> bool,
     trigger: Option<u32>,
 ) -> Result<Option<ManaAbility>, Failure> {
@@ -844,22 +778,29 @@ pub(crate) fn lower_mana_ability(
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    // CR 118.3, 302.6, 605.3a: the written tap and tap symbol form one
-    // chosen-object cost. Its tap symbol belongs to the source alone.
-    let (costs, chosen_cost, hybrid_mana) =
-        if let [ast::Cost::TapSelf(_), cost @ ast::Cost::TapObjects(_)] = costs {
-            let mut chosen = crate::compose::lower_chosen_object_cost(cost)?;
-            chosen.tap_source = true;
-            (PermanentActivationCosts::default(), Some(chosen), vec![])
-        } else {
-            let (costs, hybrid) = lower_permanent_costs(costs, kind, is_self)?;
-            (costs, None, hybrid)
-        };
-    if !costs.tap && costs.remove_source_counters.is_some() {
-        if costs.mana.is_some()
+    let (costs, hybrid_mana, x) = crate::compose::costs::announced_terms(costs, is_self)?;
+    if x {
+        return Err(unsupported("cost", "mana ability with X"));
+    }
+    if hybrid_mana
+        .iter()
+        .any(|h| h.colors.contains(&HybridPayment::PayTwoLife))
+    {
+        return Err(unsupported("cost", "mana ability with Phyrexian mana"));
+    }
+    // CR 107.4e: with only hybrid symbols there is no fixed portion.
+    let mut costs = costs;
+    if !hybrid_mana.is_empty() {
+        costs
+            .0
+            .retain(|term| !matches!(term, CostTerm::Mana { cost } if *cost == zero_cost()));
+    }
+    let sacrifices = costs.source_action(ChosenCostAction::Sacrifice);
+    if !costs.taps_source() && costs.removed_counters().is_some() {
+        if costs.mana().is_some()
             || !hybrid_mana.is_empty()
-            || costs.sacrifice
-            || costs.pay_life.is_some()
+            || sacrifices
+            || costs.life().is_some()
             || restriction.is_none()
             || !riders.is_empty()
             || !matches!(&production, ManaProduction::Fixed { symbols } if !symbols.is_empty())
@@ -869,19 +810,17 @@ pub(crate) fn lower_mana_ability(
                 "unsupported counter-removal mana shape",
             ));
         }
-    } else if !(costs.tap || chosen_cost.is_some()) || restriction.is_some() {
+    } else if !costs.taps_source() || restriction.is_some() {
         return Err(unsupported("mana", "unsupported mana cost/restriction"));
     }
-    // A rider of a sacrificed source would read last-known information the
-    // mana executor does not keep.
-    if costs.sacrifice && !riders.is_empty() {
+    // A rider of a sacrificed source requires last-known information.
+    if sacrifices && !riders.is_empty() {
         return Err(unsupported("mana", "rider on a sacrificed mana source"));
     }
     Ok(Some(ManaAbility {
         restriction,
         condition: None,
         costs,
-        chosen_cost,
         hybrid_mana,
         production,
         spend_restriction,

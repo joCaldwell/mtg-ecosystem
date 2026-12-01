@@ -395,6 +395,15 @@ pub fn encode(
             Candidate::Replacement {
                 choice: ReplacementOption::Damage { .. },
             } => (3, -1, -1, 0, 0),
+            Candidate::CostTerm { order } => (
+                18,
+                -1,
+                -1,
+                order
+                    .iter()
+                    .fold(0i32, |packed, i| (packed << 3) | (i32::from(*i) + 1)),
+                order.len() as i32,
+            ),
             Candidate::Color { color: c } => (4, -1, -1, color(*c) as i32, 0),
             Candidate::CreatureType { kind } => (17, -1, -1, i32::from(kind.index()), 0),
             Candidate::ManaBundle { symbols } => {

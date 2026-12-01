@@ -16,7 +16,6 @@ pub(super) fn reject() -> Failure {
 pub(super) fn lower(
     effects: &[ast::Sentence],
     costs: &[ast::Cost],
-    kind: CardKind,
     block: usize,
     player: &activation_restrictions::PlayerAt<'_>,
 ) -> Result<Option<ManaAbility>, Failure> {
@@ -104,7 +103,6 @@ pub(super) fn lower(
             std::slice::from_ref(&branch),
             None,
             block,
-            kind,
             &|_| false,
             None,
         )
@@ -182,7 +180,6 @@ mod tests {
             lower(
                 &effects,
                 &[ast::Cost::TapSelf(Box::new(ast::CostTapSelf {}))],
-                CardKind::Creature,
                 0,
                 &|_| Ok(Some(PlayerExpr::you(Context::Activated))),
             )

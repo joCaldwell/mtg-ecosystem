@@ -472,12 +472,16 @@ impl RulesTxn {
             | Frame::SpendMana { cast }
             | Frame::SacrificeCost { cast }
             | Frame::ChosenObjectCost { cast, .. }
-            | Frame::Payment { cast } => {
+            | Frame::Payment { cast, .. } => {
                 let top = self.top()?;
                 if (!cast.sacrifices.is_empty()
                     && !matches!(
                         self.underlying_mana_frame(&s.rules.frame)?,
                         Frame::SacrificeCost { .. }
+                            | Frame::Payment {
+                                activation: Some(_),
+                                ..
+                            }
                     ))
                     || cast.origin.is_spell() != top.kind.is_spell()
                     || cast.stack_id != top.id
@@ -573,6 +577,13 @@ impl RulesTxn {
                 }
                 if let Frame::ChosenObjectCost { selected, .. } = stage {
                     self.validate_chosen_cost_frame(top, cast, selected)?;
+                }
+                if let Frame::Payment {
+                    activation: Some(order),
+                    ..
+                } = stage
+                {
+                    self.validate_activation_order(cast, order)?;
                 }
             }
             Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => {

@@ -1048,7 +1048,7 @@ fn mana_undo_receipt_counter_kinds_are_admitted() {
     let d = Driver::request(&mut g, u64::MAX);
     assert!(matches!(d.reason, Reason::Mana { .. }), "{d:?}");
     let receipt = |g: &mut Game| -> Option<usize> {
-        let (Frame::Mana { cast } | Frame::Payment { cast }) = &g.state.rules.frame else {
+        let (Frame::Mana { cast } | Frame::Payment { cast, .. }) = &g.state.rules.frame else {
             return None;
         };
         cast.mana_activations
@@ -1066,7 +1066,7 @@ fn mana_undo_receipt_counter_kinds_are_admitted() {
             timestamp: 0,
         };
         let mut forged = g.fork();
-        if let Frame::Mana { cast } | Frame::Payment { cast } = &mut forged.state.rules.frame {
+        if let Frame::Mana { cast } | Frame::Payment { cast, .. } = &mut forged.state.rules.frame {
             let p = cast.mana_activations[index].permanent.as_mut().unwrap();
             p.source.counters = vec![stack];
         }
@@ -1077,7 +1077,7 @@ fn mana_undo_receipt_counter_kinds_are_admitted() {
     }
     // Stale incarnation mismatch: inner receipt source differs from outer activation object.
     let mut forged = g.fork();
-    if let Frame::Mana { cast } | Frame::Payment { cast } = &mut forged.state.rules.frame {
+    if let Frame::Mana { cast } | Frame::Payment { cast, .. } = &mut forged.state.rules.frame {
         let p = cast.mana_activations[index].permanent.as_mut().unwrap();
         p.source.object.incarnation += 1;
     }
@@ -1087,7 +1087,7 @@ fn mana_undo_receipt_counter_kinds_are_admitted() {
     assert!(err.contains("mana receipt source mismatch"), "{err}");
     // Matching stale incarnation on a retained physical definition still validates identity.
     let mut forged = g.fork();
-    if let Frame::Mana { cast } | Frame::Payment { cast } = &mut forged.state.rules.frame {
+    if let Frame::Mana { cast } | Frame::Payment { cast, .. } = &mut forged.state.rules.frame {
         let entry = &mut cast.mana_activations[index];
         entry.object.incarnation += 1;
         let p = entry.permanent.as_mut().unwrap();

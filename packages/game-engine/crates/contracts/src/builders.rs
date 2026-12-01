@@ -315,7 +315,7 @@ impl ActivatedAbility {
             x_mana_cost: false,
             hybrid_mana: vec![],
             restriction: None,
-            cost: ActivationCost::Mana { cost },
+            cost: ActivationCost(vec![CostTerm::Mana { cost }]),
             program,
             modal: None,
             cost_changes: vec![],
@@ -324,7 +324,7 @@ impl ActivatedAbility {
 
     /// CR 702.84a: this is exactly an unearth ability.
     pub fn is_unearth(&self) -> bool {
-        let ActivationCost::Mana { cost } = &self.cost else {
+        let Some(cost) = self.cost.mana_only() else {
             return false;
         };
         let block = self.program.instructions.first().map(|i| match i {

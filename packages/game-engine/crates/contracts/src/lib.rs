@@ -1,4 +1,9 @@
 //! Executable Card IR contracts. No rules execution or parser dependency.
+mod activation_cost;
+pub use activation_cost::{
+    ActivationCost, ChosenCostAction, ChosenObjectCost, CostTerm, ObjectCost,
+};
+
 mod basic_landwalk;
 mod builders;
 
@@ -315,6 +320,7 @@ pub enum Capability {
     PermanentManaV1,
 
     CompositeActivationCostV1,
+    OrderCostsV1,
     CastEnchantmentV1,
     PlaneswalkerV1,
 
@@ -940,7 +946,7 @@ impl Instruction {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SacrificeFilter {
-    /// A union of permanent types; empty means any permanent type.
+    /// A union of card types; empty means any type.
     pub types: Vec<CardKind>,
     pub subtypes: Vec<String>,
     /// CR 105.2, 202.2: the listed color (at most one) is one of the
@@ -950,6 +956,23 @@ pub struct SacrificeFilter {
     /// CR 111.1: whether the permanent must (or must not) be a token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<bool>,
+}
+impl SacrificeFilter {
+    pub fn matches(&self, characteristics: &Characteristics) -> bool {
+        (self.types.is_empty()
+            || self
+                .types
+                .iter()
+                .any(|kind| characteristics.has_type(*kind)))
+            && self
+                .subtypes
+                .iter()
+                .all(|subtype| characteristics.has_subtype(subtype))
+            && self
+                .colors
+                .iter()
+                .all(|color| characteristics.colors.contains(color))
+    }
 }
 /// Fixed-turn effects expire in the atomic cleanup action (CR 514.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1206,121 +1229,6 @@ impl ModalSpell {
         }
     }
 }
-fn single_sacrifice() -> u32 {
-    1
-}
-fn single_sacrifice_count(n: &u32) -> bool {
-    *n == 1
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ChosenCostAction {
-    Discard,
-    Tap,
-    ExileFromGraveyard,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum ChosenCostFilter {
-    Any,
-    Type(CardKind),
-    Subtype(String),
-    ArtifactOrCreature,
-}
-
-impl ChosenCostFilter {
-    pub fn matches(&self, characteristics: &Characteristics) -> bool {
-        match self {
-            Self::Any => true,
-            Self::Type(kind) => characteristics.has_type(*kind),
-            Self::Subtype(name) => characteristics.has_subtype(name),
-            Self::ArtifactOrCreature => {
-                characteristics.has_type(CardKind::Artifact)
-                    || characteristics.has_type(CardKind::Creature)
-            }
-        }
-    }
-}
-
-/// CR 602.2b, 601.2g-h: one fixed chosen-object term paid after any mana.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ChosenObjectCost {
-    pub action: ChosenCostAction,
-    pub filter: ChosenCostFilter,
-    #[schemars(range(min = 1))]
-    pub count: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub minimum_power: Option<u32>,
-    pub another: bool,
-    pub tap_source: bool,
-    pub mana: Option<ManaCost>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum ActivationCost {
-    /// Fixed mana and this exact hand source, committed as one complete cost.
-    DiscardSource {
-        mana: ManaCost,
-    },
-    /// The exact source card is exiled from its functioning zone after mana.
-    ExileSource {
-        mana: ManaCost,
-    },
-    ChooseObjects(ChosenObjectCost),
-    SacrificePermanent {
-        #[serde(
-            default = "single_sacrifice",
-            skip_serializing_if = "single_sacrifice_count"
-        )]
-        #[schemars(range(min = 1))]
-        count: u32,
-        filter: SacrificeFilter,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        mana: Option<ManaCost>,
-        /// CR 602.2b, 701.21a: "{T}" is paid with the sacrifice, after mana.
-        #[serde(default, skip_serializing_if = "is_false")]
-        tap: bool,
-        /// CR 109.1, 701.21a: "another" excludes the ability's own source.
-        #[serde(default, skip_serializing_if = "is_false")]
-        another: bool,
-    },
-    SacrificeSource,
-    TapSource,
-    Loyalty {
-        change: Quantity,
-    },
-    /// One complete nonmana cost; life payment is loss of life, never damage.
-    TapPayLifeSacrificeSource {
-        life: Quantity,
-    },
-    Mana {
-        cost: ManaCost,
-    },
-    Composite {
-        costs: PermanentActivationCosts,
-    },
-}
-/// Finite permanent costs; costs are committed only after complete payment.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PermanentActivationCosts {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub remove_source_counters: Option<RemoveCounterCost>,
-    pub tap: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mana: Option<ManaCost>,
-    pub sacrifice: bool,
-    /// CR 118.3, 119.4: "Pay N life", paid only by a player whose life total
-    /// is at least N; paying life is loss of life, never damage.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 1))]
-    pub pay_life: Option<Quantity>,
-}
 /// CR 118.3, 122.1, 602.2b: remove exactly this many counters from the source.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1454,11 +1362,7 @@ pub struct ManaAbility {
     /// [`kir::check_cond`] at the activation site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<kir::Cond>,
-    pub costs: PermanentActivationCosts,
-    /// CR 118.3, 302.6, 605.3a: a chosen-object cost can pay both the
-    /// source's tap symbol and one additional written tap.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chosen_cost: Option<ChosenObjectCost>,
+    pub costs: ActivationCost,
     /// CR 107.4e, 602.2b, 605.3a: two-color hybrid symbols of the mana
     /// cost, in printed order, each announced as one of its colors before
     /// the nested payment.
@@ -1477,11 +1381,7 @@ pub struct ManaAbility {
 }
 impl ManaAbility {
     pub fn taps_source(&self) -> bool {
-        self.costs.tap
-            || self
-                .chosen_cost
-                .as_ref()
-                .is_some_and(|cost| cost.tap_source)
+        self.costs.taps_source()
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1572,27 +1472,6 @@ impl ActivationRestriction {
             Some(1)
         } else {
             self.times_each_turn
-        }
-    }
-}
-impl ActivationCost {
-    /// The fixed mana of this cost; a cost without mana has none.
-    pub fn fixed_mana(&self) -> ManaCost {
-        let zero = || ManaCost {
-            generic: Quantity::zero(),
-            colored: vec![],
-        };
-        match self {
-            Self::SacrificePermanent { mana, .. } => mana.clone().unwrap_or_else(zero),
-            Self::ChooseObjects(cost) => cost.mana.clone().unwrap_or_else(zero),
-            Self::Mana { cost }
-            | Self::DiscardSource { mana: cost }
-            | Self::ExileSource { mana: cost } => cost.clone(),
-            Self::Composite { costs } => costs.mana.clone().unwrap_or_else(zero),
-            Self::SacrificeSource
-            | Self::TapSource
-            | Self::Loyalty { .. }
-            | Self::TapPayLifeSacrificeSource { .. } => zero(),
         }
     }
 }
@@ -2222,7 +2101,14 @@ impl Definition {
         if !self.mana_abilities.is_empty() {
             set.insert(Capability::PermanentManaV1);
         }
-        if self.mana_abilities.iter().any(|a| a.chosen_cost.is_some()) {
+        if self.mana_abilities.iter().any(|a| a.costs.can_order()) {
+            set.insert(Capability::OrderCostsV1);
+        }
+        if self
+            .mana_abilities
+            .iter()
+            .any(|a| a.costs.chosen().is_some())
+        {
             set.insert(Capability::ChosenObjectCostV1);
         }
         for ability in &self.activated {
@@ -2243,38 +2129,55 @@ impl Definition {
             if ability.programs().any(has_permanent_owner_hand) {
                 set.insert(Capability::ActivatedPermanentOwnerHandV1);
             }
-            if ability.cost == ActivationCost::TapSource
+            if ability.cost.0.as_slice() == [CostTerm::TapSource]
                 && ability.programs().any(has_destroy_permanent)
             {
                 set.insert(Capability::TapSourceDestroyV1);
             }
-            if matches!(
-                ability.cost,
-                ActivationCost::SacrificePermanent { count: 2.., .. }
-            ) {
-                set.insert(Capability::FixedArtifactSacrificeCostV1);
+            let terms = &ability.cost;
+            if terms.can_order() {
+                set.insert(Capability::OrderCostsV1);
             }
-            set.insert(match ability.cost {
-                ActivationCost::DiscardSource { .. } => Capability::DiscardSourceCostV1,
-                ActivationCost::ExileSource { .. } => Capability::ExileSourceCostV1,
-                ActivationCost::ChooseObjects(_) => Capability::ChosenObjectCostV1,
-                ActivationCost::SacrificePermanent { .. } => Capability::SacrificeV1,
-                ActivationCost::SacrificeSource => Capability::SacrificeSourceCostV1,
-                ActivationCost::TapSource => Capability::TapSourceCostV1,
-                ActivationCost::TapPayLifeSacrificeSource { .. } => Capability::PayLifeCostV1,
-                ActivationCost::Mana { .. } => Capability::ManaActivationCostV1,
-                ActivationCost::Composite { .. } => Capability::CompositeActivationCostV1,
-                ActivationCost::Loyalty { .. } => Capability::PlaneswalkerV1,
-            });
-            if matches!(
-                ability.cost,
-                ActivationCost::TapPayLifeSacrificeSource { .. }
-            ) {
+            // Keep the individual qualification claims as they were before
+            // the carrier was unified. Each claim names an existing surface.
+            let capability = if let Some(chosen) = terms.chosen() {
+                if chosen.action == ChosenCostAction::Sacrifice {
+                    if chosen.count > 1 {
+                        set.insert(Capability::FixedArtifactSacrificeCostV1);
+                    }
+                    Capability::SacrificeV1
+                } else {
+                    Capability::ChosenObjectCostV1
+                }
+            } else if terms.source_action(ChosenCostAction::Discard) {
+                Capability::DiscardSourceCostV1
+            } else if terms.source_action(ChosenCostAction::ExileFromGraveyard) {
+                Capability::ExileSourceCostV1
+            } else if terms.tap_life_sacrifice() {
                 set.extend([
                     Capability::TapSourceCostV1,
                     Capability::SacrificeSourceCostV1,
                 ]);
-            }
+                Capability::PayLifeCostV1
+            } else {
+                match terms.0.as_slice() {
+                    [CostTerm::Mana { .. }] => Capability::ManaActivationCostV1,
+                    [CostTerm::TapSource] => Capability::TapSourceCostV1,
+                    [CostTerm::Loyalty { .. }] => Capability::PlaneswalkerV1,
+                    [
+                        CostTerm::Object {
+                            cost:
+                                ObjectCost::Source {
+                                    action: ChosenCostAction::Sacrifice,
+                                },
+                        },
+                    ] if self.characteristics.kind == CardKind::Creature => {
+                        Capability::SacrificeSourceCostV1
+                    }
+                    _ => Capability::CompositeActivationCostV1,
+                }
+            };
+            set.insert(capability);
             for program in ability.programs() {
                 add_program_requirements(&mut set, program);
             }
@@ -2472,15 +2375,6 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
     };
     caps.push(event);
     caps
-}
-fn validate_permanent_costs(c: &PermanentActivationCosts) -> Result<(), String> {
-    if c.mana
-        .as_ref()
-        .is_some_and(|m| m.generic.is_negative() || m.colored.contains(&Color::C))
-    {
-        return Err("unsupported permanent mana cost".into());
-    }
-    Ok(())
 }
 /// The reviewed layer-6 counter vocabulary (CR 122.1b, 613.1f).
 pub(crate) fn supported_keyword_counter(keyword: KeywordAbility) -> bool {

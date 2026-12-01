@@ -11,6 +11,7 @@
 //! CR 603.1-603.3: a triggered ability is its event, condition and effect.
 //! CR 608.2: a resolving spell or ability follows its instructions in order.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use crate::activation_cost::sacrifice_filter;
 use crate::*;
 
 /// The snake-case name of a variant, for a cell code.
@@ -869,192 +870,6 @@ fn validate_target_bindings(
     Ok(())
 }
 
-/// CR 701.21a: the runtime offers every controlled permanent whose derived
-/// types include one of `types` and whose subtypes include every listed
-/// subtype. The row admits one or more distinct permanent types, or exactly
-/// one subtype.
-fn sacrifice_filter(f: &SacrificeFilter) -> bool {
-    let types_ok = f.types.iter().all(|k| {
-        matches!(
-            k,
-            CardKind::Creature | CardKind::Artifact | CardKind::Enchantment | CardKind::Land
-        )
-    }) && f
-        .types
-        .iter()
-        .enumerate()
-        .all(|(n, k)| !f.types[..n].contains(k));
-    let subtype_ok =
-        |s: &String| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphabetic() || c == '-');
-    // CR 105.1-105.2: at most one color, never colorless. No printed
-    // sacrifice cost conjoins colors ("a black and red creature"), so more
-    // than one is rejected rather than given an unwitnessed reading.
-    let colors_ok = f.colors.len() <= 1 && f.colors.iter().all(|c| *c != Color::C);
-    types_ok
-        && colors_ok
-        && match f.subtypes.as_slice() {
-            // CR 110.1: "a permanent" names any controlled permanent.
-            [] => true,
-            // A subtype alone or with the type it belongs to ("a Cleric
-            // creature"); a subtype conjoined with a union is not printed.
-            [subtype] => f.types.len() <= 1 && subtype_ok(subtype),
-            _ => false,
-        }
-}
-
-/// The cost row: complete costs the runtime pays for the given program's
-/// announcement route. CR 602.2b, 601.2f-h: costs are determined and paid
-/// after targets, and an unpayable combination is never admitted.
-fn cost(d: &Definition, a: &ActivatedAbility, p: &SpellProgram) -> Result<(), String> {
-    let kind = d.characteristics.kind;
-    let route = p
-        .targets
-        .first()
-        .and_then(|t| domain(&t.domain))
-        .map(|(route, _)| route);
-    let mana_ok = |m: &ManaCost| !m.generic.is_negative() && !m.colored.contains(&Color::C);
-    let payable = match &a.cost {
-        // CR 302.6: the targeted tap continuation applies the summoning
-        // rule, which is correct only for a creature source; a stack target
-        // would not tap the source at all.
-        ActivationCost::TapSource => match route {
-            None => true,
-            Some(Route::Object | Route::Entity) => kind == CardKind::Creature,
-            Some(Route::Player | Route::Stack) => false,
-        },
-        ActivationCost::Mana { cost } => {
-            mana_ok(cost) && matches!(route, None | Some(Route::Object | Route::Stack))
-        }
-        ActivationCost::ExileSource { mana } => {
-            a.functioning_zone == FunctioningZone::Graveyard
-                && mana_ok(mana)
-                && matches!(
-                    route,
-                    None | Some(Route::Object | Route::Entity | Route::Stack)
-                )
-        }
-        ActivationCost::ChooseObjects(cost) => {
-            use ChosenCostAction::{Discard, ExileFromGraveyard, Tap};
-            use ChosenCostFilter::{Any, ArtifactOrCreature, Subtype, Type};
-            a.functioning_zone == FunctioningZone::Battlefield
-                && cost.count > 0
-                && cost.minimum_power.is_none_or(|n| {
-                    n > 0
-                        && cost.count == 1
-                        && cost.action == Tap
-                        && cost.filter == Type(CardKind::Creature)
-                        && cost.another
-                        && !cost.tap_source
-                        && cost.mana.is_none()
-                })
-                && cost.mana.as_ref().is_none_or(mana_ok)
-                && (!cost.another || cost.action != Discard)
-                && match (&cost.action, &cost.filter) {
-                    (Tap, Type(CardKind::Instant | CardKind::Sorcery)) => false,
-                    (Discard, Subtype(_) | ArtifactOrCreature) => false,
-                    (ExileFromGraveyard, ArtifactOrCreature) => false,
-                    (_, Subtype(name)) => {
-                        !name.is_empty()
-                            && name.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
-                    }
-                    (_, Any | Type(_) | ArtifactOrCreature) => true,
-                }
-                && matches!(route, None | Some(Route::Object | Route::Entity))
-        }
-        // CR 701.21a: only the exact source permanent pays this cost.
-        ActivationCost::SacrificeSource => {
-            kind == CardKind::Creature && route != Some(Route::Player)
-        }
-        // CR 602.2b, 701.21a: tapping the source and "another" are part of
-        // the one chosen sacrifice cost.
-        ActivationCost::SacrificePermanent {
-            count,
-            filter,
-            mana,
-            tap: _,
-            another: _,
-        } => {
-            *count >= 1
-                && sacrifice_filter(filter)
-                && mana.as_ref().is_none_or(mana_ok)
-                && match route {
-                    None | Some(Route::Object | Route::Entity) => true,
-                    Some(Route::Stack) => mana.is_some(),
-                    Some(Route::Player) => false,
-                }
-        }
-        // CR 118.3, 119.4, 122.1: life and +1/+1 counter removal from the
-        // source are paid with the other source terms after any mana.
-        ActivationCost::Composite { costs } => {
-            costs
-                .remove_source_counters
-                .as_ref()
-                .is_none_or(RemoveCounterCost::valid)
-                && costs
-                    .pay_life
-                    .as_ref()
-                    .is_none_or(|n| *n > Quantity::zero())
-                && costs.mana.as_ref().is_none_or(mana_ok)
-                && (costs.tap
-                    || costs.sacrifice
-                    || costs.pay_life.is_some()
-                    || costs.remove_source_counters.is_some())
-                && match route {
-                    None | Some(Route::Object | Route::Stack) => true,
-                    // CR 119.4, 602.2b: a fixed life-only cost can be paid
-                    // immediately after the entity target is announced.
-                    Some(Route::Entity) => {
-                        costs.mana.is_some()
-                            || (costs.pay_life.is_some()
-                                && !costs.tap
-                                && !costs.sacrifice
-                                && costs.remove_source_counters.is_none())
-                    }
-                    Some(Route::Player) => false,
-                }
-        }
-        // CR 118.3, 119.4, 701.21a: "{T}, Pay N life, Sacrifice [this]" is
-        // paid as one ordered batch at activation; with no announcement the
-        // runtime validates every term before paying any.
-        ActivationCost::TapPayLifeSacrificeSource { life } => {
-            route.is_none() && !life.is_negative()
-        }
-        ActivationCost::Loyalty { .. } => {
-            kind == CardKind::Planeswalker
-                && a.functioning_zone == FunctioningZone::Battlefield
-                && p.timing == SpellTiming::MainPhase
-        }
-        ActivationCost::DiscardSource { .. } => false,
-    };
-    if !payable {
-        let route = match route {
-            None => "untargeted",
-            Some(Route::Object) => "object",
-            Some(Route::Entity) => "entity",
-            Some(Route::Player) => "player",
-            Some(Route::Stack) => "stack",
-        };
-        return cell("cost", format!("{}:{route}", name(&a.cost)));
-    }
-    Ok(())
-}
-
-/// The ability's mana cost, when it has a mana window.
-fn activation_mana(cost: &ActivationCost) -> Option<&ManaCost> {
-    match cost {
-        ActivationCost::Mana { cost }
-        | ActivationCost::DiscardSource { mana: cost }
-        | ActivationCost::ExileSource { mana: cost } => Some(cost),
-        ActivationCost::SacrificePermanent { mana, .. } => mana.as_ref(),
-        ActivationCost::ChooseObjects(cost) => cost.mana.as_ref(),
-        ActivationCost::Composite { costs } => costs.mana.as_ref(),
-        ActivationCost::SacrificeSource
-        | ActivationCost::TapSource
-        | ActivationCost::Loyalty { .. }
-        | ActivationCost::TapPayLifeSacrificeSource { .. } => None,
-    }
-}
-
 /// CR 605.1a, 605.3b: a targetless nonloyalty activation that could add
 /// mana uses the immediate route unless it moves a card to or from a library.
 fn immediate_mana_program(program: &SpellProgram) -> bool {
@@ -1106,8 +921,16 @@ fn immediate_mana_program(program: &SpellProgram) -> bool {
 }
 
 fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
-    if !matches!(a.cost, ActivationCost::Loyalty { .. }) && a.programs().any(immediate_mana_program)
+    if !a.cost.validate_terms(a.functioning_zone, false) {
+        return cell("cost", "activation_terms");
+    }
+    if a.cost.loyalty().is_some()
+        && (d.characteristics.kind != CardKind::Planeswalker
+            || a.program.timing != SpellTiming::MainPhase)
     {
+        return cell("cost", "loyalty");
+    }
+    if a.cost.loyalty().is_none() && a.programs().any(immediate_mana_program) {
         return cell("activated", "mana_production_requires_immediate_resolution");
     }
     // CR 601.2f, 602.2b: an ability's own cost change applies to the mana
@@ -1118,7 +941,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         return cell("activated", "all_kinds_counter_count");
     }
     if !a.cost_changes.is_empty()
-        && (activation_mana(&a.cost).is_none()
+        && (a.cost.mana().is_none()
             || !a
                 .cost_changes
                 .iter()
@@ -1132,23 +955,21 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     if (a.x_mana_cost || !a.hybrid_mana.is_empty())
         && (a.functioning_zone != FunctioningZone::Battlefield
             || a.modal.is_some()
-            || activation_mana(&a.cost).is_none()
-            || !matches!(
-                a.cost,
-                ActivationCost::Mana { .. } | ActivationCost::Composite { .. }
-            )
+            || a.cost.mana().is_none()
             || !a.hybrid_mana.iter().all(hybrid_symbol)
             // CR 119.4, 601.2h: a Phyrexian life payment beside a printed
             // "Pay N life" would need one combined life check.
             || (a.hybrid_mana
                 .iter()
                 .any(|s| s.colors.contains(&HybridPayment::PayTwoLife))
-                && matches!(&a.cost, ActivationCost::Composite { costs } if costs.pay_life.is_some())))
+                && a.cost.life().is_some()))
     {
         return cell("activated", "announced_mana");
     }
-    let crew =
-        matches!(&a.cost, ActivationCost::ChooseObjects(cost) if cost.minimum_power.is_some());
+    let crew = a
+        .cost
+        .chosen()
+        .is_some_and(|cost| cost.minimum_power.is_some());
     let statless_animation = a.programs().any(|program| {
         program.instructions.iter().any(|i| {
             matches!(i, Instruction::Kernel {
@@ -1161,6 +982,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             && (d.characteristics.subtypes != ["Vehicle"]
                 || a.modal.is_some()
                 || a.restriction.is_some()
+                || a.cost.0.len() != 1
                 || a.program.timing != SpellTiming::Instant
                 || !a.program.targets.is_empty()
                 || !matches!(a.program.instructions.as_slice(), [Instruction::Kernel {
@@ -1172,24 +994,15 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     // CR 602.2b, 700.2: a modal activation is a battlefield ability whose
     // every selection is checked below as its own program.
     if let Some(modal) = &a.modal {
-        // The announcement after modes reuses the targeted activation
-        // route, which pays only these costs.
-        if a.functioning_zone != FunctioningZone::Battlefield
-            || matches!(
-                a.cost,
-                ActivationCost::TapPayLifeSacrificeSource { .. }
-                    | ActivationCost::DiscardSource { .. }
-            )
-        {
-            return cell("modal", "activation_source_or_cost");
+        if a.functioning_zone != FunctioningZone::Battlefield {
+            return cell("modal", "activation_source");
         }
         modal_shape(&a.program, modal, true)?;
     }
-    if matches!(a.cost, ActivationCost::ExileSource { .. }) {
-        if a.restriction.is_some() {
-            return cell("activated", "off_battlefield_restriction");
+    if a.cost.source_action(ChosenCostAction::ExileFromGraveyard) {
+        if a.restriction.is_some() || a.cost.0.len() != 2 || a.cost.mana().is_none() {
+            return cell("activated", "off_battlefield_cost");
         }
-        cost(d, a, &a.program)?;
         return program(
             &a.program,
             Context::Activated,
@@ -1201,11 +1014,8 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     // CR 702.84a: unearth is a sorcery-speed graveyard ability of a
     // permanent card paying one fixed mana cost.
     if a.functioning_zone == FunctioningZone::Graveyard
-        && matches!(a.cost, ActivationCost::Mana { .. })
+        && let Some(cost) = a.cost.mana_only()
     {
-        let ActivationCost::Mana { cost } = &a.cost else {
-            unreachable!()
-        };
         if !a.is_unearth()
             || !matches!(
                 d.characteristics.kind,
@@ -1270,7 +1080,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         .any(|t| t.domain == TargetDomain::ControlledBattlefieldCreature)
         && !(a.modal.is_none()
             && d.characteristics.subtypes == ["Equipment"]
-            && matches!(a.cost, ActivationCost::Mana { .. })
+            && a.cost.mana_only().is_some()
             && a.program.timing == SpellTiming::MainPhase
             && matches!(a.program.targets.as_slice(), [t] if equip_filter(t.filter.as_ref()))
             && matches!(
@@ -1287,7 +1097,6 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
         return cell("activated", "equip");
     }
     for p in a.programs() {
-        cost(d, a, p)?;
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
             validate_program(
                 p,
@@ -1500,19 +1309,22 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
 }
 
 fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
-    if let Some(cost) = &a.chosen_cost
-        && (cost.action != crate::ChosenCostAction::Tap
-            || cost.filter != crate::ChosenCostFilter::Type(crate::CardKind::Creature)
+    if let Some(cost) = a.costs.chosen()
+        && (!matches!(
+            cost.action,
+            ChosenCostAction::Tap | ChosenCostAction::Sacrifice
+        ) || cost.filter
+            != (SacrificeFilter {
+                types: vec![CardKind::Creature],
+                ..Default::default()
+            })
             || cost.count != 1
             || cost.minimum_power.is_some()
-            || cost.mana.is_some()
-            || !cost.tap_source
-            || a.production != ManaProduction::AnyColor
-            || a.costs.tap
-            || a.costs.sacrifice
-            || a.costs.mana.is_some()
-            || a.costs.pay_life.is_some()
-            || a.costs.remove_source_counters.is_some()
+            || !a.taps_source()
+            || (cost.action == ChosenCostAction::Tap && a.production != ManaProduction::AnyColor)
+            || (cost.action == ChosenCostAction::Sacrifice
+                && !matches!(a.production, ManaProduction::Fixed { .. }))
+            || a.costs.0.len() != 2
             || !a.hybrid_mana.is_empty()
             || a.condition.is_some()
             || a.restriction.is_some()
@@ -1524,20 +1336,9 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
     if !matches!(
         d.characteristics.kind,
         CardKind::Creature | CardKind::Artifact | CardKind::Land
-    ) || !a.taps_source()
-        || a.costs.sacrifice
-        || a.costs
-            .mana
-            .as_ref()
-            .is_some_and(|m| m.generic.is_negative() || m.colored.contains(&Color::C))
-        || a.costs
-            .pay_life
-            .as_ref()
-            .is_some_and(|life| *life < Quantity::from(1))
-        || a.costs
-            .remove_source_counters
-            .as_ref()
-            .is_some_and(|cost| !cost.valid())
+    ) || !a.costs.validate_terms(FunctioningZone::Battlefield, true)
+        || !a.taps_source()
+        || a.costs.source_action(ChosenCostAction::Sacrifice)
         || a.restriction.is_some()
         || a.spend_restriction.as_ref().is_some_and(|r| {
             !r.valid_production()
@@ -1565,7 +1366,7 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
     if !a.hybrid_mana.iter().all(|symbol| {
         matches!(symbol.colors, [HybridPayment::Mana(x), HybridPayment::Mana(y)]
             if x != y && x != Color::C && y != Color::C)
-    }) || a.costs.mana.as_ref().is_some_and(|m| {
+    }) || a.costs.mana().is_some_and(|m| {
         *m == ManaCost {
             generic: Quantity::zero(),
             colored: vec![],
@@ -1581,7 +1382,7 @@ fn mana_ability(d: &Definition, a: &ManaAbility) -> Result<(), String> {
     // admitted conditioned mana ability needs that order.
     if a.condition.as_ref().is_some_and(|c| {
         kir::check_cond(kir::CondSite::Activation { source: true }, c).is_err()
-            || a.costs.mana.is_some()
+            || a.costs.mana().is_some()
             || !a.hybrid_mana.is_empty()
     }) {
         return cell("mana", "condition");
@@ -2096,20 +1897,22 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     let chosen_costs = || {
         d.activated
             .iter()
-            .filter_map(|ability| match &ability.cost {
-                ActivationCost::ChooseObjects(cost) => Some(cost),
-                _ => None,
-            })
+            .filter_map(|a| a.cost.chosen().map(|cost| (&a.cost, cost)))
     };
     let additional_tap = (d.improvise || d.convoke)
-        && chosen_costs().any(|cost| cost.tap_source || cost.action == ChosenCostAction::Tap);
+        && chosen_costs().any(|(terms, cost)| {
+            cost.action != ChosenCostAction::Sacrifice
+                && (terms.taps_source() || cost.action == ChosenCostAction::Tap)
+        });
     if d.improvise && additional_tap {
         return cell("keyword", "improvise:additional-tap-cost");
     }
     if d.convoke && additional_tap {
         return cell("keyword", "convoke:additional-tap-cost");
     }
-    if d.delve && chosen_costs().any(|cost| cost.action == ChosenCostAction::ExileFromGraveyard) {
+    if d.delve
+        && chosen_costs().any(|(_, cost)| cost.action == ChosenCostAction::ExileFromGraveyard)
+    {
         return cell("keyword", "delve:additional-graveyard-exile-cost");
     }
     if d.improvise && (d.spell.is_none() || d.delve || d.convoke) {
@@ -2428,7 +2231,7 @@ fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
     // cost executes today; this keeps the trigger closed if one does.)
     if d.mana_abilities
         .iter()
-        .any(|m| creates(m).is_some() && m.costs.sacrifice)
+        .any(|m| creates(m).is_some() && m.costs.source_action(ChosenCostAction::Sacrifice))
     {
         return cell("trigger", "mana_spent:sacrifice");
     }
@@ -2647,17 +2450,25 @@ mod tests {
         let tap = |pay_life: Option<Quantity>| {
             with(|d| {
                 d.activated.push(ability(
-                    ActivationCost::Composite {
-                        costs: PermanentActivationCosts {
-                            remove_source_counters: None,
-                            tap: true,
-                            mana: Some(ManaCost {
-                                generic: 1.into(),
-                                colored: vec![],
-                            }),
-                            sacrifice: true,
-                            pay_life,
-                        },
+                    {
+                        let mut cost = ActivationCost(vec![
+                            CostTerm::Mana {
+                                cost: ManaCost {
+                                    generic: 1.into(),
+                                    colored: vec![],
+                                },
+                            },
+                            CostTerm::TapSource,
+                            CostTerm::Object {
+                                cost: ObjectCost::Source {
+                                    action: ChosenCostAction::Sacrifice,
+                                },
+                            },
+                        ]);
+                        if let Some(amount) = pay_life {
+                            cost.0.push(CostTerm::PayLife { amount });
+                        }
+                        cost
                     },
                     program(vec![gain(Context::Activated)], vec![]),
                 ))
@@ -2720,7 +2531,7 @@ mod tests {
             )
         };
         let graveyard = ability(
-            ActivationCost::TapSource,
+            ActivationCost(vec![CostTerm::TapSource]),
             make(kir::SelectionZone::Graveyard),
         );
         assert_eq!(
@@ -2739,15 +2550,14 @@ mod tests {
             |production: ManaProduction, riders: Vec<kir::Node>, pay_life: Option<Quantity>| {
                 let mut d = with(|d| {
                     d.mana_abilities.push(ManaAbility {
-                        chosen_cost: None,
                         restriction: None,
                         condition: None,
-                        costs: PermanentActivationCosts {
-                            remove_source_counters: None,
-                            tap: true,
-                            mana: None,
-                            sacrifice: false,
-                            pay_life,
+                        costs: {
+                            let mut cost = ActivationCost(vec![CostTerm::TapSource]);
+                            if let Some(amount) = pay_life {
+                                cost.0.push(CostTerm::PayLife { amount });
+                            }
+                            cost
                         },
                         hybrid_mana: vec![],
                         production,
@@ -2830,7 +2640,7 @@ mod tests {
     fn composed_definitions_validate_only_through_the_matrix() {
         let tap_gain = || {
             ability(
-                ActivationCost::TapSource,
+                ActivationCost(vec![CostTerm::TapSource]),
                 program(vec![gain(Context::Activated)], vec![]),
             )
         };
@@ -2860,21 +2670,20 @@ mod tests {
             );
             let d = with(|d| {
                 d.activated.push(ability(
-                    ActivationCost::TapSource,
+                    ActivationCost(vec![CostTerm::TapSource]),
                     program(vec![instruction], vec![]),
                 ))
             });
             assert!(d.validate().is_err());
         }
 
-        // Cost row: the entity route admits pure tap, and the stack route
-        // admits mana. Pure tap on the stack route remains unaudited.
-        let mana = ActivationCost::Mana {
+        // Both target routes admit the same checked term list.
+        let mana = ActivationCost(vec![CostTerm::Mana {
             cost: ManaCost {
                 generic: 1.into(),
                 colored: vec![],
             },
-        };
+        }]);
         let pinger = |cost: ActivationCost| {
             with(|d| {
                 d.activated.push(ability(
@@ -2883,8 +2692,10 @@ mod tests {
                 ))
             })
         };
-        pinger(ActivationCost::TapSource).validate().unwrap();
-        assert!(pinger(mana.clone()).validate().is_err());
+        pinger(ActivationCost(vec![CostTerm::TapSource]))
+            .validate()
+            .unwrap();
+        pinger(mana.clone()).validate().unwrap();
         let counter = |cost: ActivationCost| {
             with(|d| {
                 d.activated.push(ability(
@@ -2902,7 +2713,9 @@ mod tests {
             })
         };
         counter(mana).validate().unwrap();
-        assert!(counter(ActivationCost::TapSource).validate().is_err());
+        counter(ActivationCost(vec![CostTerm::TapSource]))
+            .validate()
+            .unwrap();
 
         // CR 603.3d: a triggered ability announces its stack target as it is placed.
         let trigger = |domain: TargetDomain, instruction: Instruction| {
@@ -2986,16 +2799,9 @@ mod tests {
     fn mana_ability_hybrid_admits_only_two_color_pairs() {
         use HybridPayment::{Mana, PayTwoGeneric, PayTwoLife};
         let ability = |colors| ManaAbility {
-            chosen_cost: None,
             restriction: None,
             condition: None,
-            costs: PermanentActivationCosts {
-                remove_source_counters: None,
-                tap: true,
-                mana: None,
-                sacrifice: false,
-                pay_life: None,
-            },
+            costs: ActivationCost(vec![CostTerm::TapSource]),
             hybrid_mana: vec![ColorHybridSymbol { colors }],
             production: ManaProduction::Fixed {
                 symbols: vec![Color::G, Color::G],
@@ -3042,18 +2848,15 @@ mod tests {
     #[test]
     fn phyrexian_activation_with_a_printed_life_payment_rejects() {
         let mut a = ability(
-            ActivationCost::Composite {
-                costs: PermanentActivationCosts {
-                    remove_source_counters: None,
-                    tap: false,
-                    mana: Some(ManaCost {
+            ActivationCost(vec![
+                CostTerm::Mana {
+                    cost: ManaCost {
                         generic: Quantity::zero(),
                         colored: vec![],
-                    }),
-                    sacrifice: false,
-                    pay_life: Some(2.into()),
+                    },
                 },
-            },
+                CostTerm::PayLife { amount: 2.into() },
+            ]),
             SpellProgram::instructions(SpellTiming::Instant),
         );
         a.hybrid_mana = vec![ColorHybridSymbol {

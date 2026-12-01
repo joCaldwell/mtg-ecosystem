@@ -101,7 +101,7 @@ impl Frame {
                 }
                 | Frame::Targets { cast: _ }
                 | Frame::Mana { cast: _ }
-                | Frame::Payment { cast: _ }
+                | Frame::Payment { .. }
                 | Frame::Resolve { frame: _ }
                 | Frame::Fault { reason: _ }
                 | Frame::Finished { winner: _ } => return false,

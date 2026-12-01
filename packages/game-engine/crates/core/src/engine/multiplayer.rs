@@ -561,7 +561,14 @@ impl RulesTxn {
             let no_domain = proposing && !self.top_has_target_domain()?;
             let source_bad = cast.origin == AnnouncementOrigin::Activated
                 && (matches!(self.state.rules.frame, Frame::EntityTargets { .. })
-                    || matches!(self.top()?.kind, StackKind::Activated {ability,..} if self.top().is_ok_and(|top| self.stack_definition(top).is_ok_and(|d| d.activated.get(ability as usize).is_some_and(|a| matches!(a.cost, ActivationCost::Composite {..} | ActivationCost::DiscardSource {..} | ActivationCost::ExileSource {..}))))))
+                    || self.stack_cost_terms(self.top()?).is_some_and(|terms| {
+                        self.top().is_ok_and(|entry| {
+                            entry.source.is_some_and(|source| {
+                                self.check_activation_source_terms(entry.controller, source, terms)
+                                    .is_err()
+                            })
+                        })
+                    }))
                 && self.current(self.top()?.source_id()?).is_err();
             // CR 601.2e/601.6: proposal legality is checked before the
             // mana/payment stages (601.2f-h). A prohibition that appears

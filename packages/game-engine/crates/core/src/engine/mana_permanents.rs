@@ -2,6 +2,7 @@
 //! 903.4a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use activation_payment::{ActivationPayment, validate_order_representative};
 use mtg_contracts::kir::{Amount, Node, Ref, SetExpr, Verb};
 
 fn is_zero(n: &u32) -> bool {
@@ -34,6 +35,15 @@ pub enum ManaStage {
     Payment,
     Spend,
     Color,
+    Order,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManaOrder {
+    spending: BTreeMap<Color, Quantity>,
+    restricted: Vec<RestrictedMana>,
+    selected: Option<ObjectId>,
+    order: Option<Vec<u8>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,20 +69,17 @@ pub struct ManaActivation {
     pub(super) resume: FrameLink,
     receipts: Vec<ManaActivationUndo>,
     paid: Option<Box<PermanentManaUndo>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    order: Option<ManaOrder>,
 }
 impl ManaActivation {
     /// CR 601.2f, 602.2b: the fixed mana cost plus each announced hybrid
     /// color.
     fn payment_cost(&self) -> Option<ManaCost> {
         if self.ability.hybrid_mana.is_empty() {
-            return self.ability.costs.mana.clone();
+            return self.ability.costs.mana().cloned();
         }
-        let mut cost = self
-            .ability
-            .costs
-            .mana
-            .clone()
-            .unwrap_or_else(zero_mana_cost);
+        let mut cost = self.ability.costs.fixed_mana();
         for payment in &self.hybrid {
             payment.add_to(&mut cost);
         }
@@ -113,7 +120,12 @@ impl ManaActivation {
     /// offered only for an ability whose whole effect a receipt restores.
     /// Life payments and riders (damage, life gain) are kept.
     fn reversible(&self) -> bool {
-        self.ability.riders.is_empty() && self.ability.costs.pay_life.is_none()
+        self.ability.riders.is_empty()
+            && self.ability.costs.life().is_none()
+            // CR 733.1: a chosen permanent may have entered its owner's
+            // library instead of dying. The undo receipt has no inverse
+            // for a departure of a chosen object.
+            && !self.ability.costs.chosen().is_some_and(|cost| cost.action == ChosenCostAction::Sacrifice)
     }
 
     fn cause(&self) -> BatchCause {
@@ -417,7 +429,21 @@ impl RulesTxn {
                         from: Some(Zone::Battlefield),
                         appearance,
                         ..
-                    } => receipt.sacrificed && appearance.object == Some(receipt.source.object),
+                    } => {
+                        (receipt.sacrificed && appearance.object == Some(receipt.source.object))
+                            || (receipt.kept
+                                && self.definition(source.card).is_ok_and(|d| {
+                                    d.mana_abilities.iter().any(|a| {
+                                        a.costs.chosen().is_some_and(|cost| {
+                                            cost.action == ChosenCostAction::Sacrifice
+                                                && cost.filter.matches(&appearance.characteristics)
+                                                && (!cost.another
+                                                    || appearance.object != Some(source))
+                                        })
+                                    })
+                                })
+                                && appearance.controller == player)
+                    }
                     history_query::HistoryFact::Life { gain: false, .. } => true,
                     _ => false,
                 }
@@ -763,17 +789,12 @@ impl RulesTxn {
             f = self.saved_frame(activation.resume)?;
         }
         // Mind Stone cannot tap itself for mana while paying its own tap cost.
-        if let Frame::Mana { cast } | Frame::SpendMana { cast } | Frame::Payment { cast } = f
+        if let Frame::Mana { cast } | Frame::SpendMana { cast } | Frame::Payment { cast, .. } = f
             && cast.origin == AnnouncementOrigin::Activated
             && let Ok(top) = self.top()
             && top.source_id()? == source
-            && let StackKind::Activated { ability, .. } = top.kind
-            && self.copiable_definition(source).is_ok_and(|d| {
-                d.activated.get(ability as usize).is_some_and(|a| {
-                    matches!(&a.cost,
-                        ActivationCost::Composite { costs } if costs.tap || costs.sacrifice)
-                        || matches!(&a.cost, ActivationCost::ChooseObjects(cost) if cost.tap_source)
-                })
+            && self.stack_cost_terms(top).is_some_and(|terms| {
+                terms.taps_source() || terms.source_action(ChosenCostAction::Sacrifice)
             })
         {
             return Ok(true);
@@ -829,44 +850,31 @@ impl RulesTxn {
         if !o.present_on_battlefield()
             || o.controller != player
             || !self.is_live(player)
-            || (a.taps_source() && self.tapped_for_costs(o))
-            || a.costs
-                .pay_life
-                .as_ref()
-                .is_some_and(|life| !self.state.rules.players[player.0 as usize].can_pay_life(life))
-            || a.costs
-                .remove_source_counters
-                .as_ref()
-                .is_some_and(|cost| o.counter_count(&cost.kind) < cost.amount)
+            || self
+                .check_activation_source_terms(player, source, &a.costs)
+                .is_err()
             || (a.restriction.is_some()
                 && index.is_none_or(|index| self.mana_ability_index_used(source, index)))
             || a.condition
                 .as_ref()
                 .is_some_and(|c| self.activation_condition_check(player, source, c).is_err())
-            || (a.taps_source()
-                && self.target_is_creature(source)
-                && !o.attack_ready
-                && !self.has_keyword(source, KeywordAbility::Haste)?)
         {
             return Err("invalid permanent mana source or tap eligibility".into());
         }
-        if a.chosen_cost.is_some() && self.mana_tap_objects(player, source, a)?.is_empty() {
-            return Err("no eligible object for mana tap cost".into());
+        if a.costs.chosen().is_some() && self.mana_cost_objects(player, source, a)?.is_empty() {
+            return Err("no eligible object for mana cost".into());
         }
         Ok(())
     }
 
-    fn mana_tap_objects(
+    fn mana_cost_objects(
         &self,
         player: PlayerId,
         source: ObjectId,
         ability: &ManaAbility,
     ) -> Result<Vec<ObjectId>, String> {
-        let cost = ability
-            .chosen_cost
-            .as_ref()
-            .ok_or("missing mana tap cost")?;
-        self.eligible_cost_objects(player, source, cost)
+        let cost = ability.costs.chosen().ok_or("missing chosen mana cost")?;
+        self.eligible_cost_objects(player, source, cost, ability.taps_source())
     }
 
     pub(crate) fn mixed_mana_choices(
@@ -1015,7 +1023,7 @@ impl RulesTxn {
             granted,
             rider: 0,
             decision_id: input.decision_id,
-            stage: if ability.chosen_cost.is_some() {
+            stage: if ability.costs.chosen().is_some() {
                 ManaStage::TapObject
             } else if ability.hybrid_mana.is_empty() {
                 ManaStage::Payment
@@ -1027,6 +1035,7 @@ impl RulesTxn {
             resume: self.save_frame(resume),
             receipts: vec![],
             paid: None,
+            order: None,
         };
         if activation.stage != ManaStage::TapObject && activation.payment_cost().is_none() {
             self.pay_mana_ability(activation, BTreeMap::new(), vec![], None)
@@ -1040,15 +1049,31 @@ impl RulesTxn {
     pub(super) fn permanent_mana_request(
         &self,
         a: &ManaActivation,
-    ) -> Result<Decision<Rules>, String> {
-        match a.stage {
+    ) -> Result<Option<Decision<Rules>>, String> {
+        if a.stage == ManaStage::Order {
+            let selection = a.order.as_ref().ok_or("missing mana cost order")?;
+            if selection.order.is_some() {
+                return Ok(None);
+            }
+            let payment = self.bound_mana_payment(a, selection)?;
+            return Ok(Some(payment.decision(self, payment.orders(self))));
+        }
+        let decision = match a.stage {
+            ManaStage::Order => unreachable!(),
             ManaStage::Hybrid => Ok(self.hybrid_pick(a.player, &a.ability.hybrid_mana)),
             ManaStage::TapObject => Ok(self.pick_objects(
                 a.player,
-                Reason::ChosenObjectCost {
-                    action: ChosenCostAction::Tap,
+                match a
+                    .ability
+                    .costs
+                    .chosen()
+                    .ok_or("missing chosen mana term")?
+                    .action
+                {
+                    ChosenCostAction::Sacrifice => Reason::SacrificeCost,
+                    action => Reason::ChosenObjectCost { action },
                 },
-                self.mana_tap_objects(a.player, a.source, &a.ability)?,
+                self.mana_cost_objects(a.player, a.source, &a.ability)?,
                 1,
             )),
             ManaStage::Payment | ManaStage::Spend => self.payment_decision(
@@ -1082,10 +1107,33 @@ impl RulesTxn {
                     1,
                 ))
             }
-        }
+        }?;
+        Ok(Some(decision))
     }
 
     pub(super) fn permanent_mana_step(&mut self, mut a: ManaActivation) -> Result<(), String> {
+        if a.stage == ManaStage::Order {
+            let mut selection = a.order.take().ok_or("missing mana cost order")?;
+            if let Some(order) = selection.order.take() {
+                return self.settle_mana_ability(a, selection, &order);
+            }
+            let input = self
+                .rules_mut()
+                .pending
+                .take()
+                .ok_or("missing mana cost order answer")?;
+            let Candidate::CostTerm { order } = input.one()? else {
+                return Err("expected mana cost order".into());
+            };
+            let payment = self.bound_mana_payment(&a, &selection)?;
+            validate_order_representative(&payment.orders(self), Some(order))?;
+            selection.order = Some(order.clone());
+            a.order = Some(selection);
+            self.rules_mut().frame = Frame::ManaAbility {
+                activation: Box::new(a),
+            };
+            return Ok(());
+        }
         let input = self
             .rules_mut()
             .pending
@@ -1179,16 +1227,85 @@ impl RulesTxn {
         mut a: ManaActivation,
         spending: BTreeMap<Color, Quantity>,
         restricted: Vec<RestrictedMana>,
-        tapped_other: Option<ObjectId>,
+        selected: Option<ObjectId>,
     ) -> Result<(), String> {
-        self.validate_permanent_mana_costs(a.player, a.source, a.slot())?;
-        let chosen_payment = match (&a.ability.chosen_cost, tapped_other) {
-            (None, None) => None,
-            (Some(cost), Some(object)) => {
-                Some(self.chosen_cost_events(a.player, a.source, cost, &[object])?)
-            }
-            _ => return Err("unpayable mana tap choice".into()),
+        let selection = ManaOrder {
+            spending,
+            restricted,
+            selected,
+            order: None,
         };
+        let payment = self.bound_mana_payment(&a, &selection)?;
+        let orders = payment.orders(self);
+        match orders.as_slice() {
+            [order] => self.settle_mana_ability(a, selection, order),
+            [] => self.resume_mana(self.saved_frame(a.resume)?.clone(), a.receipts),
+            _ => {
+                a.stage = ManaStage::Order;
+                a.order = Some(selection);
+                self.rules_mut().frame = Frame::ManaAbility {
+                    activation: Box::new(a),
+                };
+                Ok(())
+            }
+        }
+    }
+
+    fn bound_mana_payment(
+        &self,
+        a: &ManaActivation,
+        selection: &ManaOrder,
+    ) -> Result<ActivationPayment, String> {
+        self.validate_permanent_mana_costs(a.player, a.source, a.slot())?;
+        match (a.ability.costs.chosen(), selection.selected) {
+            (None, None) => {}
+            (Some(cost), Some(object)) => {
+                if !self
+                    .mana_cost_objects(a.player, a.source, &a.ability)?
+                    .contains(&object)
+                {
+                    return Err("unpayable chosen mana cost".into());
+                }
+                self.chosen_cost_events(a.player, a.source, cost, &[object])?;
+            }
+            _ => return Err("missing exact subject of chosen mana cost".into()),
+        }
+        let mut mana = None;
+        if let Some(cost) = a.payment_cost() {
+            self.validate_spending(
+                a.player,
+                &cost,
+                self.activation_mana_use(a.source, None)?,
+                &selection.spending,
+                &selection.restricted,
+            )?;
+            mana = Some(ProposedEvent::PayManaSelected {
+                player: a.player,
+                cost,
+                spending: selection.spending.clone(),
+                restricted: selection.restricted.clone(),
+            });
+        } else if !selection.spending.is_empty() || !selection.restricted.is_empty() {
+            return Err("unexpected mana allocation".into());
+        }
+        Ok(ActivationPayment::new(
+            &a.ability.costs,
+            a.source,
+            a.player,
+            a.cause(),
+            mana,
+            Quantity::zero(),
+            selection.selected.as_slice(),
+        ))
+    }
+
+    fn settle_mana_ability(
+        &mut self,
+        mut a: ManaActivation,
+        selection: ManaOrder,
+        order: &[u8],
+    ) -> Result<(), String> {
+        let payment = self.bound_mana_payment(&a, &selection)?;
         // No costs are paid until the nested payment succeeds (601.2g-h).
         let pool = &self.state.rules.players[a.player.0 as usize].mana;
         let mut receipt = PermanentManaUndo {
@@ -1214,46 +1331,25 @@ impl RulesTxn {
                 .transpose()?,
             produced: BTreeMap::new(),
             produced_restricted: vec![],
-            spent: spending.clone(),
-            spent_restricted: restricted.clone(),
+            spent: selection.spending,
+            spent_restricted: selection.restricted,
             absent: [Color::W, Color::U, Color::B, Color::R, Color::G, Color::C]
                 .into_iter()
                 .filter(|c| !pool.contains_key(c))
                 .collect(),
-            sacrificed: a.ability.costs.sacrifice,
-            tapped_other,
+            sacrificed: a.ability.costs.source_action(ChosenCostAction::Sacrifice),
+            tapped_other: selection.selected.filter(|_| {
+                a.ability
+                    .costs
+                    .chosen()
+                    .is_some_and(|cost| cost.action == ChosenCostAction::Tap)
+            }),
             cost_events: vec![],
             kept: !a.reversible(),
             ledger: LedgerDelta::default(),
         };
-        let cause = a.cause();
-        if let Some(cost) = a.payment_cost() {
-            self.validate_spending(
-                a.player,
-                &cost,
-                self.activation_mana_use(a.source, None)?,
-                &spending,
-                &restricted,
-            )?;
-            self.commit(
-                ProposedEvent::PayManaSelected {
-                    player: a.player,
-                    cost,
-                    spending,
-                    restricted,
-                },
-                cause.clone(),
-            )?;
-        }
         let history = self.state.rules.history.clone();
-        let ((), journal) = self.with_actual_journal(|txn| {
-            if let Some(group) = chosen_payment {
-                txn.commit_batch(cause, group)?;
-                Ok(())
-            } else {
-                txn.pay_permanent_source_costs(a.source, a.player, &a.ability.costs, cause)
-            }
-        })?;
+        let (_, journal) = self.with_actual_journal(|txn| payment.settle(txn, order))?;
         // CR 733.1: `kept` is the rules flag set above from the ability
         // alone, never inferred from what its costs wrote. A reversible
         // activation keeps the ledger change its costs published, and a
@@ -1291,80 +1387,6 @@ impl RulesTxn {
                 Ok(())
             }
         }
-    }
-    pub(super) fn permanent_source_costs_payable(
-        &self,
-        source: ObjectId,
-        player: PlayerId,
-        costs: &PermanentActivationCosts,
-    ) -> bool {
-        self.current(source).is_ok_and(|o| {
-            o.present_on_battlefield()
-                && o.controller == player
-                && !(costs.tap && self.tapped_for_costs(o))
-                && costs
-                    .remove_source_counters
-                    .as_ref()
-                    .is_none_or(|cost| o.counter_count(&cost.kind) >= cost.amount)
-                && costs.pay_life.as_ref().is_none_or(|life| {
-                    self.state.rules.players[player.0 as usize].can_pay_life(life)
-                })
-        })
-    }
-    pub(super) fn pay_permanent_source_costs(
-        &mut self,
-        source: ObjectId,
-        player: PlayerId,
-        costs: &PermanentActivationCosts,
-        cause: BatchCause,
-    ) -> Result<(), String> {
-        if !self.permanent_source_costs_payable(source, player, costs) {
-            return Err("unpayable permanent source costs".into());
-        }
-        let mut children = vec![];
-        // CR 118.3/605.3b: counter removal pays the cost before the other
-        // terms; the enclosing staged rule step owns rollback.
-        if let Some(cost) = &costs.remove_source_counters {
-            children.push(EventGroup::Occurrence {
-                proposed: ProposedEvent::PayCounterCost {
-                    object: source,
-                    cost: CounterCost::Remove {
-                        counters: CounterAmount {
-                            counter: cost.kind.clone(),
-                            amount: cost.amount.clone(),
-                        },
-                    },
-                },
-            });
-        }
-        if costs.tap {
-            children.push(EventGroup::Occurrence {
-                proposed: ProposedEvent::Tap { object: source },
-            });
-        }
-        // CR 119.4: paying life is loss of life, never damage.
-        if let Some(life) = &costs.pay_life {
-            children.push(EventGroup::Occurrence {
-                proposed: ProposedEvent::LoseLife {
-                    player,
-                    amount: life.clone(),
-                },
-            });
-        }
-        if costs.sacrifice {
-            children.push(EventGroup::Occurrence {
-                proposed: ProposedEvent::Sacrifice {
-                    object: source,
-                    player,
-                },
-            });
-        }
-        if costs.remove_source_counters.is_some() {
-            self.commit_counter_cost_batch(cause, EventGroup::Ordered { children })?;
-        } else if !children.is_empty() {
-            self.commit_batch(cause, EventGroup::Ordered { children })?;
-        }
-        Ok(())
     }
     fn mana_count(
         &self,
@@ -2014,7 +2036,7 @@ impl RulesTxn {
             && let Some(input) = &self.state.rules.pending
             && let Ok(Candidate::Object { object }) = input.one()
             && !self
-                .mana_tap_objects(activation.player, activation.source, &activation.ability)?
+                .mana_cost_objects(activation.player, activation.source, &activation.ability)?
                 .contains(object)
         {
             self.rules_mut().pending = None;
@@ -2067,19 +2089,30 @@ impl RulesTxn {
                 || !self.mana_resume_player(self.saved_frame(a.resume)?, a.player)
                 || (a.stage == ManaStage::Color) != a.paid.is_some()
                 || !a.hybrid_bound()
+                || (a.stage == ManaStage::Order) != a.order.is_some()
                 || (a.stage == ManaStage::TapObject)
-                    != (a.ability.chosen_cost.is_some() && a.paid.is_none())
+                    != (a.ability.costs.chosen().is_some() && a.paid.is_none() && a.order.is_none())
                 || (a.stage == ManaStage::Hybrid && !a.receipts.is_empty())
                 || a.receipts.iter().any(|r| r.player != a.player)
             {
                 return Err("nested mana snapshot invariant".into());
             }
             self.validate_mana_receipt_conditions(&a.receipts)?;
+            if let Some(selection) = &a.order {
+                let payment = self.bound_mana_payment(a, selection)?;
+                validate_order_representative(&payment.orders(self), selection.order.as_deref())?;
+            }
             // The suspended ability's own receipt names this exact printed
             // ability: it carries evidence exactly when that ability has a
             // condition.
             if let Some(paid) = &a.paid {
-                if a.ability.chosen_cost.is_some() != paid.tapped_other.is_some() {
+                if a.ability
+                    .costs
+                    .chosen()
+                    .is_some_and(|c| c.action == ChosenCostAction::Tap)
+                    != paid.tapped_other.is_some()
+                    || paid.kept == a.reversible()
+                {
                     return Err("snapshot mana tap evidence invariant".into());
                 }
                 if a.ability.condition.is_some()

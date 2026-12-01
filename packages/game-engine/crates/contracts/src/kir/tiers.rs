@@ -12,7 +12,7 @@
 //! | [`ExecutionTier::Hosting`] | every decision it raises has source labels and a client control | hosting |
 use super::*;
 use crate::{
-    AcceptedArchive, ActivationCost, Capability, Definition, FunctioningZone, Instruction,
+    AcceptedArchive, Capability, ChosenCostAction, Definition, FunctioningZone, Instruction,
     SpellProgram, TriggerCondition,
 };
 
@@ -132,6 +132,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::StackAbilityTargetV1
         | C::CounterStackObjectV1
         | C::TapSourceCostV1
+        | C::OrderCostsV1
         | C::ManaActivationCostV1
         | C::AnyDamageTargetV1
         | C::NoncombatDamageV1
@@ -302,7 +303,9 @@ pub(crate) fn spell_cost_object(d: &Definition, p: &SpellProgram) -> bool {
 /// CR 602.2b, 118.8: an activation's cost records exactly one object when it
 /// is a mandatory sacrifice of one selected permanent.
 pub(crate) fn activation_cost_object(a: &crate::ActivatedAbility) -> bool {
-    matches!(a.cost, ActivationCost::SacrificePermanent { count: 1, .. })
+    a.cost
+        .chosen()
+        .is_some_and(|cost| cost.action == ChosenCostAction::Sacrifice && cost.count == 1)
 }
 
 /// Review of a definition’s checked execution paths, independent of its
@@ -425,8 +428,8 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
         && d.mana_abilities.len() <= 1
         && d.mana_abilities.iter().all(|a| {
             a.condition.is_none()
-                && a.costs.remove_source_counters.is_none()
-                && a.chosen_cost.is_none()
+                && a.costs.removed_counters().is_none()
+                && a.costs.chosen().is_none()
         })
         && d.activated.iter().all(reviewed_stack_activation)
 }
@@ -437,25 +440,16 @@ fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
         && a.restriction.is_none()
         && !crate::cycling::typecycling_activation(a)
         && !crate::cycling::hand_discard_draw_activation(a)
-        && match &a.cost {
-            ActivationCost::ChooseObjects(_) | ActivationCost::ExileSource { .. } => false,
-            ActivationCost::Composite { costs } => {
-                costs.remove_source_counters.is_none() && costs.pay_life.is_none()
-            }
-            ActivationCost::SacrificePermanent {
-                count,
-                filter,
-                tap,
-                another,
-                ..
-            } => {
-                *count == 1
-                    && (!filter.types.is_empty() || !filter.subtypes.is_empty())
-                    && !tap
-                    && !another
-            }
-            _ => true,
-        }
+        && !a.cost.source_action(ChosenCostAction::ExileFromGraveyard)
+        && a.cost.removed_counters().is_none()
+        && (a.cost.life().is_none() || a.cost.tap_life_sacrifice())
+        && a.cost.chosen().is_none_or(|cost| {
+            cost.action == ChosenCostAction::Sacrifice
+                && cost.count == 1
+                && (!cost.filter.types.is_empty() || !cost.filter.subtypes.is_empty())
+                && !a.cost.taps_source()
+                && !cost.another
+        })
 }
 
 /// Surfaces that have yet to earn `tier` and whether a checked execution

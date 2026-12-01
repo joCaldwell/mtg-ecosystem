@@ -3,7 +3,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_compiler::CompileResult;
-use mtg_contracts::{Capability, ChosenCostAction, ChosenCostFilter, kir};
+use mtg_contracts::{
+    Capability, CardKind, ChosenCostAction, CostTerm, ObjectCost, SacrificeFilter, kir,
+};
 
 const CURRENT: &str = mtg_witness::CURRENT_MANIFEST;
 const SENTINEL: &str =
@@ -19,12 +21,23 @@ fn chosen_mana_tap_validates_the_filter_before_deriving_tiers() {
     let CompileResult::Lowered { mut definition } = result else {
         panic!("Jaspera Sentinel rejected: {result:?}");
     };
-    for filter in [ChosenCostFilter::Any, ChosenCostFilter::ArtifactOrCreature] {
-        definition.mana_abilities[0]
-            .chosen_cost
-            .as_mut()
-            .unwrap()
-            .filter = filter;
+    for filter in [
+        SacrificeFilter::default(),
+        SacrificeFilter {
+            types: vec![CardKind::Artifact, CardKind::Creature],
+            ..Default::default()
+        },
+    ] {
+        let [
+            CostTerm::TapSource,
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(cost),
+            },
+        ] = definition.mana_abilities[0].costs.0.as_mut_slice()
+        else {
+            panic!("expected tap symbol and a chosen tap term");
+        };
+        cost.filter = filter;
         assert_eq!(
             definition.validate().unwrap_err(),
             "cell:mana:chosen-tap-cost"
@@ -47,7 +60,7 @@ fn board(record: &str, name: &str, in_hand: bool) -> Board {
         definition
             .mana_abilities
             .iter()
-            .any(|ability| ability.chosen_cost.is_some())
+            .any(|ability| ability.costs.chosen().is_some())
     );
     let mut catalog = FixtureCatalog::Witness.get().clone();
     catalog.definitions.push(*definition);

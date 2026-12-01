@@ -351,7 +351,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
     let this = |noun: &str| json!({"cost":"sacrifice","what":{"ref":"this","noun":noun}});
     assert_eq!(
         costs::lower(&artifact, &costs(json!([{"cost":"tap-self"}]))).unwrap(),
-        ActivationCost::TapSource
+        ActivationCost(vec![CostTerm::TapSource])
     );
     assert_eq!(
         costs::lower(
@@ -359,25 +359,39 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
             &costs(json!([{"cost":"mana","symbols":["2"]},{"cost":"tap-self"},this("artifact")]))
         )
         .unwrap(),
-        ActivationCost::Composite {
-            costs: PermanentActivationCosts {
-                remove_source_counters: None,
-                tap: true,
-                mana: Some(mana_cost("{2}").unwrap()),
-                sacrifice: true,
-                pay_life: None,
+        ActivationCost(vec![
+            CostTerm::Mana {
+                cost: mana_cost("{2}").unwrap()
+            },
+            CostTerm::TapSource,
+            CostTerm::Object {
+                cost: ObjectCost::Source {
+                    action: ChosenCostAction::Sacrifice
+                }
             }
-        }
+        ])
     );
-    // CR 701.21a: the exact creature source keeps its dedicated cost.
+    // CR 701.21a: the printed source is an exact object in either type.
     assert_eq!(
         costs::lower(&card(CardKind::Creature), &costs(json!([this("creature")]))).unwrap(),
-        ActivationCost::SacrificeSource
+        ActivationCost(vec![CostTerm::Object {
+            cost: ObjectCost::Source {
+                action: ChosenCostAction::Sacrifice
+            }
+        }])
     );
-    assert!(matches!(
-        costs::lower(&card(CardKind::Enchantment), &costs(json!([this("enchantment")]))).unwrap(),
-        ActivationCost::Composite { costs } if costs.sacrifice && !costs.tap && costs.mana.is_none()
-    ));
+    assert_eq!(
+        costs::lower(
+            &card(CardKind::Enchantment),
+            &costs(json!([this("enchantment")]))
+        )
+        .unwrap(),
+        ActivationCost(vec![CostTerm::Object {
+            cost: ObjectCost::Source {
+                action: ChosenCostAction::Sacrifice
+            }
+        }])
+    );
     // A self reference must name one of the card's own types (CR 201.5).
     assert!(costs::lower(&artifact, &costs(json!([this("creature")]))).is_err());
     let another = json!({"cost":"sacrifice","what":{"ref":"filter","filter":{"types":["creature"]},
@@ -387,12 +401,19 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
             &artifact,
             &costs(json!([{"cost":"mana","symbols":["1"]},another]))
         )
-        .unwrap(),
-        ActivationCost::SacrificePermanent {
-            count: 1,
-            mana: Some(_),
-            ..
-        }
+        .unwrap()
+        .0
+        .as_slice(),
+        [
+            CostTerm::Mana { .. },
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(ChosenObjectCost {
+                    count: 1,
+                    action: ChosenCostAction::Sacrifice,
+                    ..
+                })
+            }
+        ]
     ));
     // CR 602.2b: the source tap is paid with the chosen sacrifice; "another"
     // excludes the source and a count chooses several (CR 109.1, 701.21a).
@@ -400,17 +421,21 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
         "filter":{"types":["artifact"],"other":true},"count":{"amount":"fixed","value":2}}});
     assert_eq!(
         costs::lower(&artifact, &costs(json!([{"cost":"tap-self"},others]))).unwrap(),
-        ActivationCost::SacrificePermanent {
-            count: 2,
-            filter: SacrificeFilter {
-                types: vec![CardKind::Artifact],
-                subtypes: vec![],
-                ..Default::default()
-            },
-            mana: None,
-            tap: true,
-            another: true,
-        }
+        ActivationCost(vec![
+            CostTerm::TapSource,
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(ChosenObjectCost {
+                    count: 2,
+                    filter: SacrificeFilter {
+                        types: vec![CardKind::Artifact],
+                        ..Default::default()
+                    },
+                    another: true,
+                    minimum_power: None,
+                    action: ChosenCostAction::Sacrifice,
+                })
+            }
+        ])
     );
     let life = json!({"cost":"pay-life","amount":{"amount":"fixed","value":1}});
     let counter = |noun: &str, kind: &str| {
@@ -427,18 +452,18 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
             )
         )
         .unwrap(),
-        ActivationCost::Composite {
-            costs: PermanentActivationCosts {
-                remove_source_counters: Some(RemoveCounterCost {
+        ActivationCost(vec![
+            CostTerm::Mana {
+                cost: mana_cost("{B}").unwrap()
+            },
+            CostTerm::PayLife { amount: 1.into() },
+            CostTerm::RemoveSourceCounters {
+                cost: RemoveCounterCost {
                     kind: kir::CounterKind::PlusOnePlusOne,
                     amount: 1.into(),
-                }),
-                tap: false,
-                mana: Some(mana_cost("{B}").unwrap()),
-                sacrifice: false,
-                pay_life: Some(1.into()),
+                }
             }
-        }
+        ])
     );
     assert_eq!(
         costs::lower(
@@ -446,7 +471,15 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
             &costs(json!([{"cost":"tap-self"},life.clone(),this("artifact")]))
         )
         .unwrap(),
-        ActivationCost::TapPayLifeSacrificeSource { life: 1.into() }
+        ActivationCost(vec![
+            CostTerm::TapSource,
+            CostTerm::PayLife { amount: 1.into() },
+            CostTerm::Object {
+                cost: ObjectCost::Source {
+                    action: ChosenCostAction::Sacrifice
+                }
+            }
+        ])
     );
     for unsupported in [
         json!([]),
@@ -455,7 +488,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
         json!([{"cost":"mana","symbols":["C"]}]),
         json!([{"cost":"mana","symbols":["{1}"]}]),
         json!([this("artifact"), another]),
-        json!([life.clone(), another]),
+        json!([another, another]),
         json!([counter("creature", "+1/+1")]),
         json!([counter("creature", "-1/-1")]),
     ] {
@@ -1140,9 +1173,15 @@ fn composed_blocks_keep_their_printed_order_cost_and_operands() {
         panic!("one activation")
     };
     assert!(matches!(
-        &ability.cost,
-        ActivationCost::Composite { costs }
-            if costs.tap && costs.sacrifice && costs.mana.is_none()
+        ability.cost.0.as_slice(),
+        [
+            CostTerm::TapSource,
+            CostTerm::Object {
+                cost: ObjectCost::Source {
+                    action: ChosenCostAction::Sacrifice
+                }
+            }
+        ]
     ));
     assert!(matches!(
         ability.program.instructions.as_slice(),
@@ -1155,8 +1194,12 @@ fn composed_blocks_keep_their_printed_order_cost_and_operands() {
     // An enchantment sacrifices itself; the self noun is the card's own type.
     let seal = composed(SEAL);
     assert!(matches!(
-        &seal.activated[0].cost,
-        ActivationCost::Composite { costs } if costs.sacrifice && !costs.tap && costs.mana.is_none()
+        seal.activated[0].cost.0.as_slice(),
+        [CostTerm::Object {
+            cost: ObjectCost::Source {
+                action: ChosenCostAction::Sacrifice
+            }
+        }]
     ));
     // A land's own entry replacement, entry trigger and mana ability.
     let marsh = composed(MARSH);

@@ -29,7 +29,10 @@ fn prepared() -> Prepared {
                     .capabilities
                     .contains(&Capability::TapSourceDestroyV1)
             );
-            assert_eq!(definition.activated[0].cost, ActivationCost::TapSource);
+            assert_eq!(
+                definition.activated[0].cost.0,
+                [mtg_contracts::CostTerm::TapSource]
+            );
         }
         if let Some(existing) = catalog.definition_by_oracle_id(&definition.oracle_id) {
             assert_eq!(existing, definition.as_ref());

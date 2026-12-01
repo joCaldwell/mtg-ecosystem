@@ -204,6 +204,14 @@ impl RulesTxn {
         };
         let mut source = None;
         let text = match candidate {
+            Candidate::CostTerm { order } => format!(
+                "Pay costs in order {}",
+                order
+                    .iter()
+                    .map(|i| (u16::from(*i) + 1).to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             Candidate::Action { action } => match action {
                 Action::Pass => "Pass priority".into(),
                 Action::PlayLand { .. } => "Play land".into(),

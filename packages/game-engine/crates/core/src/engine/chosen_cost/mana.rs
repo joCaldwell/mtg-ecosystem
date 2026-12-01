@@ -47,9 +47,9 @@ impl RulesTxn {
         player: PlayerId,
         source: ObjectId,
         cost: &ChosenObjectCost,
+        reserve_source_tap: bool,
         mana: &ManaCost,
         eligible: &[ObjectId],
-        count: usize,
     ) -> Result<bool, String> {
         let use_on = self.activation_mana_use(source, None)?;
         let initial =
@@ -57,13 +57,13 @@ impl RulesTxn {
         if initial.paid() {
             return Ok(true);
         }
-        let can_spend = eligible.len() - count;
+        let can_spend = eligible.len() - cost.count as usize;
         let mut plans = BTreeMap::from([(initial, 0usize)]);
         for object in self.state.rules.objects.values() {
             if !object.present_on_battlefield()
                 || object.controller != player
                 || object.tapped
-                || (cost.tap_source && object.id == source)
+                || (reserve_source_tap && object.id == source)
             {
                 continue;
             }
@@ -131,13 +131,13 @@ impl RulesTxn {
                     // Inputs, life and riders would require simulating their order.
                     if ability.spend_restriction.is_some()
                         || !ability.taps_source()
-                        || ability.chosen_cost.is_some()
-                        || ability.costs.mana.is_some()
+                        || ability.costs.chosen().is_some()
+                        || ability.costs.mana().is_some()
                         // CR 107.4e: a hybrid input is a mana cost too.
                         || !ability.hybrid_mana.is_empty()
-                        || ability.costs.pay_life.is_some()
+                        || ability.costs.life().is_some()
                         || !ability.riders.is_empty()
-                        || ability.costs.remove_source_counters.is_some()
+                        || ability.costs.removed_counters().is_some()
                     {
                         continue;
                     }

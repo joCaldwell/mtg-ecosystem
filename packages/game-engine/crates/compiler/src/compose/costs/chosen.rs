@@ -2,7 +2,6 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use ChosenCostAction::{Discard, ExileFromGraveyard, Tap};
-use ChosenCostFilter::{Any, ArtifactOrCreature, Subtype, Type};
 
 pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
     use ast::ObjectFilterCls::{Card, Permanent};
@@ -41,9 +40,9 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
         .into_iter()
         .filter(|field| *field != "other" && !fixed.contains(field))
         .collect();
-    let filter = match keys.as_slice() {
-        [] if action != Tap => Any,
-        ["cls"] if action == Tap && quality.cls == Some(Permanent) => Any,
+    let (types, subtypes) = match keys.as_slice() {
+        [] if action != Tap => (vec![], vec![]),
+        ["cls"] if action == Tap && quality.cls == Some(Permanent) => (vec![], vec![]),
         ["types"] => {
             let [kind] = strings(&quality.types) else {
                 return Err(gap());
@@ -52,7 +51,7 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
             if action == Tap && matches!(kind, CardKind::Instant | CardKind::Sorcery) {
                 return Err(gap());
             }
-            Type(kind)
+            (vec![kind], vec![])
         }
         ["subtypes"] if action != Discard => {
             let [subtype] = strings(&quality.subtypes) else {
@@ -61,7 +60,7 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
             if subtype.is_empty() {
                 return Err(gap());
             }
-            Subtype(subtype.clone())
+            (vec![], vec![subtype.clone()])
         }
         ["all_of"]
             if action == Tap
@@ -73,18 +72,20 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
                         kinds == ["artifact", "creature"] || kinds == ["creature", "artifact"]
                     }) =>
         {
-            ArtifactOrCreature
+            (vec![CardKind::Artifact, CardKind::Creature], vec![])
         }
         _ => return Err(gap()),
     };
     Ok(ChosenObjectCost {
         minimum_power: None,
         action,
-        filter,
+        filter: SacrificeFilter {
+            types,
+            subtypes,
+            ..Default::default()
+        },
         count,
         another,
-        tap_source: false,
-        mana: None,
     })
 }
 
@@ -116,6 +117,7 @@ pub(super) fn matches_printed(cost: &ChosenObjectCost, term: &str) -> bool {
         Discard => ("Discard ", ""),
         Tap => ("Tap ", " you control"),
         ExileFromGraveyard => ("Exile ", " from your graveyard"),
+        ChosenCostAction::Sacrifice => return false,
     };
     let Some(words) = term.strip_prefix(verb).and_then(|t| t.strip_suffix(suffix)) else {
         return false;
@@ -164,8 +166,11 @@ pub(super) fn matches_printed(cost: &ChosenObjectCost, term: &str) -> bool {
             noun.to_owned()
         }
     };
-    let quality = match &cost.filter {
-        Any => {
+    let quality = match (
+        cost.filter.types.as_slice(),
+        cost.filter.subtypes.as_slice(),
+    ) {
+        ([], []) => {
             return compound
                 == name(if cost.action == Tap {
                     "permanent"
@@ -173,7 +178,7 @@ pub(super) fn matches_printed(cost: &ChosenObjectCost, term: &str) -> bool {
                     "card"
                 });
         }
-        Type(kind) => match kind {
+        ([kind], []) => match kind {
             CardKind::Artifact => "artifact",
             CardKind::Creature => "creature",
             CardKind::Planeswalker => "planeswalker",
@@ -182,14 +187,15 @@ pub(super) fn matches_printed(cost: &ChosenObjectCost, term: &str) -> bool {
             CardKind::Land => "land",
             CardKind::Sorcery => "sorcery",
         },
-        Subtype(subtype) => subtype,
-        ArtifactOrCreature => {
+        ([], [subtype]) => subtype,
+        ([CardKind::Artifact, CardKind::Creature], []) => {
             let (artifact, creature) = (name("artifact"), name("creature"));
             return [" or ", " and/or "].iter().any(|join| {
                 compound == format!("{artifact}{join}{creature}")
                     || compound == format!("{creature}{join}{artifact}")
             });
         }
+        _ => return false,
     };
     if cost.action == Tap {
         compound == name(quality)

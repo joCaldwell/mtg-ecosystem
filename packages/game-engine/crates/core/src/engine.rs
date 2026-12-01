@@ -159,6 +159,7 @@ pub use history::History;
 pub mod recovery;
 pub use recovery::SnapshotVerifier;
 pub mod actions;
+mod activation_payment;
 pub mod divided_counters;
 
 pub mod frame;
