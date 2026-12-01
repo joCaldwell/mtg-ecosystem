@@ -3741,12 +3741,18 @@ impl RulesTxn {
                             && self.stack_entry_complete(entry)
                     })
             }
+            (TriggerOccurrenceId::Batch(id), TriggerEventWitness::CardDrawn { player, member, .. }) =>
+                member.occurrence == *id && self.history_member_matches(member, *player,
+                    |fact| matches!(fact, history_query::HistoryFact::Drew {})),
+            (TriggerOccurrenceId::Batch(id), TriggerEventWitness::LifeGained { player, member, amount, .. }) =>
+                member.occurrence == *id && self.history_member_matches(member, *player,
+                    |fact| matches!(fact, history_query::HistoryFact::Life { gain: true, amount: recorded } if recorded == amount)),
+            (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Discarded { player, member, cycled, .. }) =>
+                member.occurrence == *id && self.history_member_matches(member, *player,
+                    |fact| matches!(fact, history_query::HistoryFact::Discarded { cycled: recorded } if recorded == cycled)),
             (
                 TriggerOccurrenceId::Batch(id),
-                TriggerEventWitness::CardDrawn { member, .. }
-                | TriggerEventWitness::LifeGained { member, .. }
-                | TriggerEventWitness::Discarded { member, .. }
-                | TriggerEventWitness::CounterChanged { member, .. }
+                TriggerEventWitness::CounterChanged { member, .. }
                 | TriggerEventWitness::ZoneChange { member, .. },
             ) => member.occurrence == *id && id.batch < self.state.rules.next_batch_id,
             (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Grouped { members, .. }) => {
@@ -3764,6 +3770,20 @@ impl RulesTxn {
             }
             _ => false,
         }
+    }
+
+    fn history_member_matches(
+        &self,
+        id: &EventId,
+        player: PlayerId,
+        predicate: impl Fn(&history_query::HistoryFact) -> bool,
+    ) -> bool {
+        id.occurrence.batch < self.state.rules.next_batch_id
+            && self.state.rules.history.records.iter().any(|row| {
+                matches!(&row.id, HistoryId::Actual(member) if member == id)
+                    && row.player == player
+                    && predicate(&row.fact)
+            })
     }
 
     fn validate_trigger_occurrence<'a>(

@@ -467,13 +467,22 @@ impl RulesTxn {
     ) -> bool {
         let actor = record.player;
         let appearance_holds = |filter: &Pred, appearance: &ObjectBefore| {
+            // CR 701.27: transforming changes the face, not the incarnation.
+            let same_incarnation = |id: ObjectId| ObjectId {
+                face: CardFace::Front,
+                ..id
+            };
             let frozen = self.frozen_event_fact(appearance);
             triggers::holds(
                 filter,
                 Some(&frozen),
                 context.controller,
-                appearance.object,
-                &|r| (r == &Ref::Source).then_some(context.source).flatten(),
+                same_incarnation(appearance.object),
+                &|r| {
+                    (r == &Ref::Source)
+                        .then_some(context.source.map(same_incarnation))
+                        .flatten()
+                },
             )
         };
         match (event, &record.fact) {

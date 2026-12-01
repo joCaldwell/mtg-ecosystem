@@ -316,17 +316,10 @@ fn sacrificed_mana_receipt() -> String {
                 );
                 map.insert(
                     "ledger".into(),
-                    serde_json::json!({ "seats": [{
-                        "seat": PlayerId(0),
-                        "permanent_left": true,
-                        "creature_died": true,
-                        "artifacts_entered": 1,
-                        "creatures_entered": 1,
-                        "nonlands_entered": 1,
-                        "tokens_created": 1,
-                        "life_gains": 1,
-                        "life_gained": Quantity::from(2),
-                        "cycles": 1,
+                    serde_json::json!({ "records": [{
+                        "id": {"actual": {"occurrence": {"batch": 1, "path": [0]}, "member": 0}},
+                        "turn": 1, "combat": null, "player": PlayerId(0),
+                        "fact": {"fact": "life", "gain": false, "amount": Quantity::from(2)}
                     }] }),
                 );
                 true
@@ -1862,7 +1855,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             sample["state"]["history"]["records"] = serde_json::json!([
                 {
                     "id": {"actual": {"occurrence": {"batch": 0, "path": []}, "member": 0}},
-                    "turn": 1, "combat": null, "player": 0, "fact": {"fact": "life", "gain": true, "amount": 2}
+                    "turn": 1, "combat": null, "player": 0, "fact": {"fact": "life", "gain": true, "amount": Quantity::from(2)}
                 },
                 {
                     "id": {"actual": {"occurrence": {"batch": 1, "path": []}, "member": 0}},

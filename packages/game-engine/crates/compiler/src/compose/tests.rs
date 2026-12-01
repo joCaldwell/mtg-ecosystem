@@ -3284,9 +3284,30 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
     };
     let plain = |pattern: &str| {
         format!(
-            "Event {{ pattern: {pattern}, intervening_if: None, once_each_turn: false, your_turn: false }}"
+            "Event {{ pattern: {pattern}, intervening_if: None, match_if: None, once_each_turn: false, your_turn: false }}"
         )
     };
+    let casts = |cmp, value| {
+        kir::HistoryQuery::casts(
+            kir::HistoryWindow::Turn,
+            kir::HistoryPlayer::Controller,
+            kir::HistoryCast::default(),
+        )
+        .compare(cmp, value)
+    };
+    let departure = kir::HistoryQuery {
+        aggregate: kir::HistoryAggregate::Exists {},
+        ..kir::HistoryQuery::count(
+            kir::HistoryWindow::Turn,
+            kir::HistoryEvent::Move {
+                from: kir::HistoryZone::Battlefield,
+                to: kir::HistoryZone::Any,
+                object: kir::Pred::default(),
+            },
+            kir::HistoryPlayer::Controller,
+        )
+    }
+    .compare(kir::Cmp::AtLeast, 1.into());
     let source = "Pred([Is { object: Source }])";
     let controller = "Is { who: Controller { role: AbilityController } }";
     let cases = [
@@ -3307,7 +3328,7 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
         (both_cuts!("419f4648-2ace-4bd4-9ae4-8d456688c089"), plain("Dies { object: Pred([Type { kind: Creature }]) }")),
         (
             both_cuts!("322f44f0-e6da-4ee0-b474-e7d5e9a461c5"),
-            "Event { pattern: Dies { object: Pred([Type { kind: Creature }, IsNot { object: Source }]) }, intervening_if: None, once_each_turn: true, your_turn: false }".into(),
+            "Event { pattern: Dies { object: Pred([Type { kind: Creature }, IsNot { object: Source }]) }, intervening_if: None, match_if: None, once_each_turn: true, your_turn: false }".into(),
         ),
         // Player subjects.
         (both_cuts!("2876e74f-a242-4995-9702-0b737a1ab67a"), plain(&format!("Draws {{ player: {controller} }}"))),
@@ -3318,19 +3339,19 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
         // Intervening-if (CR 603.4): control, turn history, source status, negated cast count.
         (
             both_cuts!("60e3ccf2-63f5-4435-a752-1d82fefb55d7"),
-            format!("Event {{ pattern: Enters {{ object: {source} }}, intervening_if: Some(Exists {{ set: Matching {{ zone: Battlefield, filter: Pred([Type {{ kind: Enchantment }}, ControlledBy {{ player: {controller} }}]) }} }}), once_each_turn: false, your_turn: false }}"),
+            format!("Event {{ pattern: Enters {{ object: {source} }}, intervening_if: Some(Exists {{ set: Matching {{ zone: Battlefield, filter: Pred([Type {{ kind: Enchantment }}, ControlledBy {{ player: {controller} }}]) }} }}), match_if: None, once_each_turn: false, your_turn: false }}"),
         ),
         (
             both_cuts!("009a399b-c78e-475b-8bc3-7db2afc9d676"),
-            format!("Event {{ pattern: Enters {{ object: {source} }}, intervening_if: Some(TurnHistory {{ fact: PermanentLeftUnderYourControl, cmp: AtLeast, value: Quantity(1) }}), once_each_turn: false, your_turn: false }}"),
+            format!("Event {{ pattern: Enters {{ object: {source} }}, intervening_if: Some({departure:?}), match_if: None, once_each_turn: false, your_turn: false }}"),
         ),
         (
             both_cuts!("d26b27db-a567-4631-b4b6-7294222fbdd1"),
-            "Event { pattern: StepBegins { step: Draw, active: EachPlayer }, intervening_if: Some(Satisfies { object: Source, filter: Pred([Untapped]) }), once_each_turn: false, your_turn: false }".into(),
+            "Event { pattern: StepBegins { step: Draw, active: EachPlayer }, intervening_if: Some(Satisfies { object: Source, filter: Pred([Untapped]) }), match_if: None, once_each_turn: false, your_turn: false }".into(),
         ),
         (
             both_cuts!("4d67357c-5939-45c8-a656-aaf76728a5a6"),
-            format!("Event {{ pattern: StepBegins {{ step: End, active: {controller} }}, intervening_if: Some(TurnHistory {{ fact: SpellsCast, cmp: Exactly, value: Quantity(0) }}), once_each_turn: false, your_turn: false }}"),
+            format!("Event {{ pattern: StepBegins {{ step: End, active: {controller} }}, intervening_if: Some({:?}), match_if: None, once_each_turn: false, your_turn: false }}", casts(kir::Cmp::Exactly, 0.into())),
         ),
         // "this creature or another creature [you control] dies" is one death
         // matched by either alternative, the source by identity (CR 603.2c, 700.7).
@@ -3468,13 +3489,14 @@ fn trigger_dispatch_pins_subjects_precedence_intervening_and_rejections() {
     // Intervening-if: the neighbouring statuses, counts and polarity.
     assert_eq!(
         event(&ability(mine, 0, |a| a["condition"]["status"] = json!("tapped"))),
-        "Event { pattern: StepBegins { step: Draw, active: EachPlayer }, intervening_if: Some(Satisfies { object: Source, filter: Pred([Tapped]) }), once_each_turn: false, your_turn: false }"
+        "Event { pattern: StepBegins { step: Draw, active: EachPlayer }, intervening_if: Some(Satisfies { object: Source, filter: Pred([Tapped]) }), match_if: None, once_each_turn: false, your_turn: false }"
     );
     assert_eq!(
         event(&ability(ambusher, 2, |a| a["condition"] =
             a["condition"]["of"].clone())),
         format!(
-            "Event {{ pattern: StepBegins {{ step: End, active: {controller} }}, intervening_if: Some(TurnHistory {{ fact: SpellsCast, cmp: AtLeast, value: Quantity(1) }}), once_each_turn: false, your_turn: false }}"
+            "Event {{ pattern: StepBegins {{ step: End, active: {controller} }}, intervening_if: Some({:?}), match_if: None, once_each_turn: false, your_turn: false }}",
+            casts(kir::Cmp::AtLeast, 1.into())
         )
     );
     let unsupported = (
