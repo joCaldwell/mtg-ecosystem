@@ -426,7 +426,7 @@ Where to extend each kind of thing:
 | To add | Touch |
 | --- | --- |
 | A verb or operand | `contracts/src/kir/verbs.rs`, `signatures.rs`, `check/<verb>.rs`; lowering in `compiler/src/rules/verbs/`; executor in `core/src/engine/kir/exec/` or the established executor it dispatches to |
-| A reference or antecedent | `contracts/src/kir/refs.rs`; `compiler/src/resolution.rs`, `resolution/`, `rules/verbs/antecedent.rs`, `compose/block_account.rs` |
+| A reference or antecedent | `contracts/src/kir/refs.rs`; `compiler/src/compose/block_account.rs` (the one authority), `references.rs` (its per-block table), `rules/verbs/referent.rs` (lowering), `resolution.rs` |
 | A control node or choice | `contracts/src/kir/nodes.rs`; `core/src/engine/kir/control.rs`, `frame.rs` |
 | A trigger event | `contracts/src/kir/events.rs`; `compiler/src/compose/events.rs`, `rules/triggers.rs`; matching in `core/src/engine/triggers.rs`, publication in `actuals.rs`, proposed events in `api/event_vocabulary.rs` |
 | A static or continuous effect | `contracts/src/kir/statics.rs`; `compiler/src/rules/statics.rs`; `core/src/engine/effects.rs`, `ability_layers.rs` |

@@ -45,7 +45,6 @@ pub(super) fn chapters(
             site.index,
             &mut BTreeMap::new(),
             Context::Triggered,
-            |typed| validate_damage_sources(typed, false),
             PlayerBinding::Unbound,
         )?;
         Ok::<_, Failure>(program)

@@ -1,68 +1,6 @@
 //! Triggered abilities and their event subjects (CR 603).
 use super::*;
 
-// CR 120.2b/608.2h: the object specified by the instruction deals damage.
-// An event/cost pronoun is not automatically this invocation's physical
-// source: an ability's bare "it" source is proven only as the first step of
-// an unbound first sentence whose invocation names the source itself. Every
-// other source operand lowers through the damage lowerer's object operand.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-pub(crate) fn validate_damage_sources(
-    effects: &[ast::Sentence],
-    first_it_is_self: bool,
-) -> Result<(), Failure> {
-    /// Whether one step's damage source is bound; `first` is the first
-    /// step of an unbound top-level first sentence; a mode's steps never
-    /// are.
-    fn bound(step: &ast::Effect, first_it_is_self: bool, first: bool) -> bool {
-        match step {
-            ast::Effect::Damage(damage) => {
-                !matches!(damage.source.as_ref(), ast::ObjectRef::It(_))
-                    || first_it_is_self && first
-            }
-            ast::Effect::Modal(modal) => modal
-                .options
-                .iter()
-                .flat_map(|option| &option.effects)
-                .flat_map(|sentence| &sentence.steps)
-                .all(|step| bound(step, first_it_is_self, false)),
-            _ => true,
-        }
-    }
-    let all_bound = effects
-        .iter()
-        .enumerate()
-        .all(|(sentence_index, sentence)| {
-            sentence.steps.iter().enumerate().all(|(step_index, step)| {
-                let first = sentence_index == 0
-                    && step_index == 0
-                    && sentence.bindings.as_ref().is_none_or(Vec::is_empty);
-                bound(step, first_it_is_self, first)
-            })
-        });
-    if !all_bound {
-        return Err(unsupported(
-            "abilities.effects.source",
-            "pronoun damage source requires a first-step proven invocation source",
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn validate_trigger_damage_sources(
-    condition: &TriggerCondition,
-    effects: &[ast::Sentence],
-) -> Result<(), Failure> {
-    // The events whose first-step pronoun "it" is the source itself.
-    let pattern = condition.pattern();
-    let first_it_is_self = pattern.object_role().is_some()
-        || *pattern == EventPattern::self_dies()
-        || *pattern == EventPattern::self_enters()
-        || matches!(pattern, EventPattern::Attacks { attacker } if *attacker == Pred::source())
-        || matches!(pattern, EventPattern::DealsDamage { source, .. } if *source == Pred::source());
-    validate_damage_sources(effects, first_it_is_self)
-}
-
 /// A trigger outside the reviewed forms, or one field of it no lowerer
 /// reads: `trigger:<name>:<field>`.
 pub(crate) fn trigger_field(name: &str, field: &str) -> Failure {
@@ -222,7 +160,6 @@ pub(crate) fn triggered_effects(
             "damage quantity requires a standalone draw sentence",
         ));
     }
-    validate_trigger_damage_sources(condition, effects)?;
     let block_id = source_block(block)?;
     if let Some(instruction) =
         source_dies_nonland_destroy::instruction(condition, effects, intervening, block_id)

@@ -71,7 +71,6 @@ pub(crate) fn delayed(
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     direct_sentence(sentence)?;
     let body = std::slice::from_ref(sentence);
-    validate_damage_sources(body, false)?;
     append_spell_effects(
         &mut program,
         body,

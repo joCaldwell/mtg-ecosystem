@@ -44,7 +44,7 @@ pub(super) fn edit_source<'a>(
 /// Synthetic neighbors test semantic lowering after the printed verifier.
 /// Read the seed through the exact input route, then edit the same card input
 /// the verifier normally hands to composition.
-fn edited_card(archive: &AcceptedArchive, edited: &EditedSource) -> Result<CardSource, Failure> {
+pub(super) fn edited_card(archive: &AcceptedArchive, edited: &EditedSource) -> Result<CardSource, Failure> {
     let verified = ArchiveEvidence::verify_fixture(archive, &edited.original)?.unwrap();
     let mut card = ingest::read_card(verified.card_input())?;
     let shape = &edited.row["source"];
@@ -63,6 +63,29 @@ fn edited_card(archive: &AcceptedArchive, edited: &EditedSource) -> Result<CardS
     // The synthetic source and lines will be checked again by composition.
     card.verified_faces = false;
     Ok(card)
+}
+
+/// The block account of a frozen row, with block `index`'s sentences
+/// replaced by `effects` when given, and that block as composition decodes
+/// it. Install the account for the block before lowering its nodes.
+pub(super) fn accounted(
+    raw: &str,
+    index: usize,
+    effects: Option<Vec<serde_json::Value>>,
+) -> Result<(resolution::Resolution, ast::Ability), Failure> {
+    let edited = edit_source(raw, |row| {
+        if let Some(effects) = effects {
+            let result = &mut row["faces"][0]["result"];
+            result["abilities"][index]["effects"] = effects.into();
+            let abilities = result["abilities"].as_array().unwrap().clone();
+            for (line, ability) in abilities.into_iter().enumerate() {
+                result["lines"][line]["ability"] = ability;
+            }
+        }
+    });
+    let card = edited_card(accepted_manifest(CURRENT).unwrap(), &edited)?;
+    let (resolution, mut typed) = block_account::account(&card)?;
+    Ok((resolution, typed.swap_remove(0).swap_remove(index)))
 }
 
 fn lower<'a>(
@@ -2839,7 +2862,6 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
             3,
             &mut BTreeMap::new(),
             Context::Spell,
-            |_| Ok(()),
             PlayerBinding::Unbound,
         )?;
         Ok::<_, Failure>(program.instructions)
@@ -2964,13 +2986,17 @@ fn delayed_registration_on_self_death_uses_source_identity() {
 /// target. Its owner and the object moved both come from that announcement.
 #[test]
 fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
-    let raw: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../tests/fixtures/cards/049d2e18-8fa9-44d9-8618-f675592cb624.json"
-    ))
-    .unwrap();
+    const RAW: &str =
+        include_str!("../../../../tests/fixtures/cards/049d2e18-8fa9-44d9-8618-f675592cb624.json");
+    let raw: serde_json::Value = serde_json::from_str(RAW).unwrap();
     let effects = raw["faces"][0]["result"]["abilities"][0]["effects"]
         .as_array()
         .unwrap();
+    let (resolution, typed) = accounted(RAW, 0, None).unwrap();
+    let _references = crate::references::install(&typed, resolution.block_refs(0).unwrap());
+    let ast::Ability::Spell(spell) = &typed else {
+        panic!("spell block");
+    };
     let lower = |effects: &[ast::Sentence]| {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         append_effects(
@@ -2979,19 +3005,21 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
             0,
             &mut BTreeMap::new(),
             Context::Spell,
-            |_| Ok(()),
             PlayerBinding::Unbound,
         )?;
         Ok::<_, Failure>(program)
     };
+    // An edited copy keeps the account's entries where its nodes are unchanged.
     let decode = |effects: &[serde_json::Value]| {
-        effects
+        let copy = effects
             .iter()
             .map(ast::Sentence::deserialize)
             .collect::<Result<Vec<_>, _>>()
-            .unwrap()
+            .unwrap();
+        crate::references::copied_sentences(&spell.effects, &copy);
+        copy
     };
-    let program = lower(&decode(effects)).unwrap();
+    let program = lower(&spell.effects).unwrap();
     assert_eq!(program.targets.len(), 1);
     assert!(!program.optional_target);
     assert_eq!(
@@ -3005,8 +3033,10 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
         )]
     );
 
-    let failure = lower(&decode(&effects[1..])).unwrap_err();
-    assert_eq!(failure.reason, "operand:object:unbound_antecedent");
+    // The shuffle's "it" names the declared target, which this lowering
+    // never announced.
+    let failure = lower(&spell.effects[1..]).unwrap_err();
+    assert_eq!(failure.reason, "operand:object:target:unbound");
 
     let mut optional = effects.to_vec();
     optional[0]["steps"][0]["what"]["upTo"] = json!(true);
@@ -3626,12 +3656,6 @@ fn private_looks_lower_from_typed_steps_and_reject_their_neighbours() {
             .as_array_mut()
             .unwrap()
     }
-    let mut row = serde_json::from_str(GLINT_NEST_CRANE).unwrap();
-    let mut typed: Vec<ast::Sentence> = serde_json::from_value(json!(effects(&mut row))).unwrap();
-    assert!(crate::rules::look::certifies_inspection(&typed));
-    typed[1].condition_position = Some(ast::LitAfter::After);
-    assert!(!crate::rules::look::certifies_inspection(&typed));
-
     // Each neighbour rejects whole (often first at the printed account), and
     // the typed row itself rejects it at the named boundary.
     let rejects = |raw: &str, change: &dyn Fn(&mut Vec<serde_json::Value>), detail: &str| {
@@ -3643,10 +3667,6 @@ fn private_looks_lower_from_typed_steps_and_reject_their_neighbours() {
         let mut row: serde_json::Value = serde_json::from_str(raw).unwrap();
         change(effects(&mut row));
         let typed: Vec<ast::Sentence> = serde_json::from_value(json!(effects(&mut row))).unwrap();
-        assert!(
-            !crate::rules::look::certifies_inspection(&typed),
-            "{detail}"
-        );
         let reason = match crate::rules::look::optional_block(&typed) {
             Some(lowered) => lowered.unwrap_err().reason,
             None => {

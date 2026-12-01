@@ -154,6 +154,12 @@ pub(super) fn lower(
         return Ok(Instruction::move_target(slot, destination, cx.source_block));
     }
     let to = lower_zone_destination(to)?;
+    if let Some(object) = referent::successor(cx, &what, &to)? {
+        return Ok(cx.act(Verb::Move {
+            what: SetExpr::One { object },
+            to,
+        }));
+    }
     // CR 400.7: "this <permanent>" names the source's battlefield incarnation.
     if is_this_permanent(&what) && cx.context != Context::Spell {
         return Ok(cx.act(Verb::Move {

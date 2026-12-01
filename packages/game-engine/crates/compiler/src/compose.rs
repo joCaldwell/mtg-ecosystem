@@ -273,11 +273,9 @@ fn append_effects(
     block: usize,
     slots: &mut BTreeMap<String, u32>,
     context: Context,
-    damage: impl Fn(&[ast::Sentence]) -> Result<(), Failure>,
     scope: impl Into<Scope>,
 ) -> Result<(), Failure> {
     plain_sentences(sentences)?;
-    damage(sentences)?;
     append_spell_effects(program, sentences, block, slots, scope, context)
 }
 
@@ -290,16 +288,12 @@ fn activation(
     printed: &str,
 ) -> Result<ActivatedAbility, Failure> {
     let mut ability = activation_header(card, costs, timing, printed)?;
-    // CR 608.2c: only sacrificing this exact source proves a first pronoun.
-    let first_it_is_self = matches!(ability.cost, ActivationCost::SacrificeSource)
-        || matches!(&ability.cost, ActivationCost::Composite { costs } if costs.sacrifice);
     append_effects(
         &mut ability.program,
         effects,
         block,
         &mut BTreeMap::new(),
         Context::Activated,
-        |typed| validate_damage_sources(typed, first_it_is_self),
         PlayerBinding::Unbound,
     )?;
     Ok(ability)
@@ -1354,7 +1348,6 @@ fn compose_face(
                             block,
                             slots,
                             Context::Spell,
-                            |_| Ok(()),
                             PlayerBinding::Unbound,
                         )
                     };
@@ -1428,7 +1421,6 @@ fn compose_face(
                             block,
                             &mut BTreeMap::new(),
                             Context::Activated,
-                            |typed| validate_damage_sources(typed, false),
                             PlayerBinding::Unbound,
                         )?;
                         Ok(program)

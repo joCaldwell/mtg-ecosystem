@@ -29,6 +29,13 @@ pub(super) fn resolve(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, F
 /// name (CR 400.7).
 pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     let resolved = convert(cx, object, true)?;
+    // CR 400.7: an object that left the battlefield through the trigger
+    // event is gone; only a move finds the object it became ([`successor`]).
+    if let Ref::EventObject { role } = resolved
+        && departed(role)
+    {
+        return Err(operand("object", "pronoun:departed_event"));
+    }
     if let Ref::Target { slot } = resolved
         && !cx
             .program
@@ -56,6 +63,67 @@ pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
     #[cfg(test)]
     record(cx, object, &resolved);
     Ok(resolved)
+}
+
+/// CR 400.7e: a trigger for an object moving from the battlefield to a
+/// public zone finds the new object it became there. A move of the event
+/// object (the source included) acts on that successor, when the event
+/// supplies one (a death, CR 700.4) and the move takes it on from its public
+/// zone: to exile or its owner's hand or graveyard. The operand must name
+/// the card ("it", "that card", "this card"); "that creature" names the
+/// permanent, which no longer exists. `None` leaves every other operand to
+/// the move's own lowering.
+pub(super) fn successor(
+    cx: &StepCx<'_>,
+    object: &ast::ObjectRef,
+    to: &Destination,
+) -> Result<Option<Ref>, Failure> {
+    let names_card = match object {
+        ast::ObjectRef::It(_) => true,
+        ast::ObjectRef::That(that) => that.filter.cls == Some(ast::ObjectFilterCls::Card),
+        ast::ObjectRef::This(this) => this.noun == "card",
+        _ => return Ok(None),
+    };
+    let Some(resolved) = references::object(object) else {
+        return Ok(None);
+    };
+    let Ok(ResolvedRef::EventObject(_)) = referent(&resolved) else {
+        return Ok(None);
+    };
+    let Some(role) = cx.player_binding.event_object_role() else {
+        return Ok(None);
+    };
+    if !departed(role) {
+        return Ok(None);
+    }
+    if role != kir::EventObjectRole::Died {
+        return Err(operand("object", "successor:event"));
+    }
+    if !names_card {
+        return Err(operand("object", "successor:noun"));
+    }
+    if !matches!(
+        to,
+        Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard
+    ) {
+        return Err(operand("destination", "successor"));
+    }
+    let successor = Ref::EventObject {
+        role: kir::EventObjectRole::ZoneChangeSuccessor,
+    };
+    #[cfg(test)]
+    record(cx, object, &successor);
+    Ok(Some(successor))
+}
+
+/// CR 603.10a: the event object left the battlefield through the event.
+fn departed(role: kir::EventObjectRole) -> bool {
+    matches!(
+        role,
+        kir::EventObjectRole::Died
+            | kir::EventObjectRole::Sacrificed
+            | kir::EventObjectRole::LeftBattlefield
+    )
 }
 
 /// The source of damage a pronoun names (CR 113.7a, 608.2h). The source

@@ -49,7 +49,7 @@ pub enum EventObjectRole {
     Blocked,
     Sacrificed,
     LeftBattlefield,
-    /// CR 400.7d: the event object's exact successor in the public zone it reached.
+    /// CR 400.7e: the event object's exact successor in the public zone it reached.
     ZoneChangeSuccessor,
 }
 

@@ -40,6 +40,16 @@ pub(super) fn lower(
     uncounted(cx)?;
     if to == "your" {
         let what = what.as_ref().clone();
+        // CR 400.3: a card put into a hand goes to its owner's hand.
+        if let Some(object) = referent::successor(cx, &what, &Destination::OwnerHand)? {
+            if optional.is_some() {
+                return Err(step("return-to-hand", "optional"));
+            }
+            return Ok(cx.act(Verb::Move {
+                what: SetExpr::One { object },
+                to: Destination::OwnerHand,
+            }));
+        }
         if let Some(set) = graveyard_set(cx, &what)? {
             if optional.is_some()
                 || !matches!(&set, SetExpr::Matching { zone: kir::ZoneExpr::Graveyard { of }, .. } if of.is_you())
@@ -122,6 +132,12 @@ pub(super) fn lower(
         };
         return Ok(cx.act(Verb::Move {
             what,
+            to: Destination::OwnerHand,
+        }));
+    }
+    if let Some(object) = referent::successor(cx, &what, &Destination::OwnerHand)? {
+        return Ok(cx.act(Verb::Move {
+            what: SetExpr::One { object },
             to: Destination::OwnerHand,
         }));
     }
