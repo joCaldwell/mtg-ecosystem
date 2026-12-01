@@ -1441,6 +1441,11 @@ export type Cond =
       value: ExactQuantity;
     }
   | {
+      cond: "decision";
+      is: StepDecision;
+      step: number;
+    }
+  | {
       cond: "not";
       condition: Cond;
     }
@@ -1477,6 +1482,15 @@ export type Measure =
   | {
       measure: "source_entered_this_turn";
     };
+/**
+ * CR 118.3, 118.12: the decision a resolving optional action or cost
+ * recorded. "Does" is `Accepted`; "doesn't" is anything else (for a
+ * mandatory cost, the player could not start it); "can't" is `Unable`.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "StepDecision".
+ */
+export type StepDecision = "accepted" | "declined" | "unable";
 /**
  * CR 611.2c: a rules restriction can name one exact object or apply to a
  * live class of creatures. It does not grant or remove an ability.

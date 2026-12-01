@@ -200,6 +200,11 @@ export type Cond =
       value: ExactQuantity;
     }
   | {
+      cond: "decision";
+      is: StepDecision;
+      step: number;
+    }
+  | {
       cond: "not";
       condition: Cond;
     }
@@ -827,6 +832,15 @@ export type Measure =
   | {
       measure: "source_entered_this_turn";
     };
+/**
+ * CR 118.3, 118.12: the decision a resolving optional action or cost
+ * recorded. "Does" is `Accepted`; "doesn't" is anything else (for a
+ * mandatory cost, the player could not start it); "can't" is `Unable`.
+ *
+ * This interface was referenced by `PublicManifest`'s JSON-Schema
+ * via the `definition` "StepDecision".
+ */
+export type StepDecision = "accepted" | "declined" | "unable";
 /**
  * This interface was referenced by `PublicManifest`'s JSON-Schema
  * via the `definition` "FunctioningZone".
