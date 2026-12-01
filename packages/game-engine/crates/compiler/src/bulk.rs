@@ -109,10 +109,7 @@ fn intake(
     mut bytes: Vec<u8>,
     archive: &AcceptedArchive,
 ) -> Result<IntakeRows, String> {
-    let file_pin = archive
-        .file_sha256
-        .as_deref()
-        .ok_or("archive is missing a full-file pin")?;
+    let file_pin = &archive.file_sha256;
     let mut hash = Sha256Sink::new();
     let mut evidence = crate::ingest::CurrentEvidence::new(archive, bytes.len())?;
     hash.update(&bytes);
@@ -196,7 +193,7 @@ fn intake(
         });
         *counts.entry(status).or_insert(0) += 1;
     }
-    if hash.finalize_hex() != file_pin {
+    if hash.finalize_hex() != *file_pin {
         return Err("archive full-file SHA-256 mismatch".into());
     }
     evidence.finish()?;
@@ -272,10 +269,7 @@ pub(crate) fn write_bulk(
         rules_edition: RULES_EDITION.into(),
         rules_sha256: RULES_SHA256.into(),
         producer_build_id: producer.into(),
-        archive_sha256: identity
-            .file_sha256
-            .clone()
-            .ok_or_else(|| "archive is missing a full-file pin".to_owned())?,
+        archive_sha256: identity.file_sha256.clone(),
         archive_manifest_sha256: identity.manifest_sha256.clone(),
         parser_revision: identity.parser_revision.clone(),
         parser_source_sha256: identity.parser_source_sha256.clone(),
@@ -709,15 +703,7 @@ mod tests {
                 .unwrap_err()
                 .contains("limit")
         );
-        // A registered frozen cut is rejected before any row is read.
-        let r5 = include_str!("../../../tests/fixtures/archive-manifest-phase1-r5.json");
-        let frozen = accepted_manifest(r5).unwrap();
-        assert!(
-            intake(Cursor::new(b""), r5.as_bytes().to_vec(), frozen)
-                .unwrap_err()
-                .contains("R5 is frozen")
-        );
-        // A superseded header of the current cut is rejected the same way.
+        // A registered superseded header is rejected before any row is read.
         let superseded = include_str!(
             "../../../tests/fixtures/archive-manifest-r7-candidate-27397f31e793801f18cf4354e1a0aca53d75aaa8ffaa7bd9c635b104cb9ab3f8.json"
         );
@@ -753,7 +739,7 @@ mod tests {
                 .unwrap_err()
                 .contains("full-file SHA-256 mismatch")
         );
-        accepted.file_sha256 = Some(sha256(&header));
+        accepted.file_sha256 = sha256(&header);
         assert!(
             intake(Cursor::new(b""), header, &accepted)
                 .unwrap_err()

@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { normalizeOracleText as normalize, normalizeOracleTextTracked } from "../src/normalize.ts";
-import { normalizeOracleText as legacyNormalize } from "./support/legacy-normalize.ts";
+import { normalizeOracleText as legacyNormalize } from "./support/reference-normalize.ts";
 
 function normalizeOracleText(...args: Parameters<typeof normalize>): string[] {
   const lines = normalize(...args);
