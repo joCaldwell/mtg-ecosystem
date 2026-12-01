@@ -2,7 +2,8 @@
 use super::*;
 use mtg_contracts::kir::{
     self, Absent, AbsentReason, Atom, DamageTo, Distribution, Evaluated, EvaluatedVerb,
-    OperandSlot, PlayAction, QuantityDomain, Resolved, ResultZone, Stat, StepRole, Until,
+    OperandSlot, PlayAction, QuantityDomain, Resolved, ResultZone, Stat, StepDecision, StepRole,
+    Until,
 };
 mod hidden;
 use hidden::departed_facts;
@@ -70,6 +71,37 @@ impl TryFrom<Vec<(StepKey, StepResult)>> for StepResults {
         for (key, result) in rows {
             if map.insert(key, result).is_some() {
                 return Err("duplicate step result address");
+            }
+        }
+        Ok(Self(map))
+    }
+}
+
+/// CR 118.12: each decision step's does / doesn't / can't, read by a later
+/// sibling's `Cond::Decision`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "Vec<(StepKey, StepDecision)>")]
+pub(super) struct StepDecisions(BTreeMap<StepKey, StepDecision>);
+
+impl StepDecisions {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl Serialize for StepDecisions {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(&self.0)
+    }
+}
+
+impl TryFrom<Vec<(StepKey, StepDecision)>> for StepDecisions {
+    type Error = &'static str;
+    fn try_from(rows: Vec<(StepKey, StepDecision)>) -> Result<Self, Self::Error> {
+        let mut map = BTreeMap::new();
+        for (key, decision) in rows {
+            if map.insert(key, decision).is_some() {
+                return Err("duplicate step decision address");
             }
         }
         Ok(Self(map))
@@ -240,6 +272,60 @@ impl RulesTxn {
             ResultZone::Battlefield => Zone::Battlefield,
             ResultZone::Exile => Zone::Exile,
         }
+    }
+
+    /// CR 118.12: record a decision step once, in the root collector.
+    pub(super) fn record_decision(
+        &mut self,
+        task: &Task,
+        decision: StepDecision,
+    ) -> Result<(), String> {
+        let Some(Frame::Kernel { task: root }) = self.rules_mut().frames.get_mut(1) else {
+            return Err("missing step collector".into());
+        };
+        let Stage::Complete { decisions, .. } = &mut root.stage else {
+            return Err("invalid step collector".into());
+        };
+        if decisions
+            .0
+            .insert((task.path.clone(), task.iterations.clone()), decision)
+            .is_some()
+        {
+            return Err("step already decided".into());
+        }
+        Ok(())
+    }
+
+    /// CR 118.12: an earlier sibling decision step's record. A reader that
+    /// runs before its decision settled is an invariant error.
+    pub(in crate::engine) fn read_decision(
+        &self,
+        task: &Task,
+        step: u32,
+    ) -> Result<StepDecision, String> {
+        let mut parent = task.clone();
+        let current = parent.path.pop().ok_or("decision outside sequence")?;
+        let (Node::Seq(nodes), _) = self.node_at(&parent)? else {
+            return Err("decision outside sequence".into());
+        };
+        if step >= current {
+            return Err("decision does not precede its reader".into());
+        }
+        if !nodes.get(step as usize).is_some_and(kir::records_decision) {
+            return Err("missing decision step".into());
+        }
+        parent.path.push(step);
+        let Some(Frame::Kernel { task: root }) = self.state.rules.frames.get(1) else {
+            return Err("missing step collector".into());
+        };
+        let Stage::Complete { decisions, .. } = &root.stage else {
+            return Err("invalid step collector".into());
+        };
+        decisions
+            .0
+            .get(&(parent.path, parent.iterations))
+            .copied()
+            .ok_or_else(|| "decision step was not decided".into())
     }
 
     fn read_step_result(&self, task: &Task, step: u32) -> Result<Option<&StepResult>, String> {
@@ -1877,6 +1963,7 @@ impl RulesTxn {
     pub(super) fn validate_step_results(&self, root: &Task) -> Result<(), String> {
         let Stage::Complete {
             results,
+            decisions,
             first_batch,
             ..
         } = &root.stage
@@ -1897,7 +1984,21 @@ impl RulesTxn {
                 None => None,
             },
         };
-        self.validate_saved_step_results(root, results, *first_batch, &mut events, active)
+        self.validate_saved_step_results(root, results, *first_batch, &mut events, active)?;
+        for (path, iterations) in decisions.0.keys() {
+            let mut address = root.clone();
+            address.path.clone_from(path);
+            address.iterations.clone_from(iterations);
+            if !kir::records_decision(self.node_at(&address)?.0) {
+                return Err("decision does not name a decision step".into());
+            }
+            if let Some(active) = active
+                && self.step_order(&address)? >= self.step_order(active)?
+            {
+                return Err("decision does not precede current work".into());
+            }
+        }
+        Ok(())
     }
 
     fn validate_saved_step_results(

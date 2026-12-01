@@ -124,6 +124,7 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
             kir::Cond::Exists { .. }
             | kir::Cond::ActivePlayer { .. }
             | kir::Cond::Designated { .. }
+            | kir::Cond::Decision { .. }
             | kir::Cond::Satisfies { .. }
             | kir::Cond::Measured { .. } => {}
         }

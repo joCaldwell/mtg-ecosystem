@@ -105,7 +105,7 @@ impl RulesTxn {
                     Candidate::Flag {
                         flag: Flag::Decline,
                     } => {
-                        return self.finish_kernel_payment(payment.resume, None);
+                        return self.finish_kernel_payment(payment.resume, None, true);
                     }
                     Candidate::Flag { flag: Flag::Accept }
                         if self
@@ -146,7 +146,7 @@ impl RulesTxn {
                     if *undo_mana {
                         self.undo_mana_receipts(payment.payer, &payment.receipts)?;
                     }
-                    return self.finish_kernel_payment(payment.resume, None);
+                    return self.finish_kernel_payment(payment.resume, None, false);
                 }
                 payment.stage = ResolutionPaymentStage::Spend;
             }
@@ -171,7 +171,7 @@ impl RulesTxn {
                         restricted: restricted.to_vec(),
                     },
                 )?;
-                return self.finish_kernel_payment(payment.resume, Some(&batch));
+                return self.finish_kernel_payment(payment.resume, Some(&batch), true);
             }
             _ => return Err("resolution payment input invariant".into()),
         }
@@ -294,6 +294,6 @@ impl RulesTxn {
         }
         let resume = payment.resume;
         self.rules_mut().pending = None;
-        self.finish_kernel_payment(resume, None)
+        self.finish_kernel_payment(resume, None, false)
     }
 }

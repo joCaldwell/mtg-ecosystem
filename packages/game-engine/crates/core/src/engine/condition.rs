@@ -257,7 +257,8 @@ impl Walk<'_, '_, '_> {
             Cond::Exists { .. }
             | Cond::Satisfies { .. }
             | Cond::ActivePlayer { .. }
-            | Cond::Designated { .. } => self
+            | Cond::Designated { .. }
+            | Cond::Decision { .. } => self
                 .value(&Bound::Flag, |walk| Ok(walk.read_leaf(cond)?.map(flag)))?
                 .map(|value| value != Quantity::zero()),
         })
@@ -523,6 +524,11 @@ impl Walk<'_, '_, '_> {
                         .is_some_and(|holder| players.contains(&holder)),
                 )
             }
+            // CR 118.12: an earlier sibling's does / doesn't / can't.
+            (CondCtx::Resolution { task }, Cond::Decision { step, is }) => {
+                Some(txn.read_decision(task, *step)? == *is)
+            }
+            (_, Cond::Decision { .. }) => return Err("decision has no reader at this site".into()),
             (_, Cond::ActivePlayer { player }) => {
                 let player = self.one_player(player)?;
                 Some(txn.state.rules.active == Some(player))
