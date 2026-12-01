@@ -120,13 +120,6 @@ fn unsupported_source_and_host_neighbours_reject_where_located() {
         "operand",
         "operand:object:attached:noun",
     );
-    // "That artifact" after its destruction is the moved target, never the
-    // ability's source.
-    rejected(
-        frozen!("0afc2d2f-4fdb-440f-9c35-45bf103c0437"),
-        "operand",
-        "operand:object:pronoun:moved_target",
-    );
     // "This Equipment" inside an ability granted to the equipped creature
     // has no bound source there.
     rejected(

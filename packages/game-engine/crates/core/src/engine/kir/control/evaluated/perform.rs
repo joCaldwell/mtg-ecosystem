@@ -156,13 +156,18 @@ impl RulesTxn {
 
     /// CR 120.1, 608.2h: the object that deals the damage, with its current
     /// facts or its last-known information once it has left, and its
-    /// controller. An illegal or departed target deals no damage (CR 608.2b).
+    /// controller. A target illegal as resolution began deals no damage
+    /// (CR 608.2b); one that left during resolution ("Destroy target
+    /// artifact. That artifact deals damage ...") deals it as it most
+    /// recently existed (CR 608.2h, last sentence), from the target facts
+    /// refreshed on every step.
     pub(in crate::engine::kir::control) fn damage_source_facts(
         &self,
         task: &Task,
         source: &Ref,
     ) -> Result<Option<(ObjectBefore, PlayerId)>, String> {
-        let entry = self.entry(self.kernel_root()?.stack_id)?;
+        let frame = self.kernel_root()?;
+        let entry = self.entry(frame.stack_id)?;
         Ok(Some(match source {
             Ref::Source => (self.source_facts(entry)?, entry.controller),
             Ref::EventObject { .. } => {
@@ -180,13 +185,19 @@ impl RulesTxn {
                 let Resolved::Present(object) = self.evaluated_object(task, source)? else {
                     return Ok(None);
                 };
-                if !self
+                let facts = if self
                     .current(object)
                     .is_ok_and(|o| o.id == object && o.present_on_battlefield())
                 {
+                    self.object_before(object)?
+                } else if let Ref::Target { slot } = source {
+                    let Some(last) = self.kernel_target_facts(frame, *slot)?.object() else {
+                        return Ok(None);
+                    };
+                    last.clone()
+                } else {
                     return Ok(None);
-                }
-                let facts = self.object_before(object)?;
+                };
                 let controller = facts.controller;
                 (facts, controller)
             }
