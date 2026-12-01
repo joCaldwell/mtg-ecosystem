@@ -1,7 +1,8 @@
 //! One resolved continuous record (CAP-7 PR 1): ability loss, partial base
-//! P/T setters, a keyword grant on a noncreature, and an indefinite Amass
-//! subtype that outlives cleanup. CR 113.10, 205.1b, 514.2, 611.2a/c,
-//! 613.1b/d/f, 613.4b-c, 613.7, 701.47a-b, 702.10.
+//! P/T setters, creature-type setters, a keyword grant on a noncreature, a
+//! set locked at resolution and an indefinite Amass subtype that outlives
+//! cleanup. CR 113.10, 205.1a, 514.2, 611.2a/c, 613.1b/d-f, 613.4b-c,
+//! 613.6-7, 701.47a-b, 702.10.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use mtg_contracts::kir::{Change, SetExpr, Verb};
@@ -24,6 +25,9 @@ const LAZOTEP_REAVER: &str = fixture!("85643f9b-49ea-434b-9f27-c1431064345e");
 const HIJACK: &str = fixture!("fd5651f7-52f8-4845-8a1b-32e5d2e9b00e");
 const SINGING_TREE: &str = fixture!("23f9bee4-ac7e-4828-82c0-576fee0d29b7");
 const CHARIOT_OF_THE_SUN: &str = fixture!("b0af249d-9255-42f5-bafc-ac61ee281930");
+const DANCE_OF_THE_SKYWISE: &str = fixture!("5ab0ab9b-c143-4315-8983-f645fb21f8b3");
+const SERPENTINE_AMBUSH: &str = fixture!("822b6d56-939a-42b9-b50c-9a8ba50ec3ad");
+const AMBUSH_VIPER: &str = fixture!("8957f7c2-040c-4048-9f21-efa7c97682b7");
 
 fn stats(g: &Game, object: ObjectId) -> (Option<Quantity>, Option<Quantity>) {
     let facts = g.characteristics(object).unwrap();
@@ -331,4 +335,115 @@ fn vedalken_humiliator_lowers_ability_loss_and_base_setter() {
             }],
         ]
     );
+}
+
+// CR 205.1a, 613.1d-f, 613.4b, 613.6: one effect that makes Vampire Nighthawk
+// a blue Dragon Illusion, removes all its abilities and then grants flying
+// keeps the flying it grants; cleanup restores the printed creature.
+#[test]
+fn dance_of_the_skywise_keeps_the_flying_it_grants() {
+    let mut g = with(
+        board(&[DANCE_OF_THE_SKYWISE]),
+        &[
+            ("Dance of the Skywise", 0, true),
+            ("Vampire Nighthawk", 0, false),
+            ("Island", 0, false),
+            ("Island", 0, false),
+        ],
+    );
+    let hawk = object(&g, 1);
+    cast_on(&mut g, 0, &[target(hawk)], &[2, 3]);
+    let dragon = g.characteristics(hawk).unwrap();
+    assert_eq!(dragon.colors, [Color::U]);
+    assert_eq!(dragon.subtypes, ["Dragon", "Illusion"]);
+    assert_eq!(stats(&g, hawk), pt(4, 4));
+    assert_eq!(keywords(&g, hawk), [KeywordAbility::Flying]);
+    next_turn(&mut g);
+    assert_eq!(stats(&g, hawk), pt(2, 3));
+    assert!(keywords(&g, hawk).contains(&KeywordAbility::Lifelink));
+    checked(&g);
+}
+
+// CR 611.2c: Vedalken Humiliator's affected set is the opponents' creatures
+// when its trigger resolves. Ambush Viper, flashed in afterward, keeps
+// deathtouch and its printed 2/1.
+#[test]
+fn vedalken_humiliator_locks_its_set_at_resolution() {
+    let mut g = with(
+        board(&[VEDALKEN_HUMILIATOR, AMBUSH_VIPER]),
+        &[
+            ("Vedalken Humiliator", 0, false),
+            ("Sol Ring", 0, false),
+            ("Sol Ring", 0, false),
+            ("Sol Ring", 0, false),
+            ("Vampire Nighthawk", 1, false),
+            ("Ambush Viper", 1, true),
+            ("Forest", 1, false),
+            ("Forest", 1, false),
+        ],
+    );
+    let [humiliator, hawk] = [0, 4].map(|card| object(&g, card));
+    let r = attackers(&mut g);
+    g.respond(r.player, r.id, r.attack(vec![(humiliator, PlayerId(1))]))
+        .unwrap();
+    for _ in 0..20 {
+        let r = Driver::request(&mut g, u64::MAX);
+        assert_eq!(r.reason, Reason::Priority);
+        if g.state.rules.stack.is_empty() && r.player == PlayerId(1) {
+            break;
+        }
+        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
+            .unwrap();
+    }
+    assert_eq!(stats(&g, hawk), pt(1, 1));
+    assert!(keywords(&g, hawk).is_empty());
+    Driver::cast(&mut g, CardId(5));
+    Driver::pay(&mut g, &[6, 7]);
+    settle(&mut g, &[]);
+    let viper = g.object_id(CardId(5)).unwrap();
+    assert_eq!(g.zone(viper), Some(Zone::Battlefield));
+    assert_eq!(stats(&g, viper), pt(2, 1));
+    assert!(keywords(&g, viper).contains(&KeywordAbility::Deathtouch));
+    assert_eq!(stats(&g, hawk), pt(1, 1));
+    checked(&g);
+}
+
+// CR 205.1a, 613.1d-e, 613.4b-c, 613.7: "becomes a blue Serpent with base
+// power and toughness 5/5" replaces only creature types. A Forest that Natural
+// Affinity made a 2/2 creature stays a land and a Forest, turns blue in layer
+// 5, takes the later 5/5 in 7b and a later Giant Growth in 7c.
+#[test]
+fn serpentine_ambush_replaces_only_creature_types() {
+    let mut g = with(
+        board(&[NATURAL_AFFINITY, SERPENTINE_AMBUSH]),
+        &[
+            ("Natural Affinity", 0, true),
+            ("Serpentine Ambush", 0, true),
+            ("Giant Growth", 0, true),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Island", 0, false),
+            ("Island", 0, false),
+            ("Forest", 0, false),
+        ],
+    );
+    let forest = object(&g, 9);
+    cast_on(&mut g, 0, &[], &[3, 4, 5]);
+    assert_eq!(stats(&g, forest), pt(2, 2));
+    cast_on(&mut g, 1, &[target(forest)], &[7, 8]);
+    let serpent = g.characteristics(forest).unwrap();
+    assert!(serpent.has_type(CardKind::Land) && serpent.has_type(CardKind::Creature));
+    assert_eq!(serpent.subtypes, ["Forest", "Serpent"]);
+    assert_eq!(serpent.colors, [Color::U]);
+    assert_eq!(stats(&g, forest), pt(5, 5));
+    cast_on(&mut g, 2, &[target(forest)], &[6]);
+    assert_eq!(stats(&g, forest), pt(8, 8));
+    next_turn(&mut g);
+    let land = g.characteristics(forest).unwrap();
+    assert!(!land.has_type(CardKind::Creature));
+    assert_eq!(land.subtypes, ["Forest"]);
+    assert!(land.colors.is_empty());
+    checked(&g);
 }
