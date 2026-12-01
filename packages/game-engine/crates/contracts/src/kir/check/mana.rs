@@ -156,7 +156,7 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
                 announced_x: false,
                 single_sacrifice_cost: false,
             };
-            let mut walk = Walk::new(&env);
+            let walk = Walk::new(&env);
             walk.amount(count)?;
             walk.mana_count(symbols, count, Some(a))?;
             false

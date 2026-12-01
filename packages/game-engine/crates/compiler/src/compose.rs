@@ -1454,7 +1454,7 @@ fn compose_face(
                     labels.activated.push(label);
                 }
                 ast::Ability::Activated(ability) => {
-                    let immediate = is_mana_activation(&typed_blocks[block]);
+                    let immediate = is_mana_activation(&typed_blocks[block])?;
                     let ast::AbilityActivated {
                         ability_word: word,
                         restriction,
@@ -1493,12 +1493,9 @@ fn compose_face(
                         .as_ref()
                         .filter(|r| r.once_each_turn && r.window.is_none())
                         .map(|_| ManaActivationRestriction::OnceEachTurn);
-                    // CR 602.2b, 700.2: modes are chosen as the ability is
-                    // activated; a mana ability has no modes here.
+                    // CR 602.2b, 700.2: the stack routes choose modes as
+                    // the ability is activated.
                     if modal::declared(&effects) {
-                        if immediate {
-                            return Err(unsupported("mana.activation", "modal mana control"));
-                        }
                         if !cost_changes.is_empty() {
                             return Err(unsupported(
                                 "compose.block",

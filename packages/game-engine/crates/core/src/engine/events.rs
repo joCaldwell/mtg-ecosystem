@@ -482,6 +482,7 @@ enum BatchAuthority<'a> {
     Settlement(batch_settlement::SettlementAuthority),
     CreateRegenerationShield,
     CounterStackObject,
+    ResolveManaProduction,
     PlaceCounters,
     PlaceMainPhaseLore,
     PayCounters,
@@ -1818,6 +1819,32 @@ impl RulesTxn {
         {
             self.authorize_counter(&cause, &group)?;
             BatchAuthority::CounterStackObject
+        } else if events.iter().any(|event| {
+            matches!(event, ProposedEvent::AddMana { source, .. } if self.current(*source).is_err()
+                && self.state.rules.cards.get(&source.card).is_some_and(|card| self.is_live(card.owner)))
+        }) {
+            // CR 113.7a, 608.2h: a departed producer is still the exact
+            // source of this resolving instruction.
+            let (frame, node, block) = match &self.state.rules.frame {
+                Frame::Resolve { frame } => {
+                    let (node, block) = self.resolving_node(frame)?;
+                    (frame, node, block)
+                }
+                _ => self.active_kernel_node()?,
+            };
+            let BatchCause::Instruction { player, source, .. } = cause else {
+                return Err("departed mana producer requires an instruction cause".into());
+            };
+            if !matches!(node, mtg_contracts::kir::Node::Do(mtg_contracts::kir::Verb::AddMana { .. }))
+                || cause != self.instruction_cause(frame, block)?
+                || events.iter().any(|event| {
+                    !matches!(event, ProposedEvent::AddMana { player: recipient, source: producer, .. }
+                        if *recipient == player && *producer == source)
+                })
+            {
+                return Err("mana occurrence does not match its resolving instruction".into());
+            }
+            BatchAuthority::ResolveManaProduction
         } else if let Some(authority) = settlement {
             BatchAuthority::Settlement(authority)
         } else if let (
@@ -3372,17 +3399,8 @@ impl RulesTxn {
                 source,
                 restriction,
             } => {
-                // CR 113.7a, 608.2h: a resolving ability can add mana from
-                // its departed source. The invocation still owns that exact
-                // incarnation, independently of the source card's successor.
-                let invocation_source = self
-                    .state
-                    .rules
-                    .stack
-                    .iter()
-                    .any(|entry| entry.source == Some(*source) && entry.controller == *player);
                 if self.current(*source).is_err()
-                    && !invocation_source
+                    && !matches!(authority, BatchAuthority::ResolveManaProduction)
                     && !self
                         .state
                         .rules

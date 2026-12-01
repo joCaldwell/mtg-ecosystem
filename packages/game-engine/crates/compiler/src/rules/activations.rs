@@ -1,22 +1,23 @@
 //! Activated and mana abilities and their costs (CR 602, 605).
 //!
-//! CR 605.1a: an activated ability without targets that could add mana as it
-//! resolves is a mana ability. Its production, costs and the instructions it
-//! performs after adding mana ("riders") lower here; riders are Kernel nodes
-//! that `kir::mana_rider` admits. CR 106.1, 106.7, 118.3, 119.4.
+//! CR 605.1a: a nonloyalty activated ability that could add mana as it
+//! resolves is a mana ability if it needs no target and moves no cards to
+//! or from a library. Production, costs and riders lower here. Riders are
+//! Kernel nodes that `kir::mana_rider` admits. CR 106.1, 106.7, 118.3, 119.4.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
 /// CR 605.1a: classify before choosing a stack or immediate route. The
 /// typed walk includes modal control and self-replacement clauses, and
 /// ignores abilities created by the resolving body (CR 113.7a, 603.7).
-pub(crate) fn is_mana_activation(ability: &ast::Ability) -> bool {
+pub(crate) fn is_mana_activation(ability: &ast::Ability) -> Result<bool, Failure> {
     let ast::Ability::Activated(_) = ability else {
-        return false;
+        return Ok(false);
     };
     let mut adds = false;
     let mut targets = false;
     let mut moves_library_card = false;
+    let mut modal = false;
     let mut separate_bodies: Vec<String> = vec![];
     ability.visit_operands(|path, node| {
         if separate_bodies.iter().any(|body| {
@@ -40,6 +41,7 @@ pub(crate) fn is_mana_activation(ability: &ast::Ability) -> bool {
             N::Effect(E::AddMana(_) | E::DoubleManaPool(_) | E::LookTopMayRevealForMana(_)) => {
                 adds = true;
             }
+            N::Effect(E::Modal(_)) => modal = true,
             N::Effect(E::Draw(_) | E::Mill(_) | E::Search(_) | E::ShuffleIntoLibrary(_))
             | N::Cost(Cost::Mill(_)) => moves_library_card = true,
             N::Effect(E::MoveZone(mv)) => {
@@ -65,7 +67,13 @@ pub(crate) fn is_mana_activation(ability: &ast::Ability) -> bool {
             _ => {}
         }
     });
-    adds && !targets && !moves_library_card
+    // CR 700.2c: the chosen mode determines which targets are required.
+    // Before that choice, a target in another mode proves nothing about a
+    // mana-producing mode. This executor has no immediate modal route.
+    if modal && adds {
+        return Err(unsupported("effects.steps", "verb:modal:mana_ability"));
+    }
+    Ok(adds && !targets && !moves_library_card)
 }
 
 const ALL_COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
