@@ -143,15 +143,15 @@ impl RulesTxn {
         cost: &ChosenObjectCost,
         reserve_source_tap: bool,
     ) -> Result<Vec<ObjectId>, String> {
+        if reserve_source_tap && !self.source_tap_payable(player, source)? {
+            return Ok(vec![]);
+        }
         if cost.action == Sacrifice {
             return Ok(self.sacrifice_cost_candidates(
                 player,
                 &cost.filter,
                 cost.another.then_some(source),
             ));
-        }
-        if reserve_source_tap && !self.source_tap_payable(player, source)? {
-            return Ok(vec![]);
         }
         let mut eligible = vec![];
         for object in self.state.rules.objects.values() {
