@@ -365,14 +365,15 @@ blocker concepts from the checkouts that admit the respective cuts.
 
 #### Rust printed evidence
 
-**Transitional** TS↔Rust certification, to become lighter with the archive-cut
-follow-up. Intake accepts a registered schema-5 cut only when its printed
-schema, vocabulary and generator pins name the compiled decoder; the verifier
-(`compiler/src/ingest/schema5.rs`, `ingest/printed/`) applies P1–P10 to registered R7 rows
-before card assessment. Every matched quote pair needs an owning production.
-The [parser contract](oracle_parser.md#ast-archive) owns the wire format. Run
-the frozen verifier with `MTG_PRINTED_VERIFIER_ROWS` set to the pinned R7
-archive:
+Intake accepts a registered schema-5 cut only when its printed schema,
+vocabulary and generator pins name the compiled decoder. Before card assessment,
+the verifier (`compiler/src/ingest/schema5.rs`, `ingest/printed/`) binds the
+archive, source, AST and evidence, checks normalization and physical token
+ranges, verifies block partitions against the archived result and checks fact
+containment. It compares the archived ability array to the block ASTs because
+the compiler reads that array. The [parser contract](oracle_parser.md#ast-archive)
+owns the wire format and the producer checks. Run the frozen verifier with
+`MTG_PRINTED_VERIFIER_ROWS` set to the pinned R7 archive:
 
 ```sh
 sh scripts/engine-env.sh npm run engine:dev -- test -p mtg-compiler --lib frozen_printed_verifier -- --ignored --nocapture

@@ -440,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn every_printed_integrity_check_rejects_its_own_mutation() {
+    fn retained_printed_integrity_checks_reject_their_own_mutations() {
         let mut baseline = print_row("Example target three", "~ target three");
         rehash(&mut baseline);
         verify_schema5_row(&baseline.to_string(), &mut printed::NameClaims::default()).unwrap();
@@ -458,14 +458,19 @@ mod tests {
                 json!([7, 13]),
             ),
             (
-                "P5",
-                "/printed/faces/0/lines/0/tokens/1/grammarIndex".to_owned(),
-                json!(2),
+                "P6",
+                "/printed/faces/0/blocks/0/lines".to_owned(),
+                json!([0, 0]),
             ),
             (
                 "P6",
                 "/printed/faces/0/blocks/0/nodes/0/span".to_owned(),
-                json!([[0, 0, 2]]),
+                json!([[0, 0, 4]]),
+            ),
+            (
+                "P6",
+                "/faces/0/result/abilities/0/effects/0/count/value".to_owned(),
+                json!(2),
             ),
             (
                 "P7",
@@ -473,19 +478,9 @@ mod tests {
                 json!("/effects/0"),
             ),
             (
-                "P8",
-                "/printed/faces/0/blocks/0/facts/1/value".to_owned(),
-                json!(2),
-            ),
-            (
-                "P9",
-                "/printed/faces/0/blocks/0/facts/0/targetIndex".to_owned(),
-                json!(1),
-            ),
-            (
-                "P10",
-                "/printed/faces/0/blocks/0/facts/1/field".to_owned(),
-                json!("/effects/0/target"),
+                "P7",
+                "/printed/faces/0/blocks/0/facts/1/tok".to_owned(),
+                json!([0, 2, 4]),
             ),
         ];
         for (check, path, value) in mutations {
@@ -512,89 +507,6 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.path.ends_with("/P2"), "{err:?}");
-    }
-
-    #[test]
-    fn hull_clause_runs_are_ordered_and_disjoint_from_children() {
-        // Root hull: child `/effects/0` owns tokens 1..3; clauses own 0 and 3.
-        let mut baseline = print_row("Example target three now", "~ target three now");
-        let nodes = "/printed/faces/0/blocks/0/nodes";
-        *baseline.pointer_mut(&format!("{nodes}/0")).unwrap() =
-            json!({"path":"","basis":"hull","span":[[0,0,4]],"clauses":[[0,0,1],[0,3,4]]});
-        *baseline.pointer_mut(&format!("{nodes}/1/span")).unwrap() = json!([[0, 1, 3]]);
-        rehash(&mut baseline);
-        verify_schema5_row(&baseline.to_string(), &mut printed::NameClaims::default()).unwrap();
-        let mutations = [
-            (
-                "overlap with a child",
-                json!([[0, 0, 2], [0, 3, 4]]),
-                "clause run overlaps a child extent",
-            ),
-            (
-                "duplicate",
-                json!([[0, 0, 1], [0, 0, 1], [0, 3, 4]]),
-                "clauses: duplicate token run",
-            ),
-            (
-                "out of order",
-                json!([[0, 3, 4], [0, 0, 1]]),
-                "clauses: token runs out of order",
-            ),
-            (
-                "overlapping",
-                json!([[0, 0, 2], [0, 1, 2]]),
-                "clauses: overlapping token runs",
-            ),
-            (
-                "mergeable",
-                json!([[0, 0, 1], [0, 1, 2]]),
-                "clauses: mergeable adjacent token runs",
-            ),
-            (
-                "out of bounds",
-                json!([[0, 0, 1], [0, 3, 5]]),
-                "clauses: token run out of bounds",
-            ),
-            (
-                "empty",
-                json!([[0, 0, 0], [0, 3, 4]]),
-                "clauses: empty token run",
-            ),
-        ];
-        for (name, clauses, reason) in mutations {
-            let mut row = baseline.clone();
-            *row.pointer_mut(&format!("{nodes}/0/clauses")).unwrap() = clauses;
-            rehash(&mut row);
-            let err = verify_schema5_row(&row.to_string(), &mut printed::NameClaims::default())
-                .err()
-                .unwrap();
-            assert!(
-                err.path.ends_with("P6") && err.reason.contains(reason),
-                "{name}: {err:?}"
-            );
-        }
-        // A clause outside the hull span fails before the union comparison.
-        let mut row = baseline.clone();
-        *row.pointer_mut(&format!("{nodes}/0/span")).unwrap() = json!([[0, 0, 3]]);
-        rehash(&mut row);
-        let err = verify_schema5_row(&row.to_string(), &mut printed::NameClaims::default())
-            .err()
-            .unwrap();
-        assert!(
-            err.path.ends_with("P6") && err.reason.contains("clause run outside the hull span"),
-            "{err:?}"
-        );
-        // A clause run that misses a hull token fails the union comparison.
-        let mut row = baseline;
-        *row.pointer_mut(&format!("{nodes}/0/clauses")).unwrap() = json!([[0, 0, 1]]);
-        rehash(&mut row);
-        let err = verify_schema5_row(&row.to_string(), &mut printed::NameClaims::default())
-            .err()
-            .unwrap();
-        assert!(
-            err.path.ends_with("P6") && err.reason.contains("hull differs"),
-            "{err:?}"
-        );
     }
 
     #[test]
@@ -707,7 +619,7 @@ mod tests {
                     add(format!("P3 edits {}", edit["edit"].as_str().unwrap()), 1);
                 }
                 for line in face["lines"].as_array().into_iter().flatten() {
-                    add(format!("P5 lines {}", line["status"].as_str().unwrap()), 1);
+                    add(format!("P4 lines {}", line["status"].as_str().unwrap()), 1);
                     add(
                         "P4 tokens".into(),
                         line["tokens"].as_array().map_or(0, Vec::len),
