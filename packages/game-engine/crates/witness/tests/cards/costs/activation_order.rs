@@ -178,7 +178,7 @@ fn departing_owner_cancels_the_ordered_payment_for_its_permanent() {
     expect(&mut g, 0, Reason::OrderCosts);
     g.concede(PlayerId(2)).unwrap();
     expect(&mut g, 0, Reason::Priority);
-    assert!(g.stack().is_empty());
+    assert!(g.state.rules.stack.is_empty());
     assert!(!g.current(source).unwrap().tapped);
     assert_recoverable((&g).into());
 }
