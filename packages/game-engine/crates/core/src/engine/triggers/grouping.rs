@@ -9,9 +9,12 @@
 //! parent node in the same batch, the only shape one simultaneous publication
 //! has; no two members describe the same entrant or damage hit; each member
 //! matches a branch of the pattern, and recipient grouping names its player.
-//! Whether a shared parent was simultaneous or ordered is not retained in
-//! rules state, so restore cannot tell them apart; replay authenticates it,
-//! as it authenticates every committed fact an ungrouped witness names.
+//! Restore proves only that the saved members are a shape one publication
+//! could produce, not that they are its complete matching set, that the first
+//! is its first matching member, or that a shared parent was simultaneous
+//! rather than ordered (none of which rules state retains). Replay
+//! authenticates those, as it authenticates every committed fact an
+//! ungrouped witness names.
 use super::*;
 use kir::EventGroupBy;
 
