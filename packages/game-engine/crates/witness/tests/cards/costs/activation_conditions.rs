@@ -30,10 +30,32 @@ fn mana(object: ObjectId) -> Action<Rules> {
     Action::ActivateMana { object }
 }
 
+/// The values an activation condition read, in order (CR 602.5).
+fn read_values(c: &ConditionEvidence) -> Vec<u32> {
+    c.observed
+        .iter()
+        .filter_map(|o| match o {
+            Observed::Value(v) => v.to_u32(),
+            Observed::Absent | Observed::Members(_) => None,
+        })
+        .collect()
+}
+
+/// Passing evidence that read `counts`.
+fn read_counts(counts: Vec<u32>) -> ConditionEvidence {
+    ConditionEvidence {
+        passed: true,
+        observed: counts
+            .into_iter()
+            .map(|n| Observed::Value(i64::from(n).into()))
+            .collect(),
+    }
+}
+
 /// The top stack entry's recorded activation-time counts.
 fn evidence(g: &Game) -> Option<Vec<u32>> {
     match &g.state.rules.stack.last()?.kind {
-        StackKind::Activated { condition, .. } => condition.as_ref().map(|c| c.counts.clone()),
+        StackKind::Activated { condition, .. } => condition.as_ref().map(read_values),
         _ => None,
     }
 }
@@ -45,7 +67,7 @@ fn forge(g: &Game, counts: Option<Vec<u32>>) -> Game {
     else {
         panic!("expected an activated stack entry")
     };
-    *condition = counts.map(|counts| stack_costs::ActivationConditionCheck { counts });
+    *condition = counts.map(read_counts);
     f
 }
 
@@ -122,6 +144,28 @@ fn forged_activation_condition_evidence_is_rejected() {
         let f = forge(&g, counts.clone());
         assert!(f.validate_state().is_err(), "{counts:?}");
     }
+    // CR 602.5: the condition is checked only as the ability is activated.
+    // The graveyard shrinks below seven while the ability waits, and the
+    // seven it read stay possible: the bound is the cards its controller
+    // owns, which nothing on the board can lower.
+    let mut shrunk = g.fork();
+    let forest = Driver::object(&shrunk, 3);
+    assert_eq!(
+        zone(&shrunk, 3),
+        Some(Zone::Graveyard { owner: PlayerId(0) })
+    );
+    shrunk
+        .commit_batch(
+            BatchCause::Fixture,
+            EventGroup::Occurrence {
+                proposed: ProposedEvent::Move {
+                    object: forest,
+                    destination: Zone::Exile,
+                },
+            },
+        )
+        .unwrap();
+    shrunk.validate_state().unwrap();
     settle(&mut g);
     assert_eq!(life(&g, 0), plus(&before, 4));
     // Sacrificed as a cost, the source left; the paid ability still resolved.
@@ -225,7 +269,7 @@ fn printed_mana_choices_follow_their_conditions() {
                 .mana_activations
                 .iter()
                 .filter_map(|r| r.permanent.as_ref()?.condition.as_ref())
-                .map(|e| (e.index, e.check.counts.clone()))
+                .map(|e| (e.index, read_values(&e.check)))
                 .collect::<Vec<_>>(),
             _ => panic!("expected the Tome's mana window"),
         };
@@ -235,7 +279,7 @@ fn printed_mana_choices_follow_their_conditions() {
         if let Frame::Mana { cast } | Frame::Payment { cast } = &mut forged.state.rules.frame {
             for r in &mut cast.mana_activations {
                 if let Some(e) = r.permanent.as_mut().and_then(|p| p.condition.as_mut()) {
-                    e.check.counts = vec![0];
+                    e.check = read_counts(vec![0]);
                 }
             }
         }
@@ -349,7 +393,10 @@ fn forge_frame(g: &Game, counts: &[u32]) -> (Game, usize) {
         }
     }
     let mut frame = serde_json::to_value(&g.state.rules.frame).unwrap();
-    let n = walk(&mut frame, &serde_json::json!({ "counts": counts }));
+    let n = walk(
+        &mut frame,
+        &serde_json::to_value(read_counts(counts.to_vec())).unwrap(),
+    );
     let mut f = g.fork();
     f.state.rules.frame = serde_json::from_value(frame).unwrap();
     (f, n)

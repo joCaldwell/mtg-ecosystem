@@ -329,7 +329,7 @@ impl RulesTxn {
                         ..HistoryContext::for_controller(you)
                     },
                 )?;
-                if !choices::compare(&observed, *cmp, value) {
+                if !condition::compare(&observed, *cmp, value) {
                     matched = false;
                     break;
                 }
@@ -482,7 +482,7 @@ impl RulesTxn {
             .count()
     }
 
-    fn greatest_stat(
+    pub(in crate::engine) fn greatest_stat(
         &self,
         objects: Vec<ObjectId>,
         stat: mtg_contracts::kir::Stat,

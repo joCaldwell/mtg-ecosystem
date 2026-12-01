@@ -33,7 +33,7 @@ const OBSERVATION_PIN: (u32, &str) = (
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "3bff73439577884492cc7177abd602dd7799ac632507afd2583ce6fd59d7db3e",
+    "ea61f8cf693f4059b270b5078805ce8866b42072c6685b42bb3ebe2fe99b8f94",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -877,43 +877,27 @@ fn suspended_mana_replacements() -> impl Iterator<Item = Game> {
     })
 }
 
-/// Substitute each measured variant in a saved resolution check to
+/// Substitute each observed-value variant in a saved resolution check to
 /// fingerprint its wire shape.
 fn intervening_comparison_shapes() -> impl Iterator<Item = String> {
     let mut sample: Value = serde_json::from_str(&mid_resolution().snapshot().unwrap()).unwrap();
-    let controller = PlayerId(0);
     [
-        ControllerMeasurement::Life(5.into()),
-        ControllerMeasurement::HandCount(7),
-        ControllerMeasurement::GraveyardCount(3),
-        ControllerMeasurement::BattlefieldTotal(9.into()),
-        ControllerMeasurement::UpkeepsInControl {
-            since: Some(1),
-            upkeeps: 2,
-        },
+        vec![Observed::Value(5.into())],
+        vec![Observed::Absent],
+        vec![
+            Observed::Members(vec![PlayerId(1), PlayerId(2)]),
+            Observed::Value(2.into()),
+            Observed::Value(3.into()),
+        ],
     ]
     .into_iter()
-    .map(move |observed| InterveningCheck::ControllerComparison {
-        controller,
-        observed,
-        passed: true,
-    })
-    .chain([
-        InterveningCheck::BattlefieldCount {
-            controller,
-            count: 1,
-            passed: true,
-        },
-        InterveningCheck::BoardCountComparison {
-            controller,
-            own: 2,
-            opponents: vec![(PlayerId(1), 3), (PlayerId(2), 2)],
-            passed: true,
-        },
-    ])
-    .map(move |check| {
+    .map(move |observed| {
         sample["state"]["frames"][0]["frame"]["condition_check"] =
-            serde_json::to_value(check).unwrap();
+            serde_json::to_value(ConditionEvidence {
+                passed: true,
+                observed,
+            })
+            .unwrap();
         serde_json::to_string(&sample).unwrap()
     })
 }
@@ -1867,10 +1851,9 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             }], [], [], []]);
             sample["state"]["monarch"] = serde_json::json!(PlayerId(0));
             sample["state"]["frames"][0]["frame"]["condition_check"] =
-                serde_json::to_value(InterveningCheck::TurnHistory {
-                    controller: PlayerId(0),
-                    observed: 2.into(),
+                serde_json::to_value(ConditionEvidence {
                     passed: true,
+                    observed: vec![Observed::Value(2.into())],
                 })
                 .unwrap();
             serde_json::to_string(&sample).unwrap()
@@ -2076,6 +2059,20 @@ fn trigger_event_binding_shape() -> String {
     let handles = row["source_handles"].clone();
     assert_eq!(handles.as_array().unwrap().len(), 4);
     row["binding"]["object_handles"] = handles;
+    // A cast-entry intervening condition carries its match evidence and the
+    // completed spell it read (CR 603.4, 601.2).
+    row["match_condition"] = serde_json::to_value(ConditionEvidence {
+        passed: true,
+        observed: vec![Observed::Value(1.into())],
+    })
+    .unwrap();
+    row["entry_cast"] = serde_json::to_value(mtg_core::EntryCast {
+        stack_id: StackId(1),
+        spell: object,
+        caster: PlayerId(0),
+        alternative_cost_paid: true,
+    })
+    .unwrap();
     serde_json::to_string(&sample).unwrap()
 }
 

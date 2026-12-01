@@ -6,8 +6,14 @@ pub enum StackKind {
     #[default]
     Spell,
     Triggered {
+        /// CR 603.4: what the intervening condition read as the trigger
+        /// matched.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        match_condition: Option<InterveningCheck>,
+        match_condition: Option<ConditionEvidence>,
+        /// CR 601.2, 603.4: the completed spell whose entry triggered this
+        /// ability, kept when its condition reads that cast.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry_cast: Option<EntryCast>,
         ability: EffectiveTriggerAbility,
         source_handles: Vec<publish::StoredObjectHandle>,
         trigger_id: TriggerId,
@@ -21,7 +27,7 @@ pub enum StackKind {
         /// CR 602.5: what an "Activate only if" condition read as this
         /// activation began.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        condition: Option<stack_costs::ActivationConditionCheck>,
+        condition: Option<ConditionEvidence>,
     },
 }
 impl StackKind {

@@ -208,7 +208,7 @@ impl RulesTxn {
             monarch,
             None,
             None,
-            None,
+            (None, None),
             (
                 TriggerOccurrenceId::Batch(occurrence.clone()),
                 witness,

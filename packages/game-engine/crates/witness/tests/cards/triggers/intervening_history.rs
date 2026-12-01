@@ -160,6 +160,22 @@ fn intervening_history_creature_death_uses_its_pre_move_controller() {
     )));
     checked(&game);
     drive(&mut game, &[], triggered);
+    let mut forged = game.fork();
+    let StackKind::Triggered {
+        match_condition: Some(check),
+        ..
+    } = &mut forged.state.rules.stack.last_mut().unwrap().kind
+    else {
+        panic!("missing Bulette trigger condition evidence");
+    };
+    assert_eq!(check.observed, [Observed::Value(1.into())]);
+    check.observed[0] = Observed::Value(2.into());
+    assert!(
+        forged
+            .validate_state()
+            .unwrap_err()
+            .contains("invalid trigger match condition proof")
+    );
     settle(&mut game);
     assert_eq!(
         game.current(Driver::object(&game, 0))

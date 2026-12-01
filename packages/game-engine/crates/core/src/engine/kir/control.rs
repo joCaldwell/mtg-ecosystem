@@ -10,7 +10,7 @@
 //! the players who actually drew (CR 101.4, 121.2c, 608.2e).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use mtg_contracts::kir::{Cmp, Cond, CreatureType, Domain, Payment, Resolved};
+use mtg_contracts::kir::{Cond, CreatureType, Domain, Payment, Resolved};
 mod evaluated;
 mod procedure;
 use evaluated::{StepProgress, StepResults};
@@ -393,7 +393,11 @@ impl RulesTxn {
         Ok(objects)
     }
 
-    fn control_objects(&self, task: &Task, set: &SetExpr) -> Result<Vec<ObjectId>, String> {
+    pub(in crate::engine) fn control_objects(
+        &self,
+        task: &Task,
+        set: &SetExpr,
+    ) -> Result<Vec<ObjectId>, String> {
         let frame = self.kernel_root()?;
         let entry = self.entry(frame.stack_id)?;
         Ok(match set {
@@ -538,7 +542,11 @@ impl RulesTxn {
         }
     }
 
-    fn control_amount(&self, task: &Task, amount: &Amount) -> Result<Quantity, String> {
+    pub(in crate::engine) fn control_amount(
+        &self,
+        task: &Task,
+        amount: &Amount,
+    ) -> Result<Quantity, String> {
         match amount {
             Amount::Count { set } => {
                 Ok(Quantity::from(self.control_objects(task, set)?.len() as i64))
@@ -547,55 +555,9 @@ impl RulesTxn {
         }
     }
 
+    /// CR 608.2c-608.2h: a condition the resolving ability reads.
     fn condition(&self, task: &Task, cond: &Cond) -> Result<bool, String> {
-        Ok(match cond {
-            Cond::Compare { left, cmp, right } => {
-                let left = self.control_amount(task, left)?;
-                let right = self.control_amount(task, right)?;
-                match cmp {
-                    Cmp::Exactly => left == right,
-                    Cmp::AtLeast => left >= right,
-                    Cmp::AtMost => left <= right,
-                }
-            }
-            Cond::Exists { set } => !self.control_objects(task, set)?.is_empty(),
-            Cond::ActivePlayer { .. } => {
-                return Err("active-player condition outside statics".into());
-            }
-            // CR 400.7, 608.2h, 712.8a: a card in a graveyard has its
-            // physical front face. Read the bound incarnation even after
-            // the move rather than the successor on the battlefield/exile.
-            Cond::Satisfies {
-                object: Ref::Target { slot },
-                filter,
-            } if filter.0.as_slice()
-                == [mtg_contracts::kir::Atom::Type {
-                    kind: CardKind::Creature,
-                }] =>
-            {
-                let frame = self.kernel_root()?;
-                let entry = self.entry(frame.stack_id)?;
-                frame.legal_targets.get(*slot as usize) == Some(&true)
-                    && self
-                        .bound_object_target(entry, *slot as usize)
-                        .is_some_and(|id| {
-                            self.copiable_definition(id)
-                                .is_ok_and(|d| d.characteristics.has_type(CardKind::Creature))
-                        })
-            }
-            Cond::Satisfies { .. } | Cond::AnyPlayer { .. } | Cond::Measured { .. } => {
-                return Err("intervening condition in a resolving node".into());
-            }
-            Cond::Not { condition } => !self.condition(task, condition)?,
-            Cond::All { conditions } => {
-                for cond in conditions {
-                    if !self.condition(task, cond)? {
-                        return Ok(false);
-                    }
-                }
-                true
-            }
-        })
+        self.evaluate_condition(&CondCtx::Resolution { task }, cond)
     }
 
     fn return_kernel(&mut self, resume: FrameLink) -> Result<(), String> {
@@ -829,7 +791,7 @@ impl RulesTxn {
         if root
             .condition_check
             .as_ref()
-            .is_some_and(|check| !check.passed())
+            .is_some_and(|check| !check.passed)
         {
             return Err("snapshot kernel task after failed intervening condition".into());
         }

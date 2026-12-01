@@ -210,7 +210,7 @@ testkit_fields! {
 #[serde(deny_unknown_fields)]
 pub struct ManaConditionEvidence {
     pub index: u32,
-    pub check: super::stack_costs::ActivationConditionCheck,
+    pub check: ConditionEvidence,
 }
 
 /// CR 733.1: whether every receipt can be reversed. A set with a kept
@@ -508,26 +508,14 @@ impl RulesTxn {
             return Ok(production);
         };
         let replace = match condition {
+            // An activation condition read with no dependence on the source.
             Test::Controlled { condition } => {
-                let form = ActivationCondition::of(condition).map_err(|e| e.to_string())?;
-                // Each controlled-permanent measurement uses the same derived
-                // predicate as counted mana, with no dependence on the source.
-                let counts = form
-                    .leaves()
-                    .into_iter()
-                    .map(|leaf| {
-                        let ActivationCondition::Controlled { filter, .. } = leaf else {
-                            return Err("unsupported mana replacement condition".to_string());
-                        };
-                        let count = self.mana_count(
-                            player,
-                            &mtg_contracts::kir::ZoneExpr::Battlefield,
-                            filter,
-                        );
-                        u32::try_from(count).map_err(|_| "mana count exceeds object limit".into())
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
-                form.passes(&counts)
+                ActivationCondition::of(condition).map_err(|e| e.to_string())?;
+                let ctx = CondCtx::Activation {
+                    player,
+                    source: None,
+                };
+                self.evaluate_condition(&ctx, condition)?
             }
             Test::LandPlayedThisTurn => {
                 // CR 305.3: only the active player can play a land.
