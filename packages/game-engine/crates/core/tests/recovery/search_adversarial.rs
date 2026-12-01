@@ -1151,10 +1151,7 @@ fn interchangeable_basic_copies_and_rng_labels_cannot_manufacture_eight_worlds()
     );
 }
 
-#[test]
-fn completed_command_cast_survives_capture_now_and_next_turn() {
-    use mtg_core::testkit::history_query::HistoryFact;
-
+pub(crate) fn capture_following_command_cast() -> (SearchCapture, u64) {
     let (_, mut g) = root(source_config(11), [0; 4], 2, &[]);
     let view = observe(&g, PlayerId(0)).view;
     let commander = view
@@ -1268,24 +1265,40 @@ fn completed_command_cast_survives_capture_now_and_next_turn() {
     let CaptureOutcome::Complete(captured) = g.capture_search(viewer, Budget::unlimited()) else {
         panic!("the following turn is a supported capture root");
     };
+    (captured, cast_turn)
+}
+
+#[test]
+fn completed_command_cast_survives_capture_now_and_next_turn() {
+    let (captured, cast_turn) = capture_following_command_cast();
+    let projection = serde_json::to_value(&captured.data().projection).unwrap();
+    let history = projection["history"].as_array().unwrap();
+    let command = serde_json::to_value(Zone::Command { owner: PlayerId(0) }).unwrap();
+    let battlefield = serde_json::to_value(Zone::Battlefield).unwrap();
+    assert!(history.iter().any(|row| {
+        let fact = &row["fact"];
+        row["turn"] == cast_turn
+            && row["player"] == 0
+            && fact["fact"] == "cast"
+            && fact["from"] == command
+            && fact["spell"]["characteristics"]["legendary"] == true
+            && fact["spell"].get("object").is_none()
+    }));
+    assert!(history.iter().any(|row| {
+        let fact = &row["fact"];
+        row["turn"] == cast_turn
+            && fact["fact"] == "moved"
+            && fact["to"] == battlefield
+            && fact["appearance"]["characteristics"]["legendary"] == true
+            && fact["appearance"]["object"].as_str().is_some()
+    }));
     for quantum in [1, u64::MAX] {
         let (sample, _) = build(&captured, proposal(&captured, false), quantum);
         let restored = sample_restore(&captured, &sample.snapshot().unwrap(), quantum).unwrap();
-        for world in [&sample, &restored] {
-            let records = &world.test_game().state.rules.history.records;
-            assert!(records.iter().any(|record| {
-                record.turn == cast_turn
-                    && record.player == PlayerId(0)
-                    && matches!(&record.fact, HistoryFact::Cast { cast }
-                        if cast.from == (Zone::Command { owner: PlayerId(0) })
-                            && cast.spell.characteristics.legendary && cast.spell.object.is_none())
-            }));
-            assert!(records.iter().any(|record| {
-                record.turn == cast_turn
-                    && matches!(&record.fact, HistoryFact::Moved { to: Some(Zone::Battlefield), appearance, .. }
-                        if appearance.characteristics.legendary && appearance.object.is_some())
-            }));
-        }
+        assert_eq!(
+            restored.state_digest().unwrap(),
+            sample.state_digest().unwrap()
+        );
     }
 }
 

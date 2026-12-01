@@ -310,6 +310,35 @@ fn sampled_world_and_restore_retain_nonzero_turn_history() {
 }
 
 #[test]
+fn sampled_world_and_restore_install_the_previous_turn_cast_and_move() {
+    use crate::search_adversarial::{
+        build, capture_following_command_cast, proposal, sample_restore,
+    };
+    use history_query::HistoryFact;
+
+    let (capture, cast_turn) = capture_following_command_cast();
+    for quantum in [1, u64::MAX] {
+        let (sample, _) = build(&capture, proposal(&capture, false), quantum);
+        let restored = sample_restore(&capture, &sample.snapshot().unwrap(), quantum).unwrap();
+        for world in [&sample, &restored] {
+            let records = &world.test_game().state.rules.history.records;
+            assert!(records.iter().any(|record| {
+                record.turn == cast_turn
+                    && record.player == PlayerId(0)
+                    && matches!(&record.fact, HistoryFact::Cast { cast }
+                        if cast.from == (Zone::Command { owner: PlayerId(0) })
+                            && cast.spell.characteristics.legendary && cast.spell.object.is_none())
+            }));
+            assert!(records.iter().any(|record| {
+                record.turn == cast_turn
+                    && matches!(&record.fact, HistoryFact::Moved { to: Some(Zone::Battlefield), appearance, .. }
+                        if appearance.characteristics.legendary && appearance.object.is_some())
+            }));
+        }
+    }
+}
+
+#[test]
 fn concealed_damage_source_history_rejects_at_the_ledger_row() {
     let mut game = crate::search_adversarial::root_with_public_lands();
     let id = game
