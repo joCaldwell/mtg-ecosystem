@@ -47,7 +47,7 @@ function parseGreatestNumber(c: Cursor, g: PlayerExtremumGrammar): Amount | null
     const { controlledBy, relation, ...of } = filter;
     // "artifacts an opponent controls": the filter grammar folds the
     // indefinite controller into "control: opponent"; read it per opponent.
-    const tail = c.tokens.slice(start, c.pos).map(token => token.value).slice(-3).join(" ");
+    const tail = c.tokens.slice(start, c.pos).map(token => "value" in token ? token.value : undefined).slice(-3).join(" ");
     if (!controlledBy && !relation && of.control === "opponent" && tail === "an opponent controls") {
       delete of.control;
       return { amount: "per-player-extremum", extremum: "maximum", among: { player: "each-opponent" }, count: { count: "controlled", of } };

@@ -865,6 +865,54 @@ fn changed(raw: &str, change: impl FnOnce(&mut serde_json::Value)) -> String {
 }
 
 #[test]
+fn continuous_effect_on_a_self_discard_source_rejects_at_its_block() {
+    // Use the R5 carrier for a self-discard trigger with a synthetic body
+    // that changes the exact source's color (CR 611.2c).
+    const VIZIER: &str = include_str!(
+        "../../../../tests/fixtures/phase1-r5/699fc7cf-1ad3-4c32-b3e4-49f9a2da4b26.json"
+    );
+    let rewrite = |recipient, what| {
+        changed(VIZIER, |row| {
+            let text =
+                format!("When you discard this card, {recipient} becomes red until end of turn.");
+            let printed = row["source"]["oracle_text"].as_str().unwrap();
+            let (prefix, _) = printed.rsplit_once('\n').unwrap();
+            row["source"]["oracle_text"] = json!(format!("{prefix}\n{text}"));
+            let result = &mut row["faces"][0]["result"];
+            result["lines"][2]["text"] = json!(text);
+            let trigger = &mut result["abilities"][2];
+            trigger["trigger"]["trigger"] = json!("discards");
+            trigger["effects"][0]["steps"][0] = json!({
+                "effect":"become","what":what,"spec":{"colors":["red"]},
+                "duration":{"duration":"end-of-turn"}
+            });
+        })
+    };
+    let source = rewrite("this creature", json!({"ref":"this","noun":"creature"}));
+    assert_eq!(
+        compile(R5, &source),
+        CompileResult::Unsupported {
+            path: "composition".into(),
+            reason: "unsupported kernel operation: continuous effect on a source outside the battlefield at source block 2".into(),
+        }
+    );
+    let target = rewrite(
+        "target creature",
+        json!({
+            "ref":"target","filter":{"types":["creature"]},
+            "count":{"amount":"fixed","value":1},"selectionId":"line:2:6"
+        }),
+    );
+    let definition = composed(&target);
+    let trigger = &definition.triggered[0];
+    assert_eq!(trigger.functioning_zone, FunctioningZone::Graveyard);
+    assert!(matches!(
+        trigger.program.instructions[0].verb(),
+        Some(Verb::SetCharacteristics { what, .. }) if *what == SetExpr::target(0)
+    ));
+}
+
+#[test]
 fn frozen_witnesses_lower_block_by_block_and_round_trip_executable_ir() {
     for raw in WITNESSES {
         let definition = composed(raw);

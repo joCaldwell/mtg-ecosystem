@@ -4,6 +4,9 @@ import { Cursor } from "./cursor.ts";
 interface Grammar { parseObjectRef(c: Cursor): ObjectRef | null }
 type Scalar = "power" | "toughness" | "mana-value";
 type Parsed = { test: CharacteristicRelation } | { property: Scalar; of: ObjectRef; negated: boolean };
+/** What operand() builds: its object comes from parseObjectRef, never the
+ * affected-object binding, which statics.ts rebinds after parsing. */
+type ParsedOperand = Exclude<CharacteristicOperand, { operand: "object" }> | { operand: "object"; what: ObjectRef };
 
 function characteristic(c: Cursor): SharedCharacteristic | null {
   if (c.words("creature", "type")) return "creature-type";
@@ -16,8 +19,8 @@ function characteristic(c: Cursor): SharedCharacteristic | null {
 /** A queried set is not a new choice. Close definite nouns before parsing
  * outer qualifiers: in Harness Storm, "from your graveyard" qualifies the
  * eligible card, not "that spell". Token slices retain target provenance. */
-function operand(c: Cursor, g: Grammar): CharacteristicOperand | null {
-  return c.attempt(c => {
+function operand(c: Cursor, g: Grammar): ParsedOperand | null {
+  return c.attempt((c): ParsedOperand | null => {
     const start = c.pos;
     let length: number | undefined;
     if (c.peek()?.kind === "selfref" || c.isWord("it", "them")) length = 1;

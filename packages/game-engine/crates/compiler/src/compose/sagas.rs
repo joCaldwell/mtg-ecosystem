@@ -58,7 +58,12 @@ pub(super) fn chapters(
     control::admitted(
         &peeled,
         &program.instructions,
-        &control_env(Context::Triggered, &program.targets, None),
+        &control_env(
+            Context::Triggered,
+            FunctioningZone::Battlefield,
+            &program.targets,
+            None,
+        ),
     )?;
 
     Ok(numbers
