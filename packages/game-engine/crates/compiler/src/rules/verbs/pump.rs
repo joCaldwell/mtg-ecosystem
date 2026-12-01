@@ -45,6 +45,8 @@ pub(super) fn lower(
         set
     } else if is_this_creature(what) {
         kir::SetExpr::source()
+    } else if let Some(object) = attached_host(cx, what, true)? {
+        SetExpr::One { object }
     } else if matches!(what, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
         match antecedent::permanent(cx, what)? {
             Ref::Target { slot } => SetExpr::target(slot),

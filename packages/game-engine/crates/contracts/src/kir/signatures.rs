@@ -142,6 +142,8 @@ pub enum AbsentReason {
     DepartedPlayer,
     NoEventMember,
     NotPerformed,
+    /// CR 301.5f, 303.4m: the source is attached to no object.
+    Unattached,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

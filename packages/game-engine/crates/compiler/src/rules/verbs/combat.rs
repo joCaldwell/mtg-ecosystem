@@ -103,6 +103,9 @@ pub(super) fn lower_rule(
         ast::ObjectRef::This(x) if x.noun == "creature" && cx.context != Context::Spell => {
             kir::Ref::Source
         }
+        ast::ObjectRef::Variant29(_) | ast::ObjectRef::Fortified(_) => {
+            attached_host(cx, what, true)?.expect("an attached host")
+        }
         other => return Err(operand("combat_rule_recipient", variant(other))),
     };
     Ok(cx.act(Verb::RestrictCombat {
