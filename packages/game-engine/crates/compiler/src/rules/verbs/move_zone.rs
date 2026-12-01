@@ -301,6 +301,7 @@ mod tests {
                 chosen_creature_type: None,
                 chosen_creature_type_read: false,
                 result_from: None,
+                vars: &crate::compose::vars::VarIds::default(),
             };
             let movement: ast::EffectMoveZone = serde_json::from_value(json!({
                 "what": {

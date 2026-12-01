@@ -87,6 +87,7 @@ fn lower_printed_block(
             TriggerBody::Effects(effects),
             condition.as_ref(),
             index,
+            &crate::compose::vars::VarIds::default(),
         )
     })
 }
@@ -196,7 +197,8 @@ fn a_later_modes_pronoun_sees_only_its_own_targets() {
         TargetDomain::BattlefieldPermanent,
     )
     .unwrap();
-    let (lowered, trace) = traced(|| modal::append_mode(&mut selection, option(3), 0));
+    let (lowered, trace) =
+        traced(|| modal::append_mode(&mut selection, option(3), 0, &VarIds::default()));
     lowered.unwrap();
     assert_eq!(selection.targets.len(), 2);
     assert_eq!(
@@ -230,7 +232,7 @@ fn a_later_modes_pronoun_sees_only_its_own_targets() {
     let stun = vec![option(3)[1].clone()];
     crate::references::copied_sentences(&option(3)[1..], &stun);
     assert_eq!(
-        code(&modal::append_mode(&mut selection, &stun, 0).unwrap_err()),
+        code(&modal::append_mode(&mut selection, &stun, 0, &VarIds::default()).unwrap_err()),
         "operand:object:target:unbound"
     );
 }
@@ -328,9 +330,21 @@ fn life_lost_this_way_reads_only_its_own_mode() {
     )
     .unwrap();
     let mut selection = SpellProgram::instructions(SpellTiming::Instant);
-    modal::append_mode(&mut selection, std::slice::from_ref(&lose), 0).unwrap();
+    modal::append_mode(
+        &mut selection,
+        std::slice::from_ref(&lose),
+        0,
+        &VarIds::default(),
+    )
+    .unwrap();
     assert!(
-        modal::append_mode(&mut selection, std::slice::from_ref(&gain), 0).is_err_and(|failure| {
+        modal::append_mode(
+            &mut selection,
+            std::slice::from_ref(&gain),
+            0,
+            &VarIds::default()
+        )
+        .is_err_and(|failure| {
             failure
                 .reason
                 .contains("no dominating life-change projection")
@@ -338,7 +352,7 @@ fn life_lost_this_way_reads_only_its_own_mode() {
     );
     // Neighbour: one mode prints both steps, so the gain reads the loss.
     let mut selection = SpellProgram::instructions(SpellTiming::Instant);
-    modal::append_mode(&mut selection, &[lose, gain], 0).unwrap();
+    modal::append_mode(&mut selection, &[lose, gain], 0, &VarIds::default()).unwrap();
     let [
         Instruction::Kernel {
             node: kir::Node::Seq(nodes),
@@ -377,8 +391,20 @@ fn discarded_this_way_reads_only_its_own_mode() {
         ast::Sentence::deserialize(serde_json::json!({"steps": [discard("you"), draw.clone()]}))
             .unwrap();
     let mut selection = SpellProgram::instructions(SpellTiming::Instant);
-    modal::append_mode(&mut selection, std::slice::from_ref(&earlier), 0).unwrap();
-    modal::append_mode(&mut selection, std::slice::from_ref(&own), 0).unwrap();
+    modal::append_mode(
+        &mut selection,
+        std::slice::from_ref(&earlier),
+        0,
+        &VarIds::default(),
+    )
+    .unwrap();
+    modal::append_mode(
+        &mut selection,
+        std::slice::from_ref(&own),
+        0,
+        &VarIds::default(),
+    )
+    .unwrap();
     let [
         Instruction::Kernel {
             node: kir::Node::Do(opponents),
@@ -401,9 +427,23 @@ fn discarded_this_way_reads_only_its_own_mode() {
     // mode's.
     let alone = ast::Sentence::deserialize(serde_json::json!({"steps": [draw]})).unwrap();
     let mut selection = SpellProgram::instructions(SpellTiming::Instant);
-    modal::append_mode(&mut selection, std::slice::from_ref(&earlier), 0).unwrap();
+    modal::append_mode(
+        &mut selection,
+        std::slice::from_ref(&earlier),
+        0,
+        &VarIds::default(),
+    )
+    .unwrap();
     assert_eq!(
-        code(&modal::append_mode(&mut selection, std::slice::from_ref(&alone), 0).unwrap_err()),
+        code(
+            &modal::append_mode(
+                &mut selection,
+                std::slice::from_ref(&alone),
+                0,
+                &VarIds::default()
+            )
+            .unwrap_err()
+        ),
         "operand:result:unbound_event_result"
     );
 }

@@ -326,6 +326,60 @@ fn life_loss_projects_actual_amount_to_a_later_verb() {
 }
 
 #[test]
+fn a_binder_rejects_an_id_already_in_scope() {
+    let each = |var, body| Node::ForEach {
+        var,
+        over: Domain::Players {
+            players: PlayerExpr::EachOpponent,
+        },
+        body: Box::new(body),
+    };
+    let gain_to = |id| {
+        gain(
+            PlayerExpr::Is {
+                who: Ref::BoundVar { id },
+            },
+            Amount::fixed(1),
+        )
+    };
+    let already = |checked: Result<_, KirError>| matches!(checked, Err(KirError::Scope(message)) if message == "variable 0 is already bound");
+    // An inner binder may not reuse an enclosing id: nothing shadows.
+    assert!(already(check(&each(0, each(0, gain_to(0))), &spell(&[]))));
+    // Nested distinct ids and sibling reuse are well formed.
+    assert!(check(&each(0, each(1, gain_to(0))), &spell(&[])).is_ok());
+    assert!(
+        check(
+            &Node::Seq(vec![each(0, gain_to(0)), each(0, gain_to(0))]),
+            &spell(&[])
+        )
+        .is_ok()
+    );
+    // CR 701.20a: a reveal's found subset is a second binder, under the
+    // same rule.
+    let reveal = |found| Node::RevealTop {
+        var: 0,
+        player: PlayerExpr::you(Context::Spell),
+        count: 1,
+        until: Some(RevealUntil {
+            filter: Pred(vec![Atom::Type {
+                kind: CardKind::Creature,
+            }]),
+            found,
+        }),
+        body: Box::new(Node::Do(Verb::Move {
+            what: SetExpr::Revealed {
+                var: found,
+                filter: Pred::default(),
+                except: None,
+            },
+            to: Destination::OwnerHand,
+        })),
+    };
+    assert!(already(check(&reveal(0), &spell(&[]))));
+    assert!(check(&reveal(1), &spell(&[])).is_ok());
+}
+
+#[test]
 fn bound_variables_and_step_results_follow_lexical_scope() {
     let you = PlayerExpr::you(Context::Spell);
     let each = |body| Node::ForEach {

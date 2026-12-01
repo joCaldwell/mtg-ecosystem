@@ -1668,7 +1668,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         RefKind::Object
                     }
                 };
-                self.bound.push((*var, bound));
+                self.bind(*var, bound)?;
                 let result = match member_control(*var, over, body) {
                     // The engine validates each member's control effect
                     // against this instruction (CR 608.2c, 611.2c).
@@ -1683,7 +1683,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if !chooser.is_you() {
                     return unaudited("creature type choice needs its controller");
                 }
-                self.bound.push((*var, RefKind::CreatureType));
+                self.bind(*var, RefKind::CreatureType)?;
                 let result = self.nested(body, true);
                 self.bound.pop();
                 result
@@ -1707,19 +1707,16 @@ impl<'a, 'e> Walk<'a, 'e> {
                 {
                     return unaudited("reveal library subject or count");
                 }
-                self.bound.push((*var, RefKind::RevealedLibrary));
+                self.bind(*var, RefKind::RevealedLibrary)?;
                 // CR 701.20a: the found cards are revealed library cards
                 // matching a filter that reads no hidden or private state.
                 if let Some(until) = until {
-                    if until.found == *var {
-                        self.bound.pop();
-                        return kind("reveal binds one variable twice");
-                    }
-                    if let Err(error) = Self::library_card_filter(&until.filter) {
+                    let found = Self::library_card_filter(&until.filter)
+                        .and_then(|()| self.bind(until.found, RefKind::RevealedLibrary));
+                    if let Err(error) = found {
                         self.bound.pop();
                         return Err(error);
                     }
-                    self.bound.push((until.found, RefKind::RevealedLibrary));
                 }
                 let result = self.nested(body, true);
                 if until.is_some() {
@@ -1747,14 +1744,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     Self::audit_choice(from, minimum, maximum)?;
                 }
-                self.bound.push((
+                self.bind(
                     *var,
                     if revealed {
                         RefKind::RevealedLibrary
                     } else {
                         RefKind::Pool
                     },
-                ));
+                )?;
                 let result = self.nested(body, true);
                 self.bound.pop();
                 result
@@ -2375,6 +2372,18 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// before reading the rest, which is audited as an ordinary set filter.
     /// A spell's source is never on the battlefield and its "other" names
     /// an antecedent, so a spell never carries the exclusion.
+    /// Bind `var` over a body. The one scope rule for every binder: an id
+    /// already bound by an enclosing node is rejected, so no variable
+    /// shadows another, while siblings may reuse an id once its scope has
+    /// been popped.
+    fn bind(&mut self, var: u32, kind: RefKind) -> Result<(), KirError> {
+        if self.bound.iter().any(|(bound, _)| *bound == var) {
+            return scope(format!("variable {var} is already bound"));
+        }
+        self.bound.push((var, kind));
+        Ok(())
+    }
+
     /// Whether `id` is a player variable an enclosing `ForEach` binds.
     pub(super) fn bound_player(&self, id: u32) -> bool {
         bound_player(&self.bound, id)
