@@ -280,7 +280,7 @@ fn a_payment_that_moves_an_object_ends_the_exiled_read() {
     ])));
     let mut nested = mana;
     if let Node::IfPays { node, .. } = &mut nested {
-        *node = Box::new(sacrifice.clone());
+        **node = sacrifice.clone();
     }
     assert!(!super::control::keeps_objects(&nested));
     for moves in [sacrifice, discard] {

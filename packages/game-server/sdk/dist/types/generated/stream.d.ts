@@ -1818,14 +1818,14 @@ export type Node =
       unless_pays: {
         node: Node;
         payer: PlayerExpr;
-        payment: Payment;
+        payment: CostTerm2;
       };
     }
   | {
       if_pays: {
         node: Node;
         payer: PlayerExpr;
-        payment: Payment;
+        payment: CostTerm2;
         /**
          * A player who can pay must start payment.
          */
@@ -2416,41 +2416,55 @@ export type ChoiceSubjects =
       domain: "counter_holders";
     };
 /**
- * CR 118: what a player may pay during resolution.
- *
  * This interface was referenced by `StreamPage`'s JSON-Schema
- * via the `definition` "Payment".
+ * via the `definition` "CostTerm2".
  */
-export type Payment =
+export type CostTerm2 =
   | {
-      amount: Amount;
-      cost: "generic";
+      cost: ManaRequirement;
+      term: "mana";
+    }
+  | {
+      term: "tap_source";
+    }
+  | {
+      cost: ObjectCost2;
+      term: "object";
     }
   | {
       amount: Amount;
-      cost: "life";
+      term: "pay_life";
     }
   | {
-      cost: "mana";
-      mana: ManaCost;
+      cost: RemoveCounterCost;
+      term: "remove_source_counters";
     }
   | {
+      change: ExactQuantity;
+      term: "loyalty";
+    };
+/**
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ObjectCost2".
+ */
+export type ObjectCost2 =
+  | {
+      action: ChosenCostAction;
+      subject: "source";
+    }
+  | {
+      action: ChosenCostAction;
       /**
-       * @minItems 2
-       * @maxItems 2
+       * CR 109.1: "another" excludes the paying ability's source.
        */
-      colors: [Color, Color];
-      cost: "hybrid_mana";
-    }
-  | {
-      cost: "sacrifice";
+      another: boolean;
       count: number;
       filter: Pred;
-    }
-  | {
-      cost: "discard";
-      count: number;
-      filter: Pred;
+      /**
+       * CR 702.122a: if set, choose any positive number with this total power.
+       */
+      minimum_power?: number | null;
+      subject: "chosen";
     };
 /**
  * CR 603.7: when a delayed triggered ability triggers.
@@ -3495,6 +3509,17 @@ export interface LookSelection {
 export interface RevealUntil {
   filter: Pred;
   found: number;
+}
+/**
+ * CR 118.12 and 608.2h: the mana the resolving instruction asks for.
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "ManaRequirement".
+ */
+export interface ManaRequirement {
+  colored: Color[];
+  generic: Amount;
+  hybrid_mana?: ColorHybridSymbol[];
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
