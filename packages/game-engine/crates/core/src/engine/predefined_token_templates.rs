@@ -44,7 +44,7 @@ pub(super) fn definition(source: &Definition, id: CardId, kind: PredefinedToken)
     d.source_labels = None;
     d.x_mana_cost = false;
     d.flashback = None;
-    d.graveyard_payment = None;
+    d.graveyard_costs.clear();
     d.retrace = false;
     d.escape = None;
     let mana_token = matches!(kind, PredefinedToken::Treasure | PredefinedToken::Gold);
@@ -108,7 +108,7 @@ pub(super) fn definition(source: &Definition, id: CardId, kind: PredefinedToken)
                 functioning_zone: FunctioningZone::Stack,
                 resolution: SpellResolution::Instructions,
                 optional_additional_costs: vec![],
-                additional_sacrifice: None,
+                additional_costs: vec![],
                 variable_target_count: None,
                 targets: vec![],
                 instructions: vec![instruction],

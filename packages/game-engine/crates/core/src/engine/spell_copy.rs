@@ -181,8 +181,7 @@ impl RulesTxn {
             hybrid: entry.hybrid_colors.clone(),
             sacrificed: self
                 .program_for(entry)?
-                .additional_sacrifice
-                .as_ref()
+                .printed_sacrifice()
                 .and(entry.sacrificed.as_ref())
                 .map(|fact| Box::new(fact.clone())),
             targets,
@@ -234,7 +233,7 @@ impl RulesTxn {
             || announcement.x.is_some() != definition.x_mana_cost
             || announcement.mode_mask.is_some() != definition.modal_spell.is_some()
             || announcement.costs.as_deref().unwrap_or_default() != receipt.paid_costs
-            || announcement.sacrificed.is_some() != program.additional_sacrifice.is_some()
+            || announcement.sacrificed.is_some() != program.printed_sacrifice().is_some()
         {
             return Ok(false);
         }

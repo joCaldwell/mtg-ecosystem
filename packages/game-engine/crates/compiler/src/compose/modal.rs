@@ -362,7 +362,7 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
             || mode.resolution != SpellResolution::Instructions
             || mode.functioning_zone != FunctioningZone::Stack
             || mode.has_optional_targets()
-            || mode.additional_sacrifice.is_some()
+            || !mode.additional_costs.is_empty()
             || !mode.optional_additional_costs.is_empty()
     }) {
         return Err(unsupported_modal("mode_program_shape"));

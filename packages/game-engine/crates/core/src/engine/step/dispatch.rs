@@ -193,14 +193,11 @@ impl RulesTxn {
             Frame::ManaAbility { activation } => self.permanent_mana_step(*activation)?,
             Frame::Payment {
                 cast,
-                activation: Some(order),
+                order: Some(order),
             } => {
-                self.activation_order_step(cast, order)?;
+                self.payment_order_step(cast, order)?;
             }
-            Frame::Payment {
-                cast,
-                activation: None,
-            } => self.payment_step(cast)?,
+            Frame::Payment { cast, order: None } => self.payment_step(cast)?,
             Frame::SpendMana { cast } => self.spend_mana_step(cast)?,
             frame @ (Frame::TriggerOrder { .. } | Frame::TriggerTargets { .. }) => {
                 self.trigger_step(frame)?

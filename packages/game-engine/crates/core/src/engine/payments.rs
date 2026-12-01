@@ -1,4 +1,5 @@
 use super::*;
+use activation_payment::BoundPayment;
 
 /// CR 106.6: the purchase that owns this exact payment window.
 pub(in crate::engine) enum ManaUse {
@@ -54,8 +55,11 @@ impl RulesTxn {
         let mut life = phyrexian_life(&stack.hybrid_colors);
         if stack.kind.is_spell()
             && stack.uses_printed_graveyard_route()
-            && let Some(mtg_contracts::GraveyardPayment::Life { amount }) =
-                &self.stack_definition(stack)?.graveyard_payment
+            && let Some(amount) = self
+                .stack_definition(stack)?
+                .graveyard_costs
+                .iter()
+                .find_map(CostTerm::life)
         {
             life.add(amount);
         }
@@ -466,10 +470,7 @@ impl RulesTxn {
             {
                 Frame::SpendMana { cast }
             } else {
-                Frame::Payment {
-                    cast,
-                    activation: None,
-                }
+                Frame::Payment { cast, order: None }
             },
         )
     }
@@ -569,11 +570,16 @@ impl RulesTxn {
         cast: Casting,
         selected: &[ObjectId],
     ) -> Result<(), String> {
-        if cast.origin == AnnouncementOrigin::Activated {
-            return self.start_activation_payment(cast, selected);
-        }
+        self.start_stack_payment(cast, selected)
+    }
+
+    pub(super) fn finish_announcement_payment(
+        &mut self,
+        cast: Casting,
+        result: AnnouncementPayment,
+    ) -> Result<(), String> {
         let resume = cast.resume;
-        match self.pay_announcement_costs(&cast, selected)? {
+        match result {
             // CR 608.2g: no player receives priority after a spell is cast
             // during resolution; the resolving owner continues.
             AnnouncementPayment::Completed(completed) if resume.is_some() => {
@@ -588,7 +594,9 @@ impl RulesTxn {
             }
             AnnouncementPayment::Unpayable => {
                 let undo = cast.undo_mana;
-                let reason = if self.state.rules.players[self.top()?.controller.0 as usize]
+                let reason = if !cast.origin.is_spell() {
+                    "activation costs no longer payable"
+                } else if self.state.rules.players[self.top()?.controller.0 as usize]
                     .can_pay_life(&self.announcement_life_cost(self.top()?)?)
                 {
                     "insufficient mana"
@@ -604,127 +612,140 @@ impl RulesTxn {
         Ok(self.stabilize()?)
     }
 
-    // CR 601.2h-i / 608.2g: payment and cast-trigger collection do not grant
-    // priority or stabilize. The caller returns either to priority or to its
-    // owned resolving continuation. Payment itself never supplies permission.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-    pub(crate) fn pay_announcement_costs(
-        &mut self,
+    pub(super) fn stack_spell_payment(
+        &self,
         cast: &Casting,
         selected: &[ObjectId],
-    ) -> Result<AnnouncementPayment, String> {
-        let stack = self.top()?.clone();
-        if cast.origin == AnnouncementOrigin::Activated {
-            return self.pay_fixed_activation(cast, selected);
-        }
-
-        self.validate_cost_lock(&stack)?;
-        self.validate_additional_cost_entry(&stack)?;
-        if stack.id != cast.stack_id
-            || stack.paid.is_some()
-            || stack.kind.is_spell() != cast.origin.is_spell()
-        {
+    ) -> Result<Option<BoundPayment>, String> {
+        let stack = self.top()?;
+        self.validate_cost_lock(stack)?;
+        self.validate_additional_cost_entry(stack)?;
+        if stack.id != cast.stack_id || stack.paid.is_some() || !stack.kind.is_spell() {
             return Err("announcement payment binding invariant".into());
         }
 
-        let cost = self.mana_due(&stack, cast)?;
-        let life = self.announcement_life_cost(&stack)?;
-        if !self.state.rules.players[stack.controller.0 as usize].can_pay_life(&life)
-            || !self.can_pay_announced(&stack, &cost)?
+        let player = stack.controller;
+        let source = stack.source_id()?;
+        let cost = self.mana_due(stack, cast)?;
+        let life = self.announcement_life_cost(stack)?;
+        if !self.state.rules.players[player.0 as usize].can_pay_life(&life)
+            || !self.can_pay_announced(stack, &cost)?
         {
-            return Ok(AnnouncementPayment::Unpayable);
+            return Ok(None);
         }
-        self.check_sacrifice_payment(&stack, cast)?;
-        let chosen = self.chosen_payment_events(&stack, selected)?;
-        let uncounterable = match self.announced_mana_use(&stack)? {
+        self.check_sacrifice_payment(stack, cast)?;
+        let mut terms = self
+            .spell_cost_terms(stack)?
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        let subjects = if let Some(chosen) = self.invocation_chosen_cost(stack)? {
+            if !self.chosen_cost_payable(player, source, &chosen, selected)? {
+                return Err("chosen-object cost is not payable".into());
+            }
+            // Retrace and escape provide the chosen term at invocation.
+            if !terms
+                .iter()
+                .any(|term| term.chosen_object() == Some(&chosen))
+            {
+                terms.push(CostTerm::Object {
+                    cost: ObjectCost::Chosen(chosen),
+                });
+            }
+            selected
+        } else if selected.is_empty() {
+            &cast.sacrifices
+        } else {
+            return Err("unexpected cast cost selection".into());
+        };
+
+        let spending = cast
+            .spending
+            .clone()
+            .ok_or("missing explicit mana spending")?;
+        let restricted = cast.spending_restricted.clone();
+        self.validate_announced_allocation(stack, &cost, &spending, &restricted)?;
+        let mut fixed = vec![ProposedEvent::PayManaSelected {
+            player,
+            cost,
+            spending,
+            restricted,
+        }];
+        // CR 702.51a, 702.126a, 702.66a: these choices pay mana symbols.
+        // Their exact subjects settle in the fixed mana position (601.2h).
+        fixed.extend(
+            cast.delve
+                .iter()
+                .flatten()
+                .map(|&object| ProposedEvent::Move {
+                    object,
+                    destination: Zone::Exile,
+                }),
+        );
+        fixed.extend(
+            cast.tap_payment
+                .iter()
+                .flatten()
+                .map(|&(object, _)| ProposedEvent::Tap { object }),
+        );
+        Ok(Some(BoundPayment::new(
+            &terms,
+            source,
+            player,
+            BatchCause::Payment {
+                stack_id: stack.id,
+                player,
+            },
+            fixed,
+            phyrexian_life(&stack.hybrid_colors),
+            subjects,
+        )))
+    }
+
+    pub(super) fn cast_spending_prevents_countering(
+        &self,
+        stack: &StackInstance,
+        cast: &Casting,
+    ) -> Result<bool, String> {
+        Ok(match self.announced_mana_use(stack)? {
             ManaUse::Spell(spell) => cast
                 .spending_restricted
                 .iter()
                 .any(|unit| unit.restriction.prevents_countering(&spell)),
             _ => false,
-        };
-        let proposed = {
-            let spending = cast
-                .spending
-                .clone()
-                .ok_or("missing explicit mana spending")?;
-            let restricted = cast.spending_restricted.clone();
-            self.validate_announced_allocation(&stack, &cost, &spending, &restricted)?;
-            ProposedEvent::PayManaSelected {
-                player: stack.controller,
-                cost: cost.clone(),
-                spending,
-                restricted,
-            }
-        };
-        self.commit(
-            proposed,
-            BatchCause::Payment {
-                stack_id: cast.stack_id,
-                player: stack.controller,
-            },
+        })
+    }
+
+    // CR 601.2i: announce the cast once all payments settle. The caller
+    // resumes either priority or the resolving frame that permitted the cast.
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    pub(super) fn finish_paid_cast(
+        &mut self,
+        stack: &StackInstance,
+        cast: &Casting,
+        uncounterable: bool,
+    ) -> Result<(), String> {
+        self.rules_mut()
+            .stack
+            .last_mut()
+            .ok_or("missing stack")?
+            .mana_uncounterable = uncounterable;
+        self.record_event(Event::SpellCast { stack_id: stack.id })?;
+        self.finish_target_triggers(stack.id)?;
+        self.record_cast_history(
+            stack,
+            cast.spending
+                .as_ref()
+                .ok_or("missing committed mana spending")?,
+            &cast.spending_restricted,
         )?;
-        for object in cast.delve.iter().flatten() {
-            self.commit(
-                ProposedEvent::Move {
-                    object: *object,
-                    destination: Zone::Exile,
-                },
-                BatchCause::Payment {
-                    stack_id: cast.stack_id,
-                    player: stack.controller,
-                },
-            )?;
-        }
-        for (object, _) in cast.tap_payment.iter().flatten() {
-            self.commit(
-                ProposedEvent::Tap { object: *object },
-                BatchCause::Payment {
-                    stack_id: cast.stack_id,
-                    player: stack.controller,
-                },
-            )?;
-        }
-        if life > Quantity::zero() {
-            self.commit(
-                ProposedEvent::LoseLife {
-                    player: stack.controller,
-                    amount: life,
-                },
-                BatchCause::Payment {
-                    stack_id: cast.stack_id,
-                    player: stack.controller,
-                },
-            )?;
-        }
-        self.pay_sacrifice_cost(&stack, &cast.sacrifices)?;
-        self.commit_chosen_payment(&stack, chosen)?;
-        let entry = self.rules_mut().stack.last_mut().ok_or("missing stack")?;
-        entry.paid = Some(stack.total_cost.clone());
-        entry.mana_uncounterable = uncounterable;
-        if stack.kind.is_spell() {
-            self.record_event(Event::SpellCast {
-                stack_id: cast.stack_id,
-            })?;
-            self.finish_target_triggers(stack.id)?;
-            self.record_cast_history(
-                &stack,
-                cast.spending
-                    .as_ref()
-                    .ok_or("missing committed mana spending")?,
-                &cast.spending_restricted,
-            )?;
-            self.collect_cast_triggers(&stack)?;
-            self.consume_play_permission(&stack)?;
-            self.rules_mut().commanders.record_cast(
-                stack.source_id()?.card,
-                stack.controller,
-                stack.cast_from,
-            )?;
-        }
-        Ok(AnnouncementPayment::Completed(AnnouncementCompleted {
-            stack_id: stack.id,
-            controller: stack.controller,
-        }))
+        self.collect_cast_triggers(stack)?;
+        self.consume_play_permission(stack)?;
+        self.rules_mut().commanders.record_cast(
+            stack.source_id()?.card,
+            stack.controller,
+            stack.cast_from,
+        )?;
+        Ok(())
     }
 }
