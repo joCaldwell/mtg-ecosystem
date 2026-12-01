@@ -1366,10 +1366,20 @@ impl crate::StaticAbility {
                 {
                     return invalid("continuous-scope");
                 }
-                // CR 613.6: an effect that makes its recipients creatures in
-                // layer 4 sets their base P/T in 7b.
+                // CR 208.3, 613.6: an effect that makes its recipients
+                // creatures in layer 4 sets both base P/T in 7b, for the
+                // same recipients.
                 let animates = changes.iter().any(|c| {
                     matches!(c, Change::AddTypes { kinds } if kinds.contains(&CardKind::Creature))
+                });
+                let sets_base = changes.iter().any(|c| {
+                    matches!(
+                        c,
+                        Change::SetPowerToughness {
+                            power: Some(_),
+                            toughness: Some(_)
+                        }
+                    )
                 });
                 for change in changes {
                     let supported = match change {
@@ -1498,15 +1508,15 @@ impl crate::StaticAbility {
                                 && subtypes.iter().all(|s| is_land_subtype(s))
                                 && filter_requires(affects, CardKind::Land)
                         }
-                        // CR 205.1b: a static adds card types; it makes
-                        // creatures only of lands, which keep every other
-                        // type and gain no creature type (CR 205.3d).
+                        // CR 205.1b: a static adds card types, keeping every
+                        // other type; a creature gets its base P/T from the
+                        // same effect.
                         Change::AddTypes { kinds } => {
                             !replaces
                                 && !kinds.is_empty()
                                 && kinds.iter().all(|k| match k {
                                     CardKind::Artifact | CardKind::Enchantment => true,
-                                    CardKind::Creature => filter_requires(affects, CardKind::Land),
+                                    CardKind::Creature => sets_base,
                                     _ => false,
                                 })
                         }

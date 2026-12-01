@@ -1,6 +1,6 @@
-//! current-cut witnesses for static ability loss and type replacement.
-//! CR 113.10, 205.1a-b, 205.3d, 205.4b, 305.6-7, 604.3a, 613.1d, 613.1f,
-//! 613.4a, 613.6, 613.7, 613.8, 614.12, 700.5.
+//! current-cut witnesses for static ability loss, type replacement and
+//! land type grants. CR 113.10, 205.1a-b, 205.3d, 205.4b, 302.6, 305.6-7,
+//! 604.3a, 613.1d, 613.1f, 613.4a-b, 613.6, 613.7, 613.8, 614.12, 700.5.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{Change, Scope, StaticEffect, definition_tiers};
 use mtg_core::testkit::*;
@@ -44,6 +44,8 @@ const TRUE_CONVICTION: &str = record!("fc299c1c-50f3-492a-b6b8-a3664bb72ab7");
 const REGRESS: &str = record!("2fa763ad-4d94-4c3a-a099-13ac22c09ce4");
 const DARU_WARCHIEF: &str = record!("3fce53fb-6914-4f43-b46b-18ca32ab21b2");
 const BLAZING_ARCHON: &str = record!("82a70e4c-01ed-4280-80e4-86cb2bf6e63d");
+const URBORG: &str = record!("db6174d7-211d-4817-b8e4-8384594c83f9");
+const NATURES_REVOLT: &str = record!("0df0503b-25e7-499b-a703-a867f2da790c");
 
 const ALL: &[&str] = &[
     KENRITHS_TRANSFORMATION,
@@ -71,6 +73,8 @@ const ALL: &[&str] = &[
     TRUE_CONVICTION,
     REGRESS,
     BLAZING_ARCHON,
+    URBORG,
+    NATURES_REVOLT,
 ];
 
 fn lowered(raw: &str) -> Definition {
@@ -1091,4 +1095,118 @@ fn pre_e2_simultaneous_auras_read_the_common_attachment_host() {
         g.zone(object(&g, 1)),
         Some(Zone::Graveyard { owner: PlayerId(1) })
     );
+}
+
+/// CR 205.1b, 305.6: Urborg adds Swamp to every land, its own and the
+/// opponent's, keeping their other land types and rules-text mana
+/// abilities, and each taps for {B} too. No land becomes a creature.
+#[test]
+fn urborg_adds_swamp_to_each_land() {
+    let mut g = game(&[
+        ("Forest", 0, B),
+        ("Breeding Pool", 0, B),
+        ("Forest", 1, B),
+        ("Urborg, Tomb of Yawgmoth", 0, H),
+    ]);
+    let (forest, pool, theirs) = (object(&g, 0), object(&g, 1), object(&g, 2));
+    let urborg = object(&g, 3);
+    Driver::action(&mut g, Action::PlayLand { object: urborg });
+    settle(&mut g, &[]);
+    let urborg = g.object_id(CardId(3)).unwrap();
+    for (land, subtypes, mana) in [
+        (forest, &["Forest", "Swamp"][..], &[Color::G, Color::B][..]),
+        (theirs, &["Forest", "Swamp"], &[Color::G, Color::B]),
+        (
+            pool,
+            &["Forest", "Island", "Swamp"],
+            &[Color::G, Color::U, Color::B],
+        ),
+        (urborg, &["Swamp"], &[Color::B]),
+    ] {
+        let c = g.characteristics(land).unwrap();
+        assert_eq!(c.subtypes, subtypes);
+        assert!(!c.has_type(CardKind::Creature));
+        assert_eq!(g.mana_abilities(land).unwrap(), mana);
+    }
+}
+
+/// CR 305.7, 613.8a: Blood Moon removes Urborg's ability, so Urborg's
+/// effect depends on Blood Moon's and never applies, whichever came
+/// first: both board orders, and Urborg played after Blood Moon.
+/// Nonbasic lands are Mountains and a basic Forest only taps for {G}.
+#[test]
+fn blood_moon_removes_urborg_whatever_the_timestamps() {
+    const URBORG_NAME: &str = "Urborg, Tomb of Yawgmoth";
+    for (first, second, played) in [
+        (URBORG_NAME, "Blood Moon", B),
+        ("Blood Moon", URBORG_NAME, B),
+        ("Blood Moon", URBORG_NAME, H),
+    ] {
+        let mut g = game(&[
+            ("Forest", 0, B),
+            ("Breeding Pool", 0, B),
+            ("Mountain", 0, B),
+            (first, 0, B),
+            (second, 0, played),
+        ]);
+        let urborg = if first == URBORG_NAME { 3 } else { 4 };
+        let (forest, pool) = (object(&g, 0), object(&g, 1));
+        if played == H {
+            let object = object(&g, urborg);
+            Driver::action(&mut g, Action::PlayLand { object });
+            settle(&mut g, &[]);
+        }
+        let urborg = g.object_id(CardId(urborg)).unwrap();
+        for land in [pool, urborg] {
+            let c = g.characteristics(land).unwrap();
+            assert_eq!(c.subtypes, ["Mountain"], "{first} then {second}");
+            assert_eq!(g.mana_abilities(land).unwrap(), vec![Color::R]);
+        }
+        assert_eq!(g.characteristics(forest).unwrap().subtypes, ["Forest"]);
+        assert_eq!(g.mana_abilities(forest).unwrap(), vec![Color::G]);
+    }
+}
+
+/// CR 205.1b, 613.4b: Nature's Revolt makes each land a 2/2 creature that
+/// keeps its land types and taps for mana (CR 302.6: the lands were under
+/// control since the turn began); a later Giant Growth applies in 7c.
+/// CR 613.8a: Song of the Dryads makes Keiga a land, which changes what
+/// the earlier Nature's Revolt applies to, so Revolt waits for it; by CR
+/// 613.6 the 7b set is the layer-4 set, so Keiga is a 2/2 too.
+#[test]
+fn natures_revolt_animates_lands_after_song_of_the_dryads() {
+    let mut g = game(&[
+        ("Nature's Revolt", 0, H),
+        ("Song of the Dryads", 0, H),
+        ("Giant Growth", 0, H),
+        ("Keiga, the Tide Star", 1, B),
+        ("Forest", 1, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+        ("Forest", 0, B),
+    ]);
+    let (keiga, theirs, forest) = (object(&g, 3), object(&g, 4), object(&g, 5));
+    cast_on(&mut g, 0, &[], &[5, 6, 7, 8, 9]);
+    for land in [forest, theirs] {
+        let c = g.characteristics(land).unwrap();
+        assert!(c.has_type(CardKind::Land) && c.has_type(CardKind::Creature));
+        assert_eq!(c.subtypes, ["Forest"]);
+        assert_eq!(pt(&g, land), (q(2), q(2)));
+    }
+    assert_eq!(pt(&g, keiga), (q(5), q(5)), "Keiga is not a land yet");
+    cast_on(&mut g, 1, &[keiga], &[10, 11, 12]);
+    let c = g.characteristics(keiga).unwrap();
+    assert!(c.has_type(CardKind::Land) && c.has_type(CardKind::Creature));
+    assert_eq!(c.subtypes, ["Forest"]);
+    assert!(c.colors.is_empty());
+    assert_eq!(pt(&g, keiga), (q(2), q(2)));
+    assert_eq!(g.mana_abilities(keiga).unwrap(), vec![Color::G]);
+    cast_on(&mut g, 2, &[forest], &[13]);
+    assert_eq!(pt(&g, forest), (q(5), q(5)));
 }

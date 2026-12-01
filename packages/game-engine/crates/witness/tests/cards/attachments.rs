@@ -1,4 +1,5 @@
-//! CR 301.5, 303.4, 608.2b, 613.7e, 701.3, 702.6/11/18, 704.5m/n and 800.4a.
+//! CR 205.1b, 301.5, 303.4, 608.2b, 613.1d, 613.4c, 613.6, 613.7e, 701.3,
+//! 702.6/11/18, 704.5m/n and 800.4a.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
@@ -17,6 +18,7 @@ fn game_with(cards: &[(&str, u8, bool)], adapt: impl FnOnce(&mut Catalog)) -> Ga
         include_str!("../../../../tests/fixtures/cards/5f5e0b10-c8cf-450c-bfd3-bcb0528ec330.json"),
         include_str!("../../../../tests/fixtures/cards/c8b143ad-43ec-4e0d-a440-e348daa31391.json"),
         include_str!("../../../../tests/fixtures/cards/ca204b66-8d0c-431a-8d34-282f7c2d17da.json"),
+        include_str!("../../../../tests/fixtures/cards/4eb24ae3-da1a-4565-934f-e25f56036d71.json"),
     ] {
         let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
@@ -438,4 +440,32 @@ fn equip_rechecks_control_and_keeps_its_previous_host() {
     assert_eq!(g.current(boots).unwrap().attachment_timestamp, timestamp);
     assert_eq!(g.current(first).unwrap().controller, PlayerId(1));
     g.validate_state().unwrap();
+}
+
+/// CR 205.1b, 613.1d, 613.4c, 613.6: Silverskin Armor makes the equipped
+/// creature an artifact in addition to its other types, and +1/+1. Moving
+/// the Equipment ends both on the first host.
+#[test]
+fn silverskin_armor_adds_artifact_to_the_equipped_creature() {
+    let mut g = game(&[
+        ("Silverskin Armor", 0, false),
+        ("Grizzly Bears", 0, false),
+        ("Grizzly Bears", 0, false),
+        ("Forest", 0, false),
+        ("Forest", 0, false),
+        ("Forest", 0, false),
+        ("Forest", 0, false),
+    ]);
+    let [armor, a, b] = [0, 1, 2].map(|i| Driver::object(&g, i));
+    let equipped = |g: &Game, host: ObjectId| {
+        let c = g.characteristics(host).unwrap();
+        assert!(c.has_type(CardKind::Creature));
+        assert_eq!(c.subtypes, ["Bear"]);
+        (c.has_type(CardKind::Artifact), c.power, c.toughness)
+    };
+    equip(&mut g, armor, a);
+    assert_eq!(equipped(&g, a), (true, Some(3.into()), Some(3.into())));
+    equip(&mut g, armor, b);
+    assert_eq!(equipped(&g, a), (false, Some(2.into()), Some(2.into())));
+    assert_eq!(equipped(&g, b), (true, Some(3.into()), Some(3.into())));
 }
