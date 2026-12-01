@@ -21,7 +21,7 @@ pub enum StackKind {
         /// CR 602.5: what an "Activate only if" condition read as this
         /// activation began.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        condition: Option<stack_costs::ActivationConditionCheck>,
+        condition: Option<ConditionEvidence>,
     },
 }
 impl StackKind {
