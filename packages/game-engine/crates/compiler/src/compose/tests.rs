@@ -109,7 +109,7 @@ pub(super) fn compile<'a>(header: &str, fixture: impl Into<Fixture<'a>>) -> Comp
     )
 }
 
-fn blockers<'a>(archive: &AcceptedArchive, fixture: impl Into<Fixture<'a>>) -> Blockers {
+pub(super) fn blockers<'a>(archive: &AcceptedArchive, fixture: impl Into<Fixture<'a>>) -> Blockers {
     match fixture.into() {
         Fixture::Exact(raw) => {
             let verified = ingest::verify_current_fixture(archive, raw).unwrap();
@@ -1011,7 +1011,7 @@ const WITNESSES: [&str; 9] = [
     PIE,
 ];
 
-fn composed<'a>(raw: impl Into<Fixture<'a>>) -> Definition {
+pub(super) fn composed<'a>(raw: impl Into<Fixture<'a>>) -> Definition {
     let CompileResult::Lowered { definition } = compile(CURRENT, raw) else {
         panic!("composed fixture must lower");
     };
@@ -1024,7 +1024,7 @@ fn composed<'a>(raw: impl Into<Fixture<'a>>) -> Definition {
 }
 
 /// Re-hash a changed archive row, keeping each line's AST equal to the aggregate.
-fn changed<'a>(
+pub(super) fn changed<'a>(
     raw: impl Into<Fixture<'a>>,
     change: impl FnOnce(&mut serde_json::Value),
 ) -> EditedSource {
@@ -1116,7 +1116,7 @@ const SCAVENGING_OOZE: &str =
     include_str!("../../../../tests/fixtures/cards/1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67.json");
 
 /// The failure lowering reports once binding checks are deferred.
-fn lowering(found: &Blockers) -> Option<&Failure> {
+pub(super) fn lowering(found: &Blockers) -> Option<&Failure> {
     found.blocks.first().map(|(_, f)| f).or(found.card.as_ref())
 }
 

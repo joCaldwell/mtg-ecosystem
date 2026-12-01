@@ -95,6 +95,10 @@ impl RulesTxn {
                 Resolved::Present(owner) => Some(Zone::Graveyard { owner }),
                 Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
             },
+            // CR 614.6: a member a replacement put elsewhere instead is
+            // not one. A commander exiled is in exile until the next
+            // state-based check (CR 903.9a), so it is one.
+            Some(ZoneExpr::Exile) => Some(Zone::Exile),
             Some(_) => return Err("unsupported result destination".into()),
         };
         let mut matching = vec![];
