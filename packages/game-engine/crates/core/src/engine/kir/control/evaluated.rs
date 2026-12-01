@@ -438,15 +438,7 @@ impl RulesTxn {
         let entry = self.entry(frame.stack_id)?;
         Ok(Resolved::Present(match object {
             Ref::Source => entry.source_id()?,
-            // CR 301.5f, 303.4m, 608.2h, 113.7a: the object the source is
-            // attached to, as last known once the source has left. A host
-            // that has itself left is this incarnation, which no longer
-            // exists (CR 400.7).
-            Ref::AttachedTo => match self
-                .source_facts(entry)?
-                .attached_to
-                .and_then(AttachmentHost::object)
-            {
+            Ref::AttachedTo => match self.source_host(entry)? {
                 Some(host) => host,
                 None => return Ok(Resolved::Absent(AbsentReason::Unattached)),
             },

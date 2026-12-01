@@ -58,6 +58,9 @@ impl RulesTxn {
             SetExpr::One {
                 object: Ref::EventObject { .. },
             } => vec![self.event_object_target(frame)?],
+            SetExpr::One {
+                object: Ref::AttachedTo,
+            } => self.source_host(entry)?.into_iter().collect(),
             SetExpr::Matching { zone, filter } => self.kernel_set(frame, zone, filter)?.0,
             _ => return Err("unexpected continuous effect operand".into()),
         };

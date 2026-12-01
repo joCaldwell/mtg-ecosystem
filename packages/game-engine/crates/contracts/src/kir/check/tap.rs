@@ -21,8 +21,9 @@ impl Walk<'_, '_> {
     /// status executor’s live query for that player’s creatures.
     pub(super) fn check_tap_status(&self, what: &SetExpr) -> Result<(), KirError> {
         match what {
+            // CR 301.5f, 303.4m: the source's host.
             SetExpr::One {
-                object: Ref::Source,
+                object: Ref::Source | Ref::AttachedTo,
             } => Ok(()),
             SetExpr::One {
                 object: Ref::Target { slot },

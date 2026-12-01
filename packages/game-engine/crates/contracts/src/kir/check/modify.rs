@@ -259,6 +259,10 @@ impl Walk<'_, '_> {
                 SetExpr::One {
                     object: Ref::Source,
                 } => Ok(Tiers::ALL),
+                // CR 301.5f, 303.4m: the source's host.
+                SetExpr::One {
+                    object: Ref::AttachedTo,
+                } => Ok(Tiers::EXECUTES),
                 // CR 702.83a, 603.10: the creature an attack event names
                 // ("that creature"), bound to the exact declared incarnation.
                 SetExpr::One {
@@ -324,6 +328,9 @@ impl Walk<'_, '_> {
                     SetExpr::One {
                         object: Ref::Source,
                     } if self.env.context != Context::Spell => Ok(Tiers::EXECUTES),
+                    SetExpr::One {
+                        object: Ref::AttachedTo,
+                    } => Ok(Tiers::EXECUTES),
                     // CR 603.2, 608.2c, 608.2h: the creature an attack event names,
                     // bound to the exact declared incarnation.
                     SetExpr::One {
@@ -386,6 +393,10 @@ impl Walk<'_, '_> {
                     SetExpr::One {
                         object: Ref::Target { slot },
                     } if self.creature_target(*slot)? => Ok(Tiers::EXECUTES),
+                    // CR 301.5f, 303.4m: the source's host.
+                    SetExpr::One {
+                        object: Ref::AttachedTo,
+                    } => Ok(Tiers::EXECUTES),
                     SetExpr::Matching {
                         zone: ZoneExpr::Battlefield,
                         filter,
@@ -415,7 +426,7 @@ pub(super) fn capabilities(what: &SetExpr, change: &Change, out: &mut BTreeSet<C
     match (what, change) {
         (
             SetExpr::One {
-                object: Ref::Target { .. } | Ref::EventObject { .. },
+                object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
             },
             Change::PowerToughness { .. },
         ) => {
