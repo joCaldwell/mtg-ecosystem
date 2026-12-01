@@ -11000,6 +11000,15 @@
       "ast_sha256": "940f61c70dec47fb77935a338f263c6e991c7fac758afab4db8f68bda12243c2",
       "archive": "archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json",
       "archive_line": 33334
+    },
+    {
+      "file": "cards/69812cd2-9885-45ed-9d79-658597bfeb8b.json",
+      "oracle_id": "69812cd2-9885-45ed-9d79-658597bfeb8b",
+      "record_sha256": "db5be50de323d050e2d9b6313c8f04a6f0307dceb8ccb253ea31bd506ea4d2b2",
+      "source_sha256": "5296b0ca5fa3e859882ed642a01d6b7139b163a8fc8aee91f7a664d364e349ff",
+      "ast_sha256": "8a37af408e526da117954dbb81f050301588e7f958f7111238ab08edd52fa5a3",
+      "archive": "archive-manifest-r7-candidate-1e77a2cb5ce30388f5497b3c179642728ef0c75a2e6baaf48ee83b99686b9e42.json",
+      "archive_line": 15884
     }
   ]
 }

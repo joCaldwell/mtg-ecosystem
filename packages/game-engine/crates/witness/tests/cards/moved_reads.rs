@@ -47,6 +47,10 @@ const ORIMS_THUNDER: &str = record!("380429d5-82db-449c-b9b9-3e82ab987972");
 /// creature. Two target creatures each get -13/-13 until end of turn."
 const RUTHLESS_DISPOSAL: &str = record!("dcd12cb6-6920-4bff-af73-104ad32f7d59");
 
+/// "When another creature enters, sacrifice this creature and it deals 3
+/// damage to target player or planeswalker."
+const MOGG_BOMBERS: &str = record!("69812cd2-9885-45ed-9d79-658597bfeb8b");
+
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
@@ -298,6 +302,57 @@ fn aether_mutation_reads_the_returned_creatures_last_known_mana_value() {
             })
             .count();
         assert_eq!(saprolings, 6);
+    }
+}
+
+/// Mogg Bombers' trigger sacrifices Bombers, then "it" deals 3 damage: a
+/// source that has left is read from its last-known information (CR 608.2h,
+/// last sentence). After an Unsummon in response nothing is sacrificed, and
+/// the damage, which does not depend on the sacrifice, is still dealt.
+#[test]
+fn mogg_bombers_deals_damage_after_it_leaves() {
+    for quantum in [1, u64::MAX] {
+        for respond in [false, true] {
+            let mut g = Game::new(
+                board(&[MOGG_BOMBERS])
+                    .permanent_or_hand("Mogg Bombers", 0, 0, false)
+                    .permanent_or_hand("Grizzly Bears", 0, 0, true)
+                    .permanent_or_hand("Forest", 0, 0, false)
+                    .permanent_or_hand("Forest", 0, 0, false)
+                    .permanent_or_hand("Unsummon", 0, 0, true)
+                    .permanent_or_hand("Island", 0, 0, false)
+                    .libraries("Island", 10)
+                    .prepare(),
+            );
+            let bombers = Driver::object(&g, 0);
+            Driver::cast(&mut g, CardId(1));
+            Driver::pay(&mut g, &[2, 3]);
+            let d = loop {
+                let d = Driver::request(&mut g, quantum);
+                if d.reason != Reason::Priority {
+                    break d;
+                }
+                let answer = mtg_witness::temporary::pass(&d);
+                g.respond(d.player, d.id, answer).unwrap();
+            };
+            assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+            let answer = d.pick_one(&Candidate::Player { player: P1 }).unwrap();
+            g.respond(d.player, d.id, answer).unwrap();
+            paid(&mut g);
+            if respond {
+                Driver::cast(&mut g, CardId(4));
+                Driver::pick_object(&mut g, bombers);
+                Driver::pay(&mut g, &[5]);
+            }
+            resolve(&mut g, quantum, &[]);
+            assert_eq!(life(&g, P1), Quantity::from(37));
+            let left = if respond {
+                Zone::Hand { owner: P0 }
+            } else {
+                Zone::Graveyard { owner: P0 }
+            };
+            assert_eq!(zone(&g, 0), Some(left));
+        }
     }
 }
 
