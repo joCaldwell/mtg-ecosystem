@@ -75,12 +75,27 @@ pod=("$run/mtg-sim" pod-match --bulk-artifact "$stage/bulk" --manifest-sha "$pin
 # Live journals (accepted inputs, the only record of an interrupted match) land
 # in $run/live-journals, outside the disposable detached checkout.
 "${pod[@]}" game "$seed_domain" "$seed" --journal-dir "$run/live-journals" > "$run/game.json"
-jq -e '.outcome=="finished" or .outcome=="draw"' "$run/game.json" >/dev/null
+# A finished game or draw is a rules result. A typed engine capacity stop is a
+# resource truncation: verified, but reported separately from a finished game.
+# Host budget stops and rules faults are not verified results.
+class=$(jq -er '
+    if .outcome == "finished" or .outcome == "draw" then "rules_terminal"
+    elif (.outcome | startswith("resource_truncation: ")) then "resource_truncation"
+    else error("unverified stop: \(.outcome)") end
+' "$run/game.json")
 "${pod[@]}" replay "$run/game.json" > "$run/replay.json"
-jq -e --slurpfile game "$run/game.json" '.status=="match_replay_verified" and .state_sha256==$game[0].final_state_sha256' "$run/replay.json"
+jq -e --arg class "$class" --slurpfile game "$run/game.json" '
+    .status == "match_replay_verified" and .outcome_verification == $class
+    and .state_sha256 == $game[0].final_state_sha256
+' "$run/replay.json" >/dev/null
 "${pod[@]}" replay-live "$run/live-journals"/run-*.jsonl > "$run/live-replay.json"
-jq -e --slurpfile game "$run/game.json" '
-    .status == "live_journal_footer_verified" and .outcome_verification == "rules_terminal"
+jq -e --arg class "$class" --slurpfile game "$run/game.json" --slurpfile replay "$run/replay.json" '
+    .status == "live_journal_footer_verified" and .outcome_verification == $class
+    and .resource_fault == $replay[0].resource_fault
     and .state_sha256 == $game[0].final_state_sha256 and .accepted_inputs == $game[0].decisions
 ' "$run/live-replay.json" >/dev/null
-echo "Verified $seed_domain seed $seed: $run" >&2
+if [[ $class == resource_truncation ]]; then
+    echo "Verified resource truncation ($(jq -r .outcome "$run/game.json")), not a finished game: $seed_domain seed $seed: $run" >&2
+else
+    echo "Verified $seed_domain seed $seed: $run" >&2
+fi
