@@ -250,6 +250,10 @@ pub trait GameTestkit {
     ) -> Result<CommittedBatch, String>;
     fn complete_test_mana(&mut self);
     fn control_before(&self) -> Result<Option<Box<ControlBefore>>, String>;
+    /// Forge an indefinite resolved control change of `object` to
+    /// `player`, timestamped now, with no program behind it: the state no
+    /// longer validates, so later steps run unchecked.
+    fn force_control_grant(&mut self, object: ObjectId, player: PlayerId) -> EffectId;
     fn controlled_creatures(&self, player: PlayerId) -> Vec<ObjectId>;
     fn copiable_definition(
         &self,
@@ -734,6 +738,38 @@ impl GameTestkit for Game {
     }
     fn control_before(&self) -> Result<Option<Box<ControlBefore>>, String> {
         RulesTxn::control_before(self)
+    }
+    fn force_control_grant(&mut self, object: ObjectId, player: PlayerId) -> EffectId {
+        let id = EffectId(self.state.rules.next_effect_id);
+        self.state.rules.next_effect_id += 1;
+        let timestamp = self.state.rules.timestamps.test_allocate();
+        let turn = self.state.rules.turn.number;
+        let source_handles = RulesTxn::capture_trigger_source_handles(self, object).unwrap();
+        self.state.rules.effects.push(ResolvedEffect {
+            target_handles: source_handles.clone(),
+            id,
+            timestamp,
+            origin: EffectOrigin {
+                activated_ability: None,
+                source_face: CardFace::Front,
+                stack_id: StackId(0),
+                source: object,
+                controller: player,
+                source_handles,
+                cursor: 0,
+                source_block: 0,
+            },
+            duration: EffectDuration {
+                until: mtg_contracts::kir::Until::Indefinite,
+                turn,
+            },
+            kind: ResolvedEffectKind::Continuous {
+                targets: vec![object],
+                changes: vec![ResolvedChange::Controller { player }],
+                announced_x: None,
+            },
+        });
+        id
     }
     fn controlled_creatures(&self, player: PlayerId) -> Vec<ObjectId> {
         RulesTxn::controlled_creatures(self, player).unwrap()
