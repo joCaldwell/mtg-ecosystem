@@ -2447,7 +2447,7 @@ mod tests {
     /// admitted at any tier, so it can never keep the reviewed composite
     /// cost's Hosting tier.
     #[test]
-    fn composite_activation_life_payment_executes_only() {
+    fn activation_life_payment_executes_only() {
         let tap = |pay_life: Option<Quantity>| {
             with(|d| {
                 d.activated.push(ability(
@@ -2491,7 +2491,11 @@ mod tests {
         assert!(!tiers.admits(kir::ExecutionTier::Hosting));
         // A zero life payment is no printed cost and earns no tier.
         let zero = tap(Some(0.into()));
-        assert!(zero.validate().unwrap_err().contains("cell:cost:composite"));
+        assert!(
+            zero.validate()
+                .unwrap_err()
+                .contains("cell:cost:activation_terms")
+        );
         assert!(kir::definition_tiers(&zero).is_err());
     }
 

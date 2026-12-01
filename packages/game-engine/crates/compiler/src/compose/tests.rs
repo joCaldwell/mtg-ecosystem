@@ -415,6 +415,28 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
             }
         ]
     ));
+    // Lower both subjects exactly. The activation checker separately rejects
+    // combining a source sacrifice with a selected sacrifice cohort.
+    assert!(matches!(
+        costs::lower(&artifact, &costs(json!([this("artifact"), another])))
+            .unwrap()
+            .0
+            .as_slice(),
+        [
+            CostTerm::Object {
+                cost: ObjectCost::Source {
+                    action: ChosenCostAction::Sacrifice
+                }
+            },
+            CostTerm::Object {
+                cost: ObjectCost::Chosen(ChosenObjectCost {
+                    action: ChosenCostAction::Sacrifice,
+                    count: 1,
+                    ..
+                })
+            }
+        ]
+    ));
     // CR 602.2b: the source tap is paid with the chosen sacrifice; "another"
     // excludes the source and a count chooses several (CR 109.1, 701.21a).
     let others = json!({"cost":"sacrifice","what":{"ref":"filter",
@@ -487,7 +509,6 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
         json!([{"cost":"mana","symbols":["1"]},{"cost":"mana","symbols":["1"]}]),
         json!([{"cost":"mana","symbols":["C"]}]),
         json!([{"cost":"mana","symbols":["{1}"]}]),
-        json!([this("artifact"), another]),
         json!([another, another]),
         json!([counter("creature", "+1/+1")]),
         json!([counter("creature", "-1/-1")]),
