@@ -1834,7 +1834,7 @@ fn control_without_its_printed_clause_or_with_an_unread_condition_rejects() {
         code(&changed(TEMPORAL_MACHINATIONS, |row| {
             ast(row)[1]["condition"]["what"]["count"]["value"] = json!(2);
         })),
-        "compose.control:control_shape"
+        "compose.control:condition_control"
     );
 }
 
@@ -4206,5 +4206,58 @@ fn a_step_result_whose_producer_is_not_the_preceding_instruction_rejects() {
     assert_eq!(
         crate::coverage::reason_code(&failure.path, &failure.reason, None),
         "operand:object:step_result"
+    );
+}
+
+/// CR 608.2c: a resolving condition lowers through the one condition lowerer,
+/// so equivalent printed forms produce one meaning.
+#[test]
+fn resolving_conditions_lower_through_the_shared_lowerer() {
+    let condition = |definition: &Definition| {
+        let spell = definition.spell.as_ref().unwrap();
+        let Some(Instruction::Kernel {
+            node: kir::Node::If { condition, .. },
+            ..
+        }) = spell.instructions.get(1)
+        else {
+            panic!("{spell:?}");
+        };
+        condition.clone()
+    };
+    let edited = |change: &dyn Fn(serde_json::Value) -> serde_json::Value| {
+        condition(&composed(&changed(TEMPORAL_MACHINATIONS, |row| {
+            let ability = &mut row["faces"][0]["result"]["abilities"][0];
+            let printed = ability["effects"][1]["condition"].take();
+            ability["effects"][1]["condition"] = change(printed);
+            row["faces"][0]["result"]["lines"][0]["ability"] = ability.clone();
+        })))
+    };
+    let exists = condition(&composed(TEMPORAL_MACHINATIONS));
+    assert!(matches!(exists, kir::Cond::Exists { .. }), "{exists:?}");
+    // A one-member group lowers as at every other site, meaning its member.
+    assert_eq!(
+        edited(&|printed| json!({"condition": "all-of", "conditions": [printed]})),
+        kir::Cond::All {
+            conditions: vec![exists.clone()]
+        }
+    );
+    // "N or more" over a controlled set compares its count; one or more is
+    // existence and none is its negation.
+    let count = |op: &str, value: i64| {
+        edited(&|_| {
+            json!({
+                "condition": "control-count",
+                "who": {"player": "you"},
+                "of": {"types": ["artifact"]},
+                "comparison": {"op": op, "value": {"amount": "fixed", "value": value}},
+            })
+        })
+    };
+    assert_eq!(count("ge", 1), exists);
+    assert_eq!(
+        count("eq", 0),
+        kir::Cond::Not {
+            condition: Box::new(exists.clone())
+        }
     );
 }

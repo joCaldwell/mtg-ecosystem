@@ -1118,6 +1118,10 @@ pub(super) fn intervening(
         set: &set,
         amount: &|_| Err(reject()),
         reject: &|_| reject(),
+        object: None,
+        committed: condition::Committed::Source,
+        turn_history: true,
+        leaf: None,
     };
     let cond = condition::lower(&site, "", clause)?;
     kir::check_cond(kir::CondSite::Trigger { pattern }, &cond).map_err(|_| reject())?;
