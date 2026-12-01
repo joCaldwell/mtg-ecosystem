@@ -1,11 +1,11 @@
 [
   {
     "cut": "r7",
-    "manifest_file": "archive-manifest-r7-candidate-3fb401898a5268474bbf452a954038b3b74bc4cfbbd58b89fa44ef44fc758a85.json",
-    "manifest_sha256": "3fb401898a5268474bbf452a954038b3b74bc4cfbbd58b89fa44ef44fc758a85",
-    "file_sha256": "4a6afe9df6e77795ad441e2a1a94c3f83facc4a0aa5b80561501360f85e17e4c",
-    "parser_revision": "3d36944c6a555c476f9b37e4233a1bf587f7d69e",
-    "parser_source_sha256": "63086d05356f75b1e8704ab89e2a33bc7060b1f3a4b0f92f35884df2ef1d01af",
+    "manifest_file": "archive-manifest-r7-candidate-e68e2fbd28a4d561db792ff6802e5903fb0fbdd88eb34a5c5867021a1a417309.json",
+    "manifest_sha256": "e68e2fbd28a4d561db792ff6802e5903fb0fbdd88eb34a5c5867021a1a417309",
+    "file_sha256": "580af5aa2d28174b216d4efd5456784332df07d2eea0346bb1fd01e516e44583",
+    "parser_revision": "ce543fe906830456d63ae274f246def5600eb895",
+    "parser_source_sha256": "864baf4684636abddd1b4a743048eecd10449f3572b76f89e4e873336591021d",
     "corpus_sha256": "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738",
     "r6": {
       "file_bytes": 422864453,

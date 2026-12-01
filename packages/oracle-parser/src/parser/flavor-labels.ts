@@ -34,8 +34,9 @@ export function flavorMarkStart(tokens: readonly Token[]): number | null {
     if (previous.kind !== "punct" || previous.value !== ".") break;
     start--;
   }
+  if (start === 0 || tokens[start - 1].kind === "punct" || tokens.slice(0, start).some(isFlavorMark)) return null;
   if (start === end) return start;
-  if (!span || end - start !== 3 || start === 0) return null;
+  if (!span || end - start !== 3) return null;
   for (let index = start; index <= end; index++) {
     const before = markedLineSpan(tokens[index - 1]);
     const current = markedLineSpan(tokens[index]);
@@ -113,9 +114,8 @@ export function splitFlavorLabel(tokens: Token[], parseBody: (c: Cursor) => Sent
       label += token.value;
     } else return null;
   }
-  const last = prefix[end - 1];
   const mark = prefix.at(-1);
-  if (!words || trailingParameter || marked && last?.kind === "punct") return null;
+  if (!words || trailingParameter) return null;
   if (periods && (periods < 2 || prefix[0].kind !== "word" || !/^[A-Z]$/.test(prefix[0].raw)
     || !isFlavorMark(mark) || mark.value !== "!")) return null;
   const checked = checkedFlavorLabel(prefix, label, markStart, parseBody);

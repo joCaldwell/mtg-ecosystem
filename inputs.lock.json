@@ -34,10 +34,10 @@
       "usedBy": "R7 archive writer and rules citations",
       "legacyPath": "generated/stage2-sweep4/pinned-cr.txt"
     },
-    "oracle-ast-r7-flavour-label-punctuation.jsonl": {
-      "sha256": "4a6afe9df6e77795ad441e2a1a94c3f83facc4a0aa5b80561501360f85e17e4c",
+    "oracle-ast-r7-flavour-label-punctuation-guarded.jsonl": {
+      "sha256": "580af5aa2d28174b216d4efd5456784332df07d2eea0346bb1fd01e516e44583",
       "bytes": 422864453,
-      "origin": "Frozen parser cut with header SHA-256 3fb401898a5268474bbf452a954038b3b74bc4cfbbd58b89fa44ef44fc758a85",
+      "origin": "Frozen parser cut with header SHA-256 e68e2fbd28a4d561db792ff6802e5903fb0fbdd88eb34a5c5867021a1a417309",
       "captured": "2026-12-01",
       "usedBy": "Registered archive admission, witnesses and cut comparisons"
     },

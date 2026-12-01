@@ -146,6 +146,8 @@ describe("terminal marks on flavor words (CR 207.2d)", () => {
     }
     rejects("Stage 2? — Flying", "Creature");
     rejects("? — Draw a card.", "Sorcery");
+    for (const prefix of ["Flying!?", "Draw a card!?", "Draw a card,?", "Draw! a card?"])
+      rejects(`Choose one —\n• Draw a card.\n• ${prefix} — Draw two cards.`, "Sorcery");
     rejects("☐ Diving Gear — An artifact enters the battlefield under your control.", "Artifact");
     rejects('When this creature enters, ask a person outside the game "Do you like Squirrels?" If they do, create a 1/1 green Squirrel creature token.',
       "Creature — Squirrel", "Squirrel Dealer");
