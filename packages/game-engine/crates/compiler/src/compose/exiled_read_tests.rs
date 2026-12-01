@@ -278,3 +278,32 @@ fn a_payment_that_moves_an_object_ends_the_exiled_read() {
         ])));
     }
 }
+
+/// "Exile the top card of target player's library. Exile this creature. If
+/// it's a land card, …", in one sentence or two: the read names the library
+/// card, which is not what the last exile moved, so it never counts the
+/// source's step. The account declines the mention first; the lowering
+/// also reads only the last printed step's result.
+#[test]
+fn a_read_of_an_earlier_exile_does_not_count_a_later_one() {
+    let source_too = changed(&first_line(SCRIB_NIBBLERS), |row| {
+        let steps = &mut row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"];
+        steps.as_array_mut().unwrap().push(json!({"effect": "exile",
+            "what": {"ref": "this", "noun": "creature"}}));
+    });
+    let own_sentence = changed(&first_line(SCRIB_NIBBLERS), |row| {
+        let effects = &mut row["faces"][0]["result"]["abilities"][0]["effects"];
+        effects.as_array_mut().unwrap().insert(
+            1,
+            json!({"steps": [{"effect": "exile",
+            "what": {"ref": "this", "noun": "creature"}}]}),
+        );
+    });
+    skip_printed_lines(true);
+    let codes = [&source_too, &own_sentence].map(|edited| code_at(edited, 0));
+    skip_printed_lines(false);
+    assert_eq!(
+        codes.each_ref().map(Option::as_deref),
+        [Some("account:account_ref_ambiguous"); 2]
+    );
+}

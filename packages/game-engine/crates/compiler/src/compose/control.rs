@@ -717,13 +717,17 @@ impl Site<'_> {
         }
         let at = format!("{path}/what");
         let slot = self.resolution.target_slot_at(self.index, &at)?;
-        // A mention bound to a step's result must name an exile step's: the
-        // result of a reveal or choice is not what a later exile moved.
+        // A mention bound to a step's result must name an exile step's, and
+        // that step must be the last printed one before this instruction, so
+        // the last moving node below is that step's: the result of a reveal,
+        // a choice or an earlier exile is not what a later exile moved.
         if slot.is_none()
             && !self
                 .resolution
                 .step_objects_at(self.index, &at)?
-                .is_some_and(|step| self.exiles_at(step))
+                .is_some_and(|step| {
+                    self.exiles_at(step) && self.last_step_before(path).as_deref() == Some(step)
+                })
         {
             return Ok(None);
         }
@@ -782,6 +786,34 @@ impl Site<'_> {
             }
         });
         exiles
+    }
+
+    /// The path of the last printed step of the instructions before the one
+    /// whose condition is at `path` (`…/effects/<i>/condition`).
+    fn last_step_before(&self, path: &str) -> Option<String> {
+        let owner = path.strip_suffix("/condition")?;
+        let (prefix, index) = owner.rsplit_once("/effects/")?;
+        let index: usize = index.parse().ok()?;
+        let mut last: Option<((usize, usize), String)> = None;
+        self.typed.visit_nodes(|at, node| {
+            let ast::AbilityNode::Effect(_) = node else {
+                return;
+            };
+            let Some((instruction, step)) = at
+                .strip_prefix(prefix)
+                .and_then(|rest| rest.strip_prefix("/effects/"))
+                .and_then(|rest| rest.split_once("/steps/"))
+            else {
+                return;
+            };
+            if let (Ok(instruction), Ok(step)) = (instruction.parse(), step.parse()) {
+                let order = (instruction, step);
+                if instruction < index && last.as_ref().is_none_or(|(seen, _)| order > *seen) {
+                    last = Some((order, at.to_owned()));
+                }
+            }
+        });
+        last.map(|(_, at)| at)
     }
 
     /// The printed conditions only a resolving instruction reads, at any
