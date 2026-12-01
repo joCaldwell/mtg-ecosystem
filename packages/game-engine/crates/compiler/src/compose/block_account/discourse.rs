@@ -263,16 +263,21 @@ impl Walker<'_> {
             return Ok(false);
         }
         // CR 608.2c, 614.6: objects an instruction inside a step introduces
-        // exist only for the instructions after it. Its own step's
-        // replacement condition and original or "instead" event are
-        // checked before it is performed ("If the creature had power 4 or
-        // greater, create two of those tokens instead").
+        // exist only for the instructions after it. No part of its own
+        // instruction sees them: a replacement's condition and its original
+        // and "instead" events are all checked before either event happens
+        // ("If the creature had power 4 or greater, create two of those
+        // tokens instead"; "If that token is a Squirrel, instead create two
+        // tokens that are copies of it").
         if self.introduced.iter().any(|introduced| introduced == at) {
             let ((_, at_local), (_, path_local)) = (mode_split(at), mode_split(path));
             let later = instruction(at_local)
                 .zip(instruction(path_local))
                 .is_some_and(|(made, reads)| {
-                    made != reads && !made.starts_with(&format!("{reads}/")) && after(made, reads)
+                    let within = |outer: &str, inner: &str| {
+                        inner == outer || inner.starts_with(&format!("{outer}/"))
+                    };
+                    !within(made, reads) && !within(reads, made) && after(made, reads)
                 });
             if !later {
                 return Ok(false);

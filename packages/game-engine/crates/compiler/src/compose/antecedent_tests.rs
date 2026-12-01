@@ -32,6 +32,7 @@ const WEDDING_ANNOUNCEMENT: &str = record!("259ac30c-cc05-4c04-9b23-71283f84b808
 const LLANOWAR_EMPATH: &str = record!("0f71416c-e244-48b4-acbe-2a8ef540db0f");
 const ANAX_HARDENED_IN_THE_FORGE: &str = record!("e23cd06d-1360-4e5d-aecc-adf902bede69");
 const EZURIS_PREDATION: &str = record!("d0dd425b-fdba-41b4-b9e6-f5161610bd7e");
+const HAZEL_OF_THE_ROOTBLOOM: &str = record!("845b40b1-dc09-44fa-9910-22544c1424ba");
 use crate::tests::CURRENT;
 
 fn printed(kind: CardKind) -> Card<'static> {
@@ -558,4 +559,38 @@ fn a_replacement_condition_does_not_see_its_own_events_token() {
 fn created_tokens_tied_with_a_for_each_group_stay_ambiguous() {
     let failure = account_refs(EZURIS_PREDATION, 0, None).unwrap_err();
     assert_eq!(code(&failure), "account:account_ref_ambiguous");
+}
+
+/// CR 614.6, 608.2c: Hazel of the Rootbloom's "create a token that's a copy
+/// of target token you control. If that token is a Squirrel, instead create
+/// two tokens that are copies of it." The replaced event never happens, so
+/// the "instead" event's "it" is the target, never the token the original
+/// event would have made. The X mana ability (line 0) is dropped so the
+/// account reaches the trigger.
+#[test]
+fn an_instead_event_does_not_see_its_original_events_token() {
+    let edited = super::tests::edit_source(HAZEL_OF_THE_ROOTBLOOM, |row| {
+        let text = row["source"]["oracle_text"].as_str().unwrap();
+        let rest = text.split_once('\n').unwrap().1.to_owned();
+        row["source"]["oracle_text"] = rest.into();
+        let result = &mut row["faces"][0]["result"];
+        result["abilities"].as_array_mut().unwrap().remove(0);
+        result["lines"].as_array_mut().unwrap().remove(0);
+    });
+    let card = super::tests::edited_card(accepted_manifest(CURRENT).unwrap(), &edited).unwrap();
+    let (resolution, _) = block_account::account(&card).unwrap();
+    let refs: BTreeMap<String, ResolvedRef> = resolution
+        .block_refs(0)
+        .unwrap()
+        .iter()
+        .filter_map(|entry| match entry {
+            RefEntry::Ref(row) => Some((row.path.clone(), row.r#ref.as_ref().clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(refs["/effects/0/steps/0/condition/what"], first_target());
+    assert_eq!(
+        refs["/effects/0/steps/0/instead/0/token/copyOf"],
+        first_target()
+    );
 }
