@@ -1,6 +1,6 @@
 use super::*;
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{ActivationCondition, Cond as KirCond};
+use mtg_contracts::kir::{Cond as KirCond, CondSite, check_cond};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -47,7 +47,7 @@ impl RulesTxn {
         source: ObjectId,
         condition: &KirCond,
     ) -> Result<ConditionEvidence, String> {
-        ActivationCondition::of(condition).map_err(|e| e.to_string())?;
+        check_cond(CondSite::Activation { source: true }, condition).map_err(|e| e.to_string())?;
         let ctx = CondCtx::Activation {
             player,
             source: Some(source),
@@ -75,7 +75,7 @@ impl RulesTxn {
             (Some(condition), Some(check)) => (condition, check),
             _ => return Err(invalid()),
         };
-        ActivationCondition::of(condition).map_err(|_| invalid())?;
+        check_cond(CondSite::Activation { source: true }, condition).map_err(|_| invalid())?;
         let ctx = CondCtx::Activation {
             player,
             source: Some(source),

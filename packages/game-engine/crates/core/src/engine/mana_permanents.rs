@@ -498,7 +498,10 @@ impl RulesTxn {
         player: PlayerId,
         production: &'a ManaProduction,
     ) -> Result<&'a ManaProduction, String> {
-        use mtg_contracts::{ManaReplacementCondition as Test, kir::ActivationCondition};
+        use mtg_contracts::{
+            ManaReplacementCondition as Test,
+            kir::{CondSite, check_cond},
+        };
         let ManaProduction::Instead {
             condition,
             original,
@@ -510,7 +513,8 @@ impl RulesTxn {
         let replace = match condition {
             // An activation condition read with no dependence on the source.
             Test::Controlled { condition } => {
-                ActivationCondition::of(condition).map_err(|e| e.to_string())?;
+                check_cond(CondSite::Activation { source: false }, condition)
+                    .map_err(|e| e.to_string())?;
                 let ctx = CondCtx::Activation {
                     player,
                     source: None,

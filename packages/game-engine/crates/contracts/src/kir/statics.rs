@@ -25,21 +25,6 @@ pub enum AttachmentKind {
     Enchanted,
 }
 
-/// CR 614.12: evaluated against the pre-entry battlefield for the incoming controller.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum EntryCondition {
-    UnlessControlled {
-        filter: Pred,
-        cmp: Cmp,
-        count: Quantity,
-    },
-    UnlessOpponents {
-        cmp: Cmp,
-        count: Quantity,
-    },
-}
-
 /// CR 614.1c, 614.12: a public value chosen by the entering controller.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "choose", rename_all = "snake_case", deny_unknown_fields)]
@@ -84,8 +69,10 @@ pub enum StaticEffect {
     RevealOrEnterTapped {
         filter: Pred,
     },
+    /// CR 614.12: enters tapped when `condition` holds against the
+    /// pre-entry battlefield, with the incoming controller as "you".
     EntersTappedIf {
-        condition: EntryCondition,
+        condition: Cond,
     },
     /// CR 122.6, 614.1c: the placement is part of the modified entry.
     EntersWithCounters {
@@ -600,7 +587,7 @@ fn controlled_creatures() -> Pred {
     ])
 }
 
-fn player_is_bound(player: &PlayerExpr) -> bool {
+pub(super) fn player_is_bound(player: &PlayerExpr) -> bool {
     *player == PlayerExpr::static_controller()
         || matches!(player, PlayerExpr::EachOpponent | PlayerExpr::EachPlayer)
 }
@@ -652,7 +639,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
     })
 }
 
-fn condition_set(set: &SetExpr) -> bool {
+pub(super) fn condition_set(set: &SetExpr) -> bool {
     match set {
         SetExpr::Matching { zone, filter } => {
             ((matches!(zone, ZoneExpr::Battlefield | ZoneExpr::Graveyards)
@@ -683,7 +670,7 @@ fn graveyard_other(set: &SetExpr) -> bool {
     )
 }
 
-fn condition_amount(amount: &Amount) -> bool {
+pub(super) fn condition_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { .. } => true,
         Amount::History { query } => query.command_zone_casts(),
@@ -872,16 +859,13 @@ pub(crate) fn counts_all_counter_kinds(
 }
 
 fn condition_supported(condition: &Cond) -> bool {
-    match condition {
-        Cond::Compare { left, right, .. } => condition_amount(left) && condition_amount(right),
-        Cond::Exists { set } => condition_set(set),
-        Cond::ActivePlayer { player } => player_is_bound(player),
-        Cond::Not { condition } => condition_supported(condition),
-        Cond::All { conditions } => {
-            !conditions.is_empty() && conditions.iter().all(condition_supported)
-        }
-        Cond::Satisfies { .. } | Cond::AnyPlayer { .. } | Cond::Measured { .. } => false,
-    }
+    check_cond(CondSite::Static, condition).is_ok()
+}
+
+/// CR 614.12: a battlefield count the pre-entry reader answers before any
+/// color-changing effect applies to the entrant.
+pub(super) fn entry_pred(filter: &Pred) -> bool {
+    predicate_in_layer(filter, Layer::Color)
 }
 
 /// CR 509.1b, 613.11: combat restrictions read the current object at the
@@ -1253,13 +1237,7 @@ impl crate::StaticAbility {
                 }
             }
             StaticEffect::EntersTappedIf { condition } => {
-                let supported = match condition {
-                    EntryCondition::UnlessControlled { filter, count, .. } => {
-                        !count.is_negative() && predicate_in_layer(filter, Layer::Color)
-                    }
-                    EntryCondition::UnlessOpponents { count, .. } => !count.is_negative(),
-                };
-                if on_battlefield && supported {
+                if on_battlefield && check_cond(CondSite::Entry, condition).is_ok() {
                     Ok(())
                 } else {
                     invalid("conditional-entry-tapped")

@@ -112,7 +112,7 @@ pub(crate) fn trigger_player_binding(condition: &TriggerCondition) -> PlayerBind
 /// kernel procedure or the shared effect lowering.
 pub(crate) fn triggered_effects(
     condition: &TriggerCondition,
-    intervening: Option<&kir::Intervening>,
+    intervening: Option<&kir::Cond>,
     effects: &[ast::Sentence],
     block: usize,
     program: &mut SpellProgram,
@@ -147,7 +147,7 @@ pub(crate) fn triggered_effects(
     {
         program.instructions.push(instruction);
     } else if *condition.pattern() == EventPattern::self_enters()
-        && matches!(intervening, Some(kir::Intervening::History { query, .. }) if **query == kir::HistoryQuery::own_cast())
+        && intervening == Some(&kir::HistoryQuery::own_cast().compare(kir::Cmp::AtLeast, 1.into()))
         && let [
             ast::Sentence {
                 bindings,

@@ -125,19 +125,8 @@ pub(crate) fn mana_replacement(a: &ManaAbility) -> bool {
         // "if you control a [filter]", alone or joined: "an Urza's Mine and
         // an Urza's Power-Plant" (CR 205.3i).
         ManaReplacementCondition::Controlled { condition } => {
-            ActivationCondition::of(condition).is_ok_and(|form| {
-                form.leaves().iter().all(|leaf| {
-                    matches!(leaf, ActivationCondition::Controlled { filter, .. } if filter.0.iter().all(|atom| {
-                        matches!(
-                            atom,
-                            Atom::ControlledBy { .. }
-                                | Atom::Type { .. }
-                                | Atom::Subtype { .. }
-                                | Atom::Power { .. }
-                        )
-                    }))
-                })
-            })
+            check_cond(CondSite::Activation { source: false }, condition).is_ok()
+                && controlled(condition)
         }
         ManaReplacementCondition::LandPlayedThisTurn => true,
     };
@@ -170,4 +159,41 @@ pub(crate) fn mana_replacement(a: &ManaAbility) -> bool {
             (original.as_ref(), replacement.as_ref()),
             (Fixed { .. }, Fixed { .. })
         ) || colors(original).is_some_and(|first| colors(replacement) == Some(first)))
+}
+
+/// Each leaf counts battlefield permanents by control, type, subtype or
+/// power, the facts the mana policy predicts (CR 205.3i).
+fn controlled(condition: &Cond) -> bool {
+    match condition {
+        Cond::Not { condition } => controlled(condition),
+        Cond::All { conditions } => conditions.iter().all(controlled),
+        Cond::Exists {
+            set:
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    filter,
+                },
+        }
+        | Cond::Compare {
+            left:
+                Amount::Count {
+                    set:
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Battlefield,
+                            filter,
+                        },
+                },
+            right: Amount::Fixed { .. },
+            ..
+        } => filter.0.iter().all(|atom| {
+            matches!(
+                atom,
+                Atom::ControlledBy { .. }
+                    | Atom::Type { .. }
+                    | Atom::Subtype { .. }
+                    | Atom::Power { .. }
+            )
+        }),
+        _ => false,
+    }
 }
