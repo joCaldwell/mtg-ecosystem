@@ -43,14 +43,15 @@ const SMILE_AT_DEATH: &str = record!("9228f04c-506f-4453-a335-e66876b8ce8d");
 const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
 const HARDENED_SCALES: &str = record!("a1f3da21-af6d-450e-bf0b-985d158418e6");
 
-/// "Untap up to two target creatures. They each get +2/+2 until end of
-/// turn."
-const SYNCHRONIZED_STRIKE: &str = record!("59d9070c-dc60-420e-aa0e-32cfb97dfe88");
 /// "+2: Untap all creatures you control. Those creatures get +1/+1 until end
 /// of turn. ..."
 const GIDEON_MARTIAL_PARAGON: &str = record!("4cbce730-7b70-41bd-b463-bfec46afe3b0");
-/// "Creatures you control get +1/+1 until end of turn. Untap them."
-const RALLYING_ROAR: &str = record!("40ee79dd-cf53-415c-8e3c-d1a125a735db");
+/// "Kicker {G} ... Creatures you control gain first strike until end of
+/// turn. If this spell was kicked, they get +1/+1 until end of turn."
+const SAVAGE_OFFENSIVE: &str = record!("b5944ca8-d54e-4830-9f66-be8fe97d101d");
+/// "Untap all creatures and gain control of them until end of turn. They
+/// gain haste until end of turn."
+const INSURRECTION: &str = record!("7f7c204f-be1a-47e4-91c6-ba6f906d9012");
 /// "When this creature enters, return target creature card from your
 /// graveyard to the battlefield. You gain life equal to its mana value."
 const SISTER_HOSPITALLER: &str = record!("06c39c1c-0e34-4ef0-bd06-23245cb9cc59");
@@ -329,17 +330,19 @@ fn smile_at_death_counters_each_returned_creature() {
     }
 }
 
-/// The pump consumers and the continuous producer the account answers but
-/// KIR cannot yet carry: a P/T change of an earlier step's objects or of a
-/// target group needs a nested continuous effect with durable provenance
-/// (CR 611.2c), and "creatures you control ... untap them" needs a
-/// continuous step's recorded set.
+/// Readers of an earlier step the account answers but KIR cannot yet
+/// carry (CR 608.2c). Gideon's "those creatures" names every creature the
+/// untap selected, tapped or not, and an untap records no selection.
+/// Savage Offensive's "they" sits behind a kicker condition, so its
+/// producer is not the step just before it. Insurrection has two readers
+/// of one producer. A continuous step's own set is in
+/// `continuous::affected_set`.
 #[test]
-fn continuous_step_results_keep_their_located_rejections() {
+fn step_result_readers_keep_their_located_rejections() {
     for (raw, reason) in [
-        (SYNCHRONIZED_STRIKE, "operand:target:ref_them"),
-        (RALLYING_ROAR, "operand:target:ref_them"),
         (GIDEON_MARTIAL_PARAGON, "operand:object:step_result"),
+        (SAVAGE_OFFENSIVE, "operand:target:ref_them"),
+        (INSURRECTION, "operand:target:ref_them"),
     ] {
         let result = format!("{:?}", mtg_witness::compile_pinned(raw));
         assert!(result.contains(reason), "{result}");

@@ -3,8 +3,9 @@
 //!
 //! The shared executor captures legal announced objects, the exact ability
 //! source, an event-bound object, an attached host or a matching battlefield
-//! set. An incarnation that arrives later cannot join the capture
-//! (CR 400.7, 611.2c).
+//! set. The checker proves each is a battlefield incarnation, so the capture
+//! keeps only those still there: one that left is a new object (CR 400.7)
+//! and one that arrives later cannot join the capture (CR 611.2c).
 //!
 //! Each change of the KIR verb becomes one resolved change in the same
 //! order: layer 2 fixes its one live player, layer 4 adds card types,
@@ -136,10 +137,23 @@ impl RulesTxn {
                 object: Ref::AttachedTo,
             } => self.source_host(entry)?.into_iter().collect(),
             SetExpr::Matching { zone, filter } => self.kernel_set(frame, zone, filter)?.0,
+            // CR 608.2b: only the announced objects still legal.
+            SetExpr::Targets { slots } => slots
+                .iter()
+                .filter(|slot| frame.legal_targets.get(**slot as usize) == Some(&true))
+                .map(|slot| {
+                    self.bound_object_target(entry, *slot as usize)
+                        .copied()
+                        .ok_or("missing continuous effect target")
+                })
+                .collect::<Result<_, _>>()?,
             _ => return Err("unexpected continuous effect operand".into()),
         };
         // CR 208.3a, 611.2c: capture the permanent even when it has no P/T.
-        // Whether a P/T change applies is determined in layer 7.
+        // Whether a P/T change applies is determined in layer 7. Every set
+        // the checker admits names battlefield incarnations, so this drops
+        // only one that has left since it was named: a new object
+        // (CR 400.7) that the effect never affects (CR 611.2c).
         targets.retain(|&object| {
             self.current(object)
                 .is_ok_and(|o| o.present_on_battlefield())

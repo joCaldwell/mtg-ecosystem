@@ -29,6 +29,22 @@ impl Walk<'_, '_> {
                 object: Ref::Target { slot },
             } => self.battlefield_target_set(std::slice::from_ref(slot)),
             SetExpr::Targets { slots } => self.battlefield_target_set(slots),
+            // CR 608.2c, 611.2c: "them" is the set the immediately
+            // preceding continuous step captured, every member a
+            // battlefield incarnation.
+            SetExpr::Pool {
+                pool:
+                    Ref::StepResult {
+                        step,
+                        role: StepRole::Objects,
+                    },
+            } if *step as usize + 1 == self.steps.len()
+                && self.steps[*step as usize]
+                    .as_ref()
+                    .is_some_and(|p| p.signature.verb == EvaluatedVerb::Continuous) =>
+            {
+                Ok(())
+            }
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
@@ -52,7 +68,12 @@ impl Walk<'_, '_> {
 pub(super) fn tap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
     if matches!(
         what,
-        SetExpr::One { .. } | SetExpr::Matching { .. } | SetExpr::Targets { .. }
+        SetExpr::One { .. }
+            | SetExpr::Matching { .. }
+            | SetExpr::Targets { .. }
+            | SetExpr::Pool {
+                pool: Ref::StepResult { .. }
+            }
     ) {
         out.insert(Capability::TapPermanentV1);
     }
@@ -70,7 +91,11 @@ pub(super) fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>)
         {
             out.insert(Capability::UntapControllerLandsV1);
         }
-        SetExpr::Matching { .. } | SetExpr::Targets { .. } => {
+        SetExpr::Matching { .. }
+        | SetExpr::Targets { .. }
+        | SetExpr::Pool {
+            pool: Ref::StepResult { .. },
+        } => {
             out.insert(Capability::UntapPermanentV1);
         }
         SetExpr::Pool { .. }

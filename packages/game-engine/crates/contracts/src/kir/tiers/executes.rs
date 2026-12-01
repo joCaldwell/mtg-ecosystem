@@ -527,6 +527,12 @@ fn skips_on_absent_target(node: &kir::Node) -> bool {
 
 /// CR 115.3, 608.2b: a batch consumes the entire occurrence once.
 fn batch_group_verb(verb: &Verb, count: usize) -> bool {
+    let whole = |what: &kir::SetExpr| matches!(what, kir::SetExpr::Targets { slots } if slots.iter().copied().eq(0..count as u32));
+    // CR 608.2b, 611.2c: one temporary modification of every legal member
+    // ("they each get +2/+2").
+    if let Some((what, _)) = verb.temporary_modification() {
+        return whole(what);
+    }
     matches!(
         verb,
         Verb::Tap { what }

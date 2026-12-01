@@ -15,6 +15,23 @@ impl Walk<'_, '_> {
         until: &Until,
     ) -> Result<Tiers, KirError> {
         self.audit_continuous_source(what)?;
+        // CR 400.7, 611.2c: an event object is captured as the battlefield
+        // incarnation its event names. An object that died, was cast or
+        // left, or a damage source that may be a spell, is not one.
+        if let SetExpr::One {
+            object: Ref::EventObject { role },
+        } = what
+            && !matches!(
+                role,
+                EventObjectRole::Entered
+                    | EventObjectRole::Attacked
+                    | EventObjectRole::Blocker
+                    | EventObjectRole::Blocked
+                    | EventObjectRole::Damaged
+            )
+        {
+            return unaudited("continuous event object zone");
+        }
         if changes
             .iter()
             .enumerate()
@@ -394,6 +411,14 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// An announced creature a fixed P/T change can name.
+    fn pump_target(&self, slot: u32) -> Result<bool, KirError> {
+        Ok(matches!(
+            self.domain(slot)?,
+            TargetDomain::BlockingBattlefieldCreature | TargetDomain::ControlledBattlefieldCreature
+        ) || self.creature_target(slot)?)
+    }
+
     /// CR 611.2c, 613.4c, 514.2: a signed P/T change until end of turn.
     fn audit_pump(
         &self,
@@ -419,12 +444,20 @@ impl Walk<'_, '_> {
                 } => Ok(Tiers::EXECUTES),
                 SetExpr::One {
                     object: Ref::Target { slot },
-                } => match self.domain(*slot)? {
-                    TargetDomain::BlockingBattlefieldCreature
-                    | TargetDomain::ControlledBattlefieldCreature => Ok(Tiers::ALL),
-                    _ if self.creature_target(*slot)? => Ok(Tiers::ALL),
-                    _ => unaudited("pump target domain"),
+                } => match self.pump_target(*slot)? {
+                    true => Ok(Tiers::ALL),
+                    false => unaudited("pump target domain"),
                 },
+                // CR 608.2b: each announced creature still legal as the
+                // effect begins ("they each get").
+                SetExpr::Targets { slots } => {
+                    for slot in slots {
+                        if !self.pump_target(*slot)? {
+                            return unaudited("pump target domain");
+                        }
+                    }
+                    Ok(Tiers::EXECUTES)
+                }
                 // CR 613.4c: a P/T change applies to creatures; the set is
                 // read through the general battlefield query and recovered
                 // as a creature-only capture.
@@ -591,7 +624,8 @@ pub(super) fn capabilities(
             Shape::Pump(..),
             SetExpr::One {
                 object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
-            },
+            }
+            | SetExpr::Targets { .. },
         ) => {
             out.insert(Capability::TemporaryPowerToughnessV1);
         }

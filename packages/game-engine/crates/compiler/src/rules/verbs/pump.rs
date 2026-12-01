@@ -2,7 +2,8 @@
 use super::*;
 
 /// A signed P/T change until end of turn of a checked board set, the exact
-/// source, one announced creature or the object a pronoun names (CR 608.2c:
+/// source, one announced creature, the announced group a plural pronoun
+/// names, or the object a pronoun names (CR 608.2c:
 /// an announced target, the source, or the trigger's event object, such as
 /// "whenever this creature attacks, it gets ..."): fixed, by announced X, or (CR 608.2h)
 /// by a resolution count read once as the effect begins, either the
@@ -54,6 +55,9 @@ pub(super) fn lower(
             object @ Ref::EventObject { .. } => SetExpr::One { object },
             _ => return Err(operand("object", "pump:antecedent")),
         }
+    } else if let Some(set) = referent::target_group(cx, what)? {
+        // CR 608.2b: "they each get" names the announced group.
+        set
     } else {
         kir::SetExpr::target(bind_creature_target(cx.program, cx.slots, what)?)
     };

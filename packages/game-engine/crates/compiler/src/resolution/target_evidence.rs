@@ -2,6 +2,7 @@
 //! including targets scoped to a modal choice or the reflexive ability.
 use super::vocabulary::{ResolvedRefStepResult, StepResultRole};
 use super::*;
+use crate::rules::card_result::{movement_mention, recorded_mention};
 
 /// CR 700.2: the mode a path lies in, and the path within it.
 pub(crate) fn mode_split(path: &str) -> (&str, &str) {
@@ -319,6 +320,24 @@ impl<'a> Paths<'a> {
             },
             _ => (consumer, field),
         };
+        // CR 608.2c, 611.2c: a tap status change of the set an earlier
+        // pump selected ("Creatures you control get +1/+1 until end of
+        // turn. Untap them."): the set the effect captured.
+        if result.role == StepResultRole::Selection {
+            // The selection is the producer's own operand, under its step.
+            let Some((producer, _)) = result.step.rsplit_once('/') else {
+                return false;
+            };
+            return matches!(
+                (self.effect(consumer), field, self.effect(producer)),
+                (
+                    Some(ast::Effect::Variant105(_)),
+                    "what",
+                    Some(ast::Effect::Pump(_))
+                )
+            ) && self.object(path).and_then(recorded_mention) == Some(true)
+                && ordered(producer, consumer);
+        }
         if result.role != StepResultRole::Objects
             || !matches!(
                 (self.effect(consumer), field),
@@ -330,7 +349,6 @@ impl<'a> Paths<'a> {
         {
             return false;
         }
-        use crate::rules::card_result::{movement_mention, recorded_mention};
         let mention: fn(&ast::ObjectRef) -> Option<bool> = match self.effect(&result.step) {
             Some(ast::Effect::Exile(_)) => {
                 |object| movement_mention(object, kir::ResultZone::Exile)
@@ -341,16 +359,18 @@ impl<'a> Paths<'a> {
             Some(ast::Effect::CreateToken(_)) => recorded_mention,
             _ => return false,
         };
-        let Some((producer_scope, sentence, step)) = position(&result.step) else {
-            return false;
-        };
-        let Some((consumer_scope, next_sentence, next_step)) = position(consumer) else {
-            return false;
-        };
-        producer_scope == consumer_scope
-            && (sentence, step) < (next_sentence, next_step)
-            && self.object(path).and_then(mention).is_some()
+        ordered(&result.step, consumer) && self.object(path).and_then(mention).is_some()
     }
+}
+
+/// The producer comes before the consumer in the same effect list.
+fn ordered(producer: &str, consumer: &str) -> bool {
+    let (Some((producer_scope, sentence, step)), Some((consumer_scope, next_sentence, next_step))) =
+        (position(producer), position(consumer))
+    else {
+        return false;
+    };
+    producer_scope == consumer_scope && (sentence, step) < (next_sentence, next_step)
 }
 
 fn position(path: &str) -> Option<(&str, usize, usize)> {
