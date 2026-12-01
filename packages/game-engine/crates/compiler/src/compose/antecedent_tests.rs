@@ -6,7 +6,10 @@
 use super::*;
 use crate::compile_frozen_witness as compile;
 use crate::reference_trace::{Bound, Resolved, traced};
-use crate::resolution::{RefEntry, ResolvedRef, ResolvedRefSource, ResolvedRefTarget};
+use crate::resolution::{
+    RefEntry, ResolvedRef, ResolvedRefSource, ResolvedRefStepResult, ResolvedRefTarget,
+    StepResultRole,
+};
 
 macro_rules! record {
     ($id:literal) => {
@@ -25,6 +28,11 @@ const BRIGHTMARE: &str = record!("32025108-0dba-40bd-88db-5fcc48e3d054");
 const ORIMS_THUNDER: &str = record!("380429d5-82db-449c-b9b9-3e82ab987972");
 const JILT: &str = record!("382bc554-d170-4c19-82dd-829f254e855e");
 const OLIVIA_MOBILIZED_FOR_WAR: &str = record!("1f8d387e-e4bb-4e76-a173-f46f7b107b95");
+const WEDDING_ANNOUNCEMENT: &str = record!("259ac30c-cc05-4c04-9b23-71283f84b808");
+const LLANOWAR_EMPATH: &str = record!("0f71416c-e244-48b4-acbe-2a8ef540db0f");
+const ANAX_HARDENED_IN_THE_FORGE: &str = record!("e23cd06d-1360-4e5d-aecc-adf902bede69");
+const EZURIS_PREDATION: &str = record!("d0dd425b-fdba-41b4-b9e6-f5161610bd7e");
+const HAZEL_OF_THE_ROOTBLOOM: &str = record!("845b40b1-dc09-44fa-9910-22544c1424ba");
 use crate::tests::CURRENT;
 
 fn printed(kind: CardKind) -> Card<'static> {
@@ -503,4 +511,86 @@ fn an_earlier_instructions_object_is_its_sentences_it() {
     effects[1]["steps"].as_array_mut().unwrap().remove(0);
     let failure = account_refs(OLIVIA_MOBILIZED_FOR_WAR, 1, Some(effects)).unwrap_err();
     assert_eq!(code(&failure), "account:account_ref_moved");
+}
+
+/// CR 400.7, 608.2c: an instruction that creates a token changes no other
+/// object's identity. Wedding Announcement's "Otherwise, create a 1/1 Human
+/// token" comes before "transform it", and "it" is still this enchantment,
+/// the one object the sentence's condition names.
+#[test]
+fn a_created_token_leaves_a_later_it_on_the_source() {
+    let refs = account_refs(WEDDING_ANNOUNCEMENT, 0, None).unwrap();
+    assert_eq!(refs["/effects/2/condition/what"], spell_source());
+    assert_eq!(refs["/effects/2/steps/0/what"], spell_source());
+}
+
+/// CR 608.2c, 207.2a: Llanowar Empath's "Scry 2, then reveal the top card
+/// of your library. If it's a creature card, put it into your hand." Scry
+/// prints no noun for the cards it looks at, so "it" is the revealed card,
+/// the one object an earlier instruction names.
+#[test]
+fn a_keyword_action_introduces_no_candidate() {
+    let refs = account_refs(LLANOWAR_EMPATH, 0, None).unwrap();
+    let revealed = ResolvedRef::StepResult(Box::new(ResolvedRefStepResult {
+        step: "/effects/0/steps/1".into(),
+        role: StepResultRole::Objects,
+    }));
+    assert_eq!(refs["/effects/1/condition/what"], revealed);
+    assert_eq!(refs["/effects/1/steps/0/what"], revealed);
+}
+
+/// CR 608.2c, 614.6: a created object exists only for the instructions after
+/// its own. Anax's "If that creature had power 4 or greater, create two of
+/// those tokens instead" is checked before either creation, so "that
+/// creature" never means the token its own original event creates. Its
+/// one remaining candidate is the trigger's dying creature, which the
+/// account does not yet represent here, so the block still rejects (were
+/// the token visible, the account would bind it and pass).
+#[test]
+fn a_replacement_condition_does_not_see_its_own_events_token() {
+    let failure = account_refs(ANAX_HARDENED_IN_THE_FORGE, 1, None).unwrap_err();
+    assert_eq!(code(&failure), "account:account_ref_unrepresented");
+}
+
+/// CR 608.2c: Ezuri's Predation's "those tokens" ties the created tokens
+/// with the "for each" group; noun agreement does not yet separate them, so
+/// the reference stays ambiguous rather than picking one.
+#[test]
+fn created_tokens_tied_with_a_for_each_group_stay_ambiguous() {
+    let failure = account_refs(EZURIS_PREDATION, 0, None).unwrap_err();
+    assert_eq!(code(&failure), "account:account_ref_ambiguous");
+}
+
+/// CR 614.6, 608.2c: Hazel of the Rootbloom's "create a token that's a copy
+/// of target token you control. If that token is a Squirrel, instead create
+/// two tokens that are copies of it." The replaced event never happens, so
+/// the "instead" event's "it" is the target, never the token the original
+/// event would have made. The X mana ability (line 0) is dropped so the
+/// account reaches the trigger.
+#[test]
+fn an_instead_event_does_not_see_its_original_events_token() {
+    let edited = super::tests::edit_source(HAZEL_OF_THE_ROOTBLOOM, |row| {
+        let text = row["source"]["oracle_text"].as_str().unwrap();
+        let rest = text.split_once('\n').unwrap().1.to_owned();
+        row["source"]["oracle_text"] = rest.into();
+        let result = &mut row["faces"][0]["result"];
+        result["abilities"].as_array_mut().unwrap().remove(0);
+        result["lines"].as_array_mut().unwrap().remove(0);
+    });
+    let card = super::tests::edited_card(accepted_manifest(CURRENT).unwrap(), &edited).unwrap();
+    let (resolution, _) = block_account::account(&card).unwrap();
+    let refs: BTreeMap<String, ResolvedRef> = resolution
+        .block_refs(0)
+        .unwrap()
+        .iter()
+        .filter_map(|entry| match entry {
+            RefEntry::Ref(row) => Some((row.path.clone(), row.r#ref.as_ref().clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(refs["/effects/0/steps/0/condition/what"], first_target());
+    assert_eq!(
+        refs["/effects/0/steps/0/instead/0/token/copyOf"],
+        first_target()
+    );
 }
