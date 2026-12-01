@@ -20,6 +20,7 @@ const OOZE_GARDEN: &str = record!("ed1e065d-93b8-4017-9e12-427443548fc5");
 const ACIDIC_SLIME: &str = record!("21f45043-5419-4019-8b6c-e5294bd5f549");
 const FLAMEWRIGHT: &str = record!("0c73f566-3b8a-4d57-b7a9-7437b6f1f66d");
 const UNBRIDLED_GROWTH: &str = record!("d749d075-6135-486a-a94a-36c3142960d7");
+const ELITE_HEADHUNTER: &str = record!("fad0118b-d046-4ee7-87d9-e6799f70a7a8");
 
 fn target_opponent(g: &mut Game) {
     let decision = Driver::request(g, u64::MAX);
@@ -37,6 +38,7 @@ fn target_opponent(g: &mut Game) {
 fn magmaw_sacrifices_a_nonland_permanent() {
     let mut g = Game::new(
         board(&[(MAGMAW, Some(Tiers::EXECUTES))])
+            .seats(3)
             .permanent_or_hand("Magmaw", 0, 0, false)
             .permanent_or_hand("Mountain", 0, 0, false)
             .permanent_or_hand("Glorious Anthem", 0, 0, false)
@@ -78,6 +80,35 @@ fn magmaw_sacrifices_a_nonland_permanent() {
     Driver::pick_object(&mut g, anthem);
     expect(&mut g, 0, Reason::Priority);
     assert_recoverable((&g).into());
+
+    // CR 608.2m, 800.4a: once resolution starts, a concession removes
+    // the stack entry but leaves the started invocation with its paid fact.
+    let mut departed = g.fork();
+    let id = departed.state.rules.stack.last().unwrap().id;
+    let land = departed
+        .object_before(Driver::object(&departed, 1))
+        .unwrap();
+    for _ in 0..departed.live_players().len() {
+        Driver::pass(&mut departed);
+    }
+    for _ in 0..32 {
+        if matches!(&departed.state.rules.frame, Frame::Resolve { frame } if frame.stack_id == id) {
+            break;
+        }
+        departed.advance(Budget::new(1));
+    }
+    assert!(
+        matches!(&departed.state.rules.frame, Frame::Resolve { frame } if frame.stack_id == id)
+    );
+    departed.concede(PlayerId(0)).unwrap();
+    departed.advance(Budget::new(1));
+    assert!(departed.state.rules.detached[&id].sacrificed.is_some());
+    checked(&departed);
+    assert_recoverable((&departed).into());
+    let mut forged: Snapshot = mtg_contracts::strict_read(&departed.snapshot().unwrap()).unwrap();
+    forged.state.rules.detached.get_mut(&id).unwrap().sacrificed = Some(land);
+    assert_ineligible_fact(&departed, forged);
+
     settle(&mut g);
     assert_eq!(zone(&g, 1), Some(Zone::Battlefield));
     assert_eq!(zone(&g, 2), Some(Zone::Graveyard { owner: PlayerId(0) }));
@@ -116,17 +147,24 @@ fn heartfire_sacrifices_a_creature_or_planeswalker() {
     let mut snapshot: Snapshot = mtg_contracts::strict_read(&g.snapshot().unwrap()).unwrap();
     snapshot.state.rules.stack.last_mut().unwrap().sacrificed =
         Some(g.object_before(Driver::object(&g, 1)).unwrap());
-    snapshot.state_sha256 = mtg_contracts::digest(&snapshot.state).unwrap();
-    let forged = mtg_contracts::canonical(&snapshot).unwrap();
-    assert!(
-        matches!(Game::restore(g.prepared.as_ref().clone(), &forged),
-        Err(error) if error.contains("snapshot sacrificed cost predicate invariant"))
-    );
+    assert_ineligible_fact(&g, snapshot);
 
     settle(&mut g);
     assert_eq!(zone(&g, 3), Some(Zone::Battlefield));
     assert_eq!(zone(&g, 4), Some(Zone::Graveyard { owner: PlayerId(0) }));
     assert_eq!(life(&g, 1), plus(&opponent_life, -4));
+}
+
+fn assert_ineligible_fact(g: &Game, mut forged: Snapshot) {
+    forged.state_sha256 = mtg_contracts::digest(&forged.state).unwrap();
+    let forged = mtg_contracts::canonical(&forged).unwrap();
+    let Err(error) = Game::read_snapshot(g.prepared.as_ref().clone(), &forged) else {
+        panic!("accepted an ineligible sacrifice");
+    };
+    assert!(
+        error.contains("snapshot sacrificed cost predicate invariant"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -215,4 +253,16 @@ fn unaudited_keyword_and_source_reference_costs_still_reject() {
             "{name}: {result:?}"
         );
     }
+}
+
+#[test]
+fn sacrifice_alternatives_with_unresolved_source_exclusion_reject() {
+    // Throne of Eldraine Release Notes, Elite Headhunter: the source can
+    // pay the artifact branch when it becomes an artifact.
+    // https://magic.wizards.com/en/news/feature/throne-eldraine-release-notes-2019-09-20
+    assert!(matches!(
+        mtg_witness::compile_pinned(ELITE_HEADHUNTER),
+        mtg_compiler::CompileResult::Unsupported { path, reason }
+            if path == "cost" && reason == "unresolved source exclusion across sacrifice alternatives"
+    ));
 }

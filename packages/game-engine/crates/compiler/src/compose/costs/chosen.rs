@@ -34,6 +34,17 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
         Some(true) if action != Discard => true,
         _ => return Err(gap()),
     };
+    // "Another creature or an artifact" excludes the source only from
+    // the creature branch. R7 attaches `other` to the whole object union,
+    // while the cost's `another` would apply it to both branches.
+    // Throne of Eldraine Release Notes, Elite Headhunter:
+    // https://magic.wizards.com/en/news/feature/throne-eldraine-release-notes-2019-09-20
+    if action == Sacrifice && another && filter.any_of.is_some() {
+        return Err(unsupported(
+            "cost",
+            "unresolved source exclusion across sacrifice alternatives",
+        ));
+    }
     // The action binds the candidate's zone, controller and tap state.
     let battlefield = matches!(action, Tap | Sacrifice);
     let filter = match action {

@@ -214,7 +214,8 @@ impl RulesTxn {
     }
 
     pub(super) fn validate_sacrifice_state(&self) -> Result<(), String> {
-        for e in &self.state.rules.stack {
+        let rules = &self.state.rules;
+        for e in rules.stack.iter().chain(rules.detached.values()) {
             let sacrifice = self.invocation_sacrifice(e);
             let count = sacrifice.map_or(0, |(_, count, _)| count);
             let cost_object = count == 1 && self.records_sacrificed_cost_object(e)?;
