@@ -14,9 +14,12 @@
 //! | [`CondSite::Trigger`] | current-state reader over derived facts | board, graveyard and hand-size counts, life, total power, greatest mana value, card types, the source's facts and control interval, turn history, the committed cast on a self-entry |
 //! | [`CondSite::Activation`] | the same reader | the same, plus the activation measures |
 //! | [`CondSite::Entry`] | the pre-entry static reader | battlefield counts and the number of opponents |
+//! | [`CondSite::Resolution`] | the resolving frame (`control_amount` / `control_objects`) | what its [`ResolutionScope`] admits: amounts, counted sets and bound objects |
 //!
-//! Resolving conditions are checked by the kernel node checker, which owns
-//! the resolution scope ([`super::check`]).
+//! At resolution (CR 608.2c, 608.2h) the kernel node checker owns the scope:
+//! the players, announced targets, earlier step results and bound variables
+//! of the resolving instruction ([`super::check`]). It supplies the operand
+//! audits through [`ResolutionScope`]; this module owns the structure.
 //!
 //! **Visibility.** A trigger's presence and an activation's legality are
 //! public, so no site reads a hidden zone's characteristics: only a hand's
@@ -27,6 +30,23 @@
 //! (CR 607.5a, 208.5 cover narrower cases). Such a leaf under any `Not` is
 //! rejected (`condition:negated_absent`).
 use super::*;
+
+/// CR 608.2c, 608.2h: what a resolving instruction's scope reads. The
+/// kernel node checker implements it over the instruction it checks.
+pub trait ResolutionScope {
+    /// An amount the resolving frame reads; never absent.
+    fn amount(&self, amount: &Amount) -> Result<(), KirError>;
+    /// A set the resolving frame counts.
+    fn set(&self, set: &SetExpr) -> Result<(), KirError>;
+    /// Whether the frame reads `filter` on the object `object` names.
+    fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError>;
+}
+
+impl std::fmt::Debug for dyn ResolutionScope + '_ {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ResolutionScope")
+    }
+}
 
 /// Where a condition is read, with what that site binds.
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +62,8 @@ pub enum CondSite<'a> {
     Activation { source: bool },
     /// CR 614.12: read against the battlefield before the entrant enters.
     Entry,
+    /// CR 608.2c: a resolving instruction's "if", read in its scope.
+    Resolution { scope: &'a dyn ResolutionScope },
 }
 
 /// Whether the site reads `cond`; see the module table.
@@ -107,7 +129,11 @@ impl Checker<'_> {
                 checked
             }
             Cond::Compare { left, cmp, right } => {
-                if let Some((query, value)) = committed_cast(left, *cmp, right) {
+                // The resolving frame reads a committed cast through its
+                // own history audit (CR 702.33d: this spell's).
+                if !matches!(self.site, CondSite::Resolution { .. })
+                    && let Some((query, value)) = committed_cast(left, *cmp, right)
+                {
                     return self.committed_cast(query, value);
                 }
                 for amount in [left, right] {
@@ -121,7 +147,7 @@ impl Checker<'_> {
                 CondSite::Static => {
                     require(super::statics::player_is_bound(player), "active_player")
                 }
-                CondSite::Entry => Err(unread("active_player")),
+                CondSite::Entry | CondSite::Resolution { .. } => Err(unread("active_player")),
                 _ => self.player(player),
             },
             Cond::Satisfies { object, filter } => {
@@ -161,6 +187,7 @@ impl Checker<'_> {
             return Ok(false);
         }
         match self.site {
+            CondSite::Resolution { scope } => scope.amount(amount),
             CondSite::Static => require(super::statics::condition_amount(amount), "static_amount"),
             CondSite::Entry => match amount {
                 Amount::Count {
@@ -230,6 +257,7 @@ impl Checker<'_> {
     /// CR 400.2, 402.3: a public set the current-state reader counts.
     fn set(&self, set: &SetExpr) -> Result<(), KirError> {
         match self.site {
+            CondSite::Resolution { scope } => scope.set(set),
             CondSite::Static => require(super::statics::condition_set(set), "static_set"),
             CondSite::Entry => match set {
                 SetExpr::Matching {
@@ -291,6 +319,12 @@ impl Checker<'_> {
                 require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
                 Ok(false)
             }
+            // CR 608.2b, 608.2h: an object the resolving frame bound; read
+            // as unsatisfied, never absent, once it is gone.
+            (CondSite::Resolution { scope }, object) => {
+                scope.object(object, filter)?;
+                Ok(false)
+            }
             _ => Err(unread("satisfies")),
         }
     }
@@ -328,7 +362,7 @@ impl Checker<'_> {
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
         match self.site {
             CondSite::Static => require(query.command_zone_casts(), "history"),
-            CondSite::Entry => Err(unread("history")),
+            CondSite::Entry | CondSite::Resolution { .. } => Err(unread("history")),
             CondSite::Trigger { .. } | CondSite::Activation { .. } => {
                 require(
                     matches!(
