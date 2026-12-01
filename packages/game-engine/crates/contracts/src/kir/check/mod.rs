@@ -231,6 +231,25 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
     }
 }
 
+/// Characteristics available to both live and preserved chosen-cost readers.
+/// A tap can also read token identity; discard and exile take cards.
+pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
+    filter.0.iter().all(|atom| match atom {
+        Atom::AnyType { kinds } => !kinds.is_empty(),
+        Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
+        Atom::AnyOf { alternatives } => {
+            alternatives.len() >= 2
+                && alternatives.iter().all(|alternative| {
+                    !alternative.is_empty() && cost_characteristic_predicate(alternative, battlefield)
+                })
+        }
+        Atom::Token | Atom::NotToken => battlefield,
+        // The card audit already admits exactly the printed characteristic
+        // reads, including fixed comparisons, at a hidden-card site.
+        _ => hidden_card_filter(&Pred(vec![atom.clone()])),
+    })
+}
+
 /// True when a target predicate excludes the targeting source ("another").
 pub fn excludes_source(filter: &Pred) -> bool {
     filter.0.contains(&Atom::IsNot {

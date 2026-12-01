@@ -3,7 +3,7 @@
 use super::*;
 use mtg_contracts::{
     CardFace, Definition, FaceLayout, FunctioningZone, Instruction as I, KeywordAbility,
-    SacrificeFilter, SpellProgram, SpellResolution, SpellTiming, StaticEffect, TargetDomain,
+    SpellProgram, SpellResolution, SpellTiming, StaticEffect, TargetDomain,
     TargetSpec, TriggerCondition, announced_x, fixed, kernel,
     kir::{self, SetExpr},
     source_object, target_object, target_player,
@@ -696,12 +696,14 @@ impl Strategy<'_> {
     fn sacrifice_objects<'a>(
         &self,
         v: &'a PermittedView,
-        f: &SacrificeFilter,
+        f: &mtg_contracts::kir::Pred,
     ) -> Vec<&'a VisibleObject> {
         v.objects
             .iter()
             .filter(|o| {
-                query::matches_sacrifice_filter(&query::in_view(v, o), v.viewer, f).is_yes()
+                let facts = query::in_view(v, o);
+                query::is_controlled_permanent(&facts, v.viewer)
+                    && query::matches_battlefield_pred(&facts, v.viewer, f).is_yes()
             })
             .collect()
     }

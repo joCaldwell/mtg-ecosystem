@@ -436,7 +436,7 @@ impl RulesTxn {
                                     d.mana_abilities.iter().any(|a| {
                                         a.costs.chosen().is_some_and(|cost| {
                                             cost.action == ChosenCostAction::Sacrifice
-                                                && cost.filter.matches(&appearance.characteristics)
+                                                && appearance.characteristics.has_type(CardKind::Creature)
                                                 && (!cost.another
                                                     || appearance.object != Some(source))
                                         })

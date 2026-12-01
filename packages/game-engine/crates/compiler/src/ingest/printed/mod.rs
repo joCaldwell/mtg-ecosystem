@@ -23,6 +23,8 @@ pub(in crate::ingest) struct ArchivedResult {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::ingest) struct ArchivedLine {
+    #[serde(skip)]
+    recorded_costs: std::collections::BTreeMap<usize, std::ops::Range<usize>>,
     text: String,
     pub(in crate::ingest) ok: bool,
     pub(in crate::ingest) ability: Option<Value>,
@@ -60,6 +62,7 @@ impl ArchivedResult {
                     text: line.text.clone(),
                     ok: line.ok,
                     ability: line.ability.clone().unwrap_or(Value::Null),
+                    recorded_costs: line.recorded_costs.clone(),
                 })
                 .collect(),
         })
@@ -76,6 +79,7 @@ impl ArchivedResult {
                 text: line.text.clone(),
                 ok: true,
                 ability: line.ability.clone().unwrap_or(Value::Null),
+                    recorded_costs: line.recorded_costs.clone(),
             })
             .collect();
         let asts: Vec<&Value> = lines.iter().map(|line| &line.ability).collect();
@@ -168,7 +172,7 @@ pub(super) fn verify(
             _ => return Err(reject("P2", "source oracle_text and face state disagree")),
         };
         // The strict row reader has already rejected duplicate JSON keys.
-        let legacy: ArchivedResult = serde_json::from_str(result.get())
+        let mut legacy: ArchivedResult = serde_json::from_str(result.get())
             .map_err(|e| invalid(&format!("{path}/P2"), e.to_string()))?;
         if legacy.name != name {
             return Err(reject("P2", "legacy face name mismatch"));
@@ -201,7 +205,7 @@ pub(super) fn verify(
             .unwrap_or("");
         match printed {
             PrintedFace::Read(value) => {
-                verify_face(original, &legacy.lines, value, name, type_line, claims)
+                verify_face(original, &mut legacy.lines, value, name, type_line, claims)
                     .map_err(|error| invalid(&format!("{path}/{}", error.path), error.reason))?;
             }
             PrintedFace::Unmappable(value)
@@ -221,7 +225,7 @@ pub(super) fn verify(
 
 fn verify_face(
     original: &str,
-    legacy: &[ArchivedLine],
+    legacy: &mut [ArchivedLine],
     face: &PrintedFaceRead,
     name: &str,
     type_line: &str,
@@ -281,6 +285,7 @@ fn verify_face(
                     .ok_or_else(|| reject("P6", "missing legacy block"))?;
                 let nodes = nodes::BlockNodes::verify(ast, &block.nodes, first..end, &lines)?;
                 facts::verify(&block.facts, &nodes, &lines, first..end)?;
+                legacy.recorded_costs = nodes.recorded_costs(first, n_start, &lines);
             }
             PrintedBlock::Failed(block)
                 if !legacy.ok

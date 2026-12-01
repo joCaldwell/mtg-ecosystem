@@ -2,6 +2,7 @@
 //! after targets and any mana window, then pay all terms in one rule step.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_contracts::kir::{Atom, Pred};
 use ChosenCostAction::{Discard, ExileFromGraveyard, Sacrifice, Tap};
 
 mod mana;
@@ -45,7 +46,7 @@ impl RulesTxn {
                     return Ok(Some(ChosenObjectCost {
                         minimum_power: None,
                         action: ExileFromGraveyard,
-                        filter: SacrificeFilter::default(),
+                        filter: Pred::default(),
                         count: escape.exile_other,
                         another: true,
                     }));
@@ -54,10 +55,7 @@ impl RulesTxn {
                     return Ok(Some(ChosenObjectCost {
                         minimum_power: None,
                         action: Discard,
-                        filter: SacrificeFilter {
-                            types: vec![CardKind::Land],
-                            ..Default::default()
-                        },
+                        filter: Pred(vec![Atom::Type { kind: CardKind::Land }]),
                         count: 1,
                         another: false,
                     }));
@@ -170,24 +168,20 @@ impl RulesTxn {
             if matches_zone
                 && (matches!(cost.action, Tap | Sacrifice)
                     || !self.state.rules.tokens.contains_key(&object.id.card))
-                && (cost.filter == SacrificeFilter::default()
-                    || self.chosen_filter_matches(&cost.filter, object.id)?)
+                && {
+                    let facts = self.object_facts(object);
+                    if cost.action == Tap {
+                        crate::query::matches_battlefield_pred(&facts, player, &cost.filter)
+                    } else {
+                        crate::query::matches_pred(&facts, player, &cost.filter)
+                    }
+                    .is_yes()
+                }
             {
                 eligible.push(object.id);
             }
         }
         Ok(eligible)
-    }
-
-    fn chosen_filter_matches(
-        &self,
-        filter: &SacrificeFilter,
-        object: ObjectId,
-    ) -> Result<bool, String> {
-        Ok(filter
-            .token
-            .is_none_or(|token| token == self.state.rules.tokens.contains_key(&object.card))
-            && filter.matches(&self.characteristics(object)?))
     }
 
     fn crew_power(&self, object: ObjectId) -> Result<Quantity, String> {
@@ -611,9 +605,14 @@ impl RulesTxn {
             return Err("snapshot chosen-object cost count or order invariant".into());
         }
         for object in chosen {
+            let facts = super::triggers::Frozen {
+                facts: &object.before,
+                token: self.state.rules.tokens.contains_key(&object.before.object.card),
+                live: true,
+            };
             if ((cost.another || reserve_source_tap && cost.action == Tap)
                 && object.before.object == entry.source_id()?)
-                || !cost.filter.matches(&object.before.characteristics)
+                || !crate::query::matches_pred(&facts, entry.controller, &cost.filter).is_yes()
             {
                 return Err("snapshot chosen-object filter invariant".into());
             }

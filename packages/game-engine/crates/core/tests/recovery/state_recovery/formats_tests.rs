@@ -669,7 +669,7 @@ fn chosen_cost_shapes() -> Vec<Game> {
                 cost: ObjectCost::Chosen(ChosenObjectCost {
                     minimum_power: None,
                     action,
-                    filter: SacrificeFilter::default(),
+                    filter: Pred::default(),
                     count: 1,
                     another: false,
                 }),
@@ -1047,10 +1047,7 @@ fn suspended_activation_orders() -> Vec<Game> {
             cost: ObjectCost::Chosen(ChosenObjectCost {
                 minimum_power: None,
                 action: ChosenCostAction::Sacrifice,
-                filter: SacrificeFilter {
-                    types: vec![CardKind::Creature],
-                    ..Default::default()
-                },
+                filter: Pred::creatures(),
                 count: 1,
                 another: false,
             }),
@@ -1129,10 +1126,7 @@ fn suspended_cast_order() -> Game {
         cost: ObjectCost::Chosen(ChosenObjectCost {
             minimum_power: None,
             action: ChosenCostAction::Sacrifice,
-            filter: SacrificeFilter {
-                types: vec![CardKind::Creature],
-                ..Default::default()
-            },
+            filter: Pred::creatures(),
             count: 1,
             another: false,
         }),

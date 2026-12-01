@@ -2,8 +2,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 
 use super::{
-    CardKind, Color, FunctioningZone, ManaCost, Quantity, RemoveCounterCost, SacrificeFilter,
+    CardKind, Color, FunctioningZone, ManaCost, Quantity, RemoveCounterCost,
 };
+use crate::kir::{Atom, Pred, cost_characteristic_predicate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -21,9 +22,9 @@ pub enum ChosenCostAction {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ChosenObjectCost<F = SacrificeFilter> {
+pub struct ChosenObjectCost {
     pub action: ChosenCostAction,
-    pub filter: F,
+    pub filter: Pred,
     #[schemars(range(min = 1))]
     pub count: u32,
     /// CR 702.122a: if set, choose any positive number with this total power.
@@ -35,17 +36,17 @@ pub struct ChosenObjectCost<F = SacrificeFilter> {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "subject", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ObjectCost<F = SacrificeFilter> {
+pub enum ObjectCost {
     /// Only the exact incarnation whose ability is being activated.
     Source {
         action: ChosenCostAction,
     },
-    Chosen(ChosenObjectCost<F>),
+    Chosen(ChosenObjectCost),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "term", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CostTerm<M = ManaCost, A = Quantity, F = SacrificeFilter> {
+pub enum CostTerm<M = ManaCost, A = Quantity> {
     /// CR 601.2b,f: the printed base, before announcements and cost changes.
     Mana {
         cost: M,
@@ -53,7 +54,7 @@ pub enum CostTerm<M = ManaCost, A = Quantity, F = SacrificeFilter> {
     /// CR 107.5, 302.6: a tap symbol uses its own activation permission.
     TapSource,
     Object {
-        cost: ObjectCost<F>,
+        cost: ObjectCost,
     },
     /// CR 119.4: a life payment, settled as loss of life.
     PayLife {
@@ -69,8 +70,8 @@ pub enum CostTerm<M = ManaCost, A = Quantity, F = SacrificeFilter> {
     },
 }
 
-impl<M, A, F> CostTerm<M, A, F> {
-    pub fn chosen_object(&self) -> Option<&ChosenObjectCost<F>> {
+impl<M, A> CostTerm<M, A> {
+    pub fn chosen_object(&self) -> Option<&ChosenObjectCost> {
         match self {
             Self::Object {
                 cost: ObjectCost::Chosen(cost),
@@ -204,69 +205,54 @@ impl ActivationCost {
 
 impl ChosenObjectCost {
     pub(crate) fn valid(&self) -> bool {
-        use ChosenCostAction::{Discard, ExileFromGraveyard, Sacrifice, Tap};
-        let f = &self.filter;
+        use ChosenCostAction::{Discard, Sacrifice, Tap};
         if self.count == 0 || self.another && self.action == Discard {
             return false;
         }
         if self.action == Sacrifice {
-            return self.minimum_power.is_none() && sacrifice_filter(f);
+            return self.minimum_power.is_none() && sacrifice_predicate(&self.filter);
         }
-        f.token.is_none()
-            && f.colors.is_empty()
-            && self.minimum_power.is_none_or(|n| {
-                n > 0
-                    && self.count == 1
-                    && self.action == Tap
-                    && self.another
-                    && f.types == [CardKind::Creature]
-                    && f.subtypes.is_empty()
-            })
-            && match (f.types.as_slice(), f.subtypes.as_slice()) {
-                ([], []) => true,
-                ([CardKind::Instant | CardKind::Sorcery], []) => self.action != Tap,
-                ([_], []) => true,
-                ([], [name]) => {
-                    self.action != Discard
-                        && !name.is_empty()
-                        && name.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
-                }
-                ([CardKind::Artifact, CardKind::Creature], []) => self.action == Tap,
-                _ => false,
-            }
-            && (self.action != ExileFromGraveyard || self.minimum_power.is_none())
+        if let Some(power) = self.minimum_power {
+            return power > 0
+                && self.count == 1
+                && self.action == Tap
+                && self.another
+                && self.filter == Pred::creatures();
+        }
+        cost_characteristic_predicate(&self.filter, self.action == Tap)
     }
 }
 
-/// CR 701.21a: the runtime offers every controlled permanent whose derived
-/// types include one of `types` and whose subtypes include every listed
-/// subtype. The row admits one or more distinct permanent types, or exactly
-/// one subtype.
-pub(crate) fn sacrifice_filter(f: &SacrificeFilter) -> bool {
-    let types_ok = f.types.iter().all(|k| {
-        matches!(
-            k,
-            CardKind::Creature | CardKind::Artifact | CardKind::Enchantment | CardKind::Land
-        )
-    }) && f
-        .types
-        .iter()
-        .enumerate()
-        .all(|(n, k)| !f.types[..n].contains(k));
-    let subtype_ok =
-        |s: &String| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphabetic() || c == '-');
-    // CR 105.1-105.2: at most one color, never colorless. No printed
-    // sacrifice cost conjoins colors ("a black and red creature"), so more
-    // than one is rejected rather than given an unwitnessed reading.
-    let colors_ok = f.colors.len() <= 1 && f.colors.iter().all(|c| *c != Color::C);
-    types_ok
-        && colors_ok
-        && match f.subtypes.as_slice() {
-            // CR 110.1: "a permanent" names any controlled permanent.
-            [] => true,
-            // A subtype alone or with the type it belongs to ("a Cleric
-            // creature"); a subtype conjoined with a union is not printed.
-            [subtype] => f.types.len() <= 1 && subtype_ok(subtype),
-            _ => false,
+/// CR 701.21a. The existing sacrifice sites admit a union of permanent
+/// types, additionally constrained by a subtype, color, or token status.
+fn sacrifice_predicate(filter: &Pred) -> bool {
+    fn permanent_type(kind: &CardKind) -> bool {
+        matches!(kind, CardKind::Creature | CardKind::Artifact | CardKind::Enchantment | CardKind::Land)
+    }
+
+    let mut type_count = 0;
+    let mut subtype = false;
+    let mut color = false;
+    let mut token = false;
+    for atom in &filter.0 {
+        match atom {
+            Atom::Type { kind } if type_count == 0 && permanent_type(kind) => type_count = 1,
+            Atom::AnyType { kinds }
+                if type_count == 0 && kinds.len() >= 2 && kinds.iter().all(permanent_type)
+                    && kinds.iter().enumerate().all(|(index, kind)| !kinds[..index].contains(kind)) =>
+            {
+                type_count = kinds.len();
+            }
+            Atom::Subtype { subtype: name }
+                if !subtype && !name.is_empty()
+                    && name.chars().all(|c| c.is_ascii_alphabetic() || c == '-') =>
+            {
+                subtype = true;
+            }
+            Atom::Color { color: kind } if !color && *kind != Color::C => color = true,
+            Atom::Token | Atom::NotToken if !token => token = true,
+            _ => return false,
         }
+    }
+    !subtype || type_count <= 1
 }

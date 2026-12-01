@@ -91,6 +91,34 @@ impl<'a> BlockNodes<'a> {
         })
     }
 
+    /// Exact cost terms must be recorded in the first physical line,
+    /// since they precede the colon (CR 602.1a).
+    pub(super) fn recorded_costs(
+        &self,
+        first: usize,
+        offset: usize,
+        lines: &[Line<'_>],
+    ) -> std::collections::BTreeMap<usize, Range<usize>> {
+        self.entries
+            .iter()
+            .filter_map(|node| {
+                let PrintedNode::Recorded(node) = node else {
+                    return None;
+                };
+                let term = node.path.strip_prefix("/costs/")?.parse().ok()?;
+                let [TokenRun([line, start, end])] = node.span.as_slice() else {
+                    return None;
+                };
+                if *line as usize != first || node.folds.as_ref().is_some_and(|folds| !folds.is_empty()) {
+                    return None;
+                }
+                let tokens = &lines[first].tokens;
+                Some((term, (tokens[*start as usize].n[0] as usize - offset)
+                    ..(tokens[*end as usize - 1].n[1] as usize - offset)))
+            })
+            .collect()
+    }
+
     /// Innermost node covering every token in the run, or the root for
     /// tokens outside any credited extent.
     pub(super) fn owner(&self, [line, start, end]: [u32; 3]) -> &str {

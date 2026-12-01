@@ -448,10 +448,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
             CostTerm::Object {
                 cost: ObjectCost::Chosen(ChosenObjectCost {
                     count: 2,
-                    filter: SacrificeFilter {
-                        types: vec![CardKind::Artifact],
-                        ..Default::default()
-                    },
+                    filter: Pred(vec![Atom::Type { kind: CardKind::Artifact }]),
                     another: true,
                     minimum_power: None,
                     action: ChosenCostAction::Sacrifice,
@@ -521,7 +518,7 @@ fn cost_terms_select_one_complete_runtime_cost_and_never_drop_a_term() {
 }
 
 #[test]
-fn chosen_object_cost_counts_qualities_and_zones_must_match_printed_terms() {
+fn chosen_object_cost_requires_a_recorded_complete_term() {
     let discard = json!({"cost":"discard","what":{"ref":"filter",
         "filter":{"cls":"card","types":["land"]},"count":{"amount":"fixed","value":2}}});
     let tap = json!({"cost":"tap-objects","what":{"ref":"filter","filter":{
@@ -530,34 +527,32 @@ fn chosen_object_cost_counts_qualities_and_zones_must_match_printed_terms() {
     let exile = json!({"cost":"exile","what":{"ref":"filter","filter":{
         "cls":"card","zone":{"zone":"graveyard","owner":"your"}},
         "count":{"amount":"fixed","value":3}}});
-    for (term, printed, near_misses) in [
+    for (term, printed) in [
         (
             discard.clone(),
             "Discard two land cards",
-            ["Discard a land card", "Discard two cards"],
         ),
         (
             tap.clone(),
             "Tap another untapped creature you control",
-            [
-                "Tap an untapped creature you control",
-                "Tap another creature you control",
-            ],
         ),
         (
             exile,
             "Exile three cards from your graveyard",
-            [
-                "Exile three cards from a graveyard",
-                "Exile three cards from your hand",
-            ],
         ),
     ] {
         let terms = costs(json!([term]));
-        assert!(costs::printed(&terms, &format!("{printed}: Draw a card.")).is_ok());
-        for mismatch in near_misses {
-            assert!(costs::printed(&terms, &format!("{mismatch}: Draw a card.")).is_err());
-        }
+        let mut line = SourceLine {
+            text: format!("{printed}: Draw a card."),
+            ok: true,
+            ability: serde_json::Value::Null,
+            recorded_costs: BTreeMap::from([(0, 0..printed.len())]),
+        };
+        assert!(costs::printed(&terms, &line).is_ok());
+        line.recorded_costs.get_mut(&0).unwrap().end -= 1;
+        assert!(costs::printed(&terms, &line).is_err());
+        line.recorded_costs.clear();
+        assert!(costs::printed(&terms, &line).is_err());
     }
     assert!(costs::lower(&card(CardKind::Artifact), &costs(json!([tap, discard]))).is_err());
 }

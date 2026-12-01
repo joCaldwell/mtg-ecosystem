@@ -279,7 +279,7 @@ fn activation(
     effects: &[ast::Sentence],
     timing: SpellTiming,
     block: usize,
-    printed: &str,
+    printed: &SourceLine,
 ) -> Result<ActivatedAbility, Failure> {
     let mut ability = activation_header(card, costs, timing, printed)?;
     append_effects(
@@ -297,7 +297,7 @@ fn activation_header(
     card: &Card<'_>,
     costs: &[ast::Cost],
     timing: SpellTiming,
-    printed: &str,
+    printed: &SourceLine,
 ) -> Result<ActivatedAbility, Failure> {
     costs::printed(costs, printed)?;
     let (cost, functioning_zone, hybrid_mana, x_mana_cost) = match costs::exile_source(card, costs)?
@@ -1175,7 +1175,7 @@ fn compose_face(
                             definition.graveyard_costs.push(CostTerm::Object {
                                 cost: ObjectCost::Chosen(ChosenObjectCost {
                                     action: ChosenCostAction::Discard,
-                                    filter: SacrificeFilter::default(),
+                                    filter: Pred::default(),
                                     count: 1,
                                     minimum_power: None,
                                     another: false,
@@ -1516,7 +1516,7 @@ fn compose_face(
                             &site,
                             |sentences| {
                                 direct_sentences(sentences)?;
-                                activation(&card, &costs, sentences, timing, block, text)
+                                activation(&card, &costs, sentences, timing, block, &result.lines[block])
                             },
                             |a: &mut ActivatedAbility| &mut a.program,
                         )?;
@@ -1583,7 +1583,7 @@ fn compose_face(
                             return Err(unsupported("compose.block", "mana ability cost change"));
                         }
                         if mana.costs.chosen().is_some() {
-                            costs::printed(&costs, &result.lines[block].text)?;
+                            costs::printed(&costs, &result.lines[block])?;
                         }
                         if spell_kind
                             || timing != SpellTiming::Instant
@@ -1616,7 +1616,7 @@ fn compose_face(
                                 sentences,
                                 timing,
                                 block,
-                                &result.lines[block].text,
+                                &result.lines[block],
                             )
                         };
                         let mut ability = lower(&peeled.sentences)?;

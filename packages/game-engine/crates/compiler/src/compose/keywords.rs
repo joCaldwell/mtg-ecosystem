@@ -859,10 +859,7 @@ pub(super) fn crew(
         cost: ActivationCost(vec![CostTerm::Object {
             cost: ObjectCost::Chosen(ChosenObjectCost {
                 action: ChosenCostAction::Tap,
-                filter: SacrificeFilter {
-                    types: vec![CardKind::Creature],
-                    ..Default::default()
-                },
+                filter: Pred::creatures(),
                 count: 1,
                 minimum_power: Some(amount),
                 another: true,
@@ -1436,11 +1433,12 @@ pub(super) fn flashback(
                 CostTerm::Object {
                     cost: ObjectCost::Chosen(ChosenObjectCost {
                         action: ChosenCostAction::Sacrifice,
-                        filter: SacrificeFilter {
-                            types: vec![kind],
-                            subtypes,
-                            ..Default::default()
-                        },
+                        filter: Pred(
+                            [Atom::Type { kind }]
+                                .into_iter()
+                                .chain(subtypes.into_iter().map(|subtype| Atom::Subtype { subtype }))
+                                .collect(),
+                        ),
                         count,
                         minimum_power: None,
                         another: false,

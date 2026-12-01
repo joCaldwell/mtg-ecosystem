@@ -721,7 +721,7 @@ impl RulesTxn {
         }
     }
 
-    fn resolution_object_cost(node: &Node) -> Option<&ChosenObjectCost<mtg_contracts::kir::Pred>> {
+    fn resolution_object_cost(node: &Node) -> Option<&ChosenObjectCost> {
         match node {
             Node::IfPays { payment, .. } | Node::UnlessPays { payment, .. } => match payment {
                 ResolutionCost::Object {
