@@ -2,38 +2,30 @@
 use super::*;
 
 // CR 120.2b/608.2h: the object specified by the instruction deals damage.
-// An event/cost pronoun is not automatically this invocation's physical source.
+// An event/cost pronoun is not automatically this invocation's physical
+// source: an ability's bare "it" source is proven only as the first step of
+// an unbound first sentence whose invocation names the source itself. Every
+// other source operand lowers through the damage lowerer's object operand.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-#[derive(Clone, Copy)]
-pub(crate) enum DamageSourceBinding {
-    Spell,
-    Invocation { first_it_is_self: bool },
-}
-
 pub(crate) fn validate_damage_sources(
     effects: &[ast::Sentence],
-    binding: DamageSourceBinding,
+    first_it_is_self: bool,
 ) -> Result<(), Failure> {
     /// Whether one step's damage source is bound; `first` is the first
     /// step of an unbound top-level first sentence; a mode's steps never
     /// are.
-    fn bound(step: &ast::Effect, binding: DamageSourceBinding, first: bool) -> bool {
+    fn bound(step: &ast::Effect, first_it_is_self: bool, first: bool) -> bool {
         match step {
-            ast::Effect::Damage(damage) => match binding {
-                DamageSourceBinding::Spell => {
-                    matches!(damage.source.as_ref(), ast::ObjectRef::SelfObject(_))
-                }
-                DamageSourceBinding::Invocation { first_it_is_self } => {
-                    !matches!(damage.source.as_ref(), ast::ObjectRef::It(_))
-                        || first_it_is_self && first
-                }
-            },
+            ast::Effect::Damage(damage) => {
+                !matches!(damage.source.as_ref(), ast::ObjectRef::It(_))
+                    || first_it_is_self && first
+            }
             ast::Effect::Modal(modal) => modal
                 .options
                 .iter()
                 .flat_map(|option| &option.effects)
                 .flat_map(|sentence| &sentence.steps)
-                .all(|step| bound(step, binding, false)),
+                .all(|step| bound(step, first_it_is_self, false)),
             _ => true,
         }
     }
@@ -45,20 +37,14 @@ pub(crate) fn validate_damage_sources(
                 let first = sentence_index == 0
                     && step_index == 0
                     && sentence.bindings.as_ref().is_none_or(Vec::is_empty);
-                bound(step, binding, first)
+                bound(step, first_it_is_self, first)
             })
         });
     if !all_bound {
-        return Err(match binding {
-            DamageSourceBinding::Spell => unsupported(
-                "damage.source",
-                "a spell must refer to its own spell source",
-            ),
-            DamageSourceBinding::Invocation { .. } => unsupported(
-                "abilities.effects.source",
-                "pronoun damage source requires a first-step proven invocation source",
-            ),
-        });
+        return Err(unsupported(
+            "abilities.effects.source",
+            "pronoun damage source requires a first-step proven invocation source",
+        ));
     }
     Ok(())
 }
@@ -74,10 +60,7 @@ pub(crate) fn validate_trigger_damage_sources(
         || *pattern == EventPattern::self_enters()
         || matches!(pattern, EventPattern::Attacks { attacker } if *attacker == Pred::source())
         || matches!(pattern, EventPattern::DealsDamage { source, .. } if *source == Pred::source());
-    validate_damage_sources(
-        effects,
-        DamageSourceBinding::Invocation { first_it_is_self },
-    )
+    validate_damage_sources(effects, first_it_is_self)
 }
 
 /// A trigger outside the reviewed forms, or one field of it no lowerer

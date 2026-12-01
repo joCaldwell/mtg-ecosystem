@@ -291,7 +291,7 @@ pub(super) fn append_mode(
         block,
         &mut BTreeMap::new(),
         Context::Spell,
-        |typed| validate_damage_sources(typed, DamageSourceBinding::Spell),
+        |_| Ok(()),
         Scope {
             floor,
             ..PlayerBinding::Unbound.into()
