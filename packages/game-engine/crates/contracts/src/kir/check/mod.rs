@@ -232,7 +232,7 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
 }
 
 /// Characteristics available to both live and preserved chosen-cost readers.
-/// A tap can also read token identity; discard and exile take cards.
+/// Battlefield costs can also read token identity; discard and exile take cards.
 pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
     filter.0.iter().all(|atom| match atom {
         Atom::AnyType { kinds } => !kinds.is_empty(),

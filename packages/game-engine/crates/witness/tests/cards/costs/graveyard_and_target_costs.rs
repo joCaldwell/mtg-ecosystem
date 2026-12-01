@@ -176,6 +176,80 @@ fn dread_return_rejects_when_only_two_controlled_creatures_can_pay() {
 }
 
 #[test]
+fn checked_flashback_sacrifice_uses_the_audited_predicate() {
+    use mtg_contracts::kir::{Atom, Pred};
+
+    // Checked synthetic: Dread Return's printed flashback still requires
+    // creatures. This isolates the shared predicate at the flashback site.
+    let mtg_compiler::CompileResult::Lowered { mut definition } =
+        mtg_witness::compile_pinned(RETURN)
+    else {
+        panic!("Dread Return lowers");
+    };
+    let mut unaudited = definition.as_ref().clone();
+    let [
+        CostTerm::Object {
+            cost: ObjectCost::Chosen(unread),
+        },
+    ] = unaudited.graveyard_costs.as_mut_slice()
+    else {
+        panic!("expected the flashback sacrifice");
+    };
+    unread.filter = Pred(vec![Atom::Keyword {
+        keyword: KeywordAbility::Flying,
+    }]);
+    assert!(
+        definition_tiers(&unaudited)
+            .unwrap_err()
+            .to_string()
+            .contains("graveyard-cast-payment")
+    );
+    let [
+        CostTerm::Object {
+            cost: ObjectCost::Chosen(cost),
+        },
+    ] = definition.graveyard_costs.as_mut_slice()
+    else {
+        unreachable!();
+    };
+    cost.filter = Pred(vec![Atom::NotType {
+        kind: CardKind::Land,
+    }]);
+    definition.source_labels = None;
+    definition.validate().unwrap();
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog.definitions.push(*definition);
+    let mut g = Game::new(
+        board_with_catalog(&[], catalog)
+            .card("Dread Return", 0, 0, graveyard(0))
+            .card("Colossal Dreadmaw", 0, 0, graveyard(0))
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Sol Ring", 0, 0, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .prepare(),
+    );
+    let target = Driver::object(&g, 1);
+    Driver::cast(&mut g, CardId(0));
+    targets(&mut g, &[Candidate::Object { object: target }]);
+    Driver::pay(&mut g, &[]);
+    for card in [2, 3, 4] {
+        let choice = expect(&mut g, 0, Reason::SacrificeCost);
+        let object = Driver::object(&g, card);
+        assert_eq!(offered_objects(&choice), [object]);
+        assert_recoverable((&g).into());
+        Driver::pick_object(&mut g, object);
+    }
+    expect(&mut g, 0, Reason::Priority);
+    assert_recoverable((&g).into());
+    settle(&mut g);
+    assert_eq!(zone(&g, 0), Some(Zone::Exile));
+    assert_eq!(zone(&g, 1), Some(Zone::Battlefield));
+    assert_eq!(zone(&g, 3), Some(graveyard(0)));
+    assert_eq!(zone(&g, 5), Some(Zone::Battlefield));
+}
+
+#[test]
 fn jump_start_discard_cannot_be_declared_on_a_flashback_route() {
     let mtg_compiler::CompileResult::Lowered { mut definition } = mtg_witness::compile_pinned(IDEA)
     else {

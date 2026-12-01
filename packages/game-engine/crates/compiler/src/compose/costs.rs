@@ -13,16 +13,6 @@ fn duplicate() -> Failure {
     unsupported("compose.cost", "repeated cost term")
 }
 
-/// "Sacrifice a/an T": one permanent of one permanent type, of one subtype,
-/// or of any type in a printed union. The runtime reads the candidate's
-/// derived types (CR 701.21a, 205.2a); `types` is a union and a subtype is a
-/// conjunction, so a multi-type conjunction is rejected rather than widened.
-struct SacrificeOther {
-    count: u32,
-    filter: Pred,
-    another: bool,
-}
-
 /// "N [filter]": a fixed positive number of chosen objects, with no "up
 /// to", group constraint or random choice (CR 107.1a, 701.21a).
 pub(super) fn chosen_objects(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilter, u32)> {
@@ -52,31 +42,6 @@ pub(super) fn your_graveyard(zone: &ast::ZoneRef) -> bool {
     } if matches!(**owner, ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your))
 }
 
-/// The parser spells a printed "A or B" type union as
-/// allOf[anyOf[{types:[A]}, {types:[B]}, ...]]; the printed type names.
-fn type_union(all_of: &[ast::ObjectFilter]) -> Option<Vec<&str>> {
-    let [union] = all_of else {
-        return None;
-    };
-    if present_fields(union) != ["any_of"] {
-        return None;
-    }
-    union
-        .any_of
-        .as_deref()?
-        .iter()
-        .map(|alternative| {
-            match (
-                present_fields(alternative).as_slice(),
-                strings(&alternative.types),
-            ) {
-                (["types"], [only]) => Some(only.as_str()),
-                _ => None,
-            }
-        })
-        .collect()
-}
-
 /// The symbols of an unmultiplied mana term. "{1} for each ..." has no
 /// fixed form here.
 fn unmultiplied(mana: &ast::CostMana) -> Result<&[String], Failure> {
@@ -93,111 +58,6 @@ fn multiplied() -> Failure {
 /// A cost term outside the ones the cost table reads.
 fn unread(cost: &ast::Cost) -> Failure {
     unsupported("compose.cost", format!("cost:{}", variant(cost)))
-}
-
-fn sacrifice_filter(what: &ast::ObjectRef) -> Result<SacrificeOther, Failure> {
-    let unsupported_filter = || unsupported("cost", "unsupported complete sacrifice filter");
-    // CR 701.21a: "Sacrifice N [filter]" chooses N distinct permanents.
-    let (filter, count) = chosen_objects(what).ok_or_else(unsupported_filter)?;
-    // CR 109.1: "another" is any permanent other than the ability's source.
-    let another = match filter.other {
-        None => false,
-        Some(true) => true,
-        Some(false) => return Err(unsupported_filter()),
-    };
-    let quality = ast::ObjectFilter {
-        other: None,
-        ..filter.clone()
-    };
-    sacrifice_quality(&quality).map(|filter| SacrificeOther {
-        count,
-        filter,
-        another,
-    })
-}
-
-/// The quality a sacrificed permanent must have.
-fn sacrifice_quality(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    use ast::ObjectFilterCls::{Permanent, Token};
-    let unsupported_filter = || unsupported("cost", "unsupported complete sacrifice filter");
-    let kind = |name: &str| -> Result<CardKind, Failure> {
-        match card_kind(name, "sacrifice") {
-            Ok(
-                kind @ (CardKind::Creature
-                | CardKind::Artifact
-                | CardKind::Enchantment
-                | CardKind::Land),
-            ) => Ok(kind),
-            _ => Err(unsupported_filter()),
-        }
-    };
-    let fields = present_fields(filter);
-    if fields.is_empty()
-        || fields.iter().any(|field| {
-            !matches!(
-                *field,
-                "cls" | "non_token" | "types" | "all_of" | "subtypes" | "colors"
-            )
-        })
-    {
-        return Err(unsupported_filter());
-    }
-    // CR 110.1, 111.1: a token is a permanent, with a token identity.
-    let token = match (filter.cls, filter.non_token) {
-        (None | Some(Permanent), None) => None,
-        (Some(Token), None) => Some(Atom::Token),
-        (None | Some(Permanent), Some(true)) => Some(Atom::NotToken),
-        _ => return Err(unsupported_filter()),
-    };
-    let types = match (strings(&filter.types), &filter.all_of) {
-        ([], None) if filter.types.is_none() => vec![],
-        ([only], None) => vec![kind(only)?],
-        ([], Some(all_of)) if filter.types.is_none() => {
-            let mut kinds = vec![];
-            for name in type_union(all_of).ok_or_else(unsupported_filter)? {
-                let kind = kind(name)?;
-                if kinds.contains(&kind) {
-                    return Err(unsupported_filter());
-                }
-                kinds.push(kind);
-            }
-            if kinds.len() < 2 {
-                return Err(unsupported_filter());
-            }
-            kinds
-        }
-        _ => return Err(unsupported_filter()),
-    };
-    let mut atoms = match types.as_slice() {
-        [] => vec![],
-        [kind] => vec![Atom::Type { kind: *kind }],
-        _ => vec![Atom::AnyType { kinds: types }],
-    };
-    if filter.subtypes.is_some() {
-        let [subtype] = strings(&filter.subtypes) else {
-            return Err(unsupported_filter());
-        };
-        if matches!(atoms.as_slice(), [Atom::AnyType { .. }])
-            || subtype.is_empty()
-            || !subtype.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
-        {
-            return Err(unsupported_filter());
-        }
-        atoms.push(Atom::Subtype {
-            subtype: subtype.clone(),
-        });
-    }
-    // CR 105.2: "a black creature" has that color.
-    if let Some(colors) = &filter.colors {
-        let [color] = colors.as_slice() else {
-            return Err(unsupported_filter());
-        };
-        atoms.push(Atom::Color {
-            color: crate::operands::color(color),
-        });
-    }
-    atoms.extend(token);
-    Ok(Pred(atoms))
 }
 
 /// CR 602.1a: an activated ability is printed "[cost]: [effect]", its cost a
@@ -358,18 +218,7 @@ pub(crate) fn announced_terms(
                 {
                     ObjectCost::Source { action: Sacrifice }
                 } else {
-                    let SacrificeOther {
-                        count,
-                        filter,
-                        another,
-                    } = sacrifice_filter(&sacrifice.what)?;
-                    ObjectCost::Chosen(ChosenObjectCost {
-                        action: Sacrifice,
-                        count,
-                        filter,
-                        another,
-                        minimum_power: None,
-                    })
+                    ObjectCost::Chosen(chosen::lower(cost)?)
                 };
                 CostTerm::Object { cost }
             }
@@ -420,30 +269,20 @@ pub(super) fn spell_additional(
     let [cost] = costs else {
         return Err(reject("terms"));
     };
-    let ast::Cost::Sacrifice(sacrifice) = cost else {
+    if !matches!(cost, ast::Cost::Sacrifice(_)) {
         return Err(reject(&variant(cost)));
-    };
+    }
     if !line.starts_with("As an additional cost to cast this spell, sacrifice ")
         || !spell.additional_costs.is_empty()
     {
         return Err(reject("printed"));
     }
-    let SacrificeOther {
-        count,
-        filter,
-        another,
-    } = sacrifice_filter(&sacrifice.what).map_err(|_| reject("sacrifice-filter"))?;
-    if count != 1 || another {
+    let cost = chosen::lower(cost).map_err(|_| reject("sacrifice-filter"))?;
+    if cost.count != 1 || cost.another {
         return Err(reject("sacrifice_count"));
     }
     spell.additional_costs.push(CostTerm::Object {
-        cost: ObjectCost::Chosen(ChosenObjectCost {
-            action: ChosenCostAction::Sacrifice,
-            filter,
-            count,
-            minimum_power: None,
-            another,
-        }),
+        cost: ObjectCost::Chosen(cost),
     });
     Ok(())
 }

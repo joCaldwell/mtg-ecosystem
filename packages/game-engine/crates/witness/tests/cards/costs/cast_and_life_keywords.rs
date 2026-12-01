@@ -506,13 +506,30 @@ fn departed_cast_restore_checks_the_exact_frozen_announcement() {
     // CR 707.10: a cast trigger reads the original choices after the spell
     // is countered. An attacker who rewrites the snapshot hash still can't
     // substitute the witness's ordered target handles or mode.
-    let mut catalog = fixture_catalog(&[RETURN_TO_DUST, GRAPE, COUNTER]);
+    let mut catalog = fixture_catalog(&[
+        RETURN_TO_DUST,
+        GRAPE,
+        COUNTER,
+        r7!("2f6f5054-4a48-458e-969e-3a0f0e507354"), // Heartfire
+    ]);
     let storm = catalog
         .definitions
         .iter()
         .find(|def| def.name == "Grapeshot")
         .unwrap()
         .triggered
+        .clone();
+    // This synthetic combines a copied modal announcement with Heartfire's
+    // exact printed creature-or-planeswalker payment.
+    let sacrifice = catalog
+        .definitions
+        .iter()
+        .find(|def| def.name == "Heartfire")
+        .unwrap()
+        .spell
+        .as_ref()
+        .unwrap()
+        .additional_costs
         .clone();
     let spell = catalog
         .definitions
@@ -523,6 +540,7 @@ fn departed_cast_restore_checks_the_exact_frozen_announcement() {
     spell.oracle_id = "53f314dc-a8fd-47dd-8658-e3d5e18715ce".into();
     spell.source_labels = None;
     spell.triggered = storm;
+    spell.spell.as_mut().unwrap().additional_costs = sacrifice;
     let Instruction::Kernel {
         node: mtg_contracts::kir::Node::Do(mtg_contracts::kir::Verb::CopySpell { count, .. }),
         ..
@@ -546,7 +564,8 @@ fn departed_cast_restore_checks_the_exact_frozen_announcement() {
             .permanent_or_hand("Island", 0, 0, false)
             .permanent_or_hand("Sol Ring", 1, 1, false)
             .permanent_or_hand("Sol Ring", 1, 1, false)
-            .permanent_or_hand("Sol Ring", 1, 1, false),
+            .permanent_or_hand("Sol Ring", 1, 1, false)
+            .permanent_or_hand("Grizzly Bears", 0, 0, false),
     );
     Driver::cast(&mut game, CardId(0));
     let decision = Driver::request(&mut game, 1);
@@ -566,6 +585,9 @@ fn departed_cast_restore_checks_the_exact_frozen_announcement() {
     )
     .unwrap();
     Driver::pay(&mut game, &[2, 3, 4, 5]);
+    expect(&mut game, 0, Reason::SacrificeCost);
+    let bears = Driver::object(&game, 11);
+    Driver::pick_object(&mut game, bears);
     assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
     let original = game.state.rules.stack.first().unwrap().id;
     Driver::cast(&mut game, CardId(1));
@@ -586,7 +608,7 @@ fn departed_cast_restore_checks_the_exact_frozen_announcement() {
     checked(&game);
 
     let raw = game.snapshot().unwrap();
-    for change in ["retarget", "reorder", "mode", "receipt"] {
+    for change in ["retarget", "reorder", "mode", "receipt", "sacrifice"] {
         let mut forgery: serde_json::Value = serde_json::from_str(&raw).unwrap();
         if change == "receipt" {
             let receipt = forgery["state"]["history"]["records"]
@@ -616,16 +638,35 @@ fn departed_cast_restore_checks_the_exact_frozen_announcement() {
                 }
                 "reorder" => announcement["targets"].as_array_mut().unwrap().swap(0, 1),
                 "mode" => announcement["mode_mask"] = 1.into(),
+                "sacrifice" => {
+                    // The controller and both digests agree. The printed
+                    // cost itself still rules out a land.
+                    announcement["sacrificed"] =
+                        serde_json::json!(game.object_before(Driver::object(&game, 2)).unwrap());
+                    let hash = mtg_contracts::digest(announcement).unwrap();
+                    let receipt = forgery["state"]["history"]["records"]
+                        .as_array_mut()
+                        .unwrap()
+                        .iter_mut()
+                        .find(|row| row["id"]["cast"] == serde_json::json!(original))
+                        .unwrap();
+                    receipt["fact"]["cast"]["announcement_sha256"] = hash.into();
+                }
                 _ => unreachable!(),
             }
         }
         let mut forgery: Snapshot = serde_json::from_value(forgery).unwrap();
         forgery.state_sha256 = mtg_contracts::digest(&forgery.state).unwrap();
         let forgery = mtg_contracts::canonical(&forgery).unwrap();
-        assert!(
-            Game::read_snapshot(game.prepared.as_ref().clone(), &forgery).is_err(),
-            "accepted {change}"
-        );
+        let Err(error) = Game::read_snapshot(game.prepared.as_ref().clone(), &forgery) else {
+            panic!("accepted {change}");
+        };
+        if change == "sacrifice" {
+            assert!(
+                error.contains("snapshot sacrificed cost predicate invariant"),
+                "{error}"
+            );
+        }
     }
 
     let decision = pass_until(&mut game, Reason::ResolveEntityChoice);
@@ -637,6 +678,18 @@ fn departed_cast_restore_checks_the_exact_frozen_announcement() {
         },
     )
     .unwrap();
+    expect(&mut game, 0, Reason::Priority);
+    let paid = game
+        .state
+        .rules
+        .stack
+        .last()
+        .unwrap()
+        .sacrificed
+        .as_ref()
+        .unwrap();
+    assert_eq!((paid.object, paid.controller), (bears, PlayerId(0)));
+    assert_recoverable((&game).into());
     settle(&mut game);
     assert!(!game.snapshot().unwrap().contains("announcement_sha256"));
 }
