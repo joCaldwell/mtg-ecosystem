@@ -14,7 +14,7 @@
 //! as the effect begins (CR 107.3, 608.2h, 611.2c-d, 613.1, 613.4).
 //! Counters survive expiry (CR 122.2). `until` ends the effect at cleanup,
 //! at the beginning of the controller's next turn (including a skipped
-//! seat, CR 800.4m), when its exact source leaves or phases out
+//! seat, CR 800.4m), the first time its "as long as" bound is false
 //! (CR 611.2b, 702.26f), or never.
 //!
 //! CR 305.2 and 613.11: the checked additional-land-plays verb adds a
