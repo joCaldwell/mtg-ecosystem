@@ -1807,6 +1807,7 @@ export type Node =
  */
 export type Verb =
   | {
+      copier: PlayerExpr;
       count: Amount;
       may_retarget: boolean;
       verb: "copy_spell";
@@ -2848,12 +2849,29 @@ export interface ManaCost {
  * via the `definition` "TargetSpec".
  */
 export interface TargetSpec {
+  announcement?: TargetAnnouncement;
   chooser: Chooser;
   domain: TargetDomain;
   filter?: PermanentFilter | null;
   selection_id: string;
   slot: number;
   stage: EvaluationStage;
+}
+/**
+ * Additional constraints on the choice ordered by CR 601.2c (CR 115.3).
+ *
+ * This interface was referenced by `StreamPage`'s JSON-Schema
+ * via the `definition` "TargetAnnouncement".
+ */
+export interface TargetAnnouncement {
+  /**
+   * Earlier slots that "other" requires to name distinct objects (CR 115.3).
+   */
+  distinct_from?: number[];
+  /**
+   * "Up to one" allows the slot to be left empty (CR 601.2c).
+   */
+  optional?: boolean;
 }
 /**
  * This interface was referenced by `StreamPage`'s JSON-Schema
@@ -3386,10 +3404,6 @@ export interface SpellProgram {
   functioning_zone: FunctioningZone;
   instructions: Instruction[];
   optional_additional_costs?: OptionalAdditionalManaCost[];
-  /**
-   * CR 115.1d, 601.2c: the sole announced battlefield occurrence may be omitted.
-   */
-  optional_target?: boolean;
   resolution: SpellResolution;
   targets: TargetSpec[];
   timing: SpellTiming;
