@@ -34,10 +34,22 @@ pub(super) fn lower(
     {
         return Err(step("damage", "qualified"));
     }
-    // CR 608.2c: a pronoun source is the first step's event object, which
-    // the trigger validator proved; an activation's is its sacrificed self.
+    // CR 120.1, 608.2b, 608.2h: the object the instruction names deals the
+    // damage. "This <noun>" or the card's name is the source itself, and a
+    // spell names itself "this spell". An announced target deals it only if
+    // still legal (CR 608.2b). A pronoun names the permanent its antecedent
+    // resolves to, and an earlier instruction's move of it rejects
+    // (CR 400.7). A bare "it" in an ability is the first step's invocation
+    // object, which the invocation validator proved; an activation's is
+    // its sacrificed self.
     let source = match source.as_ref() {
         ast::ObjectRef::SelfObject(_) => Ref::Source,
+        ast::ObjectRef::This(this) if (this.noun == "spell") == (cx.context == Context::Spell) => {
+            Ref::Source
+        }
+        ast::ObjectRef::Target(_) => Ref::Target {
+            slot: bind_permanent_target(cx.program, cx.slots, source)?,
+        },
         ast::ObjectRef::It(_) if cx.context == Context::Triggered => {
             match antecedent::resolve(cx, source) {
                 Ok(event @ Ref::EventObject { .. }) => event,
@@ -49,15 +61,7 @@ pub(super) fn lower(
             antecedent::record(cx, source, &Ref::Source);
             Ref::Source
         }
-        ast::ObjectRef::This(this)
-            if cx.context != Context::Spell
-                && matches!(
-                    this.noun.as_str(),
-                    "creature" | "artifact" | "enchantment" | "land" | "permanent" | "planeswalker"
-                ) =>
-        {
-            Ref::Source
-        }
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => antecedent::permanent(cx, source)?,
         _ => return Err(step("damage", "source")),
     };
     // CR 608.2c: "they control" in a count can refer to the single

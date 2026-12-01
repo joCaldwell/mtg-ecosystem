@@ -339,7 +339,8 @@ impl TriggeredAbility {
         Self {
             modal: None,
             functioning_zone: FunctioningZone::Battlefield,
-            condition: TriggerCondition::on(kir::EventPattern::BlockedByCreature {
+            condition: TriggerCondition::on(kir::EventPattern::BlockingPair {
+                subject: kir::BlockingSubject::Attacker,
                 attacker: kir::Pred::source(),
                 blocker: kir::Pred(vec![
                     kir::Atom::Type {

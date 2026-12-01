@@ -297,9 +297,7 @@ fn activation(
         block,
         &mut BTreeMap::new(),
         Context::Activated,
-        |typed| {
-            validate_damage_sources(typed, DamageSourceBinding::Invocation { first_it_is_self })
-        },
+        |typed| validate_damage_sources(typed, first_it_is_self),
         PlayerBinding::Unbound,
     )?;
     Ok(ability)
@@ -486,11 +484,12 @@ fn trigger_event(
         }
     }
     intervening?;
-    let functioning_zone = if condition.pattern().discards_source() {
-        FunctioningZone::Graveyard
-    } else {
-        FunctioningZone::Battlefield
-    };
+    let functioning_zone = condition.pattern().functioning_zone().ok_or_else(|| {
+        unsupported(
+            "abilities.trigger",
+            "alternatives differ in functioning zone",
+        )
+    })?;
     Ok(TriggeredAbility {
         modal: None,
         functioning_zone,
@@ -1348,7 +1347,7 @@ fn compose_face(
                             block,
                             slots,
                             Context::Spell,
-                            |typed| validate_damage_sources(typed, DamageSourceBinding::Spell),
+                            |_| Ok(()),
                             PlayerBinding::Unbound,
                         )
                     };
@@ -1417,14 +1416,7 @@ fn compose_face(
                             block,
                             &mut BTreeMap::new(),
                             Context::Activated,
-                            |typed| {
-                                validate_damage_sources(
-                                    typed,
-                                    DamageSourceBinding::Invocation {
-                                        first_it_is_self: false,
-                                    },
-                                )
-                            },
+                            |typed| validate_damage_sources(typed, false),
                             PlayerBinding::Unbound,
                         )?;
                         Ok(program)

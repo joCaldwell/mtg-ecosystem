@@ -523,12 +523,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     return scope("event object outside a triggered ability");
                 }
                 let event = self.env.event.unwrap().pattern();
-                let successor = *role == EventObjectRole::ZoneChangeSuccessor
-                    && matches!(
-                        event,
-                        EventPattern::Enters { .. } | EventPattern::Dies { .. }
-                    );
-                if !successor && event.object_role() != Some(*role) {
+                if !event.supplies_object(*role) {
                     return scope(format!("event does not bind object {role:?}"));
                 }
                 RefKind::Object
@@ -555,10 +550,12 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// targeting a permanent supplies that stack object.
     fn targeting_event(&self) -> bool {
         self.env.context == Context::Triggered
-            && self
-                .env
-                .event
-                .is_some_and(|event| matches!(event.pattern(), EventPattern::BecomesTarget { .. }))
+            && self.env.event.is_some_and(|event| {
+                event
+                    .pattern()
+                    .alternatives()
+                    .all(|branch| matches!(branch, EventPattern::BecomesTarget { .. }))
+            })
     }
 
     fn player(&mut self, player: &PlayerExpr) -> Result<(), KirError> {
@@ -1166,10 +1163,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                     self.reference(object)?;
                 } else if self.env.context != Context::Triggered
                     || !self.env.event.is_some_and(|event| {
-                        matches!(
-                            event.pattern(),
-                            EventPattern::Enters { .. } | EventPattern::Dies { .. }
-                        )
+                        event
+                            .pattern()
+                            .supplies_object(EventObjectRole::ZoneChangeSuccessor)
                     })
                 {
                     return scope("move has no zone-change event successor");
@@ -2524,54 +2520,17 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
     }
 }
 
-/// The event-player roles an event supplies (CR 603.2).
-fn event_player_roles(event: &TriggerCondition) -> &'static [EventPlayerRole] {
-    match event.pattern() {
-        // CR 601.2: the caster of the triggering spell.
-        EventPattern::Cast { .. } => &[EventPlayerRole::Caster],
-        EventPattern::Draws { .. } => &[EventPlayerRole::DrawingPlayer],
-        EventPattern::AttachedPlayerAttacked => &[EventPlayerRole::AttackingOpponent],
-        // CR 506.2: the player the attacking creature was attacking.
-        EventPattern::AttacksUnblocked { .. } | EventPattern::BecomesBlocked { .. } => {
-            &[EventPlayerRole::DefendingPlayer]
-        }
-        // CR 500: the player whose step began.
-        EventPattern::StepBegins { .. } => &[EventPlayerRole::ActivePlayer],
-        _ => &[],
-    }
-}
-
-/// True when `event` supplies the event player in `role` (CR 603.2). A
-/// damage event's damaged player is bound only by the actions that read it,
-/// so it is not the role lowerers of "that player" choose.
 fn event_supplies(event: &TriggerCondition, role: EventPlayerRole) -> bool {
-    event_player_roles(event).contains(&role)
-        || (role == EventPlayerRole::DamagedPlayer
-            && matches!(event.pattern(), EventPattern::DealsDamage { .. }))
-        // CR 508.5: the player the attacking source attacks. This role is explicit in
-        // annihilator. An attack alone does not bind the pronoun "that player".
-        || (role == EventPlayerRole::DefendingPlayer
-            && matches!(event.pattern(), EventPattern::Attacks { .. }))
-        // CR 603.2, 608.2h: an event with one object records its controller
-        // as the event occurred.
-        || (role == EventPlayerRole::ControllerOfEventObject
-            && event.pattern().object_role().is_some())
+    event.pattern().supplies_player(role)
 }
 
-/// CR 603.2, 608.2h: the events whose number "that much" can read: damage
-/// dealt and life gained.
 pub fn event_supplies_amount(event: &TriggerCondition) -> bool {
-    matches!(
-        event.pattern(),
-        EventPattern::DealsDamage { .. }
-            | EventPattern::IsDealtDamage { .. }
-            | EventPattern::GainsLife { .. }
-    )
+    event.pattern().supplies_amount()
 }
 
 /// The event-player role an event supplies, for lowerers of "that player".
 pub fn event_player_role(event: &TriggerCondition) -> Option<EventPlayerRole> {
-    event_player_roles(event).first().copied()
+    event.pattern().player_role()
 }
 
 /// Whether `id` is a player variable in `bound`, innermost binding first.

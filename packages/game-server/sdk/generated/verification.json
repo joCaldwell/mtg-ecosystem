@@ -12,7 +12,7 @@
     "esbuild": "0.28.2",
     "playwright": "1.65.0"
   },
-  "generation_manifest_sha256": "077cdb3425a5666afe3615ad8a4983c7edf7c138a8ae9b485302812a9faf3e19",
+  "generation_manifest_sha256": "f6b9d33763b2d10dbe10730a789530d20151bc81556e5bc236b92daf806d9007",
   "generation": {
     "protocol_version": 2,
     "routes": [
@@ -73,7 +73,7 @@
       "unreachableDefinitions": true
     },
     "schema_dialect": "Draft7",
-    "schema_sha256": "3458ebab5d0642320c33c54916200a980a41c24af7fb31d2b78b36bc07ccbfe0",
+    "schema_sha256": "03cd7ecb2a5d408c3a2258f37cfe5697c3a8e3b8e80d0d33f8ebb41fb4f5c0a0",
     "files": [
       {
         "path": "command.d.ts",
@@ -81,7 +81,7 @@
       },
       {
         "path": "stream.d.ts",
-        "sha256": "f185bdbbce7e600cbba81b9abd89376e09a3fc1339338a7dc893cf4741b7e176"
+        "sha256": "4c848bee2630e6f082ef5bccfa6e4d97b08e53c091015ee15618694033c36dfd"
       },
       {
         "path": "submission.d.ts",
@@ -93,11 +93,11 @@
       },
       {
         "path": "manifest.d.ts",
-        "sha256": "8970b8cd9640f9df98952dbe832950a9c7172491a282928f07f88da3ef3f74b6"
+        "sha256": "09ed626ad942c81eb549f6b953d2fe4ec09ad0b98dcb045fbe4e28a9cb6b2b3a"
       },
       {
         "path": "resume.d.ts",
-        "sha256": "417ee6f43b1fb5a8eb78b6c54b13acabc5a45145c08290dc66b0e56e9efc5a27"
+        "sha256": "822ba0f5ccae78f5cdbd89a291d904d80285e2abffabba60bbae43f9f16ba3d9"
       },
       {
         "path": "bootstrap.d.ts",
@@ -121,7 +121,7 @@
       },
       {
         "path": "validators.js",
-        "sha256": "993ab1243ff23b27facf2d4ef48ece902d59d21a8b61794b9a1917d19ccd705a"
+        "sha256": "20bab8c4d7d6dc2d820a9ea221f95704767b3b16b39a26bc4e026aec949756be"
       },
       {
         "path": "validators.d.ts",
@@ -254,7 +254,7 @@
     "numeric_lexemes": "canonical safe integers only",
     "maximum_nesting": 128
   },
-  "node_tests": 60,
+  "node_tests": 61,
   "steps": [
     {
       "name": "generate",
@@ -305,7 +305,7 @@
       "signal": null
     }
   ],
-  "log_sha256": "5a96f0540190d5c83e8f89357293bd8736cf4991319130cbcf7d064de7bb95bc",
+  "log_sha256": "ad667398fd71ed56bca853454d6c7c0f18094681ae9612813e3d63eaf1bcec22",
   "source_files": [
     {
       "path": ".gitignore",
@@ -529,8 +529,8 @@
     },
     {
       "path": "tests/validator-parity.test.ts",
-      "bytes": 8804,
-      "sha256": "1fb368945067b6409a6f87f5e26abdf4e4f74774768b14b635c52c75e094c3db"
+      "bytes": 10375,
+      "sha256": "567be80ef5d09a1855bd9932c86709a9baebe9cace0c968183c86569eaf89360"
     },
     {
       "path": "tsconfig.json",

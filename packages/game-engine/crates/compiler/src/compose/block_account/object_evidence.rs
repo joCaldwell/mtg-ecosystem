@@ -83,9 +83,8 @@ fn effect_moves_source(effect: &Effect) -> bool {
 
 pub(super) fn departure(trigger: &Trigger) -> bool {
     let what = match trigger {
+        Trigger::AnyOf(trigger) => return trigger.events.iter().any(departure),
         Trigger::Dies(trigger) => &trigger.what,
-        Trigger::EntersOrDies(trigger) => &trigger.what,
-        Trigger::EntersOrLeaves(trigger) => &trigger.what,
         Trigger::Leaves(trigger) => &trigger.what,
         Trigger::LeavesZone(trigger) => &trigger.what,
         Trigger::PutIntoGraveyard(trigger) => &trigger.what,

@@ -148,3 +148,36 @@ test('stream accepts shared replacement choices and rejects the retired tags', (
     parity('stream', [sample]);
   }
 });
+
+test('stream validates consolidated event patterns in a granted mana rider', () => {
+  const schema = schemas.stream;
+  const observation = witness(schema.definitions.Observation, schema);
+  const object = witness(schema.definitions.VisibleObject, schema);
+  const ability = witness(schema.definitions.ManaAbility, schema);
+  const program = witness(schema.definitions.SpellProgram, schema);
+  object.granted_mana = [ability];
+  observation.view.objects = [object];
+  const sample = {
+    protocol_version: 2,
+    next: '1',
+    has_more: false,
+    entries: [{ cursor: '1', publication: { kind: 'view_replaced', observation } }],
+  };
+  const pair = { event: 'blocking_pair', attacker: [], blocker: [] };
+  const damage = witness(schema.definitions.EventPattern.oneOf.find(row => row.properties.event.const === 'deals_damage'), schema);
+  for (const [pattern, valid] of [
+    [{ ...pair, subject: 'attacker' }, true],
+    [{ ...pair, subject: 'blocker' }, true],
+    [{ event: 'counter_threshold', object: [], counter: { counter: 'loyalty' }, threshold: 2, increasing: true }, true],
+    [{ event: 'grouped', by: 'recipient', pattern: damage }, true],
+    [pair, false],
+    [{ ...pair, event: 'blocks_creature' }, false],
+    [{ ...pair, event: 'blocked_by_creature' }, false],
+  ]) {
+    ability.riders = [{
+      delayed: { event: { at: 'event', event: { event: { pattern } }, until: 'end_of_turn' }, program },
+    }];
+    assert.equal(emitted.streamValidator(sample), valid, JSON.stringify(emitted.streamValidator.errors));
+    parity('stream', [sample]);
+  }
+});

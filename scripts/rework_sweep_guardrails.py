@@ -1659,12 +1659,11 @@ if __name__ == '__main__':
     # every count must stay at or below base.
     # Usage: python3 -B scripts/rework_sweep_guardrails.py [locked-archive-name] > out.json
     import json
-    import subprocess
     import sys
     from pathlib import Path
 
-    name = sys.argv[1] if len(sys.argv) > 1 else 'oracle-ast-r7-grammar-b2-candidate.jsonl'
-    archive = Path(subprocess.check_output(
-        [sys.executable, '-B', 'scripts/inputs.py', 'path', name], text=True).strip())
+    from inputs import current_archive, input_path
+
+    archive = input_path(sys.argv[1]) if len(sys.argv) > 1 else current_archive()
     counts = {**guardrails(Path('packages/game-engine/crates')), **binder_guardrails(archive)}
     print(json.dumps(counts, indent=1, sort_keys=True, default=str))

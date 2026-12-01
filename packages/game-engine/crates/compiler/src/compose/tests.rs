@@ -31,17 +31,39 @@ fn lane_d_observed_triggers_require_complete_alternatives_and_intervening_operan
     };
     let mixed_trigger = ast::Trigger::deserialize(&pair(enters.clone(), dies.clone())).unwrap();
     let mixed = event(&pair(enters.clone(), dies.clone())).unwrap();
-    assert!(matches!(mixed, EventPattern::AnyOf { .. }));
-    assert_eq!(event(&pair(dies, enters.clone())).unwrap(), mixed);
-    for bad in [
-        json!({"trigger":"attacks","what":source,"grouping":"one-or-more"}),
+    let EventPattern::AnyOf { first, second } = mixed.clone() else {
+        panic!("expected both printed event branches");
+    };
+    assert_eq!(
+        event(&pair(dies, enters.clone())).unwrap(),
+        EventPattern::AnyOf {
+            first: second,
+            second: first,
+        }
+    );
+    for other in [
         json!({"trigger":"dies","what":{"ref":"filter","filter":{"types":["creature"]},
             "count":{"amount":"fixed","value":1}}}),
         json!({"trigger":"phase","phase":"upkeep","whose":"your"}),
     ] {
+        assert!(matches!(
+            event(&pair(enters.clone(), other)),
+            Ok(EventPattern::AnyOf { .. })
+        ));
+    }
+    for (bad, reason) in [
+        (
+            json!({"trigger":"attacks","what":source,"grouping":"one-or-more"}),
+            "trigger:attacks:grouping",
+        ),
+        (
+            json!({"trigger":"becomes-untapped","what":source}),
+            "trigger:becomes-untapped:unlowered",
+        ),
+    ] {
         assert_eq!(
             event(&pair(enters.clone(), bad)).unwrap_err().reason,
-            "unsupported complete event/source/other/alternative trigger binding"
+            reason
         );
     }
 

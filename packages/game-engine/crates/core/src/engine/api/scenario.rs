@@ -195,6 +195,8 @@ testkit_fields! {
         pub(in crate::engine) catalog_digest: String,
         pub(in crate::engine) config: ScenarioConfig,
         pub(in crate::engine) profile_digest: String,
+        #[cfg(feature = "testkit")]
+        pub(in crate::engine) stack_limit: Option<usize>,
     }
 }
 impl Prepared {
@@ -211,6 +213,8 @@ impl Prepared {
             config: pod.config,
             profile_digest,
             match_source: Some(PreparedMatch::Profile(pod.match_config)),
+            #[cfg(feature = "testkit")]
+            stack_limit: None,
         })
     }
     /// Configuration for a match admitted through a fixed profile.
@@ -304,6 +308,8 @@ impl Prepared {
             catalog_digest,
             config,
             profile_digest,
+            #[cfg(feature = "testkit")]
+            stack_limit: None,
         })
     }
     pub fn catalog_digest(&self) -> &str {

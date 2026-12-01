@@ -210,13 +210,7 @@ fn dynamic_pair_runtime_preserves_split_ledger_union_and_mixed_opening_replay() 
 }
 
 #[test]
-fn stage1d_dynamic_capacity_and_copy_gates_are_fail_closed() {
-    let profile = match_profile("commander-foundations-v1").unwrap();
-    let factor = PHYSICAL_SOURCES + TOKEN_CAPACITY as usize;
-    let boundary = (STACK_LIMIT / 2).div_ceil(factor);
-    assert!(capacity_supported(profile.catalog(), boundary - 1));
-    assert!(!capacity_supported(profile.catalog(), boundary));
-    assert!(!capacity_supported(profile.catalog(), usize::MAX));
+fn unreviewed_copy_capacity_is_fail_closed() {
     assert!(copy_capacity_unreviewed(
         Capability::EnterAsCopyOfPermanentEnteredThisTurnV1
     ));
@@ -288,7 +282,7 @@ fn foundations_rows() -> [Vec<DynamicDeckEntry>; 4] {
 }
 
 #[test]
-fn foundations_decks_still_pass_definition_and_capacity_admission() {
+fn foundations_decks_pass_definition_and_projection_admission() {
     let profile = match_profile("commander-foundations-v1").unwrap();
     let catalog = profile.catalog();
     let rows = foundations_rows();
@@ -315,8 +309,6 @@ fn foundations_decks_still_pass_definition_and_capacity_admission() {
             assert!(issues.is_empty(), "{}: {issues:?}", definition.name);
         }
     }
-    // The production projection accumulates trigger slots over all four
-    // seats and proves the pod's capacity bound.
     let artifact = foundations_artifact();
     let template = DynamicPodTemplate::project(&artifact, &rows, policy().unwrap()).unwrap();
     let distinct: BTreeSet<_> = rows.iter().flatten().map(|row| &row.oracle_id).collect();
@@ -326,19 +318,72 @@ fn foundations_decks_still_pass_definition_and_capacity_admission() {
     );
 }
 
+#[test]
+fn trigger_dense_decks_admit_against_runtime_capacity() {
+    use super::super::capacities::{STACK_LIMIT, TOKEN_CAPACITY};
+
+    let rows = foundations_rows();
+    let mut catalog = match_profile("commander-foundations-v1")
+        .unwrap()
+        .catalog()
+        .clone();
+    let definition = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| {
+            !d.triggered.is_empty()
+                && rows
+                    .iter()
+                    .flatten()
+                    .any(|row| row.oracle_id == d.oracle_id)
+        })
+        .expect("Foundation deck card with a triggered ability");
+    let slots = (STACK_LIMIT / 2).div_ceil(400 + TOKEN_CAPACITY as usize);
+    let copies = rows
+        .iter()
+        .flatten()
+        .filter(|row| row.oracle_id == definition.oracle_id)
+        .map(|row| row.quantity as usize)
+        .sum::<usize>();
+    definition
+        .triggered
+        .resize(slots.div_ceil(copies), definition.triggered[0].clone());
+    definition.source_labels = None;
+    assert!(
+        (400 + TOKEN_CAPACITY as usize) * definition.triggered.len() * copies >= STACK_LIMIT / 2
+    );
+
+    let artifact = foundations_artifact_with_catalog(catalog);
+    let template = DynamicPodTemplate::admit(&artifact, &rows).unwrap();
+    let pod = template.prepare(PlayerId(0), [0; 32], 0).unwrap();
+    assert_eq!(
+        pod.normalized_config()
+            .decks
+            .iter()
+            .flatten()
+            .map(|r| r.quantity)
+            .sum::<u32>(),
+        400
+    );
+}
+
 /// A verified bulk artifact holding exactly the reviewed Foundations
 /// definitions, built as `catalog build-ir` publishes one: index rows carry
 /// source-derived facts and every payload is bound by its byte proof.
 fn foundations_artifact() -> BulkArtifact {
+    let catalog = match_profile("commander-foundations-v1")
+        .unwrap()
+        .catalog()
+        .clone();
+    foundations_artifact_with_catalog(catalog)
+}
+
+fn foundations_artifact_with_catalog(catalog: Catalog) -> BulkArtifact {
     use mtg_contracts::{
         JsonByteProof, accepted_archives,
         bulk_catalog::{BULK_FORMAT_VERSION, BulkIndex, BulkManifest},
         canonical,
     };
-    let catalog = match_profile("commander-foundations-v1")
-        .unwrap()
-        .catalog()
-        .clone();
     let proof = |bytes: &str| JsonByteProof {
         bytes: bytes.len() as u64,
         sha256: sha256(bytes.as_bytes()),

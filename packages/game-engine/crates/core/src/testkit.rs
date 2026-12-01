@@ -33,7 +33,16 @@ pub fn witness_scenario(catalog: Catalog, config: ScenarioConfig) -> Prepared {
         catalog: std::sync::Arc::new(catalog),
         config,
         match_source: None,
+        stack_limit: None,
     }
+}
+
+/// Exercise the same stack-capacity boundary with a small replayable board.
+pub fn limit_stack(mut prepared: Prepared, limit: usize) -> Prepared {
+    assert!(limit > 0 && limit <= capacities::STACK_LIMIT);
+    prepared.stack_limit = Some(limit);
+    prepared.profile_digest = digest(&(&prepared.profile_digest, limit)).unwrap();
+    prepared
 }
 
 use serde::Serialize;

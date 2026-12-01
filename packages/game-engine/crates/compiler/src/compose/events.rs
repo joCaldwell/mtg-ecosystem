@@ -322,22 +322,53 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
     let single = |event: &ast::Trigger| -> Result<Option<EventPattern>, Failure> {
         Ok(alternative(event)?.map(|(kind, object)| kind.event(object)))
     };
-    // CR 509.3b, 509.3d: a block of, or becoming blocked by, one filtered
-    // creature.
-    let blocking = |event: &ast::Trigger| -> Result<Option<EventPattern>, Failure> {
-        match event {
-            T::Blocks(blocks) if only(event, &["what", "blocking"]) => match &blocks.blocking {
-                Some(other) => blocking_pair(card, true, &blocks.what, other),
-                None => Ok(None),
-            },
-            T::BecomesBlocked(blocked) if only(event, &["what", "by"]) => match &blocked.by {
-                Some(other) => blocking_pair(card, false, &blocked.what, other),
-                None => Ok(None),
-            },
-            _ => Ok(None),
-        }
-    };
     match trigger {
+        T::CounterChange(change) => tiers(None, Err(unbound()), &|| {
+            use ast::{CounterChangeMatch, CounterChangeRecipient, CounterChangeSingleRecipient};
+            use ast::{
+                ObjectFilterCounterConstraintsItemCounter as PrintedCounter,
+                TriggerCounterChangeDirection as Direction,
+            };
+            if !only(trigger, &["direction", "counter", "on", "match"]) {
+                return Ok(None);
+            }
+            let (threshold, increasing) = match (change.direction, change.r#match.as_ref()) {
+                (Direction::Put, CounterChangeMatch::CrossesUpward(m)) => (
+                    u32::try_from(m.threshold)
+                        .ok()
+                        .filter(|&threshold| threshold > 0)
+                        .ok_or_else(|| trigger_field(name, "match.threshold"))?,
+                    true,
+                ),
+                (Direction::Remove, CounterChangeMatch::LastRemoved(_)) => (1, false),
+                _ => return Err(trigger_field(name, "match")),
+            };
+            let CounterChangeRecipient::CounterChangeSingleRecipient(recipient) = &*change.on
+            else {
+                return Err(trigger_field(name, "on"));
+            };
+            let CounterChangeSingleRecipient::Object(object) = &**recipient else {
+                return Err(trigger_field(name, "on"));
+            };
+            let PrintedCounter::CounterSpec(counter) = &*change.counter else {
+                return Err(trigger_field(name, "counter"));
+            };
+            let counter = crate::operands::object_counter_kind(&counter.r#type)
+                .map_err(|_| trigger_field(name, "counter"))?;
+            Ok(Some(EventPattern::CounterThreshold {
+                object: subject(card, &object.what)?,
+                counter,
+                threshold,
+                increasing,
+            }))
+        }),
+        T::DealsDamage(damage)
+            if (damage.grouping.is_some() || damage.recipients.is_some())
+                && only(trigger, &["what", "combat", "to", "grouping", "recipients"])
+                && damage.combat != Some(false) =>
+        {
+            grouped_damage(card, damage)
+        }
         T::DealsDamage(damage) => {
             let to_any = matches!(damage.to.as_deref(), Some(ast::TriggerDealsDamageTo::Any));
             let to_opponent = matches!(
@@ -345,7 +376,10 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 Some(ast::TriggerDealsDamageTo::PlayerRef(to))
                     if matches!(**to, ast::PlayerRef::AnOpponent(_))
             );
-            let combat_any = damage.combat == Some(true) && damage.grouping.is_none() && to_any;
+            let combat_any = damage.combat == Some(true)
+                && damage.grouping.is_none()
+                && damage.recipients.is_none()
+                && to_any;
             let what = shaped(&damage.what, Shape::Damage);
             let attached = match &what {
                 Ok(Subject::Equipped(noun)) if combat_any => {
@@ -474,6 +508,14 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             tiers(None, typed, &none)
         }
         T::PutIntoGraveyard(_) => tiers(None, Err(unbound()), &|| single(trigger)),
+        T::Enters(enters) if enters.grouping.is_some() && only(trigger, &["what", "grouping"]) => {
+            Ok(EventPattern::Grouped {
+                pattern: Box::new(EventPattern::Enters {
+                    object: subject(card, &enters.what)?,
+                }),
+                by: kir::EventGroupBy::Event,
+            })
+        }
         T::Enters(enters) => {
             let what = object(&enters.what);
             let attached = match what {
@@ -542,142 +584,37 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
             };
             tiers(attached, Err(unbound()), &none)
         }
-        // CR 603.2, 603.2c, 700.7: [this creature dies OR another creature
-        // dies] is one death matched by either alternative, the source by
-        // identity; the general row below lowers every such union.
-        T::AnyOf(any) => {
-            tiers(None, Err(unbound()), &|| {
-                if !only(trigger, &["events"]) {
-                    return Ok(None);
-                }
-                if let [a, b] = any.events.as_slice() {
-                    // CR 702.29d: "cycles or discards" a card is one discard event, the
-                    // two alternatives naming the same player and card.
-                    if let (T::Cycle(cycle), T::Discards(discard)) = (a, b)
-                        && a.first_unread_field(&["who", "what"])
-                            == b.first_unread_field(&["who", "what"])
-                        && cycle.who == discard.who
-                        && discard.what.as_ref() == Some(&cycle.what)
-                    {
-                        return discard_event(
-                            false,
-                            &discard.who,
-                            discard.what.as_deref(),
-                            b.first_unread_field(&["who", "what"]),
-                        );
-                    }
-                    // CR 603.2, 701.21a: one player's sacrifice of either of two objects
-                    // is one event, matched by whichever alternative the permanent
-                    // satisfies.
-                    if let (T::Sacrifices(first), T::Sacrifices(second)) = (a, b)
-                        && first.who == second.who
-                        && let (
-                            Some(EventPattern::Sacrifices {
-                                player,
-                                object: first,
-                            }),
-                            Some(EventPattern::Sacrifices { object: second, .. }),
-                        ) = (
-                            sacrifices(card, first, only(a, &["who", "what"]))?,
-                            sacrifices(card, second, only(b, &["who", "what"]))?,
-                        )
-                    {
-                        return Ok(Some(EventPattern::Sacrifices {
-                            player,
-                            object: Pred(vec![Atom::AnyOf {
-                                alternatives: vec![first, second],
-                            }]),
-                        }));
-                    }
-                    // CR 509.3b, 509.3d: both blocking pairs of this creature, once per
-                    // pair.
-                    if let (
-                        Some(first @ EventPattern::BlocksCreature { .. }),
-                        Some(second @ EventPattern::BlockedByCreature { .. }),
-                    ) = (blocking(a)?, blocking(b)?)
-                    {
-                        return Ok(Some(EventPattern::AnyOf {
-                            first: Box::new(first),
-                            second: Box::new(second),
-                        }));
-                    }
-                    // CR 119.9: the source's entry or a player's life gain.
-                    let (gain, other) = match (a, b) {
-                        (T::GainsLife(gains), _) => (Some((a, gains)), b),
-                        (_, T::GainsLife(gains)) => (Some((b, gains)), a),
-                        _ => (None, a),
-                    };
-                    if let Some((gain, gains)) = gain
-                        && let Some((Kind::Enters, object)) = alternative(other)?
-                        && object == Pred::source()
-                        && let Some(EventPattern::GainsLife { player, nth: None }) =
-                            gains_life(gains, only(gain, &["who"]))
-                    {
-                        return Ok(Some(EventPattern::AnyOf {
-                            first: Box::new(EventPattern::Enters { object }),
-                            second: Box::new(EventPattern::GainsLife { player, nth: None }),
-                        }));
-                    }
-                    // CR 603.2c: one ability with two disjoint events, a cast and an
-                    // entry. Neither branch shares an invocation operand with the other.
-                    let (entry, cast) = match a {
-                        T::Cast(_) => (b, a),
-                        _ => (a, b),
-                    };
-                    if let Some((Kind::Enters, object)) = alternative(entry)?
-                        && let T::Cast(spell) = cast
-                        && typed_fields(cast).is_ok()
-                    {
-                        return Ok(Some(EventPattern::AnyOf {
-                            first: Box::new(EventPattern::Enters { object }),
-                            second: Box::new(cast_trigger(spell)?),
-                        }));
-                    }
-                }
-                if any.events.len() < 2 {
-                    return Ok(None);
-                }
-                let mut parts = vec![];
-                for event in &any.events {
-                    let Some(part) = alternative(event)? else {
-                        return Ok(None);
-                    };
-                    parts.push(part);
-                }
+        // CR 603.2c: account for and lower each printed branch using the same
+        // event rules as a standalone trigger.
+        T::AnyOf(any) => tiers(None, Err(unbound()), &|| {
+            if !only(trigger, &["events"]) || any.events.len() < 2 {
+                return Ok(None);
+            }
+            // Same-kind object alternatives are one predicate, preserving a
+            // scalar subject and the exact role of that primitive event.
+            let object_alternatives = any
+                .events
+                .iter()
+                .map(alternative)
+                .collect::<Result<Option<Vec<_>>, _>>()?;
+            if let Some(parts) = object_alternatives {
                 let kind = parts[0].0;
-                if parts.iter().any(|(k, _)| *k != kind) {
-                    let [(a, a_subject), (b, b_subject)] = parts.as_slice() else {
-                        return Ok(None);
-                    };
-                    if *a_subject != Pred::source() || *b_subject != Pred::source() {
-                        return Ok(None);
-                    }
-                    // CR 603.2c: the source's entry and its death, attack or departure,
-                    // or its attack and its block; no occurrence is both.
-                    let (first, other) = match (a, b) {
-                        (Kind::Enters, Kind::Dies | Kind::Attacks | Kind::Leaves) => {
-                            (Kind::Enters, *b)
-                        }
-                        (Kind::Dies | Kind::Attacks | Kind::Leaves, Kind::Enters) => {
-                            (Kind::Enters, *a)
-                        }
-                        (Kind::Attacks, Kind::Blocks) | (Kind::Blocks, Kind::Attacks) => {
-                            (Kind::Attacks, Kind::Blocks)
-                        }
-                        _ => return Ok(None),
-                    };
-                    return Ok(Some(EventPattern::AnyOf {
-                        first: Box::new(first.event(Pred::source())),
-                        second: Box::new(other.event(Pred::source())),
-                    }));
+                if parts.iter().all(|(candidate, _)| *candidate == kind) {
+                    let alternatives = parts.into_iter().map(|(_, pred)| pred).collect();
+                    return Ok(Some(kind.event(Pred(vec![Atom::AnyOf { alternatives }]))));
                 }
-                // CR 603.2: one occurrence triggers the ability once, whichever
-                // alternative its object satisfies.
-                Ok(Some(kind.event(Pred(vec![Atom::AnyOf {
-                    alternatives: parts.into_iter().map(|(_, p)| p).collect(),
-                }]))))
-            })
-        }
+            }
+            let mut branches = any.events.iter().enumerate().map(|(index, event)| {
+                pattern(card, event).map_err(|mut failure| {
+                    failure.path = format!("abilities.trigger.events[{index}].{}", failure.path);
+                    failure
+                })
+            });
+            let first = branches.next().expect("at least two alternatives")?;
+            branches
+                .try_fold(first, |first, second| Ok(event_alternative(first, second?)))
+                .map(Some)
+        }),
         // CR 603.6c: this object leaves the battlefield, optionally without
         // dying.
         T::Leaves(leaves) => tiers(None, Err(unbound()), &|| {
@@ -689,31 +626,21 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
                 without_dying: leaves.without_dying.is_some(),
             }))
         }),
-        // CR 509.3a, 509.3c: a block, a blocking pair, or a block or becoming
-        // blocked.
+        // CR 509.3a, 509.3b: a block or a blocking pair.
         T::Blocks(blocks) => tiers(None, Err(unbound()), &|| {
-            if let Some(event) = blocking(trigger)? {
-                return Ok(Some(event));
-            }
-            if !only(trigger, &["what", "orBecomesBlocked"])
-                || blocks.or_becomes_blocked == Some(false)
-            {
-                return Ok(None);
-            }
-            let object = subject(card, &blocks.what)?;
-            Ok(Some(match blocks.or_becomes_blocked {
-                Some(true) => EventPattern::AnyOf {
-                    first: Box::new(EventPattern::Blocks {
-                        blocker: object.clone(),
-                    }),
-                    second: Box::new(EventPattern::BecomesBlocked { attacker: object }),
-                },
-                _ => EventPattern::Blocks { blocker: object },
-            }))
+            lower_blocks(card, trigger, blocks)
         }),
         T::BecomesBlocked(blocked) => tiers(None, Err(unbound()), &|| {
-            if let Some(event) = blocking(trigger)? {
-                return Ok(Some(event));
+            if let Some(other) = &blocked.by
+                && only(trigger, &["what", "by"])
+            {
+                return Ok(blocking_pair(card, &blocked.what, other)?.map(
+                    |(attacker, blocker)| EventPattern::BlockingPair {
+                        subject: kir::BlockingSubject::Attacker,
+                        attacker,
+                        blocker,
+                    },
+                ));
             }
             if !only(trigger, &["what"]) {
                 return Ok(None);
@@ -798,6 +725,77 @@ pub(super) fn pattern(card: &Card<'_>, trigger: &ast::Trigger) -> Result<EventPa
         }),
         T::Recipient(_) => tiers(None, Err(unbound()), &|| single(trigger)),
         _ => tiers(None, Err(unbound()), &none),
+    }
+}
+
+fn grouped_damage(
+    card: &Card<'_>,
+    damage: &ast::TriggerDealsDamage,
+) -> Result<EventPattern, Failure> {
+    use kir::EventGroupBy;
+
+    let recipient = match damage.to.as_deref() {
+        Some(ast::TriggerDealsDamageTo::Any) => Some(PlayerExpr::EachPlayer),
+        Some(ast::TriggerDealsDamageTo::PlayerRef(player)) => event_player(player),
+        _ => None,
+    }
+    .ok_or_else(|| trigger_field("deals-damage", "to"))?;
+    Ok(EventPattern::Grouped {
+        pattern: Box::new(EventPattern::DealsDamage {
+            source: subject(card, &damage.what)?,
+            combat: damage.combat == Some(true),
+            recipient,
+        }),
+        by: if damage.recipients.is_some() {
+            EventGroupBy::Event
+        } else {
+            EventGroupBy::Recipient
+        },
+    })
+}
+
+fn lower_blocks(
+    card: &Card<'_>,
+    trigger: &ast::Trigger,
+    blocks: &ast::TriggerBlocks,
+) -> Result<Option<EventPattern>, Failure> {
+    if let Some(other) = &blocks.blocking
+        && trigger.first_unread_field(&["what", "blocking"]).is_none()
+    {
+        return Ok(
+            blocking_pair(card, &blocks.what, other)?.map(|(blocker, attacker)| {
+                EventPattern::BlockingPair {
+                    subject: kir::BlockingSubject::Blocker,
+                    attacker,
+                    blocker,
+                }
+            }),
+        );
+    }
+    if trigger.first_unread_field(&["what"]).is_some() {
+        return Ok(None);
+    }
+    Ok(Some(EventPattern::Blocks {
+        blocker: subject(card, &blocks.what)?,
+    }))
+}
+
+fn event_alternative(first: EventPattern, second: EventPattern) -> EventPattern {
+    match (first, second) {
+        (
+            EventPattern::Grouped { pattern: first, by },
+            EventPattern::Grouped {
+                pattern: second,
+                by: other,
+            },
+        ) if by == other => EventPattern::Grouped {
+            pattern: Box::new(event_alternative(*first, *second)),
+            by,
+        },
+        (first, second) => EventPattern::AnyOf {
+            first: Box::new(first),
+            second: Box::new(second),
+        },
     }
 }
 
@@ -909,10 +907,9 @@ fn sacrifices(
 /// grouping counts the pairs together and is not lowered here.
 fn blocking_pair(
     card: &Card<'_>,
-    blocks: bool,
     what: &ast::ObjectRef,
     other: &ast::ObjectRef,
-) -> Result<Option<EventPattern>, Failure> {
+) -> Result<Option<(Pred, Pred)>, Failure> {
     // CR 301.5, 303.4: the creature this Equipment or Aura is attached to.
     let host = match what {
         ast::ObjectRef::Variant29(host) if host.noun == "creature" => Some(match host.r#ref {
@@ -937,17 +934,7 @@ fn blocking_pair(
     if !other.0.contains(&kind) {
         other.0.push(kind);
     }
-    Ok(Some(if blocks {
-        EventPattern::BlocksCreature {
-            blocker: source,
-            attacker: other,
-        }
-    } else {
-        EventPattern::BlockedByCreature {
-            attacker: source,
-            blocker: other,
-        }
-    }))
+    Ok(Some((source, other)))
 }
 
 /// The event player "you", "an opponent" or "a player" (CR 109.5, 102.3).

@@ -63,7 +63,7 @@ trigger placement are the foundation for atomicity, ordering and rollback
 
 ## Foundation systems
 
-The capability lead's all-blocker probe groups every compile blocker on the current archive into general
+The all-blocker probe groups every compile blocker on the current archive into general
 concepts. Eight systems cover the 29 general concepts; all eight are needed,
 because the long tail of concepts each blocks 300–1,000 cards. Work them in
 dependency order; S8 can run in parallel.
@@ -111,9 +111,32 @@ per keyword, not a new system.
   ladder ([tiers](game-engine-architecture.md#derived-capability-tiers)), because
   search and hosting need it later. Foundation work is gated only on `Executes`;
   higher tiers are earned when training or hosting resumes.
-- **System plan first (Josh, 2026-11-30).** Before a system's first PR, its lane
-  writes a plan that the lead and a fresh one-shot design reviewer both approve.
-  What the plan must contain is pending Josh's approval.
+- **Who decides (Josh, 2026-11-30).** A planner session decides what is done
+  next and why. It writes a queue in agent-state that a second model reviews once;
+  anything still contested goes to Josh. The lead only coordinates: it starts
+  lanes from the queue, assigns reviewers, routes cross-lane issues and merges
+  after gates, and may fix a broken main or gate without waiting for the queue.
+  Lanes are typed: capability, correctness or structure.
+- **Plans.** Multi-PR work, a new KIR primitive, a new `Reason` or a public
+  contract change needs a short plan before its first PR. The lead approves it
+  for coordination concerns only, and a fresh one-shot design reviewer tries to
+  break it with two real cards or rules cases of its own choosing. There is no
+  template; the plan answers:
+  1. Outcome: what becomes possible, simpler or correct, and the rules it rests
+     on if behaviour changes.
+  2. Approach: where each part lives (parser, compiler, KIR, engine) and the
+     real choices made.
+  3. Boundaries: what is covered, and why each rejection is a real boundary.
+  4. Fit: what it replaces (in which PR) or keeps (and why), and what it shares
+     with other lanes. "Nothing" is a valid answer.
+  5. Contracts: card-data cuts, public SDK or observation changes, privacy,
+     replay and recovery. "None" if internal.
+  6. Order and risks: PR order and what uses each PR, the hardest real cases,
+     and open questions marked blocking or deferred to a named PR.
+
+  Revise only when the approach, a boundary or a contract changes, or a
+  replacement slips. Plans live in agent-state and are deleted when the work
+  lands. Other work uses its pre-flight note as the plan.
 - **Pre-flight per PR.** Before coding, a short note covers the slice, the
   limitation removed, the consumer, the witnesses and any
   departure. Only departures need approval: an unplanned KIR variant, an extra
@@ -133,14 +156,14 @@ diagnostic for finding example cards and seeing where blockers cluster. No PR,
 review, ranking or report is judged by probe deltas or card counts, and no work
 is framed by them. Lanes never change the probe's classification.
 
-- **Milestone check after each system.** A fresh evaluator with no lane history
+- **Milestone check after each finished piece of planned work.** A fresh evaluator with no lane history
   draws two decks from a private held-out pool, seeded by the merge SHA. It
   compiles them, plays a few seeded games and spot-checks compiled cards against
   Oracle text. It sorts every blocked card as an unbuilt system, a hole in a
   finished system, or card-specific (only if it can be sketched from existing
   parts). The check has no pass/fail. The report goes to Josh unedited, and the
-  lead decides whether a hole reopens a system. A system is not finished without
-  this report.
+  planner decides whether a gap reopens work. Planned work is not finished
+  without this report.
 - Whole-archive coverage (`engine:decks coverage --all`) is an optional diagnostic
   ([deck harness](game-engine-development.md#measurement-and-deck-work)).
 
@@ -171,9 +194,10 @@ Keep executable Card IR schema 1 for compatible changes, with exact build,
 catalog and capability fencing; change shapes in place and re-pin rather than
 bumping format versions, and version an incompatible format explicitly.
 Preserve or version the embedded abilities JSON and its verified provenance
-hash; regenerate affected schemas and SDK validators. Public game SDK cuts need
-Josh's approval (he approved removing the seven mechanic-named decision reason
-tags and the closed mana-spend restrictions on 2026-11-28). Reject mismatched
+hash; regenerate affected schemas and SDK validators. Game SDK and observation
+changes need no approval from Josh (2026-11-30): change them in place, list the
+names added and removed in the PR, and update every in-repo consumer (game,
+game-ui, RL) in the same PR. Reject mismatched
 recovery, search and simulation artifacts. Keep private bindings and random
 receipts off public observations. Deck spec v3, MCP, shared URLs, tokens and
 user data keep their existing contracts.
@@ -187,6 +211,7 @@ Paths are under `packages/game-engine/crates/`.
   ([tiers](game-engine-architecture.md#derived-capability-tiers)). Direction: admit
   any well-typed composition the checker resolves, and retire shape-specific
   tier carve-outs.
+  S3 owns event, history and stack announcement rows. S4 owns continuous-effect and attachment rows. S5 owns zone, permission, linked-exile and target rows. S6 owns cost, mana and mode-payment rows and removes the matrix after its last row is replaced.
 - **One executor.** Some ordinary leaves still use the flat executor, and
   optional target destruction keeps a standalone route beside the shared
   signature evaluator ([Kernel IR](game-engine-architecture.md#kernel-ir)). Move
@@ -196,9 +221,6 @@ Paths are under `packages/game-engine/crates/`.
   recipient, grantor, granting ability and instance, with per-instance layer-6
   membership and last-known grants for look-back; generalize the layer-4
   dependency sorter to layer 6 (S4).
-- **Static fan-out proof.** Keep the runtime atomic capacity ceilings and drop
-  the static cast-trigger fan-out admission proof
-  ([capacities](game-engine-architecture.md#cast-trigger-fanout-preflight)).
 - **Search reconstruction.** Sampled worlds must preserve public counters,
   attachments, relative timestamps, mana permissions and turn facts from the
   [root projection](game-engine-architecture.md#permitted-capture-and-information-constraints);

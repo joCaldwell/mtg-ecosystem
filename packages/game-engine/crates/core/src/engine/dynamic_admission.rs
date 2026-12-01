@@ -1,6 +1,5 @@
 //! Pure gap inspection and finite four-seat headless admission.
 //! CR 702.124 and 903.3–.5: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use super::capacities::STACK_LIMIT;
 use super::match_admission::{commander_eligible, deck_color_violations, physical_match_rosters};
 use super::*;
 use crate::profile_data::parse_commander_bans;
@@ -20,7 +19,6 @@ pub const HEADLESS_TIER: mtg_contracts::kir::ExecutionTier =
     mtg_contracts::kir::ExecutionTier::Executes;
 pub const DYNAMIC_MAX_DECK_ROWS: usize = 100;
 const DECK_SIZE: u64 = 100;
-const PHYSICAL_SOURCES: usize = 400;
 const POLICY_SHA256: &str = "71b1aa15189c83820fe654933e5ad28d79897b7e46c3f71155a16cd3430424da";
 const POLICY: &str = include_str!("../../../../tests/fixtures/commander-banned-2026-10-15.json");
 
@@ -523,7 +521,7 @@ impl NormalizedDeck {
 
 /// Validated immutable rosters and their shared executable projection. Rotation
 /// only changes seat assignment, so it cannot change the vetted capability
-/// set, physical multiplicities or trigger capacity proof.
+/// set or physical multiplicities.
 pub struct DynamicPodTemplate<'a> {
     artifact: &'a BulkArtifact,
     decks: [NormalizedDeck; 4],
@@ -547,8 +545,8 @@ impl<'a> DynamicPodTemplate<'a> {
         Self::project(artifact, decks, policy)
     }
 
-    /// Normalize inspected decks and build their shared projection and
-    /// capacity proof. Row order never reaches the template.
+    /// Normalize inspected decks and build their shared projection.
+    /// Row order never reaches the template.
     fn project(
         artifact: &'a BulkArtifact,
         decks: &[Vec<DynamicDeckEntry>; 4],
@@ -557,16 +555,11 @@ impl<'a> DynamicPodTemplate<'a> {
         let catalog = artifact.catalog().catalog();
         let decks = decks.each_ref().map(|rows| NormalizedDeck::new(rows));
         let mut selected = BTreeMap::<&str, &Definition>::new();
-        let mut native_triggers = 0usize;
         for row in decks.iter().flat_map(|deck| &deck.cards) {
             let definition = catalog
                 .definition_by_oracle_id(&row.oracle_id)
                 .ok_or_else(|| unavailable("validated deck definition vanished".into()))?;
             selected.insert(&row.oracle_id, definition);
-            native_triggers = (row.count as usize)
-                .checked_mul(definition.triggered.len())
-                .and_then(|count| native_triggers.checked_add(count))
-                .ok_or(DynamicAdmissionError::PodCapacity)?;
         }
         let projection = Catalog {
             schema_version: catalog.schema_version,
@@ -574,9 +567,6 @@ impl<'a> DynamicPodTemplate<'a> {
             rules_sha256: catalog.rules_sha256.clone(),
             definitions: selected.into_values().cloned().collect(),
         };
-        if !capacity_supported(&projection, native_triggers) {
-            return Err(DynamicAdmissionError::PodCapacity);
-        }
         Ok(Self {
             decks,
             projection: ValidatedCatalog::new(projection).map_err(unavailable)?,
@@ -587,7 +577,7 @@ impl<'a> DynamicPodTemplate<'a> {
     }
 
     /// Replace one physical copy, preserving the role of that copy. Recheck
-    /// legality, projection and capacity against the authenticated bulk input.
+    /// legality and projection against the authenticated bulk input.
     pub fn substitute(
         &self,
         deck_slot: usize,
@@ -718,6 +708,8 @@ impl<'a> DynamicPodTemplate<'a> {
             catalog: self.projection.shared_catalog(),
             catalog_digest: identity.catalog_digest.clone(),
             profile_digest: identity.admission_digest.clone(),
+            #[cfg(feature = "testkit")]
+            stack_limit: None,
         };
         Ok(DynamicPod {
             prepared,
@@ -725,15 +717,6 @@ impl<'a> DynamicPodTemplate<'a> {
             normalized,
         })
     }
-}
-
-fn capacity_supported(catalog: &Catalog, native_triggers: usize) -> bool {
-    catalog
-        .cast_trigger_fanout_bound(PHYSICAL_SOURCES)
-        .is_some_and(|bound| bound < STACK_LIMIT / 2)
-        && (PHYSICAL_SOURCES + TOKEN_CAPACITY as usize)
-            .checked_mul(native_triggers)
-            .is_some_and(|wave| wave < STACK_LIMIT / 2)
 }
 
 impl std::error::Error for DynamicAdmissionError {}

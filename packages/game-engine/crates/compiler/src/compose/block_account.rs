@@ -929,6 +929,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::BecomesTarget(_)
                 | T::Blocks(_)
                 | T::Cast(_)
+                | T::CounterChange(_)
                 | T::Cycle(_)
                 | T::DealsDamage(_)
                 | T::Dies(_)

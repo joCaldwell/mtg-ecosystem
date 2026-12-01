@@ -1,7 +1,7 @@
 //! Exact reviewed configurations, not arbitrary setup or deck admission.
 //! Setup facts are bound by the profile identity and complete config equality.
 //! Each seat's library order is part of that identity, including empty libraries.
-//! See docs/game-engine-catalogs.md and docs/game-engine-evidence.md for source/policy pins.
+//! See docs/game-engine-architecture.md#catalogs-and-build-identity and docs/game-engine-evidence.md for source/policy pins.
 use super::*;
 
 impl ScenarioConfig {
