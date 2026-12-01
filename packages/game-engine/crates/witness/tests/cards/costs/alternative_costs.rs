@@ -254,6 +254,17 @@ fn mulldrifter_evoke_check_keeps_its_entry_cast_across_restore() {
             .map(|t| &mut t.entry_cast)
             .collect()
     });
+    // CR 603.4: the draw trigger has no condition, so it carries no
+    // evidence either.
+    let mut f = g.fork();
+    let pending = &mut f.state.rules.pending_triggers;
+    let evidence = pending.iter().find_map(|t| t.match_condition.clone());
+    let draw = pending
+        .iter_mut()
+        .find(|t| t.match_condition.is_none())
+        .unwrap();
+    draw.match_condition = evidence;
+    assert!(f.validate_state().is_err());
     let n = u32::try_from(order.candidates.len()).unwrap();
     g.respond(
         order.player,

@@ -144,6 +144,28 @@ fn forged_activation_condition_evidence_is_rejected() {
         let f = forge(&g, counts.clone());
         assert!(f.validate_state().is_err(), "{counts:?}");
     }
+    // CR 602.5: the condition is checked only as the ability is activated.
+    // The graveyard shrinks below seven while the ability waits, and the
+    // seven it read stay possible: the bound is the cards its controller
+    // owns, which nothing on the board can lower.
+    let mut shrunk = g.fork();
+    let forest = Driver::object(&shrunk, 3);
+    assert_eq!(
+        zone(&shrunk, 3),
+        Some(Zone::Graveyard { owner: PlayerId(0) })
+    );
+    shrunk
+        .commit_batch(
+            BatchCause::Fixture,
+            EventGroup::Occurrence {
+                proposed: ProposedEvent::Move {
+                    object: forest,
+                    destination: Zone::Exile,
+                },
+            },
+        )
+        .unwrap();
+    shrunk.validate_state().unwrap();
     settle(&mut g);
     assert_eq!(life(&g, 0), plus(&before, 4));
     // Sacrificed as a cost, the source left; the paid ability still resolved.

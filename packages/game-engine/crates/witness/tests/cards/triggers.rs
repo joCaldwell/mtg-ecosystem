@@ -1120,6 +1120,30 @@ fn lane_d_skullflayer_checks_only_creature_cards_in_its_controllers_graveyard() 
                 });
                 assert_forgery_rejected(&g, forged, "invalid trigger match condition proof");
             }
+            // The graveyard shrinks while the trigger waits: the count its
+            // match read stays a possible one, so the state validates, and
+            // the resolution check reads the smaller count (CR 603.4).
+            let mut shrunk = g.fork();
+            let bear = Driver::object(&shrunk, 3);
+            assert_eq!(
+                shrunk.state.rules.objects[&CardId(3)].zone,
+                Zone::Graveyard { owner: PlayerId(0) }
+            );
+            shrunk
+                .commit_batch(
+                    BatchCause::Fixture,
+                    EventGroup::Occurrence {
+                        proposed: ProposedEvent::Move {
+                            object: bear,
+                            destination: Zone::Exile,
+                        },
+                    },
+                )
+                .unwrap();
+            shrunk.validate_state().unwrap();
+            drive(&mut shrunk, &[], |g| g.state.rules.stack.is_empty());
+            shrunk.validate_state().unwrap();
+            assert_eq!(shrunk.current(source).unwrap().plus_one_counters, 0.into());
             settle(&mut g);
         }
         assert_eq!(

@@ -444,6 +444,19 @@ fn observed_events_warhound_compares_each_opponents_lands_separately() {
             }
             assert_forgery_rejected(&g, forged, "invalid trigger match condition proof");
 
+            // CR 800.4a, 603.4: the opponent ahead leaves while the trigger
+            // waits. The players its match read stay valid evidence, and the
+            // resolution check reads only the opponents still in the game.
+            let mut left = g.fork();
+            left.concede(PlayerId(1)).unwrap();
+            checked(&left);
+            settle(&mut left);
+            assert_eq!(
+                left.current(plains).unwrap().zone,
+                Zone::Library { owner: PlayerId(0) }
+            );
+            assert_eq!(intervening(&left, source), [(true, true), (false, false)]);
+
             drive(&mut g, &[], |g| {
                 g.decision_for(PlayerId(0)).is_ok_and(|decision| {
                     decision.is_some_and(|d| d.reason == Reason::SearchLibrary)
