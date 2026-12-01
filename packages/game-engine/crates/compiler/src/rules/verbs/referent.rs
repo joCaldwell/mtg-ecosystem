@@ -15,6 +15,50 @@ use crate::reference_trace::{self, Bound};
 use crate::references::{self, Resolved};
 use crate::resolution::vocabulary::{PlayerRelation, RefEntry, ResolvedRef};
 
+/// CR 115.1d, 608.2c: the announced target group a plural pronoun ("them",
+/// "each of them") names, as the set of its members' slots; each member is
+/// acted on while it is still a legal target (CR 608.2b). `None` when the
+/// account's referent is not this program's target group.
+pub(super) fn target_group(
+    cx: &StepCx<'_>,
+    object: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    if matches!(object, ast::ObjectRef::It(_)) {
+        return Ok(None);
+    }
+    let Some(resolved) = references::object(object) else {
+        return Ok(None);
+    };
+    let Ok(ResolvedRef::Target(target)) = referent(&resolved) else {
+        return Ok(None);
+    };
+    let (Some(selection), Some(count)) = (
+        references::selection_of(target.slot),
+        cx.program.target_group(),
+    ) else {
+        return Ok(None);
+    };
+    if cx.floor.targets != 0 || cx.program.targets[0].selection_id != selection {
+        return Ok(None);
+    }
+    let slots: Vec<u32> = (0..count as u32).collect();
+    for &slot in &slots {
+        if !battlefield(cx.program.targets[slot as usize].domain) {
+            return Err(operand("object", "pronoun:nonpermanent_target"));
+        }
+        if kir::references_moved_object(
+            cx.program
+                .instructions
+                .get(cx.floor.instructions..)
+                .unwrap_or_default(),
+            Ref::Target { slot },
+        ) {
+            return Err(operand("object", "pronoun:moved_target"));
+        }
+    }
+    Ok(Some(SetExpr::Targets { slots }))
+}
+
 /// CR 608.2c: the object `object` names.
 pub(super) fn resolve(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     let resolved = convert(cx, object, false)?;

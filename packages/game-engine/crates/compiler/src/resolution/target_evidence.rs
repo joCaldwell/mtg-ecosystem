@@ -224,7 +224,7 @@ impl<'a> Paths<'a> {
     fn indirect_object(&self, path: &str) -> bool {
         matches!(
             self.object(path),
-            Some(ast::ObjectRef::It(_) | ast::ObjectRef::That(_))
+            Some(ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_))
         )
     }
 
@@ -301,8 +301,9 @@ impl<'a> Paths<'a> {
     }
 
     /// A local object result has a producer in the same direct instruction
-    /// sequence. KIR separately proves the noun, cardinality and incarnation.
-    pub(super) fn movement_result(&self, path: &str, result: &ResolvedRefStepResult) -> bool {
+    /// sequence: a move's successors, or the tokens a step created (CR
+    /// 111.1). KIR separately proves the noun, cardinality and incarnation.
+    pub(super) fn step_result(&self, path: &str, result: &ResolvedRefStepResult) -> bool {
         let Some((consumer, field)) = path.rsplit_once('/') else {
             return false;
         };
@@ -329,11 +330,15 @@ impl<'a> Paths<'a> {
         {
             return false;
         }
-        let zone = match self.effect(&result.step) {
-            Some(ast::Effect::Exile(_)) => kir::ResultZone::Exile,
-            Some(ast::Effect::MoveZone(producer)) if producer.to.zone == ast::Zone::Battlefield => {
-                kir::ResultZone::Battlefield
+        use crate::rules::card_result::{movement_mention, recorded_mention};
+        let mention: fn(&ast::ObjectRef) -> Option<bool> = match self.effect(&result.step) {
+            Some(ast::Effect::Exile(_)) => {
+                |object| movement_mention(object, kir::ResultZone::Exile)
             }
+            Some(ast::Effect::MoveZone(producer)) if producer.to.zone == ast::Zone::Battlefield => {
+                |object| movement_mention(object, kir::ResultZone::Battlefield)
+            }
+            Some(ast::Effect::CreateToken(_)) => recorded_mention,
             _ => return false,
         };
         let Some((producer_scope, sentence, step)) = position(&result.step) else {
@@ -344,9 +349,7 @@ impl<'a> Paths<'a> {
         };
         producer_scope == consumer_scope
             && (sentence, step) < (next_sentence, next_step)
-            && self.object(path).is_some_and(|object| {
-                crate::rules::card_result::movement_mention(object, zone).is_some()
-            })
+            && self.object(path).and_then(mention).is_some()
     }
 }
 
@@ -377,7 +380,7 @@ pub(super) fn verify(
             if paths.needs_announced_object(path)
                 && !matches!(&*reference.r#ref, ResolvedRef::EventObject(_))
                 && !matches!(&*reference.r#ref, ResolvedRef::StepResult(result)
-                    if paths.movement_result(path, result))
+                    if paths.step_result(path, result))
             {
                 return Err(unsupported(
                     "resolution",
@@ -578,12 +581,12 @@ mod tests {
             step: "/effects/0/steps/0".to_owned(),
             role: StepResultRole::Objects,
         };
-        assert!(Paths::new(&spell).movement_result("/effects/0/steps/1/what", &result));
+        assert!(Paths::new(&spell).step_result("/effects/0/steps/1/what", &result));
         let ast::Ability::Spell(block) = &mut spell else {
             panic!("frozen spell")
         };
         block.effects[0].steps.swap(0, 1);
         result.step = "/effects/0/steps/1".to_owned();
-        assert!(!Paths::new(&spell).movement_result("/effects/0/steps/0/what", &result));
+        assert!(!Paths::new(&spell).step_result("/effects/0/steps/0/what", &result));
     }
 }

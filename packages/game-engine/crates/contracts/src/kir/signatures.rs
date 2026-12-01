@@ -540,12 +540,14 @@ const TOKEN_SLOTS: &[OperandSlot] = &[
     quantity(QuantityDomain::NonNegative),
 ];
 
+/// CR 111.1, 614.1: the tokens the step created, however many a
+/// replacement made.
 const TOKENS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::CreateTokens,
     slots: TOKEN_SLOTS,
     distribution: Distribution::Single,
     object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[],
+    projections: &[StepRole::Objects],
 };
 
 /// The operands of an evaluated verb, in signature slot order.

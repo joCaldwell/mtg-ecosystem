@@ -776,6 +776,30 @@ pub enum Instruction {
     Kernel { node: kir::Node, source_block: u32 },
 }
 impl Instruction {
+    /// The token recipe this instruction creates tokens from, if any: the
+    /// instruction itself, an optional or one-branch conditional creation,
+    /// or a sequence's first member, whose created tokens the later members
+    /// may act on (CR 111.1, 608.2c). Token provenance, restore and
+    /// capability tags all read this one rule.
+    pub fn token_recipe(&self) -> Option<&kir::TokenSpec> {
+        use kir::{Node, Verb};
+        let Self::Kernel { node, .. } = self;
+        let body = match node {
+            Node::Optional { node, .. } => node.as_ref(),
+            Node::If {
+                then,
+                otherwise: None,
+                ..
+            } => then.as_ref(),
+            Node::Seq(nodes) => nodes.first()?,
+            node => node,
+        };
+        match body {
+            Node::Do(Verb::CreateTokens { token, .. }) => Some(token),
+            _ => None,
+        }
+    }
+
     /// One kernel verb as an instruction.
     pub fn act(verb: kir::Verb, source_block: u32) -> Self {
         Self::Kernel {
@@ -2351,15 +2375,10 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         }
     };
     let creates_creatures = || {
-        ability.programs().flat_map(|p| &p.instructions).any(|i| {
-            matches!(
-                i,
-                kernel!(CreateTokens {
-                    token: kir::TokenSpec::Creature { .. },
-                    ..
-                })
-            )
-        })
+        ability
+            .programs()
+            .flat_map(|p| &p.instructions)
+            .any(|i| matches!(i.token_recipe(), Some(kir::TokenSpec::Creature { .. })))
     };
     // "This or another creature" leaves "another" in the creature alternative.
     let another_creature = Pred(vec![

@@ -1460,9 +1460,17 @@ impl<'a, 'e> Walk<'a, 'e> {
                                 ..
                             }
                         );
+                    // CR 111.1, 608.2c: a direct sequence's first member
+                    // may be its one fixed token recipe, the instruction's
+                    // durable token provenance; later members act on the
+                    // tokens it created.
+                    let own_recipe = !in_control
+                        && index == 0
+                        && matches!(node.verb(), Some(Verb::CreateTokens { controller, count, .. })
+                            if controller.is_you() && count.as_fixed().is_some());
                     self.direct_sequence_member =
                         final_followup || matches!(node, Node::Do(_) | Node::If { .. });
-                    self.node(node, !final_followup)?;
+                    self.node(node, !(final_followup || own_recipe))?;
                     self.steps.push(StepProducer::of(node));
                     Ok(())
                 });

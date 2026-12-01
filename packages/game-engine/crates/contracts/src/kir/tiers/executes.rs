@@ -618,9 +618,33 @@ fn validate_target_bindings(
                 | TargetDomain::OwnGraveyardCard
                 | TargetDomain::OwnGraveyardCreatureCard
         );
-        let batch = (battlefield || graveyard)
-            && (2..=7).contains(&count)
-            && matches!(targeted.as_slice(), [node] if batch_group_node(node, count));
+        // CR 608.2f, 603.2c: counters on each legal member are one
+        // simultaneous placement over the whole group.
+        let placement = |node: &kir::Node| {
+            battlefield
+                && matches!(node,
+                    kir::Node::Do(kir::Verb::PutCounters { on: kir::SetExpr::Targets { slots }, .. })
+                        if slots.iter().copied().eq(0..count as u32))
+        };
+        // CR 400.7, 608.2b-c: whole-group instructions in turn ("tap them and
+        // put a stun counter on each of them"). Every one before the last
+        // keeps each member the same object, so each acts on the legal
+        // members still there.
+        let keeps = |node: &kir::Node| {
+            matches!(
+                node,
+                kir::Node::Do(
+                    kir::Verb::Tap { .. } | kir::Verb::Untap { .. } | kir::Verb::PutCounters { .. }
+                )
+            )
+        };
+        let whole = |node: &kir::Node| {
+            (battlefield || graveyard) && (2..=7).contains(&count) && batch_group_node(node, count)
+                || placement(node)
+        };
+        let batch = targeted.split_last().is_some_and(|(_, before)| {
+            before.iter().all(|node| keeps(node)) && targeted.iter().all(|node| whole(node))
+        });
         // Leaves come in runs of `count`: member `k` of a run reads slot `k`
         // and the run's leaves are one action up to that slot, so a leaf that
         // reads only some members cannot silently skip the rest.
@@ -649,13 +673,7 @@ fn validate_target_bindings(
                             group_leaf_shape(node, k as u32).as_ref() == Some(&shape)
                         })
                 });
-        // CR 608.2f, 603.2c: counters on each legal member are one
-        // simultaneous placement over the whole group.
-        let placement = battlefield
-            && matches!(targeted.as_slice(),
-                [kir::Node::Do(kir::Verb::PutCounters { on: kir::SetExpr::Targets { slots }, .. })]
-                    if slots.iter().copied().eq(0..count as u32));
-        if !(batch || leaves || placement) {
+        if !(batch || leaves) {
             return cell("target", "group_requires_batch_or_order_free_leaves");
         }
     } else if p.has_optional_targets() {
