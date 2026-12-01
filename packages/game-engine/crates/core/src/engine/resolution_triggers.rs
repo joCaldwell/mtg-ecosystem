@@ -534,27 +534,19 @@ impl RulesTxn {
                 continue;
             }
             let program = self.resolution_trigger_program(creator)?;
-            if program
-                .instructions
-                .iter()
-                .any(|instruction| match (instruction, needle) {
+            if program.instructions.iter().any(|instruction| {
+                match (super::tokens::creating_token_recipe(instruction), needle) {
                     (
-                        kernel!(CreateTokens {
-                            token: mtg_contracts::kir::TokenSpec::Creature { spec },
-                            ..
-                        }),
+                        Some(mtg_contracts::kir::TokenSpec::Creature { spec }),
                         TokenTemplate::Created(wanted),
                     ) => spec == wanted,
                     (
-                        kernel!(CreateTokens {
-                            token: mtg_contracts::kir::TokenSpec::Predefined { kind },
-                            ..
-                        }),
+                        Some(mtg_contracts::kir::TokenSpec::Predefined { kind }),
                         TokenTemplate::Predefined { kind: wanted },
                     ) => kind == wanted,
                     _ => false,
-                })
-            {
+                }
+            }) {
                 return Ok(true);
             }
         }

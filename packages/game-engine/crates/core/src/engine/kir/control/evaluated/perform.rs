@@ -122,7 +122,32 @@ impl RulesTxn {
                 let cause = self.instruction_cause(self.kernel_root()?, block)?;
                 let actual =
                     self.create_evaluated_tokens(*controller, &amount, token, tapped, cause)?;
-                self.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
+                // CR 111.1, 614.1: the step's objects are the tokens it
+                // created, however many a replacement made.
+                let mut result = performed;
+                for &object in actual
+                    .as_ref()
+                    .and_then(|actual| actual.creation.as_ref())
+                    .map_or(&[][..], |creation| &creation.objects)
+                {
+                    result
+                        .amount
+                        .as_mut()
+                        .expect("token count")
+                        .add(&Quantity::from(1));
+                    result.objects.push(ResultObject {
+                        prior: object,
+                        successor: None,
+                        controller_before: *controller,
+                        destination: None,
+                        public_card: None,
+                    });
+                }
+                self.complete_evaluated(
+                    &task,
+                    Some(result),
+                    [InstructionOutcome::Effect { actual }],
+                )
             }
             _ => Err("unsupported evaluated distribution".into()),
         }
