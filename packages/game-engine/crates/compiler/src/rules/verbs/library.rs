@@ -335,7 +335,7 @@ pub(super) fn shuffle_into(
                     bind_permanent_target(cx.program, cx.slots, target)?
                 }
                 pronoun @ ast::ObjectRef::It(_) => {
-                    let Ref::Target { slot } = antecedent::permanent(cx, pronoun)? else {
+                    let Ref::Target { slot } = referent::permanent(cx, pronoun)? else {
                         return Err(reject());
                     };
                     slot
@@ -360,13 +360,11 @@ pub(super) fn shuffle_into(
 fn searcher(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     match who {
         ast::PlayerRef::You(_) => Ok(PlayerExpr::you(cx.context)),
-        ast::PlayerRef::ThatPlayer(_)
-            if let Some(player) = antecedent::related_target_player(cx) =>
-        {
+        ast::PlayerRef::ThatPlayer(_) if let Some(player) = referent::player(cx, who)? => {
             Ok(player)
         }
         ast::PlayerRef::Controller(controller) => Ok(PlayerExpr::ControllerOf {
-            object: antecedent::target(cx, &controller.of)?,
+            object: referent::target(cx, &controller.of)?,
         }),
         other => Err(operand("player", variant(other))),
     }

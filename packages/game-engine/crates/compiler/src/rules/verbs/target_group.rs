@@ -107,15 +107,16 @@ pub(super) fn announce_chosen(
     sentence: &ast::Sentence,
     declared: &ast::ObjectRef,
 ) -> ast::Sentence {
-    let mut sentence = sentence.clone();
-    for step in &mut sentence.steps {
+    let mut copy = sentence.clone();
+    for step in &mut copy.steps {
         if let Some(what) = field(step)
             && chosen(what)
         {
             *what = declared.clone();
         }
     }
-    sentence
+    crate::references::copied_sentences(std::slice::from_ref(sentence), std::slice::from_ref(&copy));
+    copy
 }
 
 /// Rewrite the operand as the occurrence's `index`th single target.
@@ -141,6 +142,7 @@ fn members(step: &ast::Effect) -> Option<(Group, Vec<ast::Effect>)> {
         .map(|index| {
             let mut copy = step.clone();
             member(field(&mut copy)?, &group, index).ok()?;
+            crate::references::copied(step, &copy);
             Some(copy)
         })
         .collect::<Option<Vec<_>>>()?;
@@ -163,7 +165,9 @@ fn variable_batch(
     ) {
         return Ok(None);
     }
+    let original = step;
     let mut step = step.clone();
+    crate::references::copied(original, &step);
     let target = match field(&mut step) {
         Some(ast::ObjectRef::Target(target)) => target.clone(),
         _ => return Ok(None),

@@ -55,7 +55,7 @@ pub(super) fn lower(
         set
     } else if matches!(on, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
         // CR 608.2c: the one permanent the pronoun names.
-        match antecedent::permanent(cx, on)? {
+        match referent::permanent(cx, on)? {
             Ref::Target { slot } => SetExpr::target(slot),
             object => SetExpr::One { object },
         }

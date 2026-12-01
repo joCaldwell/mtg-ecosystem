@@ -281,9 +281,18 @@ pub(super) fn linked_count(
         };
         let owner_matches = match &**owner {
             Owner::Your => player.is_you(),
+            // CR 400.3, 701.17a: milled cards go to their owner's graveyard,
+            // the milling player's; "their" names that player when an
+            // announced target player milled in the step just before.
             Owner::Their | Owner::ThatPlayer => {
                 index + 1 == cx.program.instructions.len()
-                    && antecedent::player_target(cx).as_ref() == Some(player)
+                    && cx
+                        .program
+                        .targets
+                        .get(cx.floor.targets..)
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|target| *player == PlayerExpr::target(target.slot))
             }
             _ => false,
         };

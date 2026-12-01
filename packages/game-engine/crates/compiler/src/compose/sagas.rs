@@ -34,7 +34,9 @@ pub(super) fn chapters(
         return Err(unsupported("compose.block", "verb:modal:chapter"));
     }
 
-    let peeled = control::peel(effects)?;
+    let copy = effects.to_vec();
+    crate::references::copied_sentences(effects, &copy);
+    let peeled = control::peel(copy)?;
     let lower = |sentences: &[ast::Sentence]| {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         append_effects(

@@ -21,7 +21,7 @@ mod span_fields;
 mod step_inventory;
 mod step_producers;
 mod target_evidence;
-mod vocabulary;
+pub(crate) mod vocabulary;
 pub(super) use source_exclusions::other_polarity;
 pub(super) use span_fields::SpanFields;
 pub(super) use step_inventory::entries as step_entries;
@@ -173,6 +173,14 @@ impl Resolution {
             .filter_map(|face| face.blocks.as_ref())
             .map(Vec::len)
             .sum()
+    }
+
+    /// The account's reference entries of block `index` of the selected face.
+    pub(super) fn block_refs(&self, index: usize) -> Result<&[RefEntry], Failure> {
+        self.blocks()?
+            .get(index)
+            .map(|block| block.refs.as_slice())
+            .ok_or_else(|| invalid("resolution", "missing block"))
     }
 
     fn blocks(&self) -> Result<&[BlockResolution], Failure> {
@@ -1639,7 +1647,7 @@ fn word_row(word: Option<Word>, at: &Site<'_>, rest: impl Fn(&Site<'_>) -> bool)
     }
 }
 
-pub(super) fn entry_path(entry: &RefEntry) -> &str {
+pub(crate) fn entry_path(entry: &RefEntry) -> &str {
     match entry {
         RefEntry::Ref(r) => &r.path,
         RefEntry::Derived(d) => &d.path,

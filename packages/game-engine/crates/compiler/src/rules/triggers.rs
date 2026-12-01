@@ -133,17 +133,6 @@ pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
                 object: Ref::Source,
             })
         });
-    let event_types = object.map_or(0, |object| {
-        object
-            .0
-            .iter()
-            .flat_map(|atom| match atom {
-                Atom::Type { kind } => std::slice::from_ref(kind),
-                Atom::AnyType { kinds } => kinds.as_slice(),
-                _ => &[],
-            })
-            .fold(0u8, |bits, kind| bits | 1 << kind.card_type_index())
-    });
     // CR 201.5, 700.7: a source the condition names besides its event object
     // ("a spell that targets this creature", "this creature becomes blocked
     // by a creature") is a candidate for a later bare "it". "Another"
@@ -163,7 +152,6 @@ pub(crate) fn trigger_scope(condition: &TriggerCondition) -> Scope {
         };
     Scope {
         event_is_source,
-        event_types,
         source_named,
         ..player.into()
     }

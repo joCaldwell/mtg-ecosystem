@@ -96,20 +96,24 @@ impl Peeled {
 }
 
 /// Peel every control construct off a block's printed sentences.
-pub(super) fn peel(effects: &[ast::Sentence]) -> Result<Peeled, Failure> {
-    if shows_prefix(effects)
-        || private_selection(effects)
-        || crate::rules::reveal::top_card_pair(effects)
+///
+/// The printed sentences are moved, not copied, so each reference node
+/// keeps the identity the block's account table answers for
+/// (`crate::references`).
+pub(super) fn peel(effects: Vec<ast::Sentence>) -> Result<Peeled, Failure> {
+    if shows_prefix(&effects)
+        || private_selection(&effects)
+        || crate::rules::reveal::top_card_pair(&effects)
     {
-        direct_sentences(effects)?;
+        direct_sentences(&effects)?;
         return Ok(Peeled {
-            sentences: effects.to_vec(),
+            sentences: effects,
             wraps: vec![],
         });
     }
     let mut sentences = Vec::with_capacity(effects.len());
     let mut wraps = Vec::new();
-    let mut printed = effects.iter().cloned().enumerate().peekable();
+    let mut printed = effects.into_iter().enumerate().peekable();
     // The printed optional payment an "if you do/don't" sentence reads.
     let mut payment = None;
     while let Some((index, sentence)) = printed.next() {
@@ -1048,6 +1052,7 @@ fn prefix(sentences: &[ast::Sentence], sentence: usize, step: usize) -> Vec<ast:
         partial.steps.truncate(step);
         out.push(partial);
     }
+    crate::references::copied_sentences(sentences, &out);
     out
 }
 
@@ -1193,7 +1198,7 @@ pub(super) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step_shape::step_facts;
+    use crate::step_shape::reads_x;
     use serde_json::{Value, json};
 
     fn peel_printed(effects: &[Value]) -> Result<Peeled, Failure> {
@@ -1201,7 +1206,7 @@ mod tests {
             .iter()
             .map(|value| ast::Sentence::deserialize(value).unwrap())
             .collect();
-        peel(&typed)
+        peel(typed)
     }
 
     #[test]
@@ -1364,12 +1369,8 @@ mod tests {
         };
         let whole = &peeled.sentences[0];
         assert_eq!(short.steps, whole.steps[..1]);
-        let short_facts: Vec<_> = short.steps.iter().map(step_facts).collect();
-        let whole_facts: Vec<_> = whole.steps.iter().map(step_facts).collect();
-        assert_eq!(short_facts, whole_facts[..1]);
-        assert!(!short_facts[0].0);
-        assert!(short_facts[0].1.object_target);
-        assert!(whole_facts[1].0);
+        assert!(!reads_x(&short.steps[0]));
+        assert!(reads_x(&whole.steps[1]));
         assert_eq!(short.bindings, whole.bindings);
         assert!(
             matches!(&peeled.wraps[1].kind, Kind::Optional { who: Some(path) }

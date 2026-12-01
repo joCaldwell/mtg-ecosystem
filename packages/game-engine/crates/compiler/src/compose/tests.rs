@@ -3068,7 +3068,7 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
 
     let mut controlled = effects.to_vec();
     controlled[0]["steps"][0]["optional"] = json!(true);
-    let peeled = control::peel(&decode(&controlled)).unwrap();
+    let peeled = control::peel(decode(&controlled)).unwrap();
     let mut program = lower(&peeled.sentences).unwrap();
     let resolution = resolution::Resolution::proved(
         serde_json::from_value(json!({
@@ -3859,7 +3859,7 @@ fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
         let mut row: serde_json::Value = serde_json::from_str(GRISLY_SALVAGE).unwrap();
         change(effects(&mut row));
         let sentences = Vec::<ast::Sentence>::deserialize(json!(effects(&mut row))).unwrap();
-        assert!(control::peel(&sentences).unwrap().is_plain());
+        assert!(control::peel(sentences.clone()).unwrap().is_plain());
         let reason = crate::rules::reveal::block(&sentences, Context::Spell, 0)
             .expect("the block begins with a public reveal")
             .unwrap_err()

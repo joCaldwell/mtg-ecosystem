@@ -149,7 +149,9 @@ fn quoted_ability(
     if modal::declared(effects) {
         return Err(quoted());
     }
-    let peeled = control::peel(effects)?;
+    let copy = effects.to_vec();
+    crate::references::copied_sentences(effects, &copy);
+    let peeled = control::peel(copy)?;
     if !peeled.is_plain() {
         return Err(quoted());
     }
@@ -859,6 +861,9 @@ fn compose_face(
     let exile_pair = linked_exile::pair(&typed_blocks);
     let mut has_mode_cost = false;
     for (block, ability) in canonical.into_iter().enumerate() {
+        // CR 608.2c: the account answers what each of this block's
+        // reference nodes names while it lowers.
+        let _references = crate::references::install(&ability, resolution.block_refs(block)?);
         // `lower` stops at the first failing block; `blockers` records the
         // first failure of each block and goes on to the next.
         let lowered = (|| -> Result<(), Failure> {
@@ -1338,7 +1343,7 @@ fn compose_face(
                         );
                     }
                     let program = definition.spell.as_mut().expect("spell program");
-                    let peeled = control::peel(&effects)?;
+                    let peeled = control::peel(effects)?;
                     let (before, before_slots) = (program.clone(), slots.clone());
                     let lower = |program: &mut SpellProgram,
                                  slots: &mut BTreeMap<String, u32>,
@@ -1413,7 +1418,7 @@ fn compose_face(
                             "printed loyalty cost differs from the AST",
                         ));
                     }
-                    let peeled = control::peel(&effects)?;
+                    let peeled = control::peel(effects)?;
                     let lower = |sentences: &[ast::Sentence]| -> Result<SpellProgram, Failure> {
                         direct_sentences(sentences)?;
                         let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
@@ -1562,7 +1567,7 @@ fn compose_face(
                         definition.mana_abilities.push(mana);
                         return Ok(());
                     }
-                    let peeled = control::peel(&effects)?;
+                    let peeled = control::peel(effects)?;
                     // CR 605.1a, 605.3b: mana abilities use the complete
                     // typed cost, production and restriction, without
                     // resolution-time control.
@@ -1790,7 +1795,7 @@ fn compose_face(
                     {
                         trigger(&card, &event, &modifiers, body, condition.as_deref(), block)?
                     } else {
-                        let peeled = control::peel(&effects)?;
+                        let peeled = control::peel(effects)?;
                         let lower = |sentences: &[ast::Sentence]| {
                             trigger(
                                 &card,

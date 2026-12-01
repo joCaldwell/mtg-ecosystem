@@ -21,7 +21,7 @@ pub(super) fn lower(
     let controller = match who {
         None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
         Some(ast::PlayerRef::Controller(reference)) => PlayerExpr::ControllerOf {
-            object: antecedent::target(cx, &reference.of)?,
+            object: referent::target(cx, &reference.of)?,
         },
         Some(who)
             if cx.player_binding.event_role() == Some(kir::EventPlayerRole::AttackingOpponent)
