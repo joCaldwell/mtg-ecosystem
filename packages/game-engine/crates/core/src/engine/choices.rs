@@ -314,6 +314,7 @@ impl RulesTxn {
         instance: &TriggerInstance<'_>,
     ) -> Result<(), String> {
         if cast.stack_id.0 >= self.state.rules.next_stack_id
+            || !self.state.rules.original_seating.contains(&cast.caster)
             || self.state.rules.tokens.contains_key(&cast.spell.card)
             || !matches!(instance.witness, TriggerEventWitness::ZoneChange { change: movement, .. }
                 if movement.from == Zone::Stack

@@ -166,9 +166,9 @@ type EntryCasts = for<'a> fn(&'a mut Game) -> Vec<&'a mut Option<mtg_core::Entry
 
 /// CR 603.4, 601.2, 702.74a: of two entry triggers, only the evoke check
 /// names the completed spell it read. A snapshot whose cast is beyond the
-/// stack ids issued, names a spell other than the one that moved, drops the
-/// paid evoke cost the recorded check read, drops the cast or gives one to
-/// the draw trigger is rejected.
+/// stack ids issued, names a spell other than the one that moved or a
+/// caster outside the game, drops the paid evoke cost the recorded check
+/// read, drops the cast or gives one to the draw trigger is rejected.
 fn rejects_forged_entry_casts(g: &Game, slots: EntryCasts) {
     g.validate_state().unwrap();
     let mut probe = g.fork();
@@ -189,6 +189,10 @@ fn rejects_forged_entry_casts(g: &Game, slots: EntryCasts) {
         spell: successor,
         ..cast
     };
+    let seatless = mtg_core::EntryCast {
+        caster: PlayerId(9),
+        ..cast
+    };
     let unpaid = mtg_core::EntryCast {
         alternative_cost_paid: false,
         ..cast
@@ -196,6 +200,7 @@ fn rejects_forged_entry_casts(g: &Game, slots: EntryCasts) {
     for (slot, forged) in [
         (evoke, Some(next)),
         (evoke, Some(moved)),
+        (evoke, Some(seatless)),
         (evoke, Some(unpaid)),
         (evoke, None),
         (draw, Some(cast)),
