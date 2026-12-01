@@ -21,9 +21,9 @@ pub enum ChosenCostAction {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ChosenObjectCost {
+pub struct ChosenObjectCost<F = SacrificeFilter> {
     pub action: ChosenCostAction,
-    pub filter: SacrificeFilter,
+    pub filter: F,
     #[schemars(range(min = 1))]
     pub count: u32,
     /// CR 702.122a: if set, choose any positive number with this total power.
@@ -35,29 +35,29 @@ pub struct ChosenObjectCost {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "subject", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ObjectCost {
+pub enum ObjectCost<F = SacrificeFilter> {
     /// Only the exact incarnation whose ability is being activated.
     Source {
         action: ChosenCostAction,
     },
-    Chosen(ChosenObjectCost),
+    Chosen(ChosenObjectCost<F>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "term", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CostTerm {
+pub enum CostTerm<M = ManaCost, A = Quantity, F = SacrificeFilter> {
     /// CR 601.2b,f: the printed base, before announcements and cost changes.
     Mana {
-        cost: ManaCost,
+        cost: M,
     },
     /// CR 107.5, 302.6: a tap symbol uses its own activation permission.
     TapSource,
     Object {
-        cost: ObjectCost,
+        cost: ObjectCost<F>,
     },
-    /// CR 119.4: a positive fixed life payment, settled as loss of life.
+    /// CR 119.4: a life payment, settled as loss of life.
     PayLife {
-        amount: Quantity,
+        amount: A,
     },
     /// CR 122.1: remove a positive fixed quantity from the source.
     RemoveSourceCounters {

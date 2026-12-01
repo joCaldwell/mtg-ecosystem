@@ -1808,7 +1808,7 @@ fn only_node(program: &SpellProgram) -> &kir::Node {
 
 #[test]
 fn printed_may_unless_and_if_lower_to_kernel_control_nodes() {
-    use kir::{Node, Payment};
+    use kir::{Node, ResolutionCost};
     let drawn = |node: &Node| {
         matches!(node, Node::Do(Verb::Draw { player, amount })
             if player.is_you() && amount.as_fixed() == Some(&Quantity::from(1)))
@@ -1818,22 +1818,28 @@ fn printed_may_unless_and_if_lower_to_kernel_control_nodes() {
     let study = composed(RHYSTIC_STUDY);
     let Node::UnlessPays {
         payer,
-        payment: Payment::Generic { amount },
+        payment: ResolutionCost::Mana { cost },
         node,
     } = only_node(&study.triggered[0].program)
     else {
         panic!("{:?}", study.triggered[0].program);
     };
     assert_eq!(*payer, PlayerExpr::event(kir::EventPlayerRole::Caster));
-    assert_eq!(amount.as_fixed(), Some(&Quantity::from(1)));
+    assert_eq!(
+        cost.fixed_cost(),
+        Some(ManaCost {
+            generic: 1.into(),
+            colored: vec![]
+        })
+    );
     assert!(matches!(&**node, Node::Optional { chooser, node } if chooser.is_you() && drawn(node)));
     // "You may pay {1}. If you do, you gain 1 life."
     let sphere = composed(WOODEN_SPHERE);
     assert!(matches!(
         only_node(&sphere.triggered[0].program),
-        Node::IfPays { payer, payment: Payment::Generic { amount }, node, .. }
+        Node::IfPays { payer, payment: ResolutionCost::Mana { cost }, node, .. }
             if payer.is_you()
-                && amount.as_fixed() == Some(&Quantity::from(1))
+                && cost.fixed_cost() == Some(ManaCost { generic: 1.into(), colored: vec![] })
                 && matches!(&**node, Node::Do(Verb::GainLife { .. }))
     ));
     // "You may gain 1 life."

@@ -38,7 +38,7 @@
 //! Pinned Comprehensive Rules 2026-09-25:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use kir::{Cmp, Cond, Node, Payment, Ref};
+use kir::{Cmp, Cond, Node, Ref, ResolutionCost};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
@@ -547,10 +547,11 @@ impl Site<'_> {
                     PaymentStep::Sacrifice(sacrifice)
                         if single_card(&sacrifice.what, "creature", None) =>
                     {
-                        Payment::Sacrifice {
-                            count: 1,
-                            filter: kir::Pred::creatures(),
-                        }
+                        ResolutionCost::chosen(
+                            mtg_contracts::ChosenCostAction::Sacrifice,
+                            1,
+                            kir::Pred::creatures(),
+                        )
                     }
                     PaymentStep::Sacrifice(_) => return reject("payment_sacrifice"),
                 };
@@ -963,7 +964,7 @@ fn single_card(what: &ast::ObjectRef, kind: &str, class: Option<ast::ObjectFilte
 }
 
 /// CR 118.12a: the fixed cost of one resolution payment.
-fn payment(costs: &[ast::Cost]) -> Result<Payment, Failure> {
+fn payment(costs: &[ast::Cost]) -> Result<ResolutionCost, Failure> {
     let [cost] = costs else {
         return reject("payment_shape");
     };
@@ -977,18 +978,9 @@ fn payment(costs: &[ast::Cost]) -> Result<Payment, Failure> {
             if mana.x || !mana.hybrid.is_empty() {
                 return reject("payment:mana_symbol");
             }
-            let cost = mana.base;
-            if cost.colored.is_empty() {
-                Ok(Payment::Generic {
-                    amount: kir::Amount::Fixed {
-                        value: cost.generic,
-                    },
-                })
-            } else {
-                Ok(Payment::Mana { mana: cost })
-            }
+            Ok(ResolutionCost::mana(mana.base))
         }
-        ast::Cost::PayLife(life) if life.multiplier.is_none() => Ok(Payment::Life {
+        ast::Cost::PayLife(life) if life.multiplier.is_none() => Ok(ResolutionCost::PayLife {
             amount: kir::Amount::Fixed {
                 value: fixed_positive_amount(&life.amount)?,
             },
@@ -998,12 +990,13 @@ fn payment(costs: &[ast::Cost]) -> Result<Payment, Failure> {
                 && matches!(discard.what.as_ref(), ast::CostDiscardWhat::ObjectRef(what)
                     if single_card(what, "artifact", Some(ast::ObjectFilterCls::Card))) =>
         {
-            Ok(Payment::Discard {
-                count: 1,
-                filter: kir::Pred(vec![kir::Atom::Type {
+            Ok(ResolutionCost::chosen(
+                mtg_contracts::ChosenCostAction::Discard,
+                1,
+                kir::Pred(vec![kir::Atom::Type {
                     kind: CardKind::Artifact,
                 }]),
-            })
+            ))
         }
         _ => reject("payment_shape"),
     }
@@ -1323,7 +1316,7 @@ mod tests {
         assert!(matches!(peeled.wraps.as_slice(), [wrap]
             if matches!(&wrap.kind, Kind::UnlessPays { path, condition }
                 if path == "/effects/0/condition"
-                    && matches!(payment(&condition.cost), Ok(Payment::Generic { .. })))));
+                    && matches!(payment(&condition.cost), Ok(ResolutionCost::Mana { cost }) if cost.colored.is_empty() && cost.hybrid_mana.is_empty()))));
         sentence["condition"]["multiplier"] = json!({"amount": "fixed", "value": 2});
         let Err(failure) = peel_printed(&[sentence]) else {
             panic!("a repeated payment needs its own lowering");

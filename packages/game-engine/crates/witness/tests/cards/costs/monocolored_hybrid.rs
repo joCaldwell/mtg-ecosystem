@@ -319,3 +319,107 @@ fn simulator_convokes_a_quoted_hybrid_total() {
     );
     assert!((2..=5).all(|card| g.current(Driver::object(&g, card)).unwrap().tapped));
 }
+
+/// CR 608.2h: Rhystic Study asks for {1}. Pearl Medallion and convoke apply
+/// to casting Merrow Skyswimmer, and the untapped creature cannot fund this
+/// later resolution payment (CR 601.2f, 702.51a).
+#[test]
+fn rhystic_study_does_not_use_the_casts_reduction_or_convoke() {
+    let mut g = Game::new(
+        board(&[
+            (record!("d709f396-021f-49eb-adb5-374aa790eaae"), None),
+            (record!("19015380-1332-4960-8cc6-0732009525a2"), None),
+        ])
+        .permanent_or_hand("Merrow Skyswimmer", 0, 0, true)
+        .permanent_or_hand("Pearl Medallion", 0, 0, false)
+        .permanent_or_hand("Soul's Attendant", 0, 0, false)
+        .permanent_or_hand("Rhystic Study", 1, 1, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Plains", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .libraries("Island", 4)
+        .prepare(),
+    );
+    Driver::cast(&mut g, CardId(0));
+    let hybrid = expect(&mut g, 0, Reason::ManaCostChoices);
+    let white = hybrid
+        .index(&Candidate::HybridPayment {
+            payment: HybridPayment::Mana(Color::W),
+        })
+        .unwrap();
+    g.respond(
+        hybrid.player,
+        hybrid.id,
+        Answer::Pick {
+            picks: vec![vec![white]; 2],
+        },
+    )
+    .unwrap();
+    Driver::pay(&mut g, &[4, 5, 7, 8]);
+    let convoke = expect(
+        &mut g,
+        0,
+        Reason::ChosenObjectCost {
+            action: mtg_contracts::ChosenCostAction::Tap,
+        },
+    );
+    let Shape::Pick { slots, .. } = &convoke.shape else {
+        panic!("expected convoke slots");
+    };
+    assert!(slots.iter().all(|slot| slot.min == 0));
+    g.respond(
+        convoke.player,
+        convoke.id,
+        Answer::Pick {
+            picks: vec![vec![]; slots.len()],
+        },
+    )
+    .unwrap();
+    let spend = expect(&mut g, 0, Reason::SpendMana { source: None });
+    g.respond(
+        spend.player,
+        spend.id,
+        Answer::Pay {
+            pay: PayAnswer::Spend {
+                unrestricted: [(Color::W, 2.into()), (Color::U, 2.into())].into(),
+            },
+        },
+    )
+    .unwrap();
+    let offer = (0..8)
+        .find_map(|_| {
+            let next = Driver::request(&mut g, u64::MAX);
+            if next.reason != Reason::Priority {
+                return Some(next);
+            }
+            Driver::pass(&mut g);
+            None
+        })
+        .expect("Rhystic Study payment offer");
+    assert_eq!(
+        (offer.player, offer.reason.clone()),
+        (PlayerId(0), Reason::OptionalEffect)
+    );
+    g.respond(
+        offer.player,
+        offer.id,
+        offer
+            .pick_one(&Candidate::Flag { flag: Flag::Accept })
+            .unwrap(),
+    )
+    .unwrap();
+    let pay = Driver::request(&mut g, u64::MAX);
+    assert_eq!(pay.reason, Reason::Mana { source: None });
+    assert!(matches!(&pay.shape, Shape::Pay { cost, .. }
+        if cost.generic == 1.into() && cost.colored.is_empty()));
+    let land = Driver::object(&g, 6);
+    assert_eq!(
+        pay.candidates,
+        [Candidate::Action {
+            action: Action::ActivateMana { object: land }
+        }]
+    );
+    assert_recoverable((&g).into());
+}

@@ -1,6 +1,9 @@
 //! Control nodes: sequencing, guards, choices and repetition.
 use super::*;
-use crate::{ManaCost, SpellProgram};
+use crate::{
+    ChosenCostAction, ChosenObjectCost, ColorHybridSymbol, CostTerm, HybridPayment, ManaCost,
+    ObjectCost, SpellProgram,
+};
 
 // ---------------------------------------------------------------------------
 // Control
@@ -57,16 +60,69 @@ pub enum Domain {
     Objects { set: SetExpr },
 }
 
-/// CR 118: what a player may pay during resolution.
+/// CR 118.12 and 608.2h: the mana the resolving instruction asks for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "cost", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Payment {
-    Generic { amount: Amount },
-    Life { amount: Amount },
-    Mana { mana: ManaCost },
-    HybridMana { colors: [Color; 2] },
-    Sacrifice { count: u32, filter: Pred },
-    Discard { count: u32, filter: Pred },
+#[serde(deny_unknown_fields)]
+pub struct ManaRequirement {
+    pub generic: Amount,
+    pub colored: Vec<Color>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hybrid_mana: Vec<ColorHybridSymbol>,
+}
+
+impl ManaRequirement {
+    pub fn fixed_cost(&self) -> Option<ManaCost> {
+        if !self.hybrid_mana.is_empty() {
+            return None;
+        }
+        Some(ManaCost {
+            generic: self.generic.as_fixed()?.clone(),
+            colored: self.colored.clone(),
+        })
+    }
+
+    /// CR 107.4e: the admitted hybrid has two distinct colors.
+    pub fn hybrid_choices(&self) -> Option<[HybridPayment; 2]> {
+        let [symbol] = self.hybrid_mana.as_slice() else {
+            return None;
+        };
+        let [HybridPayment::Mana(a), HybridPayment::Mana(b)] = symbol.colors else {
+            return None;
+        };
+        (a != b && a != Color::C && b != Color::C).then_some(symbol.colors)
+    }
+}
+
+impl From<ManaCost> for ManaRequirement {
+    fn from(cost: ManaCost) -> Self {
+        Self {
+            generic: Amount::Fixed {
+                value: cost.generic,
+            },
+            colored: cost.colored,
+            hybrid_mana: vec![],
+        }
+    }
+}
+
+pub type ResolutionCost = CostTerm<ManaRequirement, Amount, Pred>;
+
+impl ResolutionCost {
+    pub fn mana(cost: impl Into<ManaRequirement>) -> Self {
+        Self::Mana { cost: cost.into() }
+    }
+
+    pub fn chosen(action: ChosenCostAction, count: u32, filter: Pred) -> Self {
+        Self::Object {
+            cost: ObjectCost::Chosen(ChosenObjectCost {
+                action,
+                count,
+                filter,
+                minimum_power: None,
+                another: false,
+            }),
+        }
+    }
 }
 
 /// A public domain for a resolution choice.
@@ -155,13 +211,13 @@ pub enum Node {
     /// CR 118.12a: perform `node` unless `payer` pays.
     UnlessPays {
         payer: PlayerExpr,
-        payment: Payment,
+        payment: ResolutionCost,
         node: Box<Node>,
     },
     /// CR 118.12, 608.2c: perform `node` if `payer` starts to pay the cost.
     IfPays {
         payer: PlayerExpr,
-        payment: Payment,
+        payment: ResolutionCost,
         /// A player who can pay must start payment.
         #[serde(default, skip_serializing_if = "is_false")]
         required: bool,

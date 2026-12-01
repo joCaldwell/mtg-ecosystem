@@ -1871,19 +1871,10 @@ impl Strategy<'_> {
                     return false;
                 }
                 match payment {
-                    kir::Payment::Generic {
-                        amount: kir::Amount::Fixed { value },
-                    } => {
-                        let mana = ManaCost {
-                            generic: value.clone(),
-                            colored: vec![],
-                        };
+                    kir::ResolutionCost::Mana { cost } => cost.fixed_cost().is_some_and(|mana| {
                         mana_policy::plan_for(self.catalog, v, &mana, None).is_some()
-                    }
-                    kir::Payment::Mana { mana } => {
-                        mana_policy::plan_for(self.catalog, v, mana, None).is_some()
-                    }
-                    kir::Payment::Life {
+                    }),
+                    kir::ResolutionCost::PayLife {
                         amount: kir::Amount::Fixed { value },
                     } => v.players.iter().any(|r| {
                         let mut doubled = value.clone();
@@ -1917,18 +1908,21 @@ impl Strategy<'_> {
             if block.is_some_and(|expected| expected != *source_block) {
                 return false;
             }
-            let mana = match node {
+            let cost = match node {
                 kir::Node::IfPays {
-                    payment: kir::Payment::Mana { mana },
+                    payment: kir::ResolutionCost::Mana { cost },
                     ..
-                } if s.controller == v.viewer => mana,
+                } if s.controller == v.viewer => cost,
                 kir::Node::UnlessPays {
-                    payment: kir::Payment::Mana { mana },
+                    payment: kir::ResolutionCost::Mana { cost },
                     ..
-                } if s.controller != v.viewer => mana,
+                } if s.controller != v.viewer => cost,
                 _ => return false,
             };
-            mana_policy::plan_for(self.catalog, v, mana, None).is_some()
+            !cost.colored.is_empty()
+                && cost.fixed_cost().is_some_and(|mana| {
+                    mana_policy::plan_for(self.catalog, v, &mana, None).is_some()
+                })
         }) {
             return true;
         }

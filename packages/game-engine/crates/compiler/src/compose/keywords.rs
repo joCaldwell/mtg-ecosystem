@@ -2094,7 +2094,7 @@ pub(super) fn ward(
 }
 
 /// The single printed ward cost and its spelling after "ward".
-fn ward_cost(keyword: &ast::KeywordInstance) -> Result<(kir::Payment, String), Failure> {
+fn ward_cost(keyword: &ast::KeywordInstance) -> Result<(kir::ResolutionCost, String), Failure> {
     let reject = || unsupported("keyword", "keyword:ward:cost");
     let ast::KeywordInstance {
         keyword: _,
@@ -2132,16 +2132,7 @@ fn ward_cost(keyword: &ast::KeywordInstance) -> Result<(kir::Payment, String), F
             if cost.colored.contains(&Color::C) || cost.generic.is_negative() {
                 return Err(reject());
             }
-            let payment = if cost.colored.is_empty() {
-                kir::Payment::Generic {
-                    amount: kir::Amount::Fixed {
-                        value: cost.generic,
-                    },
-                }
-            } else {
-                kir::Payment::Mana { mana: cost }
-            };
-            Ok((payment, format!(" {printed}")))
+            Ok((kir::ResolutionCost::mana(cost), format!(" {printed}")))
         }
         [ast::Cost::PayLife(life)] if life.multiplier.is_none() => {
             let ast::Amount::Fixed(n) = &*life.amount else {
@@ -2151,7 +2142,7 @@ fn ward_cost(keyword: &ast::KeywordInstance) -> Result<(kir::Payment, String), F
                 return Err(reject());
             }
             Ok((
-                kir::Payment::Life {
+                kir::ResolutionCost::PayLife {
                     amount: kir::Amount::fixed(n.value),
                 },
                 format!("\u{2014}pay {} life", n.value),
@@ -2161,7 +2152,7 @@ fn ward_cost(keyword: &ast::KeywordInstance) -> Result<(kir::Payment, String), F
     }
 }
 
-fn ward_payment(keyword: &ast::KeywordInstance) -> Result<kir::Payment, Failure> {
+fn ward_payment(keyword: &ast::KeywordInstance) -> Result<kir::ResolutionCost, Failure> {
     ward_cost(keyword).map(|(payment, _)| payment)
 }
 
@@ -2182,7 +2173,7 @@ pub(super) fn ward_printed(
             Some(name) => name.clone(),
             None => {
                 let (payment, spelling) = ward_cost(wards.next().ok_or_else(reject)?)?;
-                if matches!(payment, kir::Payment::Life { .. }) && names.len() != 1 {
+                if matches!(payment, kir::ResolutionCost::PayLife { .. }) && names.len() != 1 {
                     return Err(reject());
                 }
                 format!("ward{spelling}")
@@ -2363,9 +2354,16 @@ pub(super) fn triggered(
             program.instructions.push(kernel(
                 Node::IfPays {
                     payer: you.clone(),
-                    payment: kir::Payment::HybridMana {
-                        colors: [Color::W, Color::B],
-                    },
+                    payment: kir::ResolutionCost::mana(kir::ManaRequirement {
+                        generic: kir::Amount::fixed(0),
+                        colored: vec![],
+                        hybrid_mana: vec![mtg_contracts::ColorHybridSymbol {
+                            colors: [
+                                mtg_contracts::HybridPayment::Mana(Color::W),
+                                mtg_contracts::HybridPayment::Mana(Color::B),
+                            ],
+                        }],
+                    }),
                     required: false,
                     node: Box::new(Node::Seq(vec![
                         Node::Do(Verb::LoseLife {

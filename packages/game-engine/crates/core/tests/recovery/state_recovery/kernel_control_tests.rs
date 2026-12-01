@@ -1,7 +1,8 @@
 //! Exercise audited continuations and the interpreter's interactive choice path.
 use super::*;
 use mtg_contracts::kir::{
-    Amount, Cond, Context, Domain, Node, Payment, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
+    Amount, Cond, Context, Domain, Node, PlayerExpr, Pred, Ref, ResolutionCost, SetExpr, Verb,
+    ZoneExpr,
 };
 
 fn controller() -> PlayerExpr {
@@ -59,12 +60,13 @@ fn scenario() -> Prepared {
             otherwise: None,
         },
         choose,
-        unless(Payment::Life {
+        unless(ResolutionCost::PayLife {
             amount: Amount::fixed(3),
         }),
-        unless(Payment::Generic {
-            amount: Amount::fixed(0),
-        }),
+        unless(ResolutionCost::mana(mtg_contracts::ManaCost {
+            generic: 0.into(),
+            colored: vec![],
+        })),
     ]);
     def.spell.as_mut().unwrap().instructions = vec![Instruction::Kernel {
         node,
@@ -815,15 +817,16 @@ fn if_pays_scenario() -> Prepared {
     };
     let node = Node::Seq(vec![
         if_pays(
-            Payment::Life {
+            ResolutionCost::PayLife {
                 amount: Amount::fixed(3),
             },
             10,
         ),
         if_pays(
-            Payment::Generic {
-                amount: Amount::fixed(0),
-            },
+            ResolutionCost::mana(mtg_contracts::ManaCost {
+                generic: 0.into(),
+                colored: vec![],
+            }),
             5,
         ),
     ]);
@@ -1257,6 +1260,120 @@ fn a_suspended_generic_payment_must_match_its_admitted_amount() {
     );
 }
 
+/// Checked synthetic demand based on untapped lands the payer controls.
+/// A mana activation can tap one of those lands after CR 608.2h locks the
+/// amount. The pending payment and its restored copy must retain that price.
+pub(crate) fn suspended_computed_payment() -> Game {
+    use mtg_contracts::kir::{Atom, ManaRequirement};
+    let node = Node::IfPays {
+        payer: controller(),
+        payment: ResolutionCost::mana(ManaRequirement {
+            generic: Amount::Count {
+                set: SetExpr::battlefield(Pred(vec![
+                    Atom::Type {
+                        kind: CardKind::Land,
+                    },
+                    Atom::Untapped,
+                    Atom::ControlledBy {
+                        player: controller(),
+                    },
+                ])),
+            },
+            colored: vec![],
+            hybrid_mana: vec![],
+        }),
+        required: false,
+        node: Box::new(gain(controller(), Amount::fixed(1))),
+    };
+    let mut game =
+        super::formats_tests::cast_edict(edict_with_kernel(node, TargetDomain::OpponentPlayer));
+    let offer = game.next_test_decision();
+    assert_eq!(offer.reason, Reason::OptionalEffect);
+    answer(
+        &mut game,
+        offer.select(Candidate::Flag { flag: Flag::Accept }),
+    );
+    let compare = |game: &mut Game| {
+        let Advance::AwaitingDecision(decision) = game.advance(Budget::unlimited()) else {
+            panic!("missing resolution payment");
+        };
+        let Shape::Pay { cost, .. } = decision.shape else {
+            panic!("missing locked payment price");
+        };
+        cost
+    };
+    let original = compare(&mut game);
+    assert!(original.generic > Quantity::zero());
+    let land = Driver::object(&game, 7);
+    let mana = game.next_test_decision().activate_mana(land);
+    answer(&mut game, mana);
+    assert_eq!(compare(&mut game), original);
+    assert!(game.current(land).unwrap().tapped);
+    game
+}
+
+#[test]
+fn a_computed_resolution_price_survives_nested_mana_and_restore() {
+    let game = suspended_computed_payment();
+    assert_recoverable((&game).into());
+}
+
+#[test]
+fn an_empty_hand_cannot_pay_a_resolution_discard_cost() {
+    // Checked synthetic artifact-discard payment without any preceding draw.
+    let node = Node::IfPays {
+        payer: controller(),
+        payment: ResolutionCost::chosen(
+            mtg_contracts::ChosenCostAction::Discard,
+            1,
+            Pred(vec![kir::Atom::Type {
+                kind: CardKind::Artifact,
+            }]),
+        ),
+        required: false,
+        node: Box::new(gain(
+            PlayerExpr::Is {
+                who: Ref::Target { slot: 0 },
+            },
+            Amount::fixed(1),
+        )),
+    };
+    let prepared = edict_with_kernel(node, TargetDomain::OpponentPlayer);
+    let mut catalog = (*prepared.catalog).clone();
+    let edict = catalog
+        .definitions
+        .iter_mut()
+        .find(|definition| definition.name == "Cruel Edict")
+        .unwrap();
+    edict.capabilities = edict.requirements();
+    let mut config = prepared.config;
+    config.profile = "resolution-discard-empty-hand".into();
+    config
+        .cards
+        .retain(|card| card.id == CardId(4) || card.zone != (Zone::Hand { owner: PlayerId(0) }));
+    let mut game = super::formats_tests::cast_edict(witness_scenario(catalog, config));
+    assert!(
+        game.state
+            .rules
+            .objects
+            .values()
+            .all(|object| { object.zone != (Zone::Hand { owner: PlayerId(0) }) })
+    );
+    let Advance::AwaitingDecision(offer) = game.advance(Budget::unlimited()) else {
+        panic!("a private discard offer must survive an empty hand");
+    };
+    assert_eq!(offer.reason, Reason::OptionalEffect);
+    let decline = Candidate::Flag {
+        flag: Flag::Decline,
+    };
+    assert_eq!(offer.candidates, [decline.clone()]);
+    assert_recoverable((&game).into());
+    let life = game.state.rules.players[1].life.clone();
+    answer(&mut game, offer.pick_one(&decline).unwrap());
+    assert_eq!(next_reason(&mut game), Reason::Priority);
+    assert_eq!(game.state.rules.players[1].life, life);
+}
+
 /// CR 608.2d, 800.4a: a pending optional choice is withdrawn when it
 /// becomes impossible while it waits. Player 1 concedes while the offer to
 /// gain them life is pending; only players 2 and 3 are then offered.
@@ -1317,10 +1434,11 @@ fn creature_payment_game(has_creature: bool, required: bool) -> Game {
     program.instructions = vec![Instruction::Kernel {
         node: Node::IfPays {
             payer: controller(),
-            payment: Payment::Sacrifice {
-                count: 1,
-                filter: kir::Pred::creatures(),
-            },
+            payment: ResolutionCost::chosen(
+                mtg_contracts::ChosenCostAction::Sacrifice,
+                1,
+                kir::Pred::creatures(),
+            ),
             required,
             node: Box::new(gain(controller(), Amount::fixed(5))),
         },

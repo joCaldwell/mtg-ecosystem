@@ -1,7 +1,10 @@
 //! [`check`] proves that a node’s operands meet its executor’s contract.
 //! It derives the capabilities and execution tiers of each checked node.
 use super::*;
-use crate::{FunctioningZone, Instruction, SpellProgram, SpellResolution, SpellTiming};
+use crate::{
+    ChosenCostAction, ChosenObjectCost, FunctioningZone, Instruction, ObjectCost, SpellProgram,
+    SpellResolution, SpellTiming,
+};
 
 mod counter;
 mod counters;
@@ -1766,37 +1769,60 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => {
                 self.control_player(payer, true)?;
                 if matches!(node, Node::IfPays { required: true, .. })
-                    && !matches!(payment, Payment::Sacrifice { .. })
+                    && !matches!(
+                        payment,
+                        ResolutionCost::Object {
+                            cost: ObjectCost::Chosen(ChosenObjectCost {
+                                action: ChosenCostAction::Sacrifice,
+                                ..
+                            }),
+                        }
+                    )
                 {
                     return unaudited("unsupported required resolution payment");
                 }
                 match payment {
-                    Payment::Generic { amount } | Payment::Life { amount } => {
+                    ResolutionCost::PayLife { amount } => {
                         self.nonnegative_control_amount(amount)?
                     }
-                    Payment::Mana { mana: cost }
-                        if !cost.generic.is_negative() && !cost.colored.is_empty() => {}
-                    Payment::Mana { .. } => return unaudited("invalid fixed mana payment"),
-                    Payment::HybridMana {
-                        colors: [first, second],
-                    } if first != second
-                        && ![*first, *second].contains(&Color::C)
-                        && payer.is_you() => {}
-                    Payment::HybridMana { .. } => {
+                    ResolutionCost::Mana { cost } if cost.hybrid_mana.is_empty() => {
+                        if !cost.colored.is_empty() && cost.generic.as_fixed().is_none() {
+                            return unaudited("invalid fixed mana payment");
+                        }
+                        self.nonnegative_control_amount(&cost.generic)?;
+                    }
+                    ResolutionCost::Mana { cost }
+                        if cost.hybrid_choices().is_some()
+                            && cost.colored.is_empty()
+                            && cost
+                                .generic
+                                .as_fixed()
+                                .is_some_and(|value| *value == Quantity::zero())
+                            && payer.is_you() => {}
+                    ResolutionCost::Mana { .. } => {
                         return unaudited("invalid hybrid resolution payment");
                     }
-                    Payment::Sacrifice { count: 1, filter }
-                        if payer.is_you() && *filter == Pred::creatures() => {}
-                    Payment::Sacrifice { .. } => return unaudited("unsupported sacrifice payment"),
-                    Payment::Discard { count: 1, filter }
-                        if payer.is_you()
-                            && matches!(
+                    ResolutionCost::Object {
+                        cost:
+                            ObjectCost::Chosen(ChosenObjectCost {
+                                action,
+                                filter,
+                                count: 1,
+                                minimum_power: None,
+                                another: false,
+                            }),
+                    } if payer.is_you() => match action {
+                        ChosenCostAction::Sacrifice if *filter == Pred::creatures() => {}
+                        ChosenCostAction::Discard
+                            if matches!(
                                 filter.0.as_slice(),
                                 [Atom::Type {
                                     kind: CardKind::Artifact
                                 }]
                             ) => {}
-                    Payment::Discard { .. } => return unaudited("unsupported discard payment"),
+                        _ => return unaudited("unsupported resolution object payment"),
+                    },
+                    _ => return unaudited("unsupported resolution payment"),
                 }
                 self.nested(body, true)
             }
