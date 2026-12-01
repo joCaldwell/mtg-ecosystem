@@ -237,6 +237,76 @@ fn a_departed_aura_pumps_its_last_known_host() {
     checked(&g);
 }
 
+#[test]
+fn cor4_a_departed_aura_pumps_its_last_known_noncreature_host() {
+    // CR 608.2h, 704.5m: removing the animator makes the Aura fall off.
+    // Its last host is still the same permanent. CR 208.3a keeps the pump
+    // for when that permanent becomes a creature again.
+    let mut g = game(
+        &[
+            ("Crown of Flames", CROWN_OF_FLAMES),
+            (
+                "Skilled Animator",
+                frozen!("6e51a0b2-e07f-4c9d-b055-dd1dcd2e29d4"),
+            ),
+        ],
+        &[
+            ("Crown of Flames", 0, true),
+            ("Sol Ring", 0, false),
+            ("Skilled Animator", 0, true),
+            ("Unsummon", 0, true),
+            ("Island", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+            ("Mountain", 0, false),
+            ("Mountain", 0, false),
+            ("Island", 0, false),
+            ("Island", 0, false),
+            ("Forest", 0, false),
+            ("Forest", 0, false),
+        ],
+    );
+    let ring = Driver::object(&g, 1);
+    let animate = |g: &mut Game, mana| {
+        Driver::cast(g, CardId(2));
+        Driver::pay(g, mana);
+        loop {
+            let d = Driver::request(g, u64::MAX);
+            let answer = match d.reason {
+                Reason::Targets { .. } => d.targets(vec![ring]),
+                Reason::Priority if g.state.rules.stack.is_empty() => break,
+                Reason::Priority => mtg_witness::temporary::pass(&d),
+                _ => panic!("unexpected animation decision {:?}", d.reason),
+            };
+            g.respond(d.player, d.id, answer).unwrap();
+        }
+    };
+    animate(&mut g, &[4, 5, 6]);
+    assert_eq!(pt(&g, ring), (5.into(), 5.into()));
+    enchant(&mut g, 0, ring);
+    activate(&mut g, 0, 0, vec![]);
+    let animator = Driver::object(&g, 2);
+    Driver::cast(&mut g, CardId(3));
+    Driver::pick_object(&mut g, animator);
+    Driver::pay(&mut g, &[9]);
+    resolve_all(&mut g);
+    assert_eq!(
+        g.current(Driver::object(&g, 0)).unwrap().zone,
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
+    assert_eq!(g.characteristics(ring).unwrap().power, None);
+    assert!(g.state.rules.effects.iter().any(|effect| matches!(
+        &effect.kind,
+        ResolvedEffectKind::ModifyPowerToughness { target, .. } if *target == ring
+    )));
+    checked(&g);
+    let snapshot = g.snapshot().unwrap();
+    let mut restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
+    animate(&mut restored, &[10, 11, 12]);
+    assert_eq!(pt(&restored, ring), (6.into(), 5.into()));
+    checked(&restored);
+}
+
 /// Lightning Bolt kills the host in response to Armor of Faith's pump. The
 /// creature in the graveyard is a new object (CR 400.7), so the pump does
 /// nothing; the Aura has gone too (CR 704.5m).
