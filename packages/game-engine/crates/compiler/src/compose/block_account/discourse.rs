@@ -715,7 +715,17 @@ impl Walker<'_> {
         // ("sacrifice a land. If you do, search ... put them onto the
         // battlefield", "shuffles it ..., then reveals the top card") is
         // not an object that move could have named.
-        let reaches = |at: &&String| in_scope(at, path);
+        // CR 608.2c: only an earlier instruction moves or introduces
+        // anything before `path` is read. A sentence's or step's own
+        // condition is checked before its instructions are performed
+        // ("If it's an Ally, scry 2"), and an instruction's own operands
+        // are fixed as it is performed.
+        let reaches = |at: &&String| {
+            in_scope(at, path)
+                && after(at, path)
+                && path != at.as_str()
+                && !path.starts_with(&format!("{at}/"))
+        };
         let last_move = self.moves.iter().rfind(reaches);
         let selected_after_move = matches!(entry, ResolvedRef::StepResult(result)
         if matches!(result.role, StepResultRole::Selection | StepResultRole::Objects)
