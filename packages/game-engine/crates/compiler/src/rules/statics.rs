@@ -823,9 +823,7 @@ fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope, Failure> {
     } else if spell && filter.cls.is_some() {
         return Err(gap("scope:spell-class"));
     }
-    Ok(Scope::Matching {
-        filter: static_filter(&filter)?,
-    })
+    Ok(Scope::matching(static_filter(&filter)?))
 }
 
 fn static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
@@ -839,6 +837,35 @@ fn player(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
         ast::PlayerRef::EachPlayer(_) => Ok(PlayerExpr::EachPlayer),
         _ => Err(gap("player")),
     }
+}
+
+/// CR 611.3a, 613.1: an amount the account answers with the member of
+/// the static's described set at `set`. Its mana value is the one read the
+/// checker admits (a copiable value, CR 202.3, 707.2); any other read of the
+/// member is `modifier:member-stat`.
+fn member_read(n: &ast::Amount, set: &ast::ObjectRef, id: u32) -> Result<Option<Amount>, Failure> {
+    let ast::Amount::Attribute(attribute) = n else {
+        return Ok(None);
+    };
+    let Some(crate::references::Resolved {
+        entry: crate::resolution::RefEntry::Ref(entry),
+    }) = crate::references::object(&attribute.of)
+    else {
+        return Ok(None);
+    };
+    let crate::resolution::ResolvedRef::BoundVar(bound) = &*entry.r#ref else {
+        return Ok(None);
+    };
+    if crate::references::path(set).as_deref() != Some(bound.id.as_str()) {
+        return Err(gap("modifier:member-scope"));
+    }
+    if attribute.attribute != ast::PropertyConstraintProperty::ManaValue {
+        return Err(gap("modifier:member-stat"));
+    }
+    Ok(Some(Amount::StatOf {
+        object: Ref::BoundVar { id },
+        stat: kir::Stat::ManaValue,
+    }))
 }
 
 fn fixed_value(n: &ast::Amount) -> Result<i64, Failure> {
@@ -1171,7 +1198,7 @@ fn combat_rule(what: &ast::ObjectRef, value: &ast::CombatRule) -> Result<StaticA
         }
         C::BlockingFilter(x)
             if x.mode == ast::CombatRuleBlockerFilterMode::Only
-                && matches!(scope(&x.attackers, false)?, Scope::Matching { filter }
+                && matches!(scope(&x.attackers, false)?, Scope::Matching { filter, .. }
                 if filter.0 == [Atom::Type { kind: CardKind::Creature }, Atom::Keyword { keyword: KeywordAbility::Flying }]) =>
         {
             (
@@ -1329,11 +1356,9 @@ pub(crate) fn attack_cost(
                 && filter.attacking.as_ref() == Some(defenders)
                 && present_fields(filter).len() == 3
                 && declaration_scope(what)?
-                    == (Scope::Matching {
-                        filter: kir::Pred(vec![Atom::Type {
-                            kind: CardKind::Creature,
-                        }]),
-                    })
+                    == (Scope::matching(kir::Pred(vec![Atom::Type {
+                        kind: CardKind::Creature,
+                    }])))
         }
         _ => false,
     };
@@ -1397,12 +1422,8 @@ fn declaration_rule(
 
 fn declaration_scope(what: &ast::ObjectRef) -> Result<Scope, Failure> {
     match what {
-        ast::ObjectRef::Each(x) => Ok(Scope::Matching {
-            filter: declaration_filter(&x.filter)?,
-        }),
-        ast::ObjectRef::All(x) => Ok(Scope::Matching {
-            filter: declaration_filter(&x.filter)?,
-        }),
+        ast::ObjectRef::Each(x) => Ok(Scope::matching(declaration_filter(&x.filter)?)),
+        ast::ObjectRef::All(x) => Ok(Scope::matching(declaration_filter(&x.filter)?)),
         other => scope(other, false),
     }
 }
@@ -1503,14 +1524,14 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
             {
                 return Err(gap("play-permission:turn-use-ledger"));
             }
-            let Scope::Matching { filter } = matching(&what.filter, true)? else {
+            let Scope::Matching { filter, .. } = matching(&what.filter, true)? else {
                 unreachable!("matching gives a matching scope")
             };
             return Ok(rule(
                 FunctioningZone::Battlefield,
                 StaticRule::PlayPermission {
                     zone: kir::PlayZone::OwnGraveyard,
-                    affects: Scope::Matching { filter },
+                    affects: Scope::matching(filter),
                     action: kir::PlayAction::Cast,
                     use_limit: Some(kir::TurnUseLimit {
                         maximum,
@@ -1770,7 +1791,12 @@ fn modify(
         return Err(gap("modifier:qualifier"));
     }
     let condition = x.condition.as_deref().map(condition).transpose()?;
-    let affects = scope(&x.what, false)?;
+    let mut affects = scope(&x.what, false)?;
+    // CR 611.3a, 613.1: the variable bound to each object the effect applies
+    // to while its changes are read; it is the static's only binder.
+    let vars = crate::compose::vars::VarIds::default();
+    let member = vars.bind();
+    let mut reads_member = false;
     let mut changes = Vec::new();
     let mut rules = Vec::new();
     let mut every_type = Vec::new();
@@ -1828,14 +1854,35 @@ fn modify(
                 }
             },
             M::BasePt(m) => {
-                plain!(m);
+                if m.for_each.is_some()
+                    || m.multiplier.is_some()
+                    || m.condition.is_some()
+                    || m.condition_scope.is_some()
+                {
+                    return Err(gap("modifier:qualified"));
+                }
                 let (Some(power), Some(toughness)) = (&m.power, &m.toughness) else {
                     return Err(gap("modifier:partial-base-pt"));
                 };
-                Change::SetPowerToughness {
-                    power: Some(Amount::fixed(fixed_value(power)?)),
-                    toughness: Some(Amount::fixed(fixed_value(toughness)?)),
+                // "each equal to its mana value": the grammar's value scope
+                // and the account's member answer must agree.
+                let each = m.value_scope.is_some();
+                let mut base = |n: &ast::Amount| match member_read(n, &x.what, member.id())? {
+                    Some(read) if each => {
+                        reads_member = true;
+                        Ok(read)
+                    }
+                    Some(_) => Err(gap("modifier:member-scope")),
+                    None => Ok(Amount::fixed(fixed_value(n)?)),
+                };
+                let change = Change::SetPowerToughness {
+                    power: Some(base(power)?),
+                    toughness: Some(base(toughness)?),
+                };
+                if each && !reads_member {
+                    return Err(gap("modifier:qualified"));
                 }
+                change
             }
             M::Abilities(m) => {
                 plain!(m);
@@ -2027,6 +2074,15 @@ fn modify(
     if !rules.is_empty() && changes.iter().any(|c| c.layer() <= kir::Layer::Color) {
         return Err(gap("modifier:mixed-selection-layer"));
     }
+    if reads_member {
+        // Only the effect's own changes read the member, so only its
+        // `affects` binds it.
+        let Scope::Matching { member: bound, .. } = &mut affects else {
+            return Err(gap("modifier:member-scope"));
+        };
+        *bound = Some(member.id());
+    }
+    drop(member);
     if !changes.is_empty() {
         rules.insert(
             0,
@@ -2189,7 +2245,7 @@ fn damage_source_filter(filter: &ast::ObjectFilter) -> Result<Scope, Failure> {
     if !kir::damage_source_pred_valid(&filter) {
         return Err(gap("damage:source:filter"));
     }
-    Ok(Scope::Matching { filter })
+    Ok(Scope::matching(filter))
 }
 
 /// CR 120.1: the players and permanents a static damage rule names.
@@ -2234,10 +2290,9 @@ fn damage_recipients(to: &[ast::AmountCounterCountOn]) -> Result<kir::DamageReci
 }
 
 fn recipient_filter(filter: &ast::ObjectFilter) -> Result<Scope, Failure> {
-    Ok(Scope::Matching {
-        filter: lower_declaration_filter(filter)
-            .map_err(|e| gap(&format!("damage:recipient:{}", e.reason)))?,
-    })
+    Ok(Scope::matching(lower_declaration_filter(filter).map_err(
+        |e| gap(&format!("damage:recipient:{}", e.reason)),
+    )?))
 }
 
 fn damage_event(

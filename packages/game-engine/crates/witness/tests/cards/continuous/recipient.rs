@@ -1,0 +1,189 @@
+//! Each recipient of a static continuous effect (CAP-7 PR 7). "Its mana
+//! value" in a static's change names each object the effect applies to, read
+//! as the change applies to it (CR 611.3a, 613.1). Mana value is a copiable
+//! value (CR 202.3, 707.2). A layer-4 effect's set is fixed for its later
+//! layers (CR 613.6).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+use mtg_contracts::kir::{Amount, Change, Ref, Scope, Stat, StaticEffect};
+
+macro_rules! fixture {
+    ($id:literal) => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/cards/",
+            $id,
+            ".json"
+        ))
+    };
+}
+
+/// "Each other non-Aura enchantment is a creature in addition to its other
+/// types and has base power and base toughness each equal to its mana value."
+const OPALESCENCE: &str = fixture!("59489b46-9d02-4f3c-bcd0-884e7605e9a5");
+/// "Each noncreature artifact is an artifact creature with power and
+/// toughness each equal to its mana value."
+const MARCH_OF_THE_MACHINES: &str = fixture!("51092634-308e-4779-aa51-182715dbc734");
+/// "As long as you control five or more enchantments, each other non-Aura
+/// enchantment you control is a creature in addition to its other types and
+/// has base power and base toughness each equal to its mana value."
+const STARFIELD_OF_NYX: &str = fixture!("922d603e-6623-4455-b91f-fad76f94045a");
+/// "All creatures lose all abilities and have base power and toughness 1/1."
+const HUMILITY: &str = fixture!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
+/// Mana value 1 enchantment.
+const HARDENED_SCALES: &str = fixture!("a1f3da21-af6d-450e-bf0b-985d158418e6");
+/// Mana value 5 enchantment.
+const SPHERE_OF_SAFETY: &str = fixture!("92f6c063-a740-4c3c-a60a-569fd298854d");
+/// An Aura, mana value 2.
+const SUN_CLASP: &str = fixture!("cb8f5ee4-285a-4c37-adcb-514b3e4bdad3");
+
+fn member_mana_value() -> Amount {
+    Amount::StatOf {
+        object: Ref::BoundVar { id: 0 },
+        stat: Stat::ManaValue,
+    }
+}
+
+/// The three consumers lower to one shape: their scope binds member 0 and
+/// the 7b change reads its mana value for both stats.
+#[test]
+fn each_recipient_reads_its_own_mana_value() {
+    for raw in [OPALESCENCE, MARCH_OF_THE_MACHINES, STARFIELD_OF_NYX] {
+        let d = lowered(raw);
+        let continuous = d
+            .static_abilities
+            .iter()
+            .find_map(|s| match &s.effect {
+                StaticEffect::Continuous {
+                    affects, changes, ..
+                } => Some((affects, changes)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{}: no continuous effect", d.name));
+        assert_eq!(continuous.0.member(), Some(0), "{}", d.name);
+        assert!(matches!(continuous.0, Scope::Matching { .. }));
+        assert!(
+            continuous.1.contains(&Change::SetPowerToughness {
+                power: Some(member_mana_value()),
+                toughness: Some(member_mana_value()),
+            }),
+            "{}: {:?}",
+            d.name,
+            continuous.1
+        );
+    }
+}
+
+fn pt(g: &Game, object: ObjectId) -> (Quantity, Quantity) {
+    let c = g.characteristics(object).unwrap();
+    (c.power.unwrap(), c.toughness.unwrap())
+}
+
+fn creature(g: &Game, object: ObjectId) -> bool {
+    g.characteristics(object)
+        .unwrap()
+        .has_type(CardKind::Creature)
+}
+
+fn sized(n: i64) -> (Quantity, Quantity) {
+    (n.into(), n.into())
+}
+
+/// Opalescence animates each other non-Aura enchantment with base P/T equal
+/// to that enchantment's own mana value. The Aura and Opalescence itself are
+/// outside the set and stay noncreatures.
+#[test]
+fn opalescence_sizes_each_enchantment_by_its_mana_value() {
+    let mut g = with(
+        board(&[OPALESCENCE, HARDENED_SCALES, SPHERE_OF_SAFETY, SUN_CLASP]),
+        &[
+            ("Opalescence", 0, false),
+            ("Hardened Scales", 0, false),
+            ("Rhystic Study", 0, false),
+            ("Sphere of Safety", 0, false),
+            ("Sun Clasp", 0, true),
+            ("Grizzly Bears", 0, false),
+            ("Plains", 0, false),
+            ("Plains", 0, false),
+        ],
+    );
+    let bears = object(&g, 5);
+    cast_on(&mut g, 4, &[target(bears)], &[6, 7]);
+    for (index, size) in [(1, 1), (2, 3), (3, 5)] {
+        let enchantment = object(&g, index);
+        assert!(creature(&g, enchantment), "{index}");
+        assert_eq!(pt(&g, enchantment), sized(size), "{index}");
+    }
+    for index in [0, 4] {
+        let card = object(&g, index);
+        assert!(!creature(&g, card), "{index}");
+        assert!(matches!(g.current(card).unwrap().zone, Zone::Battlefield));
+    }
+    assert_eq!(pt(&g, bears), (3.into(), 2.into()));
+    checked(&g);
+}
+
+/// Humility and Opalescence in both timestamp orders (CR 613.7a). Their
+/// layer-7b setters apply in timestamp order; Opalescence is not a creature
+/// and keeps its ability in both.
+#[test]
+fn humility_and_opalescence_apply_in_timestamp_order() {
+    let order = |first: &str, second: &str| {
+        with(
+            board(&[OPALESCENCE, HUMILITY]),
+            &[
+                (first, 0, false),
+                (second, 0, false),
+                ("Rhystic Study", 0, false),
+                ("Grizzly Bears", 0, false),
+            ],
+        )
+    };
+    // Humility later: every creature, Humility included, is 1/1.
+    let g = order("Opalescence", "Humility");
+    let humility = object(&g, 1);
+    for index in [1, 2, 3] {
+        assert!(creature(&g, object(&g, index)), "{index}");
+        assert_eq!(pt(&g, object(&g, index)), sized(1), "{index}");
+    }
+    assert!(!creature(&g, object(&g, 0)));
+    assert!(g.characteristics(humility).unwrap().has_type(CardKind::Enchantment));
+    checked(&g);
+    // Opalescence later: each enchantment creature is sized by its mana
+    // value over Humility's 1/1; other creatures stay 1/1.
+    let g = order("Humility", "Opalescence");
+    assert_eq!(pt(&g, object(&g, 0)), sized(4));
+    assert_eq!(pt(&g, object(&g, 2)), sized(3));
+    assert_eq!(pt(&g, object(&g, 3)), sized(1));
+    assert!(!creature(&g, object(&g, 1)));
+    checked(&g);
+}
+
+/// March of the Machines fixes its set in layer 4 (CR 613.6): each artifact
+/// that was not already a creature becomes one with P/T equal to its mana
+/// value. The 0/0 dies (CR 704.5f); an artifact creature keeps its printed
+/// P/T.
+#[test]
+fn march_sizes_each_noncreature_artifact_by_its_mana_value() {
+    let mut g = with(
+        board(&[MARCH_OF_THE_MACHINES]),
+        &[
+            ("March of the Machines", 0, false),
+            ("Darksteel Relic", 0, false),
+            ("Izzet Signet", 0, false),
+            ("Icy Manipulator", 0, false),
+            ("Darksteel Myr", 0, false),
+        ],
+    );
+    settle(&mut g, &[]);
+    assert!(matches!(
+        g.current(object(&g, 1)).unwrap().zone,
+        Zone::Graveyard { .. }
+    ));
+    for (index, size) in [(2, 2), (3, 4)] {
+        assert!(creature(&g, object(&g, index)), "{index}");
+        assert_eq!(pt(&g, object(&g, index)), sized(size), "{index}");
+    }
+    assert_eq!(pt(&g, object(&g, 4)), (0.into(), 1.into()));
+    assert!(!creature(&g, object(&g, 0)));
+}

@@ -551,9 +551,7 @@ fn with_reducer(source: &Source, id: &str) -> mtg_observe::catalog::ObservationC
     d.static_abilities.push(StaticAbility {
         functioning_zone: FunctioningZone::Battlefield,
         effect: StaticEffect::rule(StaticRule::SpellCost {
-            affects: Scope::Matching {
-                filter: Pred::creatures(),
-            },
+            affects: Scope::matching(Pred::creatures()),
             caster: PlayerExpr::EachPlayer,
             change: SpellCostChange::Reduce {
                 mana: ManaCost {

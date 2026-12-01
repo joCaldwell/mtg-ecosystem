@@ -237,16 +237,14 @@ fn granted_mana() -> Game {
     relic.static_abilities.push(mtg_contracts::StaticAbility {
         functioning_zone: mtg_contracts::FunctioningZone::Battlefield,
         effect: StaticEffect::continuous(
-            Scope::Matching {
-                filter: Pred(vec![
-                    Atom::Type {
-                        kind: CardKind::Land,
-                    },
-                    Atom::ControlledBy {
-                        player: mtg_contracts::kir::PlayerExpr::static_controller(),
-                    },
-                ]),
-            },
+            Scope::matching(Pred(vec![
+                Atom::Type {
+                    kind: CardKind::Land,
+                },
+                Atom::ControlledBy {
+                    player: mtg_contracts::kir::PlayerExpr::static_controller(),
+                },
+            ])),
             vec![Change::AddManaAbilities {
                 abilities: vec![mtg_contracts::ManaAbility {
                     spend_restriction: None,

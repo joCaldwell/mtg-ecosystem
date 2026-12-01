@@ -238,7 +238,7 @@ fn counted_static_modifications_recount_as_objects_move() {
 fn union_lord_scope_affects_each_listed_creature() {
     let baron = lowered(DEATH_BARON);
     assert!(baron.static_abilities.iter().any(|a| matches!(&a.effect,
-        StaticEffect::Continuous { affects: Scope::Matching { filter }, .. }
+        StaticEffect::Continuous { affects: Scope::Matching { filter, .. }, .. }
             if filter.0.iter().any(|atom| matches!(atom, Atom::AnyOf { alternatives }
                 if alternatives.len() == 2)))));
     let g = game(

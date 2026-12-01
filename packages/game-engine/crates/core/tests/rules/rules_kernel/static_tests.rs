@@ -31,9 +31,7 @@ fn hand(owner: u8) -> Zone {
 }
 
 fn creatures() -> Scope {
-    Scope::Matching {
-        filter: Pred::creatures(),
-    }
+    Scope::matching(Pred::creatures())
 }
 
 fn characteristics(game: &Game, card: u32) -> Characteristics {
@@ -49,14 +47,12 @@ fn pass_round(game: &mut Game) {
 
 #[test]
 fn static_layers_reapply_in_order_and_later_timestamps_win() {
-    let blue = Scope::Matching {
-        filter: Pred(vec![
-            Atom::Type {
-                kind: CardKind::Creature,
-            },
-            Atom::Color { color: Color::U },
-        ]),
-    };
+    let blue = Scope::matching(Pred(vec![
+        Atom::Type {
+            kind: CardKind::Creature,
+        },
+        Atom::Color { color: Color::U },
+    ]));
     let mut game = Game::new(
         board(vec![
             (
@@ -363,26 +359,22 @@ fn static_combat_restrictions_override_attack_requirements() {
 
 #[test]
 fn static_type_changes_feed_layer_six_and_flash_permission_respects_caster() {
-    let artifact_creatures = Scope::Matching {
-        filter: Pred(vec![
-            Atom::Type {
-                kind: CardKind::Creature,
-            },
-            Atom::Type {
-                kind: CardKind::Artifact,
-            },
-        ]),
-    };
+    let artifact_creatures = Scope::matching(Pred(vec![
+        Atom::Type {
+            kind: CardKind::Creature,
+        },
+        Atom::Type {
+            kind: CardKind::Artifact,
+        },
+    ]));
     let mut game = Game::new(
         board(vec![
             (
                 "Darksteel Relic",
                 StaticEffect::continuous(
-                    Scope::Matching {
-                        filter: Pred(vec![Atom::ControlledBy {
-                            player: PlayerExpr::static_controller(),
-                        }]),
-                    },
+                    Scope::matching(Pred(vec![Atom::ControlledBy {
+                        player: PlayerExpr::static_controller(),
+                    }])),
                     vec![Change::AddTypes {
                         kinds: vec![CardKind::Artifact],
                     }],
@@ -441,16 +433,14 @@ fn static_type_changes_feed_layer_six_and_flash_permission_respects_caster() {
 
 #[test]
 fn static_combat_prohibition_applies_to_each_matching_attacker() {
-    let controlled_creatures = Scope::Matching {
-        filter: Pred(vec![
-            Atom::Type {
-                kind: CardKind::Creature,
-            },
-            Atom::ControlledBy {
-                player: PlayerExpr::static_controller(),
-            },
-        ]),
-    };
+    let controlled_creatures = Scope::matching(Pred(vec![
+        Atom::Type {
+            kind: CardKind::Creature,
+        },
+        Atom::ControlledBy {
+            player: PlayerExpr::static_controller(),
+        },
+    ]));
     let mut game = Game::new(
         board(vec![(
             "Darksteel Relic",
