@@ -237,8 +237,12 @@ impl RulesTxn {
         {
             return Ok(false);
         }
-        if let Some(fact) = &announcement.sacrificed {
-            self.validate_sacrificed_fact(fact)?;
+        if let Some((fact, cost)) = announcement
+            .sacrificed
+            .as_ref()
+            .zip(program.printed_sacrifice())
+        {
+            self.validate_sacrificed_fact(fact, &cost.filter)?;
             if fact.controller != cast.caster {
                 return Ok(false);
             }

@@ -443,8 +443,8 @@ fn endless_ranks_rounds_down_and_glimmer_bairn_sacrifices_a_token() {
 
 /// CR 105.2, 701.21a: Ayara's "Sacrifice another black creature" offers
 /// only the other black creatures its controller controls. Glimmer Bairn's
-/// "Sacrifice a token" requires a token. "An artifact creature" is a
-/// conjunction of two types and still rejects.
+/// "Sacrifice a token" requires a token. Jan Jansen's two costs distinguish
+/// artifact creatures from noncreature artifacts (CR 205.2).
 #[test]
 fn sacrifice_costs_filter_by_color_and_token_status() {
     let bairn = lowered(GLIMMER_BAIRN);
@@ -452,10 +452,27 @@ fn sacrifice_costs_filter_by_color_and_token_status() {
         bairn.activated[0].cost.chosen().unwrap().filter,
         Pred(vec![Atom::Token])
     );
-    let jansen = rejected(JAN_JANSEN);
-    assert!(
-        jansen.contains("unsupported complete sacrifice filter"),
-        "{jansen}"
+    let jansen = lowered(JAN_JANSEN);
+    let artifact = Atom::Type {
+        kind: CardKind::Artifact,
+    };
+    assert_eq!(
+        jansen.activated[0].cost.chosen().unwrap().filter,
+        Pred(vec![
+            artifact.clone(),
+            Atom::Type {
+                kind: CardKind::Creature
+            }
+        ])
+    );
+    assert_eq!(
+        jansen.activated[1].cost.chosen().unwrap().filter,
+        Pred(vec![
+            artifact,
+            Atom::NotType {
+                kind: CardKind::Creature
+            }
+        ])
     );
     let mut g = game(
         board(&[AYARA])
