@@ -1434,7 +1434,6 @@ fn in_scope(at: &str, path: &str) -> bool {
 /// you do" after a bare mandatory sacrifice ("Sacrifice a creature. If you
 /// do, ...") refers to whether that sacrifice was performed.
 fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
-    use ast::PlayerFilterPrecedingAction as O;
     paths.nodes().all(|(path, node)| {
         let ast::AbilityNode::Sentence(sentence) = node else {
             return true;
@@ -1446,63 +1445,81 @@ fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         else {
             return true;
         };
-        let Some((list, index)) = path.rsplit_once('/') else {
+        let Some((list, _)) = path.rsplit_once('/') else {
             return true;
         };
         if !(list == "/effects" || list.ends_with("/effects")) {
             return true;
         }
-        let Some(prior) = index
-            .parse::<usize>()
-            .ok()
-            .and_then(|index| index.checked_sub(1))
-            .and_then(|prior| paths.sentence(&format!("{list}/{prior}")))
-        else {
+        let Some(prior) = prior_sentence(path).and_then(|prior| paths.sentence(&prior)) else {
             return false;
         };
-        let ast::Sentence {
-            condition,
-            condition_kind,
-            condition_position: None,
-            otherwise: None,
-            bindings: None,
-            after_conditional: None,
-            steps,
-        } = prior
-        else {
-            return false;
-        };
-        let optional = steps
-            .iter()
-            .filter(|step| step.modifiers().optional)
-            .count();
-        // CR 118.12a: "[X] unless [player] pays [cost]" records whether
-        // that player paid.
-        let unless_pays = matches!(
-            (condition.as_deref(), condition_kind),
-            (Some(ast::Condition::Pays(_)), Some(ast::SentenceConditionKind::Unless))
-        );
-        if condition.is_some() && !unless_pays {
-            return false;
-        }
-        // CR 608.2c, 701.21a: whether a mandatory sacrifice was performed.
-        let performed = outcome == O::Performed
-            && matches!(steps.as_slice(), [ast::Effect::Sacrifice(sacrifice)]
-                if sacrifice.optional.is_none());
-        // CR 608.2d: the decision's one decider; the reading sentence names
-        // that player (resolved where it lowers).
-        let decider = steps.iter().all(|step| {
-            step.modifiers()
-                .decided_by
-                .is_none_or(|_| who.is_some())
-        });
-        decider
-            && if unless_pays {
-                optional == 0
-            } else {
-                performed || optional == 1
-            }
+        // CR 608.2d: a separately printed decider is read only by a
+        // sentence that names its player (checked where it lowers).
+        decider_field(prior, outcome).is_some()
+            && prior.steps.iter().all(|step| {
+                step.modifiers()
+                    .decided_by
+                    .is_none_or(|_| who.is_some())
+            })
     })
+}
+
+/// The sentence printed just before the sentence at `path`.
+fn prior_sentence(path: &str) -> Option<String> {
+    let (list, index) = path.rsplit_once('/')?;
+    let prior = index.parse::<usize>().ok()?.checked_sub(1)?;
+    Some(format!("{list}/{prior}"))
+}
+
+/// CR 118.12, 608.2c: the one decision of `prior` that a following "if
+/// [player] does / doesn't / can't" sentence reads, as the sentence-relative
+/// path of its printed decider: an "unless [player] pays" condition's payer
+/// (CR 118.12a), the chooser of its one optional step (CR 608.2d), or the
+/// player of a lone mandatory sacrifice whose performance "if [they] do"
+/// reads (CR 701.21a).
+fn decider_field(
+    prior: &ast::Sentence,
+    outcome: ast::PlayerFilterPrecedingAction,
+) -> Option<String> {
+    let ast::Sentence {
+        condition,
+        condition_kind,
+        condition_position: None,
+        otherwise: None,
+        bindings: None,
+        after_conditional: None,
+        steps,
+    } = prior
+    else {
+        return None;
+    };
+    let mut optional = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| step.modifiers().optional);
+    match (condition.as_deref(), condition_kind) {
+        (Some(ast::Condition::Pays(_)), Some(ast::SentenceConditionKind::Unless)) => {
+            return optional.next().is_none().then(|| "condition/who".into());
+        }
+        (None, None) => {}
+        _ => return None,
+    }
+    let (index, step) = match (optional.next(), optional.next(), steps.as_slice()) {
+        (Some(one), None, _) => one,
+        (None, _, [step @ ast::Effect::Sacrifice(sacrifice)])
+            if sacrifice.optional.is_none()
+                && outcome == ast::PlayerFilterPrecedingAction::Performed =>
+        {
+            (0, step)
+        }
+        _ => return None,
+    };
+    let field = match step.modifiers().decided_by {
+        Some(_) => "decidedBy",
+        None => "who",
+    };
+    Some(format!("steps/{index}/{field}"))
 }
 
 /// CR 603.2: the one player of the triggering event a later "that player"
@@ -1851,6 +1868,48 @@ impl<'a> Walker<'a> {
                 of: Box::new(of),
             }),
         })));
+    }
+
+    /// The decider a decision condition's subject at `path` names (see
+    /// [`decider_field`]): the player accounted at the decider's printed
+    /// path, a target's controller or owner the account evaluated there
+    /// included (CR 608.2h). `None` when `path` is no such subject or the
+    /// decider has no accounted player.
+    fn decision_subject(&self, path: &str) -> Option<Candidate> {
+        let sentence = path.strip_suffix("/condition/who")?;
+        let condition = self.paths.condition(&format!("{sentence}/condition"))?;
+        let (Some(_), outcome) = super::control::decision_read(condition)? else {
+            return None;
+        };
+        let prior = prior_sentence(sentence)?;
+        let decider = format!(
+            "{prior}/{}",
+            decider_field(self.paths.sentence(&prior)?, outcome)?
+        );
+        let of = format!("{decider}/of");
+        self.out.iter().find_map(|entry| match entry {
+            RefEntry::Ref(r) if r.path == decider && r.scope.is_none() => {
+                Some(Candidate::Named((*r.r#ref).clone()))
+            }
+            RefEntry::Derived(d) if d.path == decider && d.scope.is_none() => Some(
+                Candidate::Related(d.derived.relation, (*d.derived.of).clone()),
+            ),
+            RefEntry::Evaluated(e) if e.path == decider && e.scope.is_none() => {
+                let relation = match self.paths.player(&decider)? {
+                    ast::PlayerRef::Controller(_) => PlayerRelation::Controller,
+                    ast::PlayerRef::Owner(_) => PlayerRelation::Owner,
+                    _ => return None,
+                };
+                self.out.iter().find_map(|entry| match entry {
+                    RefEntry::Ref(r) if r.path == of && r.scope.is_none() => {
+                        matches!(&*r.r#ref, ResolvedRef::Target(_))
+                            .then(|| Candidate::Related(relation, (*r.r#ref).clone()))
+                    }
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
     }
 
     fn evaluated(&mut self, path: String) {
@@ -2701,6 +2760,22 @@ impl<'a> Walker<'a> {
                 // is that instruction's own player, read per member.
                 Some(PlayerRef::They(_)) if each_player_operand(self.paths, path) => {
                     self.evaluated(path.to_owned());
+                }
+                // CR 118.12, 608.2c: the subject of "if [that player / they
+                // / the player] does / doesn't / can't" is the preceding
+                // decision's one decider, as accounted at its own printed
+                // path. This departs from the single-candidate rule below
+                // only for that subject; with no accounted decider it falls
+                // through to that rule.
+                Some(PlayerRef::ThatPlayer(_) | PlayerRef::They(_) | PlayerRef::ThePlayer(_))
+                    if let Some(decider) = self.decision_subject(path) =>
+                {
+                    match decider {
+                        Candidate::Named(player) => self.refer(path.to_owned(), player),
+                        Candidate::Related(relation, of) => {
+                            self.derive(path.to_owned(), relation, of);
+                        }
+                    }
                 }
                 // CR 603.2: "that player" is the trigger's player, or the one
                 // target player the block named.

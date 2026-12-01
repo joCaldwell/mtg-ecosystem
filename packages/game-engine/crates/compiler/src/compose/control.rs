@@ -358,36 +358,71 @@ fn peel_step(
     Ok(())
 }
 
+/// The typed actions whose generic may reaches the shared resolution-control
+/// check, as `(optional, decided_by)` field accesses.
+macro_rules! may_fields {
+    ($step:expr, $effect:ident => $fields:expr, $other:expr) => {{
+        use ast::Effect as E;
+        match $step {
+            E::CreateToken($effect) => $fields,
+            E::Damage($effect) => $fields,
+            E::DeclareTarget($effect) => $fields,
+            E::Exile($effect) => $fields,
+            E::MoveZone($effect) => $fields,
+            E::PutCounters($effect) => $fields,
+            E::ReturnToHand($effect) => $fields,
+            E::Sacrifice($effect) => $fields,
+            E::Search($effect) => $fields,
+            E::Shuffle($effect) => $fields,
+            E::ShuffleIntoLibrary($effect) => $fields,
+            E::Variant25($effect) => $fields,  // transform
+            E::Variant52($effect) => $fields,  // keyword action
+            E::Variant105($effect) => $fields, // tap / untap
+            E::Variant111($effect) => $fields, // scry / surveil
+            _ => $other,
+        }
+    }};
+}
+
 /// CR 608.2d: peel the generic may from the typed actions that reach the
 /// shared resolution-control check. Destroy, draw, life changes, discard
 /// and mill keep their own typed optional rows.
+///
+/// CR 115.1, 601.2c: a chooser that is a target player is announced with
+/// the spell's other targets, so the peeled step keeps it for
+/// [`announced_decider`] to bind before the step lowers.
 fn peel_may(step: &mut ast::Effect, path: &str) -> Option<Option<String>> {
-    macro_rules! fields {
-        ($effect:expr) => {
-            (&mut $effect.optional, &mut $effect.decided_by)
-        };
-    }
-    use ast::Effect as E;
-    let (optional, chooser) = match step {
-        E::CreateToken(effect) => fields!(effect),
-        E::Damage(effect) => fields!(effect),
-        E::DeclareTarget(effect) => fields!(effect),
-        E::Exile(effect) => fields!(effect),
-        E::MoveZone(effect) => fields!(effect),
-        E::PutCounters(effect) => fields!(effect),
-        E::ReturnToHand(effect) => fields!(effect),
-        E::Sacrifice(effect) => fields!(effect),
-        E::Search(effect) => fields!(effect),
-        E::Shuffle(effect) => fields!(effect),
-        E::ShuffleIntoLibrary(effect) => fields!(effect),
-        E::Variant25(effect) => fields!(effect), // transform
-        E::Variant52(effect) => fields!(effect), // keyword action
-        E::Variant105(effect) => fields!(effect), // tap / untap
-        E::Variant111(effect) => fields!(effect), // scry / surveil
-        _ => return None,
-    };
+    let (optional, chooser) =
+        may_fields!(step, effect => (&mut effect.optional, &mut effect.decided_by), return None);
     optional.take()?;
-    Some(chooser.take().map(|_| format!("{path}/decidedBy")))
+    let decider = chooser.is_some().then(|| format!("{path}/decidedBy"));
+    if !chooser.as_deref().is_some_and(target_chooser) {
+        *chooser = None;
+    }
+    Some(decider)
+}
+
+fn target_chooser(player: &ast::PlayerRef) -> bool {
+    match player {
+        ast::PlayerRef::TargetOpponent(target) => target.selection_id.is_some(),
+        ast::PlayerRef::TargetPlayer(target) => target.selection_id.is_some(),
+        _ => false,
+    }
+}
+
+/// The target chooser a peeled optional step still carries (its may is
+/// gone, its `decidedBy` kept by [`peel_may`]), with a copy of the step
+/// without it for the step's own lowerer.
+pub(crate) fn announced_decider(step: &ast::Effect) -> Option<(&ast::PlayerRef, ast::Effect)> {
+    let (optional, chooser) = may_fields!(
+        step,
+        effect => (effect.optional.is_some(), effect.decided_by.as_deref()),
+        return None
+    );
+    let chooser = chooser.filter(|chooser| !optional && target_chooser(chooser))?;
+    let mut copy = step.clone();
+    may_fields!(&mut copy, effect => effect.decided_by = None, ());
+    Some((chooser, copy))
 }
 
 /// CR 614.15: amount-only alternatives retain the same announcement and
