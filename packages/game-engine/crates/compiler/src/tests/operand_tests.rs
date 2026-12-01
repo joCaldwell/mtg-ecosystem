@@ -263,6 +263,7 @@ fn verbs_without_a_module_name_their_effect_tag() {
         &mut BTreeMap::new(),
         PlayerBinding::Unbound,
         Context::Spell,
+        &crate::compose::vars::VarIds::default(),
     )
     .unwrap_err();
     assert_eq!(code(failure), "verb:lose-game:unlowered");
@@ -284,6 +285,7 @@ fn counter_recipients_decode_as_generated_objects() {
         &mut BTreeMap::new(),
         PlayerBinding::Unbound,
         Context::Activated,
+        &crate::compose::vars::VarIds::default(),
     )
     .unwrap_err();
     assert_eq!(code(failure), "operand:object:unresolved");
@@ -324,6 +326,7 @@ fn counted_target_groups_lower_one_leaf_per_member_and_step() {
         &mut BTreeMap::new(),
         PlayerBinding::Unbound,
         Context::Spell,
+        &crate::compose::vars::VarIds::default(),
     )
     .unwrap();
     assert_eq!(p.target_group(), Some(2));
@@ -347,6 +350,7 @@ fn counted_target_groups_lower_one_leaf_per_member_and_step() {
         &mut BTreeMap::new(),
         PlayerBinding::Unbound,
         Context::Triggered,
+        &crate::compose::vars::VarIds::default(),
     )
     .unwrap_err();
     assert_eq!(code(failure), "operand:target:count:damage_source");
@@ -374,6 +378,7 @@ fn another_player_can_choose_their_own_optional_draw() {
                 &mut BTreeMap::new(),
                 PlayerBinding::Unbound,
                 Context::Spell,
+                &crate::compose::vars::VarIds::default(),
             )?;
             Ok(program.instructions)
         };
@@ -432,6 +437,7 @@ fn bound_x_rejects_by_name_where_its_reads_are_not_exact() {
             &mut BTreeMap::new(),
             PlayerBinding::Unbound,
             Context::Spell,
+            &crate::compose::vars::VarIds::default(),
         )
     };
     assert!(lower(json!([draw.clone()]), creatures.clone()).is_ok());

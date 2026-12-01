@@ -67,6 +67,7 @@ fn as_long_as(context: Context, condition: &ast::Condition) -> Option<kir::Cond>
         committed: crate::compose::condition::Committed::Unnamed,
         turn_history: false,
         leaf: None,
+        vars: &crate::compose::vars::VarIds::default(),
     };
     crate::compose::condition::lower(&site, "duration/condition", condition).ok()
 }
@@ -180,7 +181,8 @@ fn owners_regain(
     {
         return Err(step("gain-control", "controller:each_player"));
     }
-    let var = 0;
+    let member = cx.vars.bind();
+    let var = member.id();
     let owner = PlayerExpr::Is {
         who: Ref::BoundVar { id: var },
     };

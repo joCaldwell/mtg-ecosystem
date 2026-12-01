@@ -595,6 +595,7 @@ fn mentors_event_rejects_by_name() {
         TriggerBody::Effects(&[]),
         None,
         1,
+        &crate::compose::vars::VarIds::default(),
     )
     .unwrap_err();
     assert_eq!(failure.reason, "trigger:mentors");
@@ -3038,6 +3039,7 @@ fn delayed_registration_and_tokens_share_the_typed_effect_path() {
             &mut BTreeMap::new(),
             Context::Spell,
             PlayerBinding::Unbound,
+            &crate::compose::vars::VarIds::default(),
         )?;
         Ok::<_, Failure>(program.instructions)
     };
@@ -3136,6 +3138,7 @@ fn delayed_registration_on_self_death_uses_source_identity() {
         TriggerBody::Effects(&[ast::Sentence::deserialize(&effects[0]).unwrap()]),
         None,
         0,
+        &crate::compose::vars::VarIds::default(),
     )
     .unwrap();
     assert_eq!(
@@ -3181,6 +3184,7 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
             &mut BTreeMap::new(),
             Context::Spell,
             PlayerBinding::Unbound,
+            &crate::compose::vars::VarIds::default(),
         )?;
         Ok::<_, Failure>(program)
     };
@@ -3233,6 +3237,7 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
         index: 0,
         typed: &ast::Ability::deserialize(&raw["faces"][0]["result"]["abilities"][0]).unwrap(),
         context: Context::Spell,
+        vars: &crate::compose::vars::VarIds::default(),
     };
     let failure = control::apply(&peeled, &site, &mut program.instructions, 0, |prefix| {
         Ok(lower(prefix)?.instructions.len())
@@ -3297,6 +3302,7 @@ fn typed_reflexive_bodies_bind_payment_source_and_child_target() {
             index: 0,
             typed: &ast::Ability::deserialize(printed).unwrap(),
             context: Context::Triggered,
+            vars: &crate::compose::vars::VarIds::default(),
         };
         let typed = Vec::<ast::Sentence>::deserialize(&printed["effects"]).unwrap();
         let Some(TriggerBody::Reflexive(payment, body)) =
@@ -3992,7 +3998,7 @@ fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
         change(effects(&mut row));
         let sentences = Vec::<ast::Sentence>::deserialize(json!(effects(&mut row))).unwrap();
         assert!(control::peel(sentences.clone()).unwrap().is_plain());
-        let reason = crate::rules::reveal::block(&sentences, Context::Spell, 0)
+        let reason = crate::rules::reveal::block(&sentences, Context::Spell, 0, &VarIds::default())
             .expect("the block begins with a public reveal")
             .unwrap_err()
             .reason;
@@ -4025,6 +4031,58 @@ fn public_reveals_lower_from_typed_steps_and_reject_their_neighbours() {
         },
         "remainder",
     );
+}
+
+/// The reveal takes its ids from the ability's allocator: lowered inside an
+/// enclosing binder, the revealed prefix and the choice from it bind the
+/// next free ids, and the remainder still excludes the chosen card.
+#[test]
+fn a_reveal_inside_an_enclosing_binder_takes_the_next_ids() {
+    let mut row: serde_json::Value = serde_json::from_str(GRISLY_SALVAGE).unwrap();
+    let effects = row["faces"][0]["result"]["abilities"][0]["effects"].take();
+    let sentences = Vec::<ast::Sentence>::deserialize(effects).unwrap();
+    let vars = VarIds::default();
+    let _enclosing = vars.bind();
+    let Instruction::Kernel { node, .. } =
+        crate::rules::reveal::block(&sentences, Context::Spell, 0, &vars)
+            .expect("the block begins with a public reveal")
+            .unwrap();
+    let kir::Node::RevealTop { var: 1, body, .. } = node else {
+        panic!("{node:?}");
+    };
+    let kir::Node::Choose {
+        var: 2,
+        from: kir::SetExpr::Revealed { var: 1, .. },
+        body,
+        ..
+    } = *body
+    else {
+        panic!("{body:?}");
+    };
+    let kir::Node::Seq(moves) = *body else {
+        panic!("{body:?}");
+    };
+    assert!(matches!(
+        moves.as_slice(),
+        [
+            kir::Node::Do(kir::Verb::Move {
+                what: kir::SetExpr::Revealed {
+                    var: 2,
+                    except: None,
+                    ..
+                },
+                ..
+            }),
+            kir::Node::Do(kir::Verb::Move {
+                what: kir::SetExpr::Revealed {
+                    var: 1,
+                    except: Some(2),
+                    ..
+                },
+                ..
+            }),
+        ]
+    ));
 }
 
 const COILING_ORACLE: &str =
@@ -4280,6 +4338,7 @@ fn a_step_result_whose_producer_is_not_the_preceding_instruction_rejects() {
             &mut BTreeMap::new(),
             Context::Spell,
             PlayerBinding::Unbound,
+            &crate::compose::vars::VarIds::default(),
         )
     };
     lower(&typed).unwrap();

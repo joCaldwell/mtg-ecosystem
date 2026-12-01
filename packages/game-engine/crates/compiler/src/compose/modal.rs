@@ -254,6 +254,7 @@ pub(super) fn append_mode(
     selection: &mut SpellProgram,
     option: &[ast::Sentence],
     block: usize,
+    vars: &VarIds,
 ) -> Result<(), Failure> {
     let floor = Floor {
         targets: selection.targets.len(),
@@ -270,6 +271,7 @@ pub(super) fn append_mode(
             floor,
             ..PlayerBinding::Unbound.into()
         },
+        vars,
     )
 }
 
@@ -295,8 +297,9 @@ pub(super) fn lower(
         }
         _ => {}
     }
-    let append =
-        |mode: &mut SpellProgram, option: &[ast::Sentence]| append_mode(mode, option, site.index);
+    let append = |mode: &mut SpellProgram, option: &[ast::Sentence]| {
+        append_mode(mode, option, site.index, site.vars)
+    };
     let mut modes = Vec::with_capacity(declared.options.len());
     for option in declared.options {
         let mut mode = SpellProgram::instructions(timing);

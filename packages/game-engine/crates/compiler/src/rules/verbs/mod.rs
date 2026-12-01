@@ -65,6 +65,8 @@ pub(crate) struct StepCx<'a> {
     chosen_creature_type: Option<u32>,
     chosen_creature_type_read: bool,
     pub result_from: Option<usize>,
+    /// The ability's bound-variable ids.
+    pub vars: &'a VarIds,
 }
 
 impl StepCx<'_> {
@@ -717,6 +719,7 @@ pub(crate) fn append_spell_effects(
     slots: &mut BTreeMap<String, u32>,
     scope: impl Into<Scope>,
     context: Context,
+    vars: &VarIds,
 ) -> Result<(), Failure> {
     let scope = scope.into();
     let player_binding = scope.player;
@@ -768,7 +771,7 @@ pub(crate) fn append_spell_effects(
     // CR 701.20a-b: a public reveal of the controller's library prefix and
     // the instructions that read it are the whole block.
     if declared.is_none()
-        && let Some(instruction) = reveal::block(effects, context, source_block)
+        && let Some(instruction) = reveal::block(effects, context, source_block, vars)
     {
         program.instructions.push(instruction?);
         return Ok(());
@@ -846,6 +849,7 @@ pub(crate) fn append_spell_effects(
                 chosen_creature_type: None,
                 chosen_creature_type_read: false,
                 result_from: None,
+                vars,
             },
             sentence,
         )?;
@@ -874,6 +878,7 @@ pub(crate) fn append_spell_effects(
                 chosen_creature_type: None,
                 chosen_creature_type_read: false,
                 result_from: None,
+                vars,
             };
             // CR 701.23a, 701.24a: a search run spans its reveal, move and
             // shuffle steps. Neither run reads a bound X.
@@ -910,8 +915,9 @@ pub(crate) fn append_spell_effects(
                 };
                 // CR 701.47a: creation, choice, counters and the additive
                 // type change occur during one resolution.
+                let army = vars.bind();
                 let chosen = kir::SetExpr::Pool {
-                    pool: kir::Ref::BoundVar { id: 0 },
+                    pool: kir::Ref::BoundVar { id: army.id() },
                 };
                 program.instructions.extend([
                     Instruction::Kernel {
@@ -944,7 +950,7 @@ pub(crate) fn append_spell_effects(
                     Instruction::Kernel {
                         source_block,
                         node: kir::Node::Choose {
-                            var: 0,
+                            var: army.id(),
                             chooser: PlayerExpr::you(context),
                             from: armies,
                             minimum: Amount::fixed(1),
@@ -1068,7 +1074,10 @@ pub(crate) fn append_spell_effects(
                 if !matches!(*choice.who, ast::PlayerRef::You(_)) || reads(at..at + 2) {
                     return Err(step("choose-value", "unlowered"));
                 }
-                let var = 0;
+                // CR 205.3m: the chosen type is bound while the next step,
+                // which reads it, is lowered.
+                let chosen = vars.bind();
+                let var = chosen.id();
                 cx.chosen_creature_type = Some(var);
                 let Instruction::Kernel { node, .. } = lower_step(&mut cx, next)?;
                 if !cx.chosen_creature_type_read || cx.result_from.is_some() {
@@ -1503,6 +1512,7 @@ mod tests {
             result_from: None,
             chosen_creature_type: None,
             chosen_creature_type_read: false,
+            vars: &crate::compose::vars::VarIds::default(),
         };
         let player = PlayerExpr::target(0);
         assert_eq!(

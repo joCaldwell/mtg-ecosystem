@@ -116,6 +116,7 @@ pub(crate) fn triggered_effects(
     effects: &[ast::Sentence],
     block: usize,
     program: &mut SpellProgram,
+    vars: &VarIds,
 ) -> Result<(), Failure> {
     fn draws_quantity(step: &ast::Effect) -> bool {
         match step {
@@ -184,6 +185,7 @@ pub(crate) fn triggered_effects(
             &mut BTreeMap::new(),
             trigger_scope(condition),
             Context::Triggered,
+            vars,
         )?;
     }
     Ok(())
