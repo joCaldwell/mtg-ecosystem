@@ -5,11 +5,7 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -26,7 +22,7 @@ const GOLLUM: &str = record!("0296d57e-e5b9-456f-bb21-eb584adefb4c");
 const BOOMERANG: &str = record!("dc4a4996-108a-4aac-850f-2d9f76403446");
 
 fn lower(raw: &str) -> Definition {
-    match mtg_witness::compile(mtg_witness::R5_MANIFEST, raw) {
+    match mtg_witness::compile_pinned(raw) {
         mtg_compiler::CompileResult::Lowered { definition } => *definition,
         outcome => panic!("two-part witness did not lower: {outcome:?}"),
     }
@@ -728,7 +724,7 @@ fn two_part_layouts_outside_this_checkpoint_reject_by_name() {
     ];
     for (layout, raw) in cases {
         let mtg_compiler::CompileResult::Unsupported { path, reason } =
-            mtg_witness::compile(mtg_witness::R5_MANIFEST, raw)
+            mtg_witness::compile_pinned(raw)
         else {
             panic!("{layout} did not reject");
         };
@@ -737,12 +733,12 @@ fn two_part_layouts_outside_this_checkpoint_reject_by_name() {
     }
     // A trigger on a transform event has no executor yet.
     assert!(matches!(
-        mtg_witness::compile(mtg_witness::R5_MANIFEST, HEIRLOOM),
+        mtg_witness::compile_pinned(HEIRLOOM),
         mtg_compiler::CompileResult::Unsupported { .. }
     ));
     // Gollum's Adventure passes the layout gate but not its own text.
     assert!(matches!(
-        mtg_witness::compile(mtg_witness::R5_MANIFEST, GOLLUM),
+        mtg_witness::compile_pinned(GOLLUM),
         mtg_compiler::CompileResult::Unsupported { .. }
     ));
 }
@@ -837,46 +833,27 @@ fn transform_ability_snapshot_rejects_impossible_faces() {
 
 const PIGEONS: &str = record!("2d30a634-43c6-4e78-ba10-7ef7ee17ac40");
 
-/// No frozen transforming card creates a delayed trigger at this checkpoint.
-/// This test-only layout pairs two exact R5 faces: Carrier Pigeons, whose
-/// enters trigger creates one, and Ulvenwald Abomination, which has none.
-fn delayed_transform_record() -> String {
-    use serde_json::{Value, json};
-    let mut card: Value = serde_json::from_str(PIGEONS).unwrap();
-    let captive: Value = serde_json::from_str(CAPTIVE).unwrap();
-    let mut front = card["source"].clone();
-    for key in ["layout", "card_faces"] {
-        front.as_object_mut().unwrap().remove(key);
-    }
-    let back = captive["source"]["card_faces"][1].clone();
-    let source = card["source"].as_object_mut().unwrap();
-    for key in ["oracle_text", "mana_cost", "power", "toughness", "colors"] {
-        source.remove(key);
-    }
-    source.insert("layout".into(), json!("transform"));
-    source.insert(
-        "name".into(),
-        json!("Carrier Pigeons // Ulvenwald Abomination"),
-    );
-    source.insert("card_faces".into(), json!([front, back]));
-    let mut back_parse = captive["faces"][1].clone();
-    back_parse["sourceFaceIndex"] = json!(1);
-    card["faces"].as_array_mut().unwrap().push(back_parse);
-    let abilities = json!([
-        card["faces"][0]["result"]["abilities"],
-        card["faces"][1]["result"]["abilities"],
-    ]);
-    card["astSha256"] = json!(sha256(abilities.to_string().as_bytes()));
-    card["sourceSha256"] = json!(sha256(card["source"].to_string().as_bytes()));
-    card.to_string()
+/// Pair the already lowered Pigeons trigger with a transform back face.
+fn delayed_transform_definition() -> Definition {
+    crate::pair_faces(
+        FaceLayout::Transforming,
+        lower(PIGEONS),
+        *lower(CAPTIVE).back_face.unwrap(),
+    )
 }
 
 #[test]
 fn delayed_trigger_keeps_the_face_that_created_it() {
-    let raw = delayed_transform_record();
-    let printed = lower(&raw);
+    let printed = delayed_transform_definition();
     assert_eq!(printed.layout, FaceLayout::Transforming);
-    let mut setup = board(&[&raw])
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    catalog.definitions.push(printed);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut setup = Board::new(catalog, "delayed-transform")
+        .step(TurnStep::PrecombatMain)
+        .seats(2)
         .permanent_or_hand("Carrier Pigeons", 0, 0, true)
         .libraries("Plains", 2);
     for _ in 0..4 {

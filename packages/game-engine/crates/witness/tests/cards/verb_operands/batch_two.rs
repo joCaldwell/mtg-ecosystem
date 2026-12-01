@@ -3,53 +3,30 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 
-const R6: &str = include_str!(
-    "../../../../../tests/fixtures/archive-manifest-r6-candidate-6a4226a5e7c5ed8d0044770ac4ededc8c2e5586217b80e53b454dd4a9f952b37.json"
-);
-
 macro_rules! frozen {
     ($id:literal) => {
-        (
-            include_str!(concat!(
-                "../../../../../tests/fixtures/phase1-r5/",
-                $id,
-                ".json"
-            )),
-            include_str!(concat!(
-                "../../../../../tests/fixtures/phase1-r6/",
-                $id,
-                ".json"
-            )),
-        )
+        include_str!(concat!(
+            "../../../../../tests/fixtures/cards/",
+            $id,
+            ".json"
+        ))
     };
 }
 
-/// Both cuts of a frozen card reject at `path` with `reason`.
 #[track_caller]
-fn rejects((r5, r6): (&str, &str), path: &str, reason: &str) {
-    for (manifest, raw) in [(mtg_witness::R5_MANIFEST, r5), (R6, r6)] {
-        let result = mtg_witness::compile(manifest, raw);
-        assert!(
-            matches!(&result, mtg_compiler::CompileResult::Unsupported { path: actual, reason: why }
-                if actual == path && why == reason),
-            "expected {path} {reason}, got {result:?}"
-        );
-    }
+fn rejects(raw: &str, path: &str, reason: &str) {
+    crate::rejects_at(mtg_witness::CURRENT_MANIFEST, raw, path, reason);
 }
 
-fn scenario(cards: &[(&str, &str)]) -> Board {
+fn scenario(cards: &[&str]) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &(r5, r6) in cards {
-        for (manifest, raw) in [(mtg_witness::R5_MANIFEST, r5), (R6, r6)] {
-            let result = mtg_witness::compile(manifest, raw);
-            let mtg_compiler::CompileResult::Lowered { definition } = result else {
-                panic!("frozen operand witness failed: {result:?}");
-            };
-            definition_tiers(&definition).unwrap();
-            if manifest == R6 {
-                catalog.definitions.push(*definition);
-            }
-        }
+    for raw in cards {
+        let result = mtg_witness::compile_pinned(raw);
+        let mtg_compiler::CompileResult::Lowered { definition } = result else {
+            panic!("frozen operand witness failed: {result:?}");
+        };
+        definition_tiers(&definition).unwrap();
+        catalog.definitions.push(*definition);
     }
     catalog
         .definitions

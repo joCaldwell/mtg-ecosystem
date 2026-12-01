@@ -54,6 +54,66 @@ mod triggers;
 mod verb_operands;
 mod ward;
 
+/// Build a checked private two-face fixture from already lowered faces.
+/// The composite source and provenance belong only to the runtime test.
+fn pair_faces(
+    layout: mtg_contracts::FaceLayout,
+    mut front: mtg_contracts::Definition,
+    mut back: mtg_contracts::Definition,
+) -> mtg_contracts::Definition {
+    use mtg_contracts::{FaceLayout, sha256};
+    use serde_json::{Value, json};
+
+    let mut source: Value = serde_json::from_str(&front.provenance.source_json).unwrap();
+    let back_source: Value = serde_json::from_str(&back.provenance.source_json).unwrap();
+    let printed_back = if back_source["card_faces"].is_array() {
+        back_source["card_faces"][1].clone()
+    } else {
+        back_source
+    };
+    let identity: std::collections::BTreeSet<_> = front
+        .characteristics
+        .color_identity
+        .iter()
+        .chain(&back.characteristics.color_identity)
+        .copied()
+        .collect();
+    let identity: Vec<_> = identity.into_iter().collect();
+    source["card_faces"] = json!([source.clone(), printed_back]);
+    source["layout"] = json!(match layout {
+        FaceLayout::ModalDoubleFaced => "modal_dfc",
+        FaceLayout::Transforming => "transform",
+        _ => panic!("unsupported synthetic face layout"),
+    });
+    source["name"] = json!(format!("{} // {}", front.name, back.name));
+    source["color_identity"] = json!(identity);
+
+    front.layout = layout;
+    front.characteristics.color_identity.clone_from(&identity);
+    back.characteristics.color_identity = identity;
+    if layout == FaceLayout::Transforming {
+        back.characteristics.front_face_mana_value =
+            Some(front.characteristics.printed_mana_value());
+    }
+    back.oracle_id.clone_from(&front.oracle_id);
+    front.provenance.source_json = source.to_string();
+    front.provenance.source_sha256 = sha256(front.provenance.source_json.as_bytes());
+    front.provenance.ast_sha256 = sha256(
+        format!(
+            "[{},{}]",
+            front.provenance.abilities_json, back.provenance.abilities_json
+        )
+        .as_bytes(),
+    );
+    let back_abilities = std::mem::take(&mut back.provenance.abilities_json);
+    back.provenance.clone_from(&front.provenance);
+    back.provenance.abilities_json = back_abilities;
+    front.back_face = Some(Box::new(back));
+    front.capabilities = front.requirements();
+    front.validate().unwrap();
+    front
+}
+
 fn has_verb(
     definition: &mtg_contracts::Definition,
     mut predicate: impl FnMut(&mtg_contracts::kir::Verb) -> bool,
@@ -80,11 +140,11 @@ fn has_verb(
         })
 }
 
-/// A frozen R5 card the block account declines rejects whole, located at
+/// A frozen card the block account declines rejects whole, located at
 /// `account` with the declined shape, and never lowers through another path.
 #[track_caller]
 fn account_rejects(raw: &str, reason: &str) {
-    account_rejects_in(mtg_witness::R5_MANIFEST, raw, reason);
+    account_rejects_in(mtg_witness::CURRENT_MANIFEST, raw, reason);
 }
 
 /// [`account_rejects`] for a record compiled under `manifest`, such as an

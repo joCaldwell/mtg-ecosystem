@@ -7,7 +7,7 @@ macro_rules! frozen {
     ($id:literal) => {
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/phase1-r5/",
+            "/../../tests/fixtures/cards/",
             $id,
             ".json"
         ))

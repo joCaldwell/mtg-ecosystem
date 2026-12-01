@@ -4,31 +4,22 @@
 use mtg_compiler::CompileResult;
 use mtg_contracts::kir::definition_tiers;
 use mtg_core::testkit::*;
-use mtg_witness::compile as compile_fixture;
+use mtg_witness::compile_pinned as compile_fixture;
 
-const HEADER: &str = include_str!(
-    "../../../../tests/fixtures/archive-manifest-r6-candidate-1732e894984e0574d8ae100411c9f01fc22aca12baaa46cd64bc43d7fab7b4af.json"
-);
 macro_rules! frozen {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r6/1732e894984e0574d8ae100411c9f01fc22aca12baaa46cd64bc43d7fab7b4af/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 const HYDRA: &str = frozen!("b14d05c0-fe10-4079-a90e-0aea1a8fd375");
 const DRUDGE: &str = frozen!("1c6a0d19-c7dd-4353-95ad-dfdef2d5d2d9");
 const HELLKITE: &str = frozen!("6e64f1e0-ddd6-4ee7-8797-086e234b02e8");
 const PADEEM: &str = frozen!("0c7ba712-6a99-4d2f-9242-a2163a11f69c");
-const UNEARTH: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/4e0b647a-6e1a-421b-bca9-8d5e346bda80.json");
-const THINK_TWICE: &str =
-    include_str!("../../../../tests/fixtures/phase1-r5/fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4.json");
+const UNEARTH: &str = frozen!("4e0b647a-6e1a-421b-bca9-8d5e346bda80");
+const THINK_TWICE: &str = frozen!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 
 fn lowered(raw: &str) -> mtg_contracts::Definition {
-    let result = compile_fixture(HEADER, raw);
+    let result = compile_fixture(raw);
     let CompileResult::Lowered { definition } = result else {
         panic!("whole-card witness did not lower: {result:?}");
     };
@@ -38,18 +29,8 @@ fn lowered(raw: &str) -> mtg_contracts::Definition {
 
 fn board(card: &str, extra: Option<&str>, step: TurnStep) -> Board {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    for (manifest, raw) in [(HEADER, card)]
-        .into_iter()
-        .chain(extra.map(|raw| (mtg_witness::R5_MANIFEST, raw)))
-    {
-        let CompileResult::Lowered { definition } = compile_fixture(manifest, raw) else {
-            panic!(
-                "whole-card witness did not lower: {:?}",
-                compile_fixture(manifest, raw)
-            );
-        };
-        definition_tiers(&definition).unwrap();
-        catalog.definitions.push(*definition);
+    for raw in std::iter::once(card).chain(extra) {
+        catalog.definitions.push(lowered(raw));
     }
     catalog
         .definitions
@@ -335,7 +316,7 @@ fn grammar_batch_two_announced_x_neighbours_lower_as_whole_cards() {
         frozen!("e38e3723-05f5-4a51-8364-1cda19f9cc49"),
         frozen!("fa8e5291-1a50-4c05-820c-8ae756364d33"),
     ] {
-        let result = compile_fixture(HEADER, raw);
+        let result = compile_fixture(raw);
         let CompileResult::Lowered { definition } = result else {
             panic!("frozen announced-X witness did not lower: {result:?}");
         };

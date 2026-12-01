@@ -2,7 +2,7 @@
 //! public decisions, outcomes and replay agreement. Not a player API.
 use crate::BUILD;
 use mtg_compiler::fixtures;
-use mtg_contracts::{Color, Quantity, canonical, digest, sha256, strict_read};
+use mtg_contracts::{Color, Quantity, accepted_archives, canonical, digest, sha256};
 use mtg_core::{
     Action, Advance, Answer, Budget, Candidate, Decision, Game, Observation, PlayerId, Prepared,
     QueryRejection, QueryResult, QueryValue, Reason, ReplayJournal, ScenarioConfig, TraceMode,
@@ -13,7 +13,13 @@ use serde_json::{Value, json};
 
 const MAX_BYTES: usize = 65_536;
 const WORK: u64 = 1_024;
-const SOURCE_NAMES: [&str; 5] = ["forest", "grizzly-bears", "island", "unsummon", "isamaru"];
+const SOURCES: [(&str, &str); 5] = [
+    ("forest", "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6"),
+    ("grizzly-bears", "14c8f55d-d177-4c25-a931-ebeb9e6062a0"),
+    ("isamaru", "cfb756dd-6fe1-430a-8f04-8b10cac62a86"),
+    ("island", "b2c6aa39-2d2a-459c-a555-fb48ba993373"),
+    ("unsummon", "837182db-1bf3-4a2c-bd01-1af9d9873561"),
+];
 const SCENARIO: &str = "land-return-mana-priority-smoke-v1";
 const CLASSIFICATION: &str = "trusted_host_diagnostic_not_player_payload";
 
@@ -45,11 +51,11 @@ fn short(text: &str) -> String {
     }
     out
 }
-fn smoke_sources() -> impl Iterator<Item = (&'static str, &'static str)> {
-    fixtures::FILES.iter().filter_map(|&(path, raw)| {
-        let name = path.strip_prefix("phase1-r5/")?.strip_suffix(".json")?;
-        SOURCE_NAMES.contains(&name).then_some((name, raw))
-    })
+fn embedded_file(path: &str) -> Result<&'static str, String> {
+    fixtures::FILES
+        .iter()
+        .find_map(|&(name, raw)| (name == path).then_some(raw))
+        .ok_or_else(|| format!("missing embedded smoke input {path}"))
 }
 fn identity() -> Value {
     json!({
@@ -57,30 +63,43 @@ fn identity() -> Value {
         "opt_level": BUILD.opt_level, "debug_assertions": BUILD.debug_assertions,
         "target": BUILD.target,
         "smoke_source_sha256": sha256(include_str!("smoke.rs").as_bytes()),
-        "cli_source_sha256": sha256(include_str!("main.rs").as_bytes()),
-        "manifest_sha256": sha256(include_bytes!("../../../tests/fixtures/archive-manifest-phase1-r5.json")),
-        "records": smoke_sources().map(|(name, raw)|
-            json!({"fixture":name,"sha256":sha256(raw.as_bytes())})).collect::<Vec<_>>()
+        "cli_source_sha256": sha256(include_str!("main.rs").as_bytes())
     })
 }
-fn prepare() -> Result<Prepared, String> {
-    // Compile all five pinned R5 sources before admitting the scenario.
+fn prepare(identity: &mut Value) -> Result<Prepared, String> {
+    // Compile the pinned smoke sources before admitting the scenario.
     let catalog = mtg_compiler::catalog::embedded_catalog("base")
         .map_err(|e| format!("base catalog: {}", short(&e.to_string())))?;
-    let mut sources = smoke_sources()
-        .map(|(_, raw)| {
-            strict_read::<Value>(raw).map(|r| r["oracleIdentity"].as_str().map(str::to_owned))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    sources.sort();
-    let pool: Vec<_> = catalog
+    let expected: std::collections::BTreeSet<_> = SOURCES.into_iter().map(|(_, id)| id).collect();
+    let actual: std::collections::BTreeSet<_> = catalog
         .definitions
         .iter()
-        .map(|d| Some(d.oracle_id.clone()))
+        .map(|d| d.oracle_id.as_str())
         .collect();
-    if pool != sources {
+    if actual != expected {
         return Err("base catalog is not the five smoke sources".into());
     }
+    let header = &catalog.definitions[0].provenance.archive_manifest_sha256;
+    if catalog
+        .definitions
+        .iter()
+        .any(|d| &d.provenance.archive_manifest_sha256 != header)
+    {
+        return Err("smoke sources come from different archives".into());
+    }
+    let archive = accepted_archives()?
+        .iter()
+        .find(|archive| &archive.manifest_sha256 == header)
+        .ok_or("smoke archive is missing from the registry")?;
+    identity["manifest_sha256"] = sha256(embedded_file(&archive.manifest_file)?.as_bytes()).into();
+    let records = SOURCES
+        .into_iter()
+        .map(|(name, id)| {
+            let raw = embedded_file(&format!("cards/{id}.json"))?;
+            Ok(json!({"fixture": name, "sha256": sha256(raw.as_bytes())}))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    identity["records"] = records.into();
     Prepared::admit(catalog, ScenarioConfig::land_return())
 }
 fn observe(game: &Game) -> Result<Observation, String> {
@@ -154,7 +173,7 @@ fn assert_outcome(point: &Checkpoint, index: usize) -> Result<(), String> {
     Ok(())
 }
 fn execute(artifact: &mut Artifact) -> Result<(), String> {
-    let prepared = prepare()?;
+    let prepared = prepare(&mut artifact.identity)?;
     artifact.identity["catalog_sha256"] = prepared.catalog_digest().into();
     artifact.identity["config_sha256"] = digest(prepared.config())?.into();
     let mut game = Game::with_trace(prepared.clone(), TraceMode::Off);

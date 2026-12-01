@@ -6,19 +6,18 @@ fn prepared(rows: &[(&str, bool)]) -> Prepared {
     let mut c = FixtureCatalog::Witness.get().clone();
     for raw in [
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/f90fe86c-5cca-483b-93c2-6e856fa01c88.json"
+            "../../../../../tests/fixtures/cards/f90fe86c-5cca-483b-93c2-6e856fa01c88.json"
         ),
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/2bda1fb1-528c-4e66-89f1-bb1a85e9181e.json"
+            "../../../../../tests/fixtures/cards/2bda1fb1-528c-4e66-89f1-bb1a85e9181e.json"
         ),
         include_str!(
-            "../../../../../tests/fixtures/phase1-r5/6ad8011d-3471-4369-9d68-b264cc027487.json"
+            "../../../../../tests/fixtures/cards/6ad8011d-3471-4369-9d68-b264cc027487.json"
         ),
     ] {
-        let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile(
-            include_str!("../../../../../tests/fixtures/archive-manifest-phase1-r5.json"),
-            raw,
-        ) else {
+        let mtg_compiler::CompileResult::Lowered { definition } =
+            mtg_witness::compile(mtg_witness::CURRENT_MANIFEST, raw)
+        else {
             panic!("source")
         };
         if let Some(existing) = c.definition_by_oracle_id(&definition.oracle_id) {

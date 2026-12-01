@@ -1,4 +1,4 @@
-//! Pronoun antecedents on exact frozen R5 rows, lowered through the
+//! Pronoun antecedents on exact frozen rows, lowered through the
 //! composition entry points without the archive's reference resolution, so
 //! the Rust rule must be right on its own. Each case has a neighbour with
 //! the opposite outcome. CR 110.1, 201.5, 400.7, 608.2b-c, 608.2h, 700.2,
@@ -10,11 +10,7 @@ use crate::reference_trace::{Bound, Resolved, traced};
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -30,7 +26,7 @@ const BOGARDAN_PHOENIX: &str = record!("72586a7a-3c73-4012-8664-1db0f268eb60");
 const GILDED_SCUTTLER: &str = record!("093f6123-6b1d-456f-a526-8740bc969b4e");
 const SYGGS_COMMAND: &str = record!("7fe5baab-b182-4cd9-bea5-912ce9b1464a");
 const BRIGHTMARE: &str = record!("32025108-0dba-40bd-88db-5fcc48e3d054");
-const R5: &str = include_str!("../../../../tests/fixtures/archive-manifest-phase1-r5.json");
+use crate::tests::CURRENT;
 
 fn printed(kind: CardKind) -> Card<'static> {
     Card {
@@ -181,7 +177,7 @@ fn a_cast_spell_is_read_but_never_acted_on() {
 /// CR 400.7, 701.21a: Riveteers Overlook's "when this land enters,
 /// sacrifice it" moves the entering land, the trigger's event object, to the
 /// graveyard. A later step that acts on "it" would mean the card there, a
-/// new object the event no longer names, so it rejects. No R5 card prints
+/// new object the event no longer names, so it rejects. No frozen card prints
 /// that sequence, so the case joins the Overlook's frozen sacrifice sentence
 /// with Bogardan Phoenix's frozen "put a death counter on it"; the
 /// Phoenix's own "return it to the battlefield" is not lowered at all.
@@ -309,7 +305,7 @@ fn a_later_modes_pronoun_sees_only_its_own_targets() {
 #[test]
 fn up_to_one_target_life_reads_admit_only_the_target_read_itself() {
     use mtg_contracts::kir::{ExecutionTier, definition_tiers};
-    let CompileResult::Lowered { definition } = compile(R5, BRIGHTMARE) else {
+    let CompileResult::Lowered { definition } = compile(CURRENT, BRIGHTMARE) else {
         panic!("Brightmare must lower");
     };
     assert!(

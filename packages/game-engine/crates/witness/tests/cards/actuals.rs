@@ -1,5 +1,5 @@
 //! E1 parity gate for creation, battlefield entry, zone movement and counters from
-//! exact frozen R5 source on private boards. One writer publishes each
+//! exact current-cut source on private boards. One writer publishes each
 //! member as an `Actual`; history, trigger matching, delayed watchers and
 //! mana reversal read its facets. Every family agrees across all four trace
 //! modes (state digest, pending and placed triggers, ledger, the next
@@ -12,11 +12,7 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -54,7 +50,7 @@ fn prepared(records: &[&str], cards: impl FnOnce(Board) -> Board) -> Prepared {
 fn exact_catalog(records: &[&str]) -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in records {
-        let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+        let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
             panic!("frozen actuals witness failed: {result:?}");
         };

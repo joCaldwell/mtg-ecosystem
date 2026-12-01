@@ -523,7 +523,7 @@ mod tests {
     #[test]
     fn library_shapes_keep_the_printed_searcher_and_single_top_placement() {
         let worldly: Value = serde_json::from_str(include_str!(
-            "../../../../../tests/fixtures/phase1-r5/e8863518-0bfa-49c3-8c6e-6c9116a81051.json"
+            "../../../../../tests/fixtures/cards/e8863518-0bfa-49c3-8c6e-6c9116a81051.json"
         ))
         .unwrap();
         let steps = &worldly["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"];
@@ -564,7 +564,7 @@ mod tests {
     #[test]
     fn found_cards_share_only_a_land_type() {
         let myriad: Value = serde_json::from_str(include_str!(
-            "../../../../../tests/fixtures/phase1-r7/2549bc57-9ffb-4053-9f10-f2a5f792b845.json"
+            "../../../../../tests/fixtures/cards/2549bc57-9ffb-4053-9f10-f2a5f792b845.json"
         ))
         .unwrap();
         let find = &myriad["faces"][0]["result"]["abilities"][2]["effects"][0]["steps"][0]["for"];
@@ -587,7 +587,7 @@ mod tests {
     #[test]
     fn library_shapes_split_only_one_tapped_land_and_the_remainder() {
         let cultivate: Value = serde_json::from_str(include_str!(
-            "../../../../../tests/fixtures/phase1-r5/8b755881-a72d-4e21-a369-d2924eb4585a.json"
+            "../../../../../tests/fixtures/cards/8b755881-a72d-4e21-a369-d2924eb4585a.json"
         ))
         .unwrap();
         let members =

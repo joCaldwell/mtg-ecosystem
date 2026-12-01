@@ -1,5 +1,5 @@
 //! SPECIAL-MANA: activated abilities whose costs announce two-color hybrid,
-//! single-color Phyrexian and X symbols, from exact frozen R5 source. Each
+//! single-color Phyrexian and X symbols, from exact current-cut source. Each
 //! symbol is announced as the ability is activated, before targets, and the
 //! total cost adds what was announced (CR 107.3a, 107.4e-f, 119.4, 601.2b,
 //! 601.2f-h, 602.2b, 733.1).
@@ -9,7 +9,7 @@ use super::*;
 macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(
-            "../../../../../tests/fixtures/phase1-r5/",
+            "../../../../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -488,7 +488,7 @@ fn simulator_searches_past_a_useless_small_x() {
 #[test]
 fn simulator_scores_each_x_across_hybrid_announcements() {
     let mtg_compiler::CompileResult::Lowered { definition } =
-        mtg_witness::compile(mtg_witness::R5_MANIFEST, SILKLASH_SPIDER)
+        mtg_witness::compile_pinned(SILKLASH_SPIDER)
     else {
         panic!("frozen Silklash Spider lowers");
     };

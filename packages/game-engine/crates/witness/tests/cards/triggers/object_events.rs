@@ -1,4 +1,4 @@
-//! Frozen R5 witnesses for leaves-the-battlefield, block and damaged-
+//! current-cut witnesses for leaves-the-battlefield, block and damaged-
 //! permanent events (CR 120.3, 509.3a, 509.3c, 603.6c, 603.10a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;

@@ -482,7 +482,7 @@ mod tests {
     #[test]
     fn library_shapes_read_only_players_who_drew_a_card_this_way() {
         let kwain: Value = serde_json::from_str(include_str!(
-            "../../../../../tests/fixtures/phase1-r5/ce6a85b5-e249-4582-a6be-ce200da5fd53.json"
+            "../../../../../tests/fixtures/cards/ce6a85b5-e249-4582-a6be-ce200da5fd53.json"
         ))
         .unwrap();
         let filter =

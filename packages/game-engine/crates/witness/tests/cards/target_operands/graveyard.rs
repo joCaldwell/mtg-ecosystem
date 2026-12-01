@@ -1,4 +1,4 @@
-//! Frozen R5 announcement, resolution and entry decisions (CR 115.3,
+//! current-cut announcement, resolution and entry decisions (CR 115.3,
 //! 303.4f, 400.7, 601.2c, 608.2b-c, 608.2h and 614.12).
 use super::*;
 

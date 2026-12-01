@@ -1,4 +1,4 @@
-//! CR 505.4, 603.3, 704.5s, 714: frozen R5 Sagas and their chapter invocations.
+//! CR 505.4, 603.3, 704.5s, 714: current-cut Sagas and their chapter invocations.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_compiler::CompileResult;
 use mtg_contracts::kir::{
@@ -10,11 +10,7 @@ use mtg_sim::policy::{Policy, Strategy};
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -28,7 +24,7 @@ const GAMES: &str = record!("58934f6d-1aa2-414c-85c6-955a1e26d675");
 const CLASH: &str = record!("b1c38b70-575d-4d87-bc50-0b77b48ee823");
 
 fn compile(raw: &str) -> CompileResult {
-    mtg_witness::compile(mtg_witness::R5_MANIFEST, raw)
+    mtg_witness::compile_pinned(raw)
 }
 
 fn lower(raw: &str) -> Definition {

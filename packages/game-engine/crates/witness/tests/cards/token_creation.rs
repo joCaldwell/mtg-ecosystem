@@ -1,4 +1,4 @@
-//! Counted and specified token creation from exact frozen R5 source on
+//! Counted and specified token creation from exact current-cut source on
 //! private boards (CR 111.1-111.4, 111.10, 608.2h, 614.1c): predefined
 //! Treasures from a reviewed trigger, a count read as the ability resolves,
 //! "a token for each [filter]", keywords and tokens entering tapped. Tokens
@@ -11,11 +11,7 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -30,7 +26,7 @@ const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+    let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("frozen token witness failed: {result:?}");
     };

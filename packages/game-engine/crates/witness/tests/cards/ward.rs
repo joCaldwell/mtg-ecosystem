@@ -1,4 +1,4 @@
-//! Ward from exact frozen R5 source on private boards (CR 702.21a):
+//! Ward from exact current-cut source on private boards (CR 702.21a):
 //! "Whenever this permanent becomes the target of a spell or ability an
 //! opponent controls, counter that spell or ability unless that player pays
 //! [cost]." The trigger names the targeting stack object without targeting it
@@ -14,11 +14,7 @@ use mtg_core::testkit::*;
 
 macro_rules! record {
     ($id:literal) => {
-        include_str!(concat!(
-            "../../../../tests/fixtures/phase1-r5/",
-            $id,
-            ".json"
-        ))
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
 }
 
@@ -33,7 +29,7 @@ const P1: PlayerId = PlayerId(1);
 const P2: PlayerId = PlayerId(2);
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+    let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("frozen ward witness must lower: {result:?}");
     };
@@ -42,7 +38,7 @@ fn lowered(raw: &str) -> Definition {
 }
 
 fn rejected(raw: &str) -> String {
-    format!("{:?}", mtg_witness::compile(mtg_witness::R5_MANIFEST, raw))
+    format!("{:?}", mtg_witness::compile_pinned(raw))
 }
 
 fn board(seats: u8) -> Board {

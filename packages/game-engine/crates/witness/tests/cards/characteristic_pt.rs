@@ -1,4 +1,4 @@
-//! Characteristic-defining power and toughness from exact frozen R5 source.
+//! Characteristic-defining power and toughness from exact current-cut source.
 //! Pinned CR 107.3, 208.2a, 604.3, 613.4a, 613.4c, 704.5f:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::planeswalker::JACE;
@@ -9,7 +9,7 @@ macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/phase1-r5/",
+            "/../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -25,7 +25,7 @@ const SQUAWKROASTER: &str = record!("6b79404b-2fae-41fb-994c-d4cd895e8f09");
 const NISHOBA_BRAWLER: &str = record!("c501e577-5137-4dd6-b923-95408b78258a");
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile(mtg_witness::R5_MANIFEST, raw);
+    let result = mtg_witness::compile_pinned(raw);
     let mtg_compiler::CompileResult::Lowered { definition } = result else {
         panic!("frozen CDA witness must lower: {result:?}");
     };
@@ -129,10 +129,7 @@ fn cda_lowers_as_a_static_in_every_zone() {
             power: Some(Amount::Count { set: SetExpr::Matching { zone: ZoneExpr::Hand { .. }, filter } }),
             toughness: Some(_),
         } if filter.0.is_empty())));
-    let soul = format!(
-        "{:?}",
-        mtg_witness::compile(mtg_witness::R5_MANIFEST, SOUL_OF_ETERNITY)
-    );
+    let soul = format!("{:?}", mtg_witness::compile_pinned(SOUL_OF_ETERNITY));
     assert!(soul.contains("static:cda-pt:amount:life_total"), "{soul}");
 }
 

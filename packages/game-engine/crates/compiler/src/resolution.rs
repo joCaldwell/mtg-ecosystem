@@ -1770,7 +1770,7 @@ mod tests {
     #[test]
     fn modal_step_map_requires_paths_in_order_and_their_expected_scope() {
         let row: Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/phase1-r5/387ae7be-1cb5-4ae8-bb63-edf4941945a9.json"
+            "../../../tests/fixtures/cards/387ae7be-1cb5-4ae8-bb63-edf4941945a9.json"
         ))
         .unwrap();
         let printed = &row["faces"][0]["result"]["abilities"];
@@ -1810,12 +1810,8 @@ mod tests {
     #[test]
     fn only_a_proved_rider_on_the_first_activated_step_is_closed() {
         for fixture in [
-            include_str!(
-                "../../../tests/fixtures/phase1-r5/36937483-30cb-449a-8028-75017a124922.json"
-            ),
-            include_str!(
-                "../../../tests/fixtures/phase1-r5/f9d3b046-0b95-4103-a630-4b3fb88bb60b.json"
-            ),
+            include_str!("../../../tests/fixtures/cards/36937483-30cb-449a-8028-75017a124922.json"),
+            include_str!("../../../tests/fixtures/cards/f9d3b046-0b95-4103-a630-4b3fb88bb60b.json"),
         ] {
             let row: Value = serde_json::from_str(fixture).unwrap();
             let ability = row.pointer("/faces/0/result/abilities/1").unwrap().clone();

@@ -1,4 +1,4 @@
-//! SPECIAL-MANA: monocolored hybrid symbols `{2/C}` from exact frozen R5
+//! SPECIAL-MANA: monocolored hybrid symbols `{2/C}` from exact current-cut
 //! source. Each is announced as one mana of its color or {2} before the cost
 //! locks, and counts 2 toward mana value in every zone (CR 107.4e, 202.3f,
 //! 601.2b, 601.2f-h, 733.1).
@@ -8,7 +8,7 @@ use super::*;
 macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(
-            "../../../../../tests/fixtures/phase1-r5/",
+            "../../../../../tests/fixtures/cards/",
             $id,
             ".json"
         ))
@@ -56,8 +56,7 @@ fn battlefield(g: &Game) -> usize {
 #[test]
 fn monocolored_hybrid_counts_two_toward_mana_value() {
     for (raw, value) in [(SPECTRAL_PROCESSION, 6), (REAPER_KING, 10)] {
-        let mtg_compiler::CompileResult::Lowered { definition } =
-            mtg_witness::compile(mtg_witness::R5_MANIFEST, raw)
+        let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(raw)
         else {
             panic!("frozen monocolored hybrid card must lower");
         };
