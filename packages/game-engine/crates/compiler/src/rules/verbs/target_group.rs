@@ -233,15 +233,17 @@ pub(super) fn lower(
         .iter()
         .map(|t| &t.selection_id)
         .eq(identities.iter());
-    if !(cx.program.targets.is_empty() && !cx.program.optional_target
-        || rebound && cx.program.optional_target == group.up_to)
+    if !(cx.program.targets.is_empty()
+        || rebound && cx.program.has_optional_targets() == group.up_to)
     {
         return Err(operand(
             "target",
             format!("{}:shared_announcement", group.code()),
         ));
     }
-    cx.program.optional_target = false;
+    for target in &mut cx.program.targets {
+        target.announcement.optional = false;
+    }
     let mut out = vec![];
     for (index, member) in steps.iter().enumerate() {
         let instruction = lower_step(cx, member)?;
@@ -258,7 +260,9 @@ pub(super) fn lower(
     if cx.program.targets.len() != group.count as usize || cx.program.target_group().is_none() {
         return Err(operand("target", format!("{}:shape", group.code())));
     }
-    cx.program.optional_target = group.up_to;
+    for target in &mut cx.program.targets {
+        target.announcement.optional = group.up_to;
+    }
     if counters {
         return Ok(Some(vec![placement(cx, &out)?]));
     }

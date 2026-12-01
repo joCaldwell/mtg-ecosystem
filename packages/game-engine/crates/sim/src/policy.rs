@@ -600,12 +600,7 @@ impl Strategy<'_> {
                         picks.push(vec![]);
                         continue;
                     }
-                    if matches!(
-                        spec.domain,
-                        mtg_contracts::TargetDomain::StackSpell
-                            | mtg_contracts::TargetDomain::ControlledCreatureSpell
-                            | mtg_contracts::TargetDomain::StackActivatedOrTriggeredAbility
-                    ) {
+                    if matches!(spec.domain, mtg_contracts::TargetDomain::Stack { .. }) {
                         let handles = allowed
                             .iter()
                             .map(|&i| match d.candidate(i)? {

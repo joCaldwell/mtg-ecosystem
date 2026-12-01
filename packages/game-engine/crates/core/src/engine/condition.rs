@@ -25,7 +25,7 @@
 //! condition over that evidence. Every recorded value must lie within a bound
 //! that can only have grown since it was read, and the result must
 //! reproduce `passed`. A trigger's committed-cast operand is re-derived
-//! from its [`EntryCast`] and checked against the recorded value.
+//! from the actual movement and cast and checked against the recorded value.
 use super::*;
 use crate::query::{self, ObjectFacts, Tri};
 use history_query::HistoryContext;
@@ -68,7 +68,6 @@ pub(super) struct TriggerRead<'a> {
     /// The source as the event left it (CR 603.10), or as it last existed.
     pub last_known: &'a ObjectBefore,
     pub witness: &'a TriggerEventWitness,
-    pub entry_cast: Option<EntryCast>,
     pub stage: TriggerStage,
 }
 
@@ -567,7 +566,16 @@ impl Walk<'_, '_, '_> {
 
     fn current_history(&self, query: &HistoryQuery) -> Result<Quantity, String> {
         let cast = match self.ctx {
-            CondCtx::Trigger(read) => read.entry_cast.map(|cast| cast.stack_id),
+            CondCtx::Trigger(read) if query.window == HistoryWindow::CommittedCast => {
+                match read.witness {
+                    TriggerEventWitness::ZoneChange { member, change }
+                        if change.successor == read.source =>
+                    {
+                        self.txn.state.rules.history.completed_cast(member, change)
+                    }
+                    _ => None,
+                }
+            }
             _ => None,
         };
         self.txn.read_history(

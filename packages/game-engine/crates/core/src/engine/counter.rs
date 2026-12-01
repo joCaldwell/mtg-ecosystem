@@ -2,6 +2,7 @@
 //! costs and cast history intact. CR 702.34a still applies to stack departure.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
+use mtg_contracts::StackTargetClass;
 use mtg_contracts::kir::{Node, Ref, Verb};
 
 impl RulesTxn {
@@ -11,7 +12,20 @@ impl RulesTxn {
             .pending
             .take()
             .ok_or("missing stack targets")?;
-        let targets = input.stack_targets()?;
+        self.store_stack_targets(self.top()?.id, input.stack_targets()?)?;
+        if cast.origin.is_spell() {
+            self.rules_mut().frame = self.announcement_mana_frame(cast)?;
+        } else {
+            self.continue_activation_after_targets(cast, input.decision_id)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn store_stack_targets(
+        &mut self,
+        invocation: StackId,
+        targets: Vec<StackId>,
+    ) -> Result<(), String> {
         let announced = if targets.is_empty() {
             vec![]
         } else {
@@ -28,97 +42,11 @@ impl RulesTxn {
             .rules_mut()
             .stack
             .last_mut()
+            .filter(|entry| entry.id == invocation)
             .ok_or("missing stack-targeting invocation")?;
         top.stack_targets = targets;
         top.announced_stack_targets = announced;
-        if cast.origin.is_spell() {
-            self.rules_mut().frame = self.announcement_mana_frame(cast)?;
-        } else {
-            self.continue_activation_after_targets(cast, input.decision_id)?;
-        }
         Ok(())
-    }
-
-    fn counter_target(
-        &self,
-        frame: &Resolving,
-        slot: u32,
-    ) -> Result<(StackId, TargetDomain), String> {
-        let entry = self.entry(frame.stack_id)?;
-        let target = *self
-            .bound_stack_target(entry, slot as usize)
-            .ok_or("missing counter target")?;
-        let spec = self
-            .program_for(entry)?
-            .targets
-            .get(slot as usize)
-            .ok_or("missing counter target spec")?;
-        Ok((target, spec.domain))
-    }
-
-    /// CR 115.1, 603.2, 702.21a: the stack object whose announcement made a
-    /// permanent this trigger's target, its counter domain and the player
-    /// who controlled it then.
-    pub(super) fn event_stack_object(
-        &self,
-        stack_id: StackId,
-    ) -> Result<(StackId, TargetDomain, PlayerId), String> {
-        let StackKind::Triggered {
-            event: TriggerOccurrenceId::Target(occurrence),
-            witness:
-                TriggerEventWitness::BecameTarget {
-                    actor, is_spell, ..
-                },
-            ..
-        } = &self.entry(stack_id)?.kind
-        else {
-            return Err("event stack object requires a targeting trigger".into());
-        };
-        let domain = if *is_spell {
-            TargetDomain::StackSpell
-        } else {
-            TargetDomain::StackActivatedOrTriggeredAbility
-        };
-        Ok((occurrence.targeting, domain, *actor))
-    }
-
-    /// CR 109.4, 702.21a: "that player" is the current controller of the
-    /// event's stack object, or its controller as it targeted once it has
-    /// left the stack.
-    pub(super) fn event_stack_controller(&self, stack_id: StackId) -> Result<PlayerId, String> {
-        let (target, _, actor) = self.event_stack_object(stack_id)?;
-        Ok(self
-            .state
-            .rules
-            .stack
-            .iter()
-            .find(|entry| entry.id == target)
-            .map_or(actor, |entry| entry.controller))
-    }
-
-    /// The stack object a counter instruction names, its domain and whether
-    /// it is still a legal choice (CR 608.2b): an announced target slot or a
-    /// targeting trigger's event stack object, which is never illegal.
-    fn counter_binding(
-        &self,
-        frame: &Resolving,
-        what: Ref,
-    ) -> Result<(StackId, TargetDomain, bool), String> {
-        match what {
-            Ref::Target { slot } => {
-                let (target, domain) = self.counter_target(frame, slot)?;
-                Ok((
-                    target,
-                    domain,
-                    frame.legal_targets.get(slot as usize) == Some(&true),
-                ))
-            }
-            Ref::EventStackObject => {
-                let (target, domain, _) = self.event_stack_object(frame.stack_id)?;
-                Ok((target, domain, true))
-            }
-            _ => Err("counter requires an announced or event stack object".into()),
-        }
     }
 
     pub(super) fn execute_counter(
@@ -127,16 +55,15 @@ impl RulesTxn {
         what: Ref,
         source_block: u32,
     ) -> Result<(), String> {
-        let (target, domain, legal) = self.counter_binding(&frame, what)?;
-        let outcome = if !legal {
+        let operand = self.stack_operand(&frame, what)?;
+        let target = operand.id;
+        let present = self
+            .live_stack_operand(&operand, self.entry(frame.stack_id)?.controller)
+            .is_some();
+        let domain = operand.domain;
+        let outcome = if !operand.legal {
             InstructionOutcome::StackTargetIllegal { target }
-        } else if !self
-            .state
-            .rules
-            .stack
-            .iter()
-            .any(|entry| entry.id == target)
-        {
+        } else if !present {
             InstructionOutcome::StackObjectNoLongerPresent { target }
         } else {
             match self.commit(
@@ -190,8 +117,13 @@ impl RulesTxn {
         let Node::Do(Verb::Counter { what }) = node else {
             return Err("counter requires a counter instruction".into());
         };
+        let operand = self.stack_operand(frame, *what)?;
         if *countering != frame.stack_id
-            || self.counter_binding(frame, *what)? != (*target, *domain, true)
+            || operand.id != *target
+            || operand.domain != *domain
+            || self
+                .live_stack_operand(&operand, self.entry(frame.stack_id)?.controller)
+                .is_none()
             || *cause != self.instruction_cause(frame, block)?
         {
             return Err("counter occurrence does not match resolution".into());
@@ -202,12 +134,13 @@ impl RulesTxn {
     pub(super) fn validate_counter_outcome(
         &self,
         frame: &Resolving,
+        instruction: &Instruction,
         outcome: &InstructionOutcome,
     ) -> Result<(), String> {
         match outcome {
             InstructionOutcome::Kernel { outcomes } => {
                 for outcome in outcomes {
-                    self.validate_counter_outcome(frame, outcome)?;
+                    self.validate_counter_outcome(frame, instruction, outcome)?;
                 }
             }
             InstructionOutcome::CounterPlacements { events } => {
@@ -239,31 +172,68 @@ impl RulesTxn {
                 }
             }
             InstructionOutcome::Countered { target, movement } => {
-                // A targeting trigger announces no target and counters its
-                // event's stack object (CR 702.21a).
-                let entry = self.entry(frame.stack_id)?;
-                let what = if self.program_for(entry)?.targets.is_empty()
-                    && self.event_stack_object(frame.stack_id).is_ok()
-                {
-                    Ref::EventStackObject
-                } else {
-                    Ref::Target { slot: 0 }
-                };
-                let (bound, domain, legal) = self.counter_binding(frame, what)?;
-                if *target != bound
-                    || !legal
-                    || self
-                        .state
-                        .rules
-                        .stack
-                        .iter()
-                        .any(|entry| entry.id == *target)
-                    || (movement.is_some()
-                        == (domain == TargetDomain::StackActivatedOrTriggeredAbility))
-                    || movement.as_ref().is_some_and(|m| {
-                        m.from != Zone::Stack
-                            || !matches!(m.destination, Zone::Graveyard { .. } | Zone::Exile)
+                let Instruction::Kernel { node, .. } = instruction;
+                let mut references = Vec::new();
+                mtg_contracts::kir::visit_verbs(node, &mut |verb| {
+                    if let Verb::Counter { what } = verb {
+                        references.push(*what);
+                    }
+                });
+                let operand = references
+                    .into_iter()
+                    .find_map(|what| {
+                        self.stack_operand(frame, what)
+                            .ok()
+                            .filter(|operand| operand.id == *target && operand.legal)
                     })
+                    .ok_or("snapshot counter outcome lacks its stack operand")?;
+                let domain = operand.domain;
+                let rules = &self.state.rules;
+                // CR 701.6a, 707.10: a spell (including a copy) leaves a
+                // movement. An ability only leaves the stack. Use the
+                // bound invocation's identity when the slot admits both.
+                let mut spell = rules
+                    .history
+                    .cast(*target)
+                    .and_then(|cast| cast.spell.object);
+                if spell.is_none() {
+                    for (&card, token) in rules.tokens.iter() {
+                        if let tokens::TokenTemplate::SpellCopy {
+                            stack_id,
+                            original,
+                            original_face_down,
+                            ..
+                        } = token.spec
+                            && stack_id == *target
+                        {
+                            let (_, face) =
+                                self.spell_copy_definition(original, original_face_down)?;
+                            spell = Some(ObjectId {
+                                card,
+                                face,
+                                incarnation: 0,
+                            });
+                            break;
+                        }
+                    }
+                }
+                let class_matches = match movement {
+                    Some(m) => {
+                        domain.stack_allows(StackTargetClass::Spell)
+                            && spell == Some(m.previous)
+                            && m.from == Zone::Stack
+                            && matches!(m.destination, Zone::Graveyard { .. } | Zone::Exile)
+                    }
+                    None => {
+                        spell.is_none()
+                            && (domain.stack_allows(StackTargetClass::ActivatedAbility)
+                                || domain.stack_allows(StackTargetClass::TriggeredAbility))
+                    }
+                };
+                if *target != operand.id
+                    || !operand.legal
+                    || rules.stack.iter().any(|entry| entry.id == *target)
+                    || !class_matches
                 {
                     return Err("snapshot counter outcome invariant".into());
                 }

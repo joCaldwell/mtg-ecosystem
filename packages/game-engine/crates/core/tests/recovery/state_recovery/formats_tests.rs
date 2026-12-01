@@ -29,15 +29,15 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "1c104de42f415e79d6df97f5c7afc4f1958bb3aa95520bceb715f693bd7cfabc",
+    "561d73064717545d548a661ff67313b15d87260c3b6c47f0634266f66faa7003",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "ea61f8cf693f4059b270b5078805ce8866b42072c6685b42bb3ebe2fe99b8f94",
+    "37201cade105f59c17cbbe2da41a9b4875a4e256138d847731d392243e95a5df",
 );
 const WORK_PIN: (u32, &str) = (
     71,
-    "5f071e11dd1a310b17ad5138750df874ff9213dfe6ff6cd4a1efde04714ffd82",
+    "ad182535ccbed0b121884746455e556e452289cf7527547aff36ec7174815176",
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
@@ -1122,7 +1122,7 @@ fn stack_target_and_shields() -> Game {
         ),
         (
             "Giant Growth",
-            TargetDomain::StackSpell,
+            TargetDomain::stack_spells(),
             Verb::Counter {
                 what: Ref::Target { slot: 0 },
             },
@@ -1586,6 +1586,7 @@ fn registered_permanent_completion() -> Game {
             let snapshot = game.snapshot().unwrap();
             assert!(snapshot.contains("\"kind\":\"permanent_completion\""));
             assert!(snapshot.contains("\"entry_haste\":true"));
+            assert!(snapshot.contains("\"completed_cast\""));
             return game;
         }
         let pass = decision
@@ -1862,6 +1863,7 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
             object_choice_shape(),
             loyalty_activation(),
             sacrificed_mana_receipt(),
+            face_down_copy_token_shape(),
         ])
         .collect::<Vec<_>>();
     for raw in &samples {
@@ -1875,6 +1877,26 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
         SNAPSHOT_PIN,
         &shape_digest(&samples),
     );
+}
+
+/// CR 707.2, 708.2: the retained recipe records the original appearance.
+fn face_down_copy_token_shape() -> String {
+    use mtg_core::testkit::tokens::{TokenIdentity, TokenTemplate};
+    let game = suspended_copy_targets();
+    let original = game.state.rules.stack[0].source.unwrap();
+    let mut value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    value["state"]["tokens"] = serde_json::json!({
+        "100000": TokenIdentity {
+            source: original,
+            spec: TokenTemplate::SpellCopy {
+                original,
+                stack_id: StackId(42),
+                original_face_down: true,
+            },
+            definition: FixtureCatalog::Base.get().definitions[0].clone(),
+        }
+    });
+    canonical(&value).unwrap()
 }
 
 /// CR 707.10c: a saved retargeting decision keeps the choices already made
@@ -1898,7 +1920,8 @@ fn suspended_copy_targets() -> Game {
         .push(mtg_contracts::Instruction::Kernel {
             source_block: 0,
             node: Node::Do(mtg_contracts::kir::Verb::CopySpell {
-                what: mtg_contracts::kir::Ref::Source,
+                what: mtg_contracts::kir::Ref::EventStackObject,
+                copier: PlayerExpr::you(Context::Triggered),
                 count: mtg_contracts::kir::Amount::Difference {
                     minuend: Box::new(
                         mtg_contracts::kir::HistoryQuery::casts(
@@ -2059,18 +2082,10 @@ fn trigger_event_binding_shape() -> String {
     let handles = row["source_handles"].clone();
     assert_eq!(handles.as_array().unwrap().len(), 4);
     row["binding"]["object_handles"] = handles;
-    // A cast-entry intervening condition carries its match evidence and the
-    // completed spell it read (CR 603.4, 601.2).
+    // CR 603.4: the condition records its match evidence on the trigger.
     row["match_condition"] = serde_json::to_value(ConditionEvidence {
         passed: true,
         observed: vec![Observed::Value(1.into())],
-    })
-    .unwrap();
-    row["entry_cast"] = serde_json::to_value(mtg_core::EntryCast {
-        stack_id: StackId(1),
-        spell: object,
-        caster: PlayerId(0),
-        alternative_cost_paid: true,
     })
     .unwrap();
     serde_json::to_string(&sample).unwrap()
@@ -2426,6 +2441,24 @@ fn settled_action_shapes() -> String {
                 ProposedEvent::DrawAttempt {
                     player,
                     to_command: false
+                },
+                EventFacts::default(),
+            ),
+            (
+                ProposedEvent::CounterStackObject {
+                    target: StackId(0),
+                    countering: StackId(1),
+                    domain: TargetDomain::Stack {
+                        classes: vec![
+                            mtg_contracts::StackTargetClass::Spell,
+                            mtg_contracts::StackTargetClass::ActivatedAbility,
+                        ],
+                        predicate: Some(mtg_contracts::kir::Pred(vec![
+                            mtg_contracts::kir::Atom::NotType {
+                                kind: mtg_contracts::CardKind::Creature,
+                            },
+                        ])),
+                    },
                 },
                 EventFacts::default(),
             ),

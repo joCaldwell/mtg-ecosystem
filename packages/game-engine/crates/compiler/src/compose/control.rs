@@ -703,6 +703,10 @@ impl Site<'_> {
         use ast::Condition as C;
         // CR 601.2, 702.33d: this spell's committed cast: its phase and the
         // mana spent on it.
+        // CR 608.2c, 707.10. The Time Spiral Remastered release notes,
+        // Return to Dust entry, confirm the cast phase controls resolution
+        // and leaves the second announced target intact, including on copies.
+        // https://media.wizards.com/2021/downloads/TSR_Release_Notes/EN_MTGTSR_FAQ_20210118.pdf#page=70
         if self.context == Context::Spell
             && let Some(check) =
                 super::turn_facts::spell_cast(condition, kir::HistoryWindow::CommittedCast)

@@ -274,7 +274,7 @@ fn up_to_one_target_life_reads_admit_only_the_target_read_itself() {
         assert_eq!(
             definition_tiers(&changed).unwrap_err(),
             kir::KirError::Unaudited(
-                "cell:target:up_to_one_requires_independent_object_leaves".into()
+                "cell:target:up_to_requires_trailing_independent_object_leaves".into()
             )
         );
     }

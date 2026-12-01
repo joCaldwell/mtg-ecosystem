@@ -137,6 +137,7 @@ impl SampledWorldProjection {
                         mana_value: mana_value.clone(),
                         spent: spent.clone(),
                         paid_costs: paid_costs.clone(),
+                        announcement_sha256: None,
                         // Empty stack admission excludes pending spend triggers.
                         spend_triggers: vec![],
                     }),
@@ -159,6 +160,9 @@ impl SampledWorldProjection {
                     from: *from,
                     to: *to,
                     appearance: appearance.install(objects)?,
+                    // Capture has no pending invocation and the departed
+                    // spell incarnation has no sampled live identity.
+                    completed_cast: None,
                 },
                 ProjectedHistoryFact::Declared {
                     role,
@@ -463,6 +467,7 @@ impl RulesTxn {
                         from,
                         to,
                         appearance,
+                        ..
                     } => ProjectedHistoryFact::Moved {
                         from: *from,
                         to: *to,

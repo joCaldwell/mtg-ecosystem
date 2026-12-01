@@ -184,7 +184,7 @@ impl RulesTxn {
             return Ok(());
         }
         // CR 602.2b, 601.2c: the selection's target, then its costs.
-        let domain = self.program()?.targets.first().map(|t| t.domain);
+        let domain = self.program()?.targets.first().map(|t| &t.domain);
         match domain {
             None => self.continue_activation_after_targets(cast, decision_id),
             Some(domain) => {

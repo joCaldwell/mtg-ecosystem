@@ -471,6 +471,7 @@ fn targeted_draw_scenario(node: Node, targets: u32, hidden_card: &str) -> Prepar
     let program = edict.spell.as_mut().unwrap();
     program.targets = (0..targets)
         .map(|slot| TargetSpec {
+            announcement: Default::default(),
             slot,
             selection_id: format!("line:0:{}", slot + 1),
             chooser: Chooser::Controller,

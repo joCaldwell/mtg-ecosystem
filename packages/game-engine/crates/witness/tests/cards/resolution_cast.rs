@@ -236,6 +236,101 @@ fn rishkars_expertise_casts_one_hand_spell_without_paying() {
     assert_eq!(zone(&g, 9), Zone::Hand { owner: P0 });
 }
 
+#[test]
+fn synthetic_permission_cast_records_only_the_completed_cast() {
+    // CR 707.12, 608.2g, 601.2: this proves ordinary cast completion from a
+    // resolution permission. The producer of the exiled card here is a
+    // move, so the witness does not require a linked imprint or card copy.
+    use mtg_contracts::kir::{Destination, Node, PlayAction, Pred, ResultZone, SetExpr, Verb};
+    let mut catalog = FixtureCatalog::Witness.get().clone();
+    let mut permission = catalog
+        .definitions
+        .iter()
+        .find(|definition| definition.name == "Lightning Bolt")
+        .unwrap()
+        .clone();
+    permission.name = "Synthetic Cast Permission".into();
+    permission.oracle_id = "b65cd20e-3ed5-4be4-9b77-f7c539d00862".into();
+    let program = permission.spell.as_mut().unwrap();
+    program.targets = vec![TargetSpec::new(0, "0", TargetDomain::OwnGraveyardCard)];
+    program.instructions = vec![Instruction::Kernel {
+        source_block: 0,
+        node: Node::Seq(vec![
+            Node::Do(Verb::Move {
+                what: SetExpr::target(0),
+                to: Destination::Exile,
+            }),
+            Node::Do(Verb::Play {
+                what: SetExpr::LiveResult {
+                    step: 0,
+                    zone: ResultZone::Exile,
+                    filter: Pred::default(),
+                },
+                action: PlayAction::Cast,
+                without_mana_cost: true,
+                any_number: false,
+                graveyard_exile: false,
+            }),
+        ]),
+    }];
+    permission.source_labels = None;
+    permission.capabilities = permission.requirements();
+    assert_eq!(definition_tiers(&permission).unwrap(), Tiers::EXECUTES);
+    catalog.definitions.push(permission);
+    catalog
+        .definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut g = Game::new(
+        Board::new(catalog, "synthetic-permission")
+            .seats(2)
+            .step(TurnStep::PrecombatMain)
+            .permanent_or_hand("Synthetic Cast Permission", 0, 0, true)
+            .permanent_or_hand("Mountain", 0, 0, false)
+            .card("Lightning Bolt", 0, 0, Zone::Graveyard { owner: P0 })
+            .libraries("Island", 4)
+            .prepare(),
+    );
+    Driver::cast(&mut g, CardId(0));
+    let target = Driver::object(&g, 2);
+    Driver::pick_object(&mut g, target);
+    Driver::pay(&mut g, &[1]);
+    let decision = offer(&mut g, &[2]);
+    let bolt = Driver::object(&g, 2);
+    assert_eq!(zone(&g, 2), Zone::Exile);
+    let before = g.state.rules.history.records.len();
+    g.respond(
+        decision.player,
+        decision.id,
+        decision
+            .pick_one(&Candidate::Action {
+                action: Action::Cast { card: bolt },
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    let target = next_choice(&mut g);
+    assert_eq!(g.state.rules.history.records.len(), before);
+    g.respond(
+        target.player,
+        target.id,
+        target.entity_targets(vec![TargetEntity::Player { player: P1 }]),
+    )
+    .unwrap();
+    free(&mut g);
+    let expected = life_after(&g, P1, 3);
+    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
+    let cast = g.state.rules.stack.last().unwrap();
+    assert_eq!(cast.source.unwrap().card, bolt.card);
+    let ledger = serde_json::to_value(&g.state.rules.history.records).unwrap();
+    assert!(ledger.as_array().unwrap().iter().any(|row| {
+        row["id"]["cast"] == serde_json::json!(cast.id)
+            && row["fact"]["cast"]["from"] == serde_json::json!(Zone::Exile)
+            && row["fact"]["cast"]["spent"] == serde_json::json!({})
+    }));
+    settle(&mut g);
+    assert_eq!(g.state.rules.players[1].life, expected);
+}
+
 /// Each half of Assault // Battery is a spell with mana value 5 or less,
 /// so both are offered (CR 601.3e, 709.3a). Battery is cast for free and
 /// makes a 3/3 Elephant.

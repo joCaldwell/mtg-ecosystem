@@ -53,7 +53,7 @@ enum Route {
 /// The target row: each domain's announcement route and the contexts whose
 /// announcement, resolution recheck and recovery all support it
 /// (CR 115.1, 603.3d, 608.2b).
-fn domain(domain: TargetDomain) -> Option<(Route, u8)> {
+fn domain(domain: &TargetDomain) -> Option<(Route, u8)> {
     Some(match domain {
         TargetDomain::BattlefieldPermanent
         | TargetDomain::ControlledBattlefieldPermanent
@@ -63,9 +63,7 @@ fn domain(domain: TargetDomain) -> Option<(Route, u8)> {
         TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCreatureCard
         | TargetDomain::OwnGraveyardCard => (Route::Object, ANY),
-        TargetDomain::StackSpell
-        | TargetDomain::ControlledCreatureSpell
-        | TargetDomain::StackActivatedOrTriggeredAbility => (Route::Stack, SPELL | ACTIVATED),
+        TargetDomain::Stack { .. } => (Route::Stack, ANY),
         TargetDomain::PlayerOrPlaneswalker => (Route::Entity, ANY),
         TargetDomain::ControlledBattlefieldCreature => (Route::Object, ACTIVATED),
         TargetDomain::CreatureOrPlaneswalker
@@ -213,7 +211,7 @@ fn validate_program(
         Context::Triggered => TRIGGERED,
     };
     if let Some(t) = p.targets.iter().find(|t| {
-        domain(t.domain).is_none_or(|(_, contexts)| contexts & bit == 0)
+        domain(&t.domain).is_none_or(|(_, contexts)| contexts & bit == 0)
             || t.chooser != Chooser::Controller
             || t.stage != EvaluationStage::Announcement
     }) {
@@ -483,6 +481,13 @@ pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<()
 /// product the other terms still have values ("gain 2 life plus that
 /// creature's power" would gain 2), which skipping the whole verb would
 /// lose, so such an operand rejects.
+fn optional_action(node: &kir::Node) -> &kir::Node {
+    match node {
+        kir::Node::Optional { node, .. } => node,
+        _ => node,
+    }
+}
+
 fn skips_on_absent_target(node: &kir::Node) -> bool {
     let kir::Node::Do(verb) = node else {
         return false;
@@ -579,7 +584,7 @@ fn validate_target_bindings(
             TargetDomain::BattlefieldCreature
                 | TargetDomain::BattlefieldPermanent
                 | TargetDomain::ControlledBattlefieldPermanent
-        )) || p.optional_target
+        )) || p.has_optional_targets()
             || !matches!(targeted.next().and_then(kir::Node::verb), Some(verb) if batch_group_verb(verb, 1))
             || targeted.next().is_some()
         {
@@ -671,29 +676,32 @@ fn validate_target_bindings(
         if !(batch || leaves) {
             return cell("target", "group_requires_batch_or_order_free_leaves");
         }
-    } else if p.targets.len() > 1 && p.optional_target {
-        return cell("target", "up_to_many_requires_one_target_group");
-    } else if p.optional_target
-        && (!matches!(p.targets.as_slice(), [t] if matches!(t.domain,
-                TargetDomain::BattlefieldCreature | TargetDomain::BattlefieldPermanent
-                | TargetDomain::ControlledBattlefieldPermanent
-                | TargetDomain::GraveyardCard { .. } | TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard))
-            || p.instructions
-                .iter()
-                .any(|Instruction::Kernel { node, .. }| {
-                    !kir::target_slots(node).is_empty()
-                        && !matches!(node, kir::Node::Do(
+    } else if p.has_optional_targets() {
+        // Independent slots are stored in printed order, so only the
+        // final slot may be omitted. Its instruction must act on it alone.
+        let optional = p.minimum_target_count();
+        if optional + 1 != p.targets.len()
+            || !domain(&p.targets[optional].domain).is_some_and(|(route, _)| route == Route::Object)
+            || p.instructions.iter().any(|Instruction::Kernel { node, .. }| {
+                let slots = kir::target_slots(node);
+                let slot = optional as u32;
+                slots.contains(&slot) && (slots.len() != 1
+                    || !matches!(node, kir::Node::Do(
                         kir::Verb::Destroy { what, .. }
                         | kir::Verb::Tap { what }
                         | kir::Verb::Untap { what }
                         | kir::Verb::Move { what, .. }
                         | kir::Verb::PutCounters { on: what, .. }
                         | kir::Verb::ModifyUntil { what, .. }
-                    ) if *what == kir::SetExpr::target(0))
-                        && !skips_on_absent_target(node)
-                }))
-    {
-        return cell("target", "up_to_one_requires_independent_object_leaves");
+                    ) if *what == kir::SetExpr::target(slot))
+                        && !(optional == 0 && skips_on_absent_target(node))
+                        && !matches!(node, kir::Node::If { then, otherwise: None, .. }
+                            if matches!(optional_action(then).verb(), Some(kir::Verb::Move { what, .. })
+                                if *what == kir::SetExpr::target(slot))))
+            })
+        {
+            return cell("target", "up_to_requires_trailing_independent_object_leaves");
+        }
     }
     // CR 109.2, 201.5: "another" excludes the ability's own source. With a
     // second occurrence it would instead name a different target, so it is
@@ -727,6 +735,22 @@ fn validate_target_bindings(
             return Err("unbound, duplicate, or noncontiguous target occurrence".into());
         }
     }
+    for target in &p.targets {
+        let announcement = &target.announcement;
+        if announcement
+            .distinct_from
+            .windows(2)
+            .any(|pair| pair[0] >= pair[1])
+            || announcement.distinct_from.iter().any(|slot| {
+                *slot >= target.slot
+                    || !domain(&target.domain).is_some_and(|(route, _)| route == Route::Object)
+                    || !domain(&p.targets[*slot as usize].domain)
+                        .is_some_and(|(route, _)| route == Route::Object)
+            })
+        {
+            return cell("target", "distinct_from_requires_earlier_object_slots");
+        }
+    }
     // CR 115.3, 601.2c: each object occurrence chooses independently, with
     // its own domain and filter (a fight's two creatures, a bite's source
     // and recipient, a mode's targets). The runtime keeps one announcement
@@ -734,7 +758,7 @@ fn validate_target_bindings(
     let independent_objects = p
         .targets
         .iter()
-        .all(|t| domain(t.domain).is_some_and(|(route, _)| route == Route::Object));
+        .all(|t| domain(&t.domain).is_some_and(|(route, _)| route == Route::Object));
     if !independent_objects
         && p.targets
             .windows(2)
@@ -743,57 +767,71 @@ fn validate_target_bindings(
         return Err("mixed target domains or filters are unsupported".into());
     }
     for t in &p.targets {
+        if let TargetDomain::Stack { classes, predicate } = &t.domain {
+            use crate::StackTargetClass::Spell;
+            if classes.is_empty()
+                || classes.windows(2).any(|pair| pair[0] >= pair[1])
+                || predicate.as_ref().is_some_and(|pred| {
+                    !classes.contains(&Spell)
+                        || pred.0.is_empty()
+                        || pred.0.iter().any(|atom| match atom {
+                            kir::Atom::Type { .. } | kir::Atom::NotType { .. } => false,
+                            kir::Atom::AnyType { kinds } => {
+                                kinds.len() < 2
+                                    || kinds
+                                        .iter()
+                                        .enumerate()
+                                        .any(|(i, kind)| kinds[..i].contains(kind))
+                            }
+                            kir::Atom::ManaValue { value, .. } => {
+                                value.as_fixed().is_none_or(Quantity::is_negative)
+                            }
+                            kir::Atom::ControlledBy { player } => !player.is_you(),
+                            _ => true,
+                        })
+                })
+            {
+                return cell("program", "stack_target_classes_or_predicate");
+            }
+        }
         if let Some(f) = &t.filter {
             if !matches!(
                 t.domain,
                 TargetDomain::BattlefieldPermanent
                     | TargetDomain::ControlledBattlefieldPermanent
                     | TargetDomain::ControlledBattlefieldCreature
-                    | TargetDomain::StackSpell
                     | TargetDomain::GraveyardCard { .. }
                     | TargetDomain::OwnGraveyardCard
                     | TargetDomain::OwnGraveyardCreatureCard
-            ) || (t.domain == TargetDomain::StackSpell
-                && (f.types.is_empty() && f.non_types.is_empty() && f.predicate.is_none()
-                    || !f.non_colors.is_empty()
-                    || f.opponent
-                    || f.power.is_some()
-                    || f.tapped))
-                || (matches!(
-                    t.domain,
-                    TargetDomain::GraveyardCard { .. }
-                        | TargetDomain::OwnGraveyardCard
-                        | TargetDomain::OwnGraveyardCreatureCard
-                ) && ((f.types.is_empty() && f.predicate.is_none())
-                    || !f.non_types.is_empty()
-                    || !f.non_colors.is_empty()
-                    || f.opponent
-                    || f.power.is_some()
-                    || f.tapped))
+            ) || (matches!(
+                t.domain,
+                TargetDomain::GraveyardCard { .. }
+                    | TargetDomain::OwnGraveyardCard
+                    | TargetDomain::OwnGraveyardCreatureCard
+            ) && ((f.types.is_empty() && f.predicate.is_none())
+                || !f.non_types.is_empty()
+                || !f.non_colors.is_empty()
+                || f.opponent
+                || f.power.is_some()
+                || f.tapped))
                 || (matches!(t.domain, TargetDomain::OwnGraveyardCreatureCard)
                     && (!f.types.is_empty() || f.predicate.is_none()))
                 || f.predicate.as_ref().is_some_and(|predicate| {
-                    if t.domain == TargetDomain::StackSpell {
-                        !matches!(predicate.0.as_slice(),
-                            [kir::Atom::ManaValue { value: kir::Amount::Fixed { value }, .. }]
-                                if !value.is_negative())
-                    } else {
-                        // CR 702.134a: a source-relative power bound is
-                        // independent of the predicate's fixed terms.
-                        f.power
-                            .as_ref()
-                            .is_some_and(|power| *power != CreaturePowerFilter::LessThanSource {})
-                            || kir::audit_target_predicate(
-                                predicate,
-                                matches!(
-                                    t.domain,
-                                    TargetDomain::GraveyardCard { .. }
-                                        | TargetDomain::OwnGraveyardCard
-                                        | TargetDomain::OwnGraveyardCreatureCard
-                                ),
-                            )
-                            .is_err()
-                    }
+                    // CR 702.134a: a source-relative power bound is
+                    // independent of the predicate's fixed terms.
+                    f.power
+                        .as_ref()
+                        .is_some_and(|power| *power != CreaturePowerFilter::LessThanSource {})
+                        || kir::audit_target_predicate(
+                            predicate,
+                            matches!(
+                                t.domain,
+                                TargetDomain::GraveyardCard { .. }
+                                    | TargetDomain::OwnGraveyardCard
+                                    | TargetDomain::OwnGraveyardCreatureCard
+                            ),
+                        )
+                        .is_err()
                 })
                 || f.types
                     .iter()
@@ -872,7 +910,7 @@ fn cost(d: &Definition, a: &ActivatedAbility, p: &SpellProgram) -> Result<(), St
     let route = p
         .targets
         .first()
-        .and_then(|t| domain(t.domain))
+        .and_then(|t| domain(&t.domain))
         .map(|(route, _)| route);
     let mana_ok = |m: &ManaCost| !m.generic.is_negative() && !m.colored.contains(&Color::C);
     let payable = match &a.cost {
@@ -1807,42 +1845,14 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 });
             }
         }
-        let self_cast = ability.condition.pattern().casts_source();
-        let copies = matches!(
-            ability.program.instructions.as_slice(),
-            [Instruction::Kernel {
-                node: kir::Node::Do(kir::Verb::CopySpell { .. }),
-                ..
-            }]
-        );
-        // CR 702.40a, 702.85a: a source-cast trigger functions only while
-        // its spell is on the stack; the copy form also needs a copyable
-        // spell.
-        if (copies && !self_cast)
-            || (self_cast
-                && (ability.condition.once_each_turn()
-                    || ability.condition.your_turn()
-                    || ability.condition.intervening_if().is_some()
-                    || ability.modal.is_some()
-                    || !ability.program.targets.is_empty()
-                    || (copies && !d.supports_cast_snapshot_copy())))
+        if ability.condition.pattern().casts_source()
+            && (ability.condition.once_each_turn()
+                || ability.condition.your_turn()
+                || ability.condition.intervening_if().is_some()
+                || ability.modal.is_some()
+                || !ability.program.targets.is_empty())
         {
-            return cell("trigger", "spell-copy-cast-snapshot");
-        }
-        if !copies
-            && ability.programs().any(|program| {
-                program.instructions.iter().any(|instruction| {
-                    matches!(
-                        instruction,
-                        Instruction::Kernel {
-                            node: kir::Node::Do(kir::Verb::CopySpell { .. }),
-                            ..
-                        }
-                    )
-                })
-            })
-        {
-            return cell("trigger", "spell-copy-cast-snapshot");
+            return cell("trigger", "self-cast-announcement");
         }
     }
     // CR 714.2, 714.3: admit printed single-faced Saga enchantments
@@ -1917,7 +1927,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         p.functioning_zone == FunctioningZone::Stack
             && p.timing == cast_timing
             && p.resolution == SpellResolution::Permanent
-            && !p.optional_target
+            && !p.has_optional_targets()
             && p.variable_target_count().is_none()
             && (if c.has_supported_aura_subtypes() {
                 enchant_target(&p.targets)
@@ -2209,7 +2219,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     .is_some_and(|(base, alternate)| {
                         base.targets.len() == 1
                             && alternate.targets.is_empty()
-                            && !alternate.optional_target
+                            && !alternate.has_optional_targets()
                             && alternate.variable_target_count().is_none()
                             && alternate.timing == base.timing
                             && alternate.resolution == base.resolution
@@ -2469,7 +2479,7 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
                     || variant
                         .targets
                         .iter()
-                        .any(|t| domain(t.domain).is_none_or(|(route, _)| route != Route::Object))))
+                        .any(|t| domain(&t.domain).is_none_or(|(route, _)| route != Route::Object))))
             || (variant.targets.len() > 1
                 && variant.target_group().is_none()
                 && variant.instructions.iter().any(|instruction| {
@@ -2481,7 +2491,7 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
                         && !matches!(node, kir::Node::Do(_) if slots.len() == 1)
                         && !matches!(node, kir::Node::Do(kir::Verb::Fight { .. }) if slots.len() == 2)
                 }))
-            || (ability && variant.optional_target)
+            || (ability && variant.has_optional_targets())
         {
             return cell("modal", "selection_shape");
         }
@@ -2530,6 +2540,7 @@ mod tests {
             chooser: Chooser::Controller,
             stage: EvaluationStage::Announcement,
             domain,
+            announcement: Default::default(),
             filter: None,
         }
     }
@@ -2784,7 +2795,7 @@ mod tests {
                             },
                             0,
                         )],
-                        vec![target(TargetDomain::StackSpell)],
+                        vec![target(TargetDomain::stack_spells())],
                     ),
                 ))
             })
@@ -2792,7 +2803,7 @@ mod tests {
         counter(mana).validate().unwrap();
         assert!(counter(ActivationCost::TapSource).validate().is_err());
 
-        // Target row: a triggered ability cannot announce a stack target.
+        // CR 603.3d: a triggered ability announces its stack target as it is placed.
         let trigger = |domain: TargetDomain, instruction: Instruction| {
             with(|d| {
                 d.triggered.push(TriggeredAbility {
@@ -2807,19 +2818,17 @@ mod tests {
         trigger(TargetDomain::AnyDamageTarget, damage())
             .validate()
             .unwrap();
-        assert!(
-            trigger(
-                TargetDomain::StackSpell,
-                Instruction::act(
-                    Verb::Counter {
-                        what: kir::Ref::Target { slot: 0 }
-                    },
-                    0
-                )
-            )
-            .validate()
-            .is_err()
-        );
+        trigger(
+            TargetDomain::stack_spells(),
+            Instruction::act(
+                Verb::Counter {
+                    what: kir::Ref::Target { slot: 0 },
+                },
+                0,
+            ),
+        )
+        .validate()
+        .unwrap();
 
         // Shell: an Aura on the wrong type, snow, hybrid and basic nonland cards reject.
         let aura = with(|d| {
@@ -2855,7 +2864,6 @@ mod tests {
             timing: SpellTiming::Instant,
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
-            optional_target: false,
             variable_target_count: None,
             targets,
             instructions,
@@ -3001,7 +3009,7 @@ mod tests {
         let group = |domain: TargetDomain, n: u32| -> Vec<TargetSpec> {
             (0..n)
                 .map(|slot| {
-                    let mut t = target(domain);
+                    let mut t = target(domain.clone());
                     t.slot = slot;
                     t.selection_id = if slot == 0 {
                         "line:0:1".into()

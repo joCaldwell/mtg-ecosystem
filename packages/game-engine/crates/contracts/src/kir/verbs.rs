@@ -613,6 +613,7 @@ pub enum Verb {
     /// CR 707.10: put copies of the named spell on the stack without casting.
     CopySpell {
         what: Ref,
+        copier: PlayerExpr,
         count: Amount,
         may_retarget: bool,
     },

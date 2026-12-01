@@ -787,7 +787,7 @@ impl GameTestkit for Game {
         RulesTxn::effect_limit(self)
     }
     fn eligible_players(&self, domain: TargetDomain, controller: PlayerId) -> Vec<PlayerId> {
-        RulesTxn::eligible_players(self, domain, controller)
+        RulesTxn::eligible_players(self, &domain, controller)
     }
     fn eligible_stack_targets_for(
         &self,
@@ -827,7 +827,7 @@ impl GameTestkit for Game {
         player: PlayerId,
         domain: TargetDomain,
     ) -> bool {
-        RulesTxn::graveyard_target_legal(self, object, player, domain)
+        RulesTxn::graveyard_target_legal(self, object, player, &domain)
     }
     fn stored_handle_for(
         &self,

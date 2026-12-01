@@ -165,6 +165,52 @@ fn entwined_modes_announce_each_legal_target_before_locking_mana() {
 }
 
 #[test]
+fn copied_entwined_spell_keeps_its_modes_and_per_mode_targets() {
+    // CR 700.2, 702.42, 707.10: choose targets for both copied modes. The
+    // original controller paid for both modes, while the copy pays nothing.
+    let twincast = r7!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+    let board = fixture(&[RAIN, twincast])
+        .seats(2)
+        .permanent_or_hand("Rain of Rust", 0, 0, true)
+        .permanent_or_hand("Twincast", 0, 0, true)
+        .permanent_or_hand("Sol Ring", 1, 1, false)
+        .permanent_or_hand("Forest", 1, 1, false)
+        .permanent_or_hand("Sol Ring", 1, 1, false)
+        .permanent_or_hand("Forest", 1, 1, false);
+    let board = lands(lands(board, "Mountain", 9), "Island", 2);
+    let mut game = Game::new(board.libraries("Forest", 4).prepare());
+    Driver::cast(&mut game, CardId(0));
+    choose_modes(&mut game, 3, &[1, 2, 3]);
+    target_objects(&mut game, &[2, 3]);
+    Driver::pay(&mut game, &(6..=14).collect::<Vec<_>>());
+    let original = game.state.rules.stack.last().unwrap().id;
+
+    Driver::cast(&mut game, CardId(1));
+    let decision = Driver::request(&mut game, 1);
+    answer_candidate(&mut game, &decision, Candidate::Stack { stack: original });
+    Driver::pay(&mut game, &[15, 16]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    for card in [4, 5] {
+        let decision = Driver::request(&mut game, 1);
+        assert_eq!(decision.reason, Reason::ResolveEntityChoice);
+        let target = Driver::object(&game, card);
+        answer_candidate(&mut game, &decision, Candidate::Object { object: target });
+    }
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    let copy = game.state.rules.stack.last().unwrap();
+    assert_ne!(copy.id, original);
+    assert_eq!(copy.mode_mask, Some(3));
+    assert!(copy.paid.is_none());
+    assert_recoverable((&game).into());
+    settle(&mut game);
+    for card in 2..=5 {
+        assert_eq!(zone(&game, card), Some(yard(1)));
+    }
+}
+
+#[test]
 fn escalate_charges_for_each_mode_beyond_the_first() {
     for (mask, cards, extra) in [(1, &[1][..], 0), (7, &[1, 2, 3][..], 2)] {
         let board = fixture(&[RESISTANCE])

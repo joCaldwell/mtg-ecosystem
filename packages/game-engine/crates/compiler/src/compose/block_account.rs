@@ -837,6 +837,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Cant(_)
                 | E::Color(_)
                 | E::CombatRule(_)
+                | E::CopyStackObject(_)
                 | E::Counter(_)
                 | E::CreateDelayedTrigger(_)
                 | E::CreateReflexiveTrigger(_)
@@ -3160,6 +3161,25 @@ fn spans(
                         b,
                         vec![format!("/effects/{i}/steps/{j}/regenerationForbidden")],
                     ));
+                } else if let Some(last) = kept.last_mut().filter(|_| {
+                    matches!(
+                        sentence,
+                        "You may choose new targets for the copy."
+                            | "You may choose a new target for the copy."
+                    ) && effects.get(kept_len - 1).is_some_and(|before| {
+                        one_step(before, |step| {
+                            matches!(step, ast::Effect::CopyStackObject(copy)
+                            if copy.retarget.as_ref().is_some_and(|choice| {
+                                choice.optional.is_some()
+                                    && matches!(choice.who.as_ref(), ast::PlayerRef::You(_))
+                            }))
+                        })
+                        .is_some()
+                    })
+                }) {
+                    // CR 707.10c: a printed retarget sentence can continue
+                    // the preceding instruction's copy.
+                    last.1 = b;
                 } else if let Some(last) = kept.last_mut().filter(|_| {
                     restates_types(sentence) && effects.get(kept_len - 1).is_some_and(adds_types)
                 }) {

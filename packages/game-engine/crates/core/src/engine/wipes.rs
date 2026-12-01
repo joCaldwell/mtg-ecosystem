@@ -29,11 +29,9 @@ impl RulesTxn {
     // printed criteria except its upper bound (CR 601.2b-c).
     pub(super) fn x_target_selection_minimum(&self) -> Result<Quantity, String> {
         let program = self.program()?;
-        let Some(spec) = program
-            .targets
-            .first()
-            .filter(|spec| !program.optional_target && spec.mana_value_at_most_announced_x())
-        else {
+        let Some(spec) = program.targets.first().filter(|spec| {
+            !program.has_optional_targets() && spec.mana_value_at_most_announced_x()
+        }) else {
             return Ok(Quantity::zero());
         };
         let entry = self.top()?;

@@ -817,6 +817,7 @@ fn target(domain: TargetDomain, filter: Option<PermanentFilter>) -> TargetSpec {
         chooser: Chooser::Controller,
         stage: EvaluationStage::Announcement,
         domain,
+        announcement: Default::default(),
         filter,
     }
 }
@@ -2271,6 +2272,25 @@ fn times(n: u32, of: kir::Amount) -> kir::Amount {
     }
 }
 
+/// CR 702.40a: copy the frozen source spell for each spell cast before it.
+fn storm_copies() -> kir::Node {
+    let casts = kir::HistoryQuery::casts(
+        kir::HistoryWindow::EventPrefix,
+        kir::HistoryPlayer::Any,
+        kir::HistoryCast::default(),
+    )
+    .amount();
+    kir::Node::Do(kir::Verb::CopySpell {
+        what: kir::Ref::EventStackObject,
+        copier: PlayerExpr::you(Context::Triggered),
+        count: kir::Amount::Difference {
+            minuend: Box::new(casts),
+            subtrahend: Box::new(kir::Amount::fixed(1)),
+        },
+        may_retarget: true,
+    })
+}
+
 /// The complete defining trigger of one printed triggered keyword.
 /// "This creature" forms apply to creature cards only; "this permanent"
 /// forms to permanent cards. Pinned rules text:
@@ -2290,27 +2310,8 @@ pub(super) fn triggered(
         object: Ref::Source,
     };
     let pattern = match keyword.keyword.as_str() {
-        // CR 702.40a: copies use the exact source spell and count casts
-        // by every player earlier in the turn.
         "storm" if !permanent => {
-            program.instructions.push(kernel(
-                Node::Do(Verb::CopySpell {
-                    what: Ref::Source,
-                    count: kir::Amount::Difference {
-                        minuend: Box::new(
-                            kir::HistoryQuery::casts(
-                                kir::HistoryWindow::EventPrefix,
-                                kir::HistoryPlayer::Any,
-                                kir::HistoryCast::default(),
-                            )
-                            .amount(),
-                        ),
-                        subtrahend: Box::new(kir::Amount::fixed(1)),
-                    },
-                    may_retarget: true,
-                }),
-                block,
-            ));
+            program.instructions.push(kernel(storm_copies(), block));
             EventPattern::Cast {
                 caster: PlayerExpr::you(Context::Triggered),
                 spell: Pred::source(),

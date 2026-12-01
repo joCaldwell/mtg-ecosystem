@@ -2743,7 +2743,9 @@ impl RulesTxn {
                 } else {
                     None
                 };
-                self.rules_mut().stack.remove(index);
+                // CR 608.2m: if the counter names the resolving spell,
+                // its instruction still owns the detached invocation.
+                self.unstack(index)?;
                 EventFacts {
                     movement,
                     stack: Some(StackChange {
