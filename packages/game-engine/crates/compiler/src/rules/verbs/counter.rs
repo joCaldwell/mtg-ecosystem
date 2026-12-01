@@ -5,10 +5,38 @@ use mtg_contracts::StackTargetClass;
 
 pub(super) fn lower(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
     uncounted(cx)?;
-    let slot = bind_stack_target(cx, what)?;
-    Ok(cx.act(Verb::Counter {
-        what: kir::Ref::Target { slot },
-    }))
+    let what = stack_reference(cx, what)?;
+    Ok(cx.act(Verb::Counter { what }))
+}
+
+/// CR 201.5, 112.1, 115.1: a spell's self reference names its own
+/// invocation; a cast-event antecedent names the spell in the event.
+pub(super) fn stack_reference(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Ref, Failure> {
+    if matches!(what, ast::ObjectRef::Target(_)) {
+        return Ok(Ref::Target {
+            slot: bind_stack_target(cx, what)?,
+        });
+    }
+    if matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
+        && cx.context == Context::Spell
+    {
+        return Ok(Ref::Source);
+    }
+    match referent::resolve(cx, what)? {
+        Ref::EventObject {
+            role: kir::EventObjectRole::CastSpell,
+        } => Ok(Ref::EventStackObject),
+        reference @ Ref::Target { slot }
+            if cx
+                .program
+                .targets
+                .get(slot as usize)
+                .is_some_and(|target| matches!(target.domain, TargetDomain::Stack { .. })) =>
+        {
+            Ok(reference)
+        }
+        _ => Err(operand("stack-object", "unproved_reference")),
+    }
 }
 
 pub(super) fn bind_stack_target(

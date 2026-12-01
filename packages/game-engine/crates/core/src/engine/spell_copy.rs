@@ -4,18 +4,119 @@ use super::*;
 use mtg_contracts::kir::{Ref, Verb};
 use tokens::TokenTemplate;
 
-pub(super) fn program_copies_spell(program: &SpellProgram) -> bool {
+pub(super) fn copies_event_spell(program: &SpellProgram) -> bool {
     program
         .instructions
         .iter()
-        .any(|step| matches!(step.verb(), Some(Verb::CopySpell { .. })))
+        .any(|Instruction::Kernel { node, .. }| {
+            let mut copies = false;
+            mtg_contracts::kir::visit_verbs(node, &mut |verb| {
+                copies |= matches!(
+                    verb,
+                    Verb::CopySpell {
+                        what: Ref::EventStackObject,
+                        ..
+                    }
+                );
+            });
+            copies
+        })
+}
+
+/// The choices copied under CR 707.10, including the object a resolution
+/// can read from the original sacrifice cost. Cast and mana receipts belong
+/// to the original invocation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpellAnnouncement {
+    mode_mask: Option<u8>,
+    x: Option<Quantity>,
+    costs: Option<Vec<String>>,
+    hybrid: Vec<HybridPayment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sacrificed: Option<Box<ObjectBefore>>,
+    targets: Vec<CopyTarget>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "target", rename_all = "snake_case", deny_unknown_fields)]
+enum CopyTarget {
+    Object {
+        object: ObjectId,
+        handles: Vec<publish::StoredObjectHandle>,
+    },
+    Player {
+        player: PlayerId,
+    },
+    Entity {
+        entity: TargetEntity,
+        handles: Vec<Option<publish::StoredObjectHandle>>,
+    },
+    Stack {
+        stack: StackId,
+        handles: Vec<publish::HandleId<b's'>>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CopyTarget {
-    entity: TargetEntity,
-    announced: Vec<Option<publish::StoredObjectHandle>>,
+pub struct CopyProgress {
+    copier: PlayerId,
+    selected: Vec<CopyTarget>,
+}
+
+struct Copies<'a> {
+    original: ObjectId,
+    original_face_down: bool,
+    definition: &'a Definition,
+    announcement: SpellAnnouncement,
+    copier: PlayerId,
+    count: u32,
+    may_retarget: bool,
+}
+
+impl CopyTarget {
+    fn candidate(&self) -> Candidate<Rules> {
+        match *self {
+            Self::Object { object, .. }
+            | Self::Entity {
+                entity: TargetEntity::Object { object },
+                ..
+            } => Candidate::Object { object },
+            Self::Player { player }
+            | Self::Entity {
+                entity: TargetEntity::Player { player },
+                ..
+            } => Candidate::Player { player },
+            Self::Stack { stack, .. } => Candidate::Stack { stack },
+        }
+    }
+
+    fn apply(&self, entry: &mut StackInstance) {
+        match self {
+            Self::Object { object, handles } => {
+                entry.targets.push(*object);
+                for (row, handle) in entry.announced_targets.iter_mut().zip(handles) {
+                    row.push(handle.clone());
+                }
+            }
+            Self::Player { player } => entry.player_targets.push(*player),
+            Self::Entity { entity, handles } => {
+                entry.entity_targets.push(*entity);
+                entry.announced_entity_targets.resize_with(4, Vec::new);
+                for (row, handle) in entry.announced_entity_targets.iter_mut().zip(handles) {
+                    row.push(handle.clone());
+                }
+            }
+            Self::Stack { stack, handles } => {
+                entry.stack_targets.push(*stack);
+                entry.announced_stack_targets.resize_with(4, Vec::new);
+                for (row, handle) in entry.announced_stack_targets.iter_mut().zip(handles) {
+                    row.push(handle.clone());
+                }
+            }
+        }
+    }
 }
 
 impl RulesTxn {
@@ -35,251 +136,578 @@ impl RulesTxn {
 }
 
 impl RulesTxn {
-    pub(super) fn copy_target_from_entry(
+    pub(super) fn freeze_spell_announcement(
         &self,
         entry: &StackInstance,
-    ) -> Result<Option<CopyTarget>, String> {
-        match entry.entity_targets.as_slice() {
-            [] => match entry.player_targets.as_slice() {
-                [] => Ok(None),
-                [player] => Ok(Some(CopyTarget {
-                    entity: TargetEntity::Player { player: *player },
-                    announced: vec![None; 4],
-                })),
-                _ => Err("unsupported source spell player targets".into()),
-            },
-            [entity] => Ok(Some(CopyTarget {
-                entity: *entity,
-                announced: entry
-                    .announced_entity_targets
-                    .iter()
-                    .map(|row| row[0].clone())
-                    .collect(),
-            })),
-            _ => Err("unsupported source spell targets".into()),
+    ) -> Result<SpellAnnouncement, String> {
+        fn column<T: Clone>(rows: &[Vec<T>], slot: usize) -> Result<Vec<T>, String> {
+            if rows.len() != 4 {
+                return Err("missing announced target handles".into());
+            }
+            rows.iter()
+                .map(|row| {
+                    row.get(slot)
+                        .cloned()
+                        .ok_or_else(|| "missing target slot handle".into())
+                })
+                .collect()
         }
-    }
-
-    fn valid_frozen_copy_target(&self, target: &CopyTarget) -> bool {
-        target.announced.len() == 4
-            && match target.entity {
-                TargetEntity::Player { player } => {
-                    player.0 < 4 && target.announced.iter().all(Option::is_none)
-                }
-                TargetEntity::Object { object } => {
-                    self.state.rules.cards.contains_key(&object.card)
-                        && target.announced.iter().all(Option::is_some)
-                }
-            }
-    }
-
-    pub(super) fn validate_cast_copy_target(
-        &self,
-        cast: &triggers::CastOccurrence,
-        copying_source: bool,
-    ) -> Result<bool, String> {
-        if !copying_source {
-            return Ok(cast.copy_target.is_none());
+        let mut targets = Vec::new();
+        for (slot, &object) in entry.targets.iter().enumerate() {
+            targets.push(CopyTarget::Object {
+                object,
+                handles: column(&entry.announced_targets, slot)?,
+            });
         }
-        let definition = self.copiable_definition(cast.spell.object)?;
-        Ok(match &cast.copy_target {
-            Some(target) => {
-                definition
-                    .spell
-                    .as_ref()
-                    .is_some_and(|spell| spell.targets.len() == 1)
-                    && self.valid_frozen_copy_target(target)
-                    && match target.entity {
-                        TargetEntity::Player { .. } => cast.targets.is_empty(),
-                        TargetEntity::Object { object } => cast.targets == [object],
-                    }
-            }
-            None => {
-                definition
-                    .spell
-                    .as_ref()
-                    .is_some_and(|spell| spell.targets.is_empty())
-                    && cast.targets.is_empty()
-            }
+        for &player in &entry.player_targets {
+            targets.push(CopyTarget::Player { player });
+        }
+        for (slot, &entity) in entry.entity_targets.iter().enumerate() {
+            targets.push(CopyTarget::Entity {
+                entity,
+                handles: column(&entry.announced_entity_targets, slot)?,
+            });
+        }
+        for (slot, &stack) in entry.stack_targets.iter().enumerate() {
+            targets.push(CopyTarget::Stack {
+                stack,
+                handles: column(&entry.announced_stack_targets, slot)?,
+            });
+        }
+        Ok(SpellAnnouncement {
+            mode_mask: entry.mode_mask,
+            x: entry.x.clone(),
+            costs: entry.selected_additional_costs.clone(),
+            hybrid: entry.hybrid_colors.clone(),
+            sacrificed: self
+                .program_for(entry)?
+                .additional_sacrifice
+                .as_ref()
+                .and(entry.sacrificed.as_ref())
+                .map(|fact| Box::new(fact.clone())),
+            targets,
         })
     }
 
-    fn source_cast(&self, frame: &Resolving) -> Result<&triggers::CastOccurrence, String> {
-        let trigger = self.entry(frame.stack_id)?;
-        let StackKind::Triggered {
-            witness: TriggerEventWitness::SpellCast { cast },
-            ..
-        } = &trigger.kind
-        else {
-            return Err("copy requires an exact source cast occurrence".into());
+    pub(super) fn validate_frozen_announcement(
+        &self,
+        cast: &CastOccurrence,
+        needed: bool,
+    ) -> Result<bool, String> {
+        let Some(announcement) = &cast.announcement else {
+            return Ok(!needed);
         };
-        if Some(cast.spell.object) != trigger.source {
-            return Err("copy requires the trigger's source cast".into());
+        if !needed || announcement.x != cast.x {
+            return Ok(false);
         }
-        Ok(cast)
+        if let Some(live) = self
+            .state
+            .rules
+            .stack
+            .iter()
+            .find(|entry| entry.id == cast.stack_id)
+        {
+            return Ok(live.source == Some(cast.spell.object)
+                && self.freeze_spell_announcement(live)? == *announcement);
+        }
+        let Some(receipt) = self.state.rules.history.cast(cast.stack_id) else {
+            return Ok(false);
+        };
+        let definition = self.fact_definition(
+            cast.spell.object,
+            cast.spell.transforms,
+            cast.spell.face_down,
+        )?;
+        let program = state::spell_program(
+            definition,
+            announcement.mode_mask,
+            announcement.costs.as_deref(),
+        )?;
+        let mut mana_value = definition.characteristics.printed_mana_value();
+        if let Some(x) = &announcement.x {
+            mana_value.add(x);
+        }
+        if mana_value != receipt.mana_value
+            || announcement.x.is_some() != definition.x_mana_cost
+            || announcement.mode_mask.is_some() != definition.modal_spell.is_some()
+            || announcement.costs.as_deref().unwrap_or_default() != receipt.paid_costs
+            || announcement.sacrificed.is_some() != program.additional_sacrifice.is_some()
+        {
+            return Ok(false);
+        }
+        if let Some(fact) = &announcement.sacrificed {
+            self.validate_sacrificed_fact(fact)?;
+            if fact.controller != cast.caster {
+                return Ok(false);
+            }
+        }
+        let objects = announcement
+            .targets
+            .iter()
+            .filter_map(|target| match target.candidate() {
+                Candidate::Object { object } => Some(object),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
+        Ok(objects.into_iter().eq(cast.targets.iter().copied())
+            && self.valid_copy_targets(program, announcement, cast.stack_id))
     }
 
-    fn spell_copy_parameters(&self, frame: &Resolving) -> Result<(u32, bool), String> {
-        let entry = self.entry(frame.stack_id)?;
+    fn valid_copy_targets(
+        &self,
+        program: &SpellProgram,
+        announcement: &SpellAnnouncement,
+        upper_stack: StackId,
+    ) -> bool {
+        use mtg_contracts::kir::VariableTargetCount;
+        let targets = &announcement.targets;
+        let count = targets.len();
+        let count_valid = match program.variable_target_count() {
+            Some(VariableTargetCount::Any) => true,
+            Some(VariableTargetCount::ExactlyX) => announcement
+                .x
+                .as_ref()
+                .and_then(Quantity::to_u32)
+                .is_some_and(|x| count == x as usize),
+            Some(VariableTargetCount::UpToX) => announcement
+                .x
+                .as_ref()
+                .is_some_and(|x| x.to_u32().is_none_or(|x| count <= x as usize)),
+            None => (program.minimum_target_count()..=program.targets.len()).contains(&count),
+        };
+        count_valid
+            && targets.iter().enumerate().all(|(slot, target)| {
+                let Some(spec) = copy_spec(program, slot) else {
+                    return false;
+                };
+                self.valid_copy_target(target, spec, upper_stack)
+                    && targets[..slot].iter().enumerate().all(|(other, prior)| {
+                        !distinct_slots(program, slot, other)
+                            || target.candidate() != prior.candidate()
+                    })
+            })
+    }
+
+    fn valid_copy_target(
+        &self,
+        target: &CopyTarget,
+        spec: &TargetSpec,
+        upper_stack: StackId,
+    ) -> bool {
+        let known_object = |object: ObjectId| self.state.rules.cards.contains_key(&object.card);
+        match target {
+            CopyTarget::Object { object, handles } => {
+                !matches!(
+                    spec.domain,
+                    TargetDomain::AnyPlayer
+                        | TargetDomain::OpponentPlayer
+                        | TargetDomain::AnyDamageTarget
+                        | TargetDomain::PlayerOrPlaneswalker
+                        | TargetDomain::Stack { .. }
+                ) && handles.len() == 4
+                    && known_object(*object)
+            }
+            CopyTarget::Player { player } => {
+                matches!(
+                    spec.domain,
+                    TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
+                ) && player.0 < 4
+            }
+            CopyTarget::Entity { entity, handles } => {
+                matches!(
+                    spec.domain,
+                    TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
+                ) && handles.len() == 4
+                    && match *entity {
+                        TargetEntity::Player { player } => {
+                            player.0 < 4 && handles.iter().all(Option::is_none)
+                        }
+                        TargetEntity::Object { object } => {
+                            known_object(object) && handles.iter().all(Option::is_some)
+                        }
+                    }
+            }
+            CopyTarget::Stack { stack, handles } => {
+                matches!(spec.domain, TargetDomain::Stack { .. })
+                    && *stack < upper_stack
+                    && handles.len() == 4
+            }
+        }
+    }
+
+    fn copy_plan(&self, frame: &Resolving) -> Result<Option<Copies<'_>>, String> {
+        let (node, _) = self.resolving_node(frame)?;
         let Some(Verb::CopySpell {
-            what: Ref::Source,
+            what,
+            copier,
             count,
             may_retarget,
-        }) = self
-            .program_for(entry)?
-            .instructions
-            .get(frame.cursor as usize)
-            .and_then(Instruction::verb)
+        }) = node.verb()
         else {
             return Err("missing spell copy instruction".into());
         };
-        let count = self.kernel_amount(frame, count)?.max(Quantity::zero());
-        Ok((
-            count.to_u32().ok_or("spell copy count limit")?,
-            *may_retarget,
-        ))
+        let Some(copier) = self.spell_copier(frame, copier)? else {
+            return Ok(None);
+        };
+        let count = self
+            .kernel_amount(frame, count)?
+            .max(Quantity::zero())
+            .to_u32()
+            .ok_or("spell copy count limit")?;
+        if count == 0 || !self.is_live(copier) {
+            return Ok(None);
+        }
+        let operand = self.stack_operand(frame, *what)?;
+        let (original, original_face_down, definition, announcement) =
+            if let Some(cast) = operand.event_cast {
+                (
+                    cast.spell.object,
+                    cast.spell.face_down,
+                    self.fact_definition(
+                        cast.spell.object,
+                        cast.spell.transforms,
+                        cast.spell.face_down,
+                    )?,
+                    cast.announcement
+                        .clone()
+                        .ok_or("missing frozen spell announcement")?,
+                )
+            } else if let Some(live) =
+                self.live_stack_operand(&operand, self.entry(frame.stack_id)?.controller)
+            {
+                if !live.kind.is_spell() {
+                    return Err("spell copy operand is an ability".into());
+                }
+                let original = live.source_id()?;
+                (
+                    original,
+                    self.is_face_down(original),
+                    self.stack_definition(live)?,
+                    self.freeze_spell_announcement(live)?,
+                )
+            } else {
+                return Ok(None);
+            };
+        Ok(Some(Copies {
+            original,
+            original_face_down,
+            definition,
+            announcement,
+            copier,
+            count,
+            may_retarget: *may_retarget,
+        }))
+    }
+
+    fn spell_copier(
+        &self,
+        frame: &Resolving,
+        copier: &mtg_contracts::kir::PlayerExpr,
+    ) -> Result<Option<PlayerId>, String> {
+        if let Some(link) = frame.procedure {
+            return self.procedure_player(link, copier);
+        }
+        Ok(match self.kernel_players(frame, copier)? {
+            kir::Players::One(player) => Some(player),
+            kir::Players::Nobody => None,
+            kir::Players::EachOpponent => return Err("copy needs one copier".into()),
+        })
     }
 
     pub(super) fn validate_copy_choice(
         &self,
         frame: &Resolving,
-        selected: &[CopyTarget],
+        progress: &CopyProgress,
     ) -> Result<(), String> {
-        let cast = self.source_cast(frame)?;
-        let (count, may_retarget) = self.spell_copy_parameters(frame)?;
-        if cast.copy_target.is_none()
-            || !may_retarget
-            || selected.len() >= count as usize
-            || selected
-                .iter()
-                .any(|target| !self.valid_frozen_copy_target(target))
+        if frame.procedure.is_some() {
+            self.validate_procedure_owner(frame)?;
+        }
+        let Some(copy) = self.copy_plan(frame)? else {
+            // CR 800.4a: the existing choice can be withdrawn when its
+            // chooser leaves before it is answered.
+            return if !self.is_live(progress.copier) {
+                Ok(())
+            } else {
+                Err("missing spell copy plan".into())
+            };
+        };
+        let program = copy.program()?;
+        let n = copy.announcement.targets.len();
+        if copy.copier != progress.copier
+            || !copy.may_retarget
+            || n == 0
+            || progress.selected.len() >= n.saturating_mul(copy.count as usize)
+            || (constrained(program) && !progress.selected.len().is_multiple_of(n))
+            || progress.selected.chunks(n).any(|targets| {
+                targets.iter().enumerate().any(|(slot, target)| {
+                    targets[..slot].iter().enumerate().any(|(other, prior)| {
+                        distinct_slots(program, slot, other)
+                            && prior.candidate() == target.candidate()
+                    })
+                })
+            })
+            || progress.selected.iter().enumerate().any(|(index, target)| {
+                !copy_spec(program, index % n).is_some_and(|spec| {
+                    self.valid_copy_target(target, spec, StackId(self.state.rules.next_stack_id))
+                })
+            })
         {
             return Err("snapshot spell copy target choice invariant".into());
         }
         Ok(())
     }
 
+    /// CR 115.7d, 707.10c: choose a final set of different targets
+    /// together when the printed slots constrain one another. An old
+    /// target is always an option, including an illegal one.
     pub(super) fn copy_target_request(
         &self,
         frame: &Resolving,
-        selected: usize,
+        progress: &CopyProgress,
     ) -> Result<Option<Decision<Rules>>, String> {
-        let cast = self.source_cast(frame)?;
-        let (count, may_retarget) = self.spell_copy_parameters(frame)?;
-        if !may_retarget || !self.is_live(cast.caster) || selected >= count as usize {
+        let Some(copy) = self.copy_plan(frame)? else {
             return Ok(None);
+        };
+        let program = copy.program()?;
+        let n = copy.announcement.targets.len();
+        if n == 0 {
+            return Err("missing copy target slots".into());
         }
-        let target = cast
-            .copy_target
-            .as_ref()
-            .ok_or("missing original copy target")?;
-        let definition = self.copiable_definition(cast.spell.object)?;
-        let characteristics = &definition.characteristics;
-        let player_only = definition
-            .spell
-            .as_ref()
-            .is_some_and(|program| program.targets[0].domain == TargetDomain::AnyPlayer);
-        let mut candidates = Vec::new();
-        let targets = self
-            .live_players()
-            .into_iter()
-            .map(|player| TargetEntity::Player { player })
-            .chain(
-                self.state
-                    .rules
-                    .objects
-                    .values()
-                    .filter(|_| !player_only)
-                    .map(|row| TargetEntity::Object { object: row.id }),
-            );
-        for candidate in targets {
-            // CR 707.10c: declining retains the original target even if it
-            // is now illegal. Every newly chosen target must be legal now.
-            if candidate != target.entity
-                && self.damage_target_legal(candidate, cast.caster, false, || {
-                    Ok(std::borrow::Cow::Borrowed(characteristics))
-                })?
-            {
-                candidates.push(match candidate {
-                    TargetEntity::Player { player } => Candidate::Player { player },
-                    TargetEntity::Object { object } => Candidate::Object { object },
+        if constrained(program) && n > 1 {
+            let mut candidates = Vec::new();
+            let mut slots = Vec::new();
+            let mut rules = Vec::new();
+            let mut changes = false;
+            for (index, target) in copy.announcement.targets.iter().enumerate() {
+                let original = target.candidate();
+                let mut choices = self.copy_slot_candidates(&copy, program, index)?;
+                changes |= !choices.is_empty();
+                choices.push(original);
+                let allowed = choices
+                    .into_iter()
+                    .map(|choice| {
+                        let at = candidates
+                            .iter()
+                            .position(|candidate| *candidate == choice)
+                            .unwrap_or_else(|| {
+                                candidates.push(choice);
+                                candidates.len() - 1
+                            });
+                        at as u32
+                    })
+                    .collect();
+                slots.push(Slot {
+                    role: SlotRole::Target { spec: index as u32 },
+                    subject: None,
+                    allowed,
+                    min: 1,
+                    max: 1,
+                    repeat: false,
                 });
+                for other in 0..index {
+                    if distinct_slots(program, index, other) {
+                        rules.push(JointRule::Distinct {
+                            slots: vec![other as u32, index as u32],
+                        });
+                    }
+                }
+            }
+            return Ok(changes.then(|| {
+                self.decision(
+                    copy.copier,
+                    Reason::ResolveEntityChoice,
+                    candidates,
+                    Shape::Pick { slots, rules },
+                )
+            }));
+        }
+        let slot = progress.selected.len() % n;
+        let candidates = self.copy_slot_candidates(&copy, program, slot)?;
+        Ok((!candidates.is_empty())
+            .then(|| self.pick(copy.copier, Reason::ResolveEntityChoice, candidates, 0, 1)))
+    }
+
+    fn copy_slot_candidates(
+        &self,
+        copy: &Copies<'_>,
+        program: &SpellProgram,
+        slot: usize,
+    ) -> Result<Vec<Candidate<Rules>>, String> {
+        let spec = copy_spec(program, slot).ok_or("missing copy target spec")?;
+        let original = copy.announcement.targets[slot].candidate();
+        let mut candidates = Vec::new();
+        match copy.announcement.targets[slot] {
+            CopyTarget::Player { .. } => {
+                candidates.extend(
+                    self.eligible_players(&spec.domain, copy.copier)
+                        .into_iter()
+                        .map(|player| Candidate::Player { player }),
+                );
+            }
+            CopyTarget::Entity { .. } => {
+                candidates.extend(
+                    self.live_players()
+                        .into_iter()
+                        .map(|player| Candidate::Player { player }),
+                );
+                for row in self.state.rules.objects.values() {
+                    let object = row.id;
+                    if self.damage_target_legal(
+                        TargetEntity::Object { object },
+                        copy.copier,
+                        spec.domain == TargetDomain::PlayerOrPlaneswalker,
+                        || Ok(std::borrow::Cow::Borrowed(&copy.definition.characteristics)),
+                    )? {
+                        candidates.push(Candidate::Object { object });
+                    }
+                }
+            }
+            CopyTarget::Object { .. } => {
+                for row in self.state.rules.objects.values() {
+                    if self.object_target_legal_by(
+                        row.id,
+                        copy.copier,
+                        &copy.definition.characteristics,
+                        None,
+                        spec,
+                        XBound::Entry(copy.announcement.x.as_ref()),
+                    )? {
+                        candidates.push(Candidate::Object { object: row.id });
+                    }
+                }
+            }
+            CopyTarget::Stack { .. } => {
+                candidates.extend(
+                    self.eligible_stack_targets_for(spec, copy.copier, None)
+                        .into_iter()
+                        .map(|stack| Candidate::Stack { stack }),
+                );
             }
         }
-        Ok((!candidates.is_empty())
-            .then(|| self.pick(cast.caster, Reason::ResolveEntityChoice, candidates, 0, 1)))
+        // CR 707.10c: do not require the original target to be legal now.
+        candidates.retain(|candidate| *candidate != original);
+        Ok(candidates)
+    }
+
+    fn changed_copy_target(
+        &mut self,
+        original: CopyTarget,
+        candidate: Option<&Candidate<Rules>>,
+    ) -> Result<CopyTarget, String> {
+        let Some(candidate) = candidate.filter(|candidate| **candidate != original.candidate())
+        else {
+            return Ok(original);
+        };
+        match (original, candidate) {
+            (CopyTarget::Player { .. }, Candidate::Player { player }) => {
+                Ok(CopyTarget::Player { player: *player })
+            }
+            (CopyTarget::Entity { .. }, Candidate::Player { player }) => Ok(CopyTarget::Entity {
+                entity: TargetEntity::Player { player: *player },
+                handles: vec![None; 4],
+            }),
+            (CopyTarget::Entity { .. }, Candidate::Object { object }) => Ok(CopyTarget::Entity {
+                entity: TargetEntity::Object { object: *object },
+                handles: self
+                    .capture_trigger_source_handles(*object)?
+                    .into_iter()
+                    .map(Some)
+                    .collect(),
+            }),
+            (CopyTarget::Object { .. }, Candidate::Object { object }) => Ok(CopyTarget::Object {
+                object: *object,
+                handles: self.capture_trigger_source_handles(*object)?,
+            }),
+            (CopyTarget::Stack { .. }, Candidate::Stack { stack }) => Ok(CopyTarget::Stack {
+                stack: *stack,
+                handles: (0..4)
+                    .map(|p| self.stack_handle_id(PlayerId(p), *stack).cloned())
+                    .collect::<Result<_, _>>()?,
+            }),
+            _ => Err("invalid copy target".into()),
+        }
     }
 
     pub(super) fn copy_target_step(
         &mut self,
         frame: Resolving,
-        mut selected: Vec<CopyTarget>,
+        mut progress: CopyProgress,
     ) -> Result<(), String> {
-        let cast = self.source_cast(&frame)?;
-        let count = self.spell_copy_parameters(&frame)?.0 as usize;
-        let original = cast
-            .copy_target
-            .clone()
-            .ok_or("missing original copy target")?;
-        if !self.is_live(cast.caster) {
+        let Some(copy) = self.copy_plan(&frame)? else {
             return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
+        };
+        let n = copy.announcement.targets.len();
+        if n == 0 {
+            return Err("missing copy target slots".into());
         }
-        if self.copy_target_request(&frame, selected.len())?.is_some() {
+        let total = n
+            .checked_mul(copy.count as usize)
+            .ok_or("copy target resource limit")?;
+        let slot = progress.selected.len() % n;
+        let originals = if n > 1 && constrained(copy.program()?) {
+            copy.announcement.targets
+        } else {
+            vec![copy.announcement.targets[slot].clone()]
+        };
+        if self.copy_target_request(&frame, &progress)?.is_some() {
             let pending = self
                 .rules_mut()
                 .pending
                 .take()
                 .ok_or("missing copy target choice")?;
             self.validate_pending(&pending)?;
-            let chosen = match pending.entities()?.as_slice() {
-                [] => original,
-                [entity] => CopyTarget {
-                    entity: *entity,
-                    announced: match entity {
-                        TargetEntity::Player { .. } => vec![None; 4],
-                        TargetEntity::Object { object } => self
-                            .capture_trigger_source_handles(*object)?
-                            .into_iter()
-                            .map(Some)
-                            .collect(),
-                    },
-                },
-                _ => return Err("invalid copy target selection".into()),
+            let Answer::Pick { picks } = &pending.answer else {
+                return Err("expected copy target picks".into());
             };
-            selected.push(chosen);
+            if picks.len() != originals.len() {
+                return Err("incorrect copy target slot count".into());
+            }
+            for (original, pick) in originals.into_iter().zip(picks) {
+                let candidate = match pick.as_slice() {
+                    [] => None,
+                    [index] => Some(pending.decision.candidate(*index)?),
+                    _ => return Err("too many replacement targets for slot".into()),
+                };
+                progress
+                    .selected
+                    .push(self.changed_copy_target(original, candidate)?);
+            }
         } else {
-            selected.resize(count, original);
+            progress.selected.extend(originals);
         }
-        if selected.len() < count {
+        if progress.selected.len() < total {
             self.rules_mut().frame = Frame::ResolutionChoice {
                 frame,
-                choice: ResolutionChoice::CopyTargets { selected },
+                choice: ResolutionChoice::CopyTargets { progress },
             };
             return Ok(());
         }
-        self.place_spell_copies(frame, &selected)
+        self.place_spell_copies(frame, &progress.selected)
     }
 
-    /// CR 707.10: the cast trigger retains the original choices
-    /// after the physical spell has left the stack. The new spells do not cast.
     pub(super) fn begin_spell_copies(&mut self, frame: Resolving) -> Result<(), String> {
-        let cast = self.source_cast(&frame)?;
-        let has_target = cast.copy_target.is_some();
-        let controller = cast.caster;
-        let (count, may_retarget) = self.spell_copy_parameters(&frame)?;
-        if count > 0 && self.is_live(controller) {
-            self.check_token_capacity(count)?;
-            self.check_stack_capacity(count as usize)?;
-            self.preflight_stack_ids(u64::from(count))?;
-            if may_retarget && has_target {
-                self.rules_mut().frame = Frame::ResolutionChoice {
-                    frame,
-                    choice: ResolutionChoice::CopyTargets { selected: vec![] },
-                };
-                return Ok(());
-            }
+        let Some(copy) = self.copy_plan(&frame)? else {
+            return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
+        };
+        let count = copy.count;
+        let chooser =
+            (copy.may_retarget && !copy.announcement.targets.is_empty()).then_some(copy.copier);
+        self.check_token_capacity(count)?;
+        self.check_stack_capacity(count as usize)?;
+        self.preflight_stack_ids(u64::from(count))?;
+        if let Some(copier) = chooser {
+            let progress = CopyProgress {
+                copier,
+                selected: vec![],
+            };
+            self.rules_mut().frame = Frame::ResolutionChoice {
+                frame,
+                choice: ResolutionChoice::CopyTargets { progress },
+            };
+            Ok(())
+        } else {
+            self.place_spell_copies(frame, &[])
         }
-        self.place_spell_copies(frame, &[])
     }
 
     fn place_spell_copies(
@@ -287,54 +715,30 @@ impl RulesTxn {
         frame: Resolving,
         selected: &[CopyTarget],
     ) -> Result<(), String> {
-        let cast = self.source_cast(&frame)?;
-        let count = self.spell_copy_parameters(&frame)?.0;
-        let original = cast.spell.object;
-        let x = cast.x.clone();
-        let controller = cast.caster;
-        if !self.is_live(controller) {
+        let Some(Copies {
+            original,
+            original_face_down,
+            announcement,
+            copier: controller,
+            count,
+            ..
+        }) = self.copy_plan(&frame)?
+        else {
             return self.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-        }
-        let original_target = cast.copy_target.clone();
-        let definition = self.copiable_definition(original)?;
-        if !definition.supports_cast_snapshot_copy() {
-            return Err("unsupported source for spell copy".into());
-        }
+        };
+        let (definition, face) = self.spell_copy_definition(original, original_face_down)?;
         let definition = definition.clone();
-        let player_only = definition
-            .spell
-            .as_ref()
-            .and_then(|program| program.targets.first())
-            .is_some_and(|target| target.domain == TargetDomain::AnyPlayer);
         self.check_token_capacity(count)?;
         self.check_stack_capacity(count as usize)?;
         self.preflight_stack_ids(u64::from(count))?;
         let mut children = Vec::with_capacity(count as usize);
         for index in 0..count {
-            let target = selected.get(index as usize).or(original_target.as_ref());
-            let entity = target.map(|target| target.entity);
-            let (players, entities, announced) = if player_only {
-                let Some(TargetEntity::Player { player }) = entity else {
-                    return Err("missing spell copy player target".into());
-                };
-                (vec![player], vec![], vec![])
-            } else {
-                let announced = target.map_or_else(Vec::new, |target| {
-                    target
-                        .announced
-                        .iter()
-                        .cloned()
-                        .map(|handle| vec![handle])
-                        .collect()
-                });
-                (vec![], entity.into_iter().collect(), announced)
-            };
             let card = self.next_token_card()?;
             let id = StackId(self.state.rules.next_stack_id);
             self.rules_mut().next_stack_id += 1;
             let source = ObjectId {
                 card,
-                face: CardFace::Front,
+                face,
                 incarnation: 0,
             };
             self.insert_token_definition(
@@ -345,6 +749,7 @@ impl RulesTxn {
                     spec: TokenTemplate::SpellCopy {
                         original,
                         stack_id: id,
+                        original_face_down,
                     },
                     definition: tokens::token_copy_definition(&definition, card),
                 },
@@ -360,27 +765,27 @@ impl RulesTxn {
             self.rules_mut().objects.insert(card, object);
             let effect_source_handles = self.capture_trigger_source_handles(source)?;
             let source_facts = Some(self.object_before(source)?);
-            let entry = StackInstance {
+            let mut entry = StackInstance {
                 target_triggers: vec![],
-                mode_mask: None,
+                mode_mask: announcement.mode_mask,
                 cost_lock: None,
-                hybrid_colors: vec![],
-                selected_additional_costs: None,
-                x: x.clone(),
+                hybrid_colors: announcement.hybrid.clone(),
+                selected_additional_costs: announcement.costs.clone(),
+                x: announcement.x.clone(),
                 death_controller: None,
-                sacrificed: None,
+                sacrificed: announcement.sacrificed.as_deref().cloned(),
                 sacrificed_set: vec![],
                 chosen_payment: vec![],
                 effect_source_handles,
                 source_facts,
-                entity_targets: entities,
-                announced_entity_targets: announced,
+                entity_targets: vec![],
+                announced_entity_targets: vec![],
                 stack_targets: vec![],
                 announced_stack_targets: vec![],
                 kind: StackKind::Spell,
-                source_face: CardFace::Front,
+                source_face: face,
                 source_transforms: 0,
-                player_targets: players,
+                player_targets: vec![],
                 id,
                 source: Some(source),
                 controller,
@@ -395,15 +800,65 @@ impl RulesTxn {
                 play_permission: None,
                 cast_from: Zone::Stack,
             };
-            self.rules_mut().stack.push(entry);
-            children.push(id);
-            if matches!(entity, Some(TargetEntity::Object { .. })) {
-                self.stage_target_triggers()?;
-                self.finish_target_triggers(id)?;
+            let targets = if selected.is_empty() {
+                announcement.targets.as_slice()
+            } else {
+                let n = announcement.targets.len();
+                &selected[index as usize * n..(index as usize + 1) * n]
+            };
+            for target in targets {
+                target.apply(&mut entry);
             }
+            self.rules_mut().stack.push(entry);
+            self.stage_target_triggers()?;
+            self.finish_target_triggers(id)?;
+            children.push(id);
         }
-        // The checker admits this as the entire ability. Complete it in the
-        // same step that placed the new spells above its stack entry.
-        self.finish_ability_with_children(frame.stack_id, true, &children)
+        let rules = self.rules_mut();
+        rules
+            .stack
+            .iter_mut()
+            .chain(rules.detached.values_mut())
+            .find(|entry| entry.id == frame.stack_id)
+            .ok_or("missing resolving copy owner")?
+            .cast_children
+            .extend(children);
+        self.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
     }
+}
+
+impl Copies<'_> {
+    fn program(&self) -> Result<&SpellProgram, String> {
+        state::spell_program(
+            self.definition,
+            self.announcement.mode_mask,
+            self.announcement.costs.as_deref(),
+        )
+    }
+}
+
+fn copy_spec(program: &SpellProgram, slot: usize) -> Option<&TargetSpec> {
+    program.targets.get(slot).or_else(|| {
+        program
+            .variable_target_count()
+            .and_then(|_| program.targets.first())
+    })
+}
+
+fn distinct_slots(program: &SpellProgram, slot: usize, other: usize) -> bool {
+    program.target_group().is_some()
+        || program.variable_target_count().is_some()
+        || program.targets[slot.max(other)]
+            .announcement
+            .distinct_from
+            .contains(&(slot.min(other) as u32))
+}
+
+fn constrained(program: &SpellProgram) -> bool {
+    program.target_group().is_some()
+        || program.variable_target_count().is_some()
+        || program
+            .targets
+            .iter()
+            .any(|spec| !spec.announcement.distinct_from.is_empty())
 }

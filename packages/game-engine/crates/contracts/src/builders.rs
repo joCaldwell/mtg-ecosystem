@@ -75,6 +75,7 @@ impl TargetSpec {
             chooser: Chooser::Controller,
             stage: EvaluationStage::Announcement,
             domain,
+            announcement: crate::TargetAnnouncement::default(),
             filter: None,
         }
     }
@@ -93,6 +94,20 @@ impl TargetSpec {
 }
 
 impl SpellProgram {
+    pub fn has_optional_targets(&self) -> bool {
+        self.targets
+            .iter()
+            .any(|target| target.announcement.optional)
+    }
+
+    /// Dense bound target lists can omit only trailing optional slots.
+    pub fn minimum_target_count(&self) -> usize {
+        self.targets
+            .iter()
+            .take_while(|target| !target.announcement.optional)
+            .count()
+    }
+
     /// The variable bound for a single simultaneous target occurrence.
     pub fn variable_target_count(&self) -> Option<kir::VariableTargetCount> {
         self.variable_target_count
@@ -116,6 +131,7 @@ impl SpellProgram {
                     && spec.filter == first.filter
                     && spec.chooser == first.chooser
                     && spec.stage == first.stage
+                    && spec.announcement == first.announcement
             }))
         .then_some(self.targets.len())
     }
@@ -128,7 +144,6 @@ impl SpellProgram {
             timing,
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
-            optional_target: false,
             variable_target_count: None,
             targets: vec![],
             instructions: vec![],
@@ -437,6 +452,7 @@ mod tests {
                 chooser: Chooser::Controller,
                 stage: EvaluationStage::Announcement,
                 domain: TargetDomain::BattlefieldCreature,
+                announcement: Default::default(),
                 filter: None,
             },
         );
@@ -452,6 +468,7 @@ mod tests {
                 chooser: Chooser::Controller,
                 stage: EvaluationStage::Announcement,
                 domain: TargetDomain::BattlefieldPermanent,
+                announcement: Default::default(),
                 filter: Some(filter),
             },
         );
@@ -465,7 +482,6 @@ mod tests {
             timing: SpellTiming::Instant,
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
-            optional_target: false,
             variable_target_count: None,
             targets: vec![],
             instructions: vec![],

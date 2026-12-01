@@ -433,8 +433,14 @@ impl RulesTxn {
     }
     pub(crate) fn validate_cost_lock(&self, entry: &StackInstance) -> Result<(), String> {
         if self.is_spell_copy(entry) {
+            let symbols = self.entry_hybrid_symbols(entry)?;
+            let valid_hybrid = if symbols.is_empty() {
+                entry.hybrid_colors.is_empty()
+            } else {
+                stack_costs::validate_hybrid_choice(&symbols, &entry.hybrid_colors).is_ok()
+            };
             return if entry.cost_lock.is_none()
-                && entry.hybrid_colors.is_empty()
+                && valid_hybrid
                 && entry.paid.is_none()
                 && entry.total_cost == zero_mana_cost()
                 && entry.cast_from == Zone::Stack

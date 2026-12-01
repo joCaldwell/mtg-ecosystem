@@ -5,19 +5,9 @@ use super::*;
 
 impl Walk<'_, '_> {
     pub(super) fn audit_counter(&self, what: &Ref) -> Result<(), KirError> {
-        // CR 702.21a, 603.2: a targeting trigger counters the stack object
-        // its event names; it announces no target.
-        if *what == Ref::EventStackObject && self.targeting_event() {
-            return if self.env.targets.is_empty() {
-                Ok(())
-            } else {
-                unaudited("event stack counter with announced targets")
-            };
-        }
-        if self.env.targets.len() == 1
-            && *what == (Ref::Target { slot: 0 })
-            && matches!(self.domain(0)?, TargetDomain::Stack { .. })
-        {
+        // This action needs a stack identity of any class (CR 701.6).
+        // CR 702.21a: the targeting event need not announce a target.
+        if self.stack_operand_domain(what)?.is_some() {
             Ok(())
         } else {
             unaudited("counter target domain")

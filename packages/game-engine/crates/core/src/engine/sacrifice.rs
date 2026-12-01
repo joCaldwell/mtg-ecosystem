@@ -250,23 +250,32 @@ impl RulesTxn {
     }
 }
 impl RulesTxn {
+    pub(super) fn validate_sacrificed_fact(&self, fact: &ObjectBefore) -> Result<(), String> {
+        if fact.zone != Zone::Battlefield
+            || self
+                .state
+                .rules
+                .cards
+                .get(&fact.object.card)
+                .is_none_or(|card| card.owner != fact.owner)
+        {
+            return Err("snapshot sacrificed cost facts invariant".into());
+        }
+        self.validate_fact_identity(fact)
+    }
+
     pub(super) fn validate_sacrifice_state(&self) -> Result<(), String> {
         for e in &self.state.rules.stack {
             if let Some(f) = &e.sacrificed {
-                if f.zone != Zone::Battlefield
-                    || f.controller != e.controller
-                    || self
-                        .state
-                        .rules
-                        .cards
-                        .get(&f.object.card)
-                        .is_none_or(|c| c.owner != f.owner)
+                // CR 707.10: a copy can read an original paid object whose
+                // controller is different from the copier.
+                if (f.controller != e.controller && !self.is_spell_copy(e))
                     || (!matches!(e.kind, StackKind::Activated { .. })
                         && self.invocation_sacrifice(e).is_none())
                 {
                     return Err("snapshot sacrificed cost facts invariant".into());
                 }
-                self.validate_fact_identity(f)?;
+                self.validate_sacrificed_fact(f)?;
             }
             let count = self
                 .invocation_sacrifice(e)

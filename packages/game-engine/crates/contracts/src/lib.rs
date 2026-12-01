@@ -617,8 +617,27 @@ pub struct TargetSpec {
     pub chooser: Chooser,
     pub stage: EvaluationStage,
     pub domain: TargetDomain,
+    #[serde(default, skip_serializing_if = "TargetAnnouncement::is_empty")]
+    pub announcement: TargetAnnouncement,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<PermanentFilter>,
+}
+/// Additional constraints on the choice ordered by CR 601.2c (CR 115.3).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetAnnouncement {
+    /// "Up to one" allows the slot to be left empty (CR 601.2c).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub optional: bool,
+    /// Earlier slots that "other" requires to name distinct objects (CR 115.3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub distinct_from: Vec<u32>,
+}
+
+impl TargetAnnouncement {
+    fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
 }
 /// Finite CR 115 filters; an empty type set means any permanent. Types are
 /// alternatives; exclusions, controller and tapped restrictions are intersections.
@@ -1066,9 +1085,6 @@ pub struct SpellProgram {
     pub timing: SpellTiming,
     pub resolution: SpellResolution,
     pub functioning_zone: FunctioningZone,
-    /// CR 115.1d, 601.2c: the sole announced battlefield occurrence may be omitted.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub optional_target: bool,
     /// CR 115.3, 601.2b–c: cardinality of the sole announced occurrence.
     /// Its one target specification applies to every distinct chosen member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2093,32 +2109,6 @@ impl Definition {
             .map(|cost| &cost.mana)
     }
 
-    /// The engine freezes an ordinary instant or sorcery invocation for
-    /// a self-cast copy trigger. Alternate and modal programs need their
-    /// own frozen selections.
-    pub fn supports_cast_snapshot_copy(&self) -> bool {
-        matches!(
-            self.characteristics.kind,
-            CardKind::Instant | CardKind::Sorcery
-        ) && self.layout == FaceLayout::Single
-            && self.modal_spell.is_none()
-            && self.alternative_cost.is_none()
-            && self.alternative_spell.is_none()
-            && !self.can_cast_from_graveyard()
-            && self.spell.as_ref().is_some_and(|program| {
-                matches!(
-                    program.targets.as_slice(),
-                    [] | [TargetSpec {
-                        domain: TargetDomain::AnyDamageTarget | TargetDomain::AnyPlayer,
-                        ..
-                    }]
-                ) && !program.optional_target
-                    && program.variable_target_count().is_none()
-                    && program.optional_additional_costs.is_empty()
-                    && program.additional_sacrifice.is_none()
-            })
-    }
-
     /// Executable versions of the spell program. For a modal spell the base
     /// program carries timing and resolution; effects belong to selections.
     pub fn spell_programs(&self) -> impl Iterator<Item = &SpellProgram> {
@@ -2602,11 +2592,11 @@ pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Ca
 // One primitive mapping for targeted and set grants, including schema closure.
 
 fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgram) {
-    if program.optional_target {
+    if program.has_optional_targets() {
         set.insert(Capability::OptionalObjectTargetV1);
     }
     if program.target_group().is_some() {
-        set.insert(if program.optional_target {
+        set.insert(if program.has_optional_targets() {
             Capability::OptionalTargetGroupV1
         } else {
             Capability::CountedTargetGroupV1

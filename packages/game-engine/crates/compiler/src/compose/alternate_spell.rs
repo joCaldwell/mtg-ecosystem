@@ -15,7 +15,7 @@ pub(super) fn replace_target_with_each(definition: &Definition) -> Result<SpellP
             definition.modal_spell.is_none()
                 && !definition.x_mana_cost
                 && definition.characteristics.hybrid_mana.is_empty()
-                && !program.optional_target
+                && !program.has_optional_targets()
                 && program.variable_target_count().is_none()
                 && program.additional_sacrifice.is_none()
         })

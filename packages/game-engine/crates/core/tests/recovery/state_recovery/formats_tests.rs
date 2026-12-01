@@ -1899,7 +1899,8 @@ fn suspended_copy_targets() -> Game {
         .push(mtg_contracts::Instruction::Kernel {
             source_block: 0,
             node: Node::Do(mtg_contracts::kir::Verb::CopySpell {
-                what: mtg_contracts::kir::Ref::Source,
+                what: mtg_contracts::kir::Ref::EventStackObject,
+                copier: PlayerExpr::you(Context::Triggered),
                 count: mtg_contracts::kir::Amount::Difference {
                     minuend: Box::new(
                         mtg_contracts::kir::HistoryQuery::casts(

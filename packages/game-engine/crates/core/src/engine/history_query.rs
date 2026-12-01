@@ -518,6 +518,23 @@ impl RulesTxn {
             return Ok(rules.commanders.casts_from_command(context.controller));
         }
 
+        // CR 702.33d, 707.10: a copy inherits the decisions about
+        // additional and alternative costs. This lookup answers only a
+        // cost-choice query. No copy has a cast or actual mana receipt.
+        if let Some(identity) = query.paid_identity()
+            && *query == HistoryQuery::paid_cost(identity)
+            && let Some(entry) = context.cast.and_then(|id| self.entry(id).ok())
+            && self.is_spell_copy(entry)
+        {
+            return Ok(i64::from(
+                entry
+                    .selected_additional_costs
+                    .as_ref()
+                    .is_some_and(|costs| costs.iter().any(|cost| cost == identity)),
+            )
+            .into());
+        }
+
         let staged;
         let (records, turn, combat) = match query.window {
             HistoryWindow::CastInProgress => {

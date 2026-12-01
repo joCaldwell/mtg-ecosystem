@@ -26,6 +26,8 @@ pub(crate) struct Resolved {
 #[derive(Default)]
 struct Table {
     nodes: HashMap<usize, Resolved>,
+    /// CR 115.3: the target occurrence an "another target" qualifier excludes.
+    distinct_targets: HashMap<String, i64>,
     /// The selection id of each of the account's block-local target slots
     /// (CR 115.1, 601.2c), read from the target mention it resolved.
     selections: HashMap<i64, String>,
@@ -78,6 +80,12 @@ pub(crate) fn install(ability: &ast::Ability, refs: &[RefEntry]) -> Installed {
             _ => return,
         };
         table.paths.insert(address, path.to_owned());
+        if let Some(id) = selection(&node)
+            && let Some(RefEntry::Ref(entry)) = by_path.get(format!("{path}/filter/other").as_str())
+            && let ResolvedRef::Target(target) = entry.r#ref.as_ref()
+        {
+            table.distinct_targets.insert(id.to_owned(), target.slot);
+        }
         if let Some(entry) = by_path.get(path) {
             table.nodes.insert(
                 address,
@@ -104,6 +112,22 @@ pub(crate) fn install(ability: &ast::Ability, refs: &[RefEntry]) -> Installed {
 /// The account's entry for an object node of the block lowering now.
 pub(crate) fn object(node: &ast::ObjectRef) -> Option<Resolved> {
     lookup(key(node))
+}
+
+pub(crate) fn distinct_target(node: &ast::ObjectRef) -> Option<String> {
+    let ast::ObjectRef::Target(target) = node else {
+        return None;
+    };
+    let id = target
+        .selection_id
+        .as_deref()
+        .filter(|_| target.filter.other == Some(true))?;
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let table = block.as_ref()?;
+        let slot = table.distinct_targets.get(id)?;
+        table.selections.get(slot).cloned()
+    })
 }
 
 /// The account's entry for a player node of the block lowering now.

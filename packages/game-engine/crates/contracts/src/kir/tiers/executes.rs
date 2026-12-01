@@ -481,6 +481,13 @@ pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<()
 /// product the other terms still have values ("gain 2 life plus that
 /// creature's power" would gain 2), which skipping the whole verb would
 /// lose, so such an operand rejects.
+fn optional_action(node: &kir::Node) -> &kir::Node {
+    match node {
+        kir::Node::Optional { node, .. } => node,
+        _ => node,
+    }
+}
+
 fn skips_on_absent_target(node: &kir::Node) -> bool {
     let kir::Node::Do(verb) = node else {
         return false;
@@ -577,7 +584,7 @@ fn validate_target_bindings(
             TargetDomain::BattlefieldCreature
                 | TargetDomain::BattlefieldPermanent
                 | TargetDomain::ControlledBattlefieldPermanent
-        )) || p.optional_target
+        )) || p.has_optional_targets()
             || !matches!(targeted.next().and_then(kir::Node::verb), Some(verb) if batch_group_verb(verb, 1))
             || targeted.next().is_some()
         {
@@ -651,29 +658,32 @@ fn validate_target_bindings(
         if !(batch || leaves || placement) {
             return cell("target", "group_requires_batch_or_order_free_leaves");
         }
-    } else if p.targets.len() > 1 && p.optional_target {
-        return cell("target", "up_to_many_requires_one_target_group");
-    } else if p.optional_target
-        && (!matches!(p.targets.as_slice(), [t] if matches!(t.domain,
-                TargetDomain::BattlefieldCreature | TargetDomain::BattlefieldPermanent
-                | TargetDomain::ControlledBattlefieldPermanent
-                | TargetDomain::GraveyardCard { .. } | TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard))
-            || p.instructions
-                .iter()
-                .any(|Instruction::Kernel { node, .. }| {
-                    !kir::target_slots(node).is_empty()
-                        && !matches!(node, kir::Node::Do(
+    } else if p.has_optional_targets() {
+        // Independent slots are stored in printed order, so only the
+        // final slot may be omitted. Its instruction must act on it alone.
+        let optional = p.minimum_target_count();
+        if optional + 1 != p.targets.len()
+            || !domain(&p.targets[optional].domain).is_some_and(|(route, _)| route == Route::Object)
+            || p.instructions.iter().any(|Instruction::Kernel { node, .. }| {
+                let slots = kir::target_slots(node);
+                let slot = optional as u32;
+                slots.contains(&slot) && (slots.len() != 1
+                    || !matches!(node, kir::Node::Do(
                         kir::Verb::Destroy { what, .. }
                         | kir::Verb::Tap { what }
                         | kir::Verb::Untap { what }
                         | kir::Verb::Move { what, .. }
                         | kir::Verb::PutCounters { on: what, .. }
                         | kir::Verb::ModifyUntil { what, .. }
-                    ) if *what == kir::SetExpr::target(0))
-                        && !skips_on_absent_target(node)
-                }))
-    {
-        return cell("target", "up_to_one_requires_independent_object_leaves");
+                    ) if *what == kir::SetExpr::target(slot))
+                        && !(optional == 0 && skips_on_absent_target(node))
+                        && !matches!(node, kir::Node::If { then, otherwise: None, .. }
+                            if matches!(optional_action(then).verb(), Some(kir::Verb::Move { what, .. })
+                                if *what == kir::SetExpr::target(slot))))
+            })
+        {
+            return cell("target", "up_to_requires_trailing_independent_object_leaves");
+        }
     }
     // CR 109.2, 201.5: "another" excludes the ability's own source. With a
     // second occurrence it would instead name a different target, so it is
@@ -705,6 +715,22 @@ fn validate_target_bindings(
             || !ids.insert(&target.selection_id)
         {
             return Err("unbound, duplicate, or noncontiguous target occurrence".into());
+        }
+    }
+    for target in &p.targets {
+        let announcement = &target.announcement;
+        if announcement
+            .distinct_from
+            .windows(2)
+            .any(|pair| pair[0] >= pair[1])
+            || announcement.distinct_from.iter().any(|slot| {
+                *slot >= target.slot
+                    || !domain(&target.domain).is_some_and(|(route, _)| route == Route::Object)
+                    || !domain(&p.targets[*slot as usize].domain)
+                        .is_some_and(|(route, _)| route == Route::Object)
+            })
+        {
+            return cell("target", "distinct_from_requires_earlier_object_slots");
         }
     }
     // CR 115.3, 601.2c: each object occurrence chooses independently, with
@@ -1793,42 +1819,14 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 });
             }
         }
-        let self_cast = ability.condition.pattern().casts_source();
-        let copies = matches!(
-            ability.program.instructions.as_slice(),
-            [Instruction::Kernel {
-                node: kir::Node::Do(kir::Verb::CopySpell { .. }),
-                ..
-            }]
-        );
-        // CR 702.40a, 702.85a: a source-cast trigger functions only while
-        // its spell is on the stack; the copy form also needs a copyable
-        // spell.
-        if (copies && !self_cast)
-            || (self_cast
-                && (ability.condition.once_each_turn()
-                    || ability.condition.your_turn()
-                    || ability.condition.intervening_if().is_some()
-                    || ability.modal.is_some()
-                    || !ability.program.targets.is_empty()
-                    || (copies && !d.supports_cast_snapshot_copy())))
+        if ability.condition.pattern().casts_source()
+            && (ability.condition.once_each_turn()
+                || ability.condition.your_turn()
+                || ability.condition.intervening_if().is_some()
+                || ability.modal.is_some()
+                || !ability.program.targets.is_empty())
         {
-            return cell("trigger", "spell-copy-cast-snapshot");
-        }
-        if !copies
-            && ability.programs().any(|program| {
-                program.instructions.iter().any(|instruction| {
-                    matches!(
-                        instruction,
-                        Instruction::Kernel {
-                            node: kir::Node::Do(kir::Verb::CopySpell { .. }),
-                            ..
-                        }
-                    )
-                })
-            })
-        {
-            return cell("trigger", "spell-copy-cast-snapshot");
+            return cell("trigger", "self-cast-announcement");
         }
     }
     // CR 714.2, 714.3: admit printed single-faced Saga enchantments
@@ -1903,7 +1901,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         p.functioning_zone == FunctioningZone::Stack
             && p.timing == cast_timing
             && p.resolution == SpellResolution::Permanent
-            && !p.optional_target
+            && !p.has_optional_targets()
             && p.variable_target_count().is_none()
             && (if c.has_supported_aura_subtypes() {
                 enchant_target(&p.targets)
@@ -2195,7 +2193,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     .is_some_and(|(base, alternate)| {
                         base.targets.len() == 1
                             && alternate.targets.is_empty()
-                            && !alternate.optional_target
+                            && !alternate.has_optional_targets()
                             && alternate.variable_target_count().is_none()
                             && alternate.timing == base.timing
                             && alternate.resolution == base.resolution
@@ -2467,7 +2465,7 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
                         && !matches!(node, kir::Node::Do(_) if slots.len() == 1)
                         && !matches!(node, kir::Node::Do(kir::Verb::Fight { .. }) if slots.len() == 2)
                 }))
-            || (ability && variant.optional_target)
+            || (ability && variant.has_optional_targets())
         {
             return cell("modal", "selection_shape");
         }
@@ -2516,6 +2514,7 @@ mod tests {
             chooser: Chooser::Controller,
             stage: EvaluationStage::Announcement,
             domain,
+            announcement: Default::default(),
             filter: None,
         }
     }
@@ -2839,7 +2838,6 @@ mod tests {
             timing: SpellTiming::Instant,
             resolution: SpellResolution::Instructions,
             functioning_zone: FunctioningZone::Stack,
-            optional_target: false,
             variable_target_count: None,
             targets,
             instructions,

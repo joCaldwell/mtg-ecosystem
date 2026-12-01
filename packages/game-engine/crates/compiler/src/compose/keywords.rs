@@ -817,6 +817,7 @@ fn target(domain: TargetDomain, filter: Option<PermanentFilter>) -> TargetSpec {
         chooser: Chooser::Controller,
         stage: EvaluationStage::Announcement,
         domain,
+        announcement: Default::default(),
         filter,
     }
 }
@@ -2295,7 +2296,8 @@ pub(super) fn triggered(
         "storm" if !permanent => {
             program.instructions.push(kernel(
                 Node::Do(Verb::CopySpell {
-                    what: Ref::Source,
+                    what: Ref::EventStackObject,
+                    copier: PlayerExpr::you(Context::Triggered),
                     count: kir::Amount::Difference {
                         minuend: Box::new(
                             kir::HistoryQuery::casts(

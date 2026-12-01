@@ -1823,8 +1823,8 @@ pub(crate) fn bind_optional_target_group(
         };
         let slot = bind_target(program, slots, &identity, domain.clone())?;
         program.targets[slot as usize].filter = Some(filter.clone());
+        program.targets[slot as usize].announcement.optional = true;
     }
-    program.optional_target = true;
     Ok(Some(count))
 }
 
@@ -2213,7 +2213,8 @@ pub(crate) fn bind_creature_target(
     // CR 601.2c, 608.2b: a qualified "target creature" is a permanent
     // target whose criteria prove a creature.
     let (filter, selection, optional) = target_occurrence(what)?;
-    let (domain, mut lowered) = lower_target_filter(filter)?;
+    let (filter, distinct_from) = other_target_filter(what, slots, filter)?;
+    let (domain, mut lowered) = lower_target_filter(&filter)?;
     // CR 205.3d: every arm of a creature-subtype alternative requires a
     // creature in the admitted type universe (which excludes kindred).
     if lowered.types.is_empty() && lowered.predicate.as_ref().is_some_and(requires_creature) {
@@ -2222,7 +2223,15 @@ pub(crate) fn bind_creature_target(
     if lowered.types != [CardKind::Creature] {
         return Err(creature_target(what).expect_err("not a plain creature target"));
     }
-    bind_filtered_object_target(program, slots, selection, domain, optional, lowered)
+    bind_filtered_object_target(
+        program,
+        slots,
+        selection,
+        domain,
+        optional,
+        lowered,
+        distinct_from,
+    )
 }
 
 fn requires_creature(predicate: &Pred) -> bool {
@@ -2263,7 +2272,9 @@ pub(crate) fn bind_damage_object_target(
             .iter()
             .all(|kind| matches!(kind, CardKind::Creature | CardKind::Planeswalker))
     {
-        return bind_filtered_object_target(program, slots, selection, domain, optional, lowered);
+        return bind_filtered_object_target(
+            program, slots, selection, domain, optional, lowered, None,
+        );
     }
     bind_creature_target(program, slots, what)
 }
@@ -2274,8 +2285,36 @@ pub(crate) fn bind_permanent_target(
     what: &ast::ObjectRef,
 ) -> Result<u32, Failure> {
     let (filter, selection, optional) = target_occurrence(what)?;
-    let (domain, filter) = lower_target_filter(filter)?;
-    bind_filtered_object_target(program, slots, selection, domain, optional, filter)
+    let (filter, distinct_from) = other_target_filter(what, slots, filter)?;
+    let (domain, filter) = lower_target_filter(&filter)?;
+    bind_filtered_object_target(
+        program,
+        slots,
+        selection,
+        domain,
+        optional,
+        filter,
+        distinct_from,
+    )
+}
+
+/// CR 115.3: "other target" can name a distinct occurrence already introduced
+/// in this block. Without one, "another" keeps its source restriction.
+fn other_target_filter(
+    what: &ast::ObjectRef,
+    slots: &BTreeMap<String, u32>,
+    filter: &ast::ObjectFilter,
+) -> Result<(ast::ObjectFilter, Option<u32>), Failure> {
+    let mut filter = filter.clone();
+    if let Some(prior) = crate::references::distinct_target(what) {
+        let slot = slots
+            .get(&prior)
+            .copied()
+            .ok_or_else(|| operand("target_filter", "other:unbound_target"))?;
+        filter.other = None;
+        return Ok((filter, Some(slot)));
+    }
+    Ok((filter, None))
 }
 
 fn bind_filtered_object_target(
@@ -2285,6 +2324,7 @@ fn bind_filtered_object_target(
     domain: TargetDomain,
     optional: bool,
     filter: PermanentFilter,
+    distinct_from: Option<u32>,
 ) -> Result<u32, Failure> {
     let slot = bind_object_target(program, slots, selection, domain, optional)?;
     let target = &mut program.targets[slot as usize];
@@ -2292,6 +2332,7 @@ fn bind_filtered_object_target(
         return Err(operand("target_filter", "conflicting"));
     }
     target.filter = Some(filter);
+    target.announcement.distinct_from = distinct_from.into_iter().collect();
     Ok(slot)
 }
 
@@ -2302,14 +2343,16 @@ fn bind_object_target(
     domain: TargetDomain,
     optional: bool,
 ) -> Result<u32, Failure> {
-    if (optional || program.optional_target)
-        && !program.targets.is_empty()
-        && !(program.optional_target == optional && slots.contains_key(selection))
-    {
+    let existing = slots.get(selection).copied();
+    if existing.is_none() && program.has_optional_targets() {
         return Err(operand("target", "up_to:mixed_occurrences"));
     }
     let slot = bind_target(program, slots, selection, domain)?;
-    program.optional_target = optional;
+    let target = &mut program.targets[slot as usize];
+    if existing.is_some() && target.announcement.optional != optional {
+        return Err(operand("target", "up_to:conflicting_occurrence"));
+    }
+    target.announcement.optional = optional;
     Ok(slot)
 }
 

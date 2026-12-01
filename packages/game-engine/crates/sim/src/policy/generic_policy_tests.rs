@@ -1729,6 +1729,7 @@ mod shared_query_tests {
         ];
         let s = Strategy::new(&c, Policy::Develop, [0; 4]);
         let strong = TargetSpec {
+            announcement: Default::default(),
             slot: 0,
             selection_id: "line:0:0".into(),
             chooser: Chooser::Controller,

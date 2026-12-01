@@ -89,6 +89,8 @@ pub enum TokenTemplate {
     SpellCopy {
         original: ObjectId,
         stack_id: StackId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        original_face_down: bool,
     },
 }
 
@@ -136,6 +138,35 @@ pub(super) fn token_copy_definition(original: &Definition, id: CardId) -> Defini
     let mut definition = original.clone();
     definition.oracle_id = format!("token:{}", id.0);
     definition
+}
+
+impl RulesTxn {
+    /// CR 707.10g, 708.2: double-faced permanent spells keep both printed
+    /// faces and the face that was up. A face-down spell supplies only its
+    /// anonymous characteristics, which the copy itself has face up.
+    pub(super) fn spell_copy_definition(
+        &self,
+        original: ObjectId,
+        original_face_down: bool,
+    ) -> Result<(&Definition, CardFace), String> {
+        if original_face_down {
+            return Ok((face_down::face_down_definition(), CardFace::Front));
+        }
+        let root = self.definition(original.card)?;
+        let selected = self.face_definition(original.card, original.face)?;
+        let keeps_faces = matches!(
+            root.layout,
+            FaceLayout::Transforming | FaceLayout::ModalDoubleFaced
+        ) && selected
+            .spell
+            .as_ref()
+            .is_some_and(|spell| spell.resolution == SpellResolution::Permanent);
+        Ok(if keeps_faces {
+            (root, original.face)
+        } else {
+            (selected, CardFace::Front)
+        })
+    }
 }
 
 fn token_definition(source: &Definition, id: CardId, token: &CreatureToken) -> Definition {
@@ -592,26 +623,43 @@ impl RulesTxn {
                         }
                         token_copy_definition(&prior.definition, *id)
                     }
-                    TokenTemplate::SpellCopy { original, stack_id } => {
+                    TokenTemplate::SpellCopy {
+                        original,
+                        stack_id,
+                        original_face_down,
+                    } => {
                         if *original != t.source
-                            || original.face != CardFace::Front
-                            || self.state.rules.tokens.contains_key(&original.card)
+                            || original.card >= *id
                             || stack_id.0 >= self.state.rules.next_stack_id
-                            || !source.supports_cast_snapshot_copy()
-                            || !source
-                                .triggered
-                                .iter()
-                                .any(|ability| ability.condition.pattern().casts_source())
-                            || self.state.rules.objects.get(id).is_some_and(|object| {
+                            || (*original_face_down
+                                && (original.face != CardFace::Front
+                                    || self.state.rules.tokens.contains_key(&original.card)
+                                    || self.definition(original.card)?.face_down.is_none()))
+                            || self.current(*original).is_ok_and(|object| {
                                 object.zone == Zone::Stack
-                                    && !self.state.rules.stack.iter().any(|entry| {
-                                        entry.source == Some(object.id) && entry.id == *stack_id
-                                    })
+                                    && object.face_down != *original_face_down
+                            })
+                            || self.state.rules.history.records.iter().any(|row| {
+                                matches!(&row.fact, HistoryFact::Cast { cast }
+                                    if cast.spell.object == Some(*original)
+                                        && cast.spell.face_down != *original_face_down)
                             })
                         {
                             return Err("snapshot spell copy provenance invariant".into());
                         }
-                        token_copy_definition(source, *id)
+                        let (definition, face) =
+                            self.spell_copy_definition(*original, *original_face_down)?;
+                        if self.state.rules.objects.get(id).is_some_and(|object| {
+                            object.zone == Zone::Stack
+                                && (object.id.face != face
+                                    || object.face_down
+                                    || !self.state.rules.stack.iter().any(|entry| {
+                                        entry.source == Some(object.id) && entry.id == *stack_id
+                                    }))
+                        }) {
+                            return Err("snapshot spell copy stack appearance invariant".into());
+                        }
+                        token_copy_definition(definition, *id)
                     }
                 })
             };

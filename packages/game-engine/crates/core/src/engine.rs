@@ -3,6 +3,7 @@ pub mod capacities;
 pub mod costs;
 mod counter;
 pub mod search;
+mod stack_operand;
 // Missing/malformed generated outputs remain runtime admission failures rather
 // than making the catalog diagnostic CLI impossible to compile.
 macro_rules! definition_digest {

@@ -555,7 +555,7 @@ impl RulesTxn {
                     UpToX => (0, eligible.min(announced.unwrap_or(u32::MAX))),
                 }
             } else {
-                let min = match (grouped, program.optional_target) {
+                let min = match (grouped, spec.announcement.optional) {
                     (_, true) => 0,
                     (true, false) => program.targets.len() as u32,
                     (false, false) => 1,
@@ -578,19 +578,17 @@ impl RulesTxn {
                 repeat: false,
             });
         }
-        // A repeated occurrence of the same "target" cannot select a single
-        // object twice. Distinct occurrences can (CR 115.3).
-        let mut occurrences = BTreeMap::<&str, Vec<u32>>::new();
-        for (slot, spec) in specs.iter().enumerate() {
-            occurrences
-                .entry(&spec.selection_id)
-                .or_default()
-                .push(slot as u32);
-        }
-        let rules = occurrences
-            .into_values()
-            .filter(|slots| slots.len() > 1)
-            .map(|slots| JointRule::Distinct { slots })
+        // CR 115.3: "other" refers to the already-announced occurrence.
+        let rules = specs
+            .iter()
+            .flat_map(|spec| {
+                spec.announcement
+                    .distinct_from
+                    .iter()
+                    .map(move |&other| JointRule::Distinct {
+                        slots: vec![other, spec.slot],
+                    })
+            })
             .collect();
         Ok(self.decision(
             entry.controller,

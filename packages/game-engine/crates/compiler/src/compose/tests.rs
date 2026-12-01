@@ -3100,7 +3100,7 @@ fn declared_permanent_is_metadata_and_the_shuffle_reads_its_antecedent() {
     };
     let program = lower(&spell.effects).unwrap();
     assert_eq!(program.targets.len(), 1);
-    assert!(!program.optional_target);
+    assert!(!program.has_optional_targets());
     assert_eq!(
         program.instructions,
         [Instruction::act(

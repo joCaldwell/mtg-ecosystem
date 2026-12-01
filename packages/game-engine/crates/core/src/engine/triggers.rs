@@ -161,7 +161,7 @@ testkit_fields! {
         /// CR 707.10c: the exact target and its handles survive removal
         /// of the original spell, and even removal of the target.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub(super) copy_target: Option<spell_copy::CopyTarget>,
+        pub(super) announcement: Option<spell_copy::SpellAnnouncement>,
         /// CR 601.2c: the permanents the spell targets as it becomes cast.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub targets: Vec<ObjectId>,
@@ -1501,7 +1501,7 @@ impl RulesTxn {
                 cast_from: entry.cast_from,
                 priority_paid_exile: entry.cast_from == Zone::Exile,
                 spell: self.object_before(entry.source_id()?)?,
-                copy_target: None,
+                announcement: None,
                 targets: Self::targeted_permanents(entry).into_iter().collect(),
                 target_facts: vec![],
                 comparison_types: vec![],
@@ -2105,10 +2105,10 @@ impl RulesTxn {
                             *controller_at_match = you;
                         }
                         if let TriggerEventWitness::SpellCast { cast } = &mut matched_witness
-                            && spell_copy::program_copies_spell(&definition.program)
+                            && definition.programs().any(spell_copy::copies_event_spell)
                         {
-                            cast.copy_target =
-                                observers.copy_target_from_entry(observers.top()?)?;
+                            cast.announcement =
+                                Some(observers.freeze_spell_announcement(observers.top()?)?);
                         }
                         if let TriggerEventWitness::SpellCast { cast } = &mut matched_witness
                             && matches!(pattern, EventPattern::Cast { target, .. } if !target.is_empty())
@@ -3574,9 +3574,9 @@ impl RulesTxn {
                     matches!(pattern, EventPattern::Cast { target, .. } if !target.is_empty());
                 let mut announced = cast.targets.iter();
                 self.valid_cast_facts(cast)?
-                    && self.validate_cast_copy_target(
+                    && self.validate_frozen_announcement(
                         cast,
-                        spell_copy::program_copies_spell(&definition.program),
+                        definition.programs().any(spell_copy::copies_event_spell),
                     )?
                     && (reads_targets || cast.target_facts.is_empty())
                     && cast

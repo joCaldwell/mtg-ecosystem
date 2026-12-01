@@ -248,7 +248,7 @@ fn declaration(
         let selection =
             if declared.repeat || chosen().filter(|mode| !mode.targets.is_empty()).count() > 1 {
                 if chosen().any(|mode| {
-                    mode.optional_target
+                    mode.has_optional_targets()
                         || mode.target_group().is_some()
                         || mode.variable_target_count().is_some()
                 }) {
@@ -260,7 +260,6 @@ fn declaration(
                 for mode in chosen() {
                     selection.targets.extend_from_slice(&mode.targets);
                     selection.instructions.extend_from_slice(&mode.instructions);
-                    selection.optional_target |= mode.optional_target;
                     selection.variable_target_count = selection
                         .variable_target_count
                         .or(mode.variable_target_count);
@@ -386,7 +385,7 @@ pub(super) fn lower_ability<A: Clone + PartialEq>(
         mode.timing != timing
             || mode.resolution != SpellResolution::Instructions
             || mode.functioning_zone != FunctioningZone::Stack
-            || mode.optional_target
+            || mode.has_optional_targets()
             || mode.additional_sacrifice.is_some()
             || !mode.optional_additional_costs.is_empty()
     }) {

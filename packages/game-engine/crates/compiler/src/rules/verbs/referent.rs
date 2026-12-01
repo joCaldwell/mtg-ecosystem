@@ -41,7 +41,7 @@ pub(super) fn permanent(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
             .program
             .targets
             .get(slot as usize)
-            .is_some_and(|target| battlefield(target.domain))
+            .is_some_and(|target| battlefield(&target.domain))
     {
         return Err(operand("object", "pronoun:nonpermanent_target"));
     }
@@ -232,7 +232,7 @@ fn slot(cx: &StepCx<'_>, slot: i64) -> Result<u32, Failure> {
 }
 
 /// CR 110.1: a target in this domain is a permanent.
-fn battlefield(domain: TargetDomain) -> bool {
+fn battlefield(domain: &TargetDomain) -> bool {
     matches!(
         domain,
         TargetDomain::BattlefieldPermanent

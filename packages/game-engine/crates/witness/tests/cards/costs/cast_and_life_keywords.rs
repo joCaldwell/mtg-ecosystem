@@ -30,7 +30,7 @@ const INFANTRY: &str = r7!("389bcb9f-4e66-4704-9968-a1c1574ec2c8");
 const MURDER: &str =
     include_str!("../../../../../tests/fixtures/cards/938b4e2c-88d9-4637-bc00-e228920c9a78.json");
 
-fn fixture(rows: &[&str]) -> Board {
+fn fixture_catalog(rows: &[&str]) -> Catalog {
     let mut catalog = FixtureCatalog::Witness.get().clone();
     for raw in rows {
         let result = mtg_witness::compile_pinned(raw);
@@ -47,7 +47,11 @@ fn fixture(rows: &[&str]) -> Board {
             catalog.definitions.push(*definition);
         }
     }
-    board_with_catalog(&[], catalog)
+    catalog
+}
+
+fn fixture(rows: &[&str]) -> Board {
+    board_with_catalog(&[], fixture_catalog(rows))
 }
 
 fn game(board: Board) -> Game {
@@ -447,4 +451,339 @@ fn alternative_payment_condition_neighbour_rejects_at_its_own_boundary() {
         }
         result => panic!("expected located condition rejection: {result:?}"),
     }
+}
+
+const DUALCASTER: &str = r7!("8eb7c0a5-6190-40de-b473-2d1daa3bbe28");
+const CHAIN: &str = r7!("ea14c26b-bf2f-48b4-b879-6e63069ded1f");
+const TWINCAST: &str = r7!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
+const RETURN_TO_DUST: &str = r7!("3029df1d-d02a-4fed-8ab4-000a2096f823");
+
+fn answer_candidate(game: &mut Game, decision: &Decision<Rules>, candidate: Candidate<Rules>) {
+    let answer = decision.pick_one(&candidate).unwrap();
+    game.respond(decision.player, decision.id, answer).unwrap();
+}
+
+#[test]
+fn chain_of_smog_lets_its_target_copy_the_current_invocation() {
+    let mut game = game(
+        fixture(&[CHAIN])
+            .permanent_or_hand("Chain of Smog", 0, 0, true)
+            .permanent_or_hand("Swamp", 0, 0, false)
+            .permanent_or_hand("Swamp", 0, 0, false),
+    );
+    cast_to(&mut game, 0, 1);
+    Driver::pay(&mut game, &[1, 2]);
+    let original = game.state.rules.stack.last().unwrap().id;
+
+    for (copier, replacement) in [(1, 0), (0, 1)] {
+        let decision = pass_until(&mut game, Reason::OptionalEffect);
+        assert_eq!(decision.player, PlayerId(copier));
+        checked(&game);
+        answer_candidate(&mut game, &decision, Candidate::Flag { flag: Flag::Accept });
+
+        let decision = Driver::request(&mut game, 1);
+        assert_eq!(decision.reason, Reason::ResolveEntityChoice);
+        assert_eq!(decision.player, PlayerId(copier));
+        checked(&game);
+        assert_recoverable((&game).into());
+        answer_candidate(
+            &mut game,
+            &decision,
+            Candidate::Player {
+                player: PlayerId(replacement),
+            },
+        );
+
+        let decision = Driver::request(&mut game, 1);
+        assert_eq!(decision.reason, Reason::Priority);
+        let copy = game.state.rules.stack.last().unwrap();
+        assert!(copy.id > original);
+        assert_eq!(copy.controller, PlayerId(copier));
+        assert_eq!(copy.player_targets, [PlayerId(replacement)]);
+        assert_eq!(game.state.rules.stack.len(), 1);
+        checked(&game);
+    }
+
+    let decision = pass_until(&mut game, Reason::OptionalEffect);
+    assert_eq!(decision.player, PlayerId(1));
+    answer_candidate(
+        &mut game,
+        &decision,
+        Candidate::Flag {
+            flag: Flag::Decline,
+        },
+    );
+    settle(&mut game);
+}
+
+#[test]
+fn dualcaster_copies_a_live_target_but_cannot_copy_one_that_left() {
+    for countered in [false, true] {
+        let mut game = game(
+            fixture(&[DUALCASTER, BOLT, COUNTER])
+                .permanent_or_hand("Lightning Bolt", 0, 0, true)
+                .permanent_or_hand("Dualcaster Mage", 0, 0, true)
+                .permanent_or_hand("Counterspell", 0, 0, true)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Mountain", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false)
+                .permanent_or_hand("Island", 0, 0, false),
+        );
+        cast_to(&mut game, 0, 1);
+        Driver::pay(&mut game, &[3]);
+        let original = game.state.rules.stack.last().unwrap().id;
+        Driver::cast(&mut game, CardId(1));
+        Driver::pay(&mut game, &[4, 5, 6]);
+
+        loop {
+            let decision = Driver::request(&mut game, 1);
+            if decision.reason == Reason::Priority {
+                Driver::pass(&mut game);
+            } else {
+                assert!(
+                    matches!(decision.reason, Reason::Targets { .. }),
+                    "{decision:?}"
+                );
+                answer_candidate(&mut game, &decision, Candidate::Stack { stack: original });
+                break;
+            }
+        }
+        if countered {
+            Driver::cast(&mut game, CardId(2));
+            let decision = Driver::request(&mut game, 1);
+            answer_candidate(&mut game, &decision, Candidate::Stack { stack: original });
+            Driver::pay(&mut game, &[7, 8]);
+        } else {
+            let decision = pass_until(&mut game, Reason::ResolveEntityChoice);
+            checked(&game);
+            assert_recoverable((&game).into());
+            game.respond(
+                decision.player,
+                decision.id,
+                Answer::Pick {
+                    picks: vec![vec![]],
+                },
+            )
+            .unwrap();
+        }
+        settle(&mut game);
+        assert_eq!(life(&game, 1), if countered { 40 } else { 34 }.into());
+    }
+}
+
+#[test]
+fn return_to_dust_announces_two_distinct_targets_outside_the_main_phase() {
+    // CR 115.3, 601.2c, 707.10. The Return to Dust entry in the Time
+    // Spiral Remastered release notes confirms that either phase allows
+    // two targets, and a copy only exiles the first target.
+    // https://media.wizards.com/2021/downloads/TSR_Release_Notes/EN_MTGTSR_FAQ_20210118.pdf#page=70
+    let mut game = game(
+        fixture(&[RETURN_TO_DUST, TWINCAST])
+            .seats(2)
+            .step(TurnStep::Draw)
+            .permanent_or_hand("Return to Dust", 0, 0, true)
+            .permanent_or_hand("Twincast", 0, 0, true)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Plains", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Island", 0, 0, false)
+            .permanent_or_hand("Sol Ring", 1, 1, false)
+            .permanent_or_hand("Sol Ring", 1, 1, false),
+    );
+    Driver::cast(&mut game, CardId(0));
+    let decision = Driver::request(&mut game, 1);
+    checked(&game);
+    let first = decision
+        .index(&Candidate::Object {
+            object: Driver::object(&game, 8),
+        })
+        .unwrap();
+    let second = decision
+        .index(&Candidate::Object {
+            object: Driver::object(&game, 9),
+        })
+        .unwrap();
+    let invalid = Answer::Pick {
+        picks: vec![vec![first], vec![first]],
+    };
+    assert!(decision.shape.check(&invalid).is_err());
+    game.respond(
+        decision.player,
+        decision.id,
+        Answer::Pick {
+            picks: vec![vec![first], vec![second]],
+        },
+    )
+    .unwrap();
+    Driver::pay(&mut game, &[2, 3, 4, 5]);
+    let original = game.state.rules.stack.last().unwrap().id;
+
+    Driver::cast(&mut game, CardId(1));
+    let decision = Driver::request(&mut game, 1);
+    answer_candidate(&mut game, &decision, Candidate::Stack { stack: original });
+    Driver::pay(&mut game, &[6, 7]);
+    let decision = pass_until(&mut game, Reason::ResolveEntityChoice);
+    checked(&game);
+    assert_recoverable((&game).into());
+    let first = decision
+        .index(&Candidate::Object {
+            object: Driver::object(&game, 8),
+        })
+        .unwrap();
+    let second = decision
+        .index(&Candidate::Object {
+            object: Driver::object(&game, 9),
+        })
+        .unwrap();
+    game.respond(
+        decision.player,
+        decision.id,
+        Answer::Pick {
+            picks: vec![vec![second], vec![first]],
+        },
+    )
+    .unwrap();
+    // Finish creating the copy, then resolve only it.
+    for _ in 0..game.live_players().len() {
+        assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+        Driver::pass(&mut game);
+    }
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    assert_eq!(game.state.rules.stack.len(), 1);
+    assert_eq!(game.state.rules.objects[&CardId(8)].zone, Zone::Battlefield);
+    assert_eq!(game.state.rules.objects[&CardId(9)].zone, Zone::Exile);
+    settle(&mut game);
+    assert_eq!(game.state.rules.objects[&CardId(8)].zone, Zone::Exile);
+    assert_eq!(game.state.rules.objects[&CardId(9)].zone, Zone::Exile);
+}
+
+fn cast_synthetic_permanent_copier(game: &mut Game, original: StackId) -> ObjectId {
+    Driver::cast(game, CardId(1));
+    let decision = Driver::request(game, 1);
+    answer_candidate(game, &decision, Candidate::Stack { stack: original });
+    Driver::pay(game, &[9, 10]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(game);
+    }
+    assert_eq!(Driver::request(game, 1).reason, Reason::Priority);
+    let copy = game.state.rules.stack.last().unwrap();
+    assert_ne!(copy.id, original);
+    assert!(copy.paid.is_none());
+    copy.source.unwrap()
+}
+
+fn copy_permanent_spell_board(name: &str, raw: &str, zone: Zone) -> Board {
+    let mut catalog = fixture_catalog(&[raw, TWINCAST, COUNTER]);
+    let copier = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.name == "Twincast")
+        .unwrap();
+    copier.oracle_id = "c6b478b9-c6e0-4cbc-a21a-0dc774570448".into();
+    copier.name = "Synthetic Permanent Spell Copier".into();
+    copier.spell.as_mut().unwrap().targets[0].domain = TargetDomain::stack_spells();
+    assert_eq!(definition_tiers(copier).unwrap(), Tiers::EXECUTES);
+    let mut board = board_with_catalog(&[], catalog)
+        .seats(2)
+        .step(TurnStep::PrecombatMain)
+        .card(name, 0, 0, zone)
+        .permanent_or_hand("Synthetic Permanent Spell Copier", 0, 0, true)
+        .permanent_or_hand("Counterspell", 0, 0, true);
+    for _ in 0..6 {
+        board = board.permanent_or_hand("Plains", 0, 0, false);
+    }
+    for _ in 0..4 {
+        board = board.permanent_or_hand("Island", 0, 0, false);
+    }
+    board
+}
+
+#[test]
+fn a_face_down_spell_copy_retains_its_values_after_the_original_leaves() {
+    // CR 707.2, 708.2: the original is face down, while the copy is a face-up
+    // unnamed 2/2. Countering the original must not change the copy's values.
+    const HERMIT: &str = r7!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
+    let mut game = game(copy_permanent_spell_board(
+        "Thelonite Hermit",
+        HERMIT,
+        Zone::Hand { owner: PlayerId(0) },
+    ));
+    let card = Driver::object(&game, 0);
+    Driver::action(&mut game, Action::CastFaceDown { card });
+    Driver::pay(&mut game, &[3, 4, 5]);
+    let original = game.state.rules.stack.last().unwrap().id;
+    let copy = cast_synthetic_permanent_copier(&mut game, original);
+    assert!(!game.current(copy).unwrap().face_down);
+
+    Driver::cast(&mut game, CardId(2));
+    let decision = Driver::request(&mut game, 1);
+    answer_candidate(&mut game, &decision, Candidate::Stack { stack: original });
+    Driver::pay(&mut game, &[11, 12]);
+    for _ in 0..game.live_players().len() {
+        Driver::pass(&mut game);
+    }
+    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
+    assert_eq!(
+        game.state.rules.objects[&CardId(0)].zone,
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
+    assert_eq!(game.zone(copy).unwrap(), Zone::Stack);
+    let values = game.characteristics(copy).unwrap();
+    assert_eq!(
+        (values.power, values.toughness),
+        (Some(2.into()), Some(2.into()))
+    );
+    assert!(values.subtypes.is_empty());
+    checked(&game);
+    assert_recoverable((&game).into());
+
+    let mut forged: Snapshot = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
+    let token = std::sync::Arc::make_mut(&mut forged.state.rules.tokens)
+        .get_mut(&copy.card)
+        .unwrap();
+    let mut spec = serde_json::to_value(&token.spec).unwrap();
+    spec["original_face_down"] = false.into();
+    token.spec = serde_json::from_value(spec).unwrap();
+    forged.state_sha256 = mtg_contracts::digest(&forged.state).unwrap();
+    let forged = mtg_contracts::canonical(&forged).unwrap();
+    assert!(
+        matches!(Game::read_snapshot(game.prepared.as_ref().clone(), &forged),
+        Err(error) if error.contains("spell copy provenance"))
+    );
+    settle(&mut game);
+}
+
+#[test]
+fn a_double_faced_permanent_spell_copy_keeps_both_faces_and_its_back_up() {
+    // CR 707.10g: the copy of the back-face permanent has both faces and
+    // enters with the same face up as the spell it copies.
+    let mut game = game(copy_permanent_spell_board(
+        "Beloved Beggar",
+        BEGGAR,
+        Zone::Graveyard { owner: PlayerId(0) },
+    ));
+    let card = Driver::object(&game, 0);
+    Driver::action(&mut game, Action::CastBackFace { card });
+    Driver::pay(&mut game, &[3, 4, 5, 6, 7, 8]);
+    let original = game.state.rules.stack.last().unwrap().id;
+    let copy = cast_synthetic_permanent_copier(&mut game, original);
+    assert_eq!(copy.face, CardFace::Back);
+    let token = &game.state.rules.tokens[&copy.card];
+    assert_eq!(token.definition.name, "Beloved Beggar");
+    assert_eq!(
+        token.definition.face(CardFace::Back).unwrap().name,
+        "Generous Soul",
+    );
+    checked(&game);
+    assert_recoverable((&game).into());
+    settle(&mut game);
+    let permanent = &game.state.rules.objects[&copy.card];
+    assert_eq!(
+        (permanent.zone, permanent.face()),
+        (Zone::Battlefield, CardFace::Back)
+    );
 }
