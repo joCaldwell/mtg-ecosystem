@@ -2555,9 +2555,11 @@ impl RulesTxn {
                             && power.with_x(x) == modifier.power
                             && toughness.with_x(x) == modifier.toughness
                             && self.valid_continuous_capture(e, what, targets)
-                            && targets.iter().all(|object| {
-                                self.object_creature_possible(*object).unwrap_or(false)
-                            })
+                            // CR 208.3a: an exact source need only be a permanent.
+                            && (*what == mtg_contracts::kir::SetExpr::source()
+                                || targets.iter().all(|object| {
+                                    self.object_creature_possible(*object).unwrap_or(false)
+                                }))
                     }
                     (
                         kernel!(InstallReplacement { rule: mtg_contracts::kir::ReplacementRule::Damage { prevention }, until: Until::EndOfTurn } @ source_block),

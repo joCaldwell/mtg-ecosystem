@@ -589,7 +589,7 @@ impl RulesTxn {
         if (matches!(
             self.state.rules.frame,
             Frame::ResolutionChoice { .. } | Frame::SacrificeCost { .. }
-        ) || matches!(&self.state.rules.frame, Frame::Kernel { task } if task.has_library_choice()))
+        ) || matches!(&self.state.rules.frame, Frame::Kernel { task } if task.has_library_choice() || task.has_play_choice()))
             && self
                 .state
                 .rules
