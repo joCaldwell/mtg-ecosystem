@@ -75,6 +75,7 @@ impl RulesTxn {
             },
             Reason::AttackDestination => Reason::AttackDestination,
             Reason::OrderTriggers => Reason::OrderTriggers,
+            Reason::OrderCosts => Reason::OrderCosts,
             Reason::OpeningHand {
                 mulligans_taken,
                 bottom_if_mulligan,
@@ -160,6 +161,7 @@ impl RulesTxn {
             },
             Candidate::CreatureType { kind } => Candidate::CreatureType { kind },
             Candidate::Color { color } => Candidate::Color { color },
+            Candidate::CostTerm { order } => Candidate::CostTerm { order },
             Candidate::ManaBundle { symbols } => Candidate::ManaBundle { symbols },
             Candidate::ManaAbility { ability } => Candidate::ManaAbility { ability },
             Candidate::AdditionalCost { id, mana } => {

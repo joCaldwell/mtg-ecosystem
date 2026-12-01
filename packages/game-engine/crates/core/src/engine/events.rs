@@ -485,7 +485,7 @@ enum BatchAuthority<'a> {
     ResolveManaProduction,
     PlaceCounters,
     PlaceMainPhaseLore,
-    PayCounters,
+    ActivationPayment(&'a [Option<activation_payment::BoundCostTerm>]),
     RemoveCounters,
     /// CR 614.1c, 614.12: the entry replacements chosen for each entrant
     /// of one entry batch, all read against the same prior state.
@@ -1530,7 +1530,7 @@ impl RulesTxn {
         cause: BatchCause,
         group: EventGroup,
     ) -> Result<CommittedBatch, String> {
-        self.commit_batch_inner(cause, group, false, &[], false, None)
+        self.commit_batch_inner(cause, group, false, &[], None, &[])
     }
 
     /// Only a checked retained batch can authorize a transformed occurrence.
@@ -1540,7 +1540,7 @@ impl RulesTxn {
         group: EventGroup,
         settlement: Option<batch_settlement::SettlementAuthority>,
     ) -> Result<CommittedBatch, String> {
-        self.commit_batch_inner(cause, group, false, &[], false, settlement)
+        self.commit_batch_inner(cause, group, false, &[], settlement, &[])
     }
 
     pub(super) fn commit_entry_batch(
@@ -1552,16 +1552,17 @@ impl RulesTxn {
         if entries.is_empty() {
             return Err("an entry batch names its entrants".into());
         }
-        self.commit_batch_inner(cause, group, false, entries, false, None)
+        self.commit_batch_inner(cause, group, false, entries, None, &[])
     }
 
-    /// Only the authenticated payment paths can submit counter cost leaves.
-    pub(super) fn commit_counter_cost_batch(
+    pub(super) fn commit_activation_payment_batch(
         &mut self,
         cause: BatchCause,
-        group: EventGroup,
+        children: Vec<EventGroup>,
+        payment: &[Option<activation_payment::BoundCostTerm>],
     ) -> Result<CommittedBatch, String> {
-        self.commit_batch_inner(cause, group, false, &[], true, None)
+        let group = EventGroup::Ordered { children };
+        self.commit_batch_inner(cause, group, false, &[], None, payment)
     }
 
     fn commit_batch_inner(
@@ -1570,8 +1571,8 @@ impl RulesTxn {
         group: EventGroup,
         library_append: bool,
         entry_override: &[(ObjectId, EntryOverride)],
-        counter_cost: bool,
         settlement: Option<batch_settlement::SettlementAuthority>,
+        payment: &[Option<activation_payment::BoundCostTerm>],
     ) -> Result<CommittedBatch, String> {
         let mut events = vec![];
         {
@@ -1737,7 +1738,7 @@ impl RulesTxn {
         } else {
             None
         };
-        let authority = if counter_cost {
+        if payment.iter().flatten().any(|term| term.pays_counters()) {
             let (BatchCause::AbilityActivation { source, .. }
             | BatchCause::ManaActivation { source, .. }) = cause
             else {
@@ -1753,7 +1754,9 @@ impl RulesTxn {
             {
                 return Err("counter cost must pay once from the activating source".into());
             }
-            BatchAuthority::PayCounters
+        }
+        let authority = if !payment.is_empty() {
+            BatchAuthority::ActivationPayment(payment)
         } else if !entry_override.is_empty()
             || land.is_some()
             || resolving_spell.is_some()
@@ -1955,6 +1958,12 @@ impl RulesTxn {
             }
             EventGroup::Ordered { children } => {
                 for (i, child) in children.iter().enumerate() {
+                    if path.is_empty()
+                        && let BatchAuthority::ActivationPayment(terms) = authority
+                        && let Some(term) = &terms[i]
+                    {
+                        term.check(self, child)?;
+                    }
                     path.push(u32::try_from(i).map_err(|_| "event path resource limit")?);
                     self.apply_group(child, (batch, cause), path, out, None, authority)?;
                     path.pop();
@@ -2613,7 +2622,7 @@ impl RulesTxn {
                 EventFacts::default()
             }
             ProposedEvent::PayCounterCost { object, cost } => {
-                if !matches!(authority, BatchAuthority::PayCounters) {
+                if !matches!(authority, BatchAuthority::ActivationPayment(_)) {
                     return Err("counter cost requires payment authority".into());
                 }
                 self.current(*object)?;
@@ -2813,6 +2822,23 @@ impl RulesTxn {
                     || self.current(*object)?.controller != *player
                 {
                     return Err("invalid sacrifice event".into());
+                }
+                #[cfg(feature = "testkit")]
+                if matches!(authority, BatchAuthority::ActivationPayment(_))
+                    && crate::testkit::sacrifice_replacement_subject(*object)
+                {
+                    let result = self.replace_quantity(
+                        replacement::QuantityMember::Counters {
+                            holder: *object,
+                            controller: *player,
+                            creature: true,
+                            counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
+                            shown: Some(*object),
+                        },
+                        &1.into(),
+                        true,
+                    );
+                    self.defer_replacement(result)?;
                 }
                 let owner = self
                     .state

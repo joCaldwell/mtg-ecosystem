@@ -1197,16 +1197,14 @@ pub fn granted_mana_supported(
         && condition.is_none()
         && !abilities.is_empty()
         && abilities.iter().all(|a| {
-            a.costs.tap
-                && a.chosen_cost.is_none()
-                && !a.costs.sacrifice
-                && a.costs.mana.is_none()
+            a.costs.taps_source()
+                && a.costs.chosen().is_none()
+                && !a.costs.has_source_object_cost(crate::ChosenCostAction::Sacrifice)
+                && a.costs.mana().is_none()
                 // CR 107.4e: hybrid symbols are mana costs too.
                 && a.hybrid_mana.is_empty()
-                && a.costs.remove_source_counters.is_none()
-                && a.costs
-                    .pay_life
-                    .as_ref()
+                && a.costs.removed_counters().is_none()
+                && a.costs.life()
                     .is_none_or(|life| *life >= Quantity::from(1))
                 && a.restriction.is_none()
                 && a.condition.is_none()

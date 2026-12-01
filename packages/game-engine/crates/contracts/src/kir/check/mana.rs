@@ -4,9 +4,9 @@
 //! targets (CR 605.1a, 605.3b). Its production and costs are typed
 //! [`ManaAbility`](crate::ManaAbility) fields; the rest of its printed effect
 //! is a list of checked riders performed after the mana is added.
-//! A printed any-color ability may use the shared chosen-object cost for
-//! its tap symbol and a written tap of one untapped creature its activator
-//! controls (CR 302.6, 605.3a).
+//! A tap symbol can accompany a chosen-object cost. Written taps work
+//! with any-color production, and sacrifices work with fixed production
+//! (CR 302.6, 605.3a, 701.21).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
 use crate::{ManaAbility, ManaProduction, ManaReplacementCondition};
@@ -90,12 +90,7 @@ impl Walk<'_, '_> {
                 counter: Some(counter),
             } if counter.admitted() => {
                 if let Some(a) = immediate
-                    && (a.costs
-                        != (crate::PermanentActivationCosts {
-                            tap: true,
-                            ..Default::default()
-                        })
-                        || a.chosen_cost.is_some()
+                    && (a.costs.0.as_slice() != [crate::CostTerm::TapSource]
                         || !a.hybrid_mana.is_empty())
                 {
                     return unaudited("source-counter mana requires a tap-only cost");
@@ -176,9 +171,9 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
     Ok(
         if reviewed_production
             && a.spend_restriction.is_none()
-            && a.costs.mana.is_none()
+            && a.costs.mana().is_none()
             && a.hybrid_mana.is_empty()
-            && a.costs.pay_life.is_none()
+            && a.costs.life().is_none()
             && a.riders.is_empty()
         {
             Tiers::ALL
@@ -221,12 +216,7 @@ pub(crate) fn mana_replacement(a: &ManaAbility) -> bool {
         _ => None,
     };
     condition_supported
-        && a.costs
-            == (crate::PermanentActivationCosts {
-                tap: true,
-                ..Default::default()
-            })
-        && a.chosen_cost.is_none()
+        && a.costs.0.as_slice() == [crate::CostTerm::TapSource]
         && a.hybrid_mana.is_empty()
         && a.condition.is_none()
         && a.restriction.is_none()

@@ -79,7 +79,7 @@ macro_rules! frame_walk {
                 | Frame::SpendMana { cast: _ }
                 | Frame::Targets { cast: _ }
                 | Frame::Mana { cast: _ }
-                | Frame::Payment { cast: _ } => {},
+                | Frame::Payment { .. } => {},
                 Frame::ResolutionPayment { frame, payment: _ } => visit($Held::Invocation(frame.stack_id)),
                 Frame::ManaAbility { activation: _ } => {}
                 Frame::TurnFaceUp { payment: _ } => {}
@@ -217,7 +217,7 @@ macro_rules! frame_parent {
             | Self::SpendMana { cast }
             | Self::Targets { cast }
             | Self::Mana { cast }
-            | Self::Payment { cast } => cast_link!($($mutable)? cast),
+            | Self::Payment { cast, .. } => cast_link!($($mutable)? cast),
             Self::CommanderReturn { continuation: CommanderContinuation::BoardReturn { .. }
                 | CommanderContinuation::SpellMove { .. }
                 | CommanderContinuation::Draw { .. }, .. }
@@ -297,7 +297,7 @@ impl Frame {
             | Frame::SpendMana { cast }
             | Frame::Targets { cast }
             | Frame::Mana { cast }
-            | Frame::Payment { cast } => Some(cast),
+            | Frame::Payment { cast, .. } => Some(cast),
             Frame::SettleBatch { .. }
             | Frame::ReplacementOrder { order: _ }
             | Frame::ManaSourceChoice {

@@ -2,7 +2,7 @@
 //! published pool and fixed-color intrinsic lands (CR 106, 302.6, 305.6).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::{
-    ActivationCost, CardKind, Catalog, Color, KeywordAbility, Quantity, basic_land_color,
+    CardKind, Catalog, ChosenCostAction, Color, KeywordAbility, Quantity, basic_land_color,
 };
 use mtg_view::*;
 use std::collections::BTreeMap;
@@ -134,18 +134,23 @@ pub(super) fn funding(
                     let Some(a) = def.activated.get(*ability as usize) else {
                         return 2;
                     };
-                    let mana = match &a.cost {
-                        ActivationCost::Mana { cost }
-                        | ActivationCost::DiscardSource { mana: cost } => Some(cost),
-                        ActivationCost::SacrificePermanent { mana, .. } => mana.as_ref(),
-                        ActivationCost::ChooseObjects(cost) => cost.mana.as_ref(),
-                        ActivationCost::Composite { costs } if costs.tap || costs.sacrifice => {
-                            return 2;
-                        }
-                        ActivationCost::Composite { costs } => costs.mana.as_ref(),
-                        _ => None,
+                    let terms = &a.cost;
+                    let singleton = terms.0.len() == 1;
+                    if terms.chosen().is_none()
+                        && !terms.tap_life_sacrifice()
+                        && ((!singleton && terms.taps_source())
+                            || (terms.has_source_object_cost(ChosenCostAction::Sacrifice)
+                                && (!singleton
+                                    || def.characteristics.kind
+                                        != mtg_contracts::CardKind::Creature)))
+                    {
+                        return 2;
+                    }
+                    let Some(cost) = terms.mana().filter(|_| {
+                        !terms.has_source_object_cost(ChosenCostAction::ExileFromGraveyard)
+                    }) else {
+                        return 1;
                     };
-                    let Some(cost) = mana else { return 1 };
                     // CR 107.4e-f: a hybrid announcement is not a fixed cost;
                     // an X of 0 is the cheapest announcement.
                     (cost.clone(), a.hybrid_mana.as_slice())

@@ -248,8 +248,8 @@ fn modal_ability_executable_shape_is_closed() {
     });
     // A selection may not leave the declaring block.
     rejects(&|d| d.triggered[0].modal.as_mut().unwrap().source_block += 1);
-    // As an activation, only a battlefield ability whose cost the targeted
-    // announcement route pays.
+    // A modal activation still requires a battlefield source. Its payment
+    // uses the same checked terms as an ordinary activation (CR 602.2b).
     let activated = |cost: ActivationCost, zone: FunctioningZone| {
         move |d: &mut Definition| {
             let trigger = d.triggered.remove(0);
@@ -269,22 +269,50 @@ fn modal_ability_executable_shape_is_closed() {
             d.capabilities = d.requirements();
         }
     };
-    let mana = ActivationCost::Mana {
+    let mana = ActivationCost(vec![CostTerm::Mana {
         cost: ManaCost {
             generic: Quantity::from(1),
             colored: vec![],
         },
-    };
+    }]);
     let mut admitted = behemoth.clone();
     activated(mana.clone(), FunctioningZone::Battlefield)(&mut admitted);
     admitted.validate().unwrap();
     rejects(&activated(mana, FunctioningZone::Hand));
-    rejects(&activated(
-        ActivationCost::TapPayLifeSacrificeSource {
-            life: Quantity::from(1),
-        },
+    let mut admitted = behemoth.clone();
+    activated(
+        ActivationCost(vec![
+            CostTerm::TapSource,
+            CostTerm::PayLife {
+                amount: Quantity::from(1),
+            },
+            CostTerm::Object {
+                cost: ObjectCost::Source {
+                    action: ChosenCostAction::Sacrifice,
+                },
+            },
+        ]),
         FunctioningZone::Battlefield,
-    ));
+    )(&mut admitted);
+    admitted.validate().unwrap();
+
+    // A second sacrifice of the source cannot pay the same activation.
+    let mut repeated = admitted.activated[0].cost.clone();
+    repeated.0.push(repeated.0.last().unwrap().clone());
+    rejects(&activated(repeated, FunctioningZone::Battlefield));
+
+    // The current sacrifice checker admits one departure subject or cohort.
+    let mut combined = admitted.activated[0].cost.clone();
+    combined.0.push(CostTerm::Object {
+        cost: ObjectCost::Chosen(ChosenObjectCost {
+            action: ChosenCostAction::Sacrifice,
+            count: 1,
+            filter: SacrificeFilter::default(),
+            another: true,
+            minimum_power: None,
+        }),
+    });
+    rejects(&activated(combined, FunctioningZone::Battlefield));
 }
 
 /// CR 605.1a: a modal activation with a mode that adds mana would be a mana

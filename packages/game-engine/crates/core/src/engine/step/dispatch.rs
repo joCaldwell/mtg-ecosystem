@@ -154,7 +154,7 @@ impl RulesTxn {
                     self.rules_mut().frame = self.announcement_mana_frame(cast)?;
                 } else {
                     // The activation cost determines its next payment stage.
-                    self.continue_activation_after_targets(cast, input.decision_id)?;
+                    self.continue_activation_after_targets(cast)?;
                 }
             }
             Frame::Mana { mut cast } => {
@@ -191,7 +191,16 @@ impl RulesTxn {
                 self.saved_frame(resume)?.clone(),
             )?,
             Frame::ManaAbility { activation } => self.permanent_mana_step(*activation)?,
-            Frame::Payment { cast } => self.payment_step(cast)?,
+            Frame::Payment {
+                cast,
+                activation: Some(order),
+            } => {
+                self.activation_order_step(cast, order)?;
+            }
+            Frame::Payment {
+                cast,
+                activation: None,
+            } => self.payment_step(cast)?,
             Frame::SpendMana { cast } => self.spend_mana_step(cast)?,
             frame @ (Frame::TriggerOrder { .. } | Frame::TriggerTargets { .. }) => {
                 self.trigger_step(frame)?

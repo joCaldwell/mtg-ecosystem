@@ -118,6 +118,8 @@ function candidateFallback(c: Candidate): string {
     // Core renders one label per selected mode bit (CR 700.2).
     case 'modes':
       return c.labels.length ? c.labels.join(' + ') : 'Modes';
+    case 'cost_term':
+      return `Order ${c.order.map((index) => index + 1).join(' → ')}`;
     case 'stack':
       return 'Stack item';
     case 'object':

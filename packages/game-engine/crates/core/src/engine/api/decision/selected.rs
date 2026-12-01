@@ -189,6 +189,11 @@ impl RulesTxn {
         let original = &pending.decision;
         let unchanged =
             current.shape == original.shape && current.candidates == original.candidates;
+        if matches!(current.candidates.first(), Some(Candidate::CostTerm { .. }))
+            && (!unchanged || original.id != pending.decision_id)
+        {
+            return Err("activation cost order offer changed".into());
+        }
         // CR 608.2d, 800.4a: require the full public offer for a resolution
         // object choice. A departure that changes the offer discards the
         // accepted input and gives the chooser a fresh decision.

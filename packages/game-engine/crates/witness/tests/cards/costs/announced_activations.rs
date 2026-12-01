@@ -493,12 +493,12 @@ fn simulator_scores_each_x_across_hybrid_announcements() {
         panic!("frozen Silklash Spider lowers");
     };
     let mut spider = *definition;
-    spider.activated[0].cost = ActivationCost::Mana {
+    spider.activated[0].cost = ActivationCost(vec![CostTerm::Mana {
         cost: ManaCost {
             generic: Quantity::zero(),
             colored: vec![],
         },
-    };
+    }]);
     spider.activated[0].hybrid_mana = vec![mtg_contracts::ColorHybridSymbol {
         colors: [HybridPayment::Mana(Color::G), HybridPayment::PayTwoLife],
     }];

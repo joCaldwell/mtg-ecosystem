@@ -178,7 +178,7 @@ impl RulesTxn {
     }
 
     pub(super) fn bind_modes(&mut self, cast: Casting) -> Result<(), String> {
-        let decision_id = self.bind_mode_answer(cast.stack_id)?;
+        self.bind_mode_answer(cast.stack_id)?;
         if cast.origin.is_spell() {
             self.rules_mut().frame = self.spell_announcement_frame(cast)?;
             return Ok(());
@@ -186,7 +186,7 @@ impl RulesTxn {
         // CR 602.2b, 601.2c: the selection's target, then its costs.
         let domain = self.program()?.targets.first().map(|t| &t.domain);
         match domain {
-            None => self.continue_activation_after_targets(cast, decision_id),
+            None => self.continue_activation_after_targets(cast),
             Some(domain) => {
                 self.rules_mut().frame = Self::activation_target_frame(domain, cast);
                 Ok(())

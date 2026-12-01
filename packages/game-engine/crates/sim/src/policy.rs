@@ -426,7 +426,7 @@ impl Strategy<'_> {
             }
             // CR 616.1: on its own permanent, adding before multiplying
             // gives the most counters; otherwise the first offered applies.
-            (Reason::Replacement { .. }, Shape::Pick { slots, .. }) => {
+            (Reason::Replacement { .. } | Reason::OrderCosts, Shape::Pick { slots, .. }) => {
                 let adds = |index: &u32| {
                     let Ok(Candidate::Replacement {
                         choice: ReplacementOption::Source { object },

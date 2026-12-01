@@ -1,8 +1,8 @@
 //! Bounded strategy candidates from the real root's permitted observation only.
 //! This is an explicitly pruned adapter, never an exhaustive legality oracle.
 use mtg_contracts::{
-    ActivationCost, CardKind, Catalog, Color, Definition, FunctioningZone, ManaCost, Quantity,
-    SpellProgram, TargetDomain, canonical, fixed, kernel, sha256, target_object, target_player,
+    CardKind, Catalog, Color, Definition, FunctioningZone, ManaCost, Quantity, SpellProgram,
+    TargetDomain, canonical, fixed, kernel, sha256, target_object, target_player,
 };
 use mtg_core::{
     Decision, ObjectHandle, Observation, PlayerId, PlayerTargetEntity, Reason, RootHandleMap,
@@ -486,15 +486,16 @@ pub fn generate(
         let d = definition(catalog, &object.oracle_id)?;
         for (ability, activated) in d.activated.iter().enumerate() {
             check()?;
-            let (mana_sources, spending) = match &activated.cost {
-                ActivationCost::TapSource if !crate::policy::available_tap(object) => continue,
-                ActivationCost::Mana { cost } => {
-                    let Some(payment) = funding(catalog, observation, cost) else {
-                        continue;
-                    };
-                    payment
-                }
-                _ => (vec![], BTreeMap::new()),
+            if activated.cost.taps_source() && !crate::policy::available_tap(object) {
+                continue;
+            }
+            let (mana_sources, spending) = if let Some(cost) = activated.cost.mana_only() {
+                let Some(payment) = funding(catalog, observation, cost) else {
+                    continue;
+                };
+                payment
+            } else {
+                (vec![], BTreeMap::new())
             };
             for targets in target_plans(&activated.program, observation, check)? {
                 if !push(

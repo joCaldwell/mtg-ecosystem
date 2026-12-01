@@ -2,9 +2,9 @@
 //! coarse value estimates; only core decides legality and executes rules.
 use super::*;
 use mtg_contracts::{
-    ActivationCost, CardFace, Definition, FaceLayout, FunctioningZone, Instruction as I,
-    KeywordAbility, SacrificeFilter, SpellProgram, SpellResolution, SpellTiming, StaticEffect,
-    TargetDomain, TargetSpec, TriggerCondition, announced_x, fixed, kernel,
+    CardFace, Definition, FaceLayout, FunctioningZone, Instruction as I, KeywordAbility,
+    SacrificeFilter, SpellProgram, SpellResolution, SpellTiming, StaticEffect, TargetDomain,
+    TargetSpec, TriggerCondition, announced_x, fixed, kernel,
     kir::{self, SetExpr},
     source_object, target_object, target_player,
 };
@@ -100,13 +100,6 @@ fn visible_event_player(
     }
 }
 use mtg_core::{PermittedView, StackHandle, VisibleEntityTarget, VisibleObject, VisibleStackEntry};
-
-fn zero_cost() -> ManaCost {
-    ManaCost {
-        generic: Quantity::zero(),
-        colored: vec![],
-    }
-}
 
 fn announced_x(instruction: &I) -> bool {
     matches!(
@@ -284,7 +277,7 @@ fn tap_source_creature_untap(d: &Definition, p: &SpellProgram) -> bool {
         && d.activated.iter().any(|a| {
             a.program == *p
                 && a.functioning_zone == FunctioningZone::Battlefield
-                && a.cost == ActivationCost::TapSource
+                && a.cost.0.as_slice() == [mtg_contracts::CostTerm::TapSource]
         })
 }
 // Recognize only a complete ordinary pure creature keyword spell. Additional
@@ -319,8 +312,12 @@ fn activated_permanent_tap_program(d: &Definition, p: &SpellProgram) -> bool {
         )
         && d.activated.iter().any(|a| {
             &a.program == p
-                && matches!(&a.cost, ActivationCost::Composite { costs }
-                    if costs.tap && !costs.sacrifice && costs.mana.is_some())
+                && a.cost.taps_source()
+                && !a
+                    .cost
+                    .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
+                && a.cost.chosen().is_none()
+                && a.cost.mana().is_some()
         })
 }
 fn in_viewers_hand(view: &PermittedView, object: &VisibleObject) -> bool {
@@ -331,12 +328,11 @@ impl Strategy<'_> {
     pub(super) fn reserve_reactive_tap(&self, o: &VisibleObject) -> bool {
         definition(self.catalog, &o.oracle_id).is_ok_and(|d| {
             d.activated.iter().any(|a| {
-                let tap = match &a.cost {
-                    ActivationCost::TapSource => true,
-                    ActivationCost::Composite { costs } => costs.tap,
-                    _ => false,
-                };
-                tap && a.program.timing == SpellTiming::Instant && reactive_program(&a.program)
+                a.cost.taps_source()
+                    && a.cost.chosen().is_none()
+                    && !a.cost.tap_life_sacrifice()
+                    && a.program.timing == SpellTiming::Instant
+                    && reactive_program(&a.program)
             })
         })
     }
@@ -2009,13 +2005,23 @@ impl Strategy<'_> {
         {
             return None;
         }
-        // The printed fixed mana is `a.cost.fixed_mana()`, which
-        // `announced_cost` totals with the announcements below.
-        let (tap, sac, _fixed) = match &a.cost {
-            ActivationCost::Loyalty { .. } => (false, false, zero_cost()),
-            ActivationCost::TapPayLifeSacrificeSource { .. } => return None,
-            ActivationCost::DiscardSource { mana } => {
-                if self.library_count(v) < 2
+        use mtg_contracts::ChosenCostAction::{Discard, Sacrifice};
+        let terms = &a.cost;
+        let tap = terms.taps_source();
+        let sac = terms.has_source_object_cost(Sacrifice);
+        if terms.tap_life_sacrifice()
+            || terms
+                .removed_counters()
+                .is_some_and(|cost| !o.can_remove_counters(cost))
+            || terms.life().is_some_and(|life| {
+                // CR 119.4: keep a margin above the printed payment.
+                v.players
+                    .iter()
+                    .find(|r| r.player == v.viewer)
+                    .is_none_or(|r| r.life <= *life)
+            })
+            || (terms.has_source_object_cost(Discard)
+                && (self.library_count(v) < 2
                     || !a.program.instructions.iter().any(|i| {
                         matches!(
                             i,
@@ -2024,59 +2030,21 @@ impl Strategy<'_> {
                                 amount: fixed!(_)
                             })
                         )
-                    })
-                {
-                    return None;
-                }
-                (false, false, mana.clone())
-            }
-            ActivationCost::ExileSource { mana } => (false, false, mana.clone()),
-            ActivationCost::ChooseObjects(_) => return None,
-            ActivationCost::TapSource => (true, false, zero_cost()),
-            ActivationCost::SacrificeSource => (false, true, zero_cost()),
-            ActivationCost::Mana { cost } => (false, false, cost.clone()),
-            ActivationCost::Composite { costs } => {
-                if costs
-                    .remove_source_counters
-                    .as_ref()
-                    .is_some_and(|cost| !o.can_remove_counters(cost))
-                    // CR 119.4: keep a margin above the printed payment.
-                    || costs.pay_life.as_ref().is_some_and(|life| {
-                        v.players
-                            .iter()
-                            .find(|r| r.player == v.viewer)
-                            .is_none_or(|r| r.life <= *life)
-                    })
-                {
-                    return None;
-                }
-                (
-                    costs.tap,
-                    costs.sacrifice,
-                    costs.mana.clone().unwrap_or_else(zero_cost),
-                )
-            }
-            ActivationCost::SacrificePermanent {
-                count,
-                filter,
-                mana,
-                tap,
-                another,
-            } => {
-                if *count != 1 {
-                    return None;
-                }
-                if !self
-                    .sacrifice_objects(v, filter)
+                    })))
+        {
+            return None;
+        }
+        if let Some(cost) = terms.chosen()
+            && (cost.action != Sacrifice
+                || cost.count != 1
+                || !self
+                    .sacrifice_objects(v, &cost.filter)
                     .iter()
-                    .filter(|t| !*another || t.handle != o.handle)
-                    .any(|t| self.sacrifice_worthwhile(v, &a.program, t))
-                {
-                    return None;
-                }
-                (*tap, false, mana.clone().unwrap_or_else(zero_cost))
-            }
-        };
+                    .filter(|t| !cost.another || t.handle != o.handle)
+                    .any(|t| self.sacrifice_worthwhile(v, &a.program, t)))
+        {
+            return None;
+        }
         if tap && !available_tap(o) {
             return None;
         }
@@ -2094,7 +2062,6 @@ impl Strategy<'_> {
             return None;
         }
         if sac
-            && !matches!(a.cost, ActivationCost::TapPayLifeSacrificeSource { .. })
             && !self.sacrifice_worthwhile(v, &a.program, o)
             && !self.expendable(o)
             && v.turn.number < 20
@@ -2229,8 +2196,10 @@ impl Strategy<'_> {
                     .ok()
                     .and_then(|d| d.face(active_face))
                     .is_some_and(|d| {
-                        matches!(d.activated.get(*ability as usize).map(|a| &a.cost),
-                        Some(ActivationCost::ChooseObjects(cost)) if cost.minimum_power.is_some())
+                        d.activated
+                            .get(*ability as usize)
+                            .and_then(|a| a.cost.chosen())
+                            .is_some_and(|cost| cost.minimum_power.is_some())
                     })
             })
         {
@@ -2270,17 +2239,11 @@ impl Strategy<'_> {
                 for (ability, a) in d.activated.iter().enumerate() {
                     if a.program.timing == SpellTiming::Instant
                         && (self.reactive_ready(v, d, &a.program)
-                            || matches!(
-                                a.cost,
-                                ActivationCost::SacrificePermanent { .. }
-                                    | ActivationCost::SacrificeSource
-                                    | ActivationCost::Composite {
-                                        costs: mtg_contracts::PermanentActivationCosts {
-                                            sacrifice: true,
-                                            ..
-                                        }
-                                    }
-                            ))
+                            || a.cost
+                                .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
+                            || a.cost.chosen().is_some_and(|cost| {
+                                cost.action == mtg_contracts::ChosenCostAction::Sacrifice
+                            }))
                         && let Some(r) = self.activation(v, o, d, ability)
                     {
                         return Ok(r);

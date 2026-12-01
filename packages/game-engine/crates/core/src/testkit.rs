@@ -17,6 +17,28 @@ pub use driver::{Driver, JournalCase, assert_recoverable};
 pub use mtg_contracts::kir::{Amount, Context, EventPlayerRole, PlayerExpr, Ref, SetExpr, Verb};
 pub use mtg_contracts::*;
 
+thread_local! {
+    static SACRIFICE_REPLACEMENT_SUBJECT: std::cell::Cell<Option<ObjectId>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Inject a quantity replacement request before this activation sacrifice.
+/// The CR 616 engine handles the request, including suspend and replay.
+pub fn with_sacrifice_replacement<T>(subject: ObjectId, witness: impl FnOnce() -> T) -> T {
+    struct RestoreSubject(Option<ObjectId>);
+    impl Drop for RestoreSubject {
+        fn drop(&mut self) {
+            SACRIFICE_REPLACEMENT_SUBJECT.set(self.0);
+        }
+    }
+    let _restore = RestoreSubject(SACRIFICE_REPLACEMENT_SUBJECT.replace(Some(subject)));
+    witness()
+}
+
+pub(crate) fn sacrifice_replacement_subject(object: ObjectId) -> bool {
+    SACRIFICE_REPLACEMENT_SUBJECT.get() == Some(object)
+}
+
 /// Facts committed for one seat in the current turn, including facts for
 /// seats that have left the game.
 pub fn turn_history(
@@ -431,7 +453,6 @@ pub trait GameTestkit {
     fn stack_mana_value(&self, entry: &StackInstance) -> Result<Quantity, String>;
     fn start_work(&self, query: Query) -> Result<Work, QueryRejection>;
     fn step(&mut self) -> Result<(), String>;
-    fn target_is_creature(&self, object: ObjectId) -> bool;
     fn targetable_by(&self, object: ObjectId, controller: PlayerId) -> bool;
 
     fn targeting_characteristics<'a>(
@@ -483,12 +504,6 @@ pub trait GameTestkit {
     ) -> Result<(), String>;
     fn validate_resolving(&self, frame: &Resolving) -> Result<(), String>;
     fn validate_state(&self) -> Result<(), String>;
-    fn validate_tap_life_sacrifice_source(
-        &self,
-        player: PlayerId,
-        source: ObjectId,
-        life: &Quantity,
-    ) -> Result<(), String>;
     fn validate_tokens_state(&self) -> Result<(), String>;
     fn validate_trigger_entry(&self, entry: &StackInstance) -> Result<Option<TriggerId>, String>;
     fn validate_trigger_state(&self) -> Result<(), String>;
@@ -1118,9 +1133,6 @@ impl GameTestkit for Game {
     fn step(&mut self) -> Result<(), String> {
         Ok(RulesTxn::step(self)?)
     }
-    fn target_is_creature(&self, object: ObjectId) -> bool {
-        RulesTxn::target_is_creature(self, object)
-    }
     fn targetable_by(&self, object: ObjectId, controller: PlayerId) -> bool {
         RulesTxn::targetable_by(self, object, controller).unwrap()
     }
@@ -1230,14 +1242,6 @@ impl GameTestkit for Game {
     }
     fn validate_state(&self) -> Result<(), String> {
         Ok(RulesTxn::validate_state(self)?)
-    }
-    fn validate_tap_life_sacrifice_source(
-        &self,
-        player: PlayerId,
-        source: ObjectId,
-        life: &Quantity,
-    ) -> Result<(), String> {
-        RulesTxn::validate_tap_life_sacrifice_source(self, player, source, life)
     }
     fn validate_tokens_state(&self) -> Result<(), String> {
         RulesTxn::validate_tokens_state(self)

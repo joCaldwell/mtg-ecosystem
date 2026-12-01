@@ -16,7 +16,7 @@ impl RulesTxn {
         if cast.origin.is_spell() {
             self.rules_mut().frame = self.announcement_mana_frame(cast)?;
         } else {
-            self.continue_activation_after_targets(cast, input.decision_id)?;
+            self.continue_activation_after_targets(cast)?;
         }
         Ok(())
     }

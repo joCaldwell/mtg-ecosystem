@@ -147,7 +147,7 @@ fn published_profile_vocabulary_pin() {
     let table = mtg_observe::catalog::CardTable::new(source.catalog()).unwrap();
     assert_eq!(
         table.vocabulary_sha256,
-        "f0fc34b0c45d0daf5de40067dfbb17bb731dbbc058e74efe7ab6252e4b6dba74"
+        "b84785d309feb336b9c2d489b3b46cf31bdf7dc80018fc9abf58b772a257a8ba"
     );
     assert_eq!(
         table.card_tokens.len(),

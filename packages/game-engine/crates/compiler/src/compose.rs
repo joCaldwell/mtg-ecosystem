@@ -24,8 +24,7 @@ mod block_account;
 pub(crate) mod condition;
 mod conditional_mana;
 pub(crate) mod control;
-mod costs;
-pub(crate) use costs::chosen::lower as lower_chosen_object_cost;
+pub(crate) mod costs;
 mod events;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
@@ -126,7 +125,7 @@ enum TriggerBody<'a> {
 fn quoted_ability(
     ability: &ast::Ability,
     block: usize,
-    kind: CardKind,
+    _kind: CardKind,
 ) -> Result<QuotedAbility, Failure> {
     let quoted = || unsupported("static", "static:modifier:grant:quoted");
     let ast::Ability::Activated(ability) = ability else {
@@ -156,16 +155,8 @@ fn quoted_ability(
     if !peeled.is_plain() {
         return Err(quoted());
     }
-    let mana = lower_mana_ability(
-        costs,
-        &peeled.sentences,
-        None,
-        block,
-        kind,
-        &|_| false,
-        None,
-    )?
-    .ok_or_else(quoted)?;
+    let mana = lower_mana_ability(costs, &peeled.sentences, None, block, &|_| false, None)?
+        .ok_or_else(quoted)?;
     Ok(QuotedAbility::Mana(mana))
 }
 
@@ -1446,9 +1437,9 @@ fn compose_face(
                         cost_changes: vec![],
                         functioning_zone: FunctioningZone::Battlefield,
                         restriction: None,
-                        cost: ActivationCost::Loyalty {
+                        cost: ActivationCost(vec![CostTerm::Loyalty {
                             change: Quantity::from(sign * amount),
-                        },
+                        }]),
                         program,
                     });
                     labels.activated.push(label);
@@ -1534,7 +1525,7 @@ fn compose_face(
                     }
                     if immediate
                         && let Some(mana) =
-                            conditional_mana::lower(&effects, &costs, kind, block, &|path| {
+                            conditional_mana::lower(&effects, &costs, block, &|path| {
                                 resolution.control_player(
                                     block,
                                     &typed_blocks[block],
@@ -1568,7 +1559,6 @@ fn compose_face(
                                 &peeled.sentences,
                                 mana_restriction,
                                 block,
-                                kind,
                                 &|noun| card.is_self(noun),
                                 Some(definition.triggered.len() as u32),
                             )?
@@ -1583,7 +1573,7 @@ fn compose_face(
                         if !cost_changes.is_empty() {
                             return Err(unsupported("compose.block", "mana ability cost change"));
                         }
-                        if mana.chosen_cost.is_some() {
+                        if mana.costs.chosen().is_some() {
                             costs::printed(&costs, &result.lines[block].text)?;
                         }
                         if spell_kind

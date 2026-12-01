@@ -319,136 +319,37 @@ impl RulesTxn {
         if cast.origin.is_spell() {
             self.rules_mut().frame = self.announcement_mana_frame(cast)?;
         } else {
-            self.continue_activation_after_targets(cast, input.decision_id)?;
+            self.continue_activation_after_targets(cast)?;
         }
         Ok(())
     }
     pub(super) fn continue_activation_after_targets(
         &mut self,
-        cast: Casting,
-        decision_id: u64,
+        mut cast: Casting,
     ) -> Result<(), String> {
-        let entry = self.top()?.clone();
-        let StackKind::Activated { ability, .. } = entry.kind else {
-            return Err("targeted activation kind".into());
-        };
-        {
-            match self.stack_definition(&entry)?.activated[ability as usize]
-                .cost
-                .clone()
-            {
-                ActivationCost::Loyalty { change } => {
-                    self.pay_loyalty(
-                        BatchCause::AbilityActivation {
-                            stack_id: entry.id,
-                            player: entry.controller,
-                            source: entry.source_id()?,
-                            decision_id,
-                            ability,
-                        },
-                        &change,
-                    )?;
-                    self.rules_mut()
-                        .stack
-                        .last_mut()
-                        .ok_or("missing activated invocation")?
-                        .paid = Some(entry.total_cost.clone());
-                    self.record_ability_activated(
-                        entry.id,
-                        entry.source_id()?,
-                        entry.controller,
-                        ability,
-                    )?;
-                    self.rules_mut().priority = entry.controller;
-                    self.rules_mut().frame = Frame::Priority;
-                    return Ok(self.stabilize()?);
-                }
-                ActivationCost::ChooseObjects(cost) => {
-                    let mut cast = cast;
-                    self.rules_mut().frame = if cost.mana.is_some() {
-                        self.announcement_mana_frame(cast)?
-                    } else {
-                        cast.spending = Some(BTreeMap::new());
-                        Self::chosen_cost_frame(cast)
-                    };
-                    return Ok(());
-                }
-                // CR 601.2g: announcements that leave no mana to pay open
-                // no mana window.
-                ActivationCost::Mana { .. } | ActivationCost::Composite { .. }
-                    if self.announced_without_mana(&entry)? =>
-                {
-                    let mut cast = cast;
-                    cast.spending = Some(BTreeMap::new());
-                    return self.payment_step(cast);
-                }
-                ActivationCost::SacrificePermanent { mana: None, .. } => {
-                    let mut cast = cast;
-                    cast.spending = Some(BTreeMap::new());
-                    self.rules_mut().frame = Frame::SacrificeCost { cast };
-                    return Ok(());
-                }
-                // CR 601.2g, 602.2b: only a cost with a mana component opens
-                // a mana window after targets.
-                ActivationCost::SacrificePermanent { mana: Some(_), .. }
-                | ActivationCost::Mana { .. }
-                | ActivationCost::DiscardSource { .. }
-                | ActivationCost::ExileSource { .. } => {
-                    self.rules_mut().frame = self.announcement_mana_frame(cast)?;
-                    return Ok(());
-                }
-                ActivationCost::Composite { costs } if costs.mana.is_some() => {
-                    self.rules_mut().frame = self.announcement_mana_frame(cast)?;
-                    return Ok(());
-                }
-                // Life, counters, tap and source sacrifice with no mana are
-                // paid at once, as one complete cost (CR 118.3, 602.2b).
-                ActivationCost::Composite { .. } | ActivationCost::SacrificeSource => {
-                    let mut cast = cast;
-                    cast.spending = Some(BTreeMap::new());
-                    return self.payment_step(cast);
-                }
-                _ => {}
+        let entry = self.top()?;
+        let terms = self
+            .stack_cost_terms(entry)
+            .ok_or("missing activation terms")?;
+        // CR 601.2g: only a locked cost requiring mana opens a mana window.
+        if entry.total_cost != zero_mana_cost() {
+            self.rules_mut().frame = self.announcement_mana_frame(cast)?;
+        } else {
+            cast.spending = Some(BTreeMap::new());
+            if let Some(chosen) = terms.chosen() {
+                self.rules_mut().frame = if chosen.action == ChosenCostAction::Sacrifice {
+                    Frame::SacrificeCost { cast }
+                } else {
+                    Self::chosen_cost_frame(cast)
+                };
+            } else {
+                self.rules_mut().frame = Frame::Payment {
+                    cast,
+                    activation: None,
+                };
             }
         }
-        // CR 602.2b/601.2c,h: announce targets before paying the tap cost;
-        // there is no mana window when this cost contains no mana.
-        // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-        let source_payable = if let Ok(source) = self.current(entry.source_id()?) {
-            source.present_on_battlefield()
-                && source.controller == entry.controller
-                && !source.tapped
-                && (source.attack_ready || self.has_keyword(source.id, KeywordAbility::Haste)?)
-        } else {
-            false
-        };
-        if !source_payable
-            || self.stack_definition(&entry)?.activated[ability as usize].cost
-                != ActivationCost::TapSource
-        {
-            return self.reverse_cast(cast, "activation source no longer payable", true);
-        }
-        self.commit(
-            ProposedEvent::Tap {
-                object: entry.source_id()?,
-            },
-            BatchCause::AbilityActivation {
-                stack_id: entry.id,
-                player: entry.controller,
-                source: entry.source_id()?,
-                decision_id,
-                ability,
-            },
-        )?;
-        self.rules_mut()
-            .stack
-            .last_mut()
-            .ok_or("missing activated invocation")?
-            .paid = Some(entry.total_cost.clone());
-        self.record_ability_activated(entry.id, entry.source_id()?, entry.controller, ability)?;
-        self.rules_mut().priority = entry.controller;
-        self.rules_mut().frame = Frame::Priority;
-        Ok(self.stabilize()?)
+        Ok(())
     }
     pub(super) fn validate_damage_bindings(&self, entry: &StackInstance) -> Result<(), String> {
         if let Some(fact) = &entry.source_facts {

@@ -126,7 +126,7 @@ fn filter_lands_lower_their_hybrid_activation_cost() {
                 colors: [HybridPayment::Mana(a), HybridPayment::Mana(b)]
             }]
         );
-        assert!(filter.costs.tap && filter.costs.mana.is_none());
+        assert!(filter.costs.taps_source() && filter.costs.mana().is_none());
         assert!(
             matches!(&filter.production, ManaProduction::Bundles { options } if options.len() == 3)
         );
