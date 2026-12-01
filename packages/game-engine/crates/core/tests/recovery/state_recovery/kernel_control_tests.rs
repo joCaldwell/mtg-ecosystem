@@ -1366,7 +1366,7 @@ fn an_empty_hand_cannot_pay_a_resolution_discard_cost() {
     let decline = Candidate::Flag {
         flag: Flag::Decline,
     };
-    assert_eq!(offer.candidates, [decline.clone()]);
+    assert_eq!(offer.candidates, std::slice::from_ref(&decline));
     assert_recoverable((&game).into());
     let life = game.state.rules.players[1].life.clone();
     answer(&mut game, offer.pick_one(&decline).unwrap());
