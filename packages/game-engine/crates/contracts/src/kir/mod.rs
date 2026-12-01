@@ -70,7 +70,7 @@ mod verbs;
 pub use activation::*;
 pub use amount::*;
 pub use check::*;
-pub use condition::{CondSite, check_cond};
+pub use condition::{CondSite, ResolutionScope, check_cond};
 pub use events::*;
 pub use history::*;
 pub use nodes::*;
