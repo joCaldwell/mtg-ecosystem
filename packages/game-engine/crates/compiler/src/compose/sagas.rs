@@ -34,7 +34,9 @@ pub(super) fn chapters(
         return Err(unsupported("compose.block", "verb:modal:chapter"));
     }
 
-    let peeled = control::peel(effects)?;
+    let copy = effects.to_vec();
+    crate::references::copied_sentences(effects, &copy);
+    let peeled = control::peel(copy)?;
     let lower = |sentences: &[ast::Sentence]| {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         append_effects(
@@ -43,7 +45,6 @@ pub(super) fn chapters(
             site.index,
             &mut BTreeMap::new(),
             Context::Triggered,
-            |typed| validate_damage_sources(typed, false),
             PlayerBinding::Unbound,
         )?;
         Ok::<_, Failure>(program)

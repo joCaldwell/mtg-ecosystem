@@ -389,27 +389,22 @@ impl RulesTxn {
                 .clone()
                 .map(Some)
                 .ok_or_else(|| "missing sacrifice cost result".into()),
-            Ref::EventObject { role } => {
+            Ref::EventObject { .. } => {
                 let binding = entry.kind.event_binding()?;
                 let Some(object) = binding.object.as_deref() else {
                     return Ok(None);
                 };
-                if matches!(
-                    role,
-                    kir::EventObjectRole::Entered | kir::EventObjectRole::Attacked
-                ) {
-                    // CR 608.2h: an entrant or attacker may have changed
-                    // power before resolving, including before leaving.
-                    Ok(Some(
-                        self.current_source_facts(object.object)
-                            .unwrap_or_else(|_| {
-                                binding.last_known.as_deref().unwrap_or(object).clone()
-                            }),
-                    ))
-                } else {
-                    // CR 603.10a: a death reads the common prior battlefield.
-                    Ok(Some(object.clone()))
-                }
+                // CR 608.2h: the event object is read as it is now while
+                // that incarnation exists. Once it has left (always, after a
+                // leaves-the-battlefield event, CR 603.10a) it is read from
+                // last known information, which for such an event is the
+                // object as it last existed on the battlefield.
+                Ok(Some(
+                    self.current_source_facts(object.object)
+                        .unwrap_or_else(|_| {
+                            binding.last_known.as_deref().unwrap_or(object).clone()
+                        }),
+                ))
             }
             Ref::BoundVar { id } => {
                 let Some(Binding::Objects(ids)) = task.bindings.get(id) else {

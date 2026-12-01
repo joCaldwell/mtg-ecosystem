@@ -8,7 +8,7 @@ pub(super) fn followup_target(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Option<
     if !matches!(what, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
         return None;
     }
-    match antecedent::permanent(cx, what) {
+    match referent::permanent(cx, what) {
         Ok(Ref::Target { slot }) => Some(slot),
         _ => None,
     }

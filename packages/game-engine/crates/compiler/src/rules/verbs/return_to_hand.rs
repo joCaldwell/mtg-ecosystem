@@ -39,8 +39,18 @@ pub(super) fn lower(
     let to = to.as_str();
     uncounted(cx)?;
     if to == "your" {
-        let what = what.as_ref().clone();
-        if let Some(set) = graveyard_set(cx, &what)? {
+        let what = what.as_ref();
+        // CR 400.3: a card put into a hand goes to its owner's hand.
+        if let Some(object) = referent::successor(cx, what, &Destination::OwnerHand)? {
+            if optional.is_some() {
+                return Err(step("return-to-hand", "optional"));
+            }
+            return Ok(cx.act(Verb::Move {
+                what: SetExpr::One { object },
+                to: Destination::OwnerHand,
+            }));
+        }
+        if let Some(set) = graveyard_set(cx, what)? {
             if optional.is_some()
                 || !matches!(&set, SetExpr::Matching { zone: kir::ZoneExpr::Graveyard { of }, .. } if of.is_you())
             {
@@ -51,7 +61,7 @@ pub(super) fn lower(
                 to: Destination::OwnerHand,
             }));
         }
-        if let Some(choice) = super::move_zone::chosen(cx, &what, Destination::OwnerHand)? {
+        if let Some(choice) = super::move_zone::chosen(cx, what, Destination::OwnerHand)? {
             return match (optional, choice) {
                 (None, choice) => Ok(choice),
                 (
@@ -70,7 +80,7 @@ pub(super) fn lower(
                 _ => Err(step("return-to-hand", "optional")),
             };
         }
-        let slot = bind_graveyard_target(cx.program, cx.slots, &what, true)?;
+        let slot = bind_graveyard_target(cx.program, cx.slots, what, true)?;
         let movement = Instruction::move_target(slot, Destination::OwnerHand, cx.source_block);
         return match optional {
             None => Ok(movement),
@@ -95,10 +105,10 @@ pub(super) fn lower(
     if to != "owner" {
         return Err(step("return-to-hand", "destination"));
     }
-    let what = what.as_ref().clone();
+    let what = what.as_ref();
     // CR 109.5, 115.1d, 400.3, 608.2c-d: choose the permanent when returning it.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-    if let ast::ObjectRef::Filter(selection) = &what
+    if let ast::ObjectRef::Filter(selection) = what
         && matches!(&*selection.count, ast::Amount::Fixed(count) if count.value == 1)
         && selection.up_to.is_none()
         && selection.group_constraints.is_none()
@@ -115,35 +125,41 @@ pub(super) fn lower(
             source_block: cx.source_block,
         });
     }
-    if is_set(&what) {
-        let what = match graveyard_set(cx, &what)? {
+    if is_set(what) {
+        let what = match graveyard_set(cx, what)? {
             Some(set) => set,
-            None => lower_board_set(&what, cx.context)?,
+            None => lower_board_set(what, cx.context)?,
         };
         return Ok(cx.act(Verb::Move {
             what,
             to: Destination::OwnerHand,
         }));
     }
-    // CR 400.7: "this <permanent>" names the source's battlefield incarnation.
-    if is_this_permanent(&what) && cx.context != Context::Spell {
-        return Ok(cx.act(Verb::Move {
-            what: SetExpr::source(),
-            to: Destination::OwnerHand,
-        }));
-    }
-    if let Some(object) = attached_host(cx, &what, false)? {
+    if let Some(object) = referent::successor(cx, what, &Destination::OwnerHand)? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
             to: Destination::OwnerHand,
         }));
     }
-    let slot = if matches!(&what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
-        bind_graveyard_target(cx.program, cx.slots, &what, false)?
-    } else if is_creature_target(&what) {
-        bind_creature_target(cx.program, cx.slots, &what)?
+    // CR 400.7: "this <permanent>" names the source's battlefield incarnation.
+    if is_this_permanent(what) && cx.context != Context::Spell {
+        return Ok(cx.act(Verb::Move {
+            what: SetExpr::source(),
+            to: Destination::OwnerHand,
+        }));
+    }
+    if let Some(object) = attached_host(cx, what, false)? {
+        return Ok(cx.act(Verb::Move {
+            what: SetExpr::One { object },
+            to: Destination::OwnerHand,
+        }));
+    }
+    let slot = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
+        bind_graveyard_target(cx.program, cx.slots, what, false)?
+    } else if is_creature_target(what) {
+        bind_creature_target(cx.program, cx.slots, what)?
     } else {
-        bind_permanent_target(cx.program, cx.slots, &what)?
+        bind_permanent_target(cx.program, cx.slots, what)?
     };
     Ok(Instruction::move_target(
         slot,
