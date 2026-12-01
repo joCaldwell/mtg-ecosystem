@@ -124,20 +124,14 @@ fn a_present_read_of_the_one_exiled_card_counts_the_steps_result() {
     let negated = composed(&noncreature);
     reads_exiled_result(body(&negated), Atom::NotType { kind: creature });
 
-    // The exact row's block lowers; the card stops later, at a composition
-    // cell no activation with a targeted player passes yet. Its own library
-    // in place of the target's shows the lowered block.
+    skip_printed_lines(false);
+    // The exact row's first block lowers; the card stops at its second.
     assert_eq!(code_at(SCRIB_NIBBLERS, 0), None);
     assert_eq!(
         code_at(SCRIB_NIBBLERS, 1).as_deref(),
         Some("compose.control:optional_feasibility")
     );
-    let yours = changed(&first_line(SCRIB_NIBBLERS), |row| {
-        let step = &mut row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0];
-        step["what"]["of"] = json!({"zone": "library", "owner": "your"});
-    });
-    let nibblers = composed(&yours);
-    skip_printed_lines(false);
+    let nibblers = composed(&first_line(SCRIB_NIBBLERS));
     let nodes = body(&nibblers);
     assert!(
         matches!(
