@@ -43,7 +43,9 @@ impl BoundId<'_> {
 impl Drop for BoundId<'_> {
     fn drop(&mut self) {
         // Leaving the binder's scope frees its id and every id bound in it.
-        self.ids.depth.set(self.id);
+        // Taking the minimum makes the result independent of the order in
+        // which guards held together drop.
+        self.ids.depth.set(self.ids.depth.get().min(self.id));
     }
 }
 
@@ -61,5 +63,10 @@ mod tests {
         }
         let sibling = vars.bind();
         assert_eq!(sibling.id(), 0);
+        drop(sibling);
+        // A pair dropped front to back still frees both ids.
+        let pair = (vars.bind(), vars.bind());
+        drop(pair);
+        assert_eq!(vars.bind().id(), 0);
     }
 }

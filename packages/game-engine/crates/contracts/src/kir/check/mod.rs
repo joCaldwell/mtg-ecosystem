@@ -2366,12 +2366,6 @@ impl<'a, 'e> Walk<'a, 'e> {
         Self::audit_set_filter(zone, filter, false, &self.bound)
     }
 
-    /// CR 109.1, 201.5: a permanent's own ability may exclude its exact
-    /// source from a resolving board set ("all other creatures") as one
-    /// top-level conjunct. The kernel set evaluator removes that object
-    /// before reading the rest, which is audited as an ordinary set filter.
-    /// A spell's source is never on the battlefield and its "other" names
-    /// an antecedent, so a spell never carries the exclusion.
     /// Bind `var` over a body. The one scope rule for every binder: an id
     /// already bound by an enclosing node is rejected, so no variable
     /// shadows another, while siblings may reuse an id once its scope has
@@ -2389,6 +2383,12 @@ impl<'a, 'e> Walk<'a, 'e> {
         bound_player(&self.bound, id)
     }
 
+    /// CR 109.1, 201.5: a permanent's own ability may exclude its exact
+    /// source from a resolving board set ("all other creatures") as one
+    /// top-level conjunct. The kernel set evaluator removes that object
+    /// before reading the rest, which is audited as an ordinary set filter.
+    /// A spell's source is never on the battlefield and its "other" names
+    /// an antecedent, so a spell never carries the exclusion.
     pub(super) fn without_source_exclusion(&self, filter: &Pred) -> Result<Pred, KirError> {
         let other = Atom::IsNot {
             object: Ref::Source,
