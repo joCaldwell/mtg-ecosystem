@@ -2,11 +2,10 @@
 //! printed evidence used to verify the source.
 use super::*;
 
-mod frozen;
 mod printed;
-mod r6;
-pub(crate) use r6::{
-    ArchiveEvidence, CurrentEvidence, VerifiedRow, current_cut, current_manifest,
+mod schema5;
+pub(crate) use schema5::{
+    CurrentEvidence, Schema5Evidence, VerifiedRow, current_cut, current_manifest,
     verify_current_fixture,
 };
 
@@ -37,37 +36,11 @@ impl RecordSource {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum CardInput<'a> {
-    /// A pinned fixture or coverage row reads its own source. Bulk already
-    /// checked the exact source hash before constructing the input.
-    R5 {
-        raw: &'a str,
-        checked_source: Option<&'a serde_json::Value>,
-    },
-    Schema5(&'a VerifiedRow),
-}
-
-/// The card input shared by all cuts after decoding their wire envelopes.
-/// Source and parse bytes still come directly from the pinned record.
-pub(crate) struct CardRecord {
-    record_type: String,
-    origin: RecordSource,
-    parsed: bool,
-    faces: Vec<FaceRecord>,
-    ast_sha256: Option<String>,
-}
-
-struct FaceRecord {
-    source_face_index: u32,
-    attempted: bool,
-    result: Box<RawValue>,
-}
-
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ParseResult {
-    pub(crate) name: String,
+    #[serde(rename = "name")]
+    _name: String,
     pub(crate) ok: bool,
     pub(crate) lines: Vec<SourceLine>,
     pub(crate) abilities: Box<RawValue>,
@@ -87,7 +60,6 @@ pub(crate) struct SourceLine {
 #[derive(Deserialize)]
 pub(crate) struct Source {
     pub(crate) id: String,
-    oracle_id: String,
     name: String,
     layout: String,
     pub(crate) color_identity: Vec<Color>,
@@ -223,50 +195,19 @@ fn incomplete_parse() -> Failure {
 /// CR 712.3, 712.8, 715.2: each face of a double-faced card, and each part
 /// of an adventurer, is an independent printed set of characteristics.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-pub(crate) fn read_card(input: CardInput<'_>) -> Result<CardSource, Failure> {
-    let legacy = match input {
-        CardInput::R5 { raw, .. } => Some(frozen::read_r5(raw)?),
-        CardInput::Schema5(_) => None,
-    };
-    let (record, shape, parsed, face_count, expected_ast) = match input {
-        CardInput::R5 { checked_source, .. } => {
-            let row = legacy.as_ref().expect("decoded R5 input");
-            if row.record_type != "card" {
-                return Err(invalid("recordType", "expected card record"));
-            }
-            let shape = match checked_source {
-                Some(shape) => shape.clone(),
-                None => row.origin.checked_json("record", "source hash mismatch")?,
-            };
-            (
-                &row.origin,
-                shape,
-                row.parsed,
-                row.faces.len(),
-                &row.ast_sha256,
-            )
-        }
-        CardInput::Schema5(row) => {
-            if row.exclusion.is_some() {
-                return Err(invalid("printed.P1", "excluded record has no parse"));
-            }
-            if row.faces.iter().any(Option::is_none) {
-                return Err(incomplete_parse());
-            }
-            (
-                &row.origin,
-                row.source.clone(),
-                row.ast_sha256.is_some(),
-                row.faces.len(),
-                &row.ast_sha256,
-            )
-        }
-    };
-    let source = Source::deserialize(&shape).map_err(|e| invalid("source", e.to_string()))?;
-    if (legacy.is_some() && source.oracle_id != record.oracle_identity)
-        || source.id.is_empty()
-        || source.name.is_empty()
-    {
+pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
+    if row.exclusion.is_some() {
+        return Err(invalid("printed.P1", "excluded record has no parse"));
+    }
+    if row.faces.iter().any(Option::is_none) {
+        return Err(incomplete_parse());
+    }
+    let record = &row.origin;
+    let shape = &row.source;
+    let parsed = row.ast_sha256.is_some();
+    let expected_ast = &row.ast_sha256;
+    let source = Source::deserialize(shape).map_err(|e| invalid("source", e.to_string()))?;
+    if source.id.is_empty() || source.name.is_empty() {
         return Err(invalid("source", "missing or mismatched card identity"));
     }
     let layout = match source.layout.as_str() {
@@ -290,7 +231,7 @@ pub(crate) fn read_card(input: CardInput<'_>) -> Result<CardSource, Failure> {
             ));
         }
         (FaceLayout::Single, None) => {
-            vec![SourceFace::deserialize(&shape).map_err(|e| invalid("source", e.to_string()))?]
+            vec![SourceFace::deserialize(shape).map_err(|e| invalid("source", e.to_string()))?]
         }
         (FaceLayout::Single, Some(_)) | (_, None) => {
             return Err(unsupported(
@@ -299,7 +240,7 @@ pub(crate) fn read_card(input: CardInput<'_>) -> Result<CardSource, Failure> {
             ));
         }
         (_, Some(faces)) => {
-            if layout == FaceLayout::Split && face_count != 2 {
+            if layout == FaceLayout::Split && row.faces.len() != 2 {
                 return Err(unsupported(
                     "source.card_faces",
                     "expected two split halves",
@@ -375,21 +316,12 @@ pub(crate) fn read_card(input: CardInput<'_>) -> Result<CardSource, Failure> {
     if !parsed && !partial {
         return Err(incomplete_parse());
     }
-    if legacy.is_some() && printed.len() != face_count {
-        return Err(invalid("faces", "missing or duplicated source face"));
-    }
     let ast_sha256 = expected_ast
         .clone()
         .or_else(|| partial.then(|| "partial".to_owned()))
         .ok_or_else(|| invalid("astSha256", "missing successful AST hash"))?;
     let mut faces = Vec::with_capacity(printed.len());
     for (index, source) in printed.into_iter().enumerate() {
-        if let Some(row) = &legacy {
-            let face = &row.faces[index];
-            if face.source_face_index as usize != index || !face.attempted {
-                return Err(invalid("faces", "missing or duplicated source face"));
-            }
-        }
         if (layout != FaceLayout::Single && source.loyalty.is_some())
             || source.defense.is_some()
             || source.color_indicator.as_ref().is_some_and(|colors| {
@@ -404,34 +336,11 @@ pub(crate) fn read_card(input: CardInput<'_>) -> Result<CardSource, Failure> {
                 "loyalty, defense or inconsistent color indicator",
             ));
         }
-        let result = match input {
-            CardInput::R5 { .. } => {
-                let raw = &legacy.as_ref().expect("decoded R5 input").faces[index].result;
-                let result: ParseResult = serde_json::from_str(raw.get())
-                    .map_err(|e| invalid("faces.result", e.to_string()))?;
-                if !result.ok
-                    || result.name != source.name
-                    || result.lines.iter().any(|line| !line.ok)
-                {
-                    return Err(invalid("faces.result", "incomplete or mismatched parse"));
-                }
-                result
-            }
-            CardInput::Schema5(row) => row.faces[index]
-                .as_ref()
-                .ok_or_else(incomplete_parse)?
-                .complete()?,
-        };
+        let result = row.faces[index]
+            .as_ref()
+            .ok_or_else(incomplete_parse)?
+            .complete()?;
         faces.push((source, result));
-    }
-    if legacy.is_some() {
-        let abilities = faces
-            .iter()
-            .map(|(_, result)| result.abilities.get())
-            .collect::<Vec<_>>();
-        if sha256(format!("[{}]", abilities.join(",")).as_bytes()) != ast_sha256 {
-            return Err(invalid("astSha256", "successful AST hash mismatch"));
-        }
     }
     Ok(CardSource {
         layout,
@@ -439,6 +348,6 @@ pub(crate) fn read_card(input: CardInput<'_>) -> Result<CardSource, Failure> {
         source,
         faces,
         ast_sha256,
-        verified_faces: legacy.is_none(),
+        verified_faces: true,
     })
 }

@@ -69,11 +69,6 @@ def current_inputs():
     return json.loads(inputs.current_compile_inputs().read_bytes())
 
 
-def r6_baseline():
-    """The locked R6 archive every R7 cut is checked against (D0)."""
-    return inputs.input_path(Path(current_inputs()['r6']['legacyArchive']).name)
-
-
 def git(*args):
     return subprocess.run(['git', *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
 
@@ -88,7 +83,7 @@ def build(args):
     revision = git('rev-parse', 'HEAD')
     output.parent.mkdir(parents=True, exist_ok=True)
     done = subprocess.run(
-        ['sh', 'scripts/engine-env.sh', 'node', 'scripts/archive-parser.ts', '--legacy-baseline', str(r6_baseline()),
+        ['sh', 'scripts/engine-env.sh', 'node', 'scripts/archive-parser.ts',
          '--legacy-rows', 'changed', '--output', str(output)],
         cwd=ROOT, capture_output=True, text=True, check=False)
     require(done.returncode == 0, f'archive writer failed: {done.stderr.strip()}')
@@ -111,7 +106,7 @@ def build(args):
 def verify_d0(archive, receipt):
     """Re-run D0 on the built file and require it to match the build receipt."""
     done = subprocess.run(
-        ['sh', 'scripts/engine-env.sh', 'node', 'scripts/archive-parser.ts', '--legacy-baseline', str(r6_baseline()),
+        ['sh', 'scripts/engine-env.sh', 'node', 'scripts/archive-parser.ts',
          '--verify-candidate', str(archive.resolve()), '--legacy-rows', 'changed'],
         cwd=ROOT, capture_output=True, text=True, check=False)
     require(done.returncode == 0, f'D0 verification failed: {done.stderr.strip()}')
@@ -133,8 +128,11 @@ def verify_d0(archive, receipt):
 def compile_inputs(entry, header, archive_file):
     """The new cut's compile manifest: the current one with this cut's pins."""
     manifest = current_inputs()
-    baseline = inputs.locked_inputs()[Path(manifest['r6']['legacyArchive']).name]
-    require(header['baseline']['fileSha256'] == baseline.sha256, 'archive baseline is not the locked R6 archive')
+    lock = json.loads(LOCK.read_bytes())
+    baseline = lock['inputs'][lock['archiveBaseline']]
+    require(header['baseline'] == {'cut': 'r6', 'fileSha256': baseline['sha256'],
+                                   'manifestSha256': baseline['headerSha256']},
+            'archive baseline does not match the locked D0 input')
     for role, field in [('oracle', 'corpus'), ('paperEvidence', 'paperEvidence')]:
         source = header[field]
         require(Path(source['snapshotFile']).name == source['snapshotFile'], f'invalid {role} snapshot name')

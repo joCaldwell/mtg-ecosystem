@@ -1,5 +1,5 @@
 use super::{Failure, invalid};
-use mtg_contracts::{R6Pins, Sha256Sink};
+use mtg_contracts::{ArchivePins, Sha256Sink};
 use mtg_oracle_ast::printed::*;
 use regex::Regex;
 use serde_json::Value;
@@ -66,7 +66,7 @@ impl NameCatalog {
     pub(in crate::ingest) fn verify(
         self,
         claims: &NameClaims,
-        pins: &R6Pins,
+        pins: &ArchivePins,
     ) -> Result<(), String> {
         let mut hash = Sha256Sink::new();
         for name in self.0.keys() {

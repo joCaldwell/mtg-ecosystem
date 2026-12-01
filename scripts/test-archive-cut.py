@@ -60,8 +60,7 @@ class ArchiveCut(unittest.TestCase):
             receipt = {'registryEntry': {**entry, 'file_sha256': 'e' * 64}, 'producerRevision': '1' * 40}
             verified = {'status': 'candidate', 'd0': {'status': 'passed-with-listed-legacy-changes'},
                         'registryEntry': entry}
-            with patch.object(cut, 'r6_baseline', return_value=Path('r6')), \
-                    patch.object(cut.subprocess, 'run', side_effect=lambda *a, **k: CompletedProcess([], 0, json.dumps(verified), '')):
+            with patch.object(cut.subprocess, 'run', side_effect=lambda *a, **k: CompletedProcess([], 0, json.dumps(verified), '')):
                 with self.assertRaisesRegex(ValueError, 'differs from its build receipt'):
                     cut.verify_d0(archive, receipt)
                 receipt['registryEntry'] = entry
@@ -71,20 +70,23 @@ class ArchiveCut(unittest.TestCase):
                     cut.verify_d0(archive, receipt)
 
     def test_compile_inputs_pin_the_new_cut_on_the_current_manifest(self):
-        current = cut.current_inputs()
+        lock = json.loads(cut.LOCK.read_bytes())
+        baseline = lock['inputs'][lock['archiveBaseline']]
         header = {'corpus': {'snapshotFile': 'o.json', 'bytes': 1, 'sha256': '1' * 64},
                   'paperEvidence': {'snapshotFile': 'p.json', 'bytes': 2, 'sha256': '2' * 64},
                   'scope': 's', 'rules': {'edition': 'e', 'sha256': '3' * 64, 'path': 'x'}, 'schemaVersion': 5,
                   'printed': {'k': 1}, 'nameCatalog': {'n': 2},
-                  'baseline': {'fileSha256': cut.inputs.locked_inputs()[Path(current['r6']['legacyArchive']).name].sha256}}
+                  'baseline': {'cut': 'r6', 'fileSha256': baseline['sha256'],
+                               'manifestSha256': baseline['headerSha256']}}
         entry = {**ENTRY, 'manifest_file': 'm.json', 'parser_revision': '4' * 40, 'parser_source_sha256': '5' * 64,
                  'r6': {'canonical_records_sha256': '6' * 64, 'file_bytes': 9}}
         manifest = cut.compile_inputs(entry, header, 'oracle-ast-new.jsonl')
         self.assertEqual(manifest['archive'], {'file': 'oracle-ast-new.jsonl', 'schemaVersion': 5, 'bytes': 9,
                                                'sha256': ENTRY['file_sha256'], 'headerSha256': ENTRY['manifest_sha256']})
         self.assertEqual(Path(manifest['oracle']['path']).name, 'o.json')
-        self.assertEqual(manifest['r6']['legacyArchive'], current['r6']['legacyArchive'])
+        self.assertNotIn('legacyArchive', manifest['r6'])
         self.assertEqual((manifest['r6']['legacyRows'], manifest['rules']), ('changed', {'edition': 'e', 'sha256': '3' * 64}))
+
         header['baseline']['fileSha256'] = '0' * 64
         with self.assertRaisesRegex(ValueError, 'baseline'):
             cut.compile_inputs(entry, header, 'oracle-ast-new.jsonl')

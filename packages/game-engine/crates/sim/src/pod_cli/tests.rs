@@ -80,7 +80,7 @@ fn mirror_artifact() -> (BulkArtifact, [Vec<DynamicDeckEntry>; 4]) {
         rules_edition: RULES_EDITION.into(),
         rules_sha256: RULES_SHA256.into(),
         producer_build_id: crate::BUILD.id.into(),
-        archive_sha256: archive.file_sha256.clone().unwrap(),
+        archive_sha256: archive.file_sha256.clone(),
         archive_manifest_sha256: archive.manifest_sha256.clone(),
         parser_revision: archive.parser_revision.clone(),
         parser_source_sha256: archive.parser_source_sha256.clone(),

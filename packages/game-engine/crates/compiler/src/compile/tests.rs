@@ -1,9 +1,5 @@
 use super::*;
 
-const R5: &str = include_str!("../../../../tests/fixtures/compile-inputs-phase1-r5.json");
-const R6: &str = include_str!("../../../../tests/fixtures/compile-inputs-phase1-r6.json");
-const GRAMMAR_BATCH_TWO: &str =
-    include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch2.json");
 const R7: &str = include_str!("../../../../tests/fixtures/compile-inputs-phase1-r7.json");
 const BATCH_ONE: &str =
     include_str!("../../../../tests/fixtures/compile-inputs-grammar-batch-r7-1.json");
@@ -88,7 +84,7 @@ fn local_manifest(dir: &Path, edit: impl FnOnce(&mut Value)) -> PathBuf {
 fn current_manifest_pins_everything_and_logical_identity_drops_locations() {
     let r7 = current();
     let inputs = read(&r7).unwrap();
-    assert_eq!(Some(&inputs.archive.sha256), newest().file_sha256.as_ref());
+    assert_eq!(inputs.archive.sha256, newest().file_sha256);
     assert_eq!(inputs.compiler.build_id, None);
     let logical = inputs.logical();
     for pointer in [
@@ -115,36 +111,24 @@ fn current_manifest_pins_everything_and_logical_identity_drops_locations() {
     check_compiler(&inputs, PRODUCER).unwrap();
     let registration = check_registration(&inputs).unwrap();
     assert_eq!(registration.cut, ArchiveCut::R7);
-    assert!(!registration.candidate && !registration.pending);
+    assert!(!registration.candidate);
 }
 
-/// R5 and R6 are frozen: their tracked inputs stay as pins, but the
-/// whole-archive compile rejects them before reading any file.
 #[test]
-fn frozen_cut_inputs_reject_before_any_file_is_read() {
-    let r5: Value = strict_read(R5).unwrap();
-    assert_eq!(r5["archive"]["sha256"], ARCHIVE_R5_SHA256);
+fn obsolete_schema_and_unregistered_header_reject_before_any_file_is_read() {
+    let mut old = current();
+    old["schemaVersion"] = 1.into();
     assert!(matches!(
-        read(&r5),
-        Err(CompileError::Input(e)) if e.contains("schema 1 named the frozen R5 cut")
+        read(&old),
+        Err(CompileError::Input(e)) if e.contains("schemaVersion must be 2")
     ));
-    for frozen in [R6, GRAMMAR_BATCH_TWO] {
-        let inputs = read(&strict_read(frozen).unwrap()).unwrap();
-        assert!(matches!(
-            check_registration(&inputs),
-            Err(CompileError::Registration(e)) if e.contains("R6 is frozen")
-        ));
-    }
-    // A current-cut manifest naming a frozen header fails at that header.
-    let mut r7 = current();
-    r7["archive"]["headerSha256"] =
-        strict_read::<Value>(R6).unwrap()["archive"]["headerSha256"].clone();
+    let mut unregistered = current();
+    unregistered["archive"]["headerSha256"] = "0".repeat(64).into();
     assert!(matches!(
-        check_registration(&read(&r7).unwrap()),
-        Err(CompileError::Registration(e)) if e.contains("R6 is frozen")
+        check_registration(&read(&unregistered).unwrap()),
+        Err(CompileError::Registration(e)) if e.contains("is not registered")
     ));
 }
-const ARCHIVE_R5_SHA256: &str = "7400edf1925081db984d619c56ce17f3f004153f99a57160b5f2f08fd52c5303";
 
 #[test]
 fn r7_requires_its_versioned_pins() {
@@ -190,7 +174,7 @@ fn r7_requires_its_versioned_pins() {
 /// R7 cuts list their row changes over that same baseline. Only the newest
 /// header is current, so earlier R7 inputs are now superseded.
 #[test]
-fn later_r7_cuts_list_changes_over_the_shared_r6_baseline() {
+fn later_r7_cuts_list_changes_over_the_shared_d0_baseline() {
     let first = read(&strict_read(R7).unwrap()).unwrap();
     assert!(first.logical()["r6"].get("legacyRows").is_none());
     for earlier in [
@@ -208,12 +192,7 @@ fn later_r7_cuts_list_changes_over_the_shared_r6_baseline() {
     let registration = check_registration(&inputs).unwrap();
     assert_eq!(registration.cut, ArchiveCut::R7);
     assert_eq!(inputs.logical()["r6"]["legacyRows"], "changed");
-    assert!(
-        inputs
-            .r6
-            .legacy_archive
-            .ends_with("oracle-ast-grammar-batch2-candidate.v3.jsonl")
-    );
+    assert!(current.pointer("/r6/legacyArchive").is_none());
     current["r6"].as_object_mut().unwrap().remove("legacyRows");
     assert!(matches!(
         check_registration(&read(&current).unwrap()),
@@ -228,9 +207,7 @@ fn fresh_writer_fails_closed_on_a_different_reader() {
     inputs.rules.sha256 = sha256(b"rules");
     let r6 = &mut inputs.r6;
     r6.rules_path = "rules".into();
-    r6.legacy_archive = "legacy".into();
     fs::write(dir.join("rules"), b"rules").unwrap();
-    fs::write(dir.join("legacy"), b"legacy").unwrap();
     fs::create_dir(dir.join("scripts")).unwrap();
     // The stand-in writer exits 3 when it is handed the pinned reader.
     fs::write(
@@ -250,24 +227,22 @@ fn fresh_writer_fails_closed_on_a_different_reader() {
 }
 
 #[test]
-fn fresh_writer_ignores_the_reserved_r5_cache_basename() {
+fn fresh_writer_ignores_the_reserved_baseline_cache_basename() {
     let dir = scratch("fresh-basename");
     let mut manifest = current();
-    manifest["archive"]["file"] = "oracle-ast-phase1-r5.jsonl".into();
+    manifest["archive"]["file"] = "oracle-ast-grammar-batch2-candidate.v3.jsonl".into();
     let mut inputs = read(&manifest).unwrap();
     check_registration(&inputs).unwrap();
     // Substitute a small writer with the same reserved basename as the real one.
     inputs.rules.sha256 = sha256(b"rules");
     let r6 = &mut inputs.r6;
     r6.rules_path = "rules".into();
-    r6.legacy_archive = "legacy".into();
     fs::write(dir.join("rules"), b"rules").unwrap();
-    fs::write(dir.join("legacy"), b"legacy").unwrap();
     fs::create_dir(dir.join("scripts")).unwrap();
     fs::write(
         dir.join("scripts/engine-env.sh"),
         r#"while [ "$1" != --output ]; do shift; done
-case ${2##*/} in oracle-ast-phase1-r5.jsonl) exit 1 ;; esac
+case ${2##*/} in oracle-ast-grammar-batch2-candidate.v3.jsonl) exit 1 ;; esac
 printf 'generated archive' > "$2"
 "#,
     )
