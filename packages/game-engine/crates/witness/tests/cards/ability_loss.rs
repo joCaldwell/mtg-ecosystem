@@ -46,6 +46,7 @@ const DARU_WARCHIEF: &str = record!("3fce53fb-6914-4f43-b46b-18ca32ab21b2");
 const BLAZING_ARCHON: &str = record!("82a70e4c-01ed-4280-80e4-86cb2bf6e63d");
 const URBORG: &str = record!("db6174d7-211d-4817-b8e4-8384594c83f9");
 const NATURES_REVOLT: &str = record!("0df0503b-25e7-499b-a703-a867f2da790c");
+const ENSOUL_ARTIFACT: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
 
 const ALL: &[&str] = &[
     KENRITHS_TRANSFORMATION,
@@ -75,6 +76,7 @@ const ALL: &[&str] = &[
     BLAZING_ARCHON,
     URBORG,
     NATURES_REVOLT,
+    ENSOUL_ARTIFACT,
 ];
 
 fn lowered(raw: &str) -> Definition {
@@ -1209,4 +1211,137 @@ fn natures_revolt_animates_lands_after_song_of_the_dryads() {
     assert_eq!(g.mana_abilities(keiga).unwrap(), vec![Color::G]);
     cast_on(&mut g, 2, &[forest], &[13]);
     assert_eq!(pt(&g, forest), (q(5), q(5)));
+}
+
+/// The land grants lower exactly; each forged shape outside the admitted
+/// rows is rejected. CR 205.1b, 208.3, 305.6, 613.6.
+#[test]
+fn land_type_grants_lower_exactly_and_forged_shapes_reject() {
+    use mtg_contracts::kir::{Atom, Pred, SubtypeFamily, SubtypeOp};
+    type Edit<'a> = &'a dyn Fn(&mut Scope, &mut Vec<Change>);
+    let lands = Scope::Matching {
+        filter: Pred(vec![Atom::Type {
+            kind: CardKind::Land,
+        }]),
+    };
+    let edited = |d: &Definition, edit: Edit| {
+        let mut d = d.clone();
+        let StaticEffect::Continuous {
+            affects, changes, ..
+        } = &mut d.static_abilities[0].effect
+        else {
+            unreachable!()
+        };
+        edit(affects, changes);
+        d.validate()
+    };
+    let urborg = lowered(URBORG);
+    let StaticEffect::Continuous {
+        affects, changes, ..
+    } = &urborg.static_abilities[0].effect
+    else {
+        panic!("Urborg is one continuous static")
+    };
+    assert_eq!(affects, &lands);
+    assert_eq!(
+        changes,
+        &[Change::Subtypes {
+            op: SubtypeOp::Add,
+            family: SubtypeFamily::Land,
+            subtypes: vec!["Swamp".into()],
+        }]
+    );
+    let revolt = lowered(NATURES_REVOLT);
+    let StaticEffect::Continuous {
+        affects, changes, ..
+    } = &revolt.static_abilities[0].effect
+    else {
+        panic!("Nature's Revolt is one continuous static")
+    };
+    assert_eq!(affects, &lands);
+    assert!(matches!(
+        changes.as_slice(),
+        [
+            Change::AddTypes { kinds },
+            Change::SetPowerToughness {
+                power: Some(p),
+                toughness: Some(t),
+            },
+        ] if kinds == &[CardKind::Creature]
+            && p.as_fixed() == Some(&q(2))
+            && t.as_fixed() == Some(&q(2))
+    ));
+    let change = "cell:static:continuous-change";
+    let creatures = |scope: &mut Scope, _: &mut Vec<Change>| {
+        *scope = Scope::Matching {
+            filter: Pred(vec![Atom::Type {
+                kind: CardKind::Creature,
+            }]),
+        };
+    };
+    let subtypes = |list: &'static [&'static str]| {
+        move |_: &mut Scope, changes: &mut Vec<Change>| {
+            let [Change::Subtypes { subtypes, .. }] = changes.as_mut_slice() else {
+                unreachable!()
+            };
+            *subtypes = list.iter().map(|s| s.to_string()).collect();
+        }
+    };
+    for edit in [
+        // Land subtypes only on lands, and only land subtypes.
+        &creatures as Edit,
+        &subtypes(&["Elf"]),
+        &subtypes(&[]),
+        &subtypes(&["Swamp", "Swamp"]),
+    ] {
+        assert_eq!(edited(&urborg, edit).unwrap_err(), change);
+    }
+    for edit in [
+        // A static animation sets both base P/T in the same effect, and
+        // a base P/T needs creatures or that animation.
+        &(|_: &mut Scope, c: &mut Vec<Change>| {
+            c.pop();
+        }) as Edit,
+        &|_: &mut Scope, c: &mut Vec<Change>| {
+            c.remove(0);
+        },
+    ] {
+        assert_eq!(edited(&revolt, edit).unwrap_err(), change);
+    }
+    // CR 613.8: a layer-4 scope reads types only; a color is layer 5.
+    let colored = |scope: &mut Scope, _: &mut Vec<Change>| {
+        let Scope::Matching { filter } = scope else {
+            unreachable!()
+        };
+        filter.0.push(Atom::Color { color: Color::G });
+    };
+    assert_eq!(
+        edited(&revolt, &colored).unwrap_err(),
+        "cell:static:continuous-scope"
+    );
+    assert!(edited(&revolt, &|_, _| {}).is_ok());
+}
+
+/// CR 205.1b, 208.3, 613.4b: Ensoul Artifact makes the enchanted artifact
+/// a creature in addition to its other types, with base P/T 5/5. The
+/// Equipment keeps its card type and subtype.
+#[test]
+fn ensoul_artifact_animates_the_enchanted_artifact() {
+    let mut g = game(&[
+        ("Ensoul Artifact", 0, H),
+        ("Colossus Hammer", 0, B),
+        ("Island", 0, B),
+        ("Island", 0, B),
+    ]);
+    let hammer = object(&g, 1);
+    assert!(
+        !g.characteristics(hammer)
+            .unwrap()
+            .has_type(CardKind::Creature)
+    );
+    cast_on(&mut g, 0, &[hammer], &[2, 3]);
+    let c = g.characteristics(hammer).unwrap();
+    assert!(c.has_type(CardKind::Artifact) && c.has_type(CardKind::Creature));
+    assert_eq!(c.subtypes, ["Equipment"]);
+    assert_eq!(pt(&g, hammer), (q(5), q(5)));
 }
