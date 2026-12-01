@@ -575,3 +575,134 @@ fn commander_choice_validation_sidecar_recovers_and_choice_invalidates_work() {
         QueryResult::Rejected(QueryRejection::StaleOrForeignWork)
     ));
 }
+
+/// CR 608.2h, 903.9a, 704.3: a spell exiles the opponent's commander and then
+/// reads "if it's a creature card" from the step's result. The commander is in
+/// exile until the next state-based check, so the read sees it; only after
+/// the spell resolves is its owner offered the command zone.
+#[test]
+fn a_read_of_an_exiled_commander_sees_it_before_the_return_check() {
+    use mtg_contracts::kir::{
+        self, Amount, Cmp, Cond, Context, Destination, Node, PlayerExpr, Pred, SetExpr, Verb,
+        ZoneExpr,
+    };
+    let mut prepared = Prepared::admit(catalog(), ScenarioConfig::commander_exile()).unwrap();
+    let catalog = Arc::make_mut(&mut prepared.catalog);
+    let spell = catalog
+        .definitions
+        .iter_mut()
+        .find(|d| d.oracle_id == SPELL)
+        .unwrap();
+    let node = Node::Seq(vec![
+        Node::Do(Verb::Move {
+            what: SetExpr::target(0),
+            to: Destination::Exile,
+        }),
+        Node::If {
+            condition: Cond::Compare {
+                left: Amount::Count {
+                    set: SetExpr::Result {
+                        step: 0,
+                        filter: Pred(vec![kir::Atom::Type {
+                            kind: CardKind::Creature,
+                        }]),
+                        destination: Some(ZoneExpr::Exile),
+                    },
+                },
+                cmp: Cmp::AtLeast,
+                right: Amount::fixed(1),
+            },
+            then: Box::new(Node::Do(Verb::GainLife {
+                player: PlayerExpr::you(Context::Spell),
+                amount: Amount::fixed(3),
+            })),
+            otherwise: None,
+        },
+    ]);
+    let program = spell.spell.as_mut().unwrap();
+    // CR 115.1: "target creature", spelled as the permanent domain the
+    // exile move is audited for.
+    program.targets[0].domain = TargetDomain::BattlefieldPermanent;
+    program.targets[0].filter = Some(mtg_contracts::PermanentFilter {
+        types: vec![CardKind::Creature],
+        non_types: vec![],
+        non_colors: vec![],
+        opponent: false,
+        tapped: false,
+        power: None,
+        predicate: None,
+    });
+    kir::check(
+        &node,
+        &kir::Env {
+            context: Context::Spell,
+            source_zone: FunctioningZone::Stack,
+            targets: &program.targets,
+            event: None,
+            announced_x: false,
+            single_cost_object: false,
+        },
+    )
+    .unwrap();
+    program.instructions = vec![Instruction::Kernel {
+        node,
+        source_block: 0,
+    }];
+    spell.capabilities = spell.requirements();
+    prepared.catalog_digest = mtg_contracts::digest(catalog).unwrap();
+    let mut digests = Vec::new();
+    for quantum in [1, u64::MAX] {
+        let g = &mut Game::new(prepared.clone());
+        let pass = |g: &mut Game| {
+            Driver::answer(
+                g,
+                quantum,
+                Answer::Pick {
+                    picks: vec![vec![0]],
+                },
+            )
+        };
+        pass(g); // P1 receives priority
+        answer(g, g.next_test_decision().cast(CardId(7)));
+        answer(
+            g,
+            g.next_test_decision()
+                .targets(vec![g.object_id(CardId(0)).unwrap()]),
+        );
+        mana(g, 6);
+        answer(
+            g,
+            Answer::Pay {
+                pay: PayAnswer::Finish {
+                    undo_on_failure: true,
+                },
+            },
+        );
+        let life = g.state.rules.players[1].life.clone();
+        for _ in 0..4 {
+            pass(g);
+        }
+        let decision = Driver::request(g, quantum);
+        assert!(
+            matches!(
+                decision,
+                Decision {
+                    player: PlayerId(0),
+                    reason: Reason::CommanderReturn {
+                        destination: Zone::Exile,
+                        ..
+                    },
+                    ..
+                }
+            ),
+            "{decision:?}"
+        );
+        assert_eq!(g.zone(g.object_id(CardId(0)).unwrap()), Some(Zone::Exile));
+        let mut gained = life;
+        gained.add(&3.into());
+        assert_eq!(g.state.rules.players[1].life, gained);
+        assert_recoverable((&*g).into());
+        digests.push(g.state_digest().unwrap());
+    }
+    assert_eq!(digests[0], digests[1]);
+}

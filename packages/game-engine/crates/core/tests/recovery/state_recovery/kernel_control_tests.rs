@@ -1422,3 +1422,129 @@ fn sacrifice_siblings_read_actual_amount_objects_and_player() {
     assert!(game.current(sacrificed).is_err());
     assert_recoverable((&game).into());
 }
+
+/// `Count(Result{0, filter, exile}) >= 1` after the step at index 0.
+fn exiled_result_at_least_one(filter: Pred) -> Cond {
+    Cond::Compare {
+        left: Amount::Count {
+            set: SetExpr::Result {
+                step: 0,
+                filter,
+                destination: Some(ZoneExpr::Exile),
+            },
+        },
+        cmp: mtg_contracts::kir::Cmp::AtLeast,
+        right: Amount::fixed(1),
+    }
+}
+
+/// Clause-only: the checked condition alone, outside any printed card.
+/// CR 608.2h: "exile the top card of target player's library; if it's a
+/// [filter] card, gain 1 life" reads the card the step put in exile. The
+/// target's library top is a Plains, so a land filter reads true and a
+/// creature filter false. The same read made again after the card has left
+/// exile for its owner's hand still names the step's member, read from what
+/// was recorded when it was exiled; no printed read lowers to that shape.
+#[test]
+fn clause_only_exiled_result_reads_the_card_the_step_put_in_exile() {
+    use mtg_contracts::kir::{Atom, Destination};
+    for (kind, matches) in [(CardKind::Land, true), (CardKind::Creature, false)] {
+        let filter = Pred(vec![Atom::Type { kind }]);
+        let node = Node::Seq(vec![
+            Node::Do(Verb::ExileLibraryTop {
+                player: PlayerExpr::target(0),
+                amount: Amount::fixed(1),
+                until: None,
+            }),
+            Node::If {
+                condition: exiled_result_at_least_one(filter.clone()),
+                then: Box::new(gain(controller(), Amount::fixed(1))),
+                otherwise: None,
+            },
+            Node::Do(Verb::Move {
+                what: SetExpr::LiveResult {
+                    step: 0,
+                    zone: mtg_contracts::kir::ResultZone::Exile,
+                    filter: Pred(vec![]),
+                },
+                to: Destination::OwnerHand,
+            }),
+            Node::If {
+                condition: exiled_result_at_least_one(filter),
+                then: Box::new(gain(controller(), Amount::fixed(10))),
+                otherwise: None,
+            },
+        ]);
+        let prepared = edict_with_kernel(node, TargetDomain::AnyPlayer);
+        let mut digests = Vec::new();
+        for quantum in [1, u64::MAX] {
+            let mut game = super::formats_tests::cast_edict(prepared.clone());
+            let top = game.state.rules.libraries[&PlayerId(1)][0];
+            let life = game.state.rules.players[0].life.clone();
+            let decision = Driver::request(&mut game, quantum);
+            assert_eq!(decision.reason, Reason::Priority);
+            let top = game.object_id(top).unwrap();
+            assert_eq!(game.zone(top), Some(Zone::Hand { owner: PlayerId(1) }));
+            let mut expected = life;
+            if matches {
+                expected.add(&11.into());
+            }
+            assert_eq!(game.state.rules.players[0].life, expected);
+            assert_recoverable((&game).into());
+            digests.push(game.state_digest().unwrap());
+        }
+        assert_eq!(digests[0], digests[1]);
+    }
+}
+
+/// The checker admits an exile destination only after a step whose result
+/// zone is exile (CR 608.2h). A member a replacement put elsewhere instead
+/// is not one (CR 614.6); a read of exile after a step that moves to a hand
+/// is unaudited.
+#[test]
+fn an_exile_result_read_after_a_move_elsewhere_is_unaudited() {
+    use mtg_contracts::kir::{Atom, Destination};
+    let program = edict_with_kernel(
+        gain(controller(), Amount::fixed(0)),
+        TargetDomain::BattlefieldPermanent,
+    );
+    let targets = &program
+        .catalog
+        .definitions
+        .iter()
+        .find(|d| d.name == "Cruel Edict")
+        .unwrap()
+        .spell
+        .as_ref()
+        .unwrap()
+        .targets;
+    let env = mtg_contracts::kir::Env {
+        context: Context::Spell,
+        source_zone: mtg_contracts::FunctioningZone::Stack,
+        targets,
+        event: None,
+        announced_x: false,
+        single_cost_object: false,
+    };
+    let read = |to| {
+        Node::Seq(vec![
+            Node::Do(Verb::Move {
+                what: SetExpr::target(0),
+                to,
+            }),
+            Node::If {
+                condition: exiled_result_at_least_one(Pred(vec![Atom::Type {
+                    kind: CardKind::Creature,
+                }])),
+                then: Box::new(gain(controller(), Amount::fixed(1))),
+                otherwise: None,
+            },
+        ])
+    };
+    mtg_contracts::kir::check(&read(Destination::Exile), &env).unwrap();
+    let error = mtg_contracts::kir::check(&read(Destination::OwnerHand), &env).unwrap_err();
+    assert!(
+        format!("{error:?}").contains("result destination"),
+        "{error:?}"
+    );
+}

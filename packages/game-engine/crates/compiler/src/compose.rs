@@ -26,6 +26,8 @@ mod conditional_mana;
 pub(crate) mod control;
 pub(crate) mod costs;
 mod events;
+#[cfg(test)]
+mod exiled_read_tests;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
 mod modal;
